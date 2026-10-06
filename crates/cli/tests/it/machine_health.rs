@@ -423,7 +423,7 @@ async fn disk_usage_scan_is_operator_started_sorted_and_bounded() {
     config
         .save_to_path(&home.join("config.toml"))
         .expect("save config");
-    let _server = start_server(home, config).await;
+    let _server = start_server(home, config.clone()).await;
     let http = Http::new(port, Some(SECRET));
     let (_, conversation) = http
         .post("/api/conversations", &json!({"title": "disk usage"}))
@@ -573,6 +573,19 @@ async fn disk_usage_scan_is_operator_started_sorted_and_bounded() {
     );
     let after = wait_for_scan(&http, &mut evidence).await;
     assert!(names(&after).contains(&"new.bin".to_owned()), "{after}");
+
+    // U08: the scan snapshot is persisted to disk, and a restarted server
+    // loads it immediately without needing another scan.
+    let snapshot_file = home.join("machine-disk-snapshot.json");
+    assert!(snapshot_file.exists(), "snapshot file was written to disk");
+    let port2 = free_port();
+    let mut config2 = config.clone();
+    config2.port = port2;
+    let _server2 = start_server(home, config2).await;
+    let http2 = Http::new(port2, Some(SECRET));
+    let (_, loaded) = http2.invoke("machine.usage", 1, json!({})).await;
+    assert_eq!(loaded["data"]["scan"]["state"], "done", "{loaded}");
+    assert!(names(&loaded).contains(&"new.bin".to_owned()), "{loaded}");
 
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
     let dir = write_evidence(

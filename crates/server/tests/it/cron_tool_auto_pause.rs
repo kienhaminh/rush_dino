@@ -22,14 +22,18 @@ use axum::{
 };
 use serde_json::{json, Value};
 
-use crate::support::server::write_artifact;
-use crate::trace_autonomous::{get, post_json, sse, start_app_with, text, text_of, turn};
+use crate::support::{
+    server::{start_server_with_env, write_artifact},
+    signed::{OwnedServer, Signed},
+};
+use crate::trace_autonomous::{get, post_json, sse, start_app_with, text, text_of, turn, SECRET};
 
 const TARGET: &str = "cron target that fails until healed";
 
 #[derive(Default)]
 struct Mock {
     calls: AtomicUsize,
+    target_calls: AtomicUsize,
     healed: AtomicBool,
 }
 
@@ -43,6 +47,7 @@ async fn mock_completions(State(mock): State<Arc<Mock>>, Json(body): Json<Value>
         .map(text_of)
         .unwrap_or_default();
     if last_user.contains(TARGET) {
+        mock.target_calls.fetch_add(1, Ordering::Relaxed);
         if mock.healed.load(Ordering::Relaxed) {
             return text("cron done");
         }
@@ -73,6 +78,217 @@ async fn mock_completions(State(mock): State<Arc<Mock>>, Json(body): Json<Value>
         }));
     }
     text("ok")
+}
+
+#[tokio::test]
+async fn cap_denied_tool_and_http_runs_are_blocked_before_allocating_conversation() {
+    let home = tempfile::tempdir().expect("temp home");
+    let mock = Arc::new(Mock::default());
+    let base = start_app_with(
+        home.path(),
+        Router::new()
+            .route("/v1/chat/completions", post(mock_completions))
+            .with_state(mock.clone()),
+    )
+    .await;
+    let api = Signed::new(base, SECRET);
+    let created = api
+        .post(
+            "/api/cron",
+            json!({
+                "name": "Denied digest",
+                "schedule": {"kind": "every", "interval_seconds": 3600},
+                "target": {
+                    "kind": "agent_turn", "message": TARGET,
+                    "conversation_id": "denied-cron-conversation", "title": "Denied digest"
+                },
+                "enabled": false
+            }),
+        )
+        .await;
+    let id = created["id"].as_str().expect("cron id");
+    api.send(
+        reqwest::Method::PATCH,
+        "/api/config",
+        json!({"limits": {"daily_usd_global": 0.0}}),
+    )
+    .await;
+
+    let http = api.post(&format!("/api/cron/{id}/run"), json!({})).await;
+    api.turn("desktop", &format!("run cron {id} now")).await;
+    let detail = api.get(&format!("/api/cron/{id}")).await;
+    let runs = detail["runs"].as_array().expect("cron receipts");
+    let pool = sqlx::SqlitePool::connect(&format!(
+        "sqlite://{}",
+        home.path().join("data.db").display()
+    ))
+    .await
+    .expect("open disposable database");
+    let allocated: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM conversations WHERE id = 'denied-cron-conversation'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("count cron conversations");
+    write_artifact(
+        "cron_tool_cap_denial.json",
+        &json!({"http": http, "cron": detail, "allocatedConversations": allocated}),
+    );
+
+    assert_eq!(runs.len(), 2, "{detail}");
+    for run in runs {
+        assert_eq!(run["status"], "blocked", "{run}");
+        assert!(run["completedAt"].is_string(), "{run}");
+        assert!(run["sessionId"].is_null(), "{run}");
+        assert!(
+            run["error"]
+                .as_str()
+                .is_some_and(|error| error.contains("budget_exceeded")),
+            "{run}"
+        );
+    }
+    assert_eq!(detail["job"]["consecutiveFailures"], 0, "{detail}");
+    assert!(http["sessionId"].is_null(), "{http}");
+    assert_eq!(mock.target_calls.load(Ordering::Relaxed), 0);
+    assert_eq!(allocated, 0, "denied run allocated a conversation");
+}
+
+#[tokio::test]
+async fn a_killed_cron_run_does_not_route_its_model() {
+    let home = tempfile::tempdir().expect("temp home");
+    let routing = Arc::new(AtomicUsize::new(0));
+    let jev = OwnedServer::start(
+        Router::new()
+            .route(
+                "/jev",
+                post(
+                    |State(calls): State<Arc<AtomicUsize>>, Json(body): Json<Value>| async move {
+                        if body["questions"].get("model_tier").is_some() {
+                            calls.fetch_add(1, Ordering::Relaxed);
+                        }
+                        Json(json!({"answers": {
+                            "model_tier": {"type": "choice", "choice": "deep"},
+                            "reasoning_effort": {"type": "choice", "choice": "high"}
+                        }}))
+                    },
+                ),
+            )
+            .with_state(routing.clone()),
+    )
+    .await;
+    let mock = Arc::new(Mock {
+        healed: AtomicBool::new(true),
+        ..Default::default()
+    });
+    let provider = OwnedServer::start(
+        Router::new()
+            .route("/v1/chat/completions", post(mock_completions))
+            .with_state(mock.clone()),
+    )
+    .await;
+    rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("create home");
+    let mut config = rushdino_common::AppConfig::load_from_path(&home.path().join("config.toml"))
+        .expect("load config");
+    config.profiles = vec![rushdino_common::config::ProviderProfile {
+        id: "cron-guard".into(),
+        name: "cron-guard".into(),
+        provider_kind: rushdino_common::config::Provider::OpenAI,
+        auth_method: rushdino_common::config::AuthMethod::ApiKey,
+        default_model: "gpt-6-astra".into(),
+        base_url: Some(format!("{}/v1", provider.base)),
+    }];
+    config.security.hmac_auth_enabled = true;
+    config.knowledge_graph.enabled = false;
+    config.port = std::net::TcpListener::bind("127.0.0.1:0")
+        .expect("free port")
+        .local_addr()
+        .expect("address")
+        .port();
+    config
+        .save_to_path(&home.path().join("config.toml"))
+        .expect("save config");
+    let mut credentials = rushdino_common::CredentialsConfig {
+        api_secret: Some(SECRET.to_owned()),
+        typesafe_api_key: Some("cron-routing-key".into()),
+        ..Default::default()
+    };
+    credentials.profiles.insert(
+        "cron-guard".into(),
+        rushdino_common::config::ProfileSecrets {
+            api_key: Some("cron-provider-key".into()),
+            ..Default::default()
+        },
+    );
+    credentials
+        .save_to_path(&home.path().join("credentials.toml"))
+        .expect("save credentials");
+    let endpoint = format!("{}/jev", jev.base);
+    let server = start_server_with_env(
+        home.path(),
+        config.port,
+        SECRET,
+        &[("TYPESAFE_ENDPOINT", &endpoint)],
+    )
+    .await;
+    let cron = server
+        .api
+        .post(
+            "/api/cron",
+            json!({
+                "name": "Guarded digest",
+                "schedule": {"kind": "every", "interval_seconds": 3600},
+                "target": {"kind": "agent_turn", "message": TARGET},
+                "enabled": false
+            }),
+        )
+        .await;
+    let id = cron["id"].as_str().expect("cron id");
+    server
+        .api
+        .post("/api/system/kill-switch", json!({"engaged": true}))
+        .await;
+    let killed = server
+        .api
+        .post(&format!("/api/cron/{id}/run"), json!({}))
+        .await;
+    let routing_while_killed = routing.load(Ordering::Relaxed);
+    let calls_while_killed = mock.target_calls.load(Ordering::Relaxed);
+    server
+        .api
+        .post("/api/system/kill-switch", json!({"engaged": false}))
+        .await;
+    let released = server
+        .api
+        .post(&format!("/api/cron/{id}/run"), json!({}))
+        .await;
+    let receipts = server.api.get(&format!("/api/cron/{id}/runs")).await;
+    write_artifact(
+        "cron_killed_model_routing.json",
+        &json!({
+            "killed": killed, "released": released, "receipts": receipts,
+            "routingWhileKilled": routing_while_killed,
+            "routingAfterRelease": routing.load(Ordering::Relaxed),
+            "targetCallsWhileKilled": calls_while_killed,
+            "targetCallsAfterRelease": mock.target_calls.load(Ordering::Relaxed)
+        }),
+    );
+    server.kill().await;
+
+    assert_eq!(routing_while_killed, 0, "killed cron reached Jev");
+    assert_eq!(
+        routing.load(Ordering::Relaxed),
+        1,
+        "released cron routes its model"
+    );
+    assert_eq!(calls_while_killed, 0);
+    assert_eq!(mock.target_calls.load(Ordering::Relaxed), 1);
+    let runs = receipts["items"].as_array().expect("cron receipts");
+    assert_eq!(runs.len(), 2, "{receipts}");
+    assert!(
+        runs.iter().any(|run| run["status"] == "blocked"),
+        "{receipts}"
+    );
+    assert!(runs.iter().any(|run| run["status"] == "ok"), "{receipts}");
 }
 
 async fn job(client: &reqwest::Client, base: &str, id: &str) -> Value {

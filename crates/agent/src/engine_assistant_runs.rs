@@ -14,6 +14,7 @@ use rushdino_providers::{types::ChatResponse, Provider};
 use uuid::Uuid;
 
 use crate::{
+    conversation_completion::{TranscriptPolicy, TurnCompletion},
     engine::{AgentConfig, AssistantRunJob, AssistantRunOverrides, WsStreamEvent},
     engine_bootstrap::{title_from, user_message},
     react_loop::{run_react_loop, run_react_loop_streaming, StreamingEvent},
@@ -201,6 +202,8 @@ impl crate::engine::AgentEngine {
                 origin: RunOriginMetadata {
                     source: background.then(|| "ui_action".into()),
                 },
+                parent_session_id: conversation.parent_id.as_deref(),
+                parent_run_id: None,
             })
             .await?;
 
@@ -326,7 +329,7 @@ impl crate::engine::AgentEngine {
                 spend.clone(),
                 crate::project_scope::within(
                     scope,
-                    self.execute_assistant_with_runtime(
+                    Box::pin(self.execute_assistant_with_runtime(
                         &run_id,
                         &session_id,
                         &conversation_id,
@@ -336,7 +339,7 @@ impl crate::engine::AgentEngine {
                         &model,
                         thinking_level_override,
                         ws_event_tx.clone(),
-                    ),
+                    )),
                 ),
             )
             .await;
@@ -582,36 +585,47 @@ impl crate::engine::AgentEngine {
             .await
         };
 
-        match &result {
-            Ok((response, _, _)) => trace.finish_ok(Some(&response.content)),
-            Err(err) => trace.finish_error(Some(&err.to_string())),
+        if let Err(error) = &result {
+            trace.finish_error(Some(&error.to_string()));
         }
         self.tracer
             .link_message(&trace.trace_id, &user_msg_id, &conversation_id)
             .await;
         let (response, all_messages, _timing) = result?;
         let _ = forwarder.await;
-        let compacted = crate::epoch::history_compacted(&history_ids, &all_messages);
-        if compacted {
-            self.persist_compaction(&conversation_id, &history_ids, &user_msg_id, &all_messages)
-                .await?;
-        }
-        crate::tracing::scope::within(
-            Some(&trace),
-            self.persist_assistant_turn(
-                conversation_id.as_str(),
-                &user_msg_id,
-                &all_messages,
-                &response,
-                trace.as_ref(),
-                is_telegram_group,
-            ),
-        )
-        .await?;
-        if epoch_id.is_some() {
-            self.settle_conversation_epoch(&conversation_id, compacted)
+        let stored = self
+            .complete_conversation_turn(
+                &conversation_id,
+                TurnCompletion {
+                    opening_ids: &history_ids,
+                    messages: &all_messages,
+                    transcript: TranscriptPolicy::Preserve {
+                        suppressed_reply: is_telegram_group
+                            .then_some(crate::engine::telegram_groups::TELEGRAM_SILENT),
+                    },
+                },
+                epoch_id.is_some(),
+            )
+            .await;
+        let stored = match stored {
+            Ok(stored) => stored,
+            Err(error) => {
+                trace.finish_error(Some(&error.to_string()));
+                return Err(error);
+            }
+        };
+        for message in &stored {
+            crate::tracing::scope::within(
+                Some(&trace),
+                self.maybe_ingest_message("conversation_message", message),
+            )
+            .await;
+            self.tracer
+                .link_message(&trace.trace_id, &message.id, &conversation_id)
                 .await;
         }
+        self.persist_usage_metric(&conversation_id, &response).await;
+        trace.finish_ok(Some(&response.content));
         Ok(response)
     }
 
@@ -692,74 +706,6 @@ impl crate::engine::AgentEngine {
             is_telegram_group,
             background,
         })
-    }
-
-    async fn persist_compaction(
-        &self,
-        conversation_id: &str,
-        history_ids: &[String],
-        user_msg_id: &str,
-        all_messages: &[Message],
-    ) -> Result<()> {
-        let persisted = |m: &&Message| m.id == user_msg_id || history_ids.contains(&m.id);
-        let summary = all_messages
-            .iter()
-            .filter(|m| !persisted(m))
-            .find_map(crate::compaction::summary_of);
-        let start = all_messages.iter().find(persisted);
-        match (summary, start) {
-            (Some(summary), Some(start)) => {
-                self.conversation
-                    .compact_context(conversation_id, summary, &start.id)
-                    .await
-            }
-            _ => {
-                tracing::warn!(
-                    conversation_id,
-                    "compaction kept no stored message; not persisted"
-                );
-                Ok(())
-            }
-        }
-    }
-
-    async fn persist_assistant_turn(
-        &self,
-        conversation_id: &str,
-        user_msg_id: &str,
-        all_messages: &[Message],
-        response: &ChatResponse,
-        trace: &crate::tracing::TraceContext,
-        is_telegram_group: bool,
-    ) -> Result<()> {
-        let silent_group_turn = is_telegram_group
-            && response.content.trim() == crate::engine::telegram_groups::TELEGRAM_SILENT;
-        let start = all_messages
-            .iter()
-            .position(|m| m.id == user_msg_id)
-            .map_or(all_messages.len(), |i| i + 1);
-        for message in &all_messages[start..] {
-            if message.is_ephemeral == Some(true) {
-                continue;
-            }
-            if silent_group_turn
-                && message.role == Role::Assistant
-                && message.tool_calls.is_none()
-                && message.content.trim() == crate::engine::telegram_groups::TELEGRAM_SILENT
-            {
-                continue;
-            }
-            self.conversation
-                .save_message(conversation_id, message)
-                .await?;
-            self.maybe_ingest_message("conversation_message", message)
-                .await;
-            self.tracer
-                .link_message(&trace.trace_id, &message.id, conversation_id)
-                .await;
-        }
-        self.persist_usage_metric(conversation_id, response).await;
-        Ok(())
     }
 }
 

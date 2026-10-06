@@ -1,11 +1,11 @@
 //! Per-Project USD caps; calls that are not API-key calls to priced models
 //! are recorded and never capped.
 //!
-//! `two_projects_*`: two Plans run at once, each linked to its own Project.
+//! `two_projects_*`: two Workflows run at once, each linked to its own Project.
 //! Project A has a 0.5 USD override; Project B falls back to
-//! `daily_usd_per_project`. A's first node crosses A's cap, so only Plan A
-//! pauses with `budget_exhausted` while Plan B completes. `/api/limits/today`
-//! attributes each Plan's node spend to its Project. Clearing A's override
+//! `daily_usd_per_project`. A's first node crosses A's cap, so only Workflow A
+//! pauses with `budget_exhausted` while Workflow B completes. `/api/limits/today`
+//! attributes each Workflow's node spend to its Project. Clearing A's override
 //! lets A resume and finish. Writes `$CARGO_TARGET_TMPDIR/project_caps.json`.
 //!
 //! `oauth_calls_*`: an Anthropic OAuth mock serving an unpriced model, then a
@@ -15,8 +15,8 @@
 //! `$CARGO_TARGET_TMPDIR/oauth_uncapped.json`.
 //!
 //! Failure modes this guards:
-//! - a Project's cap pauses Plans of other Projects, or the global scope;
-//! - Plan node spend is not attributed to the Plan's Project;
+//! - a Project's cap pauses Workflows of other Projects, or the global scope;
+//! - Workflow node spend is not attributed to the Workflow's Project;
 //! - the per-Project default is ignored when a Project has no override;
 //! - clearing an override keeps the old cap;
 //! - OAuth or unpriced calls are denied or warned by a USD cap;
@@ -38,7 +38,7 @@ use rushdino_common::{
 use serde_json::{json, Value};
 use support::{
     signed::{serve, Signed},
-    two_part_plan::{plan_graph, text_of, verification},
+    two_part_workflow::{text_of, verification, workflow_graph},
 };
 
 const SECRET: &str = "project-caps-operator-secret";
@@ -82,7 +82,7 @@ async fn mock_openai(State(log): State<Log>, Json(body): Json<Value>) -> String 
         .map(text_of)
         .unwrap_or_default();
 
-    let (label, delta, prompt, completion) = if system.contains("isolated plan node") {
+    let (label, delta, prompt, completion) = if system.contains("isolated workflow node") {
         let (label, text, prompt, completion) =
             if last_user.contains("Evaluate every success criterion") {
                 ("verify", verification(&last_user), 1_000, 100)
@@ -92,19 +92,19 @@ async fn mock_openai(State(log): State<Log>, Json(body): Json<Value>) -> String 
                 ("node-b", "Part B: the closing.".to_owned(), 1_000, 100)
             };
         (label, json!({"content": text}), prompt, completion)
-    } else if last["role"] != "tool" && last_user.contains("draft plan") {
-        let arguments = json!({"action": "create", "graph": plan_graph()});
+    } else if last["role"] != "tool" && last_user.contains("draft workflow") {
+        let arguments = json!({"action": "create", "graph": workflow_graph()});
         (
             "chat",
             json!({"tool_calls": [{
                 "index": 0, "id": format!("call_{}", uuid::Uuid::new_v4().simple()), "type": "function",
-                "function": {"name": "plan", "arguments": arguments.to_string()},
+                "function": {"name": "workflow", "arguments": arguments.to_string()},
             }]}),
             1_000,
             100,
         )
     } else {
-        ("chat", json!({"content": "Plan drafted."}), 1_000, 100)
+        ("chat", json!({"content": "Workflow drafted."}), 1_000, 100)
     };
     log.lock()
         .unwrap()
@@ -134,24 +134,24 @@ fn cap_for<'a>(limits: &'a Value, project: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("no cap entry for {project}: {limits}"))
 }
 
-async fn draft_plan(api: &Signed, known: &[String]) -> String {
-    api.turn("desktop", "draft plan").await;
-    api.get("/api/plans").await["items"]
+async fn draft_workflow(api: &Signed, known: &[String]) -> String {
+    api.turn("desktop", "draft workflow").await;
+    api.get("/api/workflows").await["items"]
         .as_array()
-        .expect("plans")
+        .expect("workflows")
         .iter()
-        .filter_map(|plan| plan["planId"].as_str())
+        .filter_map(|workflow| workflow["workflowId"].as_str())
         .find(|id| !known.iter().any(|known| known == id))
-        .expect("a new plan")
+        .expect("a new workflow")
         .to_owned()
 }
 
-async fn start(api: &Signed, plan: &str, command: &str) {
-    let detail = api.get(&format!("/api/plans/{plan}")).await;
+async fn start(api: &Signed, workflow: &str, command: &str) {
+    let detail = api.get(&format!("/api/workflows/{workflow}")).await;
     api.send(
         reqwest::Method::POST,
-        &format!("/api/plans/{plan}/commands"),
-        json!({"action": "start", "commandId": command, "expectedVersion": detail["planVersion"]}),
+        &format!("/api/workflows/{workflow}/commands"),
+        json!({"action": "start", "commandId": command, "expectedVersion": detail["workflowVersion"]}),
     )
     .await;
 }
@@ -214,27 +214,29 @@ async fn run_projects(home: &Path) -> Value {
     let alpha = alpha["id"].as_str().expect("alpha id").to_owned();
     let beta = beta["id"].as_str().expect("beta id").to_owned();
 
-    let plan_a = draft_plan(&api, &[]).await;
-    let plan_b = draft_plan(&api, std::slice::from_ref(&plan_a)).await;
-    for (project, plan) in [(&alpha, &plan_a), (&beta, &plan_b)] {
+    let workflow_a = draft_workflow(&api, &[]).await;
+    let workflow_b = draft_workflow(&api, std::slice::from_ref(&workflow_a)).await;
+    for (project, workflow) in [(&alpha, &workflow_a), (&beta, &workflow_b)] {
         api.send(
             reqwest::Method::POST,
-            &format!("/api/projects/{project}/plans"),
-            json!({"planId": plan}),
+            &format!("/api/projects/{project}/workflows"),
+            json!({"workflowId": workflow}),
         )
         .await;
     }
 
-    start(&api, &plan_a, "caps-start-a").await;
-    start(&api, &plan_b, "caps-start-b").await;
-    let completed_b = api.wait_for_plan(&plan_b, "completed").await;
-    let paused_a = api.wait_for_plan(&plan_a, "waiting_for_input").await;
+    start(&api, &workflow_a, "caps-start-a").await;
+    start(&api, &workflow_b, "caps-start-b").await;
+    let completed_b = api.wait_for_workflow(&workflow_b, "completed").await;
+    let paused_a = api
+        .wait_for_workflow(&workflow_a, "waiting_for_input")
+        .await;
     assert_eq!(paused_a["reason"], "budget_exhausted", "{paused_a}");
     let attempts = paused_a["attempts"].as_array().expect("attempts");
     assert_eq!(
         attempts.len(),
         1,
-        "node b of plan A must not start: {paused_a}"
+        "node b of workflow A must not start: {paused_a}"
     );
     assert_eq!(completed_b["reason"], "criteria_verified", "{completed_b}");
 
@@ -276,12 +278,12 @@ async fn run_projects(home: &Path) -> Value {
     let resume = api
         .send(
             reqwest::Method::POST,
-            &format!("/api/plans/{plan_a}/commands"),
-            json!({"action": "resume", "commandId": "caps-resume-a", "expectedVersion": paused_a["planVersion"]}),
+            &format!("/api/workflows/{workflow_a}/commands"),
+            json!({"action": "resume", "commandId": "caps-resume-a", "expectedVersion": paused_a["workflowVersion"]}),
         )
         .await;
     assert_eq!(resume["state"], "executing", "{resume}");
-    let completed_a = api.wait_for_plan(&plan_a, "completed").await;
+    let completed_a = api.wait_for_workflow(&workflow_a, "completed").await;
 
     let after = api.get("/api/limits/today").await;
     let cap_a_after = cap_for(&after, &alpha);
@@ -297,7 +299,7 @@ async fn run_projects(home: &Path) -> Value {
     let served = log.lock().unwrap().clone();
     json!({
         "projects": {"alpha": alpha, "beta": beta},
-        "plans": {"alpha": plan_a, "beta": plan_b},
+        "workflows": {"alpha": workflow_a, "beta": workflow_b},
         "planAAtCap": {"state": paused_a["state"], "reason": paused_a["reason"]},
         "planBWhileACapped": {"state": completed_b["state"], "reason": completed_b["reason"]},
         "limitsAtCap": at_cap,

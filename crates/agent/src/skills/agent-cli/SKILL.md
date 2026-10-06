@@ -1,6 +1,6 @@
 ---
 name: agent-cli
-description: Use the rushdino CLI via shell_exec to manage sessions, cron jobs, and inspect or recover durable plans. Use this skill whenever you need to spawn sessions, schedule work, or inspect workflow status.
+description: Use the rushdino CLI via shell_exec to manage sessions, cron jobs, and inspect or recover durable workflows. Use this skill whenever you need to spawn sessions, schedule work, or inspect workflow status.
 ---
 
 You manage your operational lifecycle through the `rushdino` CLI via the `shell_exec` tool. Always pass `--json` for machine-readable output. Use the CLI for sessions, cron scheduling, and workflows. Use tools for memory, files, and web access.
@@ -15,8 +15,8 @@ You manage your operational lifecycle through the `rushdino` CLI via the `shell_
 | Pause / resume a cron job | `rushdino cron pause <id>` / `rushdino cron resume <id>` |
 | Trigger a cron job now | `rushdino cron trigger <id> --json` |
 | List cron jobs | `rushdino cron list --json` |
-| Inspect plans | `rushdino plan list --json` / `rushdino plan get <id> --json` |
-| Recover a plan | `rushdino plan pause|resume|cancel|retry <id> --json` |
+| Inspect workflows | `rushdino workflow list --json` / `rushdino workflow get <id> --json` |
+| Recover a workflow | `rushdino workflow pause|resume|cancel|retry <id> --json` |
 | List agents | `rushdino agents list --json` |
 | Read / write / search memory | use `memory_read`, `memory_write`, `memory_search` tools |
 | Read / edit files | use `file_read`, `file_edit` tools |
@@ -52,18 +52,18 @@ rushdino cron runs <id> [--limit N] [--json]
 
 Cron expression examples: `0 9 * * 1-5` (weekdays 9am), `*/30 * * * *` (every 30 min), `0 0 * * *` (midnight daily).
 
-### Plan inspection and recovery
+### Workflow inspection and recovery
 
 ```
-rushdino plan list [--json]
-rushdino plan get <id> [--json]
-rushdino plan pause <id> [--json]
-rushdino plan resume <id> [--json]
-rushdino plan cancel <id> [--json]
-rushdino plan retry <id> [--json]
+rushdino workflow list [--json]
+rushdino workflow get <id> [--json]
+rushdino workflow pause <id> [--json]
+rushdino workflow resume <id> [--json]
+rushdino workflow cancel <id> [--json]
+rushdino workflow retry <id> [--json]
 ```
 
-Create and start durable Plans through the `plan` tool. Use the CLI only to inspect state or recover a failed or paused plan.
+Create and start durable Workflows through the `workflow` tool. Use the CLI only to inspect state or recover a failed or paused Workflow.
 
 ### Agents (read-only this phase)
 

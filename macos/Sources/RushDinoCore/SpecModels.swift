@@ -100,12 +100,6 @@ public enum LineDiff {
     }
 }
 
-public struct PinnedDocuments: Decodable, Sendable {
-    public let items: [String]
-    public let estimatedTokens: Int
-    public let capTokens: Int
-}
-
 /// A file the operator added to a Project's Library, with its extracted text beside it.
 public struct LibraryUpload: Decodable, Identifiable, Hashable, Sendable {
     public let name: String

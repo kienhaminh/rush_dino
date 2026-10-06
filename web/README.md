@@ -1,0 +1,86 @@
+# Local web workspace
+
+The web app uses Node.js 22.12 or newer. Install its dependencies, build the React app, then start the local gateway:
+
+```sh
+cd web
+npm install
+npm run build
+RUSHDINO_HOME=/private/tmp/rushdino-web-home npm start
+```
+
+The production gateway serves `web/dist` at `http://127.0.0.1:3000`. Start the RushDino backend separately with the CLI's foreground mode:
+
+```sh
+RUSHDINO_HOME=/private/tmp/rushdino-web-home rushdino init
+RUSHDINO_HOME=/private/tmp/rushdino-web-home rushdino start --foreground
+```
+
+Use the same explicit `RUSHDINO_HOME` when running the gateway if it should read that backend's `credentials.toml`:
+
+```sh
+RUSHDINO_HOME=/private/tmp/rushdino-web-home npm start
+```
+
+The gateway reads only `RUSHDINO_HOME/credentials.toml`; it never searches the default home directory. Set `RUSHDINO_HOME` to the actual configured runtime directory only when you intentionally want to use it. `RUSHDINO_API_SECRET` takes precedence over the file. A valid even-length hex value is decoded as bytes; other values are used as UTF-8, matching the CLI. When the backend requires HMAC, the gateway secret must match it. A backend started by the macOS app may use a per-launch secret; use the matching value through `RUSHDINO_API_SECRET`, or start the headless backend with the same explicit runtime home.
+
+For frontend development, the dev script starts both the gateway and Vite:
+
+```sh
+RUSHDINO_HOME=/private/tmp/rushdino-web-home npm run dev
+```
+
+Vite serves the app at `http://127.0.0.1:5173` and proxies `/api/*` and `/healthz` through the gateway. It opts that exact loopback origin into the gateway's Origin check for the development session.
+
+`RUSHDINO_WEB_PORT` changes the gateway port (default `3000`). `RUSHDINO_SERVER_URL` changes the backend URL (default `http://127.0.0.1:28847`); it must be plain HTTP on `localhost`, `127.0.0.0/8`, or `::1`, with no URL path. The gateway binds only to `127.0.0.1`, accepts same-origin browser writes, limits request bodies to 2 MiB, and does not enable CORS.
+
+Run `npm test` for the gateway's loopback HTTP integration tests.
+
+## React project structure
+
+```text
+src/
+  app/                  # Router, Query provider entry and persistent workspace shell
+  components/           # Shared dialog, loading/error/empty states and page layout
+  features/
+    chat/               # Durable Main runs, transcript, cancellation and Agent questions
+    projects/           # Project CRUD and polled overview/activity
+    agents/             # Team list, creation, runtime inspection and workspace file editing
+    settings/           # Provider profiles, spend/runtime settings and appearance
+  lib/http.ts           # Typed fetch boundary, API errors and path encoding
+  styles.css            # Native brand tokens, app components and responsive layout
+server.mjs              # Loopback static server and server-side HMAC gateway
+vite.config.ts          # React Fast Refresh and local gateway proxy
+```
+
+Components use React state for UI concerns and forms. TanStack Query owns server data, request cancellation, polling and invalidation; React Router owns navigation. Each feature defines its own API contracts and operations. HMAC secrets are never bundled into browser code. TypeScript strict checks, React Hooks lint rules, formatting, and a committed npm lockfile are part of the project.
+
+The gateway is a transport adapter. The Rust runtime continues to own admission, Project PM creation, execution policy, persistence, provider secrets and run cancellation. Do not run the app-managed backend and a second headless backend on the same home at the same time; select one running runtime for the gateway.
+
+The initial web surface supports the four selected workflows. Chat uses durable HTTP Runs and polling rather than token streaming, and renders plain-text transcripts. Projects includes overview, folders, workflows and recent activity; “Talk to Main” opens the shared Main chat. Settings supports creating/editing Ollama and API-key profiles and using already-configured OAuth profiles. New OAuth pairing, explicit API-key removal, Telegram, Workflows editing, rich chat content, dictation and native process/window controls remain outside this first version.
+
+## Verification
+
+From `web/`:
+
+```sh
+npm ci
+npm run lint
+npm run format:check
+npm run build
+npm test
+```
+
+The E2E proof starts a real Rust server, its SQLite database, the local web gateway and headless Chrome. Only the LLM transport and bundled asset download endpoint are controlled. It uses temporary runtime homes, never `~/.rushdino`, and cleans up its processes and homes.
+
+```sh
+# From the repository root; build using the repository's normal cargo configuration.
+cargo build -p rushdino-server
+npm --prefix web run build
+python3 web/scripts/smoke.py
+python3 web/scripts/smoke.py --dev
+```
+
+`--dev` verifies the actual Vite/React development server and its signed proxy. `CHROME` can point to another compatible Chrome executable; the default is `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`. `RUSHDINO_WEB_SMOKE_BINARY` can select an already-built Rust server. Evidence is written under `dist/web-smoke/<run>/`: assertions, screenshots at 1180×780 and 390×844, and runtime logs. See [QA.md](QA.md) for contract ownership, checks and visual decisions.
+
+`RUSHDINO_WEB_VITE_PORT` changes the development frontend port (default `5173`); both frontend and gateway use strict port selection. The scripts do not modify the operator's default runtime home or provision provider credentials automatically. After starting a fresh backend, add a provider in Settings before using Main.

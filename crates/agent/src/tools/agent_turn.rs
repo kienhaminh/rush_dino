@@ -13,6 +13,7 @@ use rushdino_providers::{types::ChatResponse, Provider};
 use crate::{
     agent_manager::AgentManager,
     conversation::ConversationManager,
+    conversation_completion::{TranscriptPolicy, TurnCompletion},
     engine::AgentConfig,
     epoch::{history_ids, prompt_snapshot, EpochSnapshot, EpochStore, PromptVariant},
     memory::MemoryManager,
@@ -47,6 +48,22 @@ pub(crate) async fn run_agent_turn(
     origin: crate::spend::Origin,
     span: SpanStart<'_>,
 ) -> Result<ChatResponse> {
+    let trace = ctx.spans.nested(span);
+    let result = run_agent_turn_traced(ctx, conversation_id, input, origin, trace.clone()).await;
+    match &result {
+        Ok(response) => trace.finish_ok(Some(&response.content)),
+        Err(error) => trace.finish_error(Some(&error.to_string())),
+    }
+    result
+}
+
+pub(crate) async fn run_agent_turn_traced(
+    ctx: &AgentTurnCtx,
+    conversation_id: &str,
+    input: &str,
+    origin: crate::spend::Origin,
+    trace: Arc<crate::tracing::TraceContext>,
+) -> Result<ChatResponse> {
     let ctx = AgentTurnCtx {
         provider: crate::model_choice::current_provider().unwrap_or_else(|| ctx.provider.clone()),
         ..ctx.clone()
@@ -56,7 +73,7 @@ pub(crate) async fn run_agent_turn(
         Some(crate::project_scope::of_conversation(
             conversation.project_id,
         )),
-        run_scoped_agent_turn(&ctx, conversation_id, input, origin, span),
+        run_scoped_agent_turn(&ctx, conversation_id, input, origin, trace),
     )
     .await
 }
@@ -66,7 +83,7 @@ async fn run_scoped_agent_turn(
     conversation_id: &str,
     input: &str,
     origin: crate::spend::Origin,
-    span: SpanStart<'_>,
+    trace: Arc<crate::tracing::TraceContext>,
 ) -> Result<ChatResponse> {
     let registry = ctx
         .registry
@@ -76,24 +93,27 @@ async fn run_scoped_agent_turn(
         .session_ctx
         .upgrade()
         .ok_or_else(|| AppError::Agent("session context unavailable".to_owned()))?;
+    let model = ctx
+        .config
+        .model_override
+        .as_deref()
+        .unwrap_or_else(|| ctx.provider.model());
     let mut messages = ctx
         .conversation
-        .get_messages(conversation_id)
-        .await
-        .unwrap_or_default();
+        .context_messages(conversation_id, model)
+        .await?;
     let fresh = agent_turn_snapshot(ctx, &session_ctx).await;
     let epoch = ctx
         .epochs
         .conversation_epoch(conversation_id, PromptVariant::AgentTurn, fresh)
         .await?;
     messages.insert(0, epoch.system_message());
-    let persisted = history_ids(&messages);
     let user_message = Message::new(Uuid::new_v4().to_string(), Role::User, input.to_owned());
-    let user_message_id = user_message.id.clone();
     ctx.conversation
         .save_message(conversation_id, &user_message)
         .await?;
     messages.push(user_message);
+    let opening_ids = history_ids(&messages);
     let parent_ctx = current_tool_execution_context().unwrap_or(ToolExecutionContext {
         actor_id: "main".to_owned(),
         session_id: None,
@@ -111,7 +131,6 @@ async fn run_scoped_agent_turn(
         delegation_depth: parent_ctx.delegation_depth.saturating_add(1),
         ..parent_ctx
     };
-    let trace = ctx.spans.nested(span);
     trace.bind_epoch(&epoch.id);
     let purpose = match origin {
         crate::spend::Origin::Cron => Purpose::Cron,
@@ -128,7 +147,7 @@ async fn run_scoped_agent_turn(
                 Box::pin(run_react_loop(
                     ctx.provider.clone(),
                     registry,
-                    session_ctx,
+                    session_ctx.clone(),
                     messages,
                     &ctx.config,
                     None,
@@ -139,35 +158,25 @@ async fn run_scoped_agent_turn(
         ),
     )
     .await;
-    match &result {
-        Ok((response, _, _)) => trace.finish_ok(Some(&response.content)),
-        Err(err) => trace.finish_error(Some(&err.to_string())),
-    }
     let (response, all_messages, _timing) = result?;
-    let dropped: Vec<String> = persisted
-        .into_iter()
-        .filter(|id| !all_messages.iter().any(|m| &m.id == id))
-        .collect();
-    if !dropped.is_empty() {
-        ctx.conversation
-            .delete_messages_by_ids(conversation_id, &dropped)
-            .await?;
-        if let Some(session_ctx) = ctx.session_ctx.upgrade() {
-            let fresh = agent_turn_snapshot(ctx, &session_ctx).await;
-            ctx.epochs
-                .rebind_conversation(conversation_id, PromptVariant::AgentTurn, fresh)
-                .await?;
-        }
-    }
-    let start = all_messages
-        .iter()
-        .position(|m| m.id == user_message_id)
-        .map_or(all_messages.len(), |i| i + 1);
-    for message in &all_messages[start..] {
-        ctx.conversation
-            .save_message(conversation_id, message)
-            .await?;
-    }
+    ctx.conversation
+        .complete_turn(
+            conversation_id,
+            TurnCompletion {
+                opening_ids: &opening_ids,
+                messages: &all_messages,
+                transcript: TranscriptPolicy::Preserve {
+                    suppressed_reply: None,
+                },
+            },
+            async {
+                Ok(Some((
+                    PromptVariant::AgentTurn,
+                    agent_turn_snapshot(ctx, &session_ctx).await,
+                )))
+            },
+        )
+        .await?;
     Ok(response)
 }
 

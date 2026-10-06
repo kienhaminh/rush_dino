@@ -41,15 +41,11 @@ enum Command {
     Uninstall,
     Sessions(commands::sessions::SessionsArgs),
     Agents(commands::agents::AgentsArgs),
-    Plan(commands::plan::PlanArgs),
+    Workflow(commands::workflow::WorkflowArgs),
     Cron(commands::cron::CronArgs),
     /// Halt or resume all autonomous work; works while the server is down
     KillSwitch(commands::kill_switch::KillSwitchArgs),
 }
-
-#[cfg(test)]
-#[path = "main_tests.rs"]
-mod tests;
 
 #[tokio::main]
 async fn main() {
@@ -87,7 +83,7 @@ async fn run() -> Result<()> {
         Command::Uninstall => commands::uninstall::run().await,
         Command::Sessions(args) => commands::sessions::run(args).await,
         Command::Agents(args) => commands::agents::run(args).await,
-        Command::Plan(args) => commands::plan::run(args).await,
+        Command::Workflow(args) => commands::workflow::run(args).await,
         Command::Cron(args) => commands::cron::run(args).await,
         Command::KillSwitch(args) => commands::kill_switch::run(args).await,
     }

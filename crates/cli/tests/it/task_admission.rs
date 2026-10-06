@@ -814,6 +814,20 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
         .invoke("exec.task", 1, json!({"mode": "reasoning"}))
         .await;
     assert_eq!(after["data"]["pinned"], pinned, "{after}");
+    let (_, pending) = http
+        .post(
+            "/api/commands/v1/tasks",
+            &admission(&uuid::Uuid::new_v4().to_string(), quiet.clone()),
+        )
+        .await;
+    assert_eq!(
+        pending["data"]["pinned"]["epochId"], pinned["epochId"],
+        "admission in the same context keeps the bound prompt: {pending}"
+    );
+    rushdino_agent::conversation::ConversationManager::new(Arc::new(db.clone()))
+        .reset_conversation(&c1)
+        .await
+        .expect("reset context without deleting task evidence");
     let (_, next) = http
         .post(
             "/api/commands/v1/tasks",
@@ -822,12 +836,12 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
         .await;
     assert_ne!(
         next["data"]["pinned"]["epochId"], pinned["epochId"],
-        "a task admitted after the edit pins the new prompt: {next}"
+        "admission after context reset pins the new prompt: {next}"
     );
     ev.record(
         "A28.epoch",
         "http",
-        json!({"pinned": pinned, "next": next["data"]["pinned"]}),
+        json!({"pinned": pinned, "pending": pending["data"]["pinned"], "next": next["data"]["pinned"]}),
     );
 
     // Atomic admission limit.
@@ -985,7 +999,7 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     assert_eq!(status, 409, "{over}");
     assert_error(&over, "budget_exceeded");
 
-    // Plain project Activity (no Plan, no task) is attributed too.
+    // Plain project Activity (no Workflow, no task) is attributed too.
     let (status, plain) = http
         .post(
             "/api/runs",

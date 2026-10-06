@@ -194,7 +194,7 @@ private func projectPmRoundTrip(_ api: APIClient) async throws {
     _ = try await api.getJSON("\(runPath)/wait?timeout_ms=10000&require_terminal=true")
     let detail = try await api.getProject(alpha.id)
     guard detail.conversations.isEmpty, detail.activity.map(\.id) == [runID],
-          detail.activity.allSatisfy({ $0.conversationId == main }), detail.plans.isEmpty else {
+          detail.activity.allSatisfy({ $0.conversationId == main }), detail.workflows.isEmpty else {
         throw APIError(message: "project PM: incorrect Activity or extra user chat")
     }
     try await api.deleteProject(alpha.id)

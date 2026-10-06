@@ -41,7 +41,7 @@ pub struct CleanupSummary {
 const CANDIDATES: &str = r#"
 WITH protected(epoch_id) AS (
     SELECT epoch_id FROM conversation_epochs
-    UNION SELECT epoch_id FROM plan_run_epochs
+    UNION SELECT epoch_id FROM workflow_run_epochs
     UNION SELECT epoch_id FROM command_tasks WHERE epoch_id IS NOT NULL
     UNION SELECT epoch_id FROM variants
     UNION SELECT epoch_id FROM trace_spans WHERE epoch_id IS NOT NULL

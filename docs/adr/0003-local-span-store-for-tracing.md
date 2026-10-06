@@ -2,7 +2,7 @@
 
 Status: accepted
 
-Every unit of work is recorded as a tree of spans in the local SQLite database: user request → Main routing → PM decision → delegation or Plan run → node attempt → individual LLM and tool calls, each with tokens, latency, error, and truncated input/output. Quality control, Issues, bottleneck detection, and self-improvement all query this store directly, so it must be local and queryable, not an export.
+Every unit of work is recorded as a tree of spans in the local SQLite database: user request → Main routing → PM decision → delegation or Workflow run → node attempt → individual LLM and tool calls, each with tokens, latency, error, and truncated input/output. Quality control, Issues, bottleneck detection, and self-improvement all query this store directly, so it must be local and queryable, not an export.
 
 ## Considered Options
 

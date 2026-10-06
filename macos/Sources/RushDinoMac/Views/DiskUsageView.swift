@@ -110,12 +110,18 @@ struct DiskUsageView: View {
         .frame(minHeight: 24)
     }
 
+    @ViewBuilder
     private func crumb(_ title: String, path: String, current: Bool) -> some View {
-        Button(title) { store.openDiskFolder(path) }
-            .buttonStyle(.plain)
-            .font(.system(size: Theme.secondary, weight: current ? .semibold : .regular))
-            .foregroundStyle(current ? Theme.text : Theme.textSubtle)
-            .disabled(current)
+        if current {
+            Text(title)
+                .font(.system(size: Theme.secondary, weight: .semibold))
+                .foregroundStyle(Theme.text)
+        } else {
+            Button(title) { store.openDiskFolder(path) }
+                .buttonStyle(.plain)
+                .font(.system(size: Theme.secondary, weight: .regular))
+                .foregroundStyle(Theme.textSubtle)
+        }
     }
 
     private func summary(_ listing: DiskUsageListing) -> some View {

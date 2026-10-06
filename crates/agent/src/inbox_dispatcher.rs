@@ -14,8 +14,9 @@ use crate::{
     agent_message_store::{AgentMessage, AgentMessageState, AgentMessageStore},
     agent_run_prompt::agent_run_messages,
     agent_task_memory::AgentTaskMemory,
+    conversation_completion::{TranscriptPolicy, TurnCompletion},
     engine::AgentConfig,
-    epoch::{history_compacted, history_ids, PromptVariant},
+    epoch::{history_ids, PromptVariant},
     react_loop::run_react_loop,
     tools::{
         agent_turn::{agent_turn_snapshot, AgentTurnCtx},
@@ -379,13 +380,11 @@ impl InboxDispatcher {
             user_content.clone(),
         ));
         let opening = history_ids(&messages);
-        let mut saved = Vec::new();
         for opened in messages.iter().filter(|m| m.is_ephemeral != Some(true)) {
             self.turn
                 .conversation
                 .save_message(&conv_id, opened)
                 .await?;
-            saved.push(opened.id.clone());
         }
 
         let child_ctx = ToolExecutionContext {
@@ -450,37 +449,30 @@ impl InboxDispatcher {
             }
             None => run.await,
         };
-        match &result {
-            Ok((response, _, _)) => trace.finish_ok(Some(&response.content)),
-            Err(err) => trace.finish_error(Some(&err.to_string())),
+        if let Err(error) = &result {
+            trace.finish_error(Some(&error.to_string()));
         }
         let (response, all_messages, _timing) = result?;
 
-        if history_compacted(&opening, &all_messages) {
-            let fresh = agent_turn_snapshot(&self.turn, &session_ctx).await;
-            self.turn
-                .epochs
-                .rebind_conversation(&conv_id, PromptVariant::AgentTurn, fresh)
-                .await?;
-        }
-        for conversation_message in all_messages
-            .iter()
-            .filter(|m| m.is_ephemeral != Some(true) && !saved.contains(&m.id))
-        {
-            if let Err(e) = self
-                .turn
-                .conversation
-                .save_message(&conv_id, conversation_message)
-                .await
-            {
-                tracing::warn!(
-                    agent = agent_name,
-                    conv_id = %conv_id,
-                    error = %e,
-                    "failed to persist inbox conversation message"
-                );
-            }
-        }
+        self.turn
+            .conversation
+            .complete_turn(
+                &conv_id,
+                TurnCompletion {
+                    opening_ids: &opening,
+                    messages: &all_messages,
+                    transcript: TranscriptPolicy::Append,
+                },
+                async {
+                    Ok(Some((
+                        PromptVariant::AgentTurn,
+                        agent_turn_snapshot(&self.turn, &session_ctx).await,
+                    )))
+                },
+            )
+            .await
+            .inspect_err(|error| trace.finish_error(Some(&error.to_string())))?;
+        trace.finish_ok(Some(&response.content));
 
         self.store.mark_processed(&message.id).await?;
         self.store

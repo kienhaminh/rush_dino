@@ -96,7 +96,7 @@ async fn upsert_skill(api: &Signed, description: &str) {
 }
 
 #[tokio::test]
-async fn editing_a_skill_and_sending_a_message_diffs_that_skill_with_its_token_delta() {
+async fn editing_a_skill_and_resetting_context_diffs_that_skill_with_its_token_delta() {
     let home = tempfile::tempdir().expect("temp home");
     let api = start(home.path()).await;
     let pool = open_db(home.path()).await;
@@ -112,6 +112,10 @@ async fn editing_a_skill_and_sending_a_message_diffs_that_skill_with_its_token_d
     assert_eq!(unchanged["epochId"], first.as_str(), "{unchanged}");
 
     upsert_skill(&api, LONG).await;
+    let pending = api.get("/api/conversations/desktop").await;
+    assert_eq!(pending["epochId"], first.as_str());
+    assert_eq!(pending["pendingChanges"], true);
+    api.post("/api/sessions/desktop/reset", json!({})).await;
     api.turn("desktop", "Say hello again.").await;
     let second = api.get("/api/conversations/desktop").await["epochId"]
         .as_str()

@@ -2,7 +2,7 @@ import AppKit
 import RushDinoCore
 import SwiftUI
 
-/// Project page: header, tabs, and the Overview, Plans, Library and Activity of one Project.
+/// Project page: header, tabs, and the Overview, Workflows, Library and Activity of one Project.
 @MainActor
 struct ProjectWorkspaceView: View {
     @Bindable var store: AppStore
@@ -12,14 +12,14 @@ struct ProjectWorkspaceView: View {
     @State private var tab: ProjectTab = .overview
     @State private var showingEditSheet = false
     @State private var showingLinkSheet = false
-    @State private var pendingUnlink: PlanSummary?
+    @State private var pendingUnlink: WorkflowSummary?
 
     private var project: ProjectSummary? {
         store.projectDetail?.project ?? store.projects.first { $0.id == projectID }
     }
 
-    private var plans: [PlanSummary] {
-        store.projectDetail?.plans ?? store.projectPlans
+    private var workflows: [WorkflowSummary] {
+        store.projectDetail?.workflows ?? store.projectWorkflows
     }
 
     var body: some View {
@@ -57,23 +57,23 @@ struct ProjectWorkspaceView: View {
             }
         }
         .sheet(isPresented: $showingLinkSheet) {
-            LinkPlanSheet(store: store, projectID: projectID, isPresented: $showingLinkSheet)
+            LinkWorkflowSheet(store: store, projectID: projectID, isPresented: $showingLinkSheet)
                 .hintHost()
         }
         .confirmationDialog(
-            "Unlink this plan?",
+            "Unlink this workflow?",
             isPresented: Binding(
                 get: { pendingUnlink != nil },
                 set: { if !$0 { pendingUnlink = nil } }
             ),
             titleVisibility: .visible,
             presenting: pendingUnlink
-        ) { plan in
+        ) { workflow in
             Button("Unlink", role: .destructive) {
-                Task { await store.unlinkPlanFromProject(projectID: projectID, planID: plan.planId) }
+                Task { await store.unlinkWorkflowFromProject(projectID: projectID, workflowID: workflow.workflowId) }
             }
         } message: { _ in
-            Text("The plan keeps running; it just leaves this project.")
+            Text("The workflow keeps running; it just leaves this project.")
         }
     }
 
@@ -133,8 +133,8 @@ struct ProjectWorkspaceView: View {
                         }
                         .disabled(store.projectCommandPending)
                     }
-                    Button("Link Plan") { showingLinkSheet = true }
-                        .help("Link a plan")
+                    Button("Link Workflow") { showingLinkSheet = true }
+                        .help("Link a workflow")
                     Button {
                         store.revealMainChat()
                     } label: {
@@ -189,7 +189,7 @@ struct ProjectWorkspaceView: View {
 
     private var tabs: some View {
         VStack(spacing: 0) {
-            ProjectTabBar(selection: $tab, counts: [.plans: plans.count])
+            ProjectTabBar(selection: $tab, counts: [.workflows: workflows.count])
                 .padding(.horizontal, 24)
                 .padding(.top, 14)
                 .padding(.bottom, 10)
@@ -201,9 +201,9 @@ struct ProjectWorkspaceView: View {
     @ViewBuilder private func content(_ project: ProjectSummary) -> some View {
         switch tab {
         case .overview:
-            ProjectOverviewTab(store: store, project: project, plans: plans, select: { tab = $0 }, unlink: { pendingUnlink = $0 })
-        case .plans:
-            ProjectPlansTab(store: store, project: project, plans: plans, unlink: { pendingUnlink = $0 })
+            ProjectOverviewTab(store: store, project: project, workflows: workflows, select: { tab = $0 }, unlink: { pendingUnlink = $0 })
+        case .workflows:
+            ProjectWorkflowsTab(store: store, project: project, workflows: workflows, unlink: { pendingUnlink = $0 })
         case .library:
             ProjectLibraryTab(store: store, project: project)
         case .activity:

@@ -35,7 +35,7 @@ func chatHandoffsRoundTrip(_ store: AppStore, api: APIClient) async throws -> JS
     }
     guard let mainSocket = store.socket else { throw APIError(message: "main chat: socket missing before background work") }
     store.composerText = "Keep this Main draft"
-    store.selection = .workspace(.plans)
+    store.selection = .workspace(.workflows)
     store.agentChatVisible = false
     let generalPrompt = "Review the local workspace in a background session."
     guard let generalRun = await store.startBackgroundAction(prompt: generalPrompt, title: "Machine review", kind: .machineReview) else {
@@ -52,7 +52,7 @@ func chatHandoffsRoundTrip(_ store: AppStore, api: APIClient) async throws -> JS
     let mainAfterGeneral = try await api.getConversation(main)
     guard generalFinished["state"]?.stringValue == "completed",
           generalRun.conversationId == generalSession,
-          store.selection == .workspace(.plans), store.selectedConversationID == main,
+          store.selection == .workspace(.workflows), store.selectedConversationID == main,
           store.messages == originalMessages, store.composerText == "Keep this Main draft",
           store.socket === mainSocket, !store.isSending,
           mainAfterGeneral.messages == originalMain.messages else {
@@ -112,7 +112,7 @@ func chatHandoffsRoundTrip(_ store: AppStore, api: APIClient) async throws -> JS
     store.selectedBackgroundRunID = nil
 
     store.composerText = "Keep this Main draft"
-    for page in [Destination.plans, .machine, .agents] {
+    for page in [Destination.workflows, .machine, .agents] {
       store.loadDestination(page)
       store.openMainChat()
       guard store.selectedConversationID == main, store.composerText == "Keep this Main draft",
@@ -120,11 +120,11 @@ func chatHandoffsRoundTrip(_ store: AppStore, api: APIClient) async throws -> JS
         throw APIError(message: "main chat: navigation lost Main history or its draft")
       }
     }
-    store.loadDestination(.plans)
+    store.loadDestination(.workflows)
     let mainMessages = store.messages
     store.openSourceConversation(main)
     guard store.sourceConversation?.id == main, store.selectedConversationID == main,
-          store.selection == .workspace(.plans), store.messages == mainMessages,
+          store.selection == .workspace(.workflows), store.messages == mainMessages,
           store.composerText == "Keep this Main draft", store.socket === mainSocket else {
         throw APIError(message: "main chat: inspecting a source replaced Main's session, draft or socket")
     }

@@ -8,7 +8,7 @@ pub mod shell_run;
 pub mod signed;
 pub mod spec_flow;
 pub mod tool_llm;
-pub mod two_part_plan;
+pub mod two_part_workflow;
 
 pub fn is_runtime_context(message: &serde_json::Value) -> bool {
     let content = &message["content"];
@@ -42,7 +42,7 @@ pub async fn build_test_app_with_state(
     std::fs::write(
         home.join("agents").join("software-engineer.md"),
         "---\nname: software-engineer\ndescription: Offline smoke agent\n---\n\nYou are the offline smoke-test agent.\n",
-    ).expect("seed default plan agent");
+    ).expect("seed default workflow agent");
     let config_path = home.join("config.toml");
     let credentials_path = home.join("credentials.toml");
     config.save_to_path(&config_path).expect("save config");

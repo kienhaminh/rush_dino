@@ -257,10 +257,10 @@ public struct InputRequest: Decodable, Identifiable, Hashable, Sendable {
 
 /// Sidebar navigation destinations (workspace sections).
 public enum Destination: String, CaseIterable, Hashable, Sendable {
-    case chat, search, automations, agents, skills, sessions, plans, brain, learning, experiments, machine
+    case chat, search, automations, agents, skills, sessions, workflows, brain, learning, experiments, machine
 
     /// Sections listed under the chat row, in sidebar order.
-    public static let sections: [Destination] = [.plans] + workspaceSections
+    public static let sections: [Destination] = [.workflows] + workspaceSections
 
     /// Sections under the sidebar's Workspace heading.
     public static let workspaceSections: [Destination] = [
@@ -275,7 +275,7 @@ public enum Destination: String, CaseIterable, Hashable, Sendable {
         case .agents: "Agents"
         case .skills: "Skills"
         case .sessions: "Agent Sessions"
-        case .plans: "Plans"
+        case .workflows: "Workflows"
         case .brain: "Brain"
         case .learning: "Learning"
         case .experiments: "Experiments"
@@ -292,7 +292,7 @@ public enum Destination: String, CaseIterable, Hashable, Sendable {
         case .agents: "person.2"
         case .skills: "curlybraces"
         case .sessions: "tray"
-        case .plans: "arrow.triangle.branch"
+        case .workflows: "arrow.triangle.branch"
         case .brain: "brain"
         case .learning: "sparkles"
         case .experiments: "flask"
@@ -305,7 +305,7 @@ public enum Destination: String, CaseIterable, Hashable, Sendable {
         switch self {
         case .agents: "/api/agents"
         case .sessions: "/api/agent-sessions"
-        case .plans: "/api/plans"
+        case .workflows: "/api/workflows"
         case .skills, .brain, .learning, .experiments, .machine: nil
         case .automations: "/api/cron"
         case .chat, .search: nil

@@ -421,7 +421,7 @@ fn verdict(origin: Origin, exceeded: bool) -> Decision {
     }
 }
 
-/// The Project a call counts against: a Plan's linked Project, a command
+/// The Project a call counts against: a Workflow's linked Project, a command
 /// task's Project, or the Project a conversation is bound to.
 async fn project_of(
     tx: &mut Transaction<'_, Sqlite>,
@@ -431,7 +431,7 @@ async fn project_of(
         return Ok(None);
     };
     Ok(match request.origin {
-        Origin::PlanNode => {
+        Origin::WorkflowNode => {
             sqlx::query_scalar(
                 "SELECT COALESCE( \
                    (SELECT project_id FROM work_project_context WHERE work_id=?), \

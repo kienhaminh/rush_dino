@@ -35,6 +35,8 @@ impl crate::engine::AgentEngine {
                 origin: RunOriginMetadata {
                     source: Some("command_task".to_owned()),
                 },
+                parent_session_id: None,
+                parent_run_id: None,
             },
         )
         .await

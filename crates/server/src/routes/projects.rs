@@ -5,7 +5,7 @@ use axum::{
 };
 use chrono::Utc;
 use rushdino_common::{
-    models::LOCAL_CONVERSATION_OWNER_ID, orchestration::PlanGraph, AppError, Result,
+    models::LOCAL_CONVERSATION_OWNER_ID, orchestration::WorkflowGraph, AppError, Result,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -21,7 +21,7 @@ pub struct ProjectSummary {
     pub name: String,
     pub description: String,
     pub path: String,
-    pub plan_count: i64,
+    pub workflow_count: i64,
     pub pm_agent_id: Option<String>,
     pub pm_state: Option<String>,
     pub daily_usd_cap: Option<f64>,
@@ -61,8 +61,8 @@ pub struct UpdateProjectRequest {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct LinkPlanRequest {
-    pub plan_id: String,
+pub struct LinkWorkflowRequest {
+    pub workflow_id: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -94,7 +94,7 @@ pub async fn list_projects(State(state): State<AppState>) -> Result<Json<Value>>
             name: r.get("name"),
             description: r.get("description"),
             path: r.get("path"),
-            plan_count: r.get("workflow_count"),
+            workflow_count: r.get("workflow_count"),
             pm_agent_id: r.get("pm_agent_id"),
             pm_state: r.get("pm_state"),
             daily_usd_cap: r.get("daily_usd"),
@@ -167,7 +167,7 @@ pub async fn create_project(
         name,
         description,
         path,
-        plan_count: 0,
+        workflow_count: 0,
         pm_agent_id: Some(pm.agent_id),
         pm_state: Some(pm.state),
         daily_usd_cap,
@@ -224,7 +224,7 @@ pub async fn get_project(
         "name": row.get::<String, _>("name"),
         "description": row.get::<String, _>("description"),
         "path": row.get::<String, _>("path"),
-        "planCount": row.get::<i64, _>("workflow_count"),
+        "workflowCount": row.get::<i64, _>("workflow_count"),
         "pmAgentId": pm.as_ref().map(|p| &p.agent_id),
         "pmState": pm.as_ref().map(|p| &p.state),
         "dailyUsdCap": daily_usd_cap,
@@ -233,7 +233,7 @@ pub async fn get_project(
         "updatedAt": row.get::<String, _>("updated_at"),
     });
 
-    let plan_rows = sqlx::query(
+    let workflow_rows = sqlx::query(
         "SELECT w.work_id, w.conversation_id, w.state, w.reason, w.work_version,
                 w.revision_id, w.created_at, w.updated_at, g.graph_json
          FROM works w
@@ -246,17 +246,17 @@ pub async fn get_project(
     .fetch_all(pool.as_ref())
     .await?;
 
-    let plans: Vec<Value> = plan_rows
+    let workflows: Vec<Value> = workflow_rows
         .into_iter()
         .filter_map(|r| {
             let graph_json: String = r.get("graph_json");
-            let graph: PlanGraph = serde_json::from_str(&graph_json).ok()?;
+            let graph: WorkflowGraph = serde_json::from_str(&graph_json).ok()?;
             Some(json!({
-                "planId": r.get::<String, _>("work_id"),
+                "workflowId": r.get::<String, _>("work_id"),
                 "objective": graph.objective,
                 "state": r.get::<String, _>("state"),
                 "reason": r.get::<String, _>("reason"),
-                "planVersion": r.get::<i64, _>("work_version"),
+                "workflowVersion": r.get::<i64, _>("work_version"),
                 "revisionId": r.get::<String, _>("revision_id"),
                 "conversationId": r.get::<Option<String>, _>("conversation_id"),
                 "createdAt": r.get::<String, _>("created_at"),
@@ -273,13 +273,13 @@ pub async fn get_project(
 
     Ok(Json(json!({
         "project": project,
-        "plans": plans,
+        "workflows": workflows,
         "conversations": conversations,
         "activity": activity,
     })))
 }
 
-/// Recent runs in the project's bound conversations, Plan or not, with
+/// Recent runs in the project's bound conversations, Workflow or not, with
 /// the command task a run carries and its execution counts.
 async fn project_activity(pool: &sqlx::SqlitePool, project_id: &str) -> Result<Vec<Value>> {
     let rows = sqlx::query(
@@ -386,7 +386,7 @@ pub async fn update_project(
     let mut name: String = project.get("name");
     let mut description: String = project.get("description");
     let mut path: String = project.get("path");
-    let plan_count: i64 = project.get("workflow_count");
+    let workflow_count: i64 = project.get("workflow_count");
     let created_at: String = project.get("created_at");
 
     if let Some(n) = payload.name {
@@ -445,7 +445,7 @@ pub async fn update_project(
         name,
         description,
         path,
-        plan_count,
+        workflow_count,
         pm_agent_id: pm.as_ref().map(|p| p.agent_id.clone()),
         pm_state: pm.map(|p| p.state),
         daily_usd_cap,
@@ -464,7 +464,7 @@ pub async fn delete_project(
         .bind(&id).bind(&id).fetch_one(&mut *tx).await?;
     if active {
         return Err(AppError::Conflict(
-            "Stop this Project's active runs and Plans before deleting it".into(),
+            "Stop this Project's active runs and Workflows before deleting it".into(),
         ));
     }
     let members: Vec<String> = sqlx::query_scalar(
@@ -620,7 +620,7 @@ pub async fn delete_project_folder(
     Ok(Json(json!({ "ok": true })))
 }
 
-pub async fn list_project_plans(
+pub async fn list_project_workflows(
     Path(id): Path<String>,
     State(state): State<AppState>,
 ) -> Result<Json<Value>> {
@@ -644,13 +644,13 @@ pub async fn list_project_plans(
         .into_iter()
         .filter_map(|r| {
             let graph_json: String = r.get("graph_json");
-            let graph: PlanGraph = serde_json::from_str(&graph_json).ok()?;
+            let graph: WorkflowGraph = serde_json::from_str(&graph_json).ok()?;
             Some(json!({
-                "planId": r.get::<String, _>("work_id"),
+                "workflowId": r.get::<String, _>("work_id"),
                 "objective": graph.objective,
                 "state": r.get::<String, _>("state"),
                 "reason": r.get::<String, _>("reason"),
-                "planVersion": r.get::<i64, _>("work_version"),
+                "workflowVersion": r.get::<i64, _>("work_version"),
                 "revisionId": r.get::<String, _>("revision_id"),
                 "conversationId": r.get::<Option<String>, _>("conversation_id"),
                 "createdAt": r.get::<String, _>("created_at"),
@@ -662,23 +662,23 @@ pub async fn list_project_plans(
     Ok(Json(json!({ "items": items })))
 }
 
-pub async fn link_project_plan(
+pub async fn link_project_workflow(
     Path(id): Path<String>,
     State(state): State<AppState>,
-    Json(payload): Json<LinkPlanRequest>,
+    Json(payload): Json<LinkWorkflowRequest>,
 ) -> Result<Json<Value>> {
     let pool = state.pool();
     ensure_project(pool.as_ref(), &id).await?;
 
-    let plan_exists: bool =
+    let workflow_exists: bool =
         sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM works WHERE work_id = ?)")
-            .bind(&payload.plan_id)
+            .bind(&payload.workflow_id)
             .fetch_one(pool.as_ref())
             .await?;
-    if !plan_exists {
+    if !workflow_exists {
         return Err(AppError::NotFound(format!(
-            "plan {} not found",
-            payload.plan_id
+            "Workflow {} not found",
+            payload.workflow_id
         )));
     }
 
@@ -687,7 +687,7 @@ pub async fn link_project_plan(
         "INSERT OR IGNORE INTO project_workflows (project_id, work_id, created_at) VALUES (?, ?, ?)",
     )
     .bind(&id)
-    .bind(&payload.plan_id)
+    .bind(&payload.workflow_id)
     .bind(&now)
     .execute(pool.as_ref())
     .await?;
@@ -695,14 +695,14 @@ pub async fn link_project_plan(
     Ok(Json(json!({ "ok": true })))
 }
 
-pub async fn unlink_project_plan(
-    Path((id, plan_id)): Path<(String, String)>,
+pub async fn unlink_project_workflow(
+    Path((id, workflow_id)): Path<(String, String)>,
     State(state): State<AppState>,
 ) -> Result<Json<Value>> {
     let pool = state.pool();
     sqlx::query("DELETE FROM project_workflows WHERE project_id = ? AND work_id = ?")
         .bind(&id)
-        .bind(&plan_id)
+        .bind(&workflow_id)
         .execute(pool.as_ref())
         .await?;
 

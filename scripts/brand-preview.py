@@ -159,7 +159,7 @@ def specimen(mode, native=False):
     <div class="row"><button class="btn primary">Approve once</button><button class="btn">Deny</button></div>
   </div>
   <div class="card">
-    <div class="eyebrow">Plan · 3 of 5 steps</div>
+    <div class="eyebrow">Workflow · 3 of 5 steps</div>
     <div class="step"><span class="dot" style="background:var(--success)"></span>Read the failing test</div>
     <div class="step"><span class="dot live" style="background:var(--accent)"></span>Patch the parser</div>
     <div class="step muted"><span class="dot" style="background:var(--borderStrong)"></span>Run the CI gate</div>

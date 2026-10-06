@@ -23,7 +23,7 @@ pub fn spawn_cron_runtime(runtime_state: Arc<RuntimeState>) {
     });
 }
 
-/// One scheduler pass: settles scheduled Plan receipts, then starts due jobs.
+/// One scheduler pass: settles scheduled Workflow receipts, then starts due jobs.
 pub async fn tick(engine: &Arc<AgentEngine>) {
     match engine.claim_due_cron_jobs(8).await {
         Ok(jobs) => {

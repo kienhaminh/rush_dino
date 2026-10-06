@@ -37,7 +37,7 @@ const AGENTS: Agent[] = [
   {
     id: "bronto",
     job: "Breaks big jobs into steps",
-    skills: ["plans", "schedules"],
+    skills: ["workflows", "schedules"],
     brief: "turns a goal into steps and tracks what's left.",
     x: 400,
     y: 230,

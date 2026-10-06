@@ -4,12 +4,12 @@
 //!   byte-identical system prompts and tools while the task history grows, and
 //!   their `llm_call` Spans share the desktop Epoch and one `prefixDigest`
 //!   without `cache_prefix_changed`;
-//! - an agent-file edit sets `pendingChanges`; the next message to Main takes it up under a new
-//!   Epoch, so the delegation it makes sends the edit, and the delegation after that is stable again;
+//! - an agent-file edit sets `pendingChanges`; ordinary delegations keep the old Epoch until reset,
+//!   then the edited prompt is used and remains stable;
 //! - delegating, inside one Main turn, to an agent that turn created fails with
 //!   `agent_not_in_epoch`; from the next turn it works;
 //! - two inbox messages to one agent reuse its Epoch; an edit to that agent reaches its next inbox
-//!   turn under a new Epoch, and the one after that keeps it.
+//!   turn after reset, and the one after that keeps it.
 //!
 //! Writes the evidence to `$CARGO_TARGET_TMPDIR/delegation_epochs.json`.
 //!
@@ -205,6 +205,12 @@ impl Harness {
             .await;
     }
 
+    async fn reset(&self, conversation: &str) {
+        self.api
+            .post(&format!("/api/sessions/{conversation}/reset"), json!({}))
+            .await;
+    }
+
     async fn delegate(&self, agent: &str, task: &str) -> Option<Value> {
         let before = self.mock.bodies("delegate").len();
         self.call("delegate", json!({"agent_name": agent, "task": task}))
@@ -306,6 +312,17 @@ async fn delegation(home: &Path) -> Value {
     let pending = h.epoch("/api/conversations/desktop").await;
     assert_eq!(pending["pendingChanges"], true, "{pending}");
     assert_eq!(pending["epochId"], epoch.as_str(), "{pending}");
+    let still_bound = h
+        .delegate("researcher", "task:3-before-reset")
+        .await
+        .expect("bound run");
+    assert!(!system_of(&still_bound).contains("PROMPT_V2"));
+    assert_eq!(
+        h.epoch("/api/conversations/desktop").await["epochId"],
+        epoch
+    );
+
+    h.reset("desktop").await;
     let edited = h.delegate("researcher", "task:3").await.expect("third run");
     assert!(system_of(&edited).contains("PROMPT_V2"), "edit not applied");
     let applied = h.epoch("/api/conversations/desktop").await;
@@ -329,17 +346,18 @@ async fn delegation(home: &Path) -> Value {
     h.call("spawn_agents", spawn).await;
     let refused = h.mock.last_tool_result();
     assert!(refused.contains("agent_not_in_epoch: late"), "{refused}");
+    h.reset("desktop").await;
     let late = h.delegate("late", "task:late").await.expect("late run");
     assert!(system_of(&late).contains("LATE_PROMPT"));
-    let after = h.llm_calls("researcher", 4).await;
-    assert_eq!(after[2]["epochId"], new_epoch.as_str(), "{}", after[2]);
+    let after = h.llm_calls("researcher", 5).await;
+    assert_eq!(after[3]["epochId"], new_epoch.as_str(), "{}", after[3]);
 
     json!({
         "desktopEpoch": epoch,
         "prefixDigest": calls[0]["attributes"]["prefixDigest"],
         "systemPromptBytes": system_of(&first).len(),
         "pendingAfterEdit": pending["pendingChanges"],
-        "editOnNextTurn": true,
+        "editAfterReset": true,
         "epochAfterEdit": new_epoch,
         "agentCreatedInTurnRefused": refused,
         "agentCreatedInTurnWorksNext": true,
@@ -368,6 +386,10 @@ async fn inbox(home: &Path) -> Value {
         );
     }
 
+    let old_prompt = h.send_inbox("three-before-reset").await;
+    assert!(!system_of(&old_prompt).contains("PROMPT_V2"));
+    assert_eq!(h.epoch(session).await["epochId"], bound["epochId"]);
+    h.api.post(&format!("{session}/reset"), json!({})).await;
     let third = h.send_inbox("three").await;
     assert!(system_of(&third).contains("PROMPT_V2"), "edit not applied");
     let rebound = h.epoch(session).await;
@@ -386,7 +408,7 @@ async fn inbox(home: &Path) -> Value {
         "sharedEpochCalls": calls.len(),
         "pendingAfterEdit": pending["pendingChanges"],
         "epochAfterEdit": rebound["epochId"],
-        "editOnNextTurn": true,
+        "editAfterReset": true,
     })
 }
 

@@ -11,7 +11,7 @@ pub enum Purpose {
     Compaction,
     KgExtraction,
     WebFetch,
-    PlanNode,
+    WorkflowNode,
     Verifier,
     Delegation,
     AgentTurn,
@@ -31,7 +31,7 @@ impl Purpose {
             Self::Compaction => "compaction",
             Self::KgExtraction => "kg_extraction",
             Self::WebFetch => "web_fetch",
-            Self::PlanNode => "plan_node",
+            Self::WorkflowNode => "workflow_node",
             Self::Verifier => "verifier",
             Self::Delegation => "delegation",
             Self::AgentTurn => "agent_turn",
@@ -61,7 +61,7 @@ impl Purpose {
             Origin::Delegation => Self::Delegation,
             Origin::Cron => Self::Cron,
             Origin::Inbox => Self::Inbox,
-            Origin::PlanNode => Self::PlanNode,
+            Origin::WorkflowNode => Self::WorkflowNode,
             Origin::Interactive | Origin::Background | Origin::Experiment | Origin::Task => {
                 Self::Chat
             }

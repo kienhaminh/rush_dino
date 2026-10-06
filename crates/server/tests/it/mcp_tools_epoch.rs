@@ -3,8 +3,8 @@
 //! provider record everything:
 //! - the provider request lists the discovered MCP tool;
 //! - turns with an unchanged MCP tool set keep `epochId` and byte-identical `tools`;
-//! - after the MCP server adds a tool and is rediscovered, the next turn has a
-//!   new `epochId`, and both the system prompt and `tools` name the new tool;
+//! - after the MCP server adds a tool and is rediscovered, ordinary turns keep
+//!   the bound `epochId`, prompt and `tools`; after reset, the new tool appears;
 //! - `/api/system/tools` lists MCP tools, and a model call runs on the MCP server.
 //!
 //! Writes the timeline to `$CARGO_TARGET_TMPDIR/mcp_tools_epoch.json`.
@@ -280,6 +280,15 @@ impl Harness {
             detail["epochId"].as_str().expect("epochId").to_owned(),
         )
     }
+
+    async fn reset(&self) {
+        self.request(
+            reqwest::Method::POST,
+            "/api/sessions/desktop/reset",
+            Some(json!({})),
+        )
+        .await;
+    }
 }
 
 #[tokio::test]
@@ -370,22 +379,30 @@ async fn mcp_tool_changes_cross_an_epoch_boundary() {
     h.wait_for_mcp_tools(2).await;
 
     let (third, epoch_three) = h.turn("third").await;
-    assert_ne!(
+    assert_eq!(
         epoch_three, epoch_two,
-        "MCP change did not rebind the epoch"
+        "MCP rediscovery refreshed a bound prompt before reset"
+    );
+    assert_eq!(system_of(&third), system_of(&second));
+
+    h.reset().await;
+    let (fourth, epoch_four) = h.turn("fourth").await;
+    assert_ne!(
+        epoch_four, epoch_three,
+        "reset did not rebind the prompt after MCP rediscovery"
     );
     assert!(
-        tool_names(&third).contains(&"probe__search".to_owned()),
-        "new MCP tool not sent: {:?}",
-        tool_names(&third)
+        tool_names(&fourth).contains(&"probe__search".to_owned()),
+        "new MCP tool not sent after reset: {:?}",
+        tool_names(&fourth)
     );
     assert!(
-        system_of(&third).contains("probe__search"),
+        system_of(&fourth).contains("probe__search"),
         "L1 tooling section missed the new MCP tool"
     );
-    let (fourth, epoch_four) = h.turn("fourth").await;
-    assert_eq!(epoch_four, epoch_three, "epoch changed twice");
-    assert_eq!(third["tools"], fourth["tools"]);
+    let (fifth, epoch_five) = h.turn("fifth").await;
+    assert_eq!(epoch_five, epoch_four, "epoch changed twice");
+    assert_eq!(fourth["tools"], fifth["tools"]);
 
     let registered = h
         .request(reqwest::Method::GET, "/api/system/tools", None)
@@ -427,8 +444,9 @@ async fn mcp_tool_changes_cross_an_epoch_boundary() {
 
     let artifact = json!({
         "toolsBeforeChange": tool_names(&first),
-        "toolsAfterChange": tool_names(&third),
-        "epochs": [epoch_one, epoch_two, epoch_three, epoch_four],
+        "toolsWhileBound": tool_names(&third),
+        "toolsAfterReset": tool_names(&fourth),
+        "epochs": [epoch_one, epoch_two, epoch_three, epoch_four, epoch_five],
         "systemNamesNewTool": true,
         "mcpCalls": calls,
     });

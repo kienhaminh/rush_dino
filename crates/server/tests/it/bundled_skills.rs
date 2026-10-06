@@ -94,7 +94,7 @@ fn turn_context(request: &Value) -> String {
                 || message["role"] == "developer"
                 || (message["role"] == "user"
                     && message["content"].as_str().is_some_and(|content| {
-                        content.contains("## Project\n") || content.contains("# Project Workflow")
+                        content.contains("## Project\n") || content.contains("# Project context")
                     }))
         })
         .filter_map(|message| message["content"].as_str())
@@ -325,7 +325,7 @@ async fn bundled_skills_install_with_suites_and_guide_the_pm() {
     let (project, pm_agent_id) = h.create_project("Alpha").await;
     let prompt = system_prompt(&h, &pm_agent_id).await;
     evidence.record("prompt.project", json!(prompt));
-    assert!(prompt.contains("# Project Workflow"), "{prompt}");
+    assert!(prompt.contains("# Project context"), "{prompt}");
     let managed = home.path().join("projects").join(&project).join("library");
     assert!(prompt.contains(&format!("`{}`", managed.display())));
     for skill in SPEC_SKILLS {
@@ -342,7 +342,7 @@ async fn bundled_skills_install_with_suites_and_guide_the_pm() {
     }
     assert!(prompt.contains("`specs`") && prompt.contains("`covers`"));
     let main = system_prompt(&h, rushdino_common::models::DESKTOP_CONVERSATION_ID).await;
-    assert!(!main.contains("# Project Workflow"));
+    assert!(!main.contains("# Project context"));
 
     // A restart keeps edits, restores deletions, and versions only changed Suites.
     let edited = std::fs::read_to_string(skills_dir.join("testing/SKILL.md"))

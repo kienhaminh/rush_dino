@@ -4,7 +4,7 @@
 //! - retention defaults to disabled, accepts 0..=36500, persists changes, and rejects negative, fractional, or excessive values;
 //! - the cleanup route ignores stale on-disk defaults after a config patch, or preview mutates the database;
 //! - the age cutoff uses last use, while a reused digest refreshes last_used_at;
-//! - old current bindings, recent history, Plan/task/Variant/trace references, and nested learning evidence fail to protect their Epoch;
+//! - old current bindings, recent history, Workflow/task/Variant/trace references, and nested learning evidence fail to protect their Epoch;
 //! - stale history remains after cleanup, an expired orphan survives, or a second cleanup is not idempotent;
 //! - status totals, unique protection counts, or logical snapshot byte counts diverge from the database;
 //! - status does not reflect deletions, GET rewrites the last-cleanup summary, or disabled cleanup overwrites it;
@@ -34,7 +34,7 @@ const CURRENT_BINDING: &str = "retention-current-binding";
 const RECENT_HISTORY: &str = "retention-recent-history";
 const STALE_HISTORY: &str = "retention-stale-history";
 const RECENTLY_USED: &str = "retention-recently-used";
-const PLAN_REFERENCE: &str = "retention-plan-reference";
+const PLAN_REFERENCE: &str = "retention-workflow-reference";
 const TASK_REFERENCE: &str = "retention-task-reference";
 const VARIANT_REFERENCE: &str = "retention-variant-reference";
 const TRACE_REFERENCE: &str = "retention-trace-reference";
@@ -209,13 +209,13 @@ async fn seed_references(pool: &sqlx::SqlitePool, project: &str, conversation: &
     }
 
     sqlx::query(
-        "INSERT INTO plan_run_epochs (plan_id,epoch_id,bound_at) VALUES ('retention-plan',?1,?2)",
+        "INSERT INTO workflow_run_epochs (workflow_id,epoch_id,bound_at) VALUES ('retention-workflow',?1,?2)",
     )
     .bind(PLAN_REFERENCE)
     .bind(&old)
     .execute(pool)
     .await
-    .expect("seed Plan reference");
+    .expect("seed Workflow reference");
     sqlx::query(
         "INSERT INTO command_tasks (id,owner_id,project_id,conversation_id,run_id,admitted_by,objective,mode,checks,candidates,state,version,max_admissions,admissions_used,deadline_at,catalog_version,catalog_hash,epoch_id,created_at,updated_at) \
          VALUES ('retention-task','local',?1,?2,'retention-task-run','operator','fixture','observe','[]','[]','expired',1,1,0,?3,1,'fixture',?4,?3,?3)",
@@ -274,7 +274,7 @@ fn reusable_snapshot() -> EpochSnapshot {
             l1_static: "retention capture fixture".to_owned(),
             l2_slow: String::new(),
             l3_fast: String::new(),
-            pinned: String::new(),
+            project_context: String::new(),
             learning: String::new(),
             team_learning: String::new(),
         },

@@ -86,7 +86,7 @@ pub struct AgentEngine {
     pub(crate) skill_manager: Arc<crate::skill_manager::SkillManager>,
     pub(crate) agent_manager: Arc<AgentManager>,
     pub(crate) cron_manager: Arc<CronManager>,
-    pub(crate) plan_broker: SharedSystemBroker,
+    pub(crate) workflow_broker: SharedSystemBroker,
     pub(crate) usage_metrics: Arc<UsageMetricsStore>,
     pub(crate) provider_name: String,
     pub(crate) auth_method: AuthMethod,
@@ -105,7 +105,6 @@ pub struct AgentEngine {
     pub(crate) spend: Arc<crate::spend::SpendLedger>,
     pub(crate) safety: Arc<crate::safety::Safety>,
     pub(crate) epochs: Arc<crate::epoch::EpochStore>,
-    pub(crate) pins: Arc<crate::library::pins::Pins>,
     pub(crate) experiments: Arc<crate::experiments::ExperimentStore>,
     pub(crate) trials: Arc<crate::experiments::TrialStore>,
     pub(crate) suites: Arc<crate::experiments::SuiteStore>,
@@ -211,7 +210,7 @@ impl AgentEngine {
             let _ = task.task.await;
             match sqlx::query_scalar::<_,String>("SELECT p.run_id FROM runtime_run_projects p JOIN runtime_runs r ON r.id=p.run_id WHERE r.source='project_pm' AND r.state NOT IN ('completed','failed','aborted')").fetch_all(self.pool.as_ref()).await {
                 Ok(runs) => for run in runs {
-                    if let Err(error) = self.plan_broker.discard_run_decisions(&run).await { tracing::warn!(%error, "Project decisions cleanup failed"); }
+                    if let Err(error) = self.workflow_broker.discard_run_decisions(&run).await { tracing::warn!(%error, "Project decisions cleanup failed"); }
                 },
                 Err(error) => tracing::warn!(%error, "Project run cleanup failed"),
             }
@@ -284,7 +283,7 @@ impl AgentEngine {
             skill_manager: deps.skill_manager,
             agent_manager: deps.agent_manager,
             cron_manager: deps.cron_manager,
-            plan_broker: deps.plan_broker,
+            workflow_broker: deps.workflow_broker,
             usage_metrics,
             provider_name,
             auth_method,
@@ -300,10 +299,6 @@ impl AgentEngine {
             spend,
             safety,
             epochs: deps.epochs,
-            pins: Arc::new(crate::library::pins::Pins::new(
-                (*deps.pool).clone(),
-                deps.home_dir.clone(),
-            )),
             experiments,
             trials,
             suites,

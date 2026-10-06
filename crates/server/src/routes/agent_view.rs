@@ -142,7 +142,3 @@ pub(super) fn agent_definition_path(agents_dir: &FsPath, agent_id: &str) -> Path
 
     md_path
 }
-
-#[cfg(test)]
-#[path = "agent_view_tests.rs"]
-mod tests;

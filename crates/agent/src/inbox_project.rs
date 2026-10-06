@@ -11,6 +11,7 @@ use tokio::sync::mpsc;
 use crate::{
     agent_message_store::AgentMessage,
     agent_run_prompt::agent_run_messages,
+    conversation_completion::{TranscriptPolicy, TurnCompletion},
     inbox_dispatcher::InboxDispatcher,
     project_requests::{ProjectRequests, ProjectRun},
     project_scope::ProjectScope,
@@ -168,31 +169,27 @@ impl InboxDispatcher {
             .join(&binding.agent_id)
             .join("workspace");
         tokio::fs::create_dir_all(&workspace).await?;
+        let history = self
+            .turn
+            .conversation
+            .context_messages(
+                &binding.agent_id,
+                &format!("{}/{}", run.provider, run.model),
+            )
+            .await?;
         let mut fresh = agent_turn_snapshot(&self.turn, &scoped).await;
-        fresh.layers.pinned =
-            crate::library::pins::Pins::new((*requests.pool).clone(), self.home_dir.clone())
-                .layer(&binding.project_id)
+        fresh.layers.project_context =
+            crate::project_context::snapshot(&requests.pool, &self.home_dir, &binding.project_id)
                 .await?;
-        let mut epoch = self
+        let epoch = self
             .turn
             .epochs
             .conversation_epoch(
                 &binding.agent_id,
                 crate::epoch::PromptVariant::AgentTurn,
-                fresh.clone(),
+                fresh,
             )
             .await?;
-        if epoch.snapshot != fresh {
-            epoch = self
-                .turn
-                .epochs
-                .rebind_conversation(
-                    &binding.agent_id,
-                    crate::epoch::PromptVariant::AgentTurn,
-                    fresh,
-                )
-                .await?;
-        }
         let row = sqlx::query("SELECT name,description,path FROM projects WHERE id=?")
             .bind(&binding.project_id)
             .fetch_one(requests.pool.as_ref())
@@ -216,7 +213,7 @@ impl InboxDispatcher {
             epoch.require_agent_prompt(&binding.agent_id)?,
             self.home_dir.display(),
             skills,
-            rushdino_common::skills::PLAN_ORCHESTRATION_SKILL,
+            rushdino_common::skills::WORKFLOW_ORCHESTRATION_SKILL,
         );
         let mut messages = agent_run_messages(
             &agent_prompt,
@@ -225,8 +222,8 @@ impl InboxDispatcher {
             &[
                 ("Project", Some(context.to_string())),
                 (
-                    "Pinned Project Documents",
-                    Some(epoch.snapshot.layers.pinned.clone()),
+                    "Project context",
+                    Some(epoch.snapshot.layers.project_context.clone()),
                 ),
                 (
                     "Task history",
@@ -234,14 +231,6 @@ impl InboxDispatcher {
                 ),
             ],
         );
-        let history = self
-            .turn
-            .conversation
-            .context_messages(
-                &binding.agent_id,
-                &format!("{}/{}", run.provider, run.model),
-            )
-            .await?;
         let durable_history = self
             .turn
             .conversation
@@ -295,6 +284,7 @@ impl InboxDispatcher {
             saved.insert(user.id.clone());
             messages.push(user);
         }
+        let opening = crate::epoch::history_ids(&messages);
         let trace = self.turn.spans.root(SpanStart {
             input_excerpt: Some(input),
             attribution: Attribution {
@@ -360,7 +350,7 @@ impl InboxDispatcher {
                     Box::pin(run_react_loop(
                         provider.clone(),
                         registry,
-                        scoped,
+                        scoped.clone(),
                         messages,
                         &config,
                         Some(tx),
@@ -386,11 +376,35 @@ impl InboxDispatcher {
             None => execute.await,
         };
         let _ = forwarder.await;
-        match &result {
-            Ok((response, _, _)) => trace.finish_ok(Some(&response.content)),
-            Err(error) => trace.finish_error(Some(&error.to_string())),
+        if let Err(error) = &result {
+            trace.finish_error(Some(&error.to_string()));
         }
-        let (response, _, _) = result?;
+        let (response, all_messages, _) = result?;
+        self.turn
+            .conversation
+            .complete_turn(
+                &binding.agent_id,
+                TurnCompletion {
+                    opening_ids: &opening,
+                    messages: &all_messages,
+                    transcript: TranscriptPolicy::Preserve {
+                        suppressed_reply: None,
+                    },
+                },
+                async {
+                    let mut fresh = agent_turn_snapshot(&self.turn, &scoped).await;
+                    fresh.layers.project_context = crate::project_context::snapshot(
+                        &requests.pool,
+                        &self.home_dir,
+                        &binding.project_id,
+                    )
+                    .await?;
+                    Ok(Some((crate::epoch::PromptVariant::AgentTurn, fresh)))
+                },
+            )
+            .await
+            .inspect_err(|error| trace.finish_error(Some(&error.to_string())))?;
+        trace.finish_ok(Some(&response.content));
         Ok(response)
     }
 }

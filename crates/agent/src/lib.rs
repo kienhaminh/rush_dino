@@ -8,7 +8,9 @@ pub mod background_scope;
 pub mod compaction;
 pub mod context;
 pub mod conversation;
+mod conversation_completion;
 mod conversation_mapper;
+mod conversation_storage;
 mod cron_expr;
 pub mod cron_manager;
 mod cron_runs;
@@ -26,13 +28,13 @@ pub mod engine_deps;
 mod engine_epoch;
 mod engine_experiments;
 mod engine_learning_reviews;
-mod engine_plan_nodes;
 mod engine_promotions;
 mod engine_skills;
 mod engine_suites;
 mod engine_trial_results;
 mod engine_trial_workspace;
 mod engine_trials;
+mod engine_workflow_nodes;
 pub mod epoch;
 pub mod experiments;
 pub mod inbox_dispatcher;
@@ -50,6 +52,7 @@ pub mod memory;
 pub mod memory_bootstrap;
 pub mod model_choice;
 mod project_checkpoint;
+mod project_context;
 pub mod project_requests;
 pub mod project_scope;
 pub mod project_team;
@@ -60,6 +63,7 @@ pub mod runtime;
 mod runtime_context;
 pub mod safety;
 pub mod seatbelt;
+pub mod session_hook;
 pub mod skill_manager;
 pub mod specs;
 pub mod spend;
@@ -98,12 +102,13 @@ pub use runtime::{
     AbortRunOutcome, AgentRuntime, RunCounts, RunDetail, RunEventRecord, RunKind, RunListFilter,
     RunOriginMetadata, RunPolicySnapshot, RunSnapshot, RunState,
 };
+pub use session_hook::{ChildRunStartParams, RuntimeSessionHook, ToolSessionHook};
 pub use skill_manager::{Skill, SkillManager};
 pub use system_broker::{
     CodingAgentOutcome, CodingAgentTask, CommandCallContext, InputFieldOption, InputFieldSpec,
     InputFieldType, InputRequest, InputRequestKind, InputRequestPayload, InputRequestResult,
-    InputRequestSpec, InputRequestStatus, PlanToolContext, SharedSystemBroker, ShellExecRequest,
-    ShellExecResult, SystemBroker,
+    InputRequestSpec, InputRequestStatus, SharedSystemBroker, ShellExecRequest, ShellExecResult,
+    SystemBroker, WorkflowToolContext,
 };
 pub use tool_registry::{Tool, ToolRegistry};
 pub use usage_metrics_store::{UsageMetricRow, UsageMetricSnapshot, UsageMetricsStore};

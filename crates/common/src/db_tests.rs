@@ -2,6 +2,93 @@ use super::*;
 
 const EXPECTED_BASELINE_VERSION: i64 = 20261005151800;
 
+// Persistence proof: upgrading an existing home indexes old messages, and the
+// index follows committed writes, rollback and conversation deletion.
+#[tokio::test]
+async fn history_index_upgrade_and_writes_preserve_searchable_evidence() {
+    let home = tempfile::tempdir().expect("temporary home");
+    let pool = init_pool(&home.path().join("data.db")).await.unwrap();
+    let previous = tempfile::tempdir().unwrap();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    for entry in std::fs::read_dir(source).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_str().unwrap();
+        if name.ends_with(".sql") && name < "20261006120000" {
+            std::fs::copy(&path, previous.path().join(name)).unwrap();
+        }
+    }
+    sqlx::migrate::Migrator::new(previous.path())
+        .await
+        .unwrap()
+        .run(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO conversations (id,title,kind,owner_id,source,created_at,updated_at) VALUES ('history-session','Agent session','agent','local','agent','2026-10-06T00:00:00Z','2026-10-06T00:00:00Z')")
+        .execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO messages (id,conversation_id,role,content,created_at) VALUES ('old','history-session','assistant','người dùng mercury','2026-10-06T00:00:00Z')")
+        .execute(&pool).await.unwrap();
+
+    run_migrations(&pool).await.unwrap();
+    let hits = |term: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, String>("SELECT m.id FROM messages_fts JOIN messages m ON m.rowid=messages_fts.rowid WHERE messages_fts MATCH ? ORDER BY m.id")
+                .bind(term).fetch_all(&pool).await.unwrap()
+        }
+    };
+    assert_eq!(hits("nguoi").await, ["old"]);
+    sqlx::query("INSERT INTO messages (id,conversation_id,role,content,created_at) VALUES ('new','history-session','assistant','mercury','2026-10-06T01:00:00Z')")
+        .execute(&pool).await.unwrap();
+    assert_eq!(hits("mercury").await, ["new", "old"]);
+    let mut connection = pool.acquire().await.unwrap();
+    let before: i64 = sqlx::query_scalar("SELECT total_changes()")
+        .fetch_one(&mut *connection)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE messages SET content=content WHERE id='old'")
+        .execute(&mut *connection)
+        .await
+        .unwrap();
+    let after: i64 = sqlx::query_scalar("SELECT total_changes()")
+        .fetch_one(&mut *connection)
+        .await
+        .unwrap();
+    assert_eq!(
+        after - before,
+        1,
+        "unchanged text must not rewrite the FTS index"
+    );
+    drop(connection);
+    sqlx::query("UPDATE messages SET content='venus' WHERE id='old'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(hits("mercury").await, ["new"]);
+    assert_eq!(hits("venus").await, ["old"]);
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("UPDATE messages SET content='jupiter' WHERE id='old'")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.rollback().await.unwrap();
+    assert_eq!(hits("venus").await, ["old"]);
+    assert!(hits("jupiter").await.is_empty());
+    sqlx::query("DELETE FROM messages WHERE id='new'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(hits("mercury").await.is_empty());
+    sqlx::query("DELETE FROM conversations WHERE id='history-session'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(hits("venus").await.is_empty());
+    sqlx::query("INSERT INTO messages_fts(messages_fts, rank) VALUES ('integrity-check', 1)")
+        .execute(&pool)
+        .await
+        .unwrap();
+}
+
 #[tokio::test]
 async fn fresh_database_migrates_and_reopens_with_supported_task_states() {
     let home = tempfile::tempdir().expect("temp dir");
@@ -19,9 +106,9 @@ async fn fresh_database_migrates_and_reopens_with_supported_task_states() {
             .fetch_all(&pool)
             .await
             .expect("list applied migrations");
-    assert_eq!(applied_versions.len(), 20);
+    assert_eq!(applied_versions.len(), 26);
     assert_eq!(applied_versions.first(), Some(&EXPECTED_BASELINE_VERSION));
-    assert_eq!(applied_versions.last(), Some(&20261005151819));
+    assert_eq!(applied_versions.last(), Some(&20261006143602));
 
     sqlx::query(
         "INSERT INTO command_tasks (id, owner_id, project_id, conversation_id, run_id, admitted_by, \

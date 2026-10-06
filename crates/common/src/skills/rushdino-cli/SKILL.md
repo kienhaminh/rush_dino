@@ -1,9 +1,9 @@
 ---
 name: rushdino-cli
-description: Use the rushdino CLI to manage RushDino system operations. Covers session management, sending messages to agents and triggering plans. Use when you need to interact with the RushDino system programmatically rather than through tool calls.
+description: Use the rushdino CLI to manage RushDino system operations. Covers session management, sending messages to agents and recovering workflows. Use when you need to interact with the RushDino system programmatically rather than through tool calls.
 metadata:
   category: system
-  tags: rushdino, cli, sessions, plans
+  tags: rushdino, cli, sessions, workflows
 ---
 
 # rushdino CLI Reference
@@ -36,18 +36,18 @@ If the server is not running, commands exit non-zero with a clear error on stder
 
 ---
 
-## Plan recovery
+## Workflow recovery
 
 | Command | Purpose | Example |
 |---------|---------|---------|
-| `rushdino plan list [--json]` | List durable plans | `rushdino plan list --json` |
-| `rushdino plan get <id> [--json]` | Inspect a plan and its attempts | `rushdino plan get plan-id --json` |
-| `rushdino plan pause <id> [--json]` | Pause a running plan | `rushdino plan pause plan-id --json` |
-| `rushdino plan resume <id> [--json]` | Resume a paused plan | `rushdino plan resume plan-id --json` |
-| `rushdino plan cancel <id> [--json]` | Cancel a plan | `rushdino plan cancel plan-id --json` |
-| `rushdino plan retry <id> [--json]` | Retry a failed plan within saved limits | `rushdino plan retry plan-id --json` |
+| `rushdino workflow list [--json]` | List durable Workflows | `rushdino workflow list --json` |
+| `rushdino workflow get <id> [--json]` | Inspect a Workflow and its attempts | `rushdino workflow get workflow-id --json` |
+| `rushdino workflow pause <id> [--json]` | Pause a running Workflow | `rushdino workflow pause workflow-id --json` |
+| `rushdino workflow resume <id> [--json]` | Resume a paused Workflow | `rushdino workflow resume workflow-id --json` |
+| `rushdino workflow cancel <id> [--json]` | Cancel a Workflow | `rushdino workflow cancel workflow-id --json` |
+| `rushdino workflow retry <id> [--json]` | Retry a failed Workflow within saved limits | `rushdino workflow retry workflow-id --json` |
 
-Create and start durable Plans through the `plan` tool; the CLI is for inspection and recovery.
+Create and start durable Workflows through the `workflow` tool; the CLI is for inspection and recovery.
 
 ---
 

@@ -69,7 +69,7 @@ pub struct CompletionsStreamOptions {
 
 /// Streaming provider for the OpenAI `/chat/completions` endpoint.
 ///
-/// Plans with any OpenAI-compatible backend (Mistral, Grok, Groq, OpenRouter,
+/// Workflows with any OpenAI-compatible backend (Mistral, Grok, Groq, OpenRouter,
 /// Vercel AI Gateway, Z.ai, etc.) by auto-detecting compat settings from the
 /// configured `base_url` / `provider` hint.
 #[derive(Clone)]

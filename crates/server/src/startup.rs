@@ -75,6 +75,11 @@ impl ServerServices {
                     .machine_scan_root
                     .clone()
                     .unwrap_or_else(default_scan_root),
+                machine_snapshot_path: config
+                    .commands
+                    .machine_snapshot_path
+                    .clone()
+                    .or_else(|| Some(config.data_dir.join("machine-disk-snapshot.json"))),
             },
             pool.clone(),
             crate::commands::ArtifactStore::new(
@@ -96,7 +101,7 @@ impl ServerServices {
                 runtime.clone(),
                 orchestration.safety.clone(),
             )
-            .with_plan(orchestration.clone())
+            .with_workflow(orchestration.clone())
             .with_commands(commands.clone())
             .with_codex_images(config_path.clone(), credentials_path.clone())
             .with_coding_agents(crate::coding_agents::CodingAgentProbe::from_config(

@@ -59,7 +59,7 @@ enum OpsMetricsFixtures {
                     "completionTokens": 55000, "cacheReadTokens": 251000, "totalTokens": 495000,
                     "estimatedCostUsd": 8.74, "serviceCostUsd": 0.12, "unpricedServiceRequests": 0,
                     "avgTtftMs": 607, "avgLatencyMs": 4700, "runs": 47, "failedRuns": 3, "toolCalls": 216,
-                    "toolErrors": 4, "plans": 9, "cronRuns": 26, "logErrors": 2},
+                    "toolErrors": 4, "workflows": 9, "cronRuns": 26, "logErrors": 2},
          "timeline": [\(buckets.joined(separator: ","))],
          "models": [
            {"provider": "anthropic", "model": "claude-sonnet-5", "calls": 82, "promptTokens": 270000, "completionTokens": 37000, "totalTokens": 307000, "costUsd": 5.1},
@@ -74,7 +74,7 @@ enum OpsMetricsFixtures {
          "toolQuality": null, "services": [], "subscriptions": [],
          "runStates": [{"label": "completed", "count": 41}, {"label": "failed", "count": 3}, {"label": "stopped", "count": 2}, {"label": "running", "count": 1}],
          "runKinds": [],
-         "planStates": [{"label": "completed", "count": 6}, {"label": "running", "count": 1}, {"label": "awaiting_input", "count": 1}, {"label": "failed", "count": 1}],
+         "workflowStates": [{"label": "completed", "count": 6}, {"label": "running", "count": 1}, {"label": "awaiting_input", "count": 1}, {"label": "failed", "count": 1}],
          "cronStatuses": [{"label": "succeeded", "count": 23}, {"label": "failed", "count": 2}, {"label": "skipped", "count": 1}],
          "logLevels": [{"label": "info", "count": 1840}, {"label": "warn", "count": 12}, {"label": "error", "count": 2}]}
         """)

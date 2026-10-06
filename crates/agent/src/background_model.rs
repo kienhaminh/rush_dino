@@ -32,6 +32,22 @@ pub struct BackgroundChoice {
     pub effort: Option<ThinkingLevel>,
 }
 
+impl BackgroundChoice {
+    pub fn trace_identity(&self) -> crate::tracing::ModelIdentity {
+        use rushdino_common::config::AuthMethod;
+        crate::tracing::ModelIdentity {
+            provider: self.provider_name.clone(),
+            model: self.model.clone(),
+            auth_method: match self.provider.kind_and_auth().1 {
+                AuthMethod::ApiKey => "apikey",
+                AuthMethod::OAuth => "oauth",
+                AuthMethod::None => "none",
+            }
+            .to_owned(),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct BackgroundModels {
     source: Option<Arc<dyn BackgroundProviderSource>>,

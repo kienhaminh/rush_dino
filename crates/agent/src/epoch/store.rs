@@ -1,13 +1,9 @@
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex},
-    time::{Duration, Instant},
-};
+use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
-use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
+use sqlx::{sqlite::SqliteRow, Row, SqliteConnection, SqlitePool};
 
-use rushdino_common::{config::PromptConfig, AppError, Result};
+use rushdino_common::{AppError, Result};
 
 use super::{Epoch, EpochSnapshot, PromptVariant};
 
@@ -15,14 +11,6 @@ const EPOCH_COLUMNS: &str = "e.id, e.digest, e.layers_json, e.agents_json, e.too
 
 pub struct EpochStore {
     pub(super) pool: Arc<SqlitePool>,
-    cache_ttl: Duration,
-    settled: Mutex<HashMap<String, Settled>>,
-}
-
-/// A conversation's prompt as it stood when its last turn ended.
-struct Settled {
-    digest: String,
-    at: Instant,
 }
 
 pub struct ConversationBinding {
@@ -33,21 +21,9 @@ pub struct ConversationBinding {
 
 impl EpochStore {
     pub fn new(pool: Arc<SqlitePool>) -> Self {
-        Self {
-            pool,
-            cache_ttl: Duration::from_secs(PromptConfig::default().cache_ttl_secs),
-            settled: Mutex::default(),
-        }
+        Self { pool }
     }
 
-    pub fn with_cache_ttl(mut self, cache_ttl: Duration) -> Self {
-        self.cache_ttl = cache_ttl;
-        self
-    }
-
-    /// The conversation's Epoch for the next request: its bound one while nothing in the prompt has
-    /// changed, else a fresh one, so a change takes effect with the next message and a request
-    /// already running keeps the Epoch it started with.
     pub async fn conversation_epoch(
         &self,
         conversation_id: &str,
@@ -55,68 +31,12 @@ impl EpochStore {
         fresh: EpochSnapshot,
     ) -> Result<Epoch> {
         if let Some(binding) = self.conversation_binding(conversation_id).await? {
-            if self.keeps(conversation_id, &binding, variant, &fresh) {
+            if binding.variant == variant {
                 return Ok(binding.epoch);
             }
         }
         self.rebind_conversation(conversation_id, variant, fresh)
             .await
-    }
-
-    /// Whether the conversation's next request keeps its bound Epoch: the prompt is unchanged, or
-    /// only its own agent changed it during the last turn while the provider still caches the
-    /// prompt, which the agent saw happen. A change to the agents or the tools is never held back,
-    /// since delegation and tool calls go by the Epoch's lists.
-    pub(crate) fn keeps(
-        &self,
-        conversation_id: &str,
-        binding: &ConversationBinding,
-        variant: PromptVariant,
-        fresh: &EpochSnapshot,
-    ) -> bool {
-        if binding.variant != variant {
-            return false;
-        }
-        let digest = fresh.digest();
-        if binding.epoch.digest == digest {
-            return true;
-        }
-        let bound = &binding.epoch.snapshot;
-        if fresh.agents != bound.agents || fresh.tool_digest != bound.tool_digest {
-            return false;
-        }
-        self.settled
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .get(conversation_id)
-            .is_some_and(|settled| {
-                settled.digest == digest && settled.at.elapsed() < self.cache_ttl
-            })
-    }
-
-    /// Records the prompt a turn ended with, so the next message can tell what the conversation's
-    /// own agent changed from what was changed elsewhere.
-    pub(crate) fn settle(&self, conversation_id: &str, digest: String) {
-        let mut settled = self
-            .settled
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        settled.retain(|_, entry| entry.at.elapsed() < self.cache_ttl);
-        settled.insert(
-            conversation_id.to_owned(),
-            Settled {
-                digest,
-                at: Instant::now(),
-            },
-        );
-    }
-
-    /// Drops what `settle` recorded; the next message takes up any change.
-    pub(crate) fn forget_settled(&self, conversation_id: &str) {
-        self.settled
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(conversation_id);
     }
 
     pub async fn rebind_conversation(
@@ -125,14 +45,33 @@ impl EpochStore {
         variant: PromptVariant,
         fresh: EpochSnapshot,
     ) -> Result<Epoch> {
-        let epoch = self.capture(fresh).await?;
-        self.bind_conversation(conversation_id, &epoch.id, variant)
-            .await?;
+        let mut tx = self.pool.begin().await?;
+        let epoch = Self::rebind_conversation_on(&mut tx, conversation_id, variant, fresh).await?;
+        tx.commit().await?;
+        Ok(epoch)
+    }
+
+    pub(crate) async fn rebind_conversation_on(
+        connection: &mut SqliteConnection,
+        conversation_id: &str,
+        variant: PromptVariant,
+        fresh: EpochSnapshot,
+    ) -> Result<Epoch> {
+        let epoch = Self::capture_on(connection, fresh).await?;
+        Self::bind_conversation_on(connection, conversation_id, &epoch.id, variant).await?;
         Ok(epoch)
     }
 
     /// Stores `snapshot`, or returns the existing Epoch with the same digest.
     pub async fn capture(&self, snapshot: EpochSnapshot) -> Result<Epoch> {
+        let mut connection = self.pool.acquire().await?;
+        Self::capture_on(&mut connection, snapshot).await
+    }
+
+    async fn capture_on(
+        connection: &mut SqliteConnection,
+        snapshot: EpochSnapshot,
+    ) -> Result<Epoch> {
         let digest = snapshot.digest();
         sqlx::query(
             "INSERT INTO prompt_epochs (id, digest, layers_json, agents_json, tool_digest, created_at, last_used_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
@@ -144,13 +83,13 @@ impl EpochStore {
         .bind(to_json(&snapshot.agents)?)
         .bind(&snapshot.tool_digest)
         .bind(Utc::now().to_rfc3339())
-        .execute(self.pool.as_ref())
+        .execute(&mut *connection)
         .await?;
         let row = sqlx::query(&format!(
             "SELECT {EPOCH_COLUMNS} FROM prompt_epochs e WHERE e.digest = ?1"
         ))
         .bind(&digest)
-        .fetch_one(self.pool.as_ref())
+        .fetch_one(connection)
         .await?;
         map_epoch(&row)
     }
@@ -196,8 +135,19 @@ impl EpochStore {
         epoch_id: &str,
         variant: PromptVariant,
     ) -> Result<()> {
-        let bound_at = Utc::now().to_rfc3339();
         let mut tx = self.pool.begin().await?;
+        Self::bind_conversation_on(&mut tx, conversation_id, epoch_id, variant).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn bind_conversation_on(
+        connection: &mut SqliteConnection,
+        conversation_id: &str,
+        epoch_id: &str,
+        variant: PromptVariant,
+    ) -> Result<()> {
+        let bound_at = Utc::now().to_rfc3339();
         sqlx::query(
             "INSERT INTO conversation_epochs (conversation_id, epoch_id, bound_at, variant) VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT(conversation_id) DO UPDATE SET epoch_id = excluded.epoch_id, bound_at = excluded.bound_at, variant = excluded.variant",
@@ -206,7 +156,7 @@ impl EpochStore {
         .bind(epoch_id)
         .bind(&bound_at)
         .bind(variant.as_str())
-        .execute(&mut *tx)
+        .execute(&mut *connection)
         .await?;
         sqlx::query(
             "INSERT INTO conversation_epoch_history (conversation_id, epoch_id, bound_at)
@@ -216,9 +166,8 @@ impl EpochStore {
         .bind(conversation_id)
         .bind(epoch_id)
         .bind(&bound_at)
-        .execute(&mut *tx)
+        .execute(connection)
         .await?;
-        tx.commit().await?;
         Ok(())
     }
 
@@ -250,13 +199,13 @@ impl EpochStore {
             .collect()
     }
 
-    /// The Plan run's Epoch with its bound time; a run keeps one Epoch.
-    pub async fn plan_run_history(&self, plan_id: &str) -> Result<Vec<(Epoch, String)>> {
+    /// The Workflow run's Epoch with its bound time; a run keeps one Epoch.
+    pub async fn workflow_run_history(&self, workflow_id: &str) -> Result<Vec<(Epoch, String)>> {
         let rows = sqlx::query(&format!(
-            "SELECT {EPOCH_COLUMNS}, p.bound_at FROM plan_run_epochs p \
-             JOIN prompt_epochs e ON e.id = p.epoch_id WHERE p.plan_id = ?1"
+            "SELECT {EPOCH_COLUMNS}, p.bound_at FROM workflow_run_epochs p \
+             JOIN prompt_epochs e ON e.id = p.epoch_id WHERE p.workflow_id = ?1"
         ))
-        .bind(plan_id)
+        .bind(workflow_id)
         .fetch_all(self.pool.as_ref())
         .await?;
         rows.iter()
@@ -264,35 +213,35 @@ impl EpochStore {
             .collect()
     }
 
-    /// Binds `epoch_id` to the Plan run unless it already has one; returns the bound Epoch.
-    pub async fn bind_plan_run_once(&self, plan_id: &str, epoch_id: &str) -> Result<Epoch> {
+    /// Binds `epoch_id` to the Workflow run unless it already has one; returns the bound Epoch.
+    pub async fn bind_workflow_run_once(&self, workflow_id: &str, epoch_id: &str) -> Result<Epoch> {
         sqlx::query(
-            "INSERT OR IGNORE INTO plan_run_epochs (plan_id, epoch_id, bound_at) VALUES (?1, ?2, ?3)",
+            "INSERT OR IGNORE INTO workflow_run_epochs (workflow_id, epoch_id, bound_at) VALUES (?1, ?2, ?3)",
         )
-        .bind(plan_id)
+        .bind(workflow_id)
         .bind(epoch_id)
         .bind(Utc::now().to_rfc3339())
         .execute(self.pool.as_ref())
         .await?;
-        self.plan_run_epoch(plan_id)
+        self.workflow_run_epoch(workflow_id)
             .await?
-            .ok_or_else(|| AppError::NotFound(format!("plan run epoch {plan_id}")))
+            .ok_or_else(|| AppError::NotFound(format!("workflow run epoch {workflow_id}")))
     }
 
-    pub async fn plan_run_epoch(&self, plan_id: &str) -> Result<Option<Epoch>> {
+    pub async fn workflow_run_epoch(&self, workflow_id: &str) -> Result<Option<Epoch>> {
         let row = sqlx::query(&format!(
-            "SELECT {EPOCH_COLUMNS} FROM plan_run_epochs p JOIN prompt_epochs e ON e.id = p.epoch_id WHERE p.plan_id = ?1"
+            "SELECT {EPOCH_COLUMNS} FROM workflow_run_epochs p JOIN prompt_epochs e ON e.id = p.epoch_id WHERE p.workflow_id = ?1"
         ))
-        .bind(plan_id)
+        .bind(workflow_id)
         .fetch_optional(self.pool.as_ref())
         .await?;
         row.as_ref().map(map_epoch).transpose()
     }
 
-    pub async fn plan_run_epoch_id(&self, plan_id: &str) -> Result<Option<String>> {
+    pub async fn workflow_run_epoch_id(&self, workflow_id: &str) -> Result<Option<String>> {
         Ok(
-            sqlx::query_scalar("SELECT epoch_id FROM plan_run_epochs WHERE plan_id = ?1")
-                .bind(plan_id)
+            sqlx::query_scalar("SELECT epoch_id FROM workflow_run_epochs WHERE workflow_id = ?1")
+                .bind(workflow_id)
                 .fetch_optional(self.pool.as_ref())
                 .await?,
         )

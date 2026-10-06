@@ -208,10 +208,6 @@ fn json_merge(base: &mut Value, patch: Value) {
     }
 }
 
-#[cfg(test)]
-#[path = "config_tests.rs"]
-mod tests;
-
 fn execution_runtime_reload_required_from_config(current: &AppConfig, updated: &AppConfig) -> bool {
     current.agent.tool_evaluation != updated.agent.tool_evaluation
         || current.agent.tool_selection != updated.agent.tool_selection

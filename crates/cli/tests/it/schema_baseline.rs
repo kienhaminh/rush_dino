@@ -32,17 +32,24 @@ async fn recovery_cli_creates_reopens_and_guards_the_schema_baseline() {
             .fetch_all(&pool)
             .await
             .expect("versions");
-    assert_eq!(versions.len(), 20);
+    assert_eq!(versions.len(), 26);
     assert_eq!(versions.first(), Some(&20261005151800));
-    assert_eq!(versions.last(), Some(&20261005151819));
+    assert_eq!(versions.last(), Some(&20261006143602));
     let obsolete: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM sqlite_master WHERE name IN \
-         ('command_approvals', 'sandbox_audit_log', 'idx_telegram_group_bindings_conversation')",
+         ('command_approvals', 'sandbox_audit_log', 'idx_telegram_group_bindings_conversation', 'library_pins')",
     )
     .fetch_one(&pool)
     .await
     .expect("obsolete objects");
     assert_eq!(obsolete, 0);
+    let retained_command_pins: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='command_artifact_pins'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("retained command artifact pins");
+    assert_eq!(retained_command_pins, 1);
     sqlx::query(
         "INSERT INTO projects (id,name,created_at,updated_at) VALUES ('kept','Kept','t','t')",
     )
@@ -134,7 +141,7 @@ async fn recovery_cli_creates_reopens_and_guards_the_schema_baseline() {
     .fetch_one(&pool)
     .await
     .expect("completed migrations");
-    assert_eq!(partial_result, (1, 20));
+    assert_eq!(partial_result, (1, 26));
     pool.close().await;
 
     let legacy = tempfile::tempdir().expect("legacy home");
@@ -189,4 +196,312 @@ async fn recovery_cli_creates_reopens_and_guards_the_schema_baseline() {
         .expect("serialize evidence"),
     )
     .expect("write evidence");
+}
+
+#[tokio::test]
+async fn workflow_name_upgrade_preserves_legacy_runtime_data_and_frozen_epochs() {
+    let home = tempfile::tempdir().expect("upgrade home");
+    let config = write_home(home.path(), 0, true, "workflow-upgrade-secret", None);
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../common/migrations");
+    let mut paths: Vec<_> = std::fs::read_dir(source)
+        .expect("migration source")
+        .map(|entry| entry.expect("migration").path())
+        .filter(|path| {
+            path.extension().is_some_and(|extension| extension == "sql")
+                && path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .and_then(|name| name.split('_').next())
+                    .and_then(|version| version.parse::<i64>().ok())
+                    .is_some_and(|version| version <= 20261005151819)
+        })
+        .collect();
+    paths.sort();
+    assert_eq!(paths.len(), 20, "legacy baseline migration set");
+    let legacy_migrations = tempfile::tempdir().expect("legacy migration directory");
+    for path in paths {
+        std::fs::copy(
+            &path,
+            legacy_migrations
+                .path()
+                .join(path.file_name().expect("migration filename")),
+        )
+        .expect("copy legacy migration");
+    }
+
+    let pool = db::init_pool(&config.db_path)
+        .await
+        .expect("legacy database");
+    sqlx::migrate::Migrator::new(legacy_migrations.path())
+        .await
+        .expect("legacy migrator")
+        .run(&pool)
+        .await
+        .expect("create legacy schema");
+
+    let frozen_layers = r#"{"l1_static":"old prefix","l2_slow":"old slow","l3_fast":"old fast","pinned":"frozen project files","learning":"old learning","team_learning":"old team learning"}"#;
+    sqlx::query(
+        "INSERT INTO prompt_epochs (id,digest,layers_json,agents_json,tool_digest,created_at,last_used_at) \
+         VALUES ('legacy-epoch','legacy-digest',?,'[]','legacy-tools','created','used')",
+    )
+    .bind(frozen_layers)
+    .execute(&pool)
+    .await
+    .expect("seed frozen Epoch");
+    sqlx::query(
+        "INSERT INTO plan_run_epochs (plan_id,epoch_id,bound_at) VALUES ('legacy-workflow','legacy-epoch','bound')",
+    )
+    .execute(&pool)
+    .await
+    .expect("seed workflow Epoch binding");
+
+    sqlx::query(
+        r#"INSERT INTO works (
+             work_id,owner_id,command_id,request,criteria_json,admission_json,
+             budget_limits_json,deadline_at,state,reason,work_version,event_cursor,created_at,updated_at
+         ) VALUES (
+             'legacy-workflow','legacy-owner','legacy-command','request','[]','{}',
+             '{"id":"legacy-budget","max_attempts":2,"max_plan_nodes":7}',
+             'deadline','queued','draft',1,1,'created','updated'
+         )"#,
+    )
+    .execute(&pool)
+    .await
+    .expect("seed durable Workflow");
+    sqlx::query(
+        "INSERT INTO work_events (owner_id,work_id,cursor,event_type,payload_json,created_at) \
+         VALUES ('legacy-owner','legacy-workflow',1,'workflow_created',?,'created')",
+    )
+    .bind(r#"{"planId":"legacy-workflow","planVersion":1,"uiTarget":"rushdino://plans/legacy-workflow"}"#)
+    .execute(&pool)
+    .await
+    .expect("seed workflow event");
+    sqlx::query(
+        "INSERT INTO work_command_receipts (receipt_id,owner_id,work_id,command_id,operation, \
+         payload_digest,verdict,response_json,committed_at) VALUES ('legacy-receipt','legacy-owner', \
+         'legacy-workflow','legacy-command','work_graph','digest','accepted',?,'created')",
+    )
+    .bind(r#"{"planId":"legacy-workflow","planVersion":1,"uiTarget":"rushdino://plans/legacy-workflow"}"#)
+    .execute(&pool)
+    .await
+    .expect("seed idempotent Workflow response");
+
+    sqlx::query(
+        "INSERT INTO cron_jobs (id,name,description,schedule_kind,schedule_payload,target_kind, \
+         target_payload,created_at,updated_at) VALUES ('legacy-cron','legacy','legacy','every', \
+         '{\"kind\":\"every\",\"interval_seconds\":60}','plan_run', \
+         '{\"kind\":\"plan_run\",\"plan_id\":\"legacy-workflow\",\"input\":\"keep me\"}', \
+         'created','updated')",
+    )
+    .execute(&pool)
+    .await
+    .expect("seed Workflow schedule");
+
+    sqlx::query(
+        "INSERT INTO trace_spans (span_id,trace_id,kind,name,status,plan_id,attributes_json,started_at,created_at) \
+         VALUES ('plan_run_legacy-workflow','legacy-trace','plan_run','plan_run','ok','legacy-workflow', \
+         '{\"planId\":\"legacy-workflow\"}','started','created')",
+    )
+    .execute(&pool)
+    .await
+    .expect("seed Workflow trace");
+    sqlx::query(
+        "INSERT INTO trace_daily_aggregates (day,project_id,agent_id,model,kind,span_count, \
+         failure_count,failures_by_class_json,prompt_tokens,completion_tokens,cache_read_tokens, \
+         cache_write_tokens,cost_micro_usd,created_at) VALUES ('day','','','','plan_run',1,0,'{}',0,0,0,0,0,'created')",
+    )
+    .execute(&pool)
+    .await
+    .expect("seed trace aggregate");
+    sqlx::query(
+        "INSERT INTO trace_purpose_rollups (day,kind,purpose,call_count,turn_count,failure_count, \
+         failures_by_class_json,prompt_tokens,completion_tokens,cache_read_tokens,cache_write_tokens, \
+         cost_micro_usd,prompt_breakdown_json,result_bytes,created_at) \
+         VALUES ('day','llm_call','plan_node',1,1,0,'{}',0,0,0,0,0,'{}',0,'created')",
+    )
+    .execute(&pool)
+    .await
+    .expect("seed trace purpose aggregate");
+    sqlx::query(
+        "INSERT INTO issues (id,project_id,kind,key,occurrences,last_evidence_json,first_seen_at,last_seen_at) \
+         VALUES ('legacy-issue',NULL,'spec_drift','legacy-workflow',1,?,'created','updated')",
+    )
+    .bind(r#"{"planId":"legacy-workflow","evidence":"keep me"}"#)
+    .execute(&pool)
+    .await
+    .expect("seed Workflow spec drift evidence");
+    sqlx::query(
+        "INSERT INTO spend_ledger (reservation_id,day,origin,provider,model,decision,estimated_tokens, \
+         estimated_cost_micro_usd,status,created_at) VALUES ('legacy-spend','day','plan_node','provider', \
+         'model','allow',0,0,'reserved','created')",
+    )
+    .execute(&pool)
+    .await
+    .expect("seed Workflow spend origin");
+    sqlx::query(
+        "INSERT INTO tool_invocations (id,tool_call_id,agent_id,provider,model,selection_source,tool_name, \
+         status,task_excerpt,arguments_excerpt,judge_status,created_at) VALUES ('legacy-invocation', \
+         'legacy-call','main','provider','model','default','plan','succeeded','task','{}','not_ready','created')",
+    )
+    .execute(&pool)
+    .await
+    .expect("seed workflow tool invocation");
+    sqlx::query(
+        "INSERT INTO messages (id,conversation_id,role,content,created_at) \
+         VALUES ('legacy-tool-message','desktop','assistant','tool call','created')",
+    )
+    .execute(&pool)
+    .await
+    .expect("seed persisted tool message");
+    sqlx::query(
+        "INSERT INTO tool_logs (id,message_id,tool_name,arguments,result,is_error,created_at) \
+         VALUES ('legacy-tool-log','legacy-tool-message','plan','{}','{}',0,'created')",
+    )
+    .execute(&pool)
+    .await
+    .expect("seed workflow tool log");
+    pool.close().await;
+
+    let upgraded = cli(home.path(), &["kill-switch", "status", "--json"]).await;
+    assert_eq!(upgraded.code, 0, "{}", upgraded.stderr);
+    let pool = db::init_pool(&config.db_path)
+        .await
+        .expect("reopen upgraded database");
+
+    let frozen: (String, String) =
+        sqlx::query_as("SELECT layers_json,digest FROM prompt_epochs WHERE id='legacy-epoch'")
+            .fetch_one(&pool)
+            .await
+            .expect("preserved frozen Epoch");
+    assert_eq!(
+        frozen,
+        (frozen_layers.to_owned(), "legacy-digest".to_owned())
+    );
+    let frozen_layers: rushdino_agent::system_prompt::PromptLayers =
+        serde_json::from_str(&frozen.0).expect("decode frozen Epoch layers");
+    assert_eq!(frozen_layers.l1_static, "old prefix");
+    assert_eq!(frozen_layers.project_context, "frozen project files");
+    assert_eq!(frozen_layers.learning, "old learning");
+    assert_eq!(frozen_layers.team_learning, "old team learning");
+    let budget_json: String =
+        sqlx::query_scalar("SELECT budget_limits_json FROM works WHERE work_id='legacy-workflow'")
+            .fetch_one(&pool)
+            .await
+            .expect("migrated Workflow budget JSON");
+    let budget: rushdino_common::PilotBudget =
+        serde_json::from_str(&budget_json).expect("decode migrated Workflow budget");
+    assert_eq!(budget.id, "legacy-budget");
+    assert_eq!(budget.max_attempts, 2);
+    assert_eq!(budget.max_workflow_nodes, 7);
+    let epoch_id: String = sqlx::query_scalar(
+        "SELECT epoch_id FROM workflow_run_epochs WHERE workflow_id='legacy-workflow'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("renamed Workflow Epoch binding");
+    assert_eq!(epoch_id, "legacy-epoch");
+
+    let span: (String, String, String) = sqlx::query_as(
+        "SELECT kind,workflow_id,attributes_json FROM trace_spans WHERE span_id='plan_run_legacy-workflow'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("renamed Workflow trace");
+    let attrs: serde_json::Value = serde_json::from_str(&span.2).expect("trace attributes");
+    assert_eq!(
+        (&span.0, &span.1),
+        (&"workflow_run".to_owned(), &"legacy-workflow".to_owned())
+    );
+    assert_eq!(attrs["workflowId"], "legacy-workflow");
+    assert!(attrs.get("planId").is_none());
+    let retained_span_id: String = sqlx::query_scalar(
+        "SELECT span_id FROM trace_spans WHERE span_id='plan_run_legacy-workflow'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("stable legacy Workflow run span ID");
+    assert_eq!(retained_span_id, "plan_run_legacy-workflow");
+    let aggregate_kind: String = sqlx::query_scalar("SELECT kind FROM trace_daily_aggregates")
+        .fetch_one(&pool)
+        .await
+        .expect("renamed trace aggregate");
+    assert_eq!(aggregate_kind, "workflow_run");
+    let purpose: String = sqlx::query_scalar("SELECT purpose FROM trace_purpose_rollups")
+        .fetch_one(&pool)
+        .await
+        .expect("renamed trace purpose");
+    assert_eq!(purpose, "workflow_node");
+    let evidence_json: String =
+        sqlx::query_scalar("SELECT last_evidence_json FROM issues WHERE id='legacy-issue'")
+            .fetch_one(&pool)
+            .await
+            .expect("renamed spec drift evidence");
+    let evidence: serde_json::Value =
+        serde_json::from_str(&evidence_json).expect("spec drift evidence JSON");
+    assert_eq!(evidence["workflowId"], "legacy-workflow");
+    assert_eq!(evidence["evidence"], "keep me");
+    assert!(evidence.get("planId").is_none());
+
+    let (target_kind, target_json): (String, String) =
+        sqlx::query_as("SELECT target_kind,target_payload FROM cron_jobs WHERE id='legacy-cron'")
+            .fetch_one(&pool)
+            .await
+            .expect("renamed cron target");
+    let target: serde_json::Value = serde_json::from_str(&target_json).expect("cron target JSON");
+    assert_eq!(target_kind, "workflow_run");
+    assert_eq!(target["kind"], "workflow_run");
+    assert_eq!(target["workflow_id"], "legacy-workflow");
+    assert_eq!(target["input"], "keep me");
+    assert!(target.get("plan_id").is_none());
+
+    for query in [
+        "SELECT payload_json FROM work_events WHERE work_id='legacy-workflow'",
+        "SELECT response_json FROM work_command_receipts WHERE receipt_id='legacy-receipt'",
+    ] {
+        let encoded: String = sqlx::query_scalar(query)
+            .fetch_one(&pool)
+            .await
+            .expect("migrated Workflow JSON");
+        let value: serde_json::Value = serde_json::from_str(&encoded).expect("Workflow JSON");
+        assert_eq!(value["workflowId"], "legacy-workflow");
+        assert_eq!(value["workflowVersion"], 1);
+        assert_eq!(value["uiTarget"], "rushdino://workflows/legacy-workflow");
+        assert!(value.get("planId").is_none());
+        assert!(value.get("planVersion").is_none());
+    }
+
+    let origin: String =
+        sqlx::query_scalar("SELECT origin FROM spend_ledger WHERE reservation_id='legacy-spend'")
+            .fetch_one(&pool)
+            .await
+            .expect("renamed spend origin");
+    assert_eq!(origin, "workflow_node");
+    sqlx::query(
+        "INSERT INTO spend_ledger (reservation_id,day,origin,provider,model,decision,estimated_tokens, \
+         estimated_cost_micro_usd,status,created_at) VALUES ('new-spend','day','workflow_node', \
+         'provider','model','allow',0,0,'reserved','created')",
+    )
+    .execute(&pool)
+    .await
+    .expect("new Workflow node spend origin is accepted");
+    let tool_name: String =
+        sqlx::query_scalar("SELECT tool_name FROM tool_invocations WHERE id='legacy-invocation'")
+            .fetch_one(&pool)
+            .await
+            .expect("renamed tool invocation");
+    assert_eq!(tool_name, "workflow");
+    let logged_tool_name: String =
+        sqlx::query_scalar("SELECT tool_name FROM tool_logs WHERE id='legacy-tool-log'")
+            .fetch_one(&pool)
+            .await
+            .expect("renamed tool log");
+    assert_eq!(logged_tool_name, "workflow");
+    let old_tables: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('plan_run_epochs','idx_trace_spans_plan')",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("old Workflow schema aliases");
+    assert_eq!(old_tables, 0);
+    pool.close().await;
 }

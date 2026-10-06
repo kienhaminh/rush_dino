@@ -10,7 +10,7 @@ import XCTest
 // 5. An operator pause (no reason) notifies as if it were an auto-pause.
 // 6. An item resumed and auto-paused again stays silent.
 // 7. A failed fetch (missing section) makes the next poll re-notify old state.
-// 8. Anything else (Plan pauses, blocked cron runs) notifies.
+// 8. Anything else (Workflow pauses, blocked cron runs) notifies.
 final class AutonomyAlertsTests: XCTestCase {
     func testFirstSnapshotIsABaseline() throws {
         let now = try snapshot(engaged: true, globalExceeded: true, cronPausedAt: "t1")

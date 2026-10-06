@@ -1,4 +1,4 @@
-//! Spec and Plan steps shared by the Spec E2E tests, with their evidence.
+//! Spec and Workflow steps shared by the Spec E2E tests, with their evidence.
 use std::time::Duration;
 
 use reqwest::{Method, StatusCode};
@@ -103,26 +103,29 @@ pub async fn approve(h: &ToolHarness, project: &str, conversation: &str, content
     assert_eq!(status, StatusCode::OK, "{body}");
 }
 
-pub async fn create_plan(h: &ToolHarness, conversation: &str, specs: Value) -> String {
+pub async fn create_workflow(h: &ToolHarness, conversation: &str, specs: Value) -> String {
     let created = h
         .tool(
             conversation,
-            "plan",
+            "workflow",
             json!({"action": "create", "graph": graph(specs)}),
         )
         .await;
     let created: Value = serde_json::from_str(&created).unwrap_or_else(|_| panic!("{created}"));
-    created["planId"].as_str().expect("plan id").to_owned()
+    created["workflowId"]
+        .as_str()
+        .expect("workflow id")
+        .to_owned()
 }
 
 pub async fn start(h: &ToolHarness, id: &str) {
-    let plan = h.api.get(&format!("/api/plans/{id}")).await;
+    let workflow = h.api.get(&format!("/api/workflows/{id}")).await;
     let (status, body) = h
         .api
         .call(
             Method::POST,
-            &format!("/api/plans/{id}/commands"),
-            Some(json!({"action": "start", "commandId": format!("start-{id}"), "expectedVersion": plan["planVersion"]})),
+            &format!("/api/workflows/{id}/commands"),
+            Some(json!({"action": "start", "commandId": format!("start-{id}"), "expectedVersion": workflow["workflowVersion"]})),
         )
         .await;
     assert!(status.is_success(), "{body}");
@@ -131,7 +134,7 @@ pub async fn start(h: &ToolHarness, id: &str) {
 /// The criteria the Verifier was last asked to score.
 pub fn last_verifier_criteria(h: &ToolHarness) -> Value {
     h.llm
-        .plan_requests
+        .workflow_requests
         .lock()
         .unwrap()
         .iter()
@@ -148,11 +151,11 @@ pub fn last_verifier_criteria(h: &ToolHarness) -> Value {
 
 pub async fn wait_terminal(h: &ToolHarness, id: &str) -> Value {
     for _ in 0..400 {
-        let plan = h.api.get(&format!("/api/plans/{id}")).await;
-        if matches!(plan["state"].as_str(), Some("completed" | "failed")) {
-            return plan;
+        let workflow = h.api.get(&format!("/api/workflows/{id}")).await;
+        if matches!(workflow["state"].as_str(), Some("completed" | "failed")) {
+            return workflow;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    panic!("plan {id} did not finish");
+    panic!("workflow {id} did not finish");
 }

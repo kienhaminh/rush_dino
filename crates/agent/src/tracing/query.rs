@@ -13,7 +13,7 @@ pub struct SpanDto {
     pub name: String,
     pub status: String,
     pub conversation_id: Option<String>,
-    pub plan_id: Option<String>,
+    pub workflow_id: Option<String>,
     pub node_attempt_id: Option<String>,
     pub cron_job_id: Option<String>,
     pub project_id: Option<String>,
@@ -55,7 +55,7 @@ pub struct TraceRootDto {
     pub failure_class: Option<String>,
     pub cron_job_id: Option<String>,
     pub conversation_id: Option<String>,
-    pub plan_id: Option<String>,
+    pub workflow_id: Option<String>,
     pub agent_id: Option<String>,
     pub provider: Option<String>,
     pub model: Option<String>,
@@ -74,7 +74,7 @@ pub struct TraceRootDto {
 pub struct TraceListFilter {
     pub status: Option<String>,
     pub conversation_id: Option<String>,
-    pub plan_id: Option<String>,
+    pub workflow_id: Option<String>,
     pub agent_id: Option<String>,
     pub cron_job_id: Option<String>,
     pub from: Option<String>,
@@ -93,7 +93,7 @@ fn map_span(row: &sqlx::sqlite::SqliteRow) -> SpanDto {
         name: row.get("name"),
         status: row.get("status"),
         conversation_id: row.get("conversation_id"),
-        plan_id: row.get("plan_id"),
+        workflow_id: row.get("workflow_id"),
         node_attempt_id: row.get("node_attempt_id"),
         cron_job_id: row.get("cron_job_id"),
         project_id: row.get("project_id"),
@@ -130,7 +130,7 @@ pub async fn list_roots(
         "SELECT \
            r.trace_id AS trace_id, r.span_id AS root_span_id, r.kind AS kind, r.name AS name, \
            r.status AS status, r.failure_class AS failure_class, r.cron_job_id AS cron_job_id, \
-           r.conversation_id AS conversation_id, r.plan_id AS plan_id, r.agent_id AS agent_id, \
+           r.conversation_id AS conversation_id, r.workflow_id AS workflow_id, r.agent_id AS agent_id, \
            r.provider AS provider, r.model AS model, r.duration_ms AS duration_ms, \
            r.started_at AS started_at, r.ended_at AS ended_at, \
            (SELECT COUNT(*) FROM trace_spans s WHERE s.trace_id = r.trace_id) AS span_count, \
@@ -143,7 +143,7 @@ pub async fn list_roots(
          WHERE r.parent_span_id IS NULL \
            AND (?1 IS NULL OR r.status = ?1) \
            AND (?2 IS NULL OR r.conversation_id = ?2) \
-           AND (?3 IS NULL OR r.plan_id = ?3) \
+           AND (?3 IS NULL OR r.workflow_id = ?3) \
            AND (?4 IS NULL OR r.agent_id = ?4) \
            AND (?5 IS NULL OR r.started_at >= ?5) \
            AND (?6 IS NULL OR r.started_at < ?6) \
@@ -153,7 +153,7 @@ pub async fn list_roots(
     )
     .bind(filter.status.as_deref())
     .bind(filter.conversation_id.as_deref())
-    .bind(filter.plan_id.as_deref())
+    .bind(filter.workflow_id.as_deref())
     .bind(filter.agent_id.as_deref())
     .bind(filter.from.as_deref())
     .bind(filter.to.as_deref())
@@ -167,7 +167,7 @@ pub async fn list_roots(
          WHERE r.parent_span_id IS NULL \
            AND (?1 IS NULL OR r.status = ?1) \
            AND (?2 IS NULL OR r.conversation_id = ?2) \
-           AND (?3 IS NULL OR r.plan_id = ?3) \
+           AND (?3 IS NULL OR r.workflow_id = ?3) \
            AND (?4 IS NULL OR r.agent_id = ?4) \
            AND (?5 IS NULL OR r.started_at >= ?5) \
            AND (?6 IS NULL OR r.started_at < ?6) \
@@ -175,7 +175,7 @@ pub async fn list_roots(
     )
     .bind(filter.status.as_deref())
     .bind(filter.conversation_id.as_deref())
-    .bind(filter.plan_id.as_deref())
+    .bind(filter.workflow_id.as_deref())
     .bind(filter.agent_id.as_deref())
     .bind(filter.from.as_deref())
     .bind(filter.to.as_deref())
@@ -193,7 +193,7 @@ pub async fn list_roots(
             failure_class: row.get("failure_class"),
             cron_job_id: row.get("cron_job_id"),
             conversation_id: row.get("conversation_id"),
-            plan_id: row.get("plan_id"),
+            workflow_id: row.get("workflow_id"),
             agent_id: row.get("agent_id"),
             provider: row.get("provider"),
             model: row.get("model"),
@@ -213,7 +213,7 @@ pub async fn list_roots(
 
 pub async fn get_spans(pool: &SqlitePool, trace_id: &str) -> Result<Vec<SpanDto>> {
     let rows = sqlx::query(
-        "SELECT span_id, trace_id, parent_span_id, kind, name, status, conversation_id, plan_id, \
+        "SELECT span_id, trace_id, parent_span_id, kind, name, status, conversation_id, workflow_id, \
                 node_attempt_id, cron_job_id, project_id, agent_id, epoch_id, failure_class, \
                 attributes_json, retention_pin, provider, model, auth_method, prompt_tokens, \
                 completion_tokens, cache_read_tokens, cache_write_tokens, cost_micro_usd, \

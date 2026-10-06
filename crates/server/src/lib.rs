@@ -283,12 +283,13 @@ pub async fn build_app_with_state(
                 .delete(routes::projects::delete_project),
         )
         .route(
-            "/api/projects/:id/plans",
-            get(routes::projects::list_project_plans).post(routes::projects::link_project_plan),
+            "/api/projects/:id/workflows",
+            get(routes::projects::list_project_workflows)
+                .post(routes::projects::link_project_workflow),
         )
         .route(
-            "/api/projects/:id/plans/:plan_id",
-            axum::routing::delete(routes::projects::unlink_project_plan),
+            "/api/projects/:id/workflows/:workflow_id",
+            axum::routing::delete(routes::projects::unlink_project_workflow),
         )
         .route(
             "/api/projects/:id/folders",
@@ -297,12 +298,6 @@ pub async fn build_app_with_state(
         .route(
             "/api/projects/:id/folders/:folder_id",
             axum::routing::delete(routes::projects::delete_project_folder),
-        )
-        .route(
-            "/api/projects/:id/pins",
-            get(routes::library::list)
-                .post(routes::library::pin)
-                .delete(routes::library::unpin),
         )
         .route(
             "/api/projects/:id/library/uploads",
@@ -347,11 +342,11 @@ pub async fn build_app_with_state(
             "/api/projects/:id/pm",
             post(routes::projects::ensure_project_pm),
         )
-        .route("/api/plans", get(orchestration::plans_api::list))
-        .route("/api/plans/:id", get(orchestration::plans_api::get))
+        .route("/api/workflows", get(orchestration::workflows_api::list))
+        .route("/api/workflows/:id", get(orchestration::workflows_api::get))
         .route(
-            "/api/plans/:id/commands",
-            post(orchestration::plans_api::command),
+            "/api/workflows/:id/commands",
+            post(orchestration::workflows_api::command),
         )
         .route(
             "/api/conversations/:id",

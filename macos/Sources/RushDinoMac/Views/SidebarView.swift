@@ -20,9 +20,9 @@ struct SidebarView: View {
                     SearchField { store.searchVisible = true }
                         .padding(.bottom, 10)
                     chatRow
-                    NavRow(symbol: Destination.plans.symbol, title: Destination.plans.title,
-                           selected: store.selection == .workspace(.plans)) {
-                        store.loadDestination(.plans)
+                    NavRow(symbol: Destination.workflows.symbol, title: Destination.workflows.title,
+                           selected: store.selection == .workspace(.workflows)) {
+                        store.loadDestination(.workflows)
                     }
                     SidebarLabel("Workspace")
                     ForEach(Destination.workspaceSections, id: \.self) { destination in
@@ -66,7 +66,7 @@ struct SidebarView: View {
                 Task { await store.deleteProject(project.id) }
             }
         } message: { _ in
-            Text("Linked plans and files on disk are kept.")
+            Text("Linked workflows and files on disk are kept.")
         }
     }
 
@@ -95,12 +95,12 @@ struct SidebarView: View {
             } title: {
                 Text(project.name)
             } trailing: {
-                if project.planCount > 0 {
-                    Text("\(project.planCount)")
+                if project.workflowCount > 0 {
+                    Text("\(project.workflowCount)")
                         .font(.system(size: 11.5))
                         .monospacedDigit()
                         .foregroundStyle(Theme.textSubtle)
-                        .accessibilityLabel("\(project.planCount) plans")
+                        .accessibilityLabel("\(project.workflowCount) workflows")
                 }
             }
             .help(project.path.isEmpty ? project.name : project.path)

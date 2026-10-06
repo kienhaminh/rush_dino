@@ -40,28 +40,28 @@ enum SeedFixtures {
         """)
     }
 
-    static let runningPlanID = "plan-release-notes"
+    static let runningWorkflowID = "workflow-release-notes"
 
-    static func plans() throws -> [PlanSummary] {
+    static func workflows() throws -> [WorkflowSummary] {
         try decode("""
         [
-          {"planId": "\(runningPlanID)", "objective": "Publish the 0.9 release notes", "state": "running",
-           "planVersion": 2, "revisionId": "rev-2", "conversationId": "\(conversationID)",
+          {"workflowId": "\(runningWorkflowID)", "objective": "Publish the 0.9 release notes", "state": "running",
+           "workflowVersion": 2, "revisionId": "rev-2", "conversationId": "\(conversationID)",
            "createdAt": "2026-09-28T08:40:00Z", "updatedAt": "2026-09-28T09:32:00Z"},
-          {"planId": "plan-deps", "objective": "Update the Rust toolchain and dependencies", "state": "completed",
-           "planVersion": 1, "revisionId": "rev-1", "conversationId": "\(conversationID)", "createdAt": "2026-09-27T16:02:00Z", "updatedAt": "2026-09-27T17:20:00Z"},
-          {"planId": "plan-bench", "objective": "Benchmark the knowledge graph import", "state": "failed",
-           "reason": "The benchmark host ran out of disk space.", "planVersion": 1, "revisionId": "rev-1",
+          {"workflowId": "workflow-deps", "objective": "Update the Rust toolchain and dependencies", "state": "completed",
+           "workflowVersion": 1, "revisionId": "rev-1", "conversationId": "\(conversationID)", "createdAt": "2026-09-27T16:02:00Z", "updatedAt": "2026-09-27T17:20:00Z"},
+          {"workflowId": "workflow-bench", "objective": "Benchmark the knowledge graph import", "state": "failed",
+           "reason": "The benchmark host ran out of disk space.", "workflowVersion": 1, "revisionId": "rev-1",
            "conversationId": "\(conversationID)",
            "createdAt": "2026-09-27T11:15:00Z", "updatedAt": "2026-09-27T11:48:00Z"}
         ]
         """)
     }
 
-    static func planDetail() throws -> PlanDetail {
+    static func workflowDetail() throws -> WorkflowDetail {
         try decode("""
-        {"planId": "\(runningPlanID)", "objective": "Publish the 0.9 release notes", "state": "running",
-         "planVersion": 2, "revisionId": "rev-2", "conversationId": "\(conversationID)",
+        {"workflowId": "\(runningWorkflowID)", "objective": "Publish the 0.9 release notes", "state": "running",
+         "workflowVersion": 2, "revisionId": "rev-2", "conversationId": "\(conversationID)",
          "createdAt": "2026-09-28T08:40:00Z", "updatedAt": "2026-09-28T09:32:00Z",
          "graph": {"schemaVersion": 1, "objective": "Publish the 0.9 release notes",
            "criteria": ["Every merged PR since 0.8 is listed", "The page builds without warnings"],

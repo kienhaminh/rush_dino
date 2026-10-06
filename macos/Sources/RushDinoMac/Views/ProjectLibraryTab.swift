@@ -9,9 +9,11 @@ struct ProjectLibraryTab: View {
 
     @State private var filter: LibraryFilter = .all
     @State private var query = ""
+    @State private var isSubmitting = false
 
     private var specs: [SpecSummary] { store.projectSpecs[project.id] ?? [] }
     private var awaiting: Int { specs.filter(\.awaitsApproval).count }
+    private var isGenerating: Bool { isSubmitting || store.isGeneratingSpecs(for: project) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -34,14 +36,32 @@ struct ProjectLibraryTab: View {
                     if filter != .uploads {
                         VStack(alignment: .leading, spacing: 6) {
                             PageSectionHeader("Specs", count: specs.isEmpty ? nil : specs.count) {
-                                Button("Generate Specs", action: generate)
-                                    .controlSize(.small)
-                                    .disabled(store.projectCommandPending)
-                                    .hoverHint("Have this Project's PM draft Specs from its folders and Library")
+                                if isGenerating {
+                                    Button {
+                                        store.showingBackgroundWork = true
+                                    } label: {
+                                        HStack(spacing: 6) {
+                                            ProgressView().controlSize(.mini)
+                                            Text("Generating…")
+                                                .font(.system(size: Theme.secondary))
+                                                .foregroundStyle(Theme.textMuted)
+                                        }
+                                        .padding(.horizontal, 8)
+                                        .frame(height: 22)
+                                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.sm))
+                                        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.sm).stroke(Theme.border))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .hoverHint("PM is drafting Specs… Click to view background work")
+                                } else {
+                                    Button("Generate Specs", action: generate)
+                                        .controlSize(.small)
+                                        .disabled(store.projectCommandPending)
+                                        .hoverHint("Have this Project's PM draft Specs from its folders and Library")
+                                }
                             }
                             ProjectSpecsList(
                                 store: store, projectID: project.id,
-                                pinned: Set(store.projectPins[project.id]?.items ?? []),
                                 query: query, onlyAwaiting: filter == .review
                             )
                         }
@@ -59,12 +79,14 @@ struct ProjectLibraryTab: View {
     }
 
     private func generate() {
+        isSubmitting = true
         Task {
             await store.startProjectAction(
                 project,
                 prompt: "Generate Specs with the spec-bootstrap skill.",
                 title: "Generate Specs · \(project.name)"
             )
+            isSubmitting = false
         }
     }
 }

@@ -10,9 +10,9 @@ use tokio::sync::Mutex;
 
 use crate::agent_manager::{AgentManager, AgentTemplate};
 
-pub const PROJECT_PM_TOOLS: &str = "library_search, knowledge_graph, spec, plan, command, delegate, read, write, edit, glob, grep, agent_inbox, request_user_input, spawn_agents, agent_team";
+pub const PROJECT_PM_TOOLS: &str = "library_search, knowledge_graph, spec, workflow, command, delegate, read, write, edit, glob, grep, agent_inbox, request_user_input, spawn_agents, agent_team";
 
-const PROJECT_PM_SYSTEM_PROMPT: &str = "You are the project manager for this Project. Start by orienting yourself with the Project Library and Specs, then use Plans to organize work that needs multiple steps. Delegate focused work to Project specialists when it helps. You may create, update, and resume specialists assigned to this Project. Keep their role, Project, and manager assignment explicit. Do not manage Main's global team or another Project's team.";
+const PROJECT_PM_SYSTEM_PROMPT: &str = "You are the project manager for this Project. Start by orienting yourself with the Project Library and Specs, then use Workflows to organize work that needs multiple steps. Delegate focused work to Project specialists when it helps. You may create, update, and resume specialists assigned to this Project. Keep their role, Project, and manager assignment explicit. Do not manage Main's global team or another Project's team.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

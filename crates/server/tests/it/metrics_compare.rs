@@ -381,6 +381,7 @@ async fn two_epochs_of_one_conversation_show_the_breakdown_delta() {
         }),
     )
     .await;
+    api.post("/api/sessions/desktop/reset", json!({})).await;
     api.turn("desktop", "Say hello.").await;
     let spans = wait_for_turn_calls(&pool, 2).await;
     let (first, second) = (&spans[0], &spans[1]);

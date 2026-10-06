@@ -5,15 +5,15 @@ public struct KillSwitchState: Decodable, Equatable, Sendable {
     public let engaged: Bool
     public let changedBy: String?
     public let changedAt: String?
-    public let pausedPlans: [String]?
-    public let resumedPlans: [String]?
+    public let pausedWorkflows: [String]?
+    public let resumedWorkflows: [String]?
 
     public init(engaged: Bool, changedBy: String?, changedAt: String?) {
         self.engaged = engaged
         self.changedBy = changedBy
         self.changedAt = changedAt
-        pausedPlans = nil
-        resumedPlans = nil
+        pausedWorkflows = nil
+        resumedWorkflows = nil
     }
 }
 
@@ -174,7 +174,7 @@ extension CronJob {
 
     public enum Action: Hashable, Sendable {
         case agentTurn(message: String, agentID: String?)
-        case planRun(planID: String, input: String?)
+        case workflowRun(workflowID: String, input: String?)
         case unknown
     }
 
@@ -182,8 +182,8 @@ extension CronJob {
     public var action: Action {
         switch target["kind"]?.stringValue {
         case "agent_turn": .agentTurn(message: target["message"]?.stringValue ?? "", agentID: target["agent_id"]?.stringValue)
-        case "plan_run":
-            if let planID = target["plan_id"]?.stringValue { .planRun(planID: planID, input: target["input"]?.stringValue) } else { .unknown }
+        case "workflow_run":
+            if let workflowID = target["workflow_id"]?.stringValue { .workflowRun(workflowID: workflowID, input: target["input"]?.stringValue) } else { .unknown }
         default: .unknown
         }
     }
@@ -238,7 +238,7 @@ public struct CronRunListResponse: Decodable, Sendable {
 public struct CronRunStarted: Decodable, Sendable {
     public let job: CronJob
     public let sessionId: String?
-    public let planId: String?
+    public let workflowId: String?
 }
 
 public struct CronRun: Decodable, Identifiable, Hashable, Sendable {
@@ -254,7 +254,7 @@ public struct CronRun: Decodable, Identifiable, Hashable, Sendable {
     public let error: String?
     /// The conversation an agent-turn run happened in.
     public let sessionId: String?
-    public let planId: String?
+    public let workflowId: String?
     public let startedAt: String
     public let completedAt: String?
 
@@ -274,7 +274,7 @@ public struct CronRun: Decodable, Identifiable, Hashable, Sendable {
     }
 }
 
-/// Why a Plan waits, or why a cron job or Agent is paused.
+/// Why a Workflow waits, or why a cron job or Agent is paused.
 public enum PauseReason {
     public static let paused = "paused"
     public static let budgetExhausted = "budget_exhausted"
@@ -294,11 +294,11 @@ public enum PauseReason {
         }
     }
 
-    /// Sentence for a Plan's detail view; nil for reasons without one.
+    /// Sentence for a Workflow's detail view; nil for reasons without one.
     public static func explanation(_ reason: String?) -> String? {
         switch reason {
         case budgetExhausted: "Paused: a daily spend cap was reached. Resume after it resets or is raised."
-        case killSwitch: "Paused by the master switch. Turning it on resumes this plan."
+        case killSwitch: "Paused by the master switch. Turning it on resumes this workflow."
         case autoPausedFailures: "Paused after repeated failures."
         case agentPaused: "Failed: its Agent is auto-paused. Resume the Agent, then retry."
         default: nil

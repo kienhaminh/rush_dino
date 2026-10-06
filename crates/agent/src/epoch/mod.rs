@@ -1,4 +1,4 @@
-//! Epochs: prompt snapshots a conversation or Plan run keeps until a boundary.
+//! Epochs: prompt snapshots a conversation or Workflow run keeps until a boundary.
 pub mod diff;
 mod learning;
 pub mod retention;
@@ -170,11 +170,4 @@ pub fn history_ids(messages: &[Message]) -> Vec<String> {
         .filter(|m| m.role != Role::System && m.is_ephemeral != Some(true))
         .map(|m| m.id.clone())
         .collect()
-}
-
-/// Compaction replaced part of the history the request started with.
-pub fn history_compacted(history_ids: &[String], after: &[Message]) -> bool {
-    history_ids
-        .iter()
-        .any(|id| !after.iter().any(|m| &m.id == id))
 }

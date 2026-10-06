@@ -45,7 +45,7 @@ where
         name: span.name.to_owned(),
         status: SpanStatus::Ok,
         conversation_id: attribution.conversation_id,
-        plan_id: attribution.plan_id,
+        workflow_id: attribution.workflow_id,
         node_attempt_id: attribution.node_attempt_id,
         cron_job_id: attribution.cron_job_id,
         project_id: attribution.project_id,

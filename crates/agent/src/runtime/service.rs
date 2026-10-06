@@ -26,6 +26,8 @@ pub struct AssistantRunParams<'a> {
     pub model: &'a str,
     pub fallback_profile_id: Option<&'a str>,
     pub origin: RunOriginMetadata,
+    pub parent_session_id: Option<&'a str>,
+    pub parent_run_id: Option<&'a str>,
 }
 
 #[derive(Debug, Clone)]
@@ -127,6 +129,8 @@ impl AgentRuntime {
             model,
             fallback_profile_id: None,
             origin: RunOriginMetadata::default(),
+            parent_session_id: None,
+            parent_run_id: None,
         })
         .await
     }
@@ -741,5 +745,7 @@ fn assistant_record(run_id: &str, p: AssistantRunParams<'_>) -> NewRunRecord {
         queue_position: None,
         policy: RunPolicySnapshot::default(),
         trace_id: Some(Uuid::new_v4().to_string()),
+        parent_session_id: p.parent_session_id.map(ToOwned::to_owned),
+        parent_run_id: p.parent_run_id.map(ToOwned::to_owned),
     }
 }

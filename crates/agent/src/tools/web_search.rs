@@ -310,7 +310,3 @@ impl Tool for WebSearchTool {
             .map_err(|e| AppError::Agent(format!("json serialization failed: {e}")))
     }
 }
-
-#[cfg(test)]
-#[path = "web_search_tests.rs"]
-mod tests;

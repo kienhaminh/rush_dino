@@ -27,6 +27,8 @@ pub struct NewRunRecord {
     pub queue_position: Option<i64>,
     pub policy: RunPolicySnapshot,
     pub trace_id: Option<String>,
+    pub parent_session_id: Option<String>,
+    pub parent_run_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -134,12 +136,12 @@ impl RunStore {
               id, kind, state, source, session_id, conversation_id, title, input_text,
               output_text, provider, model, fallback_profile_id, queue_position, active_tool,
               policy_decision, approval_state, sandbox_state, effective_scope, reason, error,
-              abort_requested, trace_id, created_at, started_at, completed_at, updated_at
+              abort_requested, trace_id, parent_session_id, parent_run_id, created_at, started_at, completed_at, updated_at
             ) VALUES (
               ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
               NULL, ?9, ?10, ?11, ?12, NULL,
               ?13, ?14, ?15, ?16, ?17, NULL,
-              0, ?18, ?19, NULL, NULL, ?19
+              0, ?18, ?19, ?20, ?21, NULL, NULL, ?21
             )
             "#,
         )
@@ -161,6 +163,8 @@ impl RunStore {
         .bind(&new_run.policy.effective_scope)
         .bind(&new_run.policy.reason)
         .bind(&new_run.trace_id)
+        .bind(&new_run.parent_session_id)
+        .bind(&new_run.parent_run_id)
         .bind(&now)
         .execute(&mut *conn)
         .await?;
@@ -184,7 +188,7 @@ impl RunStore {
               id, kind, state, source, session_id, conversation_id, title, input_text,
               output_text, provider, model, fallback_profile_id, queue_position, active_tool,
               policy_decision, approval_state, sandbox_state, effective_scope, reason, error,
-              abort_requested, trace_id, created_at, started_at, completed_at, updated_at
+              abort_requested, trace_id, parent_session_id, parent_run_id, created_at, started_at, completed_at, updated_at
             FROM runtime_runs
             WHERE id = ?1
             "#,
@@ -203,7 +207,7 @@ impl RunStore {
               id, kind, state, source, session_id, conversation_id, title, input_text,
               output_text, provider, model, fallback_profile_id, queue_position, active_tool,
               policy_decision, approval_state, sandbox_state, effective_scope, reason, error,
-              abort_requested, trace_id, created_at, started_at, completed_at, updated_at
+              abort_requested, trace_id, parent_session_id, parent_run_id, created_at, started_at, completed_at, updated_at
             FROM runtime_runs
             WHERE (?1 IS NULL OR kind = ?1)
               AND (?2 IS NULL OR state = ?2)
@@ -411,6 +415,9 @@ fn map_run_row(row: sqlx::sqlite::SqliteRow) -> Result<RunSnapshot> {
         started_at: row.get("started_at"),
         completed_at: row.get("completed_at"),
         updated_at: row.get("updated_at"),
+        parent_session_id: row.try_get("parent_session_id").ok().flatten(),
+        parent_run_id: row.try_get("parent_run_id").ok().flatten(),
+        parent_title: row.try_get("parent_title").ok().flatten(),
     })
 }
 
@@ -495,6 +502,8 @@ mod tests {
             queue_position: None,
             policy: RunPolicySnapshot::default(),
             trace_id: Some(trace_id.clone()),
+            parent_session_id: None,
+            parent_run_id: None,
         };
 
         let snapshot = store.insert_run(record).await.expect("insert run");

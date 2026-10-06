@@ -28,7 +28,7 @@ public struct MetricsResponse: Decodable, Sendable {
     public let subscriptions: [SubscriptionMetrics]
     public let runStates: [LabelCount]
     public let runKinds: [LabelCount]
-    public let planStates: [LabelCount]
+    public let workflowStates: [LabelCount]
     public let cronStatuses: [LabelCount]
     public let logLevels: [LabelCount]
 }
@@ -50,7 +50,7 @@ public struct MetricsTotals: Decodable, Sendable {
     public let failedRuns: Int
     public let toolCalls: Int
     public let toolErrors: Int
-    public let plans: Int
+    public let workflows: Int
     public let cronRuns: Int
     public let logErrors: Int
 }

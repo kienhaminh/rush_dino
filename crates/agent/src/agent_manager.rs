@@ -50,6 +50,28 @@ pub struct AgentTemplate {
     pub sandbox_policy: Option<rushdino_security::policy::types::SandboxPolicy>,
 }
 
+impl AgentTemplate {
+    fn normalize_legacy_names(&mut self) {
+        self.tools = self
+            .tools
+            .take()
+            .map(|tools| normalize_list(&tools, "plan", "workflow"));
+        self.skills = self
+            .skills
+            .take()
+            .map(|skills| normalize_list(&skills, "plan-orchestration", "workflow-orchestration"));
+    }
+}
+
+fn normalize_list(names: &str, legacy: &str, current: &str) -> String {
+    names
+        .split(',')
+        .map(str::trim)
+        .map(|name| if name == legacy { current } else { name })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// Parses an agent template from Markdown front-matter format.
 ///
 /// Expected format:
@@ -118,7 +140,7 @@ pub fn parse_agent_markdown(content: &str) -> Option<AgentTemplate> {
 
     let name = name?; // name is required
 
-    Some(AgentTemplate {
+    let mut template = AgentTemplate {
         name,
         description: description.unwrap_or_default(),
         system_prompt,
@@ -133,7 +155,9 @@ pub fn parse_agent_markdown(content: &str) -> Option<AgentTemplate> {
         temperament,
         // sandbox_policy is populated by AgentManager::get/list after parsing.
         sandbox_policy: None,
-    })
+    };
+    template.normalize_legacy_names();
+    Some(template)
 }
 
 /// Manages agent templates stored as Markdown or TOML files in a directory.
@@ -186,6 +210,7 @@ impl AgentManager {
             let content = fs::read_to_string(toml_path).ok()?;
             toml::from_str(&content).ok()?
         };
+        template.normalize_legacy_names();
 
         // Attach sandbox policy if a per-agent sandbox.yaml exists.
         template.sandbox_policy =
@@ -215,6 +240,7 @@ impl AgentManager {
                         continue;
                     };
                     if let Some(mut template) = parse_agent_markdown(&content) {
+                        template.normalize_legacy_names();
                         // Attach sandbox policy if a per-agent sandbox.yaml exists.
                         template.sandbox_policy =
                             rushdino_security::policy::types::SandboxPolicy::load_for_agent(
@@ -231,6 +257,7 @@ impl AgentManager {
                         continue;
                     };
                     if let Ok(mut template) = toml::from_str::<AgentTemplate>(&content) {
+                        template.normalize_legacy_names();
                         // Attach sandbox policy if a per-agent sandbox.yaml exists.
                         template.sandbox_policy =
                             rushdino_security::policy::types::SandboxPolicy::load_for_agent(
@@ -278,10 +305,16 @@ impl AgentManager {
             content.push_str(&format!("icon: {}\n", icon));
         }
         if let Some(tools) = &template.tools {
-            content.push_str(&format!("tools: {}\n", tools));
+            content.push_str(&format!(
+                "tools: {}\n",
+                normalize_list(tools, "plan", "workflow")
+            ));
         }
         if let Some(skills) = &template.skills {
-            content.push_str(&format!("skills: {}\n", skills));
+            content.push_str(&format!(
+                "skills: {}\n",
+                normalize_list(skills, "plan-orchestration", "workflow-orchestration")
+            ));
         }
         if let Some(color) = &template.color {
             content.push_str(&format!("color: {}\n", color));
@@ -330,7 +363,3 @@ impl AgentManager {
         Ok(())
     }
 }
-
-#[cfg(test)]
-#[path = "agent_manager_tests.rs"]
-mod tests;

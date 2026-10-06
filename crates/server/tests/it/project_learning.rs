@@ -364,7 +364,7 @@ async fn project_learning_review_validates_evidence_and_preserves_provenance() {
         .execute(&pool)
         .await
         .unwrap();
-    sqlx::query("UPDATE trace_spans SET kind='plan_run',name='workflow' WHERE span_id='trace-learning-workflow'")
+    sqlx::query("UPDATE trace_spans SET kind='workflow_run',name='workflow' WHERE span_id='trace-learning-workflow'")
         .execute(&pool).await.unwrap();
 
     let trial_conversation = "learning-trial-conversation";

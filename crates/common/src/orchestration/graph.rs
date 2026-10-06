@@ -1,32 +1,32 @@
-//! Version 2 plan graph contract.
+//! Version 2 workflow graph contract.
 //!
 //! This module owns the immutable graph shape and its structural validation.
-//! It does not own Plan persistence, activation, node state, or scheduling.
+//! It does not own Workflow persistence, activation, node state, or scheduling.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-pub const MAX_PLAN_GRAPH_BYTES: usize = 65_536;
-pub const MAX_PLAN_GRAPH_NODES: usize = 32;
-pub const MAX_PLAN_GRAPH_CONCURRENCY: u32 = 4;
-pub const MAX_PLAN_GRAPH_CRITERIA: usize = 128;
-pub const MAX_PLAN_GRAPH_REFERENCES_PER_NODE: usize = 64;
-pub const MAX_PLAN_GRAPH_TEXT_BYTES: usize = 8_192;
-pub const MAX_PLAN_GRAPH_CRITERION_BYTES: usize = 4_096;
-pub const MAX_PLAN_GRAPH_NODE_TIMEOUT_SECONDS: u64 = 86_400;
-pub const MAX_PLAN_GRAPH_NODE_ATTEMPTS: u32 = 10;
-pub const MAX_PLAN_GRAPH_DIAGNOSTICS: usize = 32;
+pub const MAX_WORKFLOW_GRAPH_BYTES: usize = 65_536;
+pub const MAX_WORKFLOW_GRAPH_NODES: usize = 32;
+pub const MAX_WORKFLOW_GRAPH_CONCURRENCY: u32 = 4;
+pub const MAX_WORKFLOW_GRAPH_CRITERIA: usize = 128;
+pub const MAX_WORKFLOW_GRAPH_REFERENCES_PER_NODE: usize = 64;
+pub const MAX_WORKFLOW_GRAPH_TEXT_BYTES: usize = 8_192;
+pub const MAX_WORKFLOW_GRAPH_CRITERION_BYTES: usize = 4_096;
+pub const MAX_WORKFLOW_GRAPH_NODE_TIMEOUT_SECONDS: u64 = 86_400;
+pub const MAX_WORKFLOW_GRAPH_NODE_ATTEMPTS: u32 = 10;
+pub const MAX_WORKFLOW_GRAPH_DIAGNOSTICS: usize = 32;
 
 /// A content-free validation finding. Paths contain schema keys and indices only.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-pub struct PlanGraphDiagnostic {
+pub struct WorkflowGraphDiagnostic {
     pub code: &'static str,
     pub path: String,
 }
 
-impl PlanGraphDiagnostic {
+impl WorkflowGraphDiagnostic {
     fn new(code: &'static str, path: impl Into<String>) -> Self {
         Self {
             code,
@@ -35,25 +35,25 @@ impl PlanGraphDiagnostic {
     }
 }
 
-/// Immutable revision content for plan graph schema version 2.
+/// Immutable revision content for workflow graph schema version 2.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct PlanGraph {
+pub struct WorkflowGraph {
     pub schema_version: u32,
     pub objective: String,
     pub criteria: Vec<String>,
-    pub nodes: Vec<PlanNode>,
+    pub nodes: Vec<WorkflowNode>,
     pub max_concurrency: u32,
-    /// Approved Spec revisions this Plan implements.
+    /// Approved Spec revisions this Workflow implements.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub specs: Vec<PlanSpecRef>,
+    pub specs: Vec<WorkflowSpecRef>,
 }
 
-/// One approved Spec revision a Plan is bound to; every criterion of it is
+/// One approved Spec revision a Workflow is bound to; every criterion of it is
 /// covered by a node or listed as out of scope for this Run.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct PlanSpecRef {
+pub struct WorkflowSpecRef {
     pub slug: String,
     pub revision: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -64,9 +64,9 @@ pub struct PlanSpecRef {
 /// policy; it does not grant authority or select arbitrary credentials.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct PlanNode {
+pub struct WorkflowNode {
     pub id: String,
-    pub capability: PlanGraphCapability,
+    pub capability: WorkflowGraphCapability,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_id: Option<String>,
     pub instructions: String,
@@ -84,38 +84,38 @@ pub struct PlanNode {
 /// explicit schema and executor contract change.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
-pub enum PlanGraphCapability {
+pub enum WorkflowGraphCapability {
     Agent,
 }
 
 /// Backward-compatible descriptive name for graph nodes.
-pub type PlanGraphNode = PlanNode;
+pub type WorkflowGraphNode = WorkflowNode;
 
 /// Parse and structurally validate a serialized v2 graph.
-pub fn parse_plan_graph(bytes: &[u8]) -> Result<PlanGraph, Vec<PlanGraphDiagnostic>> {
-    if bytes.len() > MAX_PLAN_GRAPH_BYTES {
-        return Err(vec![PlanGraphDiagnostic::new(
+pub fn parse_workflow_graph(bytes: &[u8]) -> Result<WorkflowGraph, Vec<WorkflowGraphDiagnostic>> {
+    if bytes.len() > MAX_WORKFLOW_GRAPH_BYTES {
+        return Err(vec![WorkflowGraphDiagnostic::new(
             "graph_size_exceeded",
             "graph",
         )]);
     }
-    let graph: PlanGraph = serde_json::from_slice(bytes)
-        .map_err(|_| vec![PlanGraphDiagnostic::new("graph_malformed", "graph")])?;
-    validate_plan_graph(&graph)?;
+    let graph: WorkflowGraph = serde_json::from_slice(bytes)
+        .map_err(|_| vec![WorkflowGraphDiagnostic::new("graph_malformed", "graph")])?;
+    validate_workflow_graph(&graph)?;
     Ok(graph)
 }
 
 /// Return bounded diagnostics for shape, identifier, reference, DAG, and budget
 /// violations. `Ok(())` means the graph is safe to admit as a revision.
-pub fn validate_plan_graph(graph: &PlanGraph) -> Result<(), Vec<PlanGraphDiagnostic>> {
+pub fn validate_workflow_graph(graph: &WorkflowGraph) -> Result<(), Vec<WorkflowGraphDiagnostic>> {
     let mut out = Vec::new();
     if graph.schema_version != 2 {
         push(&mut out, "unsupported_graph_schema", "graph.schemaVersion");
     }
-    if graph.objective.len() > MAX_PLAN_GRAPH_TEXT_BYTES || graph.objective.trim().is_empty() {
+    if graph.objective.len() > MAX_WORKFLOW_GRAPH_TEXT_BYTES || graph.objective.trim().is_empty() {
         push(&mut out, "objective_invalid", "graph.objective");
     }
-    if graph.criteria.len() > MAX_PLAN_GRAPH_CRITERIA {
+    if graph.criteria.len() > MAX_WORKFLOW_GRAPH_CRITERIA {
         push(&mut out, "graph_size_exceeded", "graph.criteria");
         return Err(out);
     }
@@ -131,7 +131,7 @@ pub fn validate_plan_graph(graph: &PlanGraph) -> Result<(), Vec<PlanGraphDiagnos
                 format!("graph.criteria[{index}]"),
             );
         }
-        if criterion.len() > MAX_PLAN_GRAPH_CRITERION_BYTES || criterion.trim().is_empty() {
+        if criterion.len() > MAX_WORKFLOW_GRAPH_CRITERION_BYTES || criterion.trim().is_empty() {
             push(
                 &mut out,
                 "criterion_invalid",
@@ -143,11 +143,11 @@ pub fn validate_plan_graph(graph: &PlanGraph) -> Result<(), Vec<PlanGraphDiagnos
         push(&mut out, "graph_empty", "graph.nodes");
         return Err(out);
     }
-    if graph.nodes.len() > MAX_PLAN_GRAPH_NODES {
+    if graph.nodes.len() > MAX_WORKFLOW_GRAPH_NODES {
         push(&mut out, "graph_size_exceeded", "graph.nodes");
         return Err(out);
     }
-    if graph.max_concurrency == 0 || graph.max_concurrency > MAX_PLAN_GRAPH_CONCURRENCY {
+    if graph.max_concurrency == 0 || graph.max_concurrency > MAX_WORKFLOW_GRAPH_CONCURRENCY {
         push(
             &mut out,
             "concurrency_limit_invalid",
@@ -181,7 +181,7 @@ pub fn validate_plan_graph(graph: &PlanGraph) -> Result<(), Vec<PlanGraphDiagnos
         {
             push(&mut out, "agent_id_invalid", format!("{path}.agentId"));
         }
-        if node.instructions.len() > MAX_PLAN_GRAPH_TEXT_BYTES
+        if node.instructions.len() > MAX_WORKFLOW_GRAPH_TEXT_BYTES
             || node.instructions.trim().is_empty()
         {
             push(
@@ -190,23 +190,25 @@ pub fn validate_plan_graph(graph: &PlanGraph) -> Result<(), Vec<PlanGraphDiagnos
                 format!("{path}.instructions"),
             );
         }
-        if node.timeout_seconds == 0 || node.timeout_seconds > MAX_PLAN_GRAPH_NODE_TIMEOUT_SECONDS {
+        if node.timeout_seconds == 0
+            || node.timeout_seconds > MAX_WORKFLOW_GRAPH_NODE_TIMEOUT_SECONDS
+        {
             push(
                 &mut out,
                 "timeout_invalid",
                 format!("{path}.timeoutSeconds"),
             );
         }
-        if node.max_attempts == 0 || node.max_attempts > MAX_PLAN_GRAPH_NODE_ATTEMPTS {
+        if node.max_attempts == 0 || node.max_attempts > MAX_WORKFLOW_GRAPH_NODE_ATTEMPTS {
             push(
                 &mut out,
                 "attempt_limit_invalid",
                 format!("{path}.maxAttempts"),
             );
         }
-        if node.depends_on.len() > MAX_PLAN_GRAPH_REFERENCES_PER_NODE
-            || node.inputs.len() > MAX_PLAN_GRAPH_REFERENCES_PER_NODE
-            || node.outputs.len() > MAX_PLAN_GRAPH_REFERENCES_PER_NODE
+        if node.depends_on.len() > MAX_WORKFLOW_GRAPH_REFERENCES_PER_NODE
+            || node.inputs.len() > MAX_WORKFLOW_GRAPH_REFERENCES_PER_NODE
+            || node.outputs.len() > MAX_WORKFLOW_GRAPH_REFERENCES_PER_NODE
         {
             push(&mut out, "graph_size_exceeded", path.clone());
         }
@@ -311,10 +313,10 @@ pub fn validate_plan_graph(graph: &PlanGraph) -> Result<(), Vec<PlanGraphDiagnos
 
     // The serialized limit applies to the admitted typed value as well as input
     // bytes, so callers that construct values directly receive the same bound.
-    if serde_json::to_vec(graph).is_ok_and(|bytes| bytes.len() > MAX_PLAN_GRAPH_BYTES) {
+    if serde_json::to_vec(graph).is_ok_and(|bytes| bytes.len() > MAX_WORKFLOW_GRAPH_BYTES) {
         push(&mut out, "graph_size_exceeded", "graph");
     }
-    out.truncate(MAX_PLAN_GRAPH_DIAGNOSTICS);
+    out.truncate(MAX_WORKFLOW_GRAPH_DIAGNOSTICS);
     if out.is_empty() {
         Ok(())
     } else {
@@ -324,7 +326,10 @@ pub fn validate_plan_graph(graph: &PlanGraph) -> Result<(), Vec<PlanGraphDiagnos
 
 /// Return ready node IDs in stable order, capped by `maxConcurrency`.
 /// The caller must also exclude nodes already running or otherwise reserved.
-pub fn ready_plan_node_ids(graph: &PlanGraph, completed_node_ids: &HashSet<String>) -> Vec<String> {
+pub fn ready_workflow_node_ids(
+    graph: &WorkflowGraph,
+    completed_node_ids: &HashSet<String>,
+) -> Vec<String> {
     let mut ready: Vec<_> = graph
         .nodes
         .iter()
@@ -343,12 +348,12 @@ pub fn ready_plan_node_ids(graph: &PlanGraph, completed_node_ids: &HashSet<Strin
 }
 
 /// Digest a validated typed revision using the common canonical command format.
-pub fn plan_graph_digest(graph: &PlanGraph) -> Result<String, serde_json::Error> {
+pub fn workflow_graph_digest(graph: &WorkflowGraph) -> Result<String, serde_json::Error> {
     super::command_digest("workflow_graph_v2", graph)
 }
 
 /// JSON Schema for request/tool consumers. Runtime validation remains authoritative.
-pub fn plan_graph_schema() -> Value {
+pub fn workflow_graph_schema() -> Value {
     let id = json!({
         "type": "string",
         "minLength": 1,
@@ -362,18 +367,18 @@ pub fn plan_graph_schema() -> Value {
         "required": ["schemaVersion", "objective", "criteria", "nodes", "maxConcurrency"],
         "properties": {
             "schemaVersion": {"const": 2},
-            "objective": {"type": "string", "minLength": 1, "maxLength": MAX_PLAN_GRAPH_TEXT_BYTES},
+            "objective": {"type": "string", "minLength": 1, "maxLength": MAX_WORKFLOW_GRAPH_TEXT_BYTES},
             "criteria": {
                 "type": "array",
                 "minItems": 1,
                 "uniqueItems": true,
-                "maxItems": MAX_PLAN_GRAPH_CRITERIA,
-                "items": {"type": "string", "minLength": 1, "maxLength": MAX_PLAN_GRAPH_CRITERION_BYTES}
+                "maxItems": MAX_WORKFLOW_GRAPH_CRITERIA,
+                "items": {"type": "string", "minLength": 1, "maxLength": MAX_WORKFLOW_GRAPH_CRITERION_BYTES}
             },
-            "maxConcurrency": {"type": "integer", "minimum": 1, "maximum": MAX_PLAN_GRAPH_CONCURRENCY},
+            "maxConcurrency": {"type": "integer", "minimum": 1, "maximum": MAX_WORKFLOW_GRAPH_CONCURRENCY},
             "specs": {
                 "type": "array",
-                "description": "Approved Spec revisions this Plan implements. Every criterion of each must be covered by a node or listed in outOfScope.",
+                "description": "Approved Spec revisions this Workflow implements. Every criterion of each must be covered by a node or listed in outOfScope.",
                 "items": {
                     "type": "object",
                     "additionalProperties": false,
@@ -388,7 +393,7 @@ pub fn plan_graph_schema() -> Value {
             "nodes": {
                 "type": "array",
                 "minItems": 1,
-                "maxItems": MAX_PLAN_GRAPH_NODES,
+                "maxItems": MAX_WORKFLOW_GRAPH_NODES,
                 "items": {
                     "type": "object",
                     "additionalProperties": false,
@@ -397,12 +402,12 @@ pub fn plan_graph_schema() -> Value {
                         "id": id,
                         "capability": {"const": "agent"},
                         "agentId": id,
-                        "instructions": {"type": "string", "minLength": 1, "maxLength": MAX_PLAN_GRAPH_TEXT_BYTES},
-                        "dependsOn": {"type": "array", "maxItems": MAX_PLAN_GRAPH_REFERENCES_PER_NODE, "uniqueItems": true, "items": id},
-                        "inputs": {"type": "array", "maxItems": MAX_PLAN_GRAPH_REFERENCES_PER_NODE, "uniqueItems": true, "items": id},
-                        "outputs": {"type": "array", "maxItems": MAX_PLAN_GRAPH_REFERENCES_PER_NODE, "uniqueItems": true, "items": id},
-                        "timeoutSeconds": {"type": "integer", "minimum": 1, "maximum": MAX_PLAN_GRAPH_NODE_TIMEOUT_SECONDS},
-                        "maxAttempts": {"type": "integer", "minimum": 1, "maximum": MAX_PLAN_GRAPH_NODE_ATTEMPTS},
+                        "instructions": {"type": "string", "minLength": 1, "maxLength": MAX_WORKFLOW_GRAPH_TEXT_BYTES},
+                        "dependsOn": {"type": "array", "maxItems": MAX_WORKFLOW_GRAPH_REFERENCES_PER_NODE, "uniqueItems": true, "items": id},
+                        "inputs": {"type": "array", "maxItems": MAX_WORKFLOW_GRAPH_REFERENCES_PER_NODE, "uniqueItems": true, "items": id},
+                        "outputs": {"type": "array", "maxItems": MAX_WORKFLOW_GRAPH_REFERENCES_PER_NODE, "uniqueItems": true, "items": id},
+                        "timeoutSeconds": {"type": "integer", "minimum": 1, "maximum": MAX_WORKFLOW_GRAPH_NODE_TIMEOUT_SECONDS},
+                        "maxAttempts": {"type": "integer", "minimum": 1, "maximum": MAX_WORKFLOW_GRAPH_NODE_ATTEMPTS},
                         "covers": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_.-]*#AC-[0-9]+$"}}
                     }
                 }
@@ -414,7 +419,7 @@ pub fn plan_graph_schema() -> Value {
 /// Spec refs are unique by slug, and every covered or out-of-scope criterion
 /// names a bound Spec and an `AC-<n>` id. Coverage against the approved
 /// revision is checked at admission, where the Spec store is available.
-fn validate_spec_refs(graph: &PlanGraph, out: &mut Vec<PlanGraphDiagnostic>) {
+fn validate_spec_refs(graph: &WorkflowGraph, out: &mut Vec<WorkflowGraphDiagnostic>) {
     let mut slugs = HashSet::new();
     for (index, spec) in graph.specs.iter().enumerate() {
         let path = format!("graph.specs[{index}]");
@@ -460,9 +465,9 @@ fn validate_unique_ids(
     invalid_code: &'static str,
     duplicate_code: &'static str,
     path: &str,
-    out: &mut Vec<PlanGraphDiagnostic>,
+    out: &mut Vec<WorkflowGraphDiagnostic>,
 ) {
-    if ids.len() > MAX_PLAN_GRAPH_REFERENCES_PER_NODE {
+    if ids.len() > MAX_WORKFLOW_GRAPH_REFERENCES_PER_NODE {
         return;
     }
     let mut seen = HashSet::new();
@@ -486,8 +491,8 @@ fn is_graph_id(value: &str) -> bool {
         })
 }
 
-fn push(out: &mut Vec<PlanGraphDiagnostic>, code: &'static str, path: impl Into<String>) {
-    if out.len() < MAX_PLAN_GRAPH_DIAGNOSTICS {
-        out.push(PlanGraphDiagnostic::new(code, path));
+fn push(out: &mut Vec<WorkflowGraphDiagnostic>, code: &'static str, path: impl Into<String>) {
+    if out.len() < MAX_WORKFLOW_GRAPH_DIAGNOSTICS {
+        out.push(WorkflowGraphDiagnostic::new(code, path));
     }
 }

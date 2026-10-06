@@ -1,17 +1,17 @@
-//! A Plan paused by the daily spend cap or the kill switch keeps its wall time.
-//! Each test backdates the paused Plan's pause and deadline so that the original
+//! A Workflow paused by the daily spend cap or the kill switch keeps its wall time.
+//! Each test backdates the paused Workflow's pause and deadline so that the original
 //! deadline has passed with one hour of wall time left at pause, waits until the
-//! deadline sweep fails a queued control Plan, and checks the paused Plan is
+//! deadline sweep fails a queued control Workflow, and checks the paused Workflow is
 //! untouched. Resume must push the deadline to resume time plus that hour, and a
-//! Plan still executing past its deadline must fail with `deadline_expired`.
+//! Workflow still executing past its deadline must fail with `deadline_expired`.
 //! Writes `$CARGO_TARGET_TMPDIR/pause_deadline_{budget,kill_switch}.json`.
 //!
 //! Failure modes this guards:
-//! - the deadline sweep fails paused Plans;
-//! - a node finishing while its Plan is paused fails the Plan on the old deadline;
-//! - Resume keeps the original deadline, so the Plan fails right after it resumes;
+//! - the deadline sweep fails paused Workflows;
+//! - a node finishing while its Workflow is paused fails the Workflow on the old deadline;
+//! - Resume keeps the original deadline, so the Workflow fails right after it resumes;
 //! - Resume restarts the full wall time instead of the time left at pause;
-//! - an executing Plan past its deadline is no longer failed.
+//! - an executing Workflow past its deadline is no longer failed.
 use crate::support;
 use crate::support::server::write_artifact;
 
@@ -33,7 +33,7 @@ use rushdino_common::{
 use serde_json::{json, Value};
 use support::{
     signed::{serve, Signed},
-    two_part_plan::{plan_graph, text_of, verification},
+    two_part_workflow::{text_of, verification, workflow_graph},
 };
 
 const MODEL: &str = "gpt-6-astra";
@@ -61,7 +61,7 @@ async fn completions(State(mock): State<Arc<Mock>>, Json(body): Json<Value>) -> 
         .map(text_of)
         .unwrap_or_default();
     let text = |content: &str| (chunk(json!({"content": content}), "stop"), 1_000, 100);
-    let (delta, prompt, completion) = if system.contains("isolated plan node") {
+    let (delta, prompt, completion) = if system.contains("isolated workflow node") {
         if last_user.contains("Evaluate every success criterion") {
             text(&verification(&last_user))
         } else if last_user.contains("Write part A.") {
@@ -77,10 +77,10 @@ async fn completions(State(mock): State<Arc<Mock>>, Json(body): Json<Value>) -> 
             text("Part B: the closing.")
         }
     } else if last["role"] == "tool" {
-        text("Plan drafted.")
-    } else if last_user.contains("draft plan") {
+        text("Workflow drafted.")
+    } else if last_user.contains("draft workflow") {
         let call = json!({"tool_calls": [{"index": 0, "id": format!("call_{}", uuid::Uuid::new_v4().simple()), "type": "function",
-            "function": {"name": "plan", "arguments": json!({"action": "create", "graph": plan_graph()}).to_string()}}]});
+            "function": {"name": "workflow", "arguments": json!({"action": "create", "graph": workflow_graph()}).to_string()}}]});
         (chunk(call, "tool_calls"), 1_000, 100)
     } else {
         text("Still here.")
@@ -150,52 +150,55 @@ impl Harness {
             .as_str()
             .expect("conversation id")
             .to_owned();
-        self.api.turn(&conversation, "draft plan").await;
-        let plans = self.api.get("/api/plans").await;
-        let items = plans["items"].as_array().expect("plans");
-        let plan = items
+        self.api.turn(&conversation, "draft workflow").await;
+        let workflows = self.api.get("/api/workflows").await;
+        let items = workflows["items"].as_array().expect("workflows");
+        let workflow = items
             .iter()
             .find(|item| item["conversationId"] == conversation.as_str())
-            .unwrap_or_else(|| panic!("no plan in {title}: {plans}"));
-        plan["planId"].as_str().expect("plan id").to_owned()
+            .unwrap_or_else(|| panic!("no workflow in {title}: {workflows}"));
+        workflow["workflowId"]
+            .as_str()
+            .expect("workflow id")
+            .to_owned()
     }
 
-    async fn plan(&self, plan: &str) -> Value {
-        self.api.get(&format!("/api/plans/{plan}")).await
+    async fn workflow(&self, workflow: &str) -> Value {
+        self.api.get(&format!("/api/workflows/{workflow}")).await
     }
 
-    async fn command(&self, plan: &str, action: &str) -> Value {
-        let version = self.plan(plan).await["planVersion"].clone();
+    async fn command(&self, workflow: &str, action: &str) -> Value {
+        let version = self.workflow(workflow).await["workflowVersion"].clone();
         self.api
             .send(
                 reqwest::Method::POST,
-                &format!("/api/plans/{plan}/commands"),
-                json!({"action": action, "commandId": format!("{action}-{plan}-{version}"), "expectedVersion": version}),
+                &format!("/api/workflows/{workflow}/commands"),
+                json!({"action": action, "commandId": format!("{action}-{workflow}-{version}"), "expectedVersion": version}),
             )
             .await
     }
 
-    async fn wait(&self, plan: &str, what: &str, done: impl Fn(&Value) -> bool) -> Value {
+    async fn wait(&self, workflow: &str, what: &str, done: impl Fn(&Value) -> bool) -> Value {
         let mut last = Value::Null;
         for _ in 0..300 {
-            last = self.plan(plan).await;
+            last = self.workflow(workflow).await;
             if done(&last) {
                 return last;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        panic!("plan never reached {what}: {last}")
+        panic!("workflow never reached {what}: {last}")
     }
 
-    async fn wait_state(&self, plan: &str, state: &str, reason: &str) -> Value {
-        self.wait(plan, &format!("{state}/{reason}"), |p| {
+    async fn wait_state(&self, workflow: &str, state: &str, reason: &str) -> Value {
+        self.wait(workflow, &format!("{state}/{reason}"), |p| {
             p["state"] == state && p["reason"] == reason
         })
         .await
     }
 
-    async fn wait_running_attempt(&self, plan: &str) -> Value {
-        self.wait(plan, "a running attempt", |p| {
+    async fn wait_running_attempt(&self, workflow: &str) -> Value {
+        self.wait(workflow, "a running attempt", |p| {
             p["attempts"]
                 .as_array()
                 .is_some_and(|a| a.iter().any(|a| a["status"] == "running"))
@@ -203,18 +206,23 @@ impl Harness {
         .await
     }
 
-    async fn set_times(&self, plan: &str, deadline: DateTime<Utc>, paused: Option<DateTime<Utc>>) {
+    async fn set_times(
+        &self,
+        workflow: &str,
+        deadline: DateTime<Utc>,
+        paused: Option<DateTime<Utc>>,
+    ) {
         sqlx::query("UPDATE works SET deadline_at=?, paused_at=? WHERE work_id=?")
             .bind(stamp(deadline))
             .bind(paused.map(stamp))
-            .bind(plan)
+            .bind(workflow)
             .execute(&self.db)
             .await
-            .expect("backdate plan");
+            .expect("backdate workflow");
     }
 
-    /// Moves the paused Plan's original deadline into the past with an hour left
-    /// at pause, then waits until the sweep fails the queued control Plan.
+    /// Moves the paused Workflow's original deadline into the past with an hour left
+    /// at pause, then waits until the sweep fails the queued control Workflow.
     async fn pass_deadline_while_paused(&self, paused: &str, control: &str) -> Value {
         let now = Utc::now();
         self.set_times(
@@ -241,13 +249,13 @@ fn date(value: &Value) -> DateTime<Utc> {
         .with_timezone(&Utc)
 }
 
-fn assert_left_after(plan: &Value, resumed_at: DateTime<Utc>, slack_ms: i64) {
-    let left = (date(&plan["deadlineAt"]) - resumed_at).num_milliseconds();
+fn assert_left_after(workflow: &Value, resumed_at: DateTime<Utc>, slack_ms: i64) {
+    let left = (date(&workflow["deadlineAt"]) - resumed_at).num_milliseconds();
     assert!(
         (left - LEFT_AT_PAUSE * 1_000).abs() <= slack_ms,
-        "deadline is {left} ms after resume, expected {LEFT_AT_PAUSE} s: {plan}"
+        "deadline is {left} ms after resume, expected {LEFT_AT_PAUSE} s: {workflow}"
     );
-    assert!(plan["pausedAt"].is_null(), "{plan}");
+    assert!(workflow["pausedAt"].is_null(), "{workflow}");
 }
 
 #[tokio::test]
@@ -263,17 +271,17 @@ async fn budget_paused_plan_keeps_its_wall_time_until_resume() {
     .await;
 
     let control = h.draft("control").await;
-    let plan = h.draft("desktop").await;
-    let created = h.plan(&plan).await;
-    h.command(&plan, "start").await;
+    let workflow = h.draft("desktop").await;
+    let created = h.workflow(&workflow).await;
+    h.command(&workflow, "start").await;
     let paused = h
-        .wait_state(&plan, "waiting_for_input", "budget_exhausted")
+        .wait_state(&workflow, "waiting_for_input", "budget_exhausted")
         .await;
     assert!(paused["pausedAt"].is_string(), "{paused}");
     assert_eq!(paused["deadlineAt"], created["deadlineAt"], "{paused}");
 
-    let control = h.pass_deadline_while_paused(&plan, &control).await;
-    let still_paused = h.plan(&plan).await;
+    let control = h.pass_deadline_while_paused(&workflow, &control).await;
+    let still_paused = h.workflow(&workflow).await;
     assert_eq!(still_paused["state"], "waiting_for_input", "{still_paused}");
     assert_eq!(still_paused["reason"], "budget_exhausted", "{still_paused}");
     assert!(
@@ -288,11 +296,13 @@ async fn budget_paused_plan_keeps_its_wall_time_until_resume() {
             json!({"limits": {"daily_usd_global": 100.0}}),
         )
         .await;
-    let resume = h.command(&plan, "resume").await;
+    let resume = h.command(&workflow, "resume").await;
     assert_eq!(resume["state"], "executing", "{resume}");
-    let resumed = h.plan(&plan).await;
+    let resumed = h.workflow(&workflow).await;
     assert_left_after(&resumed, date(&resume["receipt"]["committedAt"]), 50);
-    let completed = h.wait_state(&plan, "completed", "criteria_verified").await;
+    let completed = h
+        .wait_state(&workflow, "completed", "criteria_verified")
+        .await;
     assert_eq!(
         completed["deadlineAt"], resumed["deadlineAt"],
         "{completed}"
@@ -328,10 +338,10 @@ async fn kill_switch_paused_plan_keeps_its_wall_time_until_release() {
     let h = start(home.path(), LimitsConfig::default()).await;
 
     let control = h.draft("control").await;
-    let plan = h.draft("desktop").await;
+    let workflow = h.draft("desktop").await;
     h.mock.hang_node_a.store(true, Ordering::SeqCst);
-    h.command(&plan, "start").await;
-    h.wait_running_attempt(&plan).await;
+    h.command(&workflow, "start").await;
+    h.wait_running_attempt(&workflow).await;
     h.api
         .send(
             reqwest::Method::POST,
@@ -340,12 +350,12 @@ async fn kill_switch_paused_plan_keeps_its_wall_time_until_release() {
         )
         .await;
     let paused = h
-        .wait_state(&plan, "waiting_for_input", "kill_switch")
+        .wait_state(&workflow, "waiting_for_input", "kill_switch")
         .await;
     assert!(paused["pausedAt"].is_string(), "{paused}");
 
-    let control = h.pass_deadline_while_paused(&plan, &control).await;
-    let still_paused = h.plan(&plan).await;
+    let control = h.pass_deadline_while_paused(&workflow, &control).await;
+    let still_paused = h.workflow(&workflow).await;
     assert_eq!(still_paused["state"], "waiting_for_input", "{still_paused}");
     assert_eq!(still_paused["reason"], "kill_switch", "{still_paused}");
 
@@ -360,7 +370,7 @@ async fn kill_switch_paused_plan_keeps_its_wall_time_until_release() {
         .await;
     let after_release = Utc::now();
     let resumed = h
-        .wait(&plan, "resumed", |p| p["state"] != "waiting_for_input")
+        .wait(&workflow, "resumed", |p| p["state"] != "waiting_for_input")
         .await;
     let release_ms = (after_release - before_release).num_milliseconds();
     assert_left_after(
@@ -368,7 +378,9 @@ async fn kill_switch_paused_plan_keeps_its_wall_time_until_release() {
         before_release + chrono::Duration::milliseconds(release_ms / 2),
         release_ms / 2 + 5,
     );
-    let completed = h.wait_state(&plan, "completed", "criteria_verified").await;
+    let completed = h
+        .wait_state(&workflow, "completed", "criteria_verified")
+        .await;
 
     write_artifact(
         "pause_deadline_kill_switch.json",

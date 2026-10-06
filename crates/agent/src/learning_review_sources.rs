@@ -105,7 +105,7 @@ impl AgentEngine {
                AND root.parent_span_id IS NULL AND root.kind='request' \
                AND root.status IN ('ok','error') AND root.conversation_id=origin.id \
                AND root.epoch_id IS NOT NULL \
-               AND root.plan_id IS NULL AND root.node_attempt_id IS NULL AND root.cron_job_id IS NULL \
+               AND root.workflow_id IS NULL AND root.node_attempt_id IS NULL AND root.cron_job_id IS NULL \
              JOIN prompt_epochs e ON e.id=root.epoch_id \
              WHERE r.kind='assistant' AND r.state IN ('completed','failed') AND r.completed_at >= ? \
                AND r.trace_id IS NOT NULL \

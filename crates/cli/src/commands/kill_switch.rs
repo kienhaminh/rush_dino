@@ -18,16 +18,16 @@ pub struct KillSwitchArgs {
 
 #[derive(Subcommand, Debug)]
 pub enum KillSwitchAction {
-    /// Stop all autonomous work and pause executing Plans
+    /// Stop all autonomous work and pause executing Workflows
     Engage,
-    /// Re-enable autonomous work and resume Plans the switch paused
+    /// Re-enable autonomous work and resume Workflows the switch paused
     Release,
     /// Show whether the switch is engaged
     Status,
 }
 
 /// Uses the running server when it answers; otherwise writes the database,
-/// and the server applies the state to Plans on its next start.
+/// and the server applies the state to Workflows on its next start.
 pub async fn run(args: KillSwitchArgs) -> Result<()> {
     let engaged = match args.action {
         KillSwitchAction::Engage => Some(true),
@@ -80,14 +80,20 @@ fn print_state(state: &Value, via: &str) {
     if let (Some(by), Some(at)) = (state["changedBy"].as_str(), state["changedAt"].as_str()) {
         println!("  changed by {by} at {at}");
     }
-    for (key, verb) in [("pausedPlans", "paused"), ("resumedPlans", "resumed")] {
-        if let Some(plans) = state[key].as_array().filter(|plans| !plans.is_empty()) {
-            println!("  {verb} {} plan(s)", plans.len());
+    for (key, verb) in [
+        ("pausedWorkflows", "paused"),
+        ("resumedWorkflows", "resumed"),
+    ] {
+        if let Some(workflows) = state[key]
+            .as_array()
+            .filter(|workflows| !workflows.is_empty())
+        {
+            println!("  {verb} {} plan(s)", workflows.len());
         }
     }
     if via == "database" {
         println!(
-            "  {} server not running; Plans are reconciled on its next start",
+            "  {} server not running; Workflows are reconciled on its next start",
             "i".yellow()
         );
     }

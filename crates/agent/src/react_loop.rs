@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 use uuid::Uuid;
 
@@ -173,20 +173,44 @@ async fn drive(
         session_ctx.tool_observer(&tool_assessment_task(&messages), provider, config, trace);
     let mut last_presented_content: Option<RichContent> = None;
     let mut all_timing: Vec<ToolTimingRecord> = Vec::new();
+    let mut archived = Vec::new();
     let mut guard = TurnGuard::new(config.repeated_tool_calls);
 
     for iteration in 0..config.max_iterations {
         if needs_compaction(&messages, config.max_context_tokens, &config.compaction) {
-            messages = crate::tracing::scope::within(
+            let compacted = crate::tracing::scope::within(
                 trace,
                 compact_messages(
                     provider,
-                    messages,
+                    messages.clone(),
                     config.max_context_tokens,
                     &config.compaction,
                 ),
             )
             .await;
+            let retained: HashSet<&str> = compacted
+                .iter()
+                .map(|message| message.id.as_str())
+                .collect();
+            let synthetic: HashSet<usize> = messages
+                .iter()
+                .enumerate()
+                .filter(|(_, message)| crate::compaction::summary_of(message).is_some())
+                .flat_map(|(index, _)| [index, index + 1])
+                .collect();
+            archived.extend(
+                messages
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(index, message)| {
+                        !synthetic.contains(index)
+                            && message.role != Role::System
+                            && message.is_ephemeral != Some(true)
+                            && !retained.contains(message.id.as_str())
+                    })
+                    .map(|(_, message)| message),
+            );
+            messages = compacted;
         }
         let request = build_chat_request(messages.clone(), &session_ctx, config, &guard);
         let call = crate::tracing::LlmCall::start(
@@ -199,7 +223,11 @@ async fn drive(
             let response = turns
                 .conclude(response, last_presented_content.take(), &mut messages)
                 .await?;
-            return Ok((response, messages, all_timing));
+            return Ok((
+                response,
+                completion_transcript(messages, archived),
+                all_timing,
+            ));
         }
 
         messages.push(Message {
@@ -262,7 +290,21 @@ async fn drive(
     let response = turns
         .conclude(response, last_presented_content.take(), &mut messages)
         .await?;
-    Ok((response, messages, all_timing))
+    Ok((
+        response,
+        completion_transcript(messages, archived),
+        all_timing,
+    ))
+}
+
+// Compacted originals belong in persistence, never in subsequent model requests.
+fn completion_transcript(mut messages: Vec<Message>, archived: Vec<Message>) -> Vec<Message> {
+    let prefix = messages
+        .iter()
+        .take_while(|message| message.role == Role::System || message.is_ephemeral == Some(true))
+        .count();
+    messages.splice(prefix..prefix, archived);
+    messages
 }
 
 fn note_wrap_up_reason(trace: Option<&Arc<crate::tracing::TraceContext>>, guard: &TurnGuard) {

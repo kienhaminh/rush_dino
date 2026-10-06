@@ -3,7 +3,7 @@ import SwiftUI
 
 enum ProjectTab: String, CaseIterable, Identifiable {
     case overview = "Overview"
-    case plans = "Plans"
+    case workflows = "Workflows"
     case library = "Library"
     case activity = "Activity"
 
@@ -119,7 +119,7 @@ struct TagLabel: View {
     }
 }
 
-/// Small grey chip, e.g. the Spec a plan follows.
+/// Small grey chip, e.g. the Spec a workflow follows.
 struct ChipLabel: View {
     let text: String
 
@@ -193,7 +193,7 @@ struct UsageTrack: View {
     }
 }
 
-/// Status of a plan or run as a mark; `running` spins.
+/// Status of a workflow or run as a mark; `running` spins.
 struct StateMark: View {
     enum Kind { case running, waiting, completed, failed, draft }
 
@@ -238,7 +238,7 @@ struct StateDot: View {
 }
 
 enum ProjectState {
-    static func kind(plan state: String) -> StateMark.Kind {
+    static func kind(workflow state: String) -> StateMark.Kind {
         switch state.lowercased() {
         case "executing", "running", "pending", "sending": .running
         case "waiting_for_input", "awaiting_approval", "awaiting_input": .waiting
@@ -264,11 +264,11 @@ enum ProjectState {
     }
 }
 
-enum PlanBucket: CaseIterable {
+enum WorkflowBucket: CaseIterable {
     case running, draft, completed, failed
 
     init?(state: String) {
-        switch ProjectState.kind(plan: state) {
+        switch ProjectState.kind(workflow: state) {
         case .running, .waiting: self = .running
         case .completed: self = .completed
         case .failed: self = .failed

@@ -24,7 +24,7 @@ const STEPS: { label: string; agent: CrewName; at: [number, number] }[] = [
 const ICON = {
   chat: "M2.5 4.5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v4.5a2 2 0 0 1-2 2H7l-3 2.5v-2.5h0a2 2 0 0 1-1.5-2z",
   herd: "M6 7a2.2 2.2 0 1 0 0-4.4A2.2 2.2 0 0 0 6 7zM2 13a4 4 0 0 1 8 0M11 7.2a1.9 1.9 0 1 0 0-3.8M11.5 9.3A3.4 3.4 0 0 1 14 13",
-  plans: "M4 3v10M4 8h4.5a3 3 0 0 0 3-3V3M11.5 13v-2.5",
+  workflows: "M4 3v10M4 8h4.5a3 3 0 0 0 3-3V3M11.5 13v-2.5",
   brain:
     "M8 3.5a2.5 2.5 0 0 0-4.6 1.4A2.6 2.6 0 0 0 4 10a2.3 2.3 0 0 0 4 1.7zm0 0a2.5 2.5 0 0 1 4.6 1.4A2.6 2.6 0 0 1 12 10a2.3 2.3 0 0 1-4 1.7",
 };
@@ -32,7 +32,7 @@ const ICON = {
 const SIDEBAR = [
   { name: "Chat", icon: ICON.chat },
   { name: "The Herd", icon: ICON.herd },
-  { name: "Plans", icon: ICON.plans },
+  { name: "Workflows", icon: ICON.workflows },
   { name: "Brain", icon: ICON.brain },
 ];
 
@@ -101,7 +101,7 @@ export function HeroWindow({ running }: { running: boolean }) {
               </svg>
               <span className="flex-1">{item.name}</span>
               <AnimatePresence>
-                {item.name === "Plans" && view >= CARDS && <Badge key="p">1</Badge>}
+                {item.name === "Workflows" && view >= CARDS && <Badge key="w">1</Badge>}
                 {item.name === "Chat" && asking && (
                   <Badge key="a" amber>
                     1
@@ -164,7 +164,7 @@ export function HeroWindow({ running }: { running: boolean }) {
           <div className="grid h-[140px] gap-3 sm:grid-cols-[minmax(0,1.75fr)_minmax(0,1fr)_minmax(0,1fr)]">
             <Card show={view >= CARDS} delay={0}>
               <p className="flex items-center justify-between gap-2 text-[11px] font-medium">
-                <Label icon={ICON.plans}>Plan</Label>
+                <Label icon={ICON.workflows}>Workflow</Label>
                 <span className={asking ? "text-attention" : "text-fg-subtle"}>
                   {asking ? "Waiting for your answer" : `${done} of ${STEPS.length} done`}
                 </span>

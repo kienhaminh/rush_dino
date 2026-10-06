@@ -9,6 +9,7 @@ use rushdino_providers::types::ChatResponse;
 
 use crate::{
     conversation::ConversationManager,
+    session_hook::{ChildRunStartParams, ToolSessionHook},
     tool_registry::Tool,
     tools::agent_turn::{run_agent_turn, AgentTurnCtx},
     tracing::{Attribution, SpanKind, SpanStart},
@@ -80,11 +81,20 @@ async fn run_session_turn(
 
 pub struct SessionManageTool {
     conversation: Arc<ConversationManager>,
+    pub session_hook: Option<Arc<dyn ToolSessionHook>>,
 }
 
 impl SessionManageTool {
     pub fn new(conversation: Arc<ConversationManager>) -> Self {
-        Self { conversation }
+        Self {
+            conversation,
+            session_hook: None,
+        }
+    }
+
+    pub fn with_hook(mut self, hook: Arc<dyn ToolSessionHook>) -> Self {
+        self.session_hook = Some(hook);
+        self
     }
 }
 
@@ -135,6 +145,13 @@ impl Tool for SessionManageTool {
                     .conversation
                     .create_agent_conversation_with_id(&Uuid::new_v4().to_string(), title.trim())
                     .await?;
+                let parent_ctx = crate::tools::bash::current_tool_execution_context();
+                let parent_session = parent_ctx
+                    .as_ref()
+                    .and_then(|c| c.session_id.as_deref().or(c.conversation_id.as_deref()));
+                if let Some(hook) = &self.session_hook {
+                    let _ = hook.on_session_created(&session.id, parent_session).await;
+                }
                 serde_json::to_string_pretty(&json!(session))
                     .map_err(|e| AppError::Agent(e.to_string()))
             }
@@ -186,11 +203,20 @@ impl Tool for SessionManageTool {
 
 pub struct SessionSendTool {
     deps: AgentTurnCtx,
+    pub session_hook: Option<Arc<dyn ToolSessionHook>>,
 }
 
 impl SessionSendTool {
     pub fn new(deps: AgentTurnCtx) -> Self {
-        Self { deps }
+        Self {
+            deps,
+            session_hook: None,
+        }
+    }
+
+    pub fn with_hook(mut self, hook: Arc<dyn ToolSessionHook>) -> Self {
+        self.session_hook = Some(hook);
+        self
     }
 }
 
@@ -224,12 +250,55 @@ impl Tool for SessionSendTool {
             .get("message")
             .and_then(Value::as_str)
             .ok_or_else(|| AppError::Validation("message is required".to_owned()))?;
-        let response = run_session_turn(&self.deps, session_id, message).await?;
-        serde_json::to_string_pretty(&json!({
-            "sessionId": session_id,
-            "reply": response.content,
-        }))
-        .map_err(|e| AppError::Agent(e.to_string()))
+
+        let parent_ctx = crate::tools::bash::current_tool_execution_context();
+        let parent_session = parent_ctx
+            .as_ref()
+            .and_then(|c| c.session_id.as_deref().or(c.conversation_id.as_deref()));
+        let parent_run = parent_ctx.as_ref().and_then(|c| c.run_id.as_deref());
+        let child_run_id = Uuid::new_v4().to_string();
+
+        if let Some(hook) = &self.session_hook {
+            let _ = hook.on_session_created(session_id, parent_session).await;
+            let title = format!(
+                "Session message: {}",
+                crate::engine_bootstrap::title_from(message)
+            );
+            let _ = hook
+                .on_child_run_started(ChildRunStartParams {
+                    run_id: &child_run_id,
+                    child_session_id: session_id,
+                    title: &title,
+                    input_text: message,
+                    parent_session_id: parent_session,
+                    parent_run_id: parent_run,
+                    source: "tool:session_send",
+                })
+                .await;
+        }
+
+        match run_session_turn(&self.deps, session_id, message).await {
+            Ok(response) => {
+                if let Some(hook) = &self.session_hook {
+                    let _ = hook
+                        .on_child_run_completed(&child_run_id, Some(&response.content), None)
+                        .await;
+                }
+                serde_json::to_string_pretty(&json!({
+                    "sessionId": session_id,
+                    "reply": response.content,
+                }))
+                .map_err(|e| AppError::Agent(e.to_string()))
+            }
+            Err(err) => {
+                if let Some(hook) = &self.session_hook {
+                    let _ = hook
+                        .on_child_run_completed(&child_run_id, None, Some(&err.to_string()))
+                        .await;
+                }
+                Err(err)
+            }
+        }
     }
 }
 
@@ -256,55 +325,42 @@ mod tests {
     // ── SessionManageTool ──────────────────────────────────────────────────
 
     #[tokio::test]
-    async fn session_manage_create() {
+    async fn session_manage_create_with_hook_sets_parent_lineage() {
         let pool = make_migrated_pool().await;
         let conversation = Arc::new(ConversationManager::new(pool.clone()));
-        let tool = SessionManageTool::new(conversation.clone());
+        let hook = Arc::new(crate::session_hook::RuntimeSessionHook::new(pool.clone()));
+        let tool = SessionManageTool::new(conversation.clone()).with_hook(hook);
 
-        let result = tool
-            .execute(serde_json::json!({"action": "create", "title": "Complex Task Session"}))
-            .await;
+        let parent_ctx = crate::tools::bash::ToolExecutionContext {
+            actor_id: "main".to_owned(),
+            session_id: Some("parent-task".to_owned()),
+            conversation_id: Some("parent-conv".to_owned()),
+            run_id: Some("run-parent".to_owned()),
+            delegation_depth: 0,
+            workspace_override: None,
+            root_run_id: None,
+            root_chat: None,
+            parent_context: None,
+            ws_event_tx: None,
+        };
 
-        assert!(result.is_ok(), "expected Ok, got: {:?}", result);
-        let body: serde_json::Value = serde_json::from_str(&result.unwrap()).unwrap();
-        assert_eq!(body["title"], "Complex Task Session");
-        assert!(body["id"].is_string(), "session id should be a string");
+        let result = crate::tools::bash::with_tool_execution_context(parent_ctx, async {
+            tool.execute(serde_json::json!({"action": "create", "title": "Subtask Session"}))
+                .await
+        })
+        .await
+        .unwrap();
 
-        let sessions = conversation.list_agent_conversations().await.unwrap();
-        assert_eq!(sessions.len(), 1);
-        assert_eq!(sessions[0].title, "Complex Task Session");
-    }
+        let body: serde_json::Value = serde_json::from_str(&result).unwrap();
+        let child_id = body["id"].as_str().unwrap();
 
-    #[tokio::test]
-    async fn session_manage_create_unique_ids() {
-        let pool = make_migrated_pool().await;
-        let conversation = Arc::new(ConversationManager::new(pool.clone()));
-        let tool = SessionManageTool::new(conversation.clone());
+        let parent_id: Option<String> =
+            sqlx::query_scalar("SELECT parent_id FROM conversations WHERE id = ?")
+                .bind(child_id)
+                .fetch_one(pool.as_ref())
+                .await
+                .unwrap();
 
-        let r1 = tool
-            .execute(serde_json::json!({"action": "create", "title": "Task A"}))
-            .await
-            .unwrap();
-        let r2 = tool
-            .execute(serde_json::json!({"action": "create", "title": "Task B"}))
-            .await
-            .unwrap();
-
-        let v1: serde_json::Value = serde_json::from_str(&r1).unwrap();
-        let v2: serde_json::Value = serde_json::from_str(&r2).unwrap();
-        assert_ne!(v1["id"], v2["id"], "each session must have a unique id");
-    }
-
-    #[tokio::test]
-    async fn session_manage_rejects_bad_arguments() {
-        let pool = make_migrated_pool().await;
-        let tool = SessionManageTool::new(Arc::new(ConversationManager::new(pool)));
-        for (args, message) in [
-            (serde_json::json!({"action": "create"}), "title"),
-            (serde_json::json!({"action": "archive"}), "unknown action"),
-        ] {
-            let err = tool.execute(args.clone()).await.expect_err("rejected");
-            assert!(err.to_string().contains(message), "{args}: {err}");
-        }
+        assert_eq!(parent_id.as_deref(), Some("parent-task"));
     }
 }

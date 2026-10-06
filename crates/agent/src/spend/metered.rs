@@ -61,9 +61,18 @@ pub async fn precheck(
     origin: Origin,
     provider: &Provider,
 ) -> Result<Decision> {
+    precheck_with_model(ledger, origin, provider, provider.model()).await
+}
+
+pub(crate) async fn precheck_with_model(
+    ledger: &SpendLedger,
+    origin: Origin,
+    provider: &Provider,
+    model: &str,
+) -> Result<Decision> {
     let metering = ledger.metering(
         provider_label(provider),
-        provider.model(),
+        model,
         provider.subscription_auth(),
     );
     ledger.check(origin, metering).await
@@ -126,8 +135,8 @@ async fn record_cap_hit(ledger: &SpendLedger, spend: &SpendRequest, decision: De
             cron_job_id: source,
             ..Default::default()
         },
-        Origin::PlanNode => crate::tracing::Attribution {
-            plan_id: source,
+        Origin::WorkflowNode => crate::tracing::Attribution {
+            workflow_id: source,
             ..Default::default()
         },
         Origin::LearningReview => crate::tracing::Attribution {

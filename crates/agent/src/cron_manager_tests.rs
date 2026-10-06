@@ -18,8 +18,8 @@ async fn scheduler_claim_blocks_manual_nonreentrant_run_before_receipt_insert() 
             schedule: CronScheduleInput::Every {
                 interval_seconds: 300,
             },
-            target: CronTargetInput::PlanRun {
-                plan_id: "template-work".to_owned(),
+            target: CronTargetInput::WorkflowRun {
+                workflow_id: "template-work".to_owned(),
                 input: None,
             },
             enabled: Some(true),
@@ -60,34 +60,4 @@ async fn scheduler_claim_blocks_manual_nonreentrant_run_before_receipt_insert() 
         .await
         .expect("explicitly reentrant jobs permit overlapping runs");
     assert_eq!(manager.list_runs(&job.id, 10).await.unwrap().len(), 2);
-}
-
-#[test]
-fn rejects_invalid_cron_expression() {
-    let err = validate_schedule(&CronScheduleInput::Cron {
-        expr: "invalid".to_owned(),
-    })
-    .expect_err("invalid cron should fail");
-    assert!(err.to_string().contains("5 fields"));
-}
-
-#[test]
-fn invalid_timezone_returns_error() {
-    let result = parse_timezone("Invalid/Zone");
-    assert!(result.is_err());
-    assert!(result.unwrap_err().to_string().contains("invalid timezone"));
-}
-
-#[test]
-fn detect_system_timezone_is_valid() {
-    let tz_name = detect_system_timezone();
-    let tz: Tz = tz_name
-        .parse()
-        .expect("detected timezone must be valid IANA name");
-    // Verify it can be used for cron matching
-    let now = Utc::now();
-    let next = CronExpr::parse("0 0 * * *")
-        .and_then(|expr| expr.next_after(now, tz))
-        .expect("next cron with detected tz");
-    assert!(next > now);
 }

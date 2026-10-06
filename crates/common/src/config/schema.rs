@@ -182,6 +182,8 @@ pub struct CommandsConfig {
     pub machine_home: Option<PathBuf>,
     /// Folder `machine.scan` walks; defaults to the data volume.
     pub machine_scan_root: Option<PathBuf>,
+    /// Persistent snapshot file for `machine.scan`; defaults to `<data_dir>/machine-disk-snapshot.json`.
+    pub machine_snapshot_path: Option<PathBuf>,
 }
 
 impl Default for CommandsConfig {
@@ -193,6 +195,7 @@ impl Default for CommandsConfig {
             process: ProcessConfig::default(),
             machine_home: None,
             machine_scan_root: None,
+            machine_snapshot_path: None,
         }
     }
 }
@@ -324,27 +327,10 @@ impl Default for CompactionConfig {
 }
 
 /// Prompt Epoch settings.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PromptConfig {
     #[serde(default, deserialize_with = "deserialize_epoch_retention_days")]
     pub epoch_retention_days: u32,
-    /// How long a provider keeps a prompt cached after its last request. While it is warm, a
-    /// conversation does not take up changes its own agent made (`USER.md`, skills).
-    #[serde(default = "default_cache_ttl_secs")]
-    pub cache_ttl_secs: u64,
-}
-
-impl Default for PromptConfig {
-    fn default() -> Self {
-        Self {
-            epoch_retention_days: 0,
-            cache_ttl_secs: default_cache_ttl_secs(),
-        }
-    }
-}
-
-fn default_cache_ttl_secs() -> u64 {
-    300
 }
 
 fn deserialize_epoch_retention_days<'de, D: serde::Deserializer<'de>>(

@@ -19,10 +19,12 @@ use crate::{
     agent_manager::AgentManager,
     agent_task_memory::AgentTaskMemory,
     conversation::ConversationManager,
+    conversation_completion::{TranscriptPolicy, TurnCompletion},
     engine::{AgentConfig, WsStreamEvent},
     engine_bootstrap::title_from,
     epoch::EpochStore,
     react_loop::{run_react_loop, StreamingEvent},
+    session_hook::ChildRunStartParams,
     tool_registry::{SessionToolContext, Tool, ToolRegistry},
     tools::bash::{
         current_tool_execution_context, with_tool_execution_context, RootChat, ToolExecutionContext,
@@ -81,6 +83,7 @@ pub struct DelegateToAgentTool {
     pub home_dir: PathBuf,
     pub safety: Arc<crate::safety::Safety>,
     pub epochs: Arc<EpochStore>,
+    pub session_hook: Option<Arc<dyn crate::session_hook::ToolSessionHook>>,
 }
 
 #[async_trait]
@@ -213,6 +216,30 @@ impl Tool for DelegateToAgentTool {
                 &format!("{agent_name}: {}", title_from(task)),
             )
             .await?;
+        let parent_session = parent_ctx
+            .session_id
+            .as_deref()
+            .or(parent_ctx.conversation_id.as_deref());
+        let parent_run = parent_ctx.run_id.as_deref();
+        if let Some(hook) = &self.session_hook {
+            let _ = hook.on_session_created(&conv_id_str, parent_session).await;
+        }
+
+        let child_run_id = Uuid::new_v4().to_string();
+        if let Some(hook) = &self.session_hook {
+            let child_title = format!("{agent_name}: {}", title_from(task));
+            let _ = hook
+                .on_child_run_started(ChildRunStartParams {
+                    run_id: &child_run_id,
+                    child_session_id: &conv_id_str,
+                    title: &child_title,
+                    input_text: task,
+                    parent_session_id: parent_session,
+                    parent_run_id: parent_run,
+                    source: "tool:delegate",
+                })
+                .await;
+        }
         if project.is_some() && epoch.agent_prompt(agent_name).is_none() {
             let mut snapshot = epoch.snapshot.clone();
             snapshot.agents.push(crate::epoch::EpochAgent {
@@ -272,10 +299,10 @@ impl Tool for DelegateToAgentTool {
                 ),
                 ("Parent Context", parent_ctx.parent_context.clone()),
                 (
-                    "Pinned Project Documents",
+                    "Project context",
                     project
                         .as_ref()
-                        .map(|_| epoch.snapshot.layers.pinned.clone()),
+                        .map(|_| epoch.snapshot.layers.project_context.clone()),
                 ),
             ],
         );
@@ -326,7 +353,7 @@ impl Tool for DelegateToAgentTool {
             run_id: if project.is_some() {
                 parent_ctx.run_id.clone()
             } else {
-                None
+                Some(child_run_id.clone())
             },
             delegation_depth: current_depth + 1,
             workspace_override: Some(agent_workspace),
@@ -451,9 +478,15 @@ impl Tool for DelegateToAgentTool {
             .record_agent_outcome(agent_name, &conv_id_str, &result)
             .await;
         if let Some(trace) = &trace {
-            match &result {
-                Ok((response, _, _)) => trace.finish_ok(Some(&response.content)),
-                Err(err) => trace.finish_error(Some(&err.to_string())),
+            if let Err(error) = &result {
+                trace.finish_error(Some(&error.to_string()));
+            }
+        }
+        if let Err(error) = &result {
+            if let Some(hook) = &self.session_hook {
+                let _ = hook
+                    .on_child_run_completed(&child_run_id, None, Some(&error.to_string()))
+                    .await;
             }
         }
         let (response, all_messages, _timing) = result.map_err(|err| match err {
@@ -466,18 +499,39 @@ impl Tool for DelegateToAgentTool {
             err => err,
         })?;
 
-        for message in all_messages
-            .iter()
-            .filter(|m| m.is_ephemeral != Some(true) && !persisted.contains(&m.id))
-        {
-            if let Err(e) = self.conversation.save_message(&conv_id_str, message).await {
-                tracing::warn!(
-                    agent = agent_name,
-                    conv_id = %conv_id_str,
-                    error = %e,
-                    "failed to persist delegation message"
-                );
+        let opening_ids = persisted.into_iter().collect::<Vec<_>>();
+        let complete_res = self
+            .conversation
+            .complete_turn(
+                &conv_id_str,
+                TurnCompletion {
+                    opening_ids: &opening_ids,
+                    messages: &all_messages,
+                    transcript: TranscriptPolicy::Append,
+                },
+                std::future::ready(Ok(None)),
+            )
+            .await;
+
+        if let Err(error) = &complete_res {
+            if let Some(trace) = &trace {
+                trace.finish_error(Some(&error.to_string()));
             }
+            if let Some(hook) = &self.session_hook {
+                let _ = hook
+                    .on_child_run_completed(&child_run_id, None, Some(&error.to_string()))
+                    .await;
+            }
+            return Err(complete_res.unwrap_err());
+        }
+
+        if let Some(hook) = &self.session_hook {
+            let _ = hook
+                .on_child_run_completed(&child_run_id, Some(&response.content), None)
+                .await;
+        }
+        if let Some(trace) = &trace {
+            trace.finish_ok(Some(&response.content));
         }
 
         // Persist the task + outcome to the agent's memory log. Best-effort only.
@@ -558,6 +612,7 @@ mod tests {
             home_dir: dir.to_owned(),
             safety: crate::safety::test_safety().await,
             epochs: Arc::new(EpochStore::new(pool)),
+            session_hook: None,
         }
     }
 
@@ -621,6 +676,7 @@ mod tests {
             home_dir: dir.clone(),
             safety: crate::safety::test_safety().await,
             epochs: Arc::new(EpochStore::new(pool)),
+            session_hook: None,
         };
 
         // Set the context to the maximum depth already reached.

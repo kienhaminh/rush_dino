@@ -31,7 +31,7 @@ const DEFAULT_GITHUB_RAW_BASE: &str =
 
 /// Path of the manifest file relative to `~/.rushdino/skills/`.
 const MANIFEST_FILENAME: &str = ".bundled_manifest.json";
-const RETIRED_WORKFLOW_SKILL_PATH: &str = "workflow-orchestration/SKILL.md";
+const RETIRED_PLAN_SKILL_PATH: &str = "plan-orchestration/SKILL.md";
 
 fn assets_base() -> String {
     std::env::var("RUSHDINO_ASSETS_BASE").unwrap_or_else(|_| DEFAULT_GITHUB_RAW_BASE.to_owned())
@@ -89,8 +89,8 @@ pub fn ensure_bundled_core_skills(home: &Path) -> crate::error::Result<()> {
     let mut manifest = BundledManifest::load(&skills_dir);
     let mut manifest_changed = false;
 
-    if let Some(retired_hash) = manifest.files.remove(RETIRED_WORKFLOW_SKILL_PATH) {
-        let retired = skills_dir.join(RETIRED_WORKFLOW_SKILL_PATH);
+    if let Some(retired_hash) = manifest.files.remove(RETIRED_PLAN_SKILL_PATH) {
+        let retired = skills_dir.join(RETIRED_PLAN_SKILL_PATH);
         if retired.exists() && sha256_file(&retired) == retired_hash {
             std::fs::remove_file(&retired)?;
             if let Some(parent) = retired.parent() {
@@ -348,20 +348,37 @@ mod tests {
     use super::*;
 
     #[test]
-    fn core_plan_skill_is_seeded_offline_and_user_edits_are_preserved() {
+    fn core_workflow_skill_is_seeded_offline_and_user_edits_are_preserved() {
         let home = tempfile::tempdir().unwrap();
+        let skills_dir = home.path().join("skills");
+        std::fs::create_dir_all(&skills_dir).unwrap();
+        let retired = skills_dir.join(RETIRED_PLAN_SKILL_PATH);
+        let retired_content = "old managed Plan skill";
+        std::fs::create_dir_all(retired.parent().unwrap()).unwrap();
+        std::fs::write(&retired, retired_content).unwrap();
+        let mut manifest = BundledManifest {
+            version: "old".to_owned(),
+            ..Default::default()
+        };
+        manifest.files.insert(
+            RETIRED_PLAN_SKILL_PATH.to_owned(),
+            sha256_hex(retired_content.as_bytes()),
+        );
+        manifest.save(&skills_dir).unwrap();
+
         ensure_bundled_core_skills(home.path()).unwrap();
+        assert!(!retired.exists(), "the previous managed skill is retired");
 
         let skill_path = home
             .path()
             .join("skills")
-            .join("plan-orchestration/SKILL.md");
+            .join("workflow-orchestration/SKILL.md");
         assert_eq!(
             std::fs::read_to_string(&skill_path).unwrap(),
-            crate::skills::PLAN_ORCHESTRATION_SKILL
+            crate::skills::WORKFLOW_ORCHESTRATION_SKILL
         );
 
-        let customized = "---\nname: plan-orchestration\ndescription: local\n---\ncustom";
+        let customized = "---\nname: workflow-orchestration\ndescription: local\n---\ncustom";
         std::fs::write(&skill_path, customized).unwrap();
         ensure_bundled_core_skills(home.path()).unwrap();
         assert_eq!(std::fs::read_to_string(skill_path).unwrap(), customized);

@@ -47,8 +47,8 @@ pub enum CronTargetInput {
         title: Option<String>,
         agent_id: Option<String>,
     },
-    PlanRun {
-        plan_id: String,
+    WorkflowRun {
+        workflow_id: String,
         input: Option<String>,
     },
 }
@@ -127,7 +127,7 @@ pub struct CompleteRunParams<'a> {
     pub summary: Option<&'a str>,
     pub error: Option<&'a str>,
     pub session_id: Option<&'a str>,
-    pub plan_id: Option<&'a str>,
+    pub workflow_id: Option<&'a str>,
     pub now: DateTime<Utc>,
 }
 
@@ -141,28 +141,28 @@ pub struct CronRunRecord {
     pub summary: Option<String>,
     pub error: Option<String>,
     pub session_id: Option<String>,
-    pub plan_id: Option<String>,
+    pub workflow_id: Option<String>,
     pub started_at: String,
     pub completed_at: Option<String>,
     pub created_at: String,
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct PendingPlanRun {
+pub(crate) struct PendingWorkflowRun {
     pub job_id: String,
     pub run_id: String,
-    pub template_plan_id: String,
-    pub plan_id: Option<String>,
+    pub template_workflow_id: String,
+    pub workflow_id: Option<String>,
     pub input: Option<String>,
 }
 
-pub(crate) struct CompletePlanRunParams<'a> {
+pub(crate) struct CompleteWorkflowRunParams<'a> {
     pub job_id: &'a str,
     pub run_id: &'a str,
     pub status: CronRunStatus,
     pub summary: Option<&'a str>,
     pub error: Option<&'a str>,
-    pub plan_id: &'a str,
+    pub workflow_id: &'a str,
     pub now: DateTime<Utc>,
 }
 
@@ -175,21 +175,21 @@ const SELECT_JOBS: &str = "SELECT id, name, description, schedule_kind, schedule
 #[derive(Clone)]
 pub struct CronManager {
     pool: Arc<SqlitePool>,
-    settling_plan_runs: Arc<tokio::sync::Mutex<()>>,
+    settling_workflow_runs: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl CronManager {
     pub fn new(pool: Arc<SqlitePool>) -> Self {
         Self {
             pool,
-            settling_plan_runs: Arc::default(),
+            settling_workflow_runs: Arc::default(),
         }
     }
 
-    /// Held while plan-run receipts are started or reconciled, so no receipt
+    /// Held while Workflow run receipts are started or reconciled, so no receipt
     /// is settled twice.
-    pub(crate) async fn settle_plan_runs(&self) -> tokio::sync::MutexGuard<'_, ()> {
-        self.settling_plan_runs.lock().await
+    pub(crate) async fn settle_workflow_runs(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.settling_workflow_runs.lock().await
     }
 
     pub async fn list_jobs(&self) -> Result<Vec<CronJobRecord>> {
@@ -239,7 +239,7 @@ impl CronManager {
         .bind(&timezone)
         .bind(target_kind(&input.target))
         .bind(serde_json::to_string(&input.target).map_err(json_err)?)
-        .bind(target_plan_id(&input.target))
+        .bind(target_workflow_id(&input.target))
         .bind(i64::from(input.enabled.unwrap_or(true)))
         .bind(i64::from(input.reentrant.unwrap_or(false)))
         .bind(state.as_str())
@@ -297,7 +297,7 @@ impl CronManager {
         .bind(&timezone)
         .bind(target_kind(&target))
         .bind(serde_json::to_string(&target).map_err(json_err)?)
-        .bind(target_plan_id(&target))
+        .bind(target_workflow_id(&target))
         .bind(i64::from(enabled))
         .bind(i64::from(reentrant))
         .bind(state.as_str())
@@ -345,14 +345,14 @@ impl CronManager {
         .bind(id)
         .fetch_one(self.pool.as_ref())
         .await?;
-        let waiting_for_non_reentrant_plan = enabled && !job.reentrant && has_open_run;
+        let waiting_for_non_reentrant_workflow_run = enabled && !job.reentrant && has_open_run;
         let timezone = job.timezone.as_deref().unwrap_or("UTC");
-        let next_run_at = if enabled && !waiting_for_non_reentrant_plan {
+        let next_run_at = if enabled && !waiting_for_non_reentrant_workflow_run {
             compute_next_run_at(&job.schedule, timezone, Utc::now())?
         } else {
             None
         };
-        let state = if waiting_for_non_reentrant_plan {
+        let state = if waiting_for_non_reentrant_workflow_run {
             CronJobState::Running
         } else if enabled {
             CronJobState::Active
@@ -469,32 +469,32 @@ impl CronManager {
         Ok(run_id)
     }
 
-    pub(crate) async fn pending_plan_runs(&self) -> Result<Vec<PendingPlanRun>> {
+    pub(crate) async fn pending_workflow_runs(&self) -> Result<Vec<PendingWorkflowRun>> {
         let rows = sqlx::query(
             "SELECT r.job_id, r.id AS run_id, r.work_id, j.work_id AS template_work_id, j.target_payload \
              FROM cron_job_runs r JOIN cron_jobs j ON j.id=r.job_id \
-             WHERE j.target_kind='plan_run' AND r.completed_at IS NULL ORDER BY r.started_at",
+             WHERE j.target_kind='workflow_run' AND r.completed_at IS NULL ORDER BY r.started_at",
         )
         .fetch_all(self.pool.as_ref())
         .await?;
         Ok(rows
             .iter()
-            .filter_map(|row| match map_pending_plan_run(row) {
+            .filter_map(|row| match map_pending_workflow_run(row) {
                 Ok(pending) => Some(pending),
                 Err(error) => {
                     let run_id: Option<String> = row.try_get("run_id").ok();
-                    tracing::warn!(run_id = ?run_id, %error, "skipping unreadable plan-run receipt");
+                    tracing::warn!(run_id = ?run_id, %error, "skipping unreadable Workflow run receipt");
                     None
                 }
             })
             .collect())
     }
 
-    pub(crate) async fn record_plan_dispatch(
+    pub(crate) async fn record_workflow_dispatch(
         &self,
         job_id: &str,
         run_id: &str,
-        plan_id: &str,
+        workflow_id: &str,
         now: DateTime<Utc>,
     ) -> Result<()> {
         let job = self.get_job(job_id).await?;
@@ -515,7 +515,7 @@ impl CronManager {
         let run_update = sqlx::query(
             "UPDATE cron_job_runs SET status='running', summary='scheduled Work started', error=NULL, work_id=? WHERE id=? AND job_id=? AND completed_at IS NULL",
         )
-        .bind(plan_id)
+        .bind(workflow_id)
         .bind(run_id)
         .bind(job_id)
         .execute(&mut *tx)
@@ -537,9 +537,9 @@ impl CronManager {
         Ok(())
     }
 
-    pub(crate) async fn complete_plan_run(
+    pub(crate) async fn complete_workflow_run(
         &self,
-        p: CompletePlanRunParams<'_>,
+        p: CompleteWorkflowRunParams<'_>,
     ) -> Result<CronJobRecord> {
         let job = self.get_job(p.job_id).await?;
         let timezone = job.timezone.as_deref().unwrap_or("UTC");
@@ -550,7 +550,7 @@ impl CronManager {
         .bind(p.status.as_str())
         .bind(p.summary)
         .bind(p.error)
-        .bind(p.plan_id)
+        .bind(p.workflow_id)
         .bind(p.now.to_rfc3339())
         .bind(p.run_id)
         .bind(p.job_id)
@@ -633,7 +633,7 @@ impl CronManager {
         .bind(p.summary)
         .bind(p.error)
         .bind(p.session_id)
-        .bind(p.plan_id)
+        .bind(p.workflow_id)
         .bind(p.now.to_rfc3339())
         .bind(p.run_id)
         .execute(&mut *tx)
@@ -688,13 +688,13 @@ fn schedule_kind(schedule: &CronScheduleInput) -> &'static str {
 fn target_kind(target: &CronTargetInput) -> &'static str {
     match target {
         CronTargetInput::AgentTurn { .. } => "agent_turn",
-        CronTargetInput::PlanRun { .. } => "plan_run",
+        CronTargetInput::WorkflowRun { .. } => "workflow_run",
     }
 }
 
-fn target_plan_id(target: &CronTargetInput) -> Option<&str> {
+fn target_workflow_id(target: &CronTargetInput) -> Option<&str> {
     match target {
-        CronTargetInput::PlanRun { plan_id, .. } => Some(plan_id),
+        CronTargetInput::WorkflowRun { workflow_id, .. } => Some(workflow_id),
         CronTargetInput::AgentTurn { .. } => None,
     }
 }
@@ -736,10 +736,10 @@ fn validate_target(target: &CronTargetInput) -> Result<()> {
                 ));
             }
         }
-        CronTargetInput::PlanRun { plan_id, .. } => {
-            if plan_id.trim().is_empty() {
+        CronTargetInput::WorkflowRun { workflow_id, .. } => {
+            if workflow_id.trim().is_empty() {
                 return Err(AppError::Validation(
-                    "plan_run target requires plan_id".to_owned(),
+                    "workflow_run target requires workflow_id".to_owned(),
                 ));
             }
         }
@@ -806,21 +806,23 @@ fn map_cron_job(row: sqlx::sqlite::SqliteRow) -> Result<CronJobRecord> {
     })
 }
 
-fn map_pending_plan_run(row: &sqlx::sqlite::SqliteRow) -> Result<PendingPlanRun> {
+fn map_pending_workflow_run(row: &sqlx::sqlite::SqliteRow) -> Result<PendingWorkflowRun> {
     let target: CronTargetInput =
         serde_json::from_str(&row.try_get::<String, _>("target_payload")?).map_err(json_err)?;
-    let CronTargetInput::PlanRun { input, .. } = target else {
+    let CronTargetInput::WorkflowRun { input, .. } = target else {
         return Err(AppError::Validation(
             "cron target kind does not match its payload".to_owned(),
         ));
     };
-    Ok(PendingPlanRun {
+    Ok(PendingWorkflowRun {
         job_id: row.try_get("job_id")?,
         run_id: row.try_get("run_id")?,
-        template_plan_id: row
+        template_workflow_id: row
             .try_get::<Option<String>, _>("template_work_id")?
-            .ok_or_else(|| AppError::Validation("plan-run cron job names no Plan".to_owned()))?,
-        plan_id: row.try_get("work_id")?,
+            .ok_or_else(|| {
+                AppError::Validation("scheduled target has no Workflow ID".to_owned())
+            })?,
+        workflow_id: row.try_get("work_id")?,
         input,
     })
 }
@@ -834,7 +836,7 @@ fn map_cron_run(row: sqlx::sqlite::SqliteRow) -> Result<CronRunRecord> {
         summary: row.get("summary"),
         error: row.get("error"),
         session_id: row.get("session_id"),
-        plan_id: row.get("work_id"),
+        workflow_id: row.get("work_id"),
         started_at: row.get("started_at"),
         completed_at: row.get("completed_at"),
         created_at: row.get("created_at"),

@@ -1,10 +1,10 @@
 //! Provider errors fail the call instead of returning as content.
 //!
-//! - A Plan node whose provider fails before the stream starts (HTTP 400,
+//! - A Workflow node whose provider fails before the stream starts (HTTP 400,
 //!   429, 503, refused connection) ends with attempt `failed` and Run
 //!   `failed`; an error event or dropped stream ends both `unknown`.
 //! - `node_attempt` and `llm_call` spans carry class `provider_error`,
-//!   `errorKind`, and `httpStatus`; the `plan_run` span points at the attempt.
+//!   `errorKind`, and `httpStatus`; the `workflow_run` span points at the attempt.
 //! - A chat turn whose provider returns HTTP 400 shows the error to the
 //!   operator and saves no assistant message with the error text.
 //!
@@ -83,7 +83,7 @@ async fn mock_completions(State(requests): State<Requests>, Json(body): Json<Val
         .find(|m| m["role"] == "user")
         .map(text_of)
         .unwrap_or_default();
-    if system.contains("isolated plan node") {
+    if system.contains("isolated workflow node") {
         return match last_user.split("FAIL_").nth(1).unwrap_or_default() {
             m if m.starts_with("400") => failing(400),
             m if m.starts_with("429") => failing(429),
@@ -97,14 +97,14 @@ async fn mock_completions(State(requests): State<Requests>, Json(body): Json<Val
         };
     }
     if last["role"] == "tool" {
-        return text("Plan drafted.");
+        return text("Workflow drafted.");
     }
     if last_user.contains("chat fail") {
         return failing(400);
     }
-    if let Some(mode) = last_user.split("draft plan ").nth(1) {
+    if let Some(mode) = last_user.split("draft workflow ").nth(1) {
         return tool_call(
-            "plan",
+            "workflow",
             json!({"action": "create", "graph": node_graph(mode.trim())}),
         );
     }
@@ -119,36 +119,41 @@ async fn start(home: &std::path::Path) -> (String, Requests) {
     (start_app_with(home, mock).await, requests)
 }
 
-async fn draft_plan(client: &reqwest::Client, base: &str, mode: &str) -> Value {
-    turn(base, &format!("draft plan {mode}")).await;
-    let plans = get(client, format!("{base}/api/plans")).await;
-    plans["items"]
+async fn draft_workflow(client: &reqwest::Client, base: &str, mode: &str) -> Value {
+    turn(base, &format!("draft workflow {mode}")).await;
+    let workflows = get(client, format!("{base}/api/workflows")).await;
+    workflows["items"]
         .as_array()
         .and_then(|items| {
-            items
-                .iter()
-                .find(|plan| plan["objective"].as_str().is_some_and(|o| o.contains(mode)))
+            items.iter().find(|workflow| {
+                workflow["objective"]
+                    .as_str()
+                    .is_some_and(|o| o.contains(mode))
+            })
         })
         .cloned()
-        .unwrap_or_else(|| plans["items"][0].clone())
+        .unwrap_or_else(|| workflows["items"][0].clone())
 }
 
-async fn start_plan(client: &reqwest::Client, base: &str, plan: &Value) -> String {
-    let plan_id = plan["planId"].as_str().expect("plan id").to_owned();
+async fn start_workflow(client: &reqwest::Client, base: &str, workflow: &Value) -> String {
+    let workflow_id = workflow["workflowId"]
+        .as_str()
+        .expect("workflow id")
+        .to_owned();
     post_json(
         client,
-        format!("{base}/api/plans/{plan_id}/commands"),
-        json!({"action": "start", "commandId": format!("start-{plan_id}"), "expectedVersion": plan["planVersion"]}),
+        format!("{base}/api/workflows/{workflow_id}/commands"),
+        json!({"action": "start", "commandId": format!("start-{workflow_id}"), "expectedVersion": workflow["workflowVersion"]}),
     )
     .await;
-    plan_id
+    workflow_id
 }
 
-/// Waits for the Plan to settle and its run span to close with its failure class.
-async fn settled(client: &reqwest::Client, base: &str, plan_id: &str) -> (Value, Value) {
+/// Waits for the Workflow to settle and its run span to close with its failure class.
+async fn settled(client: &reqwest::Client, base: &str, workflow_id: &str) -> (Value, Value) {
     tokio::time::timeout(Duration::from_secs(30), async {
         loop {
-            let detail = get(client, format!("{base}/api/plans/{plan_id}")).await;
+            let detail = get(client, format!("{base}/api/workflows/{workflow_id}")).await;
             if matches!(detail["state"].as_str(), Some("failed" | "unknown")) {
                 let trace_id = detail["traceId"].as_str().expect("traceId");
                 let tree = get(client, format!("{base}/api/traces/{trace_id}")).await;
@@ -164,12 +169,12 @@ async fn settled(client: &reqwest::Client, base: &str, plan_id: &str) -> (Value,
         }
     })
     .await
-    .expect("plan settles")
+    .expect("workflow settles")
 }
 
 fn assert_failure_tree(tree: &Value, kind: &str, status: Option<u16>) {
     let root = &tree["root"];
-    assert_eq!(root["span"]["kind"], "plan_run", "{root}");
+    assert_eq!(root["span"]["kind"], "workflow_run", "{root}");
     assert_eq!(root["span"]["status"], "error", "{root}");
     assert_eq!(root["span"]["failureClass"], "provider_error", "{root}");
     let attempts = children_of(root);
@@ -203,7 +208,7 @@ async fn closed_port() -> u16 {
 }
 
 #[tokio::test]
-async fn plan_node_provider_errors_fail_or_stay_unknown_by_kind() {
+async fn workflow_node_provider_errors_fail_or_stay_unknown_by_kind() {
     let cases = [
         ("400", "rejected", Some(400), "failed"),
         ("429", "rate_limited", Some(429), "failed"),
@@ -217,7 +222,7 @@ async fn plan_node_provider_errors_fail_or_stay_unknown_by_kind() {
     for (mode, kind, status, outcome) in cases {
         let home = tempfile::tempdir().expect("temp home");
         let (base, requests) = start(home.path()).await;
-        let plan = draft_plan(&client, &base, mode).await;
+        let workflow = draft_workflow(&client, &base, mode).await;
         if mode == "refused" {
             let url = format!("{base}/api/profiles/trace-mock");
             let body = serde_json::to_vec(&json!({
@@ -240,8 +245,8 @@ async fn plan_node_provider_errors_fail_or_stay_unknown_by_kind() {
                 .expect("PUT profile");
             assert!(response.status().is_success(), "{}", response.status());
         }
-        let plan_id = start_plan(&client, &base, &plan).await;
-        let (detail, tree) = settled(&client, &base, &plan_id).await;
+        let workflow_id = start_workflow(&client, &base, &workflow).await;
+        let (detail, tree) = settled(&client, &base, &workflow_id).await;
 
         assert_eq!(detail["state"], outcome, "{mode}: {detail}");
         let attempts = detail["attempts"].as_array().expect("attempts");
@@ -273,7 +278,7 @@ async fn plan_node_provider_errors_fail_or_stay_unknown_by_kind() {
             "{mode}: provider error text was sent back to a model: {leaked:?}"
         );
 
-        results.push(json!({"mode": mode, "plan": detail, "trace": tree}));
+        results.push(json!({"mode": mode, "workflow": detail, "trace": tree}));
     }
     write_artifact("provider_error_plans.json", &json!({"cases": results}));
 }

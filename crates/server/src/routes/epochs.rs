@@ -22,7 +22,7 @@ use crate::state::AppState;
 #[serde(rename_all = "camelCase")]
 pub struct EpochListQuery {
     pub conversation_id: Option<String>,
-    pub plan_id: Option<String>,
+    pub workflow_id: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -78,12 +78,12 @@ pub async fn list_epochs(
     Query(query): Query<EpochListQuery>,
 ) -> Result<Json<EpochListResponse>> {
     let store = store(&state);
-    let history = match (query.conversation_id, query.plan_id) {
+    let history = match (query.conversation_id, query.workflow_id) {
         (Some(conversation), None) => store.conversation_history(&conversation).await?,
-        (None, Some(plan)) => store.plan_run_history(&plan).await?,
+        (None, Some(workflow)) => store.workflow_run_history(&workflow).await?,
         _ => {
             return Err(AppError::Validation(
-                "pass exactly one of conversationId or planId".into(),
+                "pass exactly one of conversationId or workflowId".into(),
             ))
         }
     };

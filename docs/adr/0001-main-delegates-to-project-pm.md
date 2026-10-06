@@ -2,7 +2,7 @@
 
 Status: superseded by [0010](0010-persistent-project-pm-and-single-main-chat.md)
 
-Work is organised in two levels. **Main** (the global main chat) receives requests, routes them into the matching project's conversation, and allocates budget across projects; it does not execute project work itself. Each project has its own conversation driven by a **PM**, which splits the request and either delegates directly to agents (chosen by claim tags) or builds a Plan. The PM reports back to Main when done, blocked, or needing a decision above its authority. The user may also message a project conversation directly; Main then receives a summary.
+Work is organised in two levels. **Main** (the global main chat) receives requests, routes them into the matching project's conversation, and allocates budget across projects; it does not execute project work itself. Each project has its own conversation driven by a **PM**, which splits the request and either delegates directly to agents (chosen by claim tags) or builds a Workflow. The PM reports back to Main when done, blocked, or needing a decision above its authority. The user may also message a project conversation directly; Main then receives a summary.
 
 This replaces the single `main` conversation model (migration 020) for project work: project context (folders, playbooks, history) and runs stay attached to the right project instead of the agent guessing from one shared thread.
 
@@ -14,5 +14,5 @@ This replaces the single `main` conversation model (migration 020) for project w
 
 ## Consequences
 
-- Not every request becomes a Plan: the PM decides (prompt guidance, not code rules) whether to delegate directly or build a Plan. Direct delegations appear as lightweight Activity items, not Plans.
+- Not every request becomes a Workflow: the PM decides (prompt guidance, not code rules) whether to delegate directly or build a Workflow. Direct delegations appear as lightweight Activity items, not Workflows.
 - Messages from Main into a project conversation are labelled as such.

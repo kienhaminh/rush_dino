@@ -152,7 +152,7 @@ fn tool_section_id(tool_id: &str) -> &'static str {
         "delegate" | "spawn_agents" | "agent_team" | "agent_delete" => "agents",
         "list_skills" | "read_skill" | "create_skill" => "skills",
         "message" | "agent_inbox" => "messaging",
-        "cron" | "plan" => "automation",
+        "cron" | "workflow" => "automation",
         _ => "registered",
     }
 }
@@ -272,7 +272,3 @@ fn build_runtime_skills(
         })
         .collect()
 }
-
-#[cfg(test)]
-#[path = "agent_runtime_view_tests.rs"]
-mod tests;

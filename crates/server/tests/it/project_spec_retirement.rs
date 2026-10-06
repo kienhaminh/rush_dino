@@ -1,19 +1,18 @@
 //! The operator retires a Spec whose area is gone and can reinstate it.
 //! Production `build_app_with_state`, real migrations, HMAC, a recorded LLM at
-//! the HTTP seam for the PM, the Plan nodes and the Verifier. Evidence goes to
+//! the HTTP seam for the PM, the Workflow nodes and the Verifier. Evidence goes to
 //! `$CARGO_TARGET_TMPDIR/project_spec_retirement/`.
 //!
 //! Failure modes this guards:
 //! - a Spec is retired while a revision awaits approval, or an agent retires it;
 //! - an open draft survives retirement and can still be submitted;
-//! - a retired Spec stays pinned, accepts a draft, or a new Plan binds it;
+//! - a retired Spec stays in refreshed context, accepts a draft, or a new Workflow binds it;
 //! - the retired file is missing or writable by an agent, or the live file lingers;
-//! - a Plan admitted before retirement loses its Spec criteria;
-//! - reinstating past the pinned token cap succeeds;
-//! - reinstating does not restore the live file, the pin and Plan binding.
+//! - a Workflow admitted before retirement loses its Spec criteria;
+//! - reinstating does not restore the live file, Project context and Workflow binding.
 use crate::support::{
     spec_flow::{
-        approve, create_plan, last_verifier_criteria, start, wait_terminal, Evidence, LOGIN,
+        approve, create_workflow, last_verifier_criteria, start, wait_terminal, Evidence, LOGIN,
     },
     tool_llm::ToolHarness,
 };
@@ -25,10 +24,17 @@ fn parse(result: &str) -> Value {
     serde_json::from_str(result).unwrap_or_else(|_| panic!("not JSON: {result}"))
 }
 
-async fn pinned_tokens(h: &ToolHarness, project: &str) -> i64 {
-    h.api.get(&format!("/api/projects/{project}/pins")).await["estimatedTokens"]
-        .as_i64()
-        .expect("estimated tokens")
+async fn project_context(h: &ToolHarness, conversation: &str) -> String {
+    let (status, body) = h
+        .api
+        .call(
+            Method::POST,
+            &format!("/api/sessions/{conversation}/reset"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    super::project_context::system_prompt(h, conversation).await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -46,11 +52,9 @@ async fn retired_specs_stop_binding_until_reinstated() {
     let bound = json!([{"slug": "login", "revision": 1, "outOfScope": ["AC-3"]}]);
 
     h.tool(&conv_a, "spec", json!({"action": "list"})).await;
-    let glossary_only_tokens = pinned_tokens(&h, &a).await;
     approve(&h, &a, &conv_a, LOGIN).await;
-    let admitted = create_plan(&h, &conv_a, bound.clone()).await;
-    let pinned_before = pinned_tokens(&h, &a).await;
-    assert!(pinned_before > 0);
+    let admitted = create_workflow(&h, &conv_a, bound.clone()).await;
+    assert!(project_context(&h, &conv_a).await.contains("login r1"));
 
     let by_agent = h
         .tool(
@@ -129,7 +133,7 @@ async fn retired_specs_stop_binding_until_reinstated() {
     let (status, again) = h.api.call(Method::POST, &retire, None).await;
     assert_eq!(status, StatusCode::CONFLICT, "{again}");
 
-    // Retired: read-only, unpinned, unbindable, closed to drafts.
+    // Retired: read-only, absent from new context, unbindable, closed to drafts.
     let write = h
         .tool(
             &conv_a,
@@ -137,7 +141,7 @@ async fn retired_specs_stop_binding_until_reinstated() {
             json!({"path": retired_file.to_str().unwrap(), "content": "AC-1: never expire"}),
         )
         .await;
-    let pinned_retired = pinned_tokens(&h, &a).await;
+    let retired_context = project_context(&h, &conv_a).await;
     let redraft = h
         .tool(
             &conv_a,
@@ -145,28 +149,27 @@ async fn retired_specs_stop_binding_until_reinstated() {
             json!({"action": "draft", "slug": "login", "content": changed}),
         )
         .await;
-    let new_plan = h
+    let new_workflow = h
         .tool(
             &conv_a,
-            "plan",
+            "workflow",
             json!({"action": "create", "graph": crate::support::spec_flow::graph(bound.clone())}),
         )
         .await;
     let listed = h.api.get(&format!("/api/projects/{a}/specs")).await;
     evidence.record(
         "retired",
-        json!({"write": write, "pinnedTokens": pinned_retired, "draft": redraft,
-               "plan": new_plan, "list": listed}),
+        json!({"write": write, "context": retired_context, "draft": redraft,
+               "workflow": new_workflow, "list": listed}),
     );
     assert!(write.contains("read-only"), "{write}");
     assert_eq!(std::fs::read_to_string(&retired_file).unwrap(), LOGIN);
-    assert_eq!(pinned_retired, glossary_only_tokens);
-    assert!(pinned_retired < pinned_before);
+    assert!(!retired_context.contains("login r1"), "{retired_context}");
     assert!(redraft.contains("is retired"), "{redraft}");
-    assert!(new_plan.contains("is retired"), "{new_plan}");
+    assert!(new_workflow.contains("is retired"), "{new_workflow}");
     assert!(listed["items"][0]["retiredAt"].is_string(), "{listed}");
 
-    // A Plan admitted before retirement keeps its revision and criteria.
+    // A Workflow admitted before retirement keeps its revision and criteria.
     start(&h, &admitted).await;
     let finished = wait_terminal(&h, &admitted).await;
     let criteria = last_verifier_criteria(&h);
@@ -182,40 +185,15 @@ async fn retired_specs_stop_binding_until_reinstated() {
         "{criteria}"
     );
 
-    // Reinstating is refused when the pinned criteria would pass the cap.
-    let cap = h.api.get(&format!("/api/projects/{a}/pins")).await["capTokens"]
-        .as_i64()
-        .unwrap();
-    let glossary = library.join("glossary.md");
-    let original_glossary = std::fs::read_to_string(&glossary).unwrap();
-    let mut length = 30_000usize;
-    for _ in 0..2 {
-        std::fs::write(&glossary, "g".repeat(length)).unwrap();
-        let tokens = pinned_tokens(&h, &a).await;
-        length = (length as i64 + (cap - 10 - tokens) * 4) as usize;
-    }
-    std::fs::write(&glossary, "g".repeat(length)).unwrap();
-    let near_cap = pinned_tokens(&h, &a).await;
-    assert!(near_cap <= cap && near_cap > cap - 20, "{near_cap}");
-    let (status, over) = h.api.call(Method::POST, &reinstate, None).await;
-    evidence.record(
-        "reinstate.over_cap",
-        json!({"pinnedTokens": near_cap, "response": over}),
-    );
-    assert_eq!(status, StatusCode::CONFLICT, "{over}");
-    assert!(over.to_string().contains("token"), "{over}");
-    assert!(!live_file.exists());
-
-    std::fs::write(&glossary, original_glossary).unwrap();
     let (status, reinstated) = h.api.call(Method::POST, &reinstate, None).await;
     evidence.record("reinstate", reinstated.clone());
     assert_eq!(status, StatusCode::OK, "{reinstated}");
     assert!(reinstated["retiredAt"].is_null(), "{reinstated}");
     assert_eq!(std::fs::read_to_string(&live_file).unwrap(), LOGIN);
     assert!(!retired_file.exists());
-    assert_eq!(pinned_tokens(&h, &a).await, pinned_before);
-    let rebound = create_plan(&h, &conv_a, bound).await;
-    evidence.record("reinstate.plan", json!(rebound));
+    assert!(project_context(&h, &conv_a).await.contains("login r1"));
+    let rebound = create_workflow(&h, &conv_a, bound).await;
+    evidence.record("reinstate.workflow", json!(rebound));
 
     evidence.write(
         "project_spec_retirement",

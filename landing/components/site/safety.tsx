@@ -34,7 +34,7 @@ export function Safety() {
     <Slide id="safety" label="Safety">
       <SlideHeader title="Risky commands wait for your OK.">
         Every command is checked before it runs, and risky ones wait for you. Commands write only inside their
-        project, experiments run in a sandbox, and one switch pauses every plan and automation.
+        project, experiments run in a sandbox, and one switch pauses every Workflow and automation.
       </SlideHeader>
 
       <div className="mt-7 max-w-[720px] short:mt-5">
@@ -58,8 +58,8 @@ export function Safety() {
                 exit={{ opacity: 0 }}
                 className="flex h-[164px] flex-col items-start justify-center rounded-2xl border border-dashed border-line-strong px-6"
               >
-                <p className="text-[17px] font-semibold text-fg">Plans and automations are on hold.</p>
-                <p className="mt-1 text-[14px] text-fg-muted">Plans and automations wait until you switch back on. You can still chat.</p>
+                <p className="text-[17px] font-semibold text-fg">Workflows and automations are on hold.</p>
+                <p className="mt-1 text-[14px] text-fg-muted">Workflows and automations wait until you switch back on. You can still chat.</p>
               </motion.div>
             )}
           </AnimatePresence>
@@ -69,7 +69,7 @@ export function Safety() {
           <div className="flex items-center justify-between gap-4 rounded-2xl border border-line bg-surface px-5 py-4 shadow-lift">
             <div>
               <p className="text-[15px] font-semibold text-fg">Master Switch</p>
-              <p className="mt-0.5 text-[13px] text-fg-muted">{on ? "On. Agents can work." : "Off. Plans and automations paused."}</p>
+              <p className="mt-0.5 text-[13px] text-fg-muted">{on ? "On. Agents can work." : "Off. Workflows and automations paused."}</p>
             </div>
             <button
               type="button"

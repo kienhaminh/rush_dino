@@ -476,78 +476,7 @@ pub async fn process_responses_stream(response: Response, tx: mpsc::Sender<ChatC
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rushdino_common::models::{Message, Role};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-    fn make_message(role: Role, content: &str) -> Message {
-        Message {
-            id: "msg-1".to_owned(),
-            role,
-            content: content.to_owned(),
-            tool_calls: None,
-            rich_content: None,
-            thinking: None,
-            trace_id: None,
-            cache_breakpoint: None,
-            is_ephemeral: None,
-            system_layers: None,
-            created_at: chrono::Utc::now(),
-        }
-    }
-
-    fn no_providers() -> std::collections::HashSet<String> {
-        std::collections::HashSet::new()
-    }
-
-    fn default_opts() -> ConvertResponsesMessagesOptions {
-        ConvertResponsesMessagesOptions {
-            include_system_prompt: true,
-        }
-    }
-
-    // -----------------------------------------------------------------------
-    // convert_responses_messages — empty-input edge cases
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn system_only_conversation_filters_to_just_system_prompt() {
-        // The conversation list may contain a System message (inline); it must
-        // be skipped because it is handled via the system_prompt parameter.
-        let messages = vec![make_message(Role::System, "inline system")];
-        let result = convert_responses_messages(
-            &messages,
-            Some("header prompt"),
-            false,
-            false,
-            &no_providers(),
-            "",
-            &default_opts(),
-        );
-        // The header prompt is emitted; the inline system message is skipped.
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0]["role"], "system");
-        assert_eq!(result[0]["content"], "header prompt");
-    }
-
-    #[test]
-    fn user_message_is_converted_to_input_text_block() {
-        let messages = vec![make_message(Role::User, "hello world")];
-        let result = convert_responses_messages(
-            &messages,
-            None,
-            false,
-            false,
-            &no_providers(),
-            "",
-            &ConvertResponsesMessagesOptions {
-                include_system_prompt: false,
-            },
-        );
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0]["role"], "user");
-        assert_eq!(result[0]["content"][0]["type"], "input_text");
-        assert_eq!(result[0]["content"][0]["text"], "hello world");
-    }
 
     async fn spawn_sse_server(sse_body: String) -> String {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

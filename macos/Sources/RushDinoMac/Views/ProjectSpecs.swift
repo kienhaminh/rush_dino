@@ -6,8 +6,6 @@ import SwiftUI
 struct ProjectSpecsList: View {
     @Bindable var store: AppStore
     let projectID: String
-    /// Specs whose path is pinned get a pin mark.
-    var pinned: Set<String> = []
     var query = ""
     var onlyAwaiting = false
 
@@ -45,7 +43,7 @@ struct ProjectSpecsList: View {
                     .padding(.vertical, 6)
             }
             ForEach(shown) { spec in
-                SpecRow(spec: spec, pinned: pinned.contains(spec.path)) { reviewing = spec }
+                SpecRow(spec: spec) { reviewing = spec }
             }
         }
         .task(id: projectID) {
@@ -78,7 +76,6 @@ struct ProjectSpecsList: View {
 
 private struct SpecRow: View {
     let spec: SpecSummary
-    let pinned: Bool
     let open: () -> Void
 
     var body: some View {
@@ -105,14 +102,11 @@ private struct SpecRow: View {
                 }
                 if spec.retired {
                     TagLabel(text: "Retired")
-                        .hoverHint("No longer pinned or bindable; reinstate it from the Spec")
+                        .hoverHint("Excluded from new context and workflow bindings; reinstate it from the Spec")
                 } else if spec.awaitsApproval {
                     TagLabel(text: "Awaiting approval", tone: .attention)
                 } else if spec.openState == "draft" {
                     TagLabel(text: "Draft")
-                }
-                if pinned {
-                    Image(systemName: "pin").font(.system(size: 11)).foregroundStyle(Theme.textMuted).accessibilityLabel("Pinned")
                 }
                 if let current = spec.current {
                     Text("r\(current)")
@@ -222,14 +216,14 @@ private struct SpecReviewSheet: View {
                     Spacer()
                     Button("Reinstate") { lifecycle(retire: false) }
                         .disabled(changing)
-                        .hoverHint("Pin this Spec again and let new Plans bind it")
+                        .hoverHint("Reinstate this Spec and let new Workflows bind it")
                 }
             } else {
                 HStack {
                     Spacer()
                     Button("Retire") { lifecycle(retire: true) }
                         .disabled(changing)
-                        .hoverHint("The area is gone: stop pinning this Spec and binding new Plans to it, and reject any open draft. Reversible.")
+                        .hoverHint("The area is gone: stop binding new Workflows to this Spec and reject any open draft. Reversible.")
                 }
             }
         }

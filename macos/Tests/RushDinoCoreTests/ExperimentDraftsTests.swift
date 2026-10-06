@@ -6,7 +6,7 @@ import XCTest
 /// shape exactly, and leave untouched fields to the live defaults.
 final class ExperimentDraftsTests: XCTestCase {
     private let live = CompactionSettings(maxContextTokens: 200_000, threshold: 0.75, keepRecent: 0.4)
-    private let skills = ["alpha-notes", "beta-research", "plan-orchestration"]
+    private let skills = ["alpha-notes", "beta-research", "workflow-orchestration"]
     private let tools = ["coding_agent", "image", "read", "request_user_input", "web_fetch", "write"]
 
     private func keys(_ value: JSONValue?) -> Set<String> { Set(value?.objectValue?.keys ?? [:].keys) }
@@ -34,7 +34,7 @@ final class ExperimentDraftsTests: XCTestCase {
         XCTAssertEqual(keys(body["spec"]), ["profileId", "model", "prompt", "skills", "tools", "compaction"])
         XCTAssertEqual(keys(body["spec"]?["prompt"]), ["agentPrompt", "userPreferences"])
         XCTAssertEqual(keys(body["spec"]?["compaction"]), ["maxContextTokens", "threshold", "keepRecent"])
-        XCTAssertEqual(body["spec"]?["skills"], .array([.string("alpha-notes"), .string("plan-orchestration")]))
+        XCTAssertEqual(body["spec"]?["skills"], .array([.string("alpha-notes"), .string("workflow-orchestration")]))
         XCTAssertEqual(body["spec"]?["tools"], .array([.string("read"), .string("write")]))
         XCTAssertNil(body["spec"]?["agents"])
         XCTAssertNil(draft.validationError(live: live))
@@ -56,7 +56,7 @@ final class ExperimentDraftsTests: XCTestCase {
         XCTAssertTrue(draft.includes(skill: "alpha-notes"))
         draft.toggle(skill: "alpha-notes", available: skills)
         XCTAssertFalse(draft.includes(skill: "alpha-notes"))
-        XCTAssertEqual(draft.skills, ["beta-research", "plan-orchestration"])
+        XCTAssertEqual(draft.skills, ["beta-research", "workflow-orchestration"])
         draft.toggle(skill: "alpha-notes", available: skills)
         XCTAssertNil(draft.skills, "all skills again is the live default")
     }

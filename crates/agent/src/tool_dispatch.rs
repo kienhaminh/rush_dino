@@ -12,7 +12,7 @@ use tokio::sync::mpsc;
 
 use crate::{
     react_loop::StreamingEvent, react_loop_guard::TurnGuard, tool_registry::ToolRegistry,
-    tools::plan::with_tool_call_id,
+    tools::workflow::with_tool_call_id,
 };
 
 /// Timing data for a single tool execution, returned from the react loop for persistence.

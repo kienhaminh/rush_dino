@@ -1,0 +1,582 @@
+import { createHash, createHmac, randomBytes } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { realpath, readFile, stat } from "node:fs/promises";
+import { createServer, request as httpRequest } from "node:http";
+import { isIP } from "node:net";
+import { dirname, extname, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const WEB_DIR = dirname(fileURLToPath(import.meta.url));
+const DEFAULT_SERVER_URL = "http://127.0.0.1:28847";
+const DEFAULT_PORT = 3000;
+const MAX_BODY_BYTES = 2 * 1024 * 1024;
+const LOOPBACK_HOST = "127.0.0.1";
+const CONTENT_TYPES = new Map([
+  [".css", "text/css; charset=utf-8"],
+  [".html", "text/html; charset=utf-8"],
+  [".ico", "image/x-icon"],
+  [".js", "text/javascript; charset=utf-8"],
+  [".json", "application/json; charset=utf-8"],
+  [".map", "application/json; charset=utf-8"],
+  [".png", "image/png"],
+  [".svg", "image/svg+xml"],
+  [".txt", "text/plain; charset=utf-8"],
+  [".webp", "image/webp"],
+  [".woff", "font/woff"],
+  [".woff2", "font/woff2"],
+]);
+const HOP_BY_HOP_HEADERS = new Set([
+  "connection",
+  "keep-alive",
+  "proxy-authenticate",
+  "proxy-authorization",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+]);
+const SUPPORTED_METHODS = new Set([
+  "GET",
+  "HEAD",
+  "POST",
+  "PUT",
+  "PATCH",
+  "DELETE",
+]);
+
+/** Start the loopback gateway. `env` and `staticDir` are ordinary startup configuration. */
+export async function startGateway({
+  env = process.env,
+  staticDir = join(WEB_DIR, "dist"),
+} = {}) {
+  const port = readPort(env.RUSHDINO_WEB_PORT);
+  const serverUrl = resolveServerUrl(env.RUSHDINO_SERVER_URL);
+  const developmentOrigin = resolveDevelopmentOrigin(
+    env.RUSHDINO_WEB_DEV_ORIGIN,
+  );
+  const secret = await loadApiSecret(env);
+  const assetsRoot = resolve(staticDir);
+
+  const server = createServer((request, response) => {
+    void handleRequest(request, response, {
+      server,
+      serverUrl,
+      secret,
+      assetsRoot,
+      developmentOrigin,
+    }).catch(() => {
+      if (response.destroyed || response.writableEnded) return;
+      if (response.headersSent) {
+        response.destroy();
+      } else {
+        sendText(response, 500, "Internal Server Error");
+      }
+    });
+  });
+
+  await new Promise((resolveListen, rejectListen) => {
+    const onError = (error) => {
+      server.off("listening", onListening);
+      rejectListen(error);
+    };
+    const onListening = () => {
+      server.off("error", onError);
+      resolveListen();
+    };
+    server.once("error", onError);
+    server.once("listening", onListening);
+    server.listen(port, LOOPBACK_HOST);
+  });
+
+  return server;
+}
+
+async function handleRequest(request, response, context) {
+  applySecurityHeaders(response);
+  const target = request.url;
+  if (!isSafeRequestTarget(target))
+    return sendText(response, 400, "Bad Request");
+
+  const { pathname } = splitTarget(target);
+  const expectedPort = context.server.address().port;
+  const origin = validateBrowserRequest(
+    request,
+    expectedPort,
+    context.developmentOrigin,
+  );
+  if (!origin.ok) return sendText(response, origin.status, origin.message);
+
+  if (pathname.startsWith("/api/") || pathname === "/healthz") {
+    if (!SUPPORTED_METHODS.has(request.method)) {
+      response.setHeader("allow", "GET, HEAD, POST, PUT, PATCH, DELETE");
+      return sendText(response, 405, "Method Not Allowed");
+    }
+    return proxyRequest(request, response, target, pathname, context);
+  }
+
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    response.setHeader("allow", "GET, HEAD");
+    return sendText(response, 405, "Method Not Allowed");
+  }
+  return serveAsset(request, response, pathname, context.assetsRoot);
+}
+
+function isSafeRequestTarget(target) {
+  if (
+    typeof target !== "string" ||
+    !target.startsWith("/") ||
+    target.startsWith("//")
+  )
+    return false;
+  if (
+    target.includes("\\") ||
+    target.includes("#") ||
+    /[\u0000-\u001f\u007f]/.test(target)
+  )
+    return false;
+  const { pathname } = splitTarget(target);
+  if (pathname.includes("%")) return false;
+  return !pathname
+    .split("/")
+    .some((segment) => segment === "." || segment === "..");
+}
+
+function splitTarget(target) {
+  const queryAt = target.indexOf("?");
+  return queryAt < 0
+    ? { pathname: target, search: "" }
+    : { pathname: target.slice(0, queryAt), search: target.slice(queryAt) };
+}
+
+function validateBrowserRequest(request, port, developmentOrigin) {
+  const match = /^(localhost|127\.0\.0\.1):(\d+)$/.exec(
+    request.headers.host ?? "",
+  );
+  if (!match || Number(match[2]) !== port || match[2] !== String(port)) {
+    return { ok: false, status: 421, message: "Misdirected Request" };
+  }
+  const requestOrigin = `http://${match[1]}:${port}`;
+  const originHeader = request.headers.origin;
+  const allowedOrigin =
+    originHeader === requestOrigin ||
+    (developmentOrigin !== null && originHeader === developmentOrigin);
+
+  const fetchSite = request.headers["sec-fetch-site"];
+  if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") {
+    return { ok: false, status: 403, message: "Forbidden" };
+  }
+
+  if (originHeader && !allowedOrigin) {
+    return { ok: false, status: 403, message: "Forbidden" };
+  }
+
+  if (request.method !== "GET" && request.method !== "HEAD" && !allowedOrigin) {
+    return { ok: false, status: 403, message: "Forbidden" };
+  }
+
+  return { ok: true };
+}
+
+async function serveAsset(request, response, pathname, assetsRoot) {
+  let canonicalRoot;
+  try {
+    canonicalRoot = await realpath(assetsRoot);
+  } catch {
+    return sendText(response, 404, "Not Found");
+  }
+  let filePath = resolve(canonicalRoot, `.${pathname}`);
+  if (pathname === "/") filePath = join(canonicalRoot, "index.html");
+  let canonicalPath;
+  try {
+    canonicalPath = await realpath(filePath);
+  } catch {
+    return sendText(response, 404, "Not Found");
+  }
+
+  if (!isInside(canonicalRoot, canonicalPath)) {
+    return sendText(response, 404, "Not Found");
+  }
+
+  let fileInfo;
+  try {
+    fileInfo = await stat(canonicalPath);
+    if (fileInfo.isDirectory()) {
+      canonicalPath = await realpath(join(canonicalPath, "index.html"));
+      fileInfo = await stat(canonicalPath);
+    }
+  } catch {
+    return sendText(response, 404, "Not Found");
+  }
+  if (!fileInfo.isFile()) return sendText(response, 404, "Not Found");
+  if (!isInside(canonicalRoot, canonicalPath))
+    return sendText(response, 404, "Not Found");
+
+  response.statusCode = 200;
+  response.setHeader(
+    "content-type",
+    CONTENT_TYPES.get(extname(canonicalPath).toLowerCase()) ??
+      "application/octet-stream",
+  );
+  response.setHeader("content-length", String(fileInfo.size));
+  if (request.method === "HEAD") return response.end();
+
+  const stream = createReadStream(canonicalPath);
+  stream.once("error", () => {
+    if (!response.headersSent) sendText(response, 500, "Internal Server Error");
+    else response.destroy();
+  });
+  stream.pipe(response);
+}
+
+async function proxyRequest(
+  request,
+  response,
+  target,
+  pathname,
+  { serverUrl, secret },
+) {
+  const bodyResult = await readBodyLimited(request);
+  if (bodyResult.tooLarge) return sendText(response, 413, "Payload Too Large");
+  if (bodyResult.error) return sendText(response, 400, "Bad Request");
+  if (request.aborted || response.destroyed) return;
+
+  const headers = forwardedRequestHeaders(request.headers);
+  if (secret && pathname !== "/healthz") {
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const nonce = randomBytes(16).toString("hex");
+    const bodyHash = createHash("sha256").update(bodyResult.body).digest("hex");
+    const canonical = `${timestamp}:${nonce}:${request.method}:${pathname}:${bodyHash}`;
+    const signature = createHmac("sha256", secret)
+      .update(canonical)
+      .digest("base64url");
+    headers.authorization = `HMAC-SHA256 ${timestamp}.${nonce}.${signature}`;
+  }
+
+  const upstreamUrl = new URL(target, serverUrl);
+  const upstreamRequest = httpRequest(upstreamUrl, {
+    method: request.method,
+    headers,
+  });
+  let upstreamResponse;
+  const abortUpstream = () => {
+    upstreamResponse?.destroy();
+    upstreamRequest.destroy();
+  };
+  const cleanup = () => {
+    request.off("aborted", abortUpstream);
+    response.off("close", onClientClose);
+  };
+  const onClientClose = () => {
+    if (!response.writableEnded) abortUpstream();
+    cleanup();
+  };
+
+  request.once("aborted", abortUpstream);
+  response.once("close", onClientClose);
+  response.once("finish", cleanup);
+
+  upstreamRequest.once("response", (upstream) => {
+    upstreamResponse = upstream;
+    response.statusCode = upstream.statusCode ?? 502;
+    if (upstream.statusMessage) response.statusMessage = upstream.statusMessage;
+    forwardedResponseHeaders(upstream.headers, response);
+    upstream.once("error", () => {
+      if (!response.headersSent) sendText(response, 502, "Bad Gateway");
+      else response.destroy();
+    });
+    upstream.pipe(response);
+  });
+  upstreamRequest.once("error", () => {
+    cleanup();
+    if (request.aborted || response.destroyed || response.writableEnded) return;
+    if (!response.headersSent) sendText(response, 502, "Bad Gateway");
+    else response.destroy();
+  });
+  upstreamRequest.end(bodyResult.body);
+}
+
+function readBodyLimited(request) {
+  const contentLength = request.headers["content-length"];
+  if (contentLength && Number(contentLength) > MAX_BODY_BYTES) {
+    request.resume();
+    return Promise.resolve({ tooLarge: true });
+  }
+
+  return new Promise((resolveBody) => {
+    const chunks = [];
+    let size = 0;
+    let finished = false;
+    const finish = (result) => {
+      if (finished) return;
+      finished = true;
+      resolveBody(result);
+    };
+
+    request.on("data", (chunk) => {
+      if (finished) return;
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        chunks.length = 0;
+        finish({ tooLarge: true });
+        return;
+      }
+      chunks.push(chunk);
+    });
+    request.once("end", () => finish({ body: Buffer.concat(chunks, size) }));
+    request.once("aborted", () => finish({ error: true }));
+    request.once("error", () => finish({ error: true }));
+  });
+}
+
+function forwardedRequestHeaders(source) {
+  const hopHeaders = new Set(HOP_BY_HOP_HEADERS);
+  for (const token of (source.connection ?? "").split(",")) {
+    if (token.trim()) hopHeaders.add(token.trim().toLowerCase());
+  }
+  hopHeaders.add("host");
+  hopHeaders.add("content-length");
+  hopHeaders.add("authorization");
+  hopHeaders.add("x-rushdino-task-token");
+
+  const headers = {};
+  for (const [name, value] of Object.entries(source)) {
+    if (!hopHeaders.has(name)) headers[name] = value;
+  }
+  return headers;
+}
+
+function forwardedResponseHeaders(source, response) {
+  const hopHeaders = new Set(HOP_BY_HOP_HEADERS);
+  const gatewaySecurityHeaders = new Set([
+    "cache-control",
+    "content-security-policy",
+    "referrer-policy",
+    "x-content-type-options",
+    "x-frame-options",
+  ]);
+  for (const token of (source.connection ?? "").split(",")) {
+    if (token.trim()) hopHeaders.add(token.trim().toLowerCase());
+  }
+  for (const [name, value] of Object.entries(source)) {
+    const normalizedName = name.toLowerCase();
+    if (
+      value !== undefined &&
+      !hopHeaders.has(normalizedName) &&
+      !gatewaySecurityHeaders.has(normalizedName) &&
+      !normalizedName.startsWith("access-control-")
+    ) {
+      response.setHeader(name, value);
+    }
+  }
+}
+
+function isInside(root, target) {
+  const pathFromRoot = relative(root, target);
+  return (
+    pathFromRoot !== ".." &&
+    !pathFromRoot.startsWith(`..${sep}`) &&
+    !pathFromRoot.startsWith(sep)
+  );
+}
+
+function applySecurityHeaders(response) {
+  response.setHeader("cache-control", "no-store");
+  response.setHeader(
+    "content-security-policy",
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+  );
+  response.setHeader("x-content-type-options", "nosniff");
+  response.setHeader("referrer-policy", "no-referrer");
+  response.setHeader("x-frame-options", "DENY");
+}
+
+function sendText(response, status, text) {
+  applySecurityHeaders(response);
+  if (response.destroyed || response.writableEnded) return;
+  response.statusCode = status;
+  response.setHeader("content-type", "text/plain; charset=utf-8");
+  response.end(text);
+}
+
+function readPort(value) {
+  if (value === undefined || value === "") return DEFAULT_PORT;
+  if (!/^\d+$/.test(value))
+    throw new Error("RUSHDINO_WEB_PORT must be a port from 0 to 65535");
+  const port = Number(value);
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    throw new Error("RUSHDINO_WEB_PORT must be a port from 0 to 65535");
+  }
+  return port;
+}
+
+function resolveServerUrl(value) {
+  let serverUrl;
+  try {
+    serverUrl = new URL(value || DEFAULT_SERVER_URL);
+  } catch {
+    throw new Error("RUSHDINO_SERVER_URL must be a valid loopback HTTP URL");
+  }
+
+  const hostname =
+    serverUrl.hostname.startsWith("[") && serverUrl.hostname.endsWith("]")
+      ? serverUrl.hostname.slice(1, -1)
+      : serverUrl.hostname;
+  const isLoopback = isLoopbackHost(hostname);
+  if (
+    serverUrl.protocol !== "http:" ||
+    !isLoopback ||
+    serverUrl.username ||
+    serverUrl.password ||
+    serverUrl.pathname !== "/" ||
+    serverUrl.search ||
+    serverUrl.hash
+  ) {
+    throw new Error(
+      "RUSHDINO_SERVER_URL must use HTTP and a loopback address (localhost, 127.0.0.0/8, or ::1) without a path",
+    );
+  }
+  return serverUrl;
+}
+
+function resolveDevelopmentOrigin(value) {
+  if (!value) return null;
+  let origin;
+  try {
+    origin = new URL(value);
+  } catch {
+    throw new Error("RUSHDINO_WEB_DEV_ORIGIN must be a loopback HTTP origin");
+  }
+  const hostname =
+    origin.hostname.startsWith("[") && origin.hostname.endsWith("]")
+      ? origin.hostname.slice(1, -1)
+      : origin.hostname;
+  const isLoopback = isLoopbackHost(hostname);
+  const port = origin.port ? Number(origin.port) : 80;
+  if (
+    origin.protocol !== "http:" ||
+    !isLoopback ||
+    origin.username ||
+    origin.password ||
+    origin.pathname !== "/" ||
+    origin.search ||
+    origin.hash ||
+    !Number.isInteger(port) ||
+    port < 1 ||
+    port > 65535
+  ) {
+    throw new Error("RUSHDINO_WEB_DEV_ORIGIN must be a loopback HTTP origin");
+  }
+  return origin.origin;
+}
+
+function isLoopbackHost(hostname) {
+  const addressType = isIP(hostname);
+  return (
+    hostname.toLowerCase() === "localhost" ||
+    (addressType === 4 && hostname.startsWith("127.")) ||
+    (addressType === 6 && hostname.toLowerCase() === "::1")
+  );
+}
+
+async function loadApiSecret(env) {
+  const environmentSecret = env.RUSHDINO_API_SECRET;
+  if (environmentSecret) return decodeSecret(environmentSecret);
+
+  // Never fall back to os.homedir(): only an explicit runtime home may supply credentials.
+  if (!env.RUSHDINO_HOME) return null;
+  const credentialsPath = join(resolve(env.RUSHDINO_HOME), "credentials.toml");
+  let source;
+  try {
+    source = await readFile(credentialsPath, "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw new Error(`Could not read credentials from ${credentialsPath}`);
+  }
+
+  const secret = readTopLevelTomlString(source);
+  return secret ? decodeSecret(secret) : null;
+}
+
+function decodeSecret(secret) {
+  return /^[\da-f]+$/i.test(secret) && secret.length % 2 === 0
+    ? Buffer.from(secret, "hex")
+    : Buffer.from(secret, "utf8");
+}
+
+function readTopLevelTomlString(source) {
+  for (const line of source.split(/\r?\n/)) {
+    const uncommentedLine = stripTomlComment(line).trim();
+    if (!uncommentedLine) continue;
+    if (uncommentedLine.startsWith("[")) break;
+    const assignment =
+      /^(?:api_secret|"api_secret"|'api_secret')\s*=\s*(.*)$/.exec(
+        uncommentedLine,
+      );
+    if (assignment) return parseTomlSingleLineString(assignment[1]);
+  }
+  return null;
+}
+
+function parseTomlSingleLineString(rawValue) {
+  const value = stripTomlComment(rawValue).trim();
+  if (value.length < 2)
+    throw new Error("credentials.toml api_secret must be a quoted string");
+  const quote = value[0];
+  if ((quote !== '"' && quote !== "'") || value.at(-1) !== quote) {
+    throw new Error(
+      "credentials.toml api_secret must be a single-line quoted string",
+    );
+  }
+  if (quote === "'") {
+    const closeQuote = value.indexOf("'", 1);
+    if (closeQuote !== value.length - 1)
+      throw new Error(
+        "credentials.toml api_secret has an invalid string value",
+      );
+    return value.slice(1, -1);
+  }
+  try {
+    return JSON.parse(value);
+  } catch {
+    throw new Error("credentials.toml api_secret has an invalid string value");
+  }
+}
+
+function stripTomlComment(text) {
+  let quote = null;
+  let escaped = false;
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (quote === '"' && char === "\\") {
+      escaped = true;
+      continue;
+    }
+    if (quote) {
+      if (char === quote) quote = null;
+      continue;
+    }
+    if (char === '"' || char === "'") quote = char;
+    else if (char === "#") return text.slice(0, index);
+  }
+  return text;
+}
+
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(resolve(process.argv[1])).href
+) {
+  try {
+    const server = await startGateway();
+    const address = server.address();
+    process.stdout.write(
+      `RushDino web gateway listening on http://127.0.0.1:${address.port}\n`,
+    );
+  } catch (error) {
+    process.stderr.write(`${error.message}\n`);
+    process.exitCode = 1;
+  }
+}

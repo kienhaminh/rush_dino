@@ -14,15 +14,17 @@ request setup or retry through Main.
 
 The PM initializes the Project Library, then manages specialists for that
 Project. Database membership determines authority. A specialist inherits the
-Project scope and parent run while delegating; it cannot manage teams or Plans.
+Project scope and parent run while delegating; it cannot manage teams or Workflows.
 PMs cannot control another Project or Main's global team.
-PMs receive the installed skill index, Plan guidance and current Project pins.
+PMs receive the installed skill index, Workflow guidance and the Project
+context snapshot: Project instructions and approved Spec criteria plus changed
+sections. The snapshot refreshes at the Epoch boundaries in ADR 0023.
 Project file tools can edit drafts and working documents in their own managed
 Library while approved Specs and uploads remain read-only.
 
 Private agent transcripts are execution state. Requests and results visible to
 the operator stay in Main. Run identity stores Project and PM ownership, the
-origin conversation and the parent run. Plans store a canonical Project binding
+origin conversation and the parent run. Workflows store a canonical Project binding
 separately from display links. Commands and spend resolve the same bindings.
 
 Requests survive restart through a durable inbox and transcript checkpoints.
@@ -42,6 +44,6 @@ context while the full operator transcript remains stored.
 - Historical Project user transcripts remain available for reading.
 - The operator does not select a PM session or enter a Project conversation.
 - A PM must finish initialization before creating specialists.
-- Active Project runs and Plans must be stopped before deleting a Project.
+- Active Project runs and Workflows must be stopped before deleting a Project.
 - Provider decisions and document quality remain model assessed; workspace and
   ownership invariants are enforced by code.

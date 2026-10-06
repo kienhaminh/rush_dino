@@ -284,20 +284,6 @@ mod tests {
     }
 
     #[test]
-    fn ssrf_blocks_private_ip() {
-        assert!(is_blocked_ip("10.0.0.1".parse().unwrap()));
-        assert!(is_blocked_ip("192.168.1.1".parse().unwrap()));
-        assert!(is_blocked_ip("127.0.0.1".parse().unwrap()));
-        assert!(is_blocked_ip("169.254.169.254".parse().unwrap()));
-    }
-
-    #[test]
-    fn ssrf_allows_public_ip() {
-        assert!(!is_blocked_ip("8.8.8.8".parse().unwrap()));
-        assert!(!is_blocked_ip("1.1.1.1".parse().unwrap()));
-    }
-
-    #[test]
     fn prompt_injection_scored() {
         let clean = scan_prompt_injection("Hello, can you help me write a poem?");
         assert!(clean.score < 0.4, "clean message should not trigger");

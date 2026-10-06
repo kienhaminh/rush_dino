@@ -74,9 +74,19 @@ extension AppStore {
         do {
             let runs = try await api.getBackgroundRuns()
             guard !Task.isCancelled, requestID == backgroundRunsRequestID else { return }
+            let hadActiveSpecs = backgroundRuns.contains { $0.isActive && $0.isGeneratingSpecs }
             backgroundRuns = runs
+            let hasActiveSpecs = backgroundRuns.contains { $0.isActive && $0.isGeneratingSpecs }
             backgroundRunsLoading = false
             backgroundRunsError = nil
+            if hadActiveSpecs && !hasActiveSpecs, let projectID = selectedProjectID {
+                Task {
+                    if let specs = try? await api.getSpecs(projectID: projectID) {
+                        self.projectSpecs[projectID] = specs
+                    }
+                    await self.loadProjectDetail(projectID)
+                }
+            }
             startBackgroundRunsPollingIfNeeded()
         } catch {
             guard !Task.isCancelled, requestID == backgroundRunsRequestID else { return }
@@ -136,7 +146,9 @@ extension AppStore {
                 }
             }
             while !Task.isCancelled, !self.showingBackgroundWork {
-                do { try await Task.sleep(for: .seconds(10)) } catch { return }
+                let hasSpecGen = self.backgroundRuns.contains { $0.isActive && $0.isGeneratingSpecs }
+                let delay: Duration = hasSpecGen ? .seconds(2) : .seconds(10)
+                do { try await Task.sleep(for: delay) } catch { return }
                 guard !Task.isCancelled, !self.showingBackgroundWork else { return }
                 await self.refreshBackgroundRuns()
                 guard self.backgroundRuns.contains(where: \.isActive) else { break }
@@ -146,10 +158,6 @@ extension AppStore {
 }
 
 extension BackgroundRun {
-    var isActive: Bool {
-        ["queued", "running", "awaiting_input", "awaiting_approval", "blocked", "initializing"].contains(state.lowercased())
-    }
-
     var displayTitle: String {
         title.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
             ?? inputText?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty

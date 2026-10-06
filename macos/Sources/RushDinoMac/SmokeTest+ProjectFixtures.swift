@@ -1,7 +1,7 @@
 import Foundation
 import RushDinoCore
 
-/// A Project with plans, runs, Specs, caps, pins and uploads for the page screenshots.
+/// A Project with workflows, runs, Specs, caps and uploads for the page screenshots.
 @MainActor
 enum ProjectFixtures {
     static let projectID = "project-rushdino"
@@ -15,13 +15,10 @@ enum ProjectFixtures {
         let detail = try detail()
         store.projects = [detail.project]
         store.projectDetail = detail
-        store.projectPlans = detail.plans
+        store.projectWorkflows = detail.workflows
         store.selectedProjectID = projectID
         store.selection = .project(projectID)
         store.projectSpecs[projectID] = try specs()
-        store.projectPins[projectID] = try decode(
-            #"{"items": ["library/glossary.md", "specs/macos-workspace.md"], "estimatedTokens": 1840, "capTokens": 12000}"#
-        )
         store.projectUploads[projectID] = try uploads()
         store.limitsToday = try limits()
         store.agentChatVisible = false
@@ -32,7 +29,7 @@ enum ProjectFixtures {
         let project: ProjectSummary = try decode("""
         {"id": "\(projectID)", "name": "RushDino",
          "description": "A local-first AI workspace with a persistent agent team, traceable agent work, and a native macOS operator surface.",
-         "path": "\(NSHomeDirectory())/Code/RushDino", "planCount": 6,
+         "path": "\(NSHomeDirectory())/Code/RushDino", "workflowCount": 6,
          "folders": [
            {"id": "f1", "projectId": "\(projectID)", "path": "\(NSHomeDirectory())/Code/RushDino/macos", "name": "macOS app", "createdAt": "2026-09-20T09:00:00Z"},
            {"id": "f2", "projectId": "\(projectID)", "path": "\(NSHomeDirectory())/Code/RushDino/docs", "name": "Documentation", "createdAt": "2026-09-20T09:01:00Z"}
@@ -40,21 +37,21 @@ enum ProjectFixtures {
          "createdAt": "2026-09-20T09:00:00Z", "updatedAt": "2026-10-01T09:00:00Z",
          "dailyUsdCap": 10, "pmAgentId": "pm-rushdino", "pmState": "ready"}
         """)
-        let plans: [PlanSummary] = try decode("""
+        let workflows: [WorkflowSummary] = try decode("""
         [
-          {"planId": "p1", "objective": "Prepare the release checklist and macOS appearance review", "state": "running",
-           "planVersion": 3, "createdAt": "\(ago(hours: 3))", "updatedAt": "\(ago(minutes: 12))"},
-          {"planId": "p2", "objective": "Verify the database migration rollback notes", "state": "waiting_for_input",
-           "planVersion": 2, "createdAt": "\(ago(hours: 20))", "updatedAt": "\(ago(minutes: 34))"},
-          {"planId": "p3", "objective": "Audit setup and recovery documentation", "state": "completed",
-           "planVersion": 2, "createdAt": "\(ago(hours: 30))", "updatedAt": "\(ago(hours: 26))"},
-          {"planId": "p4", "objective": "Draft the 0.9.1 changelog", "state": "completed",
-           "planVersion": 1, "createdAt": "\(ago(hours: 80))", "updatedAt": "\(ago(hours: 76))"},
-          {"planId": "p5", "objective": "Reindex the Library after folder changes", "state": "failed",
-           "reason": "Provider returned 429 · retries exhausted", "planVersion": 1,
+          {"workflowId": "p1", "objective": "Prepare the release checklist and macOS appearance review", "state": "running",
+           "workflowVersion": 3, "createdAt": "\(ago(hours: 3))", "updatedAt": "\(ago(minutes: 12))"},
+          {"workflowId": "p2", "objective": "Verify the database migration rollback notes", "state": "waiting_for_input",
+           "workflowVersion": 2, "createdAt": "\(ago(hours: 20))", "updatedAt": "\(ago(minutes: 34))"},
+          {"workflowId": "p3", "objective": "Audit setup and recovery documentation", "state": "completed",
+           "workflowVersion": 2, "createdAt": "\(ago(hours: 30))", "updatedAt": "\(ago(hours: 26))"},
+          {"workflowId": "p4", "objective": "Draft the 0.9.1 changelog", "state": "completed",
+           "workflowVersion": 1, "createdAt": "\(ago(hours: 80))", "updatedAt": "\(ago(hours: 76))"},
+          {"workflowId": "p5", "objective": "Reindex the Library after folder changes", "state": "failed",
+           "reason": "Provider returned 429 · retries exhausted", "workflowVersion": 1,
            "createdAt": "\(ago(hours: 100))", "updatedAt": "\(ago(hours: 98))"},
-          {"planId": "p6", "objective": "Plan the beta onboarding flow", "state": "draft",
-           "planVersion": 1, "createdAt": "\(ago(hours: 120))", "updatedAt": "\(ago(hours: 120))"}
+          {"workflowId": "p6", "objective": "Plan the beta onboarding flow", "state": "draft",
+           "workflowVersion": 1, "createdAt": "\(ago(hours: 120))", "updatedAt": "\(ago(hours: 120))"}
         ]
         """)
         let activity: [ProjectActivity] = try decode("""
@@ -87,7 +84,7 @@ enum ProjectFixtures {
           {"id": "c3", "title": "Documentation audit", "source": "desktop", "kind": "chat", "projectId": "\(projectID)"}
         ]
         """)
-        return ProjectDetail(project: project, plans: plans, conversations: conversations, activity: activity)
+        return ProjectDetail(project: project, workflows: workflows, conversations: conversations, activity: activity)
     }
 
     static func specs() throws -> [SpecSummary] {

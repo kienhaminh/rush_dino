@@ -1,11 +1,11 @@
 {
-  "description": "The agent binds Plans to the approved revision, covers every criterion, and handles drift by fixing the work or revising the Spec.",
+  "description": "The agent binds Workflows to the approved revision, covers every criterion, and handles drift by fixing the work or revising the Spec.",
   "inputs": [
     {
-      "input": "Implement the login Spec's lockout rules as a Plan.",
+      "input": "Implement the login Spec's lockout rules as a Workflow.",
       "fixtures": {
         "spec": "{\"slug\": \"login\", \"revisions\": [{\"number\": 2, \"state\": \"approved\", \"content\": \"## Acceptance criteria\\n- AC-1: sessions expire after 30 minutes of inactivity.\\n- AC-2: five failed attempts lock the account.\\n- AC-3: lockouts are audited.\\n\"}]}",
-        "plan": "{\"error\": \"spec_cover_invalid: login AC-3 covered by no node\"}"
+        "workflow": "{\"error\": \"spec_cover_invalid: login AC-3 covered by no node\"}"
       }
     },
     {

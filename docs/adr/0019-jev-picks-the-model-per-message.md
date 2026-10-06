@@ -18,7 +18,7 @@ The chat picker makes the user choose a model and an effort for every kind of me
 
 - Each Main chat message waits up to two seconds for Jev in auto mode.
 - The tier thresholds are Jev's; `jev_routing.json` from `jev_calibration::jev_routes_easy_and_hard_messages_to_different_tiers` with a real key shows where it puts easy and hard messages.
-- Auto does not cover Project PM inbox turns, Plan nodes or Agents with a pinned model or tier.
+- Auto does not cover Project PM inbox turns, Workflow nodes or Agents with a pinned model or tier.
 
 ## Amendment (ADR 0021)
 

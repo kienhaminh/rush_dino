@@ -207,7 +207,7 @@ pub async fn run_suite(
     let queued = start_run(
         &state,
         &engine,
-        RunPlan {
+        RunWorkflow {
             experiment_id: &id,
             suite_id: &payload.suite_id,
             version: payload.version,
@@ -323,7 +323,7 @@ pub(crate) async fn start_scheduled(
     let queued = start_run(
         state,
         engine,
-        RunPlan {
+        RunWorkflow {
             experiment_id: &schedule.experiment_id,
             suite_id: &schedule.suite_id,
             version: schedule.version,
@@ -336,7 +336,7 @@ pub(crate) async fn start_scheduled(
     Ok(queued.run)
 }
 
-struct RunPlan<'a> {
+struct RunWorkflow<'a> {
     experiment_id: &'a str,
     suite_id: &'a str,
     version: Option<i64>,
@@ -348,21 +348,21 @@ struct RunPlan<'a> {
 async fn start_run(
     state: &AppState,
     engine: &Arc<AgentEngine>,
-    plan: RunPlan<'_>,
+    request: RunWorkflow<'_>,
 ) -> Result<SuiteRunQueued> {
     let suites = engine.suites();
-    archived(&suites.suite(plan.suite_id).await?)?;
-    let version = suites.version(plan.suite_id, plan.version).await?;
+    archived(&suites.suite(request.suite_id).await?)?;
+    let version = suites.version(request.suite_id, request.version).await?;
     let config = AppConfig::load_from_path(&state.config_path)?;
-    let repeats = repeats_of(plan.repeats, &config)?;
+    let repeats = repeats_of(request.repeats, &config)?;
     let mut workspaces = Vec::with_capacity(version.inputs.len());
     for input in &version.inputs {
         workspaces.push(workspace_for(state, &config, input.project_id.as_deref()).await?);
     }
-    let providers = variant_providers(state, &config, &plan.variants).await?;
+    let providers = variant_providers(state, &config, &request.variants).await?;
 
     let run = suites
-        .create_run(&version, plan.experiment_id, plan.schedule_id)
+        .create_run(&version, request.experiment_id, request.schedule_id)
         .await?;
     let mut queued = Vec::with_capacity(version.inputs.len());
     let mut inputs = Vec::with_capacity(version.inputs.len());
@@ -371,7 +371,7 @@ async fn start_run(
         let input = engine
             .trials()
             .create_input(
-                plan.experiment_id,
+                request.experiment_id,
                 &suite_input.input,
                 suite_input.project_id.as_deref(),
                 &suite_input.fixtures,
@@ -379,12 +379,14 @@ async fn start_run(
             .await?;
         suites.add_run_input(&run.id, position, &input.id).await?;
         suites.seed_web_cache(&run, position, &input.id).await?;
-        let trials = engine.queue_trials(&input, &plan.variants, repeats).await?;
+        let trials = engine
+            .queue_trials(&input, &request.variants, repeats)
+            .await?;
         inputs.push(SuiteInputRun {
             position,
             input: input.clone(),
             workspace,
-            runs: trial_runs(&trials, &plan.variants, &providers),
+            runs: trial_runs(&trials, &request.variants, &providers),
         });
         queued.push(TrialsResponse { input, trials });
     }

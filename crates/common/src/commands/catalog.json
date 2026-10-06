@@ -38,8 +38,8 @@
           "distinction": "workspace inspects or isolates a whole checkout; files touches single files."
         },
         {
-          "scope": "plan",
-          "distinction": "plan.patch revises a task graph, files.patch edits source files."
+          "scope": "workflow",
+          "distinction": "workflow.patch revises a task graph, files.patch edits source files."
         },
         {
           "scope": "playbook",
@@ -94,8 +94,8 @@
           "distinction": "execution observes or controls an execution that exec created."
         },
         {
-          "scope": "plan",
-          "distinction": "plan controls durable orchestration; exec never starts Plan nodes."
+          "scope": "workflow",
+          "distinction": "workflow controls durable orchestration; exec never starts Workflow nodes."
         }
       ],
       "routingExamples": [
@@ -120,8 +120,8 @@
           "distinction": "exec creates executions; execution only observes and controls them."
         },
         {
-          "scope": "plan",
-          "distinction": "cancelling an execution does not cancel its parent Plan."
+          "scope": "workflow",
+          "distinction": "cancelling an execution does not cancel its parent Workflow."
         }
       ],
       "routingExamples": [
@@ -165,11 +165,11 @@
       "id": "project",
       "purpose": "Read project context and manage project metadata or bindings.",
       "resourceBoundary": "Authorized project IDs; folder and membership changes require separate authority.",
-      "delivery": "plan_playbook",
+      "delivery": "workflow_playbook",
       "neighbors": [
         {
-          "scope": "plan",
-          "distinction": "plan coordinates work graphs within a project."
+          "scope": "workflow",
+          "distinction": "workflow coordinates work graphs within a project."
         },
         {
           "scope": "files",
@@ -178,7 +178,7 @@
       ],
       "routingExamples": [
         {
-          "request": "Which Playbook is pinned to this project?",
+          "request": "Which Playbook is linked to this project?",
           "scope": "project"
         },
         {
@@ -188,32 +188,32 @@
       ]
     },
     {
-      "id": "plan",
-      "purpose": "Create and coordinate dynamic Plans.",
-      "resourceBoundary": "Authorized project/conversation, Plan ID, expected version, pinned constraints, and PM role.",
-      "delivery": "plan_playbook",
+      "id": "workflow",
+      "purpose": "Create and coordinate durable Workflows.",
+      "resourceBoundary": "Authorized project/conversation, Workflow ID, expected version, captured Project context, and PM role.",
+      "delivery": "workflow_playbook",
       "neighbors": [
         {
           "scope": "playbook",
-          "distinction": "playbook authors reusable constraints; plan applies them to one piece of work."
+          "distinction": "playbook authors reusable constraints; workflow applies them to one piece of work."
         },
         {
           "scope": "files",
-          "distinction": "files.patch edits source files; plan.patch revises a task graph."
+          "distinction": "files.patch edits source files; workflow.patch revises a task graph."
         },
         {
           "scope": "execution",
-          "distinction": "execution controls a process; plan controls durable orchestration."
+          "distinction": "execution controls a process; workflow controls durable orchestration."
         }
       ],
       "routingExamples": [
         {
-          "request": "Retry the failed node in my Plan",
-          "scope": "plan"
+          "request": "Retry the failed node in my Workflow",
+          "scope": "workflow"
         },
         {
           "request": "Add a review step before deploy",
-          "scope": "plan"
+          "scope": "workflow"
         }
       ]
     },
@@ -221,11 +221,11 @@
       "id": "playbook",
       "purpose": "Author and version reusable constraints.",
       "resourceBoundary": "Global library visibility, draft ownership, version, and distinct publish authority.",
-      "delivery": "plan_playbook",
+      "delivery": "workflow_playbook",
       "neighbors": [
         {
-          "scope": "plan",
-          "distinction": "plan instantiates work; playbook defines Stages and Gates."
+          "scope": "workflow",
+          "distinction": "workflow instantiates work; playbook defines Stages and Gates."
         }
       ],
       "routingExamples": [
@@ -250,8 +250,8 @@
           "distinction": "delegation returns execution handles managed through execution."
         },
         {
-          "scope": "plan",
-          "distinction": "plan builds dependency graphs; agent delegates one task."
+          "scope": "workflow",
+          "distinction": "workflow builds dependency graphs; agent delegates one task."
         }
       ],
       "routingExamples": [
@@ -398,12 +398,12 @@
     {
       "id": "cron",
       "purpose": "Inspect and manage scheduled invocations.",
-      "resourceBoundary": "Schedule owner, target project/Plan, and explicit scheduled-run authority.",
+      "resourceBoundary": "Schedule owner, target project/Workflow, and explicit scheduled-run authority.",
       "delivery": "expansion",
       "neighbors": [
         {
-          "scope": "plan",
-          "distinction": "plan runs work now; cron schedules later runs."
+          "scope": "workflow",
+          "distinction": "workflow runs work now; cron schedules later runs."
         },
         {
           "scope": "execution",
@@ -442,7 +442,7 @@
           "scope": "skill"
         },
         {
-          "request": "Show the plan-orchestration skill",
+          "request": "Show the workflow-orchestration skill",
           "scope": "skill"
         }
       ]
@@ -1118,7 +1118,7 @@
       "doesNotFit": [
         "You only need to read or edit a file; use the files scope.",
         "The program needs a terminal (PTY); pty mode is not available and a session gives only piped stdin, stdout and stderr.",
-        "You want to change orchestration state; use the plan scope."
+        "You want to change orchestration state; use the workflow scope."
       ],
       "effects": [
         "process_execution",
@@ -2384,7 +2384,7 @@
       ],
       "doesNotFit": [
         "You only want the program to see end of file; use execution.input with closeInput.",
-        "You want to cancel a Plan; cancelling an execution does not cancel its Plan."
+        "You want to cancel a Workflow; cancelling an execution does not cancel its Workflow."
       ],
       "effects": [
         "process_execution"

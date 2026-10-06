@@ -1,63 +1,62 @@
 # OpenRouter
 
-In the desktop app, open Settings → Providers and choose **Sign in with OpenRouter**
-and press **Open sign-in page**, or add a connection with an API key. The key is
-saved in `credentials.toml`; the profile and chosen default model are saved in
-`config.toml`. Select this connection and a model in
-the chat model picker; background work follows the last connection picked there.
+## Connect
 
-Browser sign-in uses OpenRouter's PKCE S256 flow. RushDino starts a loopback
-callback listener on a free localhost port before opening the browser. OpenRouter
-returns an authorization code and state; the server checks the callback and state,
-then exchanges the code at `/api/v1/auth/keys` for a user-controlled API key.
-The profile uses API-key authentication after connection, with `openrouter/auto`
-as its default model. No API key is returned to the desktop client.
+In Settings → Providers, choose **Sign in with OpenRouter** → **Open sign-in page**,
+or add an API-key connection. Select the connection and model in the chat picker.
+Background work uses the profile of the last Main request that named one, falling
+back to the first profile that resolves. Keys live in `credentials.toml`; profiles and
+default models live in `config.toml`.
 
-Sign-in sessions are single-use and expire after five minutes. Cancel closes the
-callback listener and discards the pending server session, then returns the
-popup to **Open sign-in page**. Cancel from that initial state closes the popup.
-Opening the sign-in page again starts a new session. Failed sign-in does not
-create a profile. Existing manual-key profiles and their custom base URLs
-continue to use the manual connection form.
+Browser sign-in uses PKCE S256. Before opening the browser, RushDino starts a
+loopback listener on a free localhost port. The server validates the callback and
+state, then exchanges the code at `/api/v1/auth/keys` for a user-controlled API key.
+The resulting profile uses API-key authentication and defaults to `openrouter/auto`.
+The desktop client never receives the key.
+
+Sessions are single-use and expire after five minutes. Cancel closes the listener,
+discards the session and returns to **Open sign-in page**; Cancel there closes the
+popup. Reopening starts a new session. Failed sign-in creates no profile. Existing
+manual-key profiles, including custom base URLs, keep the manual connection form.
 
 OpenRouter uses `https://openrouter.ai/api/v1/chat/completions`. Model IDs retain
-their vendor namespace, for example `openrouter/auto`. Authentication uses an
-API key. Agent capability tiers use the profile's default model; an agent can
-also pin a model ID.
+their vendor namespace, such as `openrouter/auto`. All Agent model tiers use the
+profile's default model unless the Agent pins a model ID.
 
-The server synchronizes the public `/models` catalog on startup, when a
-connection is added, and every six hours. Opening the model list also refreshes
-a stale catalog. Settings provides a manual sync action. Failed requests retry
-after five minutes and preserve the last successful catalog, including across
-server restarts. Empty or malformed responses never replace that catalog.
+## Model catalog
 
-Snapshots live under `model-catalogs/` in the runtime home, separated by API base
-URL, and contain no API keys. They include text model IDs, names, descriptions,
-context windows, reasoning support and free-model discovery metadata. A catalog sync does not validate an API
-key or establish that inference is available for an account.
+The public `/models` catalog syncs on startup, when adding a connection, every six
+hours, and when opening a stale model list. Settings also offers manual sync.
+Failures retry after five minutes and preserve the last successful catalog across
+restarts. Empty or malformed responses never replace it.
 
-Settings → Providers lists **New free models**, with stealth models first, and
-offers a **Use model** action for chat. Model menus also show **Free**, **Stealth**
-and **New** labels. The app never changes the selected model automatically. While
-this settings section is visible, it reloads the server's catalog every minute;
-this does not force a remote sync or change the six-hour refresh interval.
+Snapshots in the runtime home's `model-catalogs/` are separated by API base URL
+and contain no keys. They include text model IDs, names, descriptions, context
+windows, reasoning support and free-model discovery metadata. Sync does not
+validate credentials or establish account inference access.
 
-A model is free only when its prompt and completion prices are present and all
-reported charges are valid zero values. A `:free` suffix alone is insufficient.
-Stealth detection uses the `stealth/` namespace or an explicit stealth-model
-description, excluding descriptions of former stealth models. This is a catalog
-heuristic, not independent verification of a model's identity.
+## Free-model discovery
 
-After a baseline is established, newly encountered free models and models that
-become free receive a discovery timestamp. Their **New** label lasts seven days.
-The first sync establishes the baseline without labelling all existing free
-models new; models created by OpenRouter within the last seven days are included.
-Discovery history survives restarts and temporary removal from the catalog, so a
-reappearing model keeps its original timestamp. Older cache formats establish a
-new baseline on the next successful sync. Failed syncs preserve both the catalog
-and its discovery history.
+Settings → Providers lists **New free models**, stealth first, with **Use model**
+for chat. Menus label models **Free**, **Stealth** and **New**; selection never
+changes automatically. While visible, this section reloads the server catalog
+every minute without forcing remote sync or changing its six-hour interval.
 
-The integration test uses a disposable home and a mock OpenRouter API:
+**Free** requires present prompt/completion prices and valid zeros for every
+reported charge; `:free` alone is insufficient. **Stealth** uses the `stealth/`
+namespace or an explicit stealth-model description, excluding former stealth
+models. This catalog heuristic does not independently verify model identity.
+
+After the baseline, newly encountered free models and paid-to-free models receive
+a timestamp and a seven-day **New** label. The first sync establishes the baseline,
+labelling only models created by OpenRouter within the last seven days as new.
+History survives restarts and removal/reappearance, retaining original timestamps.
+Older cache formats establish a new baseline on the next successful sync; failures
+preserve both catalog and history.
+
+## Verification
+
+Integration tests use a disposable home and mock API:
 
 ```sh
 cargo test -p rushdino-server --test it openrouter_oauth::
@@ -65,10 +64,13 @@ cargo test -p rushdino-server --test it openrouter::
 cargo test -p rushdino-server --test it openrouter_discovery::
 ```
 
-The sign-in test exercises PKCE exchange, callback/state rejection, expiry,
-replay, cancellation during exchange, missing keys and upstream errors. Its
-receipt is `target/tmp/openrouter-oauth.json`. The Swift checks exercise the
-API contract and a real loopback callback receiver:
+| Receipt | Coverage |
+| --- | --- |
+| `target/tmp/openrouter-oauth.json` | PKCE exchange, callback/state rejection, expiry, replay, cancellation during exchange, missing keys, upstream errors |
+| `target/tmp/openrouter-sync.json` | Sync, model admission/inference, invalid authentication methods, catalog replacement, malformed responses, failures, persisted-snapshot recovery |
+| `target/tmp/openrouter-discovery.json` | Baseline, new stealth/free models, paid-to-free changes, invalid pricing, removal/reappearance, restarts, cache migration |
+
+Swift checks exercise the API contract and a real loopback receiver:
 
 ```sh
 cd macos
@@ -80,15 +82,6 @@ The mock provides `#screen=settings&sec=providers&sheet=openrouter-signin` with
 completion after pressing **Open sign-in page**. It never opens OpenRouter or
 stores a key.
 
-The catalog tests exercise synchronization, model admission and inference, invalid
-authentication methods, catalog replacement, malformed responses, failed
-requests and recovery from the persisted snapshot. The repeatable receipt is
-`target/tmp/openrouter-sync.json`.
-Discovery coverage includes baseline handling, new stealth and free models,
-paid-to-free changes, invalid pricing, removal/reappearance, restarts and cache
-migration. Its receipt is `target/tmp/openrouter-discovery.json`.
-
-API contracts follow the [OpenRouter model catalog](https://openrouter.ai/docs/api/api-reference/models/get-models)
-and [chat completions](https://openrouter.ai/docs/api/api-reference/chat/create-a-chat-completion).
-
-Browser sign-in follows the [OpenRouter OAuth PKCE guide](https://openrouter.ai/docs/guides/overview/auth/oauth).
+API contracts follow the [OpenRouter model catalog](https://openrouter.ai/docs/api/api-reference/models/get-models),
+[chat completions](https://openrouter.ai/docs/api/api-reference/chat/create-a-chat-completion)
+and [OAuth PKCE guide](https://openrouter.ai/docs/guides/overview/auth/oauth).

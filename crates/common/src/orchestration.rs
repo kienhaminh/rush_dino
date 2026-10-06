@@ -1,4 +1,4 @@
-//! Plan graph contracts, canonical command identity and Plan budget limits.
+//! Workflow graph contracts, canonical command identity and Workflow budget limits.
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -10,9 +10,10 @@ mod graph;
 mod graph_tests;
 
 pub use graph::{
-    parse_plan_graph, plan_graph_digest, plan_graph_schema, ready_plan_node_ids,
-    validate_plan_graph, PlanGraph, PlanGraphCapability, PlanGraphDiagnostic, PlanGraphNode,
-    PlanNode, MAX_PLAN_GRAPH_BYTES, MAX_PLAN_GRAPH_CONCURRENCY, MAX_PLAN_GRAPH_NODES,
+    parse_workflow_graph, ready_workflow_node_ids, validate_workflow_graph, workflow_graph_digest,
+    workflow_graph_schema, WorkflowGraph, WorkflowGraphCapability, WorkflowGraphDiagnostic,
+    WorkflowGraphNode, WorkflowNode, MAX_WORKFLOW_GRAPH_BYTES, MAX_WORKFLOW_GRAPH_CONCURRENCY,
+    MAX_WORKFLOW_GRAPH_NODES,
 };
 
 /// Hash a typed, field-ordered command under an operation-specific domain.
@@ -29,7 +30,7 @@ pub fn command_digest<T: Serialize + ?Sized>(
     Ok(hex::encode(hash.finalize()))
 }
 
-/// Resource ceilings snapshotted into each Plan when it is admitted.
+/// Resource ceilings snapshotted into each Workflow when it is admitted.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct PilotBudget {
@@ -46,7 +47,7 @@ pub struct PilotBudget {
     #[serde(default)]
     pub max_active_processes: u32,
     #[serde(default)]
-    pub max_plan_nodes: u32,
+    pub max_workflow_nodes: u32,
     #[serde(default)]
     pub max_output_bytes: u64,
     #[serde(default)]

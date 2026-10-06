@@ -6,7 +6,7 @@ struct AutomationDetail: View {
     let runs: [CronRun]
     let gate: AutomationGate
     let agentName: (CronJob) -> String
-    let planTitle: (String) -> String
+    let workflowTitle: (String) -> String
     let agentPaused: Bool
     let busy: Bool
     let running: Bool
@@ -17,7 +17,7 @@ struct AutomationDetail: View {
     let change: () -> Void
     let delete: () -> Void
     let openAgents: () -> Void
-    let openPlan: (String) -> Void
+    let openWorkflow: (String) -> Void
     let openConversation: (String) -> Void
 
     private var agentID: String {
@@ -210,13 +210,13 @@ struct AutomationDetail: View {
                 }
                 Quote(text: message)
             }
-        case .planRun(let planID, let input):
+        case .workflowRun(let workflowID, let input):
             VStack(alignment: .leading, spacing: 6) {
-                Text("Runs the plan")
-                Button { openPlan(planID) } label: {
+                Text("Runs the workflow")
+                Button { openWorkflow(workflowID) } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: Destination.plans.symbol).font(.system(size: 11)).foregroundStyle(Theme.icon)
-                        Text(planTitle(planID)).font(.system(size: 12.5, weight: .medium)).lineLimit(2)
+                        Image(systemName: Destination.workflows.symbol).font(.system(size: 11)).foregroundStyle(Theme.icon)
+                        Text(workflowTitle(workflowID)).font(.system(size: 12.5, weight: .medium)).lineLimit(2)
                         Spacer(minLength: 0)
                         Image(systemName: "chevron.right").font(.system(size: 9)).foregroundStyle(Theme.icon)
                     }
@@ -242,7 +242,7 @@ struct AutomationDetail: View {
         .padding(.top, 24)
         .padding(.bottom, 4)
         ForEach(runs) { run in
-            RunRow(run: run, openConversation: openConversation, openPlan: openPlan)
+            RunRow(run: run, openConversation: openConversation, openWorkflow: openWorkflow)
             if run.id != runs.last?.id { Rectangle().fill(Theme.border).frame(height: 1) }
         }
     }
@@ -318,7 +318,7 @@ private struct AlertBox<Content: View>: View {
 private struct RunRow: View {
     let run: CronRun
     let openConversation: (String) -> Void
-    let openPlan: (String) -> Void
+    let openWorkflow: (String) -> Void
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -341,8 +341,8 @@ private struct RunRow: View {
                 if let session = run.sessionId {
                     link("bubble.left", "Open conversation") { openConversation(session) }
                 }
-                if let plan = run.planId {
-                    link(Destination.plans.symbol, "Open plan") { openPlan(plan) }
+                if let workflow = run.workflowId {
+                    link(Destination.workflows.symbol, "Open workflow") { openWorkflow(workflow) }
                 }
             }
             .opacity(0.5)
@@ -368,9 +368,9 @@ private struct RunRow: View {
 
     @ViewBuilder private var glyph: some View {
         switch run.outcome {
-        case .ok: PlanStateIcon(state: .done)
-        case .running: PlanStateIcon(state: .running)
-        case .failed: PlanStateIcon(state: .failed)
+        case .ok: WorkflowStateIcon(state: .done)
+        case .running: WorkflowStateIcon(state: .running)
+        case .failed: WorkflowStateIcon(state: .failed)
         case .blocked:
             Image(systemName: "nosign").font(.system(size: 13)).foregroundStyle(Theme.attentionFill).frame(width: 15, height: 15)
         }

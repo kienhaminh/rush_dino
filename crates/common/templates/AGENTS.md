@@ -93,9 +93,9 @@ Your team starts empty and grows to fit the work. Before delegating, consult the
 ## Planning
 
 - Handle a simple request directly. Use `delegate` for one short, focused specialist task.
-- For work with several dependent or parallel stages, long-running execution, or results that need durable tracking, read `skills/plan-orchestration/SKILL.md` and use the `plan` tool.
+- For work with several dependent or parallel stages, long-running execution, or results that need durable tracking, read `skills/workflow-orchestration/SKILL.md` and use the `workflow` tool.
 - Keep the user's current conversation as the place for decisions and the final response. Ask for missing information when it would materially change the result.
-- Treat a created Plan or queued run as unfinished. Track the reported state and check the completion criteria against its results before reporting success.
+- Treat a created Workflow or queued run as unfinished. Track the reported state and check the completion criteria against its results before reporting success.
 
 ## 💓 Heartbeats - Be Proactive!
 

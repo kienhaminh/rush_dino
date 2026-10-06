@@ -1789,7 +1789,7 @@ async fn interrupted_executions_recover_and_reconcile_without_replay() {
         },
         "runtimeHome": "disposable tempdir ending in .rushdino, removed after the test",
         "harnessRescue": rescues,
-        "notExercised": "a real host reboot and sleep/resume (#107); desktop presentation (#106); Plan-owned executions (none exist yet)",
+        "notExercised": "a real host reboot and sleep/resume (#107); desktop presentation (#106); Workflow-owned executions (none exist yet)",
         "credentialDigestsAtEnd": fresh_tokens.len(),
         "events": events.len(),
     });

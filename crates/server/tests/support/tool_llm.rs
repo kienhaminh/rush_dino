@@ -56,8 +56,8 @@ impl ProviderBarrier {
 #[derive(Clone, Default)]
 pub struct Llm {
     pub requests: Requests,
-    /// Plan node and Verifier requests, in order.
-    pub plan_requests: Requests,
+    /// Workflow node and Verifier requests, in order.
+    pub workflow_requests: Requests,
     /// The Verifier fails every criterion containing this text.
     pub fail_criteria_with: Arc<Mutex<Option<String>>>,
     /// When set, every tool call carries this id (empty: none) instead of a fresh one.
@@ -92,8 +92,8 @@ fn text(content: &str) -> String {
     format!("data: {chunk}\n\ndata: {usage}\n\ndata: [DONE]\n\n")
 }
 
-/// A Plan node answers with its instructions; the Verifier cites them.
-fn plan_reply(llm: &Llm, request: &Value) -> String {
+/// A Workflow node answers with its instructions; the Verifier cites them.
+fn workflow_reply(llm: &Llm, request: &Value) -> String {
     let instructions = request["instructions"].as_str().unwrap_or_default();
     if !instructions.starts_with("Evaluate every success criterion") {
         return format!("Done: {instructions}");
@@ -120,7 +120,7 @@ fn plan_reply(llm: &Llm, request: &Value) -> String {
     json!({"passed": passed, "criteria": criteria, "summary": "checked"}).to_string()
 }
 
-/// Requests without tools are Plan nodes or Knowledge extraction (no facts).
+/// Requests without tools are Workflow nodes or Knowledge extraction (no facts).
 async fn recorded_llm(State(llm): State<Llm>, Json(body): Json<Value>) -> Response {
     let limited = llm.rate_limit_system_with.lock().unwrap().clone();
     let system = body["messages"][0]["content"].as_str().unwrap_or_default();
@@ -139,8 +139,8 @@ async fn recorded_reply(llm: Llm, body: Value) -> String {
             .and_then(|content| serde_json::from_str::<Value>(content).ok());
         return match user.filter(|request| request.get("criteria").is_some()) {
             Some(request) => {
-                llm.plan_requests.lock().unwrap().push(request.clone());
-                text(&plan_reply(&llm, &request))
+                llm.workflow_requests.lock().unwrap().push(request.clone());
+                text(&workflow_reply(&llm, &request))
             }
             None => text("[]"),
         };

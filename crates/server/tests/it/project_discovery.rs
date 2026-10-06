@@ -357,37 +357,38 @@ async fn main_discovers_projects_without_rebinding_its_prompt_epoch() {
             "maxAttempts": 1
         }]
     });
-    let plan_text = h
+    let workflow_text = h
         .tool(
             &alpha_pm,
-            "plan",
+            "workflow",
             json!({"action": "create", "graph": graph}),
         )
         .await;
-    let plan: Value = serde_json::from_str(&plan_text)
-        .unwrap_or_else(|_| panic!("Project Plan creation was not JSON: {plan_text}"));
-    evidence.record("project.plan.created", plan.clone());
-    let plan_id = nonempty_string(&plan, "planId");
-    crate::support::spec_flow::start(&h, &plan_id).await;
-    let plan_run = crate::support::spec_flow::wait_terminal(&h, &plan_id).await;
-    evidence.record("project.plan.completed", plan_run.clone());
-    assert_eq!(plan_run["state"], "completed", "{plan_run}");
-    let plan_epoch: String =
-        sqlx::query_scalar("SELECT epoch_id FROM plan_run_epochs WHERE plan_id = ?")
-            .bind(&plan_id)
+    let workflow: Value = serde_json::from_str(&workflow_text)
+        .unwrap_or_else(|_| panic!("Project Workflow creation was not JSON: {workflow_text}"));
+    evidence.record("project.workflow.created", workflow.clone());
+    let workflow_id = nonempty_string(&workflow, "workflowId");
+    crate::support::spec_flow::start(&h, &workflow_id).await;
+    let workflow_run = crate::support::spec_flow::wait_terminal(&h, &workflow_id).await;
+    evidence.record("project.workflow.completed", workflow_run.clone());
+    assert_eq!(workflow_run["state"], "completed", "{workflow_run}");
+    let workflow_epoch: String =
+        sqlx::query_scalar("SELECT epoch_id FROM workflow_run_epochs WHERE workflow_id = ?")
+            .bind(&workflow_id)
             .fetch_one(h.state.pool().as_ref())
             .await
-            .expect("Plan run Epoch");
+            .expect("Workflow run Epoch");
     let agents_json: String =
         sqlx::query_scalar("SELECT agents_json FROM prompt_epochs WHERE id = ?")
-            .bind(&plan_epoch)
+            .bind(&workflow_epoch)
             .fetch_one(h.state.pool().as_ref())
             .await
-            .expect("Plan agent snapshot");
-    let plan_agents: Value = serde_json::from_str(&agents_json).expect("Plan Epoch agents JSON");
-    evidence.record("project.plan.agent_snapshot", plan_agents.clone());
+            .expect("Workflow agent snapshot");
+    let workflow_agents: Value =
+        serde_json::from_str(&agents_json).expect("Workflow Epoch agents JSON");
+    evidence.record("project.workflow.agent_snapshot", workflow_agents.clone());
     assert!(
-        plan_agents.as_array().is_some_and(|agents| agents
+        workflow_agents.as_array().is_some_and(|agents| agents
             .iter()
             .any(|agent| agent["name"] == alpha_pm)
             && agents.iter().any(|agent| {
@@ -396,7 +397,7 @@ async fn main_discovers_projects_without_rebinding_its_prompt_epoch() {
                         .as_str()
                         .is_some_and(|prompt| prompt.contains(updated_prompt))
             })),
-        "Plan run dropped Project agents or their current instructions: {plan_agents}"
+        "Workflow run dropped Project agents or their current instructions: {workflow_agents}"
     );
 
     let before_turn = h.api.get("/api/conversations/desktop").await;

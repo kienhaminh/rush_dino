@@ -185,7 +185,7 @@ impl Signed {
                         accepted_run = payload["run_id"].as_str().map(str::to_owned);
                     }
                     Some("assistant_message")
-                        if payload.get("plan_id").is_none()
+                        if payload.get("workflow_id").is_none()
                             && accepted_run
                                 .as_deref()
                                 .is_some_and(|run| payload["run_id"] == run) =>
@@ -204,9 +204,9 @@ impl Signed {
         reply
     }
 
-    pub async fn wait_for_plan(&self, plan: &str, state: &str) -> Value {
+    pub async fn wait_for_workflow(&self, workflow: &str, state: &str) -> Value {
         for _ in 0..200 {
-            let detail = self.get(&format!("/api/plans/{plan}")).await;
+            let detail = self.get(&format!("/api/workflows/{workflow}")).await;
             if detail["state"] == state {
                 return detail;
             }
@@ -215,10 +215,10 @@ impl Signed {
                     detail["state"].as_str(),
                     Some("failed" | "cancelled" | "unknown")
                 ),
-                "plan ended early: {detail}"
+                "workflow ended early: {detail}"
             );
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        panic!("plan {plan} never reached {state}");
+        panic!("workflow {workflow} never reached {state}");
     }
 }

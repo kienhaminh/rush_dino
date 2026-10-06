@@ -21,9 +21,9 @@ export const SLIDES: SlideMeta[] = [
   },
   {
     id: "workflows",
-    label: "Plans",
+    label: "Workflows",
     narration: [
-      "Give me a goal and I'll start with a first step. The Plan grows as we learn more.",
+      "Give me a goal and I'll start with a first step. The Workflow grows as we learn more.",
       "When the team finds something new, it adds steps. Watch Ptera do it.",
       "Before the site changes, I ask you. Go ahead and answer.",
     ],
@@ -85,7 +85,7 @@ export const SLIDES: SlideMeta[] = [
     label: "Safety",
     narration: [
       "I check every command before it runs, and risky ones wait for you. Try one.",
-      "One switch pauses every plan and automation at once.",
+      "One switch pauses every Workflow and automation at once.",
       "Experiments run in a sandbox, away from your real files.",
     ],
   },
