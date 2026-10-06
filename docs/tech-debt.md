@@ -35,7 +35,7 @@ Gaps we shipped with on purpose. Each entry says what is missing, why it matters
 ## Tests and tooling
 
 - **Flaky under a full parallel run.** `spend_cap::global_daily_cap_pauses_plans_skips_cron_and_warns_interactive_turns`, `telegram_feedback::telegram_feedback_tracks_accepted_runs_without_blocking_replies` and the CLI tests `desktop_traces::desktop_inspects_nested_executions_and_their_evidence` and `execution_recovery::interrupted_executions_recover_and_reconcile_without_replay` each failed once on a loaded machine and pass alone.
-- **`jev_memory` sets `TYPESAFE_ENDPOINT` on the test process**, against the rule in `AGENTS.md`. Move it to `start_server_with_env`, as `jev_shell` and `model_routing` do.
+- **`jev_memory` sets `TYPESAFE_ENDPOINT` on the test process**, against the [test isolation rule](../CODING_STANDARDS.md#testing). Move it to `start_server_with_env`, as `jev_shell` and `model_routing` do.
 - **Untested paths.** The streamed ReAct loop's Project checkpoint flush, auto-pause inside a Trial home, and the shell fence's deny-all profile when a path cannot be written into Seatbelt (`seatbelt::fenced_command`) have no test.
 - **The window-chrome smoke is outside the gate.** `RUSHDINO_WINDOW_CHROME_ARTIFACT_DIR` runs `windowChromeRoundTrip`, which opens a real window and takes focus, so `./scripts/build-and-run.sh smoke` does not run it.
 
