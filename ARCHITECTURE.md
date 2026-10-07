@@ -48,6 +48,8 @@ must pass Host and Origin checks before receiving operator authority. The gatewa
 reads credentials only from an explicitly selected runtime home or environment;
 it does not launch another runtime or manage the desktop process.
 
+The web chat inspector polls authenticated host CPU, memory, swap and uptime metrics while visible. A server-owned collector refreshes OS counters on demand in a blocking worker and keeps the CPU baseline between requests; it does not start an idle sampling loop.
+
 Web and desktop persist the Main chat model picker in server configuration (ADR 0025); requests still carry explicit profile/model choices per run.
 
 Chat submits durable HTTP Runs and polls the shared `desktop` conversation for

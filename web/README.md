@@ -92,3 +92,9 @@ python3 web/scripts/smoke.py --model-choice
 Main chat reads and saves its provider profile/model choice through the server's `GET/PATCH /api/config` contract (`chat_model_choice`). Web and desktop restore the same persisted choice after restart; browser storage is not used for model selection. Models load from the same server catalog as desktop; selecting a model saves immediately. A failed save restores the confirmed server choice and reports the error. Use profile default stores a null override and sends the profile's current default model explicitly in Manual mode. Removing the chosen provider clears the saved choice.
 
 Development accepts both `localhost` and `127.0.0.1` on the configured Vite port for same-origin proxied requests. Other origins, ports and cross-site requests remain rejected. Check the model-picker flow through the development proxy with `python3 scripts/smoke.py --model-choice --dev --localhost` as well as `--dev` for `127.0.0.1`.
+
+## Host Activity Monitor
+
+The chat inspector displays CPU usage, memory and swap usage in GiB, host uptime, and the last sample time from `GET /api/system/host-metrics`. These values describe the computer running the Rust server. CPU is normalized across logical cores to 0–100%; the first request establishes a baseline and can return no CPU value. Memory usage follows the operating system collector and may differ from Activity Monitor's memory-pressure calculation.
+
+The inspector polls every two seconds while open and the browser tab is visible. A failed refresh retains the last sample, shows Offline, and offers Retry. Unsupported metrics display Unavailable. The endpoint uses the same operator authentication as the other system endpoints; the browser gateway signs its requests.

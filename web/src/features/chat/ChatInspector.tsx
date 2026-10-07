@@ -11,6 +11,7 @@ import { QuietIcon } from "@/components/QuietIcon";
 import { request } from "../../lib/http";
 import { Modal } from "../../components/Modal";
 import { AsyncContent, ErrorNotice } from "../../components/AsyncContent";
+import { HostActivity } from "./HostActivity";
 import type { ProviderProfile } from "../settings/api";
 
 type LimitsToday = {
@@ -230,6 +231,7 @@ export function ChatInspector({
           </AsyncContent>
         </section>
         <Separator />
+        <HostActivity open={open} />
       </div>
       {editing && (
         <IdentityEditor file={editing} onClose={() => setEditing(null)} />

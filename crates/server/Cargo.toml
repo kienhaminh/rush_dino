@@ -31,6 +31,7 @@ futures.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
+sysinfo = { version = "0.38.2", default-features = false, features = ["system"] }
 tokio.workspace = true
 tower-http.workspace = true
 tracing.workspace = true

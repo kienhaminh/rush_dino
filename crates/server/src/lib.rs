@@ -11,6 +11,7 @@ pub mod coding_agents;
 pub mod commands;
 pub mod cron_runtime;
 mod epoch_retention;
+mod host_metrics;
 #[cfg(target_os = "macos")]
 mod image_artifacts;
 pub mod input_request_gate;
@@ -210,6 +211,10 @@ pub async fn build_app_with_state(
         .route(
             "/api/system/summary",
             get(routes::system::get_system_summary),
+        )
+        .route(
+            "/api/system/host-metrics",
+            get(routes::system::get_host_metrics),
         )
         .route("/api/system/doctor", get(routes::system::get_doctor_report))
         .route(

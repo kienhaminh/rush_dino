@@ -35,6 +35,7 @@ mod epoch_retention;
 mod experiment_stop;
 mod experiment_trials;
 mod experiment_variants;
+mod host_metrics;
 mod jev_memory;
 mod jev_shell;
 mod kill_switch;

@@ -9,6 +9,12 @@ use rushdino_providers::types::ThinkingLevel;
 use crate::provider_runtime::provider_kind_label;
 use crate::state::AppState;
 
+pub async fn get_host_metrics(
+    State(state): State<AppState>,
+) -> Result<Json<crate::host_metrics::HostMetricsResponse>> {
+    Ok(Json(state.host_metrics.sample().await?))
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentConfigView {
