@@ -11,6 +11,7 @@ export type Message = {
   role: string;
   content: string;
   created_at: string;
+  traceId?: string | null;
 };
 export type InputField = {
   name: string;

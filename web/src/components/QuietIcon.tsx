@@ -2,6 +2,7 @@ import type { SVGProps } from "react";
 
 // The shared 16px icon vocabulary from docs/design/mock.html.
 const icons = {
+  trace: <path d="M3 4h5M6 8h6M9 12h4" />,
   search: (
     <g>
       <circle cx="7" cy="7" r="4.5" />

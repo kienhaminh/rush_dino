@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { AlertCircle, Check, Copy, Edit2, RotateCw } from "lucide-react";
+import { MessageTraceButton } from "./MessageTrace";
 import { MarkdownContent } from "./MarkdownContent";
 import type { Message as ChatMessage } from "./api";
 import {
@@ -47,6 +48,7 @@ export function UserTurn({
         <MessageFooter>
           {time && <span>{time}</span>}
           <CopyButton content={message.content} />
+          <MessageTraceButton traceId={message.traceId} />
           {onEdit && (
             <Button
               variant="ghost"
@@ -86,6 +88,7 @@ export function AgentTurn({
         </Bubble>
         <MessageFooter>
           <CopyButton content={message.content} />
+          <MessageTraceButton traceId={message.traceId} />
           {onRetry && (
             <Button
               variant="ghost"
