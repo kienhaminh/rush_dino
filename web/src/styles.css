@@ -289,7 +289,7 @@
   height: 40px;
   flex: none;
   justify-content: center;
-  padding: 6px 14px 0;
+  padding: 6px 10px 0 14px;
 }
 .workspace-shell [data-slot="sidebar-footer"] {
   padding: 10px;
