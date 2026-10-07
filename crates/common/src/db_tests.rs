@@ -380,3 +380,72 @@ async fn shared_project_sessions_upgrade_preserves_legacy_history() {
         .unwrap()
         .is_empty());
 }
+
+#[tokio::test]
+async fn historical_session_migration_reopens_without_rewriting_checksums() {
+    const VERSION: i64 = 20261007090000;
+    const HISTORICAL_CHECKSUM: &str = "5b7ebf23038922843de0a3f4ddf984cabb5bc24b3a54dba7e0e9ca90b28a8a58d6969a295b497a8e77dbbfc327190a26";
+    for (version, suffix, compatible) in [
+        (VERSION, "\n", true),
+        (VERSION, "\n\n", false),
+        (VERSION, "\n-- unrelated edit\n", false),
+        (20261005151801_i64, "\n", false),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let previous = tempfile::tempdir().unwrap();
+        for entry in
+            std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations")).unwrap()
+        {
+            let source = entry.unwrap().path();
+            let name = source.file_name().unwrap();
+            let mut sql = std::fs::read_to_string(&source).unwrap();
+            if name.to_string_lossy().starts_with(&version.to_string()) {
+                sql.push_str(suffix);
+            }
+            std::fs::write(previous.path().join(name), sql).unwrap();
+        }
+        let db_path = home.path().join("data.db");
+        let pool = init_pool(&db_path).await.unwrap();
+        sqlx::migrate::Migrator::new(previous.path())
+            .await
+            .unwrap()
+            .run(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO conversations (id, title, source, created_at, updated_at) VALUES ('retained', 'Preserve existing data', 'desktop', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)")
+            .execute(&pool).await.unwrap();
+        let before: Vec<u8> =
+            sqlx::query_scalar("SELECT checksum FROM _sqlx_migrations WHERE version = ?")
+                .bind(VERSION)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        if compatible {
+            assert_eq!(hex::encode(&before), HISTORICAL_CHECKSUM);
+        }
+        pool.close().await;
+        let reopened = open_and_migrate(&db_path).await;
+        let pool = if compatible {
+            reopened.expect("historical trailing newline must remain readable")
+        } else {
+            assert!(
+                matches!(reopened, Err(crate::AppError::Migrate(ref error)) if matches!(error.as_ref(), sqlx::migrate::MigrateError::VersionMismatch(refused_version) if *refused_version == version))
+            );
+            init_pool(&db_path).await.unwrap()
+        };
+        let title: String =
+            sqlx::query_scalar("SELECT title FROM conversations WHERE id = 'retained'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(title, "Preserve existing data");
+        let after: Vec<u8> =
+            sqlx::query_scalar("SELECT checksum FROM _sqlx_migrations WHERE version = ?")
+                .bind(VERSION)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(after, before, "opening must not rewrite migration history");
+        pool.close().await;
+    }
+}
