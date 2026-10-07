@@ -121,13 +121,30 @@ extension AppStore {
 
     /// Selects a provider and model for subsequent chat turns in this app.
     func switchChatModel(profileID: String, model: String) {
-        guard !chatPreferencePending,
+        guard let api, !chatPreferencePending,
               profiles.contains(where: { $0.id == profileID }) else { return }
-        guard chatModelChoice != ProviderModelChoice(profileID: profileID, model: model) else { return }
+        let previousChoice = chatModelChoice
+        let previousPicked = chatModelChoiceWasPicked
+        let previousMode = chatModelModeOverride
         chatModelChoice = ProviderModelChoice(profileID: profileID, model: model)
         chatModelChoiceWasPicked = true
         chatModelModeOverride = "manual"
         error = nil
+        chatPreferencePending = true
+        Task {
+            defer { chatPreferencePending = false }
+            do {
+                try await api.setChatModelChoice(profileID: profileID, model: model)
+                modelSelection = "manual"
+                chatModelModeOverride = nil
+                await loadProfiles()
+            } catch {
+                chatModelChoice = previousChoice
+                chatModelChoiceWasPicked = previousPicked
+                chatModelModeOverride = previousMode
+                self.error = "Could not save chat model: \(error.localizedDescription)"
+            }
+        }
     }
 
     /// Set model routing mode: "auto" (Jev decided) or "manual".

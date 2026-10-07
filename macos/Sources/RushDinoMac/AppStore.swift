@@ -145,7 +145,7 @@ final class AppStore {
     /// Available models per profile id, for the chat picker menu.
     var availableModels: [String: [AvailableModel]] = [:]
     var profilesLoading = false
-    /// A chat-wide preference update is in flight; model picks remain local and immediate.
+    /// A chat-wide preference update is being saved to the server.
     var chatPreferencePending = false
     var modelSelection: String = "manual"
     var chatModelModeOverride: String?
@@ -155,7 +155,7 @@ final class AppStore {
         chatReady == false || (!profilesLoading && profiles.isEmpty)
     }
     var canSendChat: Bool {
-        booted && !profilesLoading && !needsProviderConnection
+        booted && !profilesLoading && !chatPreferencePending && !needsProviderConnection
             && chatReady != false && chatModelChoice != nil
     }
     /// Whether shell commands run in the Seatbelt sandbox; nil until the server has answered.

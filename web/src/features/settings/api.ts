@@ -7,6 +7,7 @@ export type ProviderProfile = {
   default_model: string;
   base_url?: string | null;
 };
+export type AvailableModel = { id: string; name?: string | null };
 export type ProviderInput = {
   name: string;
   provider_kind: string;
@@ -16,6 +17,7 @@ export type ProviderInput = {
   api_key?: string;
 };
 export type Config = {
+  chat_model_choice?: { profile_id: string; model: string | null } | null;
   log_level: string;
   limits: {
     daily_usd_global: number | null;
@@ -34,13 +36,35 @@ export type ProviderVerification = {
 export const settingsKeys = {
   config: ["config"] as const,
   profiles: ["profiles"] as const,
+  models: (profileId: string) => ["provider-models", profileId] as const,
 };
 export const settingsApi = {
   config: (signal?: AbortSignal) => request<Config>("/api/config", { signal }),
   saveConfig: (body: Pick<Config, "log_level" | "limits">) =>
     request<Config>("/api/config", { method: "PATCH", body }),
+  saveChatModelChoice: async (
+    choice: NonNullable<Config["chat_model_choice"]>,
+  ) => {
+    const saved = await request<Config>("/api/config", {
+      method: "PATCH",
+      body: { chat_model_choice: choice, agent: { model_selection: "manual" } },
+    });
+    if (
+      saved.chat_model_choice?.profile_id !== choice.profile_id ||
+      saved.chat_model_choice?.model !== choice.model
+    ) {
+      throw new Error(
+        "The server did not save the model choice. Restart the updated runtime and try again.",
+      );
+    }
+    return saved;
+  },
   profiles: (signal?: AbortSignal) =>
     request<ProviderProfile[]>("/api/profiles", { signal }),
+  models: (id: string, signal?: AbortSignal) =>
+    request<AvailableModel[]>(`/api/providers/${segment(id)}/models`, {
+      signal,
+    }),
   createProfile: (body: ProviderInput) =>
     request<ProviderProfile>("/api/profiles", { method: "POST", body }),
   updateProfile: (id: string, body: Omit<ProviderInput, "provider_kind">) =>

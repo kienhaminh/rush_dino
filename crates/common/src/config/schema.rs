@@ -375,6 +375,14 @@ impl Default for KnowledgeGraphConfig {
     }
 }
 
+/// Main chat's saved picker choice; execution still receives explicit run overrides.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ChatModelChoice {
+    pub profile_id: String,
+    pub model: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     pub host: String,
@@ -382,6 +390,8 @@ pub struct AppConfig {
     pub log_level: String,
     pub active_provider: Provider,
     pub profiles: Vec<ProviderProfile>,
+    #[serde(default)]
+    pub chat_model_choice: Option<ChatModelChoice>,
     pub fallback_profile_ids: Vec<String>,
     pub data_dir: PathBuf,
     pub db_path: PathBuf,
@@ -429,6 +439,7 @@ impl Default for AppConfig {
             log_level: "info".to_owned(),
             active_provider: Provider::Ollama,
             profiles: Vec::new(),
+            chat_model_choice: None,
             fallback_profile_ids: Vec::new(),
             db_path: home.join("data.db"),
             data_dir: home,

@@ -48,6 +48,8 @@ must pass Host and Origin checks before receiving operator authority. The gatewa
 reads credentials only from an explicitly selected runtime home or environment;
 it does not launch another runtime or manage the desktop process.
 
+Web and desktop persist the Main chat model picker in server configuration (ADR 0025); requests still carry explicit profile/model choices per run.
+
 Chat submits durable HTTP Runs and polls the shared `desktop` conversation for
 results, active Runs and pending questions. This first surface does not stream
 WebSocket tokens or provide the desktop's native dictation, window or lifecycle

@@ -41,23 +41,25 @@ Run `npm test` for the gateway's loopback HTTP integration tests.
 ```text
 src/
   app/                  # Router, Query provider entry and persistent workspace shell
-  components/           # Shared dialog, loading/error/empty states and page layout
+  components/           # Shared composition and official shadcn UI source
   features/
     chat/               # Durable Main runs, transcript, cancellation and Agent questions
     projects/           # Project CRUD and polled overview/activity
     agents/             # Team list, creation, runtime inspection and workspace file editing
     settings/           # Provider profiles, spend/runtime settings and appearance
   lib/http.ts           # Typed fetch boundary, API errors and path encoding
-  styles.css            # Native brand tokens, app components and responsive layout
+  styles.css            # Quiet shell semantic theme and structural layout
 server.mjs              # Loopback static server and server-side HMAC gateway
 vite.config.ts          # React Fast Refresh and local gateway proxy
 ```
+
+The UI uses shadcn/ui Nova primitives with Base UI and Tailwind CSS 4. Its Quiet shell palette, system typography and layout follow `docs/design/mock.html`: a 240px sidebar, 36px headers, indigo actions and a 300px inline desktop chat inspector. `components.json` configures the registry and aliases. Add primitives with `npx shadcn@latest add <component>`. Dialogs, the sidebar, search, chat scrolling and forms use shared primitives. Light, dark and system appearance use the same semantic tokens.
 
 Components use React state for UI concerns and forms. TanStack Query owns server data, request cancellation, polling and invalidation; React Router owns navigation. Each feature defines its own API contracts and operations. HMAC secrets are never bundled into browser code. TypeScript strict checks, React Hooks lint rules, formatting, and a committed npm lockfile are part of the project.
 
 The gateway is a transport adapter. The Rust runtime continues to own admission, Project PM creation, execution policy, persistence, provider secrets and run cancellation. Do not run the app-managed backend and a second headless backend on the same home at the same time; select one running runtime for the gateway.
 
-The initial web surface supports the four selected workflows. Chat uses durable HTTP Runs and polling rather than token streaming, and renders plain-text transcripts. Projects includes overview, folders, workflows and recent activity; “Talk to Main” opens the shared Main chat. Settings supports creating/editing Ollama and API-key profiles and using already-configured OAuth profiles. New OAuth pairing, explicit API-key removal, Telegram, Workflows editing, rich chat content, dictation and native process/window controls remain outside this first version.
+The initial web surface supports the four selected workflows. Chat uses durable HTTP Runs and polling rather than token streaming, and renders Markdown, code blocks and turn actions. Projects includes overview, folders, workflows and recent activity; “Talk to Main” opens the shared Main chat. Settings supports creating/editing Ollama and API-key profiles and using already-configured OAuth profiles. New OAuth pairing, explicit API-key removal, Telegram, Workflows editing, dictation and native process/window controls remain outside this first version.
 
 ## Verification
 
@@ -79,8 +81,14 @@ cargo build -p rushdino-server
 npm --prefix web run build
 python3 web/scripts/smoke.py
 python3 web/scripts/smoke.py --dev
+# Focused server-owned chat picker persistence, independent of other UI flows:
+python3 web/scripts/smoke.py --model-choice
 ```
 
-`--dev` verifies the actual Vite/React development server and its signed proxy. `CHROME` can point to another compatible Chrome executable; the default is `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`. `RUSHDINO_WEB_SMOKE_BINARY` can select an already-built Rust server. Evidence is written under `dist/web-smoke/<run>/`: assertions, screenshots at 1180×780 and 390×844, and runtime logs. See [QA.md](QA.md) for contract ownership, checks and visual decisions.
+`--dev` verifies the actual Vite/React development server and its signed proxy. `CHROME` can point to another compatible Chrome executable; the default is `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`. `RUSHDINO_WEB_SMOKE_BINARY` can select an already-built Rust server. Evidence is written to a fresh `rushdino-web-evidence-*` folder in the system temporary directory; the command prints its full path. It includes assertions, screenshots at 1180×780 and 390×844, and runtime logs. See [QA.md](QA.md) for contract ownership, checks and visual decisions.
 
 `RUSHDINO_WEB_VITE_PORT` changes the development frontend port (default `5173`); both frontend and gateway use strict port selection. The scripts do not modify the operator's default runtime home or provision provider credentials automatically. After starting a fresh backend, add a provider in Settings before using Main.
+
+Main chat reads and saves its provider profile/model choice through the server's `GET/PATCH /api/config` contract (`chat_model_choice`). Web and desktop restore the same persisted choice after restart; browser storage is not used for model selection. Models load from the same server catalog as desktop; selecting a model saves immediately. A failed save restores the confirmed server choice and reports the error. Use profile default stores a null override and sends the profile's current default model explicitly in Manual mode. Removing the chosen provider clears the saved choice.
+
+Development accepts both `localhost` and `127.0.0.1` on the configured Vite port for same-origin proxied requests. Other origins, ports and cross-site requests remain rejected. Check the model-picker flow through the development proxy with `python3 scripts/smoke.py --model-choice --dev --localhost` as well as `--dev` for `127.0.0.1`.

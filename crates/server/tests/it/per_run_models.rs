@@ -276,3 +276,108 @@ async fn selected_models_route_each_run_without_global_or_background_mutation() 
     std::fs::write(&path, serde_json::to_vec_pretty(&artifact).unwrap()).unwrap();
     println!("per-run model artifact: {}", path.display());
 }
+
+#[tokio::test]
+async fn chat_model_choice_is_durable_shared_and_does_not_change_profile_defaults() {
+    use crate::support::signed::OwnedServer;
+    let home = tempfile::tempdir().unwrap();
+    let mut config = AppConfig::default();
+    config.profiles = vec![profile(
+        "local",
+        Provider::Ollama,
+        "default-model",
+        "http://127.0.0.1:9/v1".into(),
+    )];
+    let app = Box::pin(support::build_test_app(
+        home.path(),
+        config,
+        CredentialsConfig::default(),
+    ))
+    .await;
+    let mut server = OwnedServer::start(app).await;
+    let client = reqwest::Client::new();
+    let choice = json!({"profile_id":"local", "model":"chosen-model"});
+    let saved: Value = client
+        .patch(format!("{}/api/config", server.base))
+        .json(&json!({"chat_model_choice":choice}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(saved["chat_model_choice"], choice);
+    assert_eq!(saved["profiles"][0]["default_model"], "default-model");
+    for invalid in [
+        json!({"profile_id":"removed", "model":"chosen-model"}),
+        json!({"profile_id":"local", "model":"  "}),
+    ] {
+        let response = client
+            .patch(format!("{}/api/config", server.base))
+            .json(&json!({"chat_model_choice":invalid}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::BAD_REQUEST);
+    }
+    server.stop().await;
+    let restored = AppConfig::load_from_path(&home.path().join("config.toml")).unwrap();
+    let app = Box::pin(support::build_test_app(
+        home.path(),
+        restored,
+        CredentialsConfig::default(),
+    ))
+    .await;
+    let mut reopened = OwnedServer::start(app).await;
+    let fresh_client = reqwest::Client::new();
+    let shared: Value = fresh_client
+        .get(format!("{}/api/config", reopened.base))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(shared["chat_model_choice"], choice);
+    let default: Value = fresh_client
+        .patch(format!("{}/api/config", reopened.base))
+        .json(&json!({"chat_model_choice":{"profile_id":"local","model":null}}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        default["chat_model_choice"],
+        json!({"profile_id":"local","model":null})
+    );
+    let on_disk: Value =
+        serde_json::to_value(AppConfig::load_from_path(&home.path().join("config.toml")).unwrap())
+            .unwrap();
+    assert_eq!(on_disk["chat_model_choice"], default["chat_model_choice"]);
+    fresh_client
+        .delete(format!("{}/api/profiles/local", reopened.base))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let cleared: Value = fresh_client
+        .get(format!("{}/api/config", reopened.base))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(cleared["chat_model_choice"], Value::Null);
+    let artifact = Path::new(env!("CARGO_TARGET_TMPDIR")).join("chat_model_choice.json");
+    std::fs::create_dir_all(artifact.parent().unwrap()).unwrap();
+    std::fs::write(artifact, serde_json::to_vec_pretty(&json!({"restoredChoice": shared["chat_model_choice"], "profileDefault": shared["profiles"][0]["default_model"], "defaultReset": on_disk["chat_model_choice"], "deletedProfileCleared": cleared["chat_model_choice"]})).unwrap()).unwrap();
+    reopened.stop().await;
+}

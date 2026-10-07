@@ -33,6 +33,7 @@ pub async fn patch_config(
             "Select the chat model per request".into(),
         ));
     }
+    let changes_chat_choice = patch.get("chat_model_choice").is_some();
     // Load the current config from disk, then merge the patch on top.
     let current = AppConfig::load_from_path(&state.config_path)?;
     let mut current_value = serde_json::to_value(&current)
@@ -40,9 +41,28 @@ pub async fn patch_config(
     json_merge(&mut current_value, patch);
 
     // Validate by deserializing into AppConfig before saving.
-    let updated: AppConfig = serde_json::from_value(current_value)
+    let mut updated: AppConfig = serde_json::from_value(current_value)
         .map_err(|e| AppError::Validation(format!("invalid config: {e}")))?;
     let credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
+    if changes_chat_choice {
+        let profiles = super::providers::available_profiles(&updated, &credentials);
+        if let Some(choice) = updated.chat_model_choice.as_mut() {
+            if !profiles
+                .iter()
+                .any(|profile| profile.id == choice.profile_id)
+            {
+                return Err(AppError::Validation("Chat profile no longer exists".into()));
+            }
+            if let Some(model) = choice.model.as_mut() {
+                *model = model.trim().to_owned();
+                if model.is_empty() || model.len() > 512 {
+                    return Err(AppError::Validation(
+                        "Chat model must contain 1 to 512 bytes".into(),
+                    ));
+                }
+            }
+        }
+    }
     validate_telegram_configuration(&updated, &credentials)?;
     updated.save_to_path(&state.config_path)?;
     state.orchestration.spend.set_limits(updated.limits.clone());
@@ -209,7 +229,8 @@ fn json_merge(base: &mut Value, patch: Value) {
 }
 
 fn execution_runtime_reload_required_from_config(current: &AppConfig, updated: &AppConfig) -> bool {
-    current.agent.tool_evaluation != updated.agent.tool_evaluation
+    current.agent.max_context_tokens != updated.agent.max_context_tokens
+        || current.agent.tool_evaluation != updated.agent.tool_evaluation
         || current.agent.tool_selection != updated.agent.tool_selection
         || current.agent.model_selection != updated.agent.model_selection
         || current.agent.thinking_level != updated.agent.thinking_level

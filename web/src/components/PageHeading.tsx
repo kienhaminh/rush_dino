@@ -1,3 +1,4 @@
+import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import type { ReactNode } from "react";
 export function PageHeading({
   title,
@@ -26,10 +27,12 @@ export function DetailSection({
   children: ReactNode;
 }) {
   return (
-    <section className="detail-section">
-      <h2>{title}</h2>
-      {children}
-    </section>
+    <Card className="detail-section">
+      <CardHeader>
+        <CardTitle>{title}</CardTitle>
+      </CardHeader>
+      <CardContent>{children}</CardContent>
+    </Card>
   );
 }
 export function DetailRow({

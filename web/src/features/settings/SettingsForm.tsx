@@ -1,4 +1,18 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Field,
+  FieldContent,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from "@/components/ui/native-select";
 import { ErrorNotice } from "../../components/AsyncContent";
 import { settingsApi, settingsKeys } from "./api";
 import type { Config } from "./api";
@@ -26,16 +40,23 @@ export function SettingsForm({ config }: { config: Config }) {
   });
   return (
     <form
-      className="settings-form"
+      className="flex flex-col gap-0"
       onSubmit={(event) => {
         event.preventDefault();
         mutation.mutate(new FormData(event.currentTarget));
       }}
     >
-      <div className="form-grid">
-        <label className="field">
-          Global daily spend cap (USD)
-          <input
+      <FieldGroup className="gap-0 divide-y divide-border px-4">
+        <Field className="min-h-14 py-2.5" orientation="horizontal">
+          <FieldContent>
+            <FieldLabel htmlFor="settings-global-cap">
+              Global daily spend cap
+            </FieldLabel>
+            <FieldDescription className="text-xs">USD</FieldDescription>
+          </FieldContent>
+          <Input
+            className="w-36"
+            id="settings-global-cap"
             name="globalCap"
             type="number"
             min="0"
@@ -43,10 +64,17 @@ export function SettingsForm({ config }: { config: Config }) {
             defaultValue={config.limits.daily_usd_global ?? ""}
             placeholder="Unlimited"
           />
-        </label>
-        <label className="field">
-          Default project daily cap (USD)
-          <input
+        </Field>
+        <Field className="min-h-14 py-2.5" orientation="horizontal">
+          <FieldContent>
+            <FieldLabel htmlFor="settings-project-cap">
+              Default project daily cap
+            </FieldLabel>
+            <FieldDescription className="text-xs">USD</FieldDescription>
+          </FieldContent>
+          <Input
+            className="w-36"
+            id="settings-project-cap"
             name="projectCap"
             type="number"
             min="0"
@@ -54,37 +82,50 @@ export function SettingsForm({ config }: { config: Config }) {
             defaultValue={config.limits.daily_usd_per_project ?? ""}
             placeholder="Unlimited"
           />
-        </label>
-        <label className="field">
-          Failures before auto-pause
-          <input
+        </Field>
+        <Field className="min-h-14 py-2.5" orientation="horizontal">
+          <FieldContent>
+            <FieldLabel htmlFor="settings-failure-limit">
+              Failures before auto-pause
+            </FieldLabel>
+          </FieldContent>
+          <Input
+            className="w-36"
+            id="settings-failure-limit"
             name="failureLimit"
             type="number"
             min="1"
             required
             defaultValue={config.limits.consecutive_failures_before_pause}
           />
-        </label>
-        <label className="field">
-          Log level
-          <select name="log_level" defaultValue={config.log_level}>
-            <option value="error">Error</option>
-            <option value="warn">Warning</option>
-            <option value="info">Info</option>
-            <option value="debug">Debug</option>
-            <option value="trace">Trace</option>
-          </select>
-        </label>
-      </div>
+        </Field>
+        <Field className="min-h-14 py-2.5" orientation="horizontal">
+          <FieldContent>
+            <FieldLabel htmlFor="settings-log-level">Log level</FieldLabel>
+          </FieldContent>
+          <NativeSelect
+            className="w-36"
+            id="settings-log-level"
+            name="log_level"
+            defaultValue={config.log_level}
+          >
+            <NativeSelectOption value="error">Error</NativeSelectOption>
+            <NativeSelectOption value="warn">Warning</NativeSelectOption>
+            <NativeSelectOption value="info">Info</NativeSelectOption>
+            <NativeSelectOption value="debug">Debug</NativeSelectOption>
+            <NativeSelectOption value="trace">Trace</NativeSelectOption>
+          </NativeSelect>
+        </Field>
+      </FieldGroup>
       <ErrorNotice error={mutation.error} />
-      <div className="actions">
-        <button className="primary" disabled={mutation.isPending}>
+      <div className="flex min-h-12 flex-wrap items-center gap-3 border-t bg-muted/20 px-4 py-2">
+        <Button size="sm" type="submit" disabled={mutation.isPending}>
           {mutation.isPending ? "Saving…" : "Save settings"}
-        </button>
+        </Button>
         {mutation.isSuccess ? (
-          <span className="success-text" role="status">
+          <Badge variant="secondary" role="status">
             Settings saved.
-          </span>
+          </Badge>
         ) : null}
       </div>
     </form>

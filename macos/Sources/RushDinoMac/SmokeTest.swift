@@ -29,6 +29,10 @@ enum SmokeTest {
         var backend: BackendProcess?
         defer { backend?.stop() }
         do {
+            if let path = ProcessInfo.processInfo.environment["RUSHDINO_MODEL_CHOICE_ARTIFACT"] {
+                try await renderModelChoiceArtifact(path)
+                return 0
+            }
             if ProcessInfo.processInfo.environment["RUSHDINO_SCROLLER_ARTIFACT_DIR"] != nil {
                 try await scrollerRoundTrip()
                 return 0

@@ -14,6 +14,7 @@ func chatHandoffsRoundTrip(_ store: AppStore, api: APIClient) async throws -> JS
     guard let profileID = profile["id"]?.stringValue else { throw APIError(message: "main chat: missing profile") }
     await store.loadProfiles()
     store.switchChatModel(profileID: profileID, model: "gpt-4.1-mini")
+    try await waitForHandoff(store) { !store.chatPreferencePending }
     let main = AppStore.defaultDesktopConversationID
     guard store.selectedConversationID == main else { throw APIError(message: "main chat: launch selected another session") }
     store.selectConversation(id: "background-smoke-profile-switch", navigate: false)

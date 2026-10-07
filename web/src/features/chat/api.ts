@@ -43,6 +43,15 @@ export type Conversation = {
   messages: Message[];
   activeRun: Run | null;
   pendingInputRequests: InputRequest[];
+  latestMetrics?: {
+    provider: string;
+    model: string;
+    promptTokens: number;
+    completionTokens: number;
+    totalTokens: number;
+    limitTokens?: number | null;
+    contextTokens?: number | null;
+  } | null;
 };
 export const chatKeys = {
   conversation: ["conversation", "desktop"] as const,

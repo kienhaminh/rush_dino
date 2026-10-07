@@ -1,25 +1,54 @@
-import { useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Link, Outlet, useLocation } from "react-router-dom";
+import { QuietIcon } from "@/components/QuietIcon";
+import { Button } from "@/components/ui/button";
 import {
-  Folder,
-  MessageCircle,
-  PanelLeft,
-  Plus,
-  RefreshCw,
-  Settings,
-  Users,
-} from "lucide-react";
+  Sidebar,
+  SidebarProvider,
+  SidebarHeader,
+  SidebarContent,
+  SidebarFooter,
+  SidebarGroup,
+  SidebarGroupLabel,
+  SidebarGroupAction,
+  SidebarGroupContent,
+  SidebarMenu,
+  SidebarMenuItem,
+  SidebarMenuButton,
+  SidebarInset,
+  SidebarTrigger,
+  useSidebar,
+} from "@/components/ui/sidebar";
 import { request } from "../lib/http";
 import { projectsApi, projectKeys } from "../features/projects/api";
 import { ProjectEditor } from "../features/projects/ProjectEditor";
-import { AppearanceControl } from "../features/settings/AppearanceControl";
+import { MascotAvatar } from "../features/chat/MascotAvatar";
+import { QuickNavigation } from "./QuickNavigation";
+import { AutonomyBanner, WorkspaceControls } from "./WorkspaceControls";
+
+export type WorkspaceContext = {
+  sidebarOpen: boolean;
+  sidebarCollapsed: boolean;
+  toggleSidebar: () => void;
+  setSidebarOpen: (open: boolean) => void;
+};
 
 export function WorkspaceLayout() {
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  return (
+    <SidebarProvider
+      style={{ "--sidebar-width": "240px" } as React.CSSProperties}
+      className="workspace-shell h-dvh min-h-0 overflow-hidden"
+    >
+      <WorkspaceShell />
+    </SidebarProvider>
+  );
+}
+function WorkspaceShell() {
+  const { open, openMobile, setOpenMobile, toggleSidebar } = useSidebar();
+  const [searching, setSearching] = useState(false);
   const [creating, setCreating] = useState(false);
   const location = useLocation();
-  const client = useQueryClient();
   const projects = useQuery({
     queryKey: projectKeys.all,
     queryFn: ({ signal }) => projectsApi.list(signal),
@@ -33,143 +62,242 @@ export function WorkspaceLayout() {
     refetchInterval: 5000,
     retry: false,
   });
-  const page = location.pathname.split("/")[1] ?? "chat";
-  const label =
-    (
-      {
-        chat: "Main",
-        projects: "Projects",
-        agents: "Agents",
-        settings: "Settings",
-      } as Record<string, string>
-    )[page] ?? "RushDino";
+  const page = (location.pathname.split("/")[1] || "chat").toLowerCase();
+  const isChat = page === "chat";
+  const isSettings = page === "settings";
+  const settingsSection =
+    new URLSearchParams(location.search).get("section") === "providers"
+      ? "providers"
+      : "general";
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setSearching((v) => !v);
+      }
+    };
+    document.addEventListener("keydown", handler);
+    return () => document.removeEventListener("keydown", handler);
+  }, []);
+  const nav = (
+    to: string,
+    label: string,
+    icon: React.ReactNode,
+    active = location.pathname === to,
+  ) => (
+    <SidebarMenuItem key={to}>
+      <SidebarMenuButton
+        isActive={active}
+        render={<Link to={to} onClick={() => setOpenMobile(false)} />}
+      >
+        <>
+          {icon}
+          <span>{label}</span>
+        </>
+      </SidebarMenuButton>
+    </SidebarMenuItem>
+  );
   return (
-    <div className={`workspace${sidebarOpen ? " sidebar-open" : ""}`}>
-      <aside aria-label="Workspace navigation">
-        <Link
-          className="brand"
-          to="/chat"
-          onClick={() => setSidebarOpen(false)}
-        >
-          <img className="brand-mark" src="/app-icon.png" alt="" />
-          <strong>RushDino</strong>
-          <span className="local-label">LOCAL</span>
-        </Link>
-        <nav>
-          <NavLink
-            className="nav-row"
-            to="/chat"
-            onClick={() => setSidebarOpen(false)}
-          >
-            <MessageCircle size={17} />
-            Main
-          </NavLink>
-          <div className="sidebar-heading">Workspace</div>
-          <NavLink
-            className="nav-row"
-            to="/projects"
-            onClick={() => setSidebarOpen(false)}
-          >
-            <Folder size={17} />
-            Projects
-          </NavLink>
-          <NavLink
-            className="nav-row"
-            to="/agents"
-            onClick={() => setSidebarOpen(false)}
-          >
-            <Users size={17} />
-            Agents
-          </NavLink>
-        </nav>
-        <div className="sidebar-heading">
-          <span>Projects</span>
-          <button
-            className="icon-button"
-            aria-label="New project"
-            onClick={() => setCreating(true)}
-          >
-            <Plus size={15} />
-          </button>
-        </div>
-        <div className="project-navigation">
-          {projects.data?.items.map((project) => (
-            <NavLink
-              key={project.id}
-              className="nav-row"
-              to={`/projects/${encodeURIComponent(project.id)}`}
-              onClick={() => setSidebarOpen(false)}
+    <>
+      <Sidebar variant="inset" aria-label="Workspace navigation">
+        <SidebarHeader>
+          <div className="flex items-center justify-between gap-2">
+            <Link
+              className="flex items-center gap-2"
+              to="/chat"
+              onClick={() => setOpenMobile(false)}
             >
-              <span className="project-tile">
-                {project.name.slice(0, 1).toUpperCase()}
-              </span>
-              <span className="project-name">{project.name}</span>
-            </NavLink>
-          ))}
-          {projects.isError ? (
-            <button
-              className="sidebar-empty"
-              onClick={() => void projects.refetch()}
-            >
-              Unable to load · Retry
-            </button>
-          ) : projects.data?.items.length === 0 ? (
-            <p className="sidebar-empty">No projects yet</p>
-          ) : null}
-        </div>
-        <div className="sidebar-footer">
-          <NavLink
-            className="nav-row"
-            to="/settings"
-            onClick={() => setSidebarOpen(false)}
-          >
-            <Settings size={17} />
-            Settings
+              <img className="size-[18px]" src="/app-icon.png" alt="" />
+              <span className="text-xs font-medium">RushDino</span>
+            </Link>
+            <SidebarTrigger aria-label="Collapse sidebar" />
+          </div>
+        </SidebarHeader>
+        <SidebarContent>
+          {isSettings ? (
+            <>
+              <SidebarGroup>
+                <SidebarMenu>
+                  {nav(
+                    "/chat",
+                    "Back to workspace",
+                    <QuietIcon name="back" />,
+                    false,
+                  )}
+                </SidebarMenu>
+              </SidebarGroup>
+              <SidebarGroup>
+                <SidebarGroupLabel>Workspace</SidebarGroupLabel>
+                <SidebarGroupContent>
+                  <SidebarMenu>
+                    {nav(
+                      "/settings",
+                      "General",
+                      <QuietIcon name="settings" />,
+                      settingsSection === "general",
+                    )}
+                  </SidebarMenu>
+                </SidebarGroupContent>
+              </SidebarGroup>
+              <SidebarGroup>
+                <SidebarGroupLabel>AI</SidebarGroupLabel>
+                <SidebarGroupContent>
+                  <SidebarMenu>
+                    {nav(
+                      "/settings?section=providers",
+                      "Providers",
+                      <QuietIcon name="chip" />,
+                      settingsSection === "providers",
+                    )}
+                  </SidebarMenu>
+                </SidebarGroupContent>
+              </SidebarGroup>
+            </>
+          ) : (
+            <>
+              <SidebarGroup>
+                <Button
+                  variant="outline"
+                  className="h-[30px] w-full justify-start bg-card/60 text-muted-foreground shadow-none"
+                  aria-label="Search workspace"
+                  onClick={() => setSearching(true)}
+                >
+                  <QuietIcon name="search" data-icon="inline-start" />
+                  <span>Search</span>
+                  <kbd className="ml-auto">⌘ K</kbd>
+                </Button>
+              </SidebarGroup>
+              <SidebarGroup>
+                <SidebarMenu>
+                  {nav("/chat", "Dino", <MascotAvatar size={20} />)}
+                </SidebarMenu>
+                <SidebarGroupLabel>Workspace</SidebarGroupLabel>
+                <SidebarGroupContent>
+                  <SidebarMenu>
+                    {nav("/projects", "Projects", <QuietIcon name="folder" />)}
+                    {nav("/agents", "Agents", <QuietIcon name="agents" />)}
+                  </SidebarMenu>
+                </SidebarGroupContent>
+              </SidebarGroup>
+              <SidebarGroup>
+                <SidebarGroupLabel>Projects</SidebarGroupLabel>
+                <SidebarGroupAction
+                  aria-label="New project"
+                  onClick={() => setCreating(true)}
+                >
+                  <QuietIcon name="plus" />
+                </SidebarGroupAction>
+                <SidebarGroupContent>
+                  <SidebarMenu>
+                    {projects.data?.items.map((p) =>
+                      nav(
+                        `/projects/${encodeURIComponent(p.id)}`,
+                        p.name,
+                        <QuietIcon name="folder" />,
+                      ),
+                    )}
+                  </SidebarMenu>
+                  {projects.isError ? (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => void projects.refetch()}
+                    >
+                      Unable to load · Retry
+                    </Button>
+                  ) : projects.data?.items.length === 0 ? (
+                    <p className="px-2 text-sm text-muted-foreground">
+                      No projects yet
+                    </p>
+                  ) : null}
+                </SidebarGroupContent>
+              </SidebarGroup>
+            </>
+          )}
+        </SidebarContent>
+        <SidebarFooter>
+          <div className="flex items-center gap-2">
+            <SidebarMenu className="min-w-0 flex-1">
+              {nav(
+                "/settings",
+                "Settings",
+                <QuietIcon name="settings" />,
+                isSettings,
+              )}
+            </SidebarMenu>
             <span
-              className={`connection ${health.isSuccess ? "connected" : "offline"}`}
+              className="ml-auto flex items-center gap-1.5 whitespace-nowrap text-xs text-muted-foreground"
               role="status"
             >
+              <span className="size-1.5 rounded-full bg-emerald-600" />
               {health.isPending
                 ? "Connecting"
                 : health.isSuccess
                   ? "Connected"
                   : "Offline"}
             </span>
-          </NavLink>
-        </div>
-      </aside>
-      {sidebarOpen ? (
-        <button
-          className="sidebar-backdrop"
-          aria-label="Close sidebar"
-          onClick={() => setSidebarOpen(false)}
-        />
-      ) : null}
-      <main>
-        <header className="toolbar">
-          <button
-            className="icon-button menu-button"
-            aria-label="Toggle sidebar"
-            aria-expanded={sidebarOpen}
-            onClick={() => setSidebarOpen((open) => !open)}
-          >
-            <PanelLeft size={18} />
-          </button>
-          <span>{label}</span>
-          <div className="toolbar-actions">
-            <button
-              className="icon-button"
-              aria-label="Refresh workspace"
-              onClick={() => void client.invalidateQueries()}
-            >
-              <RefreshCw size={15} />
-            </button>
-            <AppearanceControl />
           </div>
-        </header>
-        <Outlet />
-      </main>
-      {creating ? <ProjectEditor onClose={() => setCreating(false)} /> : null}
-    </div>
+        </SidebarFooter>
+      </Sidebar>
+      <SidebarInset className="min-w-0 overflow-hidden border border-border">
+        {!isChat && (
+          <header className="quiet-header flex shrink-0 items-center border-b">
+            <SidebarTrigger
+              aria-label="Toggle sidebar"
+              className={open ? "md:hidden" : ""}
+            />
+            {page === "agents" ? (
+              <QuietIcon
+                name="agents"
+                className="size-4 text-muted-foreground"
+              />
+            ) : page === "projects" ? (
+              <QuietIcon
+                name="folder"
+                className="size-4 text-muted-foreground"
+              />
+            ) : null}
+            <span className="text-sm font-semibold">
+              {(
+                {
+                  projects: "Projects",
+                  agents: "Agents",
+                  settings: "Settings",
+                } as Record<string, string>
+              )[page] ?? "RushDino"}
+            </span>
+            {isSettings && (
+              <span className="text-muted-foreground">
+                / {settingsSection === "providers" ? "Providers" : "General"}
+              </span>
+            )}
+            <div className="ml-auto flex items-center gap-2">
+              {!isSettings && <WorkspaceControls />}
+            </div>
+          </header>
+        )}
+        {!isChat && <AutonomyBanner />}
+        <Outlet
+          context={
+            {
+              sidebarOpen: openMobile,
+              sidebarCollapsed: !open,
+              toggleSidebar,
+              setSidebarOpen: setOpenMobile,
+            } satisfies WorkspaceContext
+          }
+        />
+      </SidebarInset>
+      {creating && <ProjectEditor onClose={() => setCreating(false)} />}
+      {searching && (
+        <QuickNavigation
+          projects={projects.data?.items ?? []}
+          onClose={() => {
+            setSearching(false);
+            setOpenMobile(false);
+          }}
+        />
+      )}
+    </>
   );
 }

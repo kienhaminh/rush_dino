@@ -1,4 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Button } from "@/components/ui/button";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Textarea } from "@/components/ui/textarea";
 import { Modal } from "../../components/Modal";
 import { ErrorNotice } from "../../components/AsyncContent";
 import { agentsApi, agentKeys } from "./api";
@@ -29,6 +32,7 @@ export function AgentFileEditor({
       onClose={onClose}
     >
       <form
+        className="flex flex-col gap-4"
         onSubmit={(event) => {
           event.preventDefault();
           mutation.mutate(
@@ -36,25 +40,33 @@ export function AgentFileEditor({
           );
         }}
       >
-        <label className="field">
-          Content
-          <textarea
-            className="code-editor"
-            name="content"
-            defaultValue={file.content}
-            rows={16}
-            spellCheck={false}
-            autoFocus
-          />
-        </label>
+        <FieldGroup>
+          <Field>
+            <FieldLabel htmlFor="agent-file-content">Content</FieldLabel>
+            <Textarea
+              id="agent-file-content"
+              className="min-h-80 font-mono"
+              name="content"
+              defaultValue={file.content}
+              rows={16}
+              spellCheck={false}
+              autoFocus
+            />
+          </Field>
+        </FieldGroup>
         <ErrorNotice error={mutation.error} />
-        <div className="dialog-actions">
-          <button type="button" onClick={onClose} disabled={mutation.isPending}>
+        <div className="flex justify-end gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={onClose}
+            disabled={mutation.isPending}
+          >
             Cancel
-          </button>
-          <button className="primary" disabled={mutation.isPending}>
+          </Button>
+          <Button type="submit" disabled={mutation.isPending}>
             {mutation.isPending ? "Saving…" : "Save file"}
-          </button>
+          </Button>
         </div>
       </form>
     </Modal>

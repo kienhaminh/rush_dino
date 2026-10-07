@@ -1,6 +1,17 @@
 import type { ReactNode } from "react";
-import { AlertCircle, LoaderCircle } from "lucide-react";
+import { AlertCircle } from "lucide-react";
 import { messageOf } from "../lib/http";
+import { Button } from "@/components/ui/button";
+import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
+import {
+  Empty,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+  EmptyDescription,
+  EmptyContent,
+} from "@/components/ui/empty";
+import { Spinner } from "@/components/ui/spinner";
 
 export function AsyncContent({
   pending,
@@ -15,25 +26,32 @@ export function AsyncContent({
 }) {
   if (pending)
     return (
-      <div className="empty" role="status">
-        <LoaderCircle className="spinner" size={24} />
-        <p>Loading workspace…</p>
-      </div>
+      <Empty role="status">
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <Spinner />
+          </EmptyMedia>
+          <EmptyTitle>Loading workspace…</EmptyTitle>
+        </EmptyHeader>
+      </Empty>
     );
   if (error)
     return (
-      <div className="empty" role="alert">
-        <AlertCircle size={28} />
-        <h2>Unable to load workspace</h2>
-        <p>{messageOf(error)}</p>
-        <button className="primary" onClick={retry}>
-          Try again
-        </button>
-      </div>
+      <Empty role="alert">
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <AlertCircle />
+          </EmptyMedia>
+          <EmptyTitle>Unable to load workspace</EmptyTitle>
+          <EmptyDescription>{messageOf(error)}</EmptyDescription>
+        </EmptyHeader>
+        <EmptyContent>
+          <Button onClick={retry}>Try again</Button>
+        </EmptyContent>
+      </Empty>
     );
   return children;
 }
-
 export function EmptyState({
   title,
   description,
@@ -44,19 +62,24 @@ export function EmptyState({
   children?: ReactNode;
 }) {
   return (
-    <div className="empty">
-      <img className="empty-mark" src="/app-icon.png" alt="" />
-      <h2>{title}</h2>
-      <p>{description}</p>
-      {children}
-    </div>
+    <Empty>
+      <EmptyHeader>
+        <EmptyMedia>
+          <img className="size-12" src="/app-icon.png" alt="" />
+        </EmptyMedia>
+        <EmptyTitle>{title}</EmptyTitle>
+        <EmptyDescription>{description}</EmptyDescription>
+      </EmptyHeader>
+      {children && <EmptyContent>{children}</EmptyContent>}
+    </Empty>
   );
 }
-
 export function ErrorNotice({ error }: { error: unknown }) {
   return error ? (
-    <p className="error-notice" role="alert">
-      {messageOf(error)}
-    </p>
+    <Alert variant="destructive">
+      <AlertCircle />
+      <AlertTitle>Something went wrong</AlertTitle>
+      <AlertDescription>{messageOf(error)}</AlertDescription>
+    </Alert>
   ) : null;
 }

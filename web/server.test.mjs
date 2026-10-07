@@ -279,21 +279,39 @@ test("accepts a configured loopback Vite origin only for its same-origin proxied
       response.end();
     },
   });
-  const response = await fetch(`${url}/api/chat`, {
-    method: "POST",
-    headers: {
-      origin: devOrigin,
-      "sec-fetch-site": "same-origin",
-      "content-type": "application/json",
-    },
-    body: "{}",
-  });
-  assert.equal(response.status, 204);
-  assert.equal(
-    forwardedAuthorization,
-    undefined,
-    "unsigned local backends remain compatible",
-  );
+  for (const origin of [devOrigin, "http://localhost:5173"]) {
+    const response = await fetch(`${url}/api/config`, {
+      method: "PATCH",
+      headers: {
+        origin,
+        "sec-fetch-site": "same-origin",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        chat_model_choice: { profile_id: "example", model: "example-model" },
+      }),
+    });
+    assert.equal(response.status, 204, `save from ${origin}`);
+    assert.equal(
+      forwardedAuthorization,
+      undefined,
+      "unsigned local backends remain compatible",
+    );
+  }
+  for (const headers of [
+    { origin: "http://localhost:5174", "sec-fetch-site": "same-origin" },
+    { origin: "https://localhost:5173", "sec-fetch-site": "same-origin" },
+    { origin: "http://evil.example:5173", "sec-fetch-site": "same-origin" },
+    { origin: "http://localhost:5173", "sec-fetch-site": "cross-site" },
+    { "sec-fetch-site": "same-origin" },
+  ]) {
+    const response = await fetch(`${url}/api/config`, {
+      method: "PATCH",
+      headers,
+      body: "{}",
+    });
+    assert.equal(response.status, 403, JSON.stringify(headers));
+  }
 });
 
 test("cancels the upstream response when the browser disconnects", async (t) => {

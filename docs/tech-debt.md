@@ -48,6 +48,10 @@ Commit `b983841f`, in the history of `dev`, holds uncommitted work from before t
 
 Not worth porting: the approval and Decisions screens, `AppIcon`, the 3D knowledge graph and the snapshot's brand tokens, all redone or removed in dev.
 
+## Web workspace
+
+- **Web supports Main, Projects, Agents and Settings only.** The broader native mock also contains Workflows, Automations, Brain, Learning, Experiments, Machine and Channels; those screens and the full native Settings sections have not been ported. Chat now uses live identity, capabilities and spend data with responsive panels. The desktop web inspector opens and closes with a 200 ms width transition shared with the chat layout, honors reduced motion, and is inert while hidden. Web and desktop share the server model catalog and persisted Main chat profile/model preference; web model selection saves immediately through production and development gateways, including localhost and 127.0.0.1. Context metrics honor the configured runtime token cap and model window; changing the cap reloads the engine. Its composer matches native spacing and control proportions; add skill/file and dictation are disabled pending browser integrations. The web shell includes search, sidebar collapse, a vertically centered live autonomy switch and a frosted chat header with a fading scroll overlay; Agents uses grouped cards and Settings separates General from Providers. Background work exposes status filters, request/result details, timestamps and parent/child relationships from runtime snapshots. Keep unsupported screens out of navigation until their workflows and API integrations are implemented and verified.
+
 ## Typed Workflows
 
 - **JSON contracts use a bounded subset of JSON Schema.** Unsupported keywords are rejected at admission; references and combinators require a deliberate validator extension and compatibility tests.

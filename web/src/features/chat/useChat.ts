@@ -12,6 +12,19 @@ export function useChat() {
   const profiles = useQuery({
     queryKey: settingsKeys.profiles,
     queryFn: ({ signal }) => settingsApi.profiles(signal),
+    refetchInterval: 3000,
+  });
+  const config = useQuery({
+    queryKey: settingsKeys.config,
+    queryFn: ({ signal }) => settingsApi.config(signal),
+    refetchInterval: 3000,
+  });
+  const saveModelChoice = useMutation({
+    mutationFn: settingsApi.saveChatModelChoice,
+    onSuccess: async (saved) => {
+      await client.cancelQueries({ queryKey: settingsKeys.config });
+      client.setQueryData(settingsKeys.config, saved);
+    },
   });
   const runs = useQuery({
     queryKey: chatKeys.runs,
@@ -29,5 +42,13 @@ export function useChat() {
     onSuccess: refresh,
   });
   const abort = useMutation({ mutationFn: chatApi.abort, onSuccess: refresh });
-  return { conversation, profiles, runs, submit, abort };
+  return {
+    conversation,
+    profiles,
+    config,
+    saveModelChoice,
+    runs,
+    submit,
+    abort,
+  };
 }

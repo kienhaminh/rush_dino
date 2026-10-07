@@ -1,6 +1,14 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+} from "@/components/ui/accordion";
 import {
   AsyncContent,
   EmptyState,
@@ -44,19 +52,28 @@ export function AgentPage() {
       >
         {agent && runtime.data ? (
           <>
-            <Link className="back-link" to="/agents">
+            <Button
+              variant="link"
+              size="sm"
+              nativeButton={false}
+              render={<Link to="/agents" />}
+            >
               ← Agents
-            </Link>
+            </Button>
             <PageHeading
               title={`${agent.emoji} ${agent.name}`}
               subtitle={agent.description}
             >
-              <button
-                disabled={resume.isPending}
-                onClick={() => resume.mutate()}
-              >
-                Reset auto-pause
-              </button>
+              {agent.pausedReason ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={resume.isPending}
+                  onClick={() => resume.mutate()}
+                >
+                  Resume
+                </Button>
+              ) : null}
             </PageHeading>
             <ErrorNotice error={resume.error} />
             <DetailSection title="Runtime">
@@ -68,45 +85,69 @@ export function AgentPage() {
               </dl>
             </DetailSection>
             <DetailSection title="Instructions and workspace files">
-              {runtime.data.files.map((file) => (
-                <details className="file-item" key={file.name}>
-                  <summary>
-                    {file.name}
-                    <span className="muted">
-                      {file.missing ? "Missing" : "Available"}
-                    </span>
-                  </summary>
-                  <pre>{file.content || "No content yet."}</pre>
-                  <button onClick={() => setEditing(file)}>Edit file</button>
-                </details>
-              ))}
+              <Accordion multiple>
+                {runtime.data.files.map((file) => (
+                  <AccordionItem value={file.name} key={file.name}>
+                    <AccordionTrigger>
+                      <span className="flex min-w-0 flex-1 items-center justify-between gap-3">
+                        <span className="truncate">{file.name}</span>
+                        <Badge variant={file.missing ? "outline" : "secondary"}>
+                          {file.missing ? "Missing" : "Available"}
+                        </Badge>
+                      </span>
+                    </AccordionTrigger>
+                    <AccordionContent>
+                      <div className="flex flex-col items-start gap-3">
+                        <pre className="max-h-96 w-full overflow-auto rounded-md bg-muted p-3 font-mono text-xs whitespace-pre-wrap">
+                          {file.content || "No content yet."}
+                        </pre>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setEditing(file)}
+                        >
+                          Edit file
+                        </Button>
+                      </div>
+                    </AccordionContent>
+                  </AccordionItem>
+                ))}
+              </Accordion>
             </DetailSection>
             <DetailSection title="Skills">
               {runtime.data.skills.length ? (
                 runtime.data.skills.map((skill) => (
-                  <div className="list-line" key={skill.name}>
+                  <div
+                    className="flex flex-wrap items-center justify-between gap-3 border-b py-3 last:border-0"
+                    key={skill.name}
+                  >
                     <strong>{skill.name}</strong>
-                    <span className="muted">{skill.description}</span>
+                    <span className="text-sm text-muted-foreground">
+                      {skill.description}
+                    </span>
                   </div>
                 ))
               ) : (
-                <p className="muted">No assigned skills.</p>
+                <p className="text-sm text-muted-foreground">
+                  No assigned skills.
+                </p>
               )}
             </DetailSection>
             <DetailSection title="Tools">
               {runtime.data.toolSections.map((section) => (
                 <div key={section.id}>
-                  <h3>{section.label}</h3>
-                  <div className="tool-list">
+                  <h3 className="mb-2 font-medium">{section.label}</h3>
+                  <div className="flex flex-wrap gap-2">
                     {section.tools.map((tool) => (
-                      <span
-                        className="status-tag"
+                      <Badge
+                        variant={tool.enabled ? "secondary" : "outline"}
                         key={tool.id}
                         title={tool.description}
                       >
                         {tool.label}
                         {tool.enabled ? "" : " · disabled"}
-                      </span>
+                      </Badge>
                     ))}
                   </div>
                 </div>
@@ -125,7 +166,13 @@ export function AgentPage() {
             title="Agent unavailable"
             description="Its definition may have changed or been removed. Return to the team to reload available agents."
           >
-            <Link to="/agents">Back to Agents</Link>
+            <Button
+              variant="link"
+              nativeButton={false}
+              render={<Link to="/agents" />}
+            >
+              Back to Agents
+            </Button>
           </EmptyState>
         ) : null}
       </AsyncContent>

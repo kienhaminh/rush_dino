@@ -5,11 +5,12 @@ export type Agent = {
   description: string;
   emoji: string;
   workspace: string;
+  tools?: string | null;
   resolvedModel?: string;
   modelTier?: string;
   projectName?: string | null;
   teamRole?: string | null;
-  paused?: boolean;
+  pausedReason?: string | null;
 };
 export type AgentFile = {
   name: string;

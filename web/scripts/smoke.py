@@ -67,8 +67,7 @@ def main():
     binary = Path(os.environ.get('RUSHDINO_WEB_SMOKE_BINARY', ROOT / 'target/debug/rushdino-server'))
     if not binary.is_file():
         raise RuntimeError('Build the Rust server first: cargo build -p rushdino-server')
-    evidence = ROOT / 'dist/web-smoke' / time.strftime('%Y%m%d-%H%M%S')
-    evidence.mkdir(parents=True)
+    evidence = Path(tempfile.mkdtemp(prefix='rushdino-web-evidence-'))
     processes = []
     with tempfile.TemporaryDirectory(prefix='rushdino-web-smoke-') as temporary:
         parent = Path(temporary)
@@ -78,6 +77,11 @@ def main():
         thread.start()
         backend_port, web_port = free_port(), free_port()
         home = fixture.make_home(parent, backend_port, upstream.base_url)
+        if '--model-choice' in sys.argv:
+            config_path = home / 'config.toml'
+            config_path.write_text(config_path.read_text().replace('provider_kind = "ollama"', 'provider_kind = "openai"').replace('auth_method = "none"', 'auth_method = "apikey"').replace(f'base_url = "{upstream.base_url}"', f'base_url = "{upstream.base_url}/v1"'))
+            with (home / 'credentials.toml').open('a') as credentials:
+                credentials.write('\n[profiles.benchmark]\napi_key = "sk-benchmark"\n')
         env = {key: value for key, value in os.environ.items() if not key.startswith('RUSHDINO_') and key != 'RUSH_DINO_API_SECRET'}
         env.update(RUSHDINO_HOME=str(home), RUSHDINO_ASSETS_BASE=upstream.base_url + '/assets', RUST_LOG='info')
         try:
@@ -96,7 +100,11 @@ def main():
                     print(f'Inspect URL: http://127.0.0.1:{frontend_port}', flush=True)
                     time.sleep(600)
                     return
-                result = subprocess.run(['node', 'scripts/smoke-browser.mjs', f'http://127.0.0.1:{frontend_port}', str(evidence)], cwd=ROOT / 'web')
+                browser_host = 'localhost' if '--localhost' in sys.argv else '127.0.0.1'
+                browser_args = ['node', 'scripts/smoke-browser.mjs', f'http://{browser_host}:{frontend_port}', str(evidence)]
+                if '--model-choice' in sys.argv:
+                    browser_args.append('--model-choice')
+                result = subprocess.run(browser_args, cwd=ROOT / 'web')
                 if result.returncode:
                     raise RuntimeError('Browser smoke failed; see ' + str(evidence))
         finally:

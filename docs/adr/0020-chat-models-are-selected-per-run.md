@@ -1,6 +1,6 @@
 # ADR 0020: Select chat models per run and configure background work separately
 
-Status: accepted; its background-work part is superseded by [0021](0021-background-runs-derive-their-model.md)
+Status: accepted; its process-local picker part is superseded by [0025](0025-main-chat-model-preference.md); its background-work part is superseded by [0021](0021-background-runs-derive-their-model.md)
 
 ## Decision
 

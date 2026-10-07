@@ -1,35 +1,40 @@
 import { useSyncExternalStore } from "react";
 import { Monitor, Moon, Sun } from "lucide-react";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
   changeAppearance,
   getAppearance,
   subscribeAppearance,
 } from "./appearance";
-export function AppearanceControl() {
+import type { Appearance } from "./appearance";
+
+const appearanceOptions = ["system", "light", "dark"] as const;
+
+export function AppearanceControl({ compact = false }: { compact?: boolean }) {
   const appearance = useSyncExternalStore(subscribeAppearance, getAppearance);
-  const Icon =
-    appearance === "system" ? Monitor : appearance === "light" ? Sun : Moon;
   return (
-    <button
-      className="appearance-button"
-      aria-label={`Appearance: ${appearance}. Click to change.`}
-      title={`Appearance: ${appearance}`}
-      onClick={() => {
-        const current = getAppearance();
-        changeAppearance(
-          current === "system"
-            ? "light"
-            : current === "light"
-              ? "dark"
-              : "system",
-        );
+    <ToggleGroup
+      aria-label="Appearance"
+      variant="outline"
+      size="sm"
+      value={[appearance]}
+      onValueChange={(values) => {
+        const next = values[0] as Appearance | undefined;
+        if (next && appearanceOptions.includes(next)) changeAppearance(next);
       }}
     >
-      <Icon size={16} />
-      <span>
-        {appearance[0]?.toUpperCase()}
-        {appearance.slice(1)}
-      </span>
-    </button>
+      <ToggleGroupItem value="system" aria-label="System" title="System">
+        <Monitor data-icon="inline-start" />
+        {!compact ? "System" : null}
+      </ToggleGroupItem>
+      <ToggleGroupItem value="light" aria-label="Light" title="Light">
+        <Sun data-icon="inline-start" />
+        {!compact ? "Light" : null}
+      </ToggleGroupItem>
+      <ToggleGroupItem value="dark" aria-label="Dark" title="Dark">
+        <Moon data-icon="inline-start" />
+        {!compact ? "Dark" : null}
+      </ToggleGroupItem>
+    </ToggleGroup>
   );
 }

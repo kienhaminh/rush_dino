@@ -2,6 +2,14 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { ChevronRight, Folder, Plus } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardTitle,
+} from "@/components/ui/card";
 import { AsyncContent, EmptyState } from "../../components/AsyncContent";
 import { PageHeading } from "../../components/PageHeading";
 import { projectsApi, projectKeys } from "./api";
@@ -19,10 +27,10 @@ export function ProjectsPage() {
         title="Projects"
         subtitle="Persistent workspaces, each with its own PM and team."
       >
-        <button className="primary" onClick={() => setCreating(true)}>
-          <Plus size={16} />
+        <Button type="button" onClick={() => setCreating(true)}>
+          <Plus data-icon="inline-start" />
           New project
-        </button>
+        </Button>
       </PageHeading>
       <AsyncContent
         pending={query.isPending}
@@ -30,33 +38,50 @@ export function ProjectsPage() {
         retry={query.refetch}
       >
         {query.data?.items.length ? (
-          <div className="resource-list">
-            {query.data.items.map((p) => (
-              <Link
-                className="resource-row"
-                to={`/projects/${encodeURIComponent(p.id)}`}
-                key={p.id}
-              >
-                <span className="resource-icon">
-                  <Folder size={20} />
-                </span>
-                <div className="resource-description">
-                  <strong>{p.name}</strong>
-                  <p>{p.description || p.path || "No description"}</p>
-                </div>
-                <span className="muted">{p.workflowCount} workflows</span>
-                <ChevronRight size={16} />
-              </Link>
-            ))}
-          </div>
+          <Card size="sm" className="gap-0 py-0">
+            <CardContent className="p-0">
+              <div className="divide-y divide-border">
+                {query.data.items.map((p) => (
+                  <Link
+                    className="group flex min-w-0 items-center gap-3 px-2 py-2.5 outline-none transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring"
+                    to={`/projects/${encodeURIComponent(p.id)}`}
+                    key={p.id}
+                  >
+                    <Folder
+                      aria-hidden="true"
+                      className="size-4 shrink-0 text-muted-foreground"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <CardTitle className="truncate text-sm font-medium leading-4">
+                        {p.name}
+                      </CardTitle>
+                      <CardDescription className="mt-0.5 truncate text-xs leading-4">
+                        {p.description || p.path || "No description"}
+                      </CardDescription>
+                    </div>
+                    <Badge
+                      className="h-5 shrink-0 px-2 text-xs"
+                      variant="secondary"
+                    >
+                      {p.workflowCount} workflows
+                    </Badge>
+                    <ChevronRight
+                      aria-hidden="true"
+                      className="size-4 shrink-0 text-muted-foreground"
+                    />
+                  </Link>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
         ) : (
           <EmptyState
             title="A place for your next project"
             description="Create a workspace and Main will assign a persistent project manager."
           >
-            <button onClick={() => setCreating(true)}>
+            <Button type="button" onClick={() => setCreating(true)}>
               Create your first project
-            </button>
+            </Button>
           </EmptyState>
         )}
       </AsyncContent>

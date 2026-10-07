@@ -17,5 +17,26 @@ export default defineConfig([
     ],
     languageOptions: { ecmaVersion: 2022, globals: globals.browser },
   },
+  {
+    files: ["src/components/ui/*.tsx"],
+    rules: {
+      "react-refresh/only-export-components": [
+        "error",
+        {
+          allowExportNames: [
+            "buttonVariants",
+            "badgeVariants",
+            "markerVariants",
+            "tabsListVariants",
+            "toggleVariants",
+            "useSidebar",
+            "useMessageScroller",
+            "useMessageScrollerScrollable",
+            "useMessageScrollerVisibility",
+          ],
+        },
+      ],
+    },
+  },
   { files: ["vite.config.ts"], languageOptions: { globals: globals.node } },
 ]);

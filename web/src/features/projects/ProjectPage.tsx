@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams, Link } from "react-router-dom";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { AsyncContent, ErrorNotice } from "../../components/AsyncContent";
 import {
   DetailRow,
@@ -39,17 +41,32 @@ export function ProjectPage() {
       >
         {project ? (
           <>
-            <Link className="back-link" to="/projects">
+            <Button
+              variant="link"
+              size="sm"
+              nativeButton={false}
+              render={<Link to="/projects" />}
+            >
               ← Projects
-            </Link>
+            </Button>
             <PageHeading
               title={project.name}
               subtitle={project.description || "Project workspace"}
             >
-              <button onClick={() => setEditing(true)}>Edit project</button>
-              <button className="danger" onClick={() => setDeleting(true)}>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setEditing(true)}
+              >
+                Edit project
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                onClick={() => setDeleting(true)}
+              >
                 Delete
-              </button>
+              </Button>
             </PageHeading>
             <DetailSection title="Overview">
               <dl>
@@ -72,25 +89,35 @@ export function ProjectPage() {
             <DetailSection title="Folders">
               {project.folders.length ? (
                 project.folders.map((f) => (
-                  <div className="list-line" key={f.id}>
+                  <div
+                    className="flex flex-wrap items-center justify-between gap-3 border-b py-3 last:border-0"
+                    key={f.id}
+                  >
                     <strong>{f.name}</strong>
-                    <span className="muted">{f.path}</span>
+                    <span className="text-sm text-muted-foreground">
+                      {f.path}
+                    </span>
                   </div>
                 ))
               ) : (
-                <p className="muted">No linked folders.</p>
+                <p className="text-sm text-muted-foreground">
+                  No linked folders.
+                </p>
               )}
             </DetailSection>
             <DetailSection title="Workflows">
               {query.data?.workflows.length ? (
                 query.data.workflows.map((w) => (
-                  <div className="list-line" key={w.workflowId}>
+                  <div
+                    className="flex flex-wrap items-center justify-between gap-3 border-b py-3 last:border-0"
+                    key={w.workflowId}
+                  >
                     <span>{w.objective}</span>
-                    <span className="status-tag">{w.state}</span>
+                    <Badge variant="secondary">{w.state}</Badge>
                   </div>
                 ))
               ) : (
-                <p className="muted">
+                <p className="text-sm text-muted-foreground">
                   No workflows yet. Ask Main to organize work for this project.
                 </p>
               )}
@@ -98,18 +125,23 @@ export function ProjectPage() {
             <DetailSection title="Activity">
               {query.data?.activity.length ? (
                 query.data.activity.map((a) => (
-                  <div className="list-line" key={a.id}>
+                  <div
+                    className="flex flex-wrap items-center justify-between gap-3 border-b py-3 last:border-0"
+                    key={a.id}
+                  >
                     <span>{a.title}</span>
-                    <span className="status-tag">{a.state}</span>
+                    <Badge variant="secondary">{a.state}</Badge>
                   </div>
                 ))
               ) : (
-                <p className="muted">No recent activity.</p>
+                <p className="text-sm text-muted-foreground">
+                  No recent activity.
+                </p>
               )}
             </DetailSection>
-            <Link className="primary button-link" to="/chat">
+            <Button nativeButton={false} render={<Link to="/chat" />}>
               Talk to Main
-            </Link>
+            </Button>
             {editing ? (
               <ProjectEditor
                 project={project}
@@ -124,20 +156,23 @@ export function ProjectPage() {
               >
                 <p>Linked workflows and files on disk are kept.</p>
                 <ErrorNotice error={remove.error} />
-                <div className="dialog-actions">
-                  <button
+                <div className="flex justify-end gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
                     disabled={remove.isPending}
                     onClick={() => setDeleting(false)}
                   >
                     Cancel
-                  </button>
-                  <button
-                    className="danger"
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="destructive"
                     disabled={remove.isPending}
                     onClick={() => remove.mutate()}
                   >
                     {remove.isPending ? "Deleting…" : "Delete project"}
-                  </button>
+                  </Button>
                 </div>
               </Modal>
             ) : null}

@@ -1,0 +1,108 @@
+import type { SVGProps } from "react";
+
+// The shared 16px icon vocabulary from docs/design/mock.html.
+const icons = {
+  search: (
+    <g>
+      <circle cx="7" cy="7" r="4.5" />
+      <path d="m10.5 10.5 3 3" />
+    </g>
+  ),
+  side: (
+    <g>
+      <rect x="2" y="3" width="12" height="10" rx="2" />
+      <path d="M6 3v10" />
+    </g>
+  ),
+  panelR: (
+    <g>
+      <rect x="1" y="2.6" width="14" height="10.8" rx="2.2" />
+      <path d="M10.2 2.6v10.8M11.6 6.4h1.6M11.6 9.6h1.6" />
+    </g>
+  ),
+  list: (
+    <g>
+      <rect x="2" y="3" width="12" height="10" rx="2" />
+      <path d="M4.5 5.5h7M4.5 8h7M4.5 10.5h4" />
+    </g>
+  ),
+  folder: (
+    <g>
+      <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3H6l1.5 1.5h5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z" />
+    </g>
+  ),
+  agents: (
+    <g>
+      <circle cx="6" cy="6" r="2.2" />
+      <path d="M2 13c.4-2.3 2-3.5 4-3.5s3.6 1.2 4 3.5" />
+      <circle cx="11.5" cy="6.5" r="1.7" />
+      <path d="M11.5 9.8c1.5 0 2.5.9 2.8 2.6" />
+    </g>
+  ),
+  plus: (
+    <g>
+      <path d="M8 2v12M2 8h12" />
+    </g>
+  ),
+  settings: (
+    <g>
+      <path d="M2.5 4H5M8 4h5.5M2.5 8H5.5M8.5 8h5M2.5 12h1.2M6.5 12h7" />
+      <circle cx="6.5" cy="4" r="1.4" />
+      <circle cx="7" cy="8" r="1.4" />
+      <circle cx="5" cy="12" r="1.4" />
+    </g>
+  ),
+  chip: (
+    <g>
+      <rect x="3.5" y="3.5" width="9" height="9" rx="1.8" />
+      <rect x="6.2" y="6.2" width="3.6" height="3.6" rx=".8" />
+      <path d="M6.5 1.5v2M9.5 1.5v2M6.5 12.5v2M9.5 12.5v2M1.5 6.5h2M1.5 9.5h2M12.5 6.5h2M12.5 9.5h2" />
+    </g>
+  ),
+  pen: (
+    <g>
+      <path d="m3 13 .6-3L11 2.6a1.4 1.4 0 0 1 2 2L5.6 12z" />
+    </g>
+  ),
+  up: <path d="M8 13V3.5M4 7l4-3.5L12 7" />,
+  stop: <rect x="4" y="4" width="8" height="8" rx="1.5" />,
+  chevD: (
+    <g>
+      <path d="m4.5 6.5 3.5 3.5 3.5-3.5" />
+    </g>
+  ),
+  close: <path d="m4 4 8 8M12 4l-8 8" />,
+  back: <path d="M13 8H3m4-4L3 8l4 4" />,
+  mic: (
+    <g>
+      <rect x="6" y="2" width="4" height="7.5" rx="2" />
+      <path d="M3.8 7.8a4.2 4.2 0 0 0 8.4 0M8 12v2M5.6 14.2h4.8" />
+    </g>
+  ),
+};
+
+export function QuietIcon({
+  name,
+  size = 16,
+  ...props
+}: {
+  name: keyof typeof icons;
+  size?: number;
+} & Omit<SVGProps<SVGSVGElement>, "name">) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.4}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      {...props}
+    >
+      {icons[name]}
+    </svg>
+  );
+}

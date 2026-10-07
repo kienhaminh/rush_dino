@@ -1,5 +1,18 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
+import { Button } from "@/components/ui/button";
+import {
+  Field,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from "@/components/ui/native-select";
+import { Textarea } from "@/components/ui/textarea";
 import { Modal } from "../../components/Modal";
 import { ErrorNotice } from "../../components/AsyncContent";
 import { agentsApi, agentKeys } from "./api";
@@ -25,46 +38,66 @@ export function AgentEditor({ onClose }: { onClose: () => void }) {
   return (
     <Modal title="New agent" busy={mutation.isPending} onClose={onClose}>
       <form
+        className="flex flex-col gap-4"
         onSubmit={(event) => {
           event.preventDefault();
           mutation.mutate(new FormData(event.currentTarget));
         }}
       >
-        <label className="field">
-          Agent ID
-          <input
-            name="name"
-            required
-            pattern="[a-z0-9][a-z0-9_-]*"
-            placeholder="research-assistant"
-            autoFocus
-          />
-          <small>Lowercase letters, numbers, hyphens and underscores.</small>
-        </label>
-        <label className="field">
-          Description
-          <input name="description" required />
-        </label>
-        <label className="field">
-          Instructions
-          <textarea name="systemPrompt" required rows={6} />
-        </label>
-        <label className="field">
-          Model tier
-          <select name="modelTier" defaultValue="balanced">
-            <option value="fast">Fast</option>
-            <option value="balanced">Balanced</option>
-            <option value="deep">Deep</option>
-          </select>
-        </label>
+        <FieldGroup className="gap-4">
+          <Field>
+            <FieldLabel htmlFor="agent-name">Agent ID</FieldLabel>
+            <Input
+              id="agent-name"
+              name="name"
+              required
+              pattern="[a-z0-9][a-z0-9_-]*"
+              placeholder="research-assistant"
+              autoFocus
+            />
+            <FieldDescription>
+              Lowercase letters, numbers, hyphens and underscores.
+            </FieldDescription>
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="agent-description">Description</FieldLabel>
+            <Input id="agent-description" name="description" required />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="agent-instructions">Instructions</FieldLabel>
+            <Textarea
+              id="agent-instructions"
+              name="systemPrompt"
+              required
+              rows={6}
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="agent-model-tier">Model tier</FieldLabel>
+            <NativeSelect
+              id="agent-model-tier"
+              name="modelTier"
+              defaultValue="balanced"
+            >
+              <NativeSelectOption value="fast">Fast</NativeSelectOption>
+              <NativeSelectOption value="balanced">Balanced</NativeSelectOption>
+              <NativeSelectOption value="deep">Deep</NativeSelectOption>
+            </NativeSelect>
+          </Field>
+        </FieldGroup>
         <ErrorNotice error={mutation.error} />
-        <div className="dialog-actions">
-          <button type="button" disabled={mutation.isPending} onClick={onClose}>
+        <div className="flex justify-end gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            disabled={mutation.isPending}
+            onClick={onClose}
+          >
             Cancel
-          </button>
-          <button className="primary" disabled={mutation.isPending}>
+          </Button>
+          <Button type="submit" disabled={mutation.isPending}>
             {mutation.isPending ? "Creating…" : "Create agent"}
-          </button>
+          </Button>
         </div>
       </form>
     </Modal>

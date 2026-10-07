@@ -72,6 +72,13 @@ fn profile_supports_oauth_connect(profile: &ProviderProfile) -> bool {
 pub async fn list_profiles(State(state): State<AppState>) -> Result<Json<Vec<ProviderProfile>>> {
     let config = AppConfig::load_from_path(&state.config_path)?;
     let credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
+    Ok(Json(available_profiles(&config, &credentials)))
+}
+
+pub(crate) fn available_profiles(
+    config: &AppConfig,
+    credentials: &CredentialsConfig,
+) -> Vec<ProviderProfile> {
     let mut profiles = config.profiles.clone();
 
     if !profiles
@@ -108,7 +115,7 @@ pub async fn list_profiles(State(state): State<AppState>) -> Result<Json<Vec<Pro
         });
     }
 
-    Ok(Json(profiles))
+    profiles
 }
 
 pub async fn create_profile(
@@ -372,6 +379,13 @@ pub async fn delete_profile(
 
     config.fallback_profile_ids.retain(|fid| fid != &id);
     config.profiles.retain(|p| p.id != id);
+    if config
+        .chat_model_choice
+        .as_ref()
+        .is_some_and(|choice| choice.profile_id == id)
+    {
+        config.chat_model_choice = None;
+    }
     credentials.profiles.remove(&id);
 
     config.save_to_path(&state.config_path)?;

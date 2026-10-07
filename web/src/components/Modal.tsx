@@ -1,6 +1,12 @@
-import { useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import { X } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 
 export function Modal({
   title,
@@ -13,33 +19,31 @@ export function Modal({
   onClose: () => void;
   children: ReactNode;
 }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const dialog = ref.current;
-    dialog?.showModal();
-    return () => dialog?.close();
-  }, []);
   return (
-    <dialog
-      ref={ref}
-      aria-labelledby="modal-title"
-      onCancel={(event) => {
-        event.preventDefault();
-        if (!busy) onClose();
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy) onClose();
       }}
     >
-      <div className="dialog-header">
-        <h2 id="modal-title">{title}</h2>
-        <button
-          className="icon-button"
-          disabled={busy}
-          aria-label="Close dialog"
-          onClick={onClose}
-        >
-          <X size={18} />
-        </button>
-      </div>
-      {children}
-    </dialog>
+      <DialogContent
+        showCloseButton={false}
+        className="max-h-[90dvh] overflow-y-auto sm:max-w-xl"
+      >
+        <DialogHeader className="flex-row items-center justify-between">
+          <DialogTitle>{title}</DialogTitle>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            disabled={busy}
+            aria-label="Close dialog"
+            onClick={onClose}
+          >
+            <X />
+          </Button>
+        </DialogHeader>
+        {children}
+      </DialogContent>
+    </Dialog>
   );
 }

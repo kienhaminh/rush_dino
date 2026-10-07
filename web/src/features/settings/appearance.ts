@@ -13,11 +13,24 @@ export function subscribeAppearance(listener: () => void) {
     window.removeEventListener(eventName, listener);
   };
 }
+function applyAppearance(appearance: Appearance) {
+  document.documentElement.dataset.theme = appearance;
+  document.documentElement.classList.toggle(
+    "dark",
+    appearance === "dark" ||
+      (appearance === "system" &&
+        window.matchMedia("(prefers-color-scheme: dark)").matches),
+  );
+}
 export function initializeAppearance() {
-  document.documentElement.dataset.theme = getAppearance();
+  applyAppearance(getAppearance());
+  window
+    .matchMedia("(prefers-color-scheme: dark)")
+    .addEventListener("change", () => applyAppearance(getAppearance()));
+  window.addEventListener("storage", () => applyAppearance(getAppearance()));
 }
 export function changeAppearance(appearance: Appearance) {
   localStorage.setItem(key, appearance);
-  document.documentElement.dataset.theme = appearance;
+  applyAppearance(appearance);
   window.dispatchEvent(new Event(eventName));
 }

@@ -51,7 +51,7 @@ export async function startGateway({
 } = {}) {
   const port = readPort(env.RUSHDINO_WEB_PORT);
   const serverUrl = resolveServerUrl(env.RUSHDINO_SERVER_URL);
-  const developmentOrigin = resolveDevelopmentOrigin(
+  const developmentOrigins = resolveDevelopmentOrigins(
     env.RUSHDINO_WEB_DEV_ORIGIN,
   );
   const secret = await loadApiSecret(env);
@@ -63,7 +63,7 @@ export async function startGateway({
       serverUrl,
       secret,
       assetsRoot,
-      developmentOrigin,
+      developmentOrigins,
     }).catch(() => {
       if (response.destroyed || response.writableEnded) return;
       if (response.headersSent) {
@@ -102,7 +102,7 @@ async function handleRequest(request, response, context) {
   const origin = validateBrowserRequest(
     request,
     expectedPort,
-    context.developmentOrigin,
+    context.developmentOrigins,
   );
   if (!origin.ok) return sendText(response, origin.status, origin.message);
 
@@ -148,7 +148,7 @@ function splitTarget(target) {
     : { pathname: target.slice(0, queryAt), search: target.slice(queryAt) };
 }
 
-function validateBrowserRequest(request, port, developmentOrigin) {
+function validateBrowserRequest(request, port, developmentOrigins) {
   const match = /^(localhost|127\.0\.0\.1):(\d+)$/.exec(
     request.headers.host ?? "",
   );
@@ -159,7 +159,7 @@ function validateBrowserRequest(request, port, developmentOrigin) {
   const originHeader = request.headers.origin;
   const allowedOrigin =
     originHeader === requestOrigin ||
-    (developmentOrigin !== null && originHeader === developmentOrigin);
+    (developmentOrigins !== null && developmentOrigins.includes(originHeader));
 
   const fetchSite = request.headers["sec-fetch-site"];
   if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") {
@@ -438,7 +438,7 @@ function resolveServerUrl(value) {
   return serverUrl;
 }
 
-function resolveDevelopmentOrigin(value) {
+function resolveDevelopmentOrigins(value) {
   if (!value) return null;
   let origin;
   try {
@@ -466,7 +466,14 @@ function resolveDevelopmentOrigin(value) {
   ) {
     throw new Error("RUSHDINO_WEB_DEV_ORIGIN must be a loopback HTTP origin");
   }
-  return origin.origin;
+  const origins = [origin.origin];
+  // Vite serves both loopback names, while its proxy rewrites Host to the gateway.
+  if (hostname === "127.0.0.1" || hostname === "localhost") {
+    const alias = new URL(origin);
+    alias.hostname = hostname === "127.0.0.1" ? "localhost" : "127.0.0.1";
+    origins.push(alias.origin);
+  }
+  return origins;
 }
 
 function isLoopbackHost(hostname) {

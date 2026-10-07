@@ -1,193 +1,682 @@
-import { useEffect, useRef, useState } from "react";
-import { ArrowUp, Square } from "lucide-react";
+import { useIsMobile } from "@/hooks/use-mobile";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate, useOutletContext } from "react-router-dom";
+import { QuietIcon } from "@/components/QuietIcon";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { useQuery } from "@tanstack/react-query";
+import { settingsApi, settingsKeys } from "../settings/api";
 import {
-  AsyncContent,
-  EmptyState,
-  ErrorNotice,
-} from "../../components/AsyncContent";
+  NativeSelect,
+  NativeSelectOption,
+} from "@/components/ui/native-select";
+import {
+  Field,
+  FieldGroup,
+  FieldLabel,
+  FieldDescription,
+} from "@/components/ui/field";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  PopoverTitle,
+} from "@/components/ui/popover";
+import {
+  InputGroup,
+  InputGroupTextarea,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupText,
+} from "@/components/ui/input-group";
+import {
+  MessageScrollerProvider,
+  MessageScroller,
+  MessageScrollerViewport,
+  MessageScrollerContent,
+  MessageScrollerItem,
+  MessageScrollerButton,
+} from "@/components/ui/message-scroller";
+import { Marker, MarkerContent } from "@/components/ui/marker";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Spinner } from "@/components/ui/spinner";
+import { AsyncContent, ErrorNotice } from "../../components/AsyncContent";
+import { AutonomyBanner, WorkspaceControls } from "../../app/WorkspaceControls";
+import type { WorkspaceContext } from "../../app/WorkspaceLayout";
 import { useChat } from "./useChat";
+import { ChatMascotHeader } from "./MascotAvatar";
+import { EmptyChatState } from "./EmptyChatState";
+import { AgentTurn, FailureBubble, UserTurn, WorkingBubble } from "./TurnView";
 import { QuestionForm } from "./QuestionForm";
+import { ChatInspector } from "./ChatInspector";
+import type { Message } from "./api";
 
 const draftKey = "rushdino-web-draft-v1";
+type ChatModelChoice = { profileId: string; model: string | null };
+
 export function ChatPage() {
-  const { conversation, profiles, runs, submit, abort } = useChat();
+  const navigate = useNavigate();
+  const workspace = useOutletContext<WorkspaceContext | null>();
+  const {
+    conversation,
+    profiles,
+    config,
+    saveModelChoice,
+    runs,
+    submit,
+    abort,
+  } = useChat();
   const [draft, setDraft] = useState(
     () => sessionStorage.getItem(draftKey) ?? "",
   );
-  const [profileId, setProfileId] = useState("");
-  const [model, setModel] = useState("");
-  const transcript = useRef<HTMLDivElement>(null);
-  const follow = useRef(true);
+  const [modelChoice, setModelChoice] = useState<ChatModelChoice | null>(null);
+  const isMobile = useIsMobile(1024);
+  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
+  const inspectorVisible = isMobile ? mobileInspectorOpen : inspectorOpen;
+  const closeInspector = () =>
+    isMobile ? setMobileInspectorOpen(false) : setInspectorOpen(false);
+  const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const modelTriggerRef = useRef<HTMLButtonElement>(null);
   const data = conversation.data;
   const activeRun = data?.activeRun;
   useEffect(() => {
     sessionStorage.setItem(draftKey, draft);
   }, [draft]);
-  useEffect(() => {
-    if (follow.current && transcript.current)
-      transcript.current.scrollTop = transcript.current.scrollHeight;
-  }, [data?.messages]);
-  const messages =
-    data?.messages.filter(
-      (m) => ["user", "assistant"].includes(m.role) && m.content,
-    ) ?? [];
+  const messages = useMemo(
+    () =>
+      data?.messages.filter(
+        (m) => ["user", "assistant"].includes(m.role) && m.content,
+      ) ?? [],
+    [data?.messages],
+  );
+  const lastUserIndex = messages.map((m) => m.role).lastIndexOf("user");
+  const savedChoice = config.data?.chat_model_choice;
+  const choice = modelChoice ?? {
+    profileId: savedChoice?.profile_id ?? "",
+    model: savedChoice?.model ?? null,
+  };
+  const chosenProfile = profiles.data?.find((p) => p.id === choice.profileId);
+  const activeProfile = chosenProfile ?? profiles.data?.[0];
+  const model = chosenProfile ? choice.model : null;
+  const modelOverride = model?.trim() ?? "";
+  const activeModelName =
+    model === null ? activeProfile?.default_model || "" : modelOverride;
+  const metrics = data?.latestMetrics;
+  const tokenContext = metrics
+    ? `${formatTokenCount(metrics.contextTokens ?? metrics.promptTokens)}${metrics.limitTokens ? ` / ${formatTokenCount(metrics.limitTokens)}` : " tokens"}`
+    : null;
   const latest = runs.data?.items[0];
   const busy = submit.isPending || !!activeRun;
-  async function send() {
-    const message = draft.trim();
-    if (!message || busy) return;
+  const canSend =
+    !!draft.trim() &&
+    !!activeProfile &&
+    !!activeModelName &&
+    !profiles.isPending &&
+    !config.isPending &&
+    !config.isError &&
+    !saveModelChoice.isPending &&
+    !modelChoice &&
+    !modelPickerOpen &&
+    !busy;
+  const stopRun = () => {
+    if (activeRun && !abort.isPending) abort.mutate(activeRun.id);
+  };
+  async function handleSend(text?: string) {
+    const message = (text ?? draft).trim();
+    if (
+      !message ||
+      !activeProfile ||
+      !activeModelName ||
+      busy ||
+      config.isPending ||
+      config.isError ||
+      saveModelChoice.isPending ||
+      modelChoice ||
+      modelPickerOpen
+    )
+      return;
     try {
       await submit.mutateAsync({
         message,
-        ...(profileId ? { profileId } : {}),
-        ...(model.trim() ? { model: model.trim() } : {}),
+        profileId: activeProfile.id,
+        model: activeModelName,
       });
-      setDraft((current) => (current === draft ? "" : current));
+      if (!text) setDraft("");
     } catch {
-      /* Mutation error is rendered beside the composer; keep the draft. */
+      /* Keep the draft; the mutation error is shown below. */
     }
   }
+  const models = useQuery({
+    queryKey: settingsKeys.models(activeProfile?.id ?? ""),
+    queryFn: ({ signal }) => settingsApi.models(activeProfile!.id, signal),
+    enabled: modelPickerOpen && !!activeProfile,
+    staleTime: 60_000,
+  });
+  const modelOptions = [...(models.data ?? [])];
+  for (const id of [activeProfile?.default_model, activeModelName]) {
+    if (id && !modelOptions.some((option) => option.id === id))
+      modelOptions.push({ id, name: id });
+  }
+  const selectModelChoice = (next: ChatModelChoice) => {
+    setModelChoice(next);
+    saveModelChoice.mutate(
+      { profile_id: next.profileId, model: next.model },
+      { onSettled: () => setModelChoice(null) },
+    );
+  };
+  const changeModelPickerOpen = (open: boolean) => {
+    setModelPickerOpen(open);
+    if (open && !saveModelChoice.isPending) saveModelChoice.reset();
+  };
+  const handleRetry = () => {
+    const last = [...messages].reverse().find((m) => m.role === "user");
+    if (last) void handleSend(last.content);
+  };
+  const pickDraft = (text: string) => {
+    setDraft(text);
+    textareaRef.current?.focus();
+  };
   return (
-    <div className="chat-page">
-      <div className="chat-header">
-        <div>
-          <strong>Main</strong>
-          <span className="muted"> · Your local AI workspace</span>
-        </div>
-        <span className="run-status" role="status">
-          {submit.isPending
-            ? "Submitting…"
-            : activeRun?.state.replaceAll("_", " ")}
-        </span>
-        {activeRun ? (
-          <button
-            disabled={abort.isPending}
-            onClick={() => abort.mutate(activeRun.id)}
-          >
-            <Square size={12} />
-            Stop run
-          </button>
-        ) : null}
-      </div>
-      <AsyncContent
-        pending={conversation.isPending}
-        error={!data ? conversation.error : null}
-        retry={conversation.refetch}
-      >
-        {data ? (
-          <>
-            <div
-              className="transcript"
-              ref={transcript}
-              onScroll={() => {
-                const node = transcript.current;
-                if (node)
-                  follow.current =
-                    node.scrollHeight - node.scrollTop - node.clientHeight <
-                    100;
-              }}
-              aria-label="Main conversation"
+    <div className="flex min-h-0 flex-1">
+      <div className="relative flex min-w-0 min-h-0 flex-1 flex-col">
+        {messages.length > 0 && <ChatMascotHeader />}
+        <header className="quiet-header chat-toolbar flex shrink-0 items-center">
+          {workspace && (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className={workspace.sidebarCollapsed ? "" : "md:hidden"}
+              aria-label="Toggle sidebar"
+              onClick={workspace.toggleSidebar}
             >
-              {messages.length ? (
-                messages.map((message) => (
-                  <article
-                    className={`message ${message.role}`}
-                    key={message.id}
+              <QuietIcon name="side" />
+            </Button>
+          )}
+
+          <div className="chat-toolbar-actions ml-auto flex items-center">
+            <Badge variant="secondary" role="status" className="sr-only">
+              {abort.isPending
+                ? "Stopping…"
+                : submit.isPending
+                  ? "Submitting…"
+                  : activeRun
+                    ? activeRun.state.replaceAll("_", " ")
+                    : "Ready"}
+            </Badge>
+            <WorkspaceControls />
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={
+                inspectorVisible ? "Hide Dino settings" : "Show Dino settings"
+              }
+              aria-expanded={inspectorVisible}
+              onClick={() =>
+                isMobile
+                  ? setMobileInspectorOpen((v) => !v)
+                  : setInspectorOpen((v) => !v)
+              }
+            >
+              <QuietIcon name="panelR" />
+            </Button>
+          </div>
+        </header>
+        <AutonomyBanner />
+        <AsyncContent
+          pending={conversation.isPending}
+          error={!data ? conversation.error : null}
+          retry={conversation.refetch}
+        >
+          {data && (
+            <>
+              <div className="relative min-h-0 flex-1 overflow-y-auto">
+                <div className="chat-header-blur" aria-hidden="true" />
+                {messages.length === 0 ? (
+                  data.pendingInputRequests.length === 0 ? (
+                    <EmptyChatState onPick={pickDraft} />
+                  ) : null
+                ) : (
+                  <MessageScrollerProvider
+                    autoScroll
+                    defaultScrollPosition="end"
                   >
-                    <div className="message-author">
-                      {message.role === "user" ? "You" : "Main"}
+                    <MessageScroller>
+                      <MessageScrollerViewport
+                        id="cscroll"
+                        aria-label="Main conversation"
+                      >
+                        <MessageScrollerContent className="chat-transcript mx-auto">
+                          <MessageList
+                            messages={messages}
+                            lastUserIndex={lastUserIndex}
+                            busy={busy}
+                            failed={latest?.state === "failed"}
+                            onEdit={pickDraft}
+                            onRetry={handleRetry}
+                          />
+                          {activeRun && (
+                            <MessageScrollerItem messageId="working">
+                              <WorkingBubble />
+                            </MessageScrollerItem>
+                          )}
+                          {!activeRun && latest?.state === "failed" && (
+                            <MessageScrollerItem messageId="failure">
+                              <FailureBubble
+                                error={latest.error ?? undefined}
+                                onRetry={handleRetry}
+                              />
+                            </MessageScrollerItem>
+                          )}
+                          {data.pendingInputRequests.map((r) => (
+                            <MessageScrollerItem
+                              key={r.requestId}
+                              messageId={r.requestId}
+                            >
+                              <QuestionForm request={r} />
+                            </MessageScrollerItem>
+                          ))}
+                        </MessageScrollerContent>
+                      </MessageScrollerViewport>
+                      <MessageScrollerButton aria-label="Scroll to latest" />
+                    </MessageScroller>
+                  </MessageScrollerProvider>
+                )}
+                {messages.length === 0 &&
+                  data.pendingInputRequests.length > 0 && (
+                    <div className="mx-auto max-w-3xl p-4">
+                      {data.pendingInputRequests.map((r) => (
+                        <QuestionForm key={r.requestId} request={r} />
+                      ))}
                     </div>
-                    <div className="message-content">{message.content}</div>
-                  </article>
-                ))
-              ) : (
-                <EmptyState
-                  title="What shall we work on?"
-                  description="Talk to Main, start a project, or ask your team for help."
-                />
-              )}
-            </div>
-            {conversation.isError ? (
-              <p className="connection-warning" role="status">
-                Connection interrupted. Reconnecting…
-              </p>
-            ) : null}
-            <div className="questions">
-              {data.pendingInputRequests.map((request) => (
-                <QuestionForm key={request.requestId} request={request} />
-              ))}
-            </div>
-            <div className="chat-errors">
-              <ErrorNotice
-                error={
-                  submit.error ??
-                  abort.error ??
-                  (latest?.state === "failed" && latest.error
-                    ? new Error(latest.error)
-                    : null)
-                }
-              />
-            </div>
-            <form
-              className="composer"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void send();
-              }}
-            >
-              <textarea
-                aria-label="Message Main"
-                placeholder="Message Main…"
-                value={draft}
-                onChange={(event) => setDraft(event.target.value)}
-                rows={3}
-                maxLength={100000}
-                onKeyDown={(event) => {
-                  if (
-                    event.key === "Enter" &&
-                    !event.shiftKey &&
-                    !event.nativeEvent.isComposing
-                  ) {
-                    event.preventDefault();
-                    void send();
-                  }
-                }}
-              />
-              <div className="composer-toolbar">
-                <select
-                  aria-label="Provider"
-                  value={profileId}
-                  onChange={(event) => setProfileId(event.target.value)}
-                >
-                  <option value="">Automatic provider</option>
-                  {profiles.data?.map((p) => (
-                    <option value={p.id} key={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  aria-label="Model override"
-                  placeholder="Provider default model"
-                  value={model}
-                  onChange={(event) => setModel(event.target.value)}
-                />
-                <button
-                  className="primary"
-                  disabled={busy || !draft.trim()}
-                  aria-label="Send message"
-                >
-                  <ArrowUp size={17} />
-                  <span>Send</span>
-                </button>
+                  )}
               </div>
-            </form>
-            <p className="composer-hint">
-              Enter to send · Shift + Enter for a new line
-            </p>
-          </>
-        ) : null}
-      </AsyncContent>
+              <div className="chat-composer mx-auto flex w-full shrink-0 flex-col">
+                {conversation.isError && (
+                  <Alert role="status">
+                    <AlertDescription>
+                      Connection interrupted. Reconnecting…
+                    </AlertDescription>
+                  </Alert>
+                )}
+                <ErrorNotice
+                  error={
+                    submit.error ??
+                    abort.error ??
+                    profiles.error ??
+                    config.error ??
+                    saveModelChoice.error ??
+                    (latest?.state === "failed" &&
+                    latest.error &&
+                    !messages.length
+                      ? new Error(latest.error)
+                      : null)
+                  }
+                />
+                <InputGroup>
+                  <InputGroupTextarea
+                    className="max-h-40 overflow-y-auto"
+                    ref={textareaRef}
+                    aria-label="Message RushDino"
+                    placeholder="Message RushDino…"
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
+                    rows={1}
+                    maxLength={100000}
+                    onKeyDown={(e) => {
+                      if (
+                        e.key === "Enter" &&
+                        !e.shiftKey &&
+                        !e.nativeEvent.isComposing
+                      ) {
+                        e.preventDefault();
+                        void handleSend();
+                      }
+                    }}
+                  />
+                  <InputGroupAddon align="block-end">
+                    <InputGroupButton
+                      className="chat-composer-action"
+                      size="icon-sm"
+                      disabled
+                      aria-label="Add skill or file (unavailable in web)"
+                      title="Adding skills and files is not yet available in web"
+                    >
+                      <QuietIcon name="plus" />
+                    </InputGroupButton>
+                    {tokenContext && (
+                      <InputGroupText
+                        className="chat-context"
+                        aria-label={`Context usage: ${tokenContext}`}
+                        title="Reported by the provider for the latest turn"
+                      >
+                        <span
+                          className="chat-context-ring"
+                          aria-hidden="true"
+                          style={{
+                            background: `conic-gradient(var(--muted-foreground) ${metrics?.limitTokens ? Math.min(100, Math.max(0, ((metrics.contextTokens ?? metrics.promptTokens) / metrics.limitTokens) * 100)) : 0}%, var(--border) 0)`,
+                          }}
+                        />
+                        {tokenContext}
+                      </InputGroupText>
+                    )}
+                    <Popover
+                      open={modelPickerOpen}
+                      onOpenChange={(open) => changeModelPickerOpen(open)}
+                    >
+                      <PopoverTrigger
+                        render={
+                          <InputGroupButton
+                            ref={modelTriggerRef}
+                            disabled={
+                              config.isPending ||
+                              config.isError ||
+                              saveModelChoice.isPending
+                            }
+                            className="chat-model ml-auto rounded-full text-xs"
+                            aria-label={
+                              activeModelName
+                                ? `Model: ${activeModelName}`
+                                : "Choose a model or connect a provider"
+                            }
+                          />
+                        }
+                      >
+                        <QuietIcon name="chip" data-icon="inline-start" />
+                        <span className="max-w-40 truncate">
+                          {activeModelName ||
+                            (profiles.isPending || config.isPending
+                              ? "Loading model…"
+                              : "Connect a provider")}
+                        </span>
+                        <QuietIcon name="chevD" data-icon="inline-end" />
+                      </PopoverTrigger>
+                      <PopoverContent
+                        side="top"
+                        align="end"
+                        className="w-80"
+                        id="model-picker"
+                      >
+                        <PopoverTitle>Model for this chat</PopoverTitle>
+                        {profiles.isPending ? (
+                          <p role="status">Loading provider profiles…</p>
+                        ) : profiles.isError ? (
+                          <>
+                            <ErrorNotice error={profiles.error} />
+                            <Button
+                              variant="outline"
+                              onClick={() => void profiles.refetch()}
+                            >
+                              Retry loading profiles
+                            </Button>
+                          </>
+                        ) : activeProfile ? (
+                          <FieldGroup>
+                            <Field>
+                              <FieldLabel htmlFor="chat-profile">
+                                Provider profile
+                              </FieldLabel>
+                              <NativeSelect
+                                id="chat-profile"
+                                disabled={
+                                  saveModelChoice.isPending ||
+                                  config.isPending ||
+                                  config.isError
+                                }
+                                className="w-full"
+                                value={activeProfile.id}
+                                onChange={(e) => {
+                                  selectModelChoice({
+                                    profileId: e.target.value,
+                                    model: null,
+                                  });
+                                }}
+                              >
+                                {profiles.data?.map((p) => (
+                                  <NativeSelectOption key={p.id} value={p.id}>
+                                    {p.name}
+                                  </NativeSelectOption>
+                                ))}
+                              </NativeSelect>
+                            </Field>
+                            <Field>
+                              <FieldLabel htmlFor="chat-model">
+                                Model
+                              </FieldLabel>
+                              <NativeSelect
+                                id="chat-model"
+                                className="w-full"
+                                disabled={
+                                  saveModelChoice.isPending ||
+                                  config.isPending ||
+                                  config.isError
+                                }
+                                value={activeModelName}
+                                onChange={(e) =>
+                                  selectModelChoice({
+                                    profileId: activeProfile.id,
+                                    model: e.target.value,
+                                  })
+                                }
+                              >
+                                {modelOptions.map((option) => (
+                                  <NativeSelectOption
+                                    key={option.id}
+                                    value={option.id}
+                                  >
+                                    {option.name || option.id}
+                                  </NativeSelectOption>
+                                ))}
+                              </NativeSelect>
+                              <FieldDescription>
+                                {models.isFetching
+                                  ? "Loading models…"
+                                  : saveModelChoice.isPending
+                                    ? "Saving to server…"
+                                    : model === null
+                                      ? `Using profile default: ${activeProfile.default_model || "not set"}`
+                                      : "Saved on the server."}
+                              </FieldDescription>
+                              {models.isError && (
+                                <>
+                                  <ErrorNotice error={models.error} />
+                                  <Button
+                                    variant="outline"
+                                    onClick={() => void models.refetch()}
+                                  >
+                                    Retry loading models
+                                  </Button>
+                                </>
+                              )}
+                            </Field>
+                            <Button
+                              variant="outline"
+                              disabled={
+                                model === null ||
+                                saveModelChoice.isPending ||
+                                config.isPending ||
+                                config.isError
+                              }
+                              onClick={() => {
+                                selectModelChoice({
+                                  profileId: activeProfile.id,
+                                  model: null,
+                                });
+                              }}
+                            >
+                              Use profile default
+                            </Button>
+                          </FieldGroup>
+                        ) : (
+                          <p>No provider profiles are configured.</p>
+                        )}
+                        <Button
+                          variant="ghost"
+                          onClick={() => {
+                            changeModelPickerOpen(false);
+                            navigate("/settings?section=providers");
+                          }}
+                        >
+                          Manage providers…
+                        </Button>
+                      </PopoverContent>
+                    </Popover>
+                    <InputGroupButton
+                      className="chat-composer-action chat-mic"
+                      size="icon-sm"
+                      disabled
+                      aria-label="Start dictation (unavailable in web)"
+                      title="Dictation is not yet available in web"
+                    >
+                      <QuietIcon name="mic" />
+                    </InputGroupButton>
+                    {activeRun ? (
+                      <InputGroupButton
+                        className="chat-send"
+                        variant="destructive"
+                        size="icon-sm"
+                        disabled={abort.isPending}
+                        onClick={stopRun}
+                        aria-label={
+                          abort.isPending ? "Stopping run" : "Stop run"
+                        }
+                      >
+                        {abort.isPending ? (
+                          <Spinner />
+                        ) : (
+                          <QuietIcon name="stop" />
+                        )}
+                      </InputGroupButton>
+                    ) : (
+                      <InputGroupButton
+                        className="chat-send"
+                        variant="default"
+                        size="icon-sm"
+                        disabled={!canSend}
+                        onClick={() => void handleSend()}
+                        aria-label={
+                          submit.isPending ? "Sending message" : "Send message"
+                        }
+                      >
+                        {submit.isPending ? (
+                          <Spinner />
+                        ) : (
+                          <QuietIcon name="up" />
+                        )}
+                      </InputGroupButton>
+                    )}
+                  </InputGroupAddon>
+                </InputGroup>
+                <p
+                  className={`chat-hint text-muted-foreground ${draft.trim() || busy ? "" : "invisible"}`}
+                >
+                  {busy
+                    ? "Reply in progress · use Stop to cancel"
+                    : "↩ send · ⇧↩ newline"}
+                </p>
+              </div>
+            </>
+          )}
+        </AsyncContent>
+      </div>
+      <ChatInspector
+        open={inspectorVisible}
+        activeProfile={activeProfile}
+        activeModel={activeModelName}
+        onOpenModelPicker={() => {
+          if (isMobile) setMobileInspectorOpen(false);
+          changeModelPickerOpen(true);
+        }}
+        onClose={closeInspector}
+      />
     </div>
   );
+}
+
+function formatTokenCount(count: number): string {
+  const safeCount = Math.max(0, count);
+  return new Intl.NumberFormat(undefined, {
+    notation: "compact",
+    maximumFractionDigits: 1,
+  }).format(safeCount);
+}
+
+function localDateKey(date: Date): string {
+  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+}
+
+function formatDateSeparator(isoString: string, today: Date): string | null {
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return null;
+
+  const todayKey = localDateKey(today);
+  if (localDateKey(date) === todayKey) return "Today";
+
+  const yesterday = new Date(today);
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (localDateKey(date) === localDateKey(yesterday)) return "Yesterday";
+
+  const options: Intl.DateTimeFormatOptions = { month: "long", day: "numeric" };
+  if (date.getFullYear() !== today.getFullYear()) options.year = "numeric";
+  return new Intl.DateTimeFormat(undefined, options).format(date);
+}
+
+function MessageList({
+  messages,
+  lastUserIndex,
+  busy,
+  failed,
+  onEdit,
+  onRetry,
+}: {
+  messages: Message[];
+  lastUserIndex: number;
+  busy: boolean;
+  failed: boolean;
+  onEdit: (content: string) => void;
+  onRetry: () => void;
+}) {
+  const today = new Date();
+  let previous: string | null = null;
+  return messages.map((message, index) => {
+    const date = new Date(message.created_at);
+    const key = Number.isNaN(date.getTime()) ? null : localDateKey(date);
+    const separator =
+      key && key !== previous
+        ? formatDateSeparator(message.created_at, today)
+        : null;
+    if (key) previous = key;
+    return (
+      <Fragment key={message.id}>
+        {separator && (
+          <MessageScrollerItem messageId={`date-${message.id}`}>
+            <Marker className="justify-center text-xs">
+              <MarkerContent>{separator}</MarkerContent>
+            </Marker>
+          </MessageScrollerItem>
+        )}
+        <MessageScrollerItem
+          messageId={message.id}
+          scrollAnchor={message.role === "user"}
+        >
+          {message.role === "user" ? (
+            <UserTurn
+              message={message}
+              onEdit={!busy && index === lastUserIndex ? onEdit : undefined}
+            />
+          ) : (
+            <AgentTurn
+              message={message}
+              onRetry={
+                !busy && !failed && index === messages.length - 1
+                  ? onRetry
+                  : undefined
+              }
+            />
+          )}
+        </MessageScrollerItem>
+      </Fragment>
+    );
+  });
 }
