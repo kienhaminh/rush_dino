@@ -5,7 +5,7 @@ license: MIT; adapted from Matt Pocock's skills, see NOTICE.md
 metadata:
   author: RushDino
   version: "1"
-  audience: pm
+  audience: main
   source: mattpocock/skills domain-modeling
 allowed-tools: read write edit library_search
 ---

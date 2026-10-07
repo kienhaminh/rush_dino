@@ -123,8 +123,16 @@ fn workflow_reply(llm: &Llm, request: &Value) -> String {
 /// Requests without tools are Workflow nodes or Knowledge extraction (no facts).
 async fn recorded_llm(State(llm): State<Llm>, Json(body): Json<Value>) -> Response {
     let limited = llm.rate_limit_system_with.lock().unwrap().clone();
-    let system = body["messages"][0]["content"].as_str().unwrap_or_default();
-    if limited.is_some_and(|marker| system.contains(&marker)) {
+    if limited.is_some_and(|marker| {
+        body["messages"].as_array().is_some_and(|messages| {
+            messages.iter().any(|message| {
+                matches!(message["role"].as_str(), Some("system" | "developer"))
+                    && message["content"]
+                        .as_str()
+                        .is_some_and(|content| content.contains(&marker))
+            })
+        })
+    }) {
         return (StatusCode::TOO_MANY_REQUESTS, "slow down").into_response();
     }
     recorded_reply(llm, body).await.into_response()
@@ -399,16 +407,22 @@ impl ToolHarness {
         let message = message.to_string();
         let project_id: Option<String> = if project_session == "desktop" {
             None
+        } else if let Some(project_id) = project_session.strip_prefix("project-main-") {
+            sqlx::query_scalar("SELECT id FROM projects WHERE id = ?")
+                .bind(project_id)
+                .fetch_optional(self.state.pool().as_ref())
+                .await
+                .expect("resolve Project coordinator owner")
         } else {
-            sqlx::query_scalar("SELECT project_id FROM project_pm WHERE session_id = ?")
+            sqlx::query_scalar("SELECT project_id FROM conversations WHERE id = ?")
                 .bind(project_session)
                 .fetch_optional(self.state.pool().as_ref())
                 .await
-                .expect("resolve Project PM owner")
+                .expect("resolve Project conversation owner")
         };
         assert!(
             project_session == "desktop" || project_id.is_some(),
-            "unknown Project PM session {project_session}"
+            "unknown Project conversation {project_session}"
         );
         let request_start = self.requests.lock().unwrap().len();
         let mut payload = json!({"message": message, "conversationId": "desktop"});
@@ -446,16 +460,11 @@ impl ToolHarness {
         request
     }
 
-    /// Returns the Project ID and its PM's isolated transcript/session ID.
+    /// Returns the Project ID and its isolated Main coordinator session ID.
     pub async fn create_project(&self, name: &str) -> (String, String) {
         let project = self.api.post("/api/projects", json!({"name": name})).await;
         let project_id = project["id"].as_str().expect("project id").to_owned();
-        let pm_session_id: String =
-            sqlx::query_scalar("SELECT session_id FROM project_pm WHERE project_id = ?")
-                .bind(&project_id)
-                .fetch_one(self.state.pool().as_ref())
-                .await
-                .expect("Project PM session");
-        (project_id, pm_session_id)
+        let main_session_id = format!("project-main-{project_id}");
+        (project_id, main_session_id)
     }
 }

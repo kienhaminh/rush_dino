@@ -119,12 +119,12 @@ impl AgentEngine {
                     AND (root.project_id IS NULL OR root.project_id=c.project_id) \
                     AND (r.source IS NULL OR r.source=c.source \
                          OR (c.source='background' AND r.source='ui_action'))) \
-                 OR (rp.run_id IS NOT NULL AND r.source='project_pm' AND c.kind='agent' \
-                    AND c.id=rp.session_id AND root.name='Project PM' \
+                 OR (rp.run_id IS NOT NULL AND r.source IN ('project_pm','project_main') AND c.kind='agent' \
+                    AND c.id=rp.session_id AND ((r.source='project_pm' AND root.name='Project PM') \
+                    OR (r.source='project_main' AND rp.agent_id='main' AND root.name='Project Main')) \
                     AND (origin.id='desktop' \
                          OR (origin.source='background' AND origin.project_id=rp.project_id)) \
                     AND root.agent_id=rp.agent_id AND root.project_id=rp.project_id \
-                    AND EXISTS (SELECT 1 FROM project_pm pm WHERE pm.project_id=rp.project_id AND pm.agent_id=rp.agent_id AND pm.session_id=rp.session_id) \
                     AND EXISTS (SELECT 1 FROM project_requests pr WHERE pr.run_id=r.id))) \
                AND ((r.input_text IS NOT NULL AND length(trim(r.input_text)) > 0) \
                     OR (r.output_text IS NOT NULL AND length(trim(r.output_text)) > 0)) \

@@ -3,7 +3,7 @@ import Lottie
 import RushDinoCore
 import SwiftUI
 
-/// The agents a new workspace starts with, in the order the server lists them; Rex manages Projects.
+/// The agents a new workspace starts with, in the order the server lists them; Rex advises Main on coordination.
 private let starterTeam = ["ankylo", "bronto", "parasaur", "rex", "stego", "triceratops"]
 
 func herdRoundTrip(_ api: APIClient) async throws {

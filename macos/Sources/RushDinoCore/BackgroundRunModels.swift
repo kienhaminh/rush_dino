@@ -81,6 +81,10 @@ public struct BackgroundRun: Decodable, Identifiable, Hashable, Sendable {
 }
 
 extension BackgroundRun {
+    public var sourceConversationID: String? {
+        source == "project_main" ? parentSessionId : (sessionId ?? conversationId)
+    }
+
     public var isActive: Bool {
         ["queued", "running", "awaiting_input", "awaiting_approval", "blocked", "initializing"].contains(state.lowercased())
     }

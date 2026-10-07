@@ -263,6 +263,20 @@ impl InboxDispatcher {
                     .then(|| row.get::<String, _>("queue_key"))
             })
             .collect::<Vec<_>>();
+        if self.projects.is_some() {
+            let project_main_queues: Vec<String> = sqlx::query_scalar(
+                "SELECT DISTINCT m.queue_key FROM agent_messages m \
+                 JOIN project_requests q ON q.message_id=m.id \
+                 JOIN runtime_run_projects rp ON rp.run_id=q.run_id \
+                 JOIN runtime_runs r ON r.id=rp.run_id \
+                 WHERE m.state='pending' AND m.to_agent='main' \
+                   AND rp.agent_id='main' AND r.source='project_main' \
+                   AND r.state NOT IN ('completed','failed','aborted')",
+            )
+            .fetch_all(self.turn.conversation.pool().as_ref())
+            .await?;
+            queue_keys.extend(project_main_queues);
+        }
         queue_keys.sort();
         queue_keys.dedup();
         Ok(queue_keys)
@@ -285,11 +299,12 @@ impl InboxDispatcher {
                 break;
             };
             let agent_id = message.to_agent.clone();
-            if self
-                .safety
-                .auto_pause
-                .is_paused(crate::safety::ItemKind::Agent, &agent_id)
-                .await?
+            if agent_id != "main"
+                && self
+                    .safety
+                    .auto_pause
+                    .is_paused(crate::safety::ItemKind::Agent, &agent_id)
+                    .await?
             {
                 self.store.requeue(&message.id).await?;
                 break;

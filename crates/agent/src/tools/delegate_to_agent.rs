@@ -77,6 +77,7 @@ pub struct DelegateToAgentTool {
     /// Weak reference prevents a retain-cycle with SessionToolContext that indirectly
     /// owns this tool via the tool pool.
     pub session_ctx: Weak<SessionToolContext>,
+    pub skill_manager: Arc<crate::skill_manager::SkillManager>,
     pub task_memory: Arc<AgentTaskMemory>,
     pub conversation: Arc<ConversationManager>,
     /// Home directory (~/.rushdino) used to create per-agent workspace dirs.
@@ -167,32 +168,64 @@ impl Tool for DelegateToAgentTool {
         }
 
         let project_actor = if let Some(project_id) = project.as_deref() {
-            let pm = self
-                .project_team
-                .pm(project_id)
-                .await?
-                .ok_or_else(|| AppError::Validation("Project has no assigned PM".into()))?;
             let run_id = parent_ctx.run_id.as_deref().ok_or_else(|| {
                 AppError::Validation("Project delegation requires an active Project run".into())
             })?;
-            if self
-                .project_team
-                .pm_for_run(project_id, &pm.agent_id, run_id)
-                .await?
-                .is_none()
-            {
+            if parent_ctx.delegation_depth != 0 {
                 return Err(AppError::Validation(
-                    "Project delegation requires a run assigned to this Project".into(),
+                    "Only Main or an active legacy Project PM may delegate Project work".into(),
                 ));
             }
-            let parent_agent_session = self
-                .project_team
-                .session_for_agent(project_id, &parent_ctx.actor_id)
-                .await?
-                .ok_or_else(|| {
-                    AppError::Validation("delegating agent is outside the current Project".into())
-                })?;
-            Some((pm, run_id.to_owned(), parent_agent_session))
+            if parent_ctx.actor_id == "main" {
+                let expected_session = crate::project_requests::project_main_session_id(project_id);
+                if parent_ctx.session_id.as_deref() != Some(expected_session.as_str())
+                    || parent_ctx.conversation_id.as_deref() != Some(expected_session.as_str())
+                {
+                    return Err(AppError::Validation(
+                        "Project delegation requires Main's active Project coordinator".into(),
+                    ));
+                }
+                Some((
+                    None,
+                    project_id.to_owned(),
+                    run_id.to_owned(),
+                    expected_session,
+                ))
+            } else {
+                let pm = self
+                    .project_team
+                    .pm(project_id)
+                    .await?
+                    .filter(|pm| pm.agent_id == parent_ctx.actor_id && pm.state == "ready")
+                    .ok_or_else(|| {
+                        AppError::Validation(
+                            "Project delegation requires Main or its active legacy PM".into(),
+                        )
+                    })?;
+                if self
+                    .project_team
+                    .pm_for_run(project_id, &pm.agent_id, run_id)
+                    .await?
+                    .is_none()
+                {
+                    return Err(AppError::Validation(
+                        "Legacy PM delegation requires its active Project run".into(),
+                    ));
+                }
+                let parent_session = self
+                    .project_team
+                    .session_for_agent(project_id, &parent_ctx.actor_id)
+                    .await?
+                    .ok_or_else(|| {
+                        AppError::Validation("legacy PM is outside this Project".into())
+                    })?;
+                Some((
+                    Some(pm),
+                    project_id.to_owned(),
+                    run_id.to_owned(),
+                    parent_session,
+                ))
+            }
         } else {
             None
         };
@@ -207,12 +240,21 @@ impl Tool for DelegateToAgentTool {
             .upgrade()
             .ok_or_else(|| AppError::Agent("session context unavailable".to_owned()))?;
 
+        if project.is_some() {
+            crate::tools::agent_team::validate_project_specialist_capabilities(
+                &registry,
+                &self.skill_manager,
+                template.tools.as_deref(),
+                template.skills.as_deref(),
+            )?;
+        }
+
         let caller = parent_ctx.conversation_id.as_deref().ok_or_else(|| {
             AppError::Validation("delegation needs a calling conversation".to_owned())
         })?;
         let project_parent_session = project_actor
             .as_ref()
-            .map(|(_, _, session_id)| session_id.as_str());
+            .map(|(_, _, _, session_id)| session_id.as_str());
         let binding = self
             .epochs
             .conversation_binding(project_parent_session.unwrap_or(caller))
@@ -221,24 +263,25 @@ impl Tool for DelegateToAgentTool {
                 AppError::Validation(format!("conversation {caller} has no bound epoch"))
             })?;
         let (mut epoch, variant) = (binding.epoch, binding.variant);
-        let project_member = if let (Some(project_id), Some((pm, run_id, parent_session_id))) =
-            (project.as_deref(), project_actor.as_ref())
-        {
-            Some(
-                self.project_team
-                    .register_specialist(crate::project_team::ProjectAgentRegistration {
-                        project_id,
-                        pm,
-                        run_id,
-                        actor_agent_id: &parent_ctx.actor_id,
-                        actor_session_id: parent_session_id,
-                        agent_id: agent_name,
-                    })
-                    .await?,
-            )
-        } else {
-            None
-        };
+        let project_member =
+            if let (Some(project_id), Some((legacy_pm, _, run_id, parent_session_id))) =
+                (project.as_deref(), project_actor.as_ref())
+            {
+                Some(
+                    self.project_team
+                        .register_specialist(crate::project_team::ProjectAgentRegistration {
+                            project_id,
+                            legacy_pm: legacy_pm.as_ref(),
+                            run_id,
+                            actor_agent_id: &parent_ctx.actor_id,
+                            actor_session_id: parent_session_id,
+                            agent_id: agent_name,
+                        })
+                        .await?,
+                )
+            } else {
+                None
+            };
         let conv_id_str = project_member
             .as_ref()
             .map(|member| member.session_id.clone())
@@ -249,6 +292,21 @@ impl Tool for DelegateToAgentTool {
                 &format!("{agent_name}: {}", title_from(task)),
             )
             .await?;
+        if let Some(project_id) = project.as_deref() {
+            let bound = sqlx::query(
+                "UPDATE conversations SET project_id=? WHERE id=? AND owner_id='local' AND kind='agent' AND source='agent' AND (project_id IS NULL OR project_id=?)",
+            )
+            .bind(project_id)
+            .bind(&conv_id_str)
+            .bind(project_id)
+            .execute(self.conversation.pool().as_ref())
+            .await?;
+            if bound.rows_affected() != 1 {
+                return Err(AppError::Conflict(
+                    "Could not bind specialist conversation to Project".into(),
+                ));
+            }
+        }
         let parent_session = project_parent_session
             .or(parent_ctx.session_id.as_deref())
             .or(parent_ctx.conversation_id.as_deref());
@@ -649,6 +707,7 @@ mod tests {
             // Dead weak references — tests do not reach run_react_loop.
             registry: Weak::new(),
             session_ctx: Weak::new(),
+            skill_manager: Arc::new(crate::skill_manager::SkillManager::new(dir.join("skills"))),
             task_memory: Arc::new(AgentTaskMemory::new(dir.to_owned())),
             conversation: Arc::new(ConversationManager::new(pool.clone())),
             home_dir: dir.to_owned(),
@@ -713,6 +772,7 @@ mod tests {
             // Dead weak references — tests do not reach run_react_loop.
             registry: Weak::new(),
             session_ctx: Weak::new(),
+            skill_manager: Arc::new(crate::skill_manager::SkillManager::new(dir.join("skills"))),
             task_memory: Arc::new(crate::agent_task_memory::AgentTaskMemory::new(dir.clone())),
             conversation: Arc::new(ConversationManager::new(pool.clone())),
             home_dir: dir.clone(),

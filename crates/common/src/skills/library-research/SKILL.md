@@ -5,7 +5,7 @@ license: MIT; adapted from Matt Pocock's skills, see NOTICE.md
 metadata:
   author: RushDino
   version: "1"
-  audience: pm
+  audience: main
   source: mattpocock/skills research
 allowed-tools: library_search read glob grep web_search web_fetch write
 ---
@@ -25,7 +25,7 @@ Every later step cites a path from this list. When the list is empty, say so; a 
 
 ## Resolve conflicts
 
-When two Documents disagree, or a Document disagrees with the request, the conflict is the finding. Ask the operator with `request_user_input` which one holds before acting. A delegated agent returns the conflict to the PM as its result instead.
+When two Documents disagree, or a Document disagrees with the request, the conflict is the finding. Ask the operator with `request_user_input` which one holds before acting. A delegated agent returns the conflict to Main as its result instead.
 
 ## Capture a research note
 

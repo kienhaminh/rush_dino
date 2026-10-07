@@ -44,7 +44,7 @@ impl Tool for SpawnAgentTool {
     }
 
     fn description(&self) -> &str {
-        "Main creates global teammates. Project PMs reuse the shared agent definitions and cannot create Project-specific agent templates. Use this when Main needs a reusable agent definition."
+        "Main creates global teammates when the user requests team changes. Project work reuses the shared agent definitions. Use this when Main needs a reusable agent definition."
     }
 
     fn parameters(&self) -> Value {
@@ -99,9 +99,14 @@ impl Tool for SpawnAgentTool {
 
     async fn execute(&self, args: Value) -> Result<String> {
         let actor = authorize_team_actor(&self.project_team).await?;
-        if matches!(&actor, TeamActor::ProjectPm(_)) {
+        if matches!(&actor, TeamActor::ProjectPm(_))
+            || matches!(
+                crate::project_scope::current(),
+                Some(crate::project_scope::ProjectScope::Project(_))
+            )
+        {
             return Err(AppError::Validation(
-                "Project PMs reuse global agents and cannot create agent definitions".into(),
+                "Project work reuses global agents and cannot create agent definitions".into(),
             ));
         }
         let name = args

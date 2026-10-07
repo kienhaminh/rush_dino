@@ -17,7 +17,7 @@ A separate conversation for a UI action, preserving Main's draft, selection, tra
 _Avoid_: Hidden chat, side chat
 
 **Project**:
-Ongoing work with its own folders, Library, PM session, shared Agent assignments, Playbooks and runs.
+Ongoing work with its own folders, Library, scoped Main session, shared Agents, Playbooks and runs.
 
 **PM**:
 A shared Agent assigned to a Project's persistent session: reads its documents and state, evaluates requests, delegates to shared specialists, builds or reuses Workflows and reports to Main or the originating Background session.
@@ -61,7 +61,7 @@ _Avoid_: Plan, dynamic plan
 A named graph with an input schema and immutable versions. Each run validates its input and copies a fixed template version into a new Workflow.
 
 **Agent session**:
-An isolated conversation and tool execution context using a shared Agent definition. Project PM sessions persist; Workflow sessions belong to one node attempt.
+An isolated conversation and tool execution context using a shared Agent definition. Project Main sessions persist; Workflow sessions belong to one node attempt.
 
 **Playbook**:
 A versioned reusable process of required Stages, Gates, criteria and input slots constraining a Workflow (planned; ADR 0002).

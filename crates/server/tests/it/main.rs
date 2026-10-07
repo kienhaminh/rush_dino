@@ -62,6 +62,7 @@ mod project_learning;
 mod project_library;
 mod project_library_uploads;
 mod project_pm;
+mod project_retirement;
 mod project_spec_retirement;
 mod project_specs;
 mod project_workflow_specs;

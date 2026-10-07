@@ -180,6 +180,7 @@ pub fn build_engine_deps(
         broadcast: broadcast_tx.clone(),
         provider: crate::spend::provider_label(&provider).to_owned(),
         model: provider.model().to_owned(),
+        model_selection: config.model_selection,
         agents: agent_manager.clone(),
         safety: safety.clone(),
     });
@@ -357,6 +358,7 @@ pub fn build_engine_deps(
             config: config.clone(),
             registry: Arc::downgrade(&registry),
             session_ctx: weak.clone(),
+            skill_manager: skills.clone(),
             task_memory: task_memory.clone(),
             conversation: conversation.clone(),
             home_dir: home_dir.clone(),

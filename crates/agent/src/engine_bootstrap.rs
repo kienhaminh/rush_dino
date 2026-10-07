@@ -117,6 +117,7 @@ pub fn system_prompt_params(
             name: a.name.clone(),
             description: a.description.clone(),
             icon: a.icon.clone(),
+            claim_tags: a.claim_tags.clone(),
         })
         .collect();
 

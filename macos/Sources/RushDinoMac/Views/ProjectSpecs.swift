@@ -37,7 +37,7 @@ struct ProjectSpecsList: View {
                     .padding(.bottom, 6)
             }
             if specs.isEmpty {
-                Text("No Specs yet. The PM drafts one when a request changes a feature or area, or generates them on request.")
+                Text("No Specs yet. Main and the team draft one when a request changes a feature or area, or generates them on request.")
                     .font(.system(size: Theme.secondary))
                     .foregroundStyle(Theme.textMuted)
                     .padding(.vertical, 6)

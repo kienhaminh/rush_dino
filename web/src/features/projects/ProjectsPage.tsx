@@ -25,7 +25,7 @@ export function ProjectsPage() {
     <div className="page">
       <PageHeading
         title="Projects"
-        subtitle="Persistent workspaces, each with its own PM and team."
+        subtitle="Persistent workspaces, coordinated by Main with teammates selected by role."
       >
         <Button type="button" onClick={() => setCreating(true)}>
           <Plus data-icon="inline-start" />

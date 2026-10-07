@@ -74,8 +74,7 @@ export function ProjectPage() {
                   label="Workspace"
                   value={project.path || "Managed by RushDino"}
                 />
-                <DetailRow label="Project manager" value={project.pmAgentId} />
-                <DetailRow label="PM state" value={project.pmState} />
+                <DetailRow label="Coordination" value="Main · teammates selected by role" />
                 <DetailRow
                   label="Daily spend cap"
                   value={

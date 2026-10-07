@@ -8,7 +8,7 @@
 //! - evidence loses source snapshots, hashes, trace/conversation/Epoch provenance, or redaction;
 //! - analysis gains tools or mutates project guidance/configuration while reviewing;
 //! - empty input calls the provider, malformed output is stored as a clean review, or concurrent scans race.
-//! - Project PM runs lose project/origin/agent provenance or forged trace attribution enters either corpus.
+//! - Project Main runs lose project/origin/agent provenance or forged trace attribution enters either corpus.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/project_learning.json` for repeatable API evidence.
 use crate::support::{self, server::write_artifact, signed, signed::Signed};
@@ -649,7 +649,7 @@ async fn empty_projects_skip_inference_and_real_completed_chat_enters_the_corpus
         "empty/unknown Projects never trigger inference"
     );
     let foreign_project = api
-        .post("/api/projects", json!({"name":"Foreign PM Project"}))
+        .post("/api/projects", json!({"name":"Foreign Main Project"}))
         .await;
     let foreign_project = foreign_project["id"].as_str().unwrap().to_owned();
     let (status, run) = api
@@ -679,7 +679,7 @@ async fn empty_projects_skip_inference_and_real_completed_chat_enters_the_corpus
                  JOIN project_requests pr ON pr.run_id=r.id \
                  JOIN trace_spans t ON t.trace_id=r.trace_id \
                  WHERE r.id=? AND rp.project_id=? AND rp.origin_conversation_id='desktop' \
-                   AND t.parent_span_id IS NULL AND t.kind='request' AND t.name='Project PM' \
+                   AND t.parent_span_id IS NULL AND t.kind='request' AND t.name='Project Main' \
                    AND t.status='ok' AND t.project_id=rp.project_id AND t.agent_id=rp.agent_id \
                    AND t.conversation_id=rp.origin_conversation_id AND t.epoch_id IS NOT NULL",
             )
@@ -695,53 +695,56 @@ async fn empty_projects_skip_inference_and_real_completed_chat_enters_the_corpus
         }
     })
     .await
-    .expect("completed Project PM request, assignment, and correctly attributed root trace flush");
-    let (pm_agent,): (String,) =
+    .expect(
+        "completed Project Main request, assignment, and correctly attributed root trace flush",
+    );
+    let (coordinator_agent,): (String,) =
         sqlx::query_as("SELECT agent_id FROM runtime_run_projects WHERE run_id=?")
             .bind(&id)
             .fetch_one(&pool)
             .await
             .unwrap();
+    assert_eq!(coordinator_agent, "main");
     *mock.content.lock().unwrap() = json!({"findings":[{
         "category":"non_compliance",
-        "title":"Project PM output appears in the review corpus",
-        "explanation":"A completed Project PM trace provides scoped evidence.",
-        "suggestion":"Review Project PM output before closing the request.",
+        "title":"Project Main output appears in the review corpus",
+        "explanation":"A completed Project Main trace provides scoped evidence.",
+        "suggestion":"Review Project Main output before closing the request.",
         "evidence":[{"sourceId":format!("run:{id}:output"),"quote":"Repeatedly skip the required release review"}]
     }]}).to_string();
     let (status, actual) = api.call(Method::POST, &endpoint, Some(json!({}))).await;
     assert_eq!(status, StatusCode::CREATED, "{actual}");
     assert_eq!(
         actual["analyzedEpisodes"], 1,
-        "a completed Project PM run must enter its Project corpus: {actual}"
+        "a completed Project Main run must enter its Project corpus: {actual}"
     );
-    let pm_finding = actual["findings"]
+    let main_finding = actual["findings"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|finding| finding["title"] == "Project PM output appears in the review corpus")
-        .expect("supported PM output finding");
-    let pm_evidence = &pm_finding["evidence"][0];
-    assert_eq!(pm_evidence["runId"], id);
-    assert_eq!(pm_evidence["conversationId"], "desktop");
-    assert_eq!(pm_evidence["projectId"], project);
-    assert_eq!(pm_evidence["agentId"], pm_agent);
+        .find(|finding| finding["title"] == "Project Main output appears in the review corpus")
+        .expect("supported Main output finding");
+    let main_evidence = &main_finding["evidence"][0];
+    assert_eq!(main_evidence["runId"], id);
+    assert_eq!(main_evidence["conversationId"], "desktop");
+    assert_eq!(main_evidence["projectId"], project);
+    assert_eq!(main_evidence["agentId"], coordinator_agent);
 
     let (status, system_report) = api
         .call(Method::POST, "/api/learning-reviews", Some(json!({})))
         .await;
     assert_eq!(status, StatusCode::CREATED, "{system_report}");
     assert_eq!(system_report["analyzedEpisodes"], 1, "{system_report}");
-    let system_pm_finding = system_report["findings"]
+    let system_main_finding = system_report["findings"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|finding| finding["title"] == "Project PM output appears in the review corpus")
-        .expect("system review includes matching PM evidence");
-    let system_pm_evidence = &system_pm_finding["evidence"][0];
-    assert_eq!(system_pm_evidence["conversationId"], "desktop");
-    assert_eq!(system_pm_evidence["projectId"], project);
-    assert_eq!(system_pm_evidence["agentId"], pm_agent);
+        .find(|finding| finding["title"] == "Project Main output appears in the review corpus")
+        .expect("system review includes matching Main evidence");
+    let system_main_evidence = &system_main_finding["evidence"][0];
+    assert_eq!(system_main_evidence["conversationId"], "desktop");
+    assert_eq!(system_main_evidence["projectId"], project);
+    assert_eq!(system_main_evidence["agentId"], coordinator_agent);
     let inference_requests_before_forged_scope_checks = mock.requests.lock().unwrap().len();
 
     sqlx::query("UPDATE trace_spans SET project_id=? WHERE trace_id=(SELECT trace_id FROM runtime_runs WHERE id=?) AND parent_span_id IS NULL")
@@ -758,7 +761,7 @@ async fn empty_projects_skip_inference_and_real_completed_chat_enters_the_corpus
             "forged root project: {report}"
         );
     }
-    sqlx::query("UPDATE trace_spans SET project_id=?,agent_id='forged-pm' WHERE trace_id=(SELECT trace_id FROM runtime_runs WHERE id=?) AND parent_span_id IS NULL")
+    sqlx::query("UPDATE trace_spans SET project_id=?,agent_id='forged-main' WHERE trace_id=(SELECT trace_id FROM runtime_runs WHERE id=?) AND parent_span_id IS NULL")
         .bind(&project)
         .bind(&id)
         .execute(&pool)
@@ -770,7 +773,7 @@ async fn empty_projects_skip_inference_and_real_completed_chat_enters_the_corpus
         assert_eq!(report["analyzedEpisodes"], 0, "forged root agent: {report}");
     }
     sqlx::query("UPDATE trace_spans SET agent_id=?,conversation_id=? WHERE trace_id=(SELECT trace_id FROM runtime_runs WHERE id=?) AND parent_span_id IS NULL")
-        .bind(&pm_agent)
+        .bind(&coordinator_agent)
         .bind(&conversation)
         .bind(&id)
         .execute(&pool)
@@ -800,13 +803,13 @@ async fn empty_projects_skip_inference_and_real_completed_chat_enters_the_corpus
         assert_eq!(status, StatusCode::CREATED, "{route}: {report}");
         assert_eq!(
             report["analyzedEpisodes"], 0,
-            "foreign PM assignment: {report}"
+            "foreign Main binding: {report}"
         );
     }
     assert_eq!(
         mock.requests.lock().unwrap().len(),
         inference_requests_before_forged_scope_checks,
-        "forged PM attribution never reaches either review model"
+        "forged Main attribution never reaches either review model"
     );
     write_artifact(
         "project_learning_runtime.json",

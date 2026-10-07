@@ -1,4 +1,4 @@
-//! A workspace with no teammates starts with six dinosaurs, and every Project's PM is Rex; each
+//! A workspace with no teammates starts with six dinosaurs, without permanent Project PM assignments; each
 //! has the Lottie avatar the app plays, read through the same API as any teammate. Evidence goes
 //! to `$CARGO_TARGET_TMPDIR/starter_team.json`.
 //!
@@ -8,8 +8,8 @@
 //! - a workspace that already has a teammate gains the team on the next start;
 //! - a teammate the user removed comes back on the next start;
 //! - a workspace whose teammates were all removed stays without a team;
-//! - a Project PM is not Rex, or plays no avatar or another one than Rex's;
-//! - a PM whose definition or avatar went missing stays without it after a restart;
+//! - creating or deleting a Project changes the shared team or assigns a permanent PM;
+//! - startup recreates a PM assignment after it was removed;
 //! - a teammate without an avatar answers with an empty file instead of 404.
 use crate::support;
 
@@ -174,7 +174,7 @@ async fn a_new_home_starts_with_six_teammates_and_their_avatars() {
         listed
             .iter()
             .any(|agent| agent["id"] == PROJECT_MANAGER.name),
-        "Rex is a shared Project manager"
+        "Rex is a shared coordination specialist"
     );
 
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("starter_team.json");
@@ -247,113 +247,75 @@ async fn an_existing_home_and_a_removed_teammate_stay_as_they_are() {
 }
 
 #[tokio::test]
-async fn every_project_pm_is_rex_with_rex_avatar() {
-    let home = tempfile::tempdir().expect("home");
-    init::ensure_app_home(home.path()).expect("prepare home");
+async fn creating_projects_keeps_the_shared_team_without_pm_assignments() {
+    let home = tempfile::tempdir().expect("new home");
+    init::ensure_app_home(home.path()).expect("first start");
+    let rex_path = home.path().join("agents/rex.md");
+    std::fs::write(&rex_path, include_str!("../fixtures/legacy-rex.md")).unwrap();
     let app = app(home.path()).await;
-    let (status, body) = send(
-        &app,
-        "POST",
-        "/api/projects",
-        Some(json!({"name": "Dino Garden"})),
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::CREATED,
-        "{}",
-        String::from_utf8_lossy(&body)
+    let before = team(&app).await;
+    let rex = before.iter().find(|agent| agent["id"] == "rex").unwrap();
+    assert!(
+        !rex["tools"]
+            .as_str()
+            .unwrap()
+            .split(',')
+            .any(|tool| matches!(tool.trim(), "agent_team" | "delegate" | "workflow")),
+        "legacy Rex could not be delegated as a coordination specialist: {rex}"
     );
-    let project: Value = serde_json::from_slice(&body).expect("project json");
-    let project_id = project["id"].as_str().expect("project id").to_owned();
-    let (status, body) = request(&app, "POST", &format!("/api/projects/{project_id}/pm")).await;
-    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
-    let pm_id = serde_json::from_slice::<Value>(&body).expect("pm json")["agentId"]
-        .as_str()
-        .expect("pm id")
-        .to_owned();
-
-    assert_eq!(pm_id, "rex", "Projects use the shared PM definition");
-    let before = team(&app).await.len();
-    let (status, second) = send(
-        &app,
-        "POST",
-        "/api/projects",
-        Some(json!({"name":"Second garden"})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED);
-    let second: Value = serde_json::from_slice(&second).unwrap();
-    let (_, second_pm) = request(
-        &app,
-        "POST",
-        &format!("/api/projects/{}/pm", second["id"].as_str().unwrap()),
-    )
-    .await;
-    let second_pm: Value = serde_json::from_slice(&second_pm).unwrap();
-    assert_eq!(second_pm["agentId"], "rex");
+    let mut projects = Vec::new();
+    for name in ["Alpha", "Beta"] {
+        let (status, bytes) = send(&app, "POST", "/api/projects", Some(json!({"name":name}))).await;
+        assert_eq!(status, StatusCode::CREATED);
+        let project: Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(
+            project["pmAgentId"].is_null(),
+            "creation assigned a permanent PM: {project}"
+        );
+        assert!(project["pmSessionId"].is_null());
+        projects.push(project);
+    }
     assert_eq!(
-        team(&app).await.len(),
+        team(&app).await,
         before,
-        "adding a Project must not create an agent"
+        "Project creation changed the shared team"
     );
-
-    let pm = team(&app)
-        .await
-        .into_iter()
-        .find(|agent| agent["id"] == pm_id.as_str())
-        .unwrap_or_else(|| panic!("{pm_id} is not listed"));
-    assert_eq!(pm["temperament"], PROJECT_MANAGER.temperament);
-    let definition =
-        std::fs::read_to_string(home.path().join("agents").join(format!("{pm_id}.md")))
-            .expect("the PM definition");
-    assert!(definition.contains("You are Rex"), "{definition}");
-
-    let avatar = format!("/api/agents/{pm_id}/avatar.lottie.json");
-    let (status, served) = request(&app, "GET", &avatar).await;
-    assert_eq!(status, StatusCode::OK, "the PM plays an avatar");
-    assert_eq!(
-        served,
-        PROJECT_MANAGER.lottie.as_bytes(),
-        "the PM plays Rex"
-    );
-
-    let (status, _) = request(&app, "DELETE", &format!("/api/projects/{project_id}")).await;
-    assert_eq!(status, StatusCode::OK);
-    assert!(team(&app).await.iter().any(|agent| agent["id"] == "rex"));
-    let (status, _) = request(
-        &app,
-        "POST",
-        &format!("/api/projects/{}/pm", second["id"].as_str().unwrap()),
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "deleting one Project retains the other's shared PM"
-    );
-
-    std::fs::remove_file(home.path().join("agents").join(format!("{pm_id}.md")))
-        .expect("lose the PM definition");
-    std::fs::remove_dir_all(home.path().join("agents").join(&pm_id)).expect("lose its avatar");
-    let restarted = self::app(home.path()).await;
-    let (status, _) = request(&restarted, "GET", &avatar).await;
+    let id = projects[0]["id"].as_str().unwrap();
+    let (status, _) = request(&app, "POST", &format!("/api/projects/{id}/pm")).await;
     assert_eq!(
         status,
         StatusCode::NOT_FOUND,
-        "a restart respects a removed shared definition"
+        "obsolete PM setup is still exposed"
     );
-    assert!(!team(&restarted)
-        .await
-        .iter()
-        .any(|agent| agent["id"] == pm_id.as_str()));
-
-    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("starter_team_pm.json");
+    let (status, _) = request(&app, "DELETE", &format!("/api/projects/{id}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        team(&app).await,
+        before,
+        "deleting a Project removed a shared teammate"
+    );
+    let customized = std::fs::read_to_string(&rex_path).unwrap().replace(
+        "and its coordination specialist",
+        "and its custom coordinator",
+    );
+    std::fs::write(&rex_path, &customized).unwrap();
+    let restarted = self::app(home.path()).await;
+    assert_eq!(
+        std::fs::read_to_string(&rex_path).unwrap(),
+        customized,
+        "startup replaced custom Rex instructions"
+    );
+    assert_eq!(
+        team(&restarted).await,
+        before,
+        "startup assigned a Project PM"
+    );
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("starter_team_projects.json");
     std::fs::write(
-        &path,
+        path,
         serde_json::to_string_pretty(&json!({
-            "project": project_id, "pm": pm_id, "temperament": pm["temperament"],
-            "avatarBytes": served.len(), "removedDefinitionStayedAbsent": true,
+            "projects":projects, "teamUnchangedAfterCreateDeleteRestart":true,
+            "pmSetupEndpointRemoved":true,
         }))
         .unwrap(),
     )

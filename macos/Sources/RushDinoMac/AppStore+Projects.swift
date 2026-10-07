@@ -89,11 +89,6 @@ extension AppStore {
             projectCommandPending = false
             await loadProjects()
             openProject(created.id)
-            await startProjectAction(
-                created,
-                prompt: "Initialize the assigned Project Manager for this Project. Read the Project instructions, folders, and Library, then report when you are ready.",
-                title: "Initialize \(created.name) PM"
-            )
             return created
         } catch {
             projectCommandPending = false

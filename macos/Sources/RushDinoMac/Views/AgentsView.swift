@@ -67,8 +67,7 @@ struct AgentsView: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        if !projectManagers.isEmpty { group("Project PMs", projectManagers) }
-                        if !team.isEmpty { group("Team", team) }
+                        group("Team", sorted)
                     }
                     .padding(.bottom, 4)
                 }
@@ -155,7 +154,7 @@ struct AgentsView: View {
         .contextMenu {
             Button("Open Member") { openMember(agent) }
             Button("Delete Member…", role: .destructive) { pendingDelete = agent }
-                .disabled(store.agentCommandPending || agent.teamRole == "pm")
+                .disabled(store.agentCommandPending)
         }
     }
 
@@ -164,20 +163,14 @@ struct AgentsView: View {
         showingMember = true
     }
 
-    private var projectManagers: [AgentSummary] { sorted.filter { $0.teamRole == "pm" } }
-
-    private var team: [AgentSummary] { sorted.filter { $0.teamRole != "pm" } }
-
     private var sorted: [AgentSummary] {
         store.agents.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     private var summaryLine: String {
         var parts: [String] = []
-        let pms = projectManagers.count
-        if pms > 0 { parts.append("\(pms) Project \(pms == 1 ? "PM" : "PMs")") }
-        let others = team.count
-        if others > 0 || pms == 0 { parts.append("\(others) \(others == 1 ? "teammate" : "teammates")") }
+        let count = sorted.count
+        parts.append("\(count) \(count == 1 ? "teammate" : "teammates")")
         let paused = store.agents.filter { $0.health.autoPaused }.count
         if paused > 0 { parts.append("\(paused) paused") }
         return parts.joined(separator: " · ")

@@ -1006,3 +1006,67 @@ async fn prompt_epochs_hold_changes_until_compaction_or_reset() {
     std::fs::write(&path, serde_json::to_string_pretty(&artifact).unwrap())
         .expect("write artifact");
 }
+
+#[tokio::test]
+async fn legacy_pm_routing_epoch_refreshes_without_resetting_chat_history() {
+    use rushdino_agent::epoch::{EpochSnapshot, EpochStore, PromptVariant};
+    let home = tempfile::tempdir().expect("disposable home");
+    let h = Harness::start(home.path(), None).await;
+    h.turn("desktop", "keep this conversation before routing upgrade")
+        .await;
+    let pool = Arc::new(
+        rushdino_common::db::init_pool(&home.path().join("data.db"))
+            .await
+            .unwrap(),
+    );
+    let epochs = EpochStore::new(pool.clone());
+    let current = epochs
+        .conversation_binding("desktop")
+        .await
+        .unwrap()
+        .unwrap();
+    let mut legacy: EpochSnapshot = current.epoch.snapshot.clone();
+    legacy.layers.l1_static = "Main coordinates Projects through their assigned PM agents. Use action=ensure_pm when the PM is missing or failed.".to_owned();
+    let old = epochs
+        .rebind_conversation("desktop", PromptVariant::Operator, legacy)
+        .await
+        .unwrap();
+    let before = h.get("/api/conversations/desktop").await;
+    h.turn("desktop", "ask the appropriate teammate after the upgrade")
+        .await;
+    let after = h.get("/api/conversations/desktop").await;
+    assert_ne!(after["epochId"], old.id, "obsolete routing remained bound");
+    let system = h.last_chat_system();
+    assert!(!system.contains("assigned PM agents"), "{system}");
+    assert!(system.contains("select existing teammates"), "{system}");
+    let old_retained = epochs
+        .conversation_binding("desktop")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_ne!(old_retained.epoch.id, old.id);
+    let historical: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM conversation_epoch_history WHERE conversation_id='desktop' AND epoch_id=?")
+        .bind(&old.id).fetch_one(pool.as_ref()).await.unwrap();
+    assert!(historical > 0, "historical routing snapshot was discarded");
+    let messages: Vec<String> = sqlx::query_scalar("SELECT content FROM messages WHERE conversation_id='desktop' AND role='user' ORDER BY created_at,id")
+        .fetch_all(pool.as_ref()).await.unwrap();
+    assert!(messages
+        .iter()
+        .any(|text| text == "keep this conversation before routing upgrade"));
+    h.turn("desktop", "ordinary following turn").await;
+    let stable = h.get("/api/conversations/desktop").await;
+    assert_eq!(
+        stable["epochId"], after["epochId"],
+        "upgrade repeated on every turn"
+    );
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("project_routing_epoch_upgrade.json");
+    std::fs::write(
+        path,
+        serde_json::to_string_pretty(&json!({
+            "before":before,"after":after,"stable":stable,"preservedUserMessages":messages,
+            "historicalEpochRetained":historical,
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+}

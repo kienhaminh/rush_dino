@@ -28,15 +28,14 @@ struct HerdMemberRow: View {
     let resume: () -> Void
     @State private var hovering = false
 
-    private var isPM: Bool { agent.teamRole == "pm" }
 
     var body: some View {
         HStack(spacing: 14) {
             Button(action: open) {
                 HStack(spacing: 14) {
-                    AgentAvatar(id: agent.id, size: 36, mascot: isPM)
+                    AgentAvatar(id: agent.id, size: 36)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(isPM ? "PM" : agent.name)
+                        Text(agent.name)
                             .font(.system(size: 13.5, weight: .semibold))
                             .foregroundStyle(Theme.text)
                             .lineLimit(1)
@@ -45,12 +44,6 @@ struct HerdMemberRow: View {
                                 .font(.system(size: 12.5))
                                 .foregroundStyle(Theme.textMuted)
                                 .lineLimit(1)
-                            if let projects = agent.projectAssignmentSummary {
-                                Text(projects)
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(Theme.textSubtle)
-                                    .lineLimit(1)
-                            }
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)

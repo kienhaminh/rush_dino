@@ -189,9 +189,13 @@ impl CommandService {
                     }
                     Some(project)
                 }
-                None if row.get::<Option<String>, _>("source").as_deref() == Some("project_pm") => {
+                None if matches!(
+                    row.get::<Option<String>, _>("source").as_deref(),
+                    Some("project_pm" | "project_main")
+                ) =>
+                {
                     return Err(rushdino_common::AppError::Validation(
-                        "Project PM run has no persisted Project binding".into(),
+                        "Project run has no persisted Project binding".into(),
                     ));
                 }
                 None => match &context.conversation_id {

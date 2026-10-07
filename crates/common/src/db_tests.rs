@@ -106,9 +106,9 @@ async fn fresh_database_migrates_and_reopens_with_supported_task_states() {
             .fetch_all(&pool)
             .await
             .expect("list applied migrations");
-    assert_eq!(applied_versions.len(), 28);
+    assert_eq!(applied_versions.len(), 29);
     assert_eq!(applied_versions.first(), Some(&EXPECTED_BASELINE_VERSION));
-    assert_eq!(applied_versions.last(), Some(&20261007130002));
+    assert_eq!(applied_versions.last(), Some(&20261008100000));
 
     sqlx::query(
         "INSERT INTO command_tasks (id, owner_id, project_id, conversation_id, run_id, admitted_by, \
@@ -314,8 +314,8 @@ fn only_prebaseline_backup(directory: &Path) -> PathBuf {
     backups.into_iter().next().expect("backup exists")
 }
 
-// Legacy Project definitions, member links and transcript identities survive
-// the move to shared definitions; a second assignment must not steal ownership.
+// Legacy Project definitions and transcripts survive; inactive PM bindings are
+// retired while a PM with a live run remains recoverable for another Project.
 #[tokio::test]
 async fn shared_project_sessions_upgrade_preserves_legacy_history() {
     let home = tempfile::tempdir().unwrap();
@@ -336,34 +336,47 @@ async fn shared_project_sessions_upgrade_preserves_legacy_history() {
         .run(&pool)
         .await
         .unwrap();
-    sqlx::raw_sql("INSERT INTO projects(id,name,created_at,updated_at) VALUES ('legacy','Legacy','now','now'),('next','Next','now','now');
-        INSERT INTO project_pm(project_id,agent_id,state) VALUES ('legacy','pm-legacy','ready');
-        INSERT INTO project_team_members(project_id,agent_id,role) VALUES ('legacy','pm-legacy','pm');
-        INSERT INTO project_team_members(project_id,agent_id,role,manager_agent_id) VALUES ('legacy','specialist','specialist','pm-legacy');
-        INSERT INTO conversations(id,title,kind,owner_id,source,created_at,updated_at) VALUES ('pm-legacy','PM','agent','local','agent','2026-10-07T00:00:00Z','2026-10-07T00:00:00Z');
-        INSERT INTO messages(id,conversation_id,role,content,created_at) VALUES ('evidence','pm-legacy','assistant','retained evidence','2026-10-07T00:00:00Z');")
+    sqlx::raw_sql("INSERT INTO projects(id,name,created_at,updated_at) VALUES ('legacy','Legacy','now','now'),('active','Active','now','now'),('next','Next','now','now');
+        INSERT INTO project_pm(project_id,agent_id,state) VALUES ('legacy','pm-retired','ready'),('active','pm-active','ready');
+        INSERT INTO project_team_members(project_id,agent_id,role) VALUES ('legacy','pm-retired','pm'),('active','pm-active','pm');
+        INSERT INTO project_team_members(project_id,agent_id,role,manager_agent_id) VALUES ('legacy','specialist-retired','specialist','pm-retired'),('active','specialist-active','specialist','pm-active');
+        INSERT INTO conversations(id,title,kind,owner_id,source,created_at,updated_at) VALUES ('pm-retired','Retired PM','agent','local','agent','2026-10-07T00:00:00Z','2026-10-07T00:00:00Z'),('pm-active','Active PM','agent','local','agent','2026-10-07T00:00:00Z','2026-10-07T00:00:00Z');
+        INSERT INTO messages(id,conversation_id,role,content,created_at) VALUES ('evidence','pm-retired','assistant','retained evidence','2026-10-07T00:00:00Z');
+        INSERT INTO runtime_runs(id,kind,state,conversation_id,title,provider,model,source,created_at,updated_at) VALUES ('active-run','agent','running','pm-active','Recover active PM','openai','test','project_pm','2026-10-07T00:00:00Z','2026-10-07T00:00:00Z');
+        INSERT INTO runtime_run_projects(run_id,project_id,agent_id,origin_conversation_id) VALUES ('active-run','active','pm-active','pm-active');")
         .execute(&pool).await.unwrap();
     run_migrations(&pool).await.unwrap();
-    let assignments: Vec<(String, String)> =
-        sqlx::query_as("SELECT agent_id,session_id FROM project_team_members ORDER BY agent_id")
+    let assignments: Vec<(String, String, Option<String>)> =
+        sqlx::query_as("SELECT project_id,agent_id,manager_agent_id FROM project_team_members ORDER BY project_id,agent_id")
             .fetch_all(&pool)
             .await
             .unwrap();
     assert_eq!(
         assignments,
         [
-            ("pm-legacy".into(), "pm-legacy".into()),
-            ("specialist".into(), "specialist".into())
+            ("active".into(), "pm-active".into(), None),
+            (
+                "active".into(),
+                "specialist-active".into(),
+                Some("pm-active".into())
+            ),
+            ("legacy".into(), "specialist-retired".into(), None),
         ]
     );
-    sqlx::query("INSERT INTO project_pm(project_id,agent_id,session_id,state) VALUES ('next','pm-legacy','next-session','pending')").execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO project_team_members(project_id,agent_id,session_id,role) VALUES ('next','pm-legacy','next-session','pm')").execute(&pool).await.unwrap();
+    let pm_rows: Vec<(String, String)> =
+        sqlx::query_as("SELECT project_id,agent_id FROM project_pm ORDER BY project_id")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(pm_rows, [("active".into(), "pm-active".into())]);
+    sqlx::query("INSERT INTO project_pm(project_id,agent_id,session_id,state) VALUES ('next','pm-active','next-session','pending')").execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO project_team_members(project_id,agent_id,session_id,role) VALUES ('next','pm-active','next-session','pm')").execute(&pool).await.unwrap();
     sqlx::query("DELETE FROM projects WHERE id='next'")
         .execute(&pool)
         .await
         .unwrap();
     let evidence: String =
-        sqlx::query_scalar("SELECT content FROM messages WHERE conversation_id='pm-legacy'")
+        sqlx::query_scalar("SELECT content FROM messages WHERE conversation_id='pm-retired'")
             .fetch_one(&pool)
             .await
             .unwrap();
@@ -373,7 +386,7 @@ async fn shared_project_sessions_upgrade_preserves_legacy_history() {
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!(members, 2);
+    assert_eq!(members, 1);
     assert!(sqlx::query("PRAGMA foreign_key_check")
         .fetch_all(&pool)
         .await

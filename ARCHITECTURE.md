@@ -1,7 +1,7 @@
 # RushDino Architecture
 
 RushDino is a local AI workspace: Main presents one outward identity while
-persistent Project PMs and specialist Agents carry out the user's work.
+shared teammates selected by role carry out the user's work.
 [GLOSSARY.md](GLOSSARY.md) defines the vocabulary and marks planned concepts.
 The code is the implementation reference; accepted ADRs may describe work that
 is still planned.
@@ -66,30 +66,29 @@ delivery. Conversations are source-scoped: Main, background sessions, Telegram
 chats and historical transcripts keep separate messages and queues. Assistant
 runs execute serially within a conversation.
 
-### Main and Project PMs
+### Main and shared teammates
 
 `desktop` is the single writable Main conversation for deliberate operator
 messages. UI actions use dedicated conversations through `/api/background-runs`,
 preserving Main's draft, selection, transcript and queue. Their state, result or
 failure appears in Background work; Project-bound runs also appear in Activity.
 A background session takes no follow-up message. Project sessions run through
-their PM; general sessions use the Operator prompt and a tool scope fixed by
+Main with scoped Project context; general sessions use the Operator prompt and a tool scope fixed by
 their action kind ([ADR 0013](docs/adr/0013-ui-actions-run-in-background-sessions.md)).
 
 New workspaces start with six named, inbox-enabled definitions: Rex (PM), Ankylo (Code), Bronto (Planning), Parasaur (Writing), Stego (Research) and Triceratops (Review). These mission tags are persisted in each definition; creating a Project or task reuses this team.
 
-Creating a Project assigns the shared Rex definition to a persistent Project PM
-session idempotently. Agent definitions belong to the whole workspace; Project
-assignments and transcript identities are separate. Main discovers Projects and
-PMs through `project` search/list and dispatches work to them. The PM reads its
-Library and state, evaluates the request, and delegates to shared specialists or
-creates a Workflow when useful. It cannot create or delete agent definitions.
-Deleting a Project preserves shared definitions and other Projects' sessions.
-Legacy PM definitions and transcripts remain readable
-([ADR 0024](docs/adr/0024-shared-agents-and-typed-workflow-sessions.md)).
+Creating a Project stores its context without assigning a permanent PM. Main
+selects existing teammates by mission and capability for each request: Rex for
+coordination, Ankylo for code, Bronto for planning, Parasaur for writing, Stego
+for research and Triceratops for review. Main discovers Projects through
+`project` search/list and dispatches durable work into a scoped Main coordinator
+session. Teammates use isolated Project sessions; tasks never create definitions.
+Legacy PM runs and transcripts remain readable and recoverable
+([ADR 0026](docs/adr/0026-main-selects-teammates-by-role.md)).
 
 Project requests are durable inbox jobs, serial per Project and concurrent
-across Projects. Each run stores its Project, PM definition, PM session, origin conversation and parent
+across Projects. Each run stores its Project, coordinator identity, execution session, origin conversation and parent
 run independently of transcript ownership. Workflows, command tasks, Activity and
 spend use that stored Project binding. Operator command tasks have independent
 queues and transcripts in Main.
@@ -127,7 +126,7 @@ for Project context refresh and historical snapshots.
 
 ### Workflows
 
-Main and PMs create and control durable graphs through `workflow` and the embedded
+Main and authorized coordinators create and control durable graphs through `workflow` and the embedded
 `workflow-orchestration` skill, loaded when that tool is available. The Workflows screen
 and repair CLI share the control service. SQLite Workflow state, command receipts,
 events and budget ledger are authoritative. Graph revisions and attempt inputs
@@ -308,7 +307,8 @@ Temperament is assigned once. Model choice stays within the run's provider:
 | Turn | Model precedence |
 | --- | --- |
 | Delegated/inbox Agent | Catalog-validated pinned model, then `model_tier`, then run model; synchronous delegates inherit the parent provider |
-| Project PM inbox | Pinned model, then request model; ignores tier |
+| Project Main | Request's persisted profile/model/effort; Auto routes within that profile |
+| Legacy Project PM inbox | Pinned model, then request model; ignores tier |
 | Workflow node | Workflow's bound profile/model, with Jev routing within that profile before reservation |
 
 Tiers are `fast`, `balanced` and `deep`; local profiles use their own model for
@@ -453,7 +453,7 @@ macOS app / Telegram / rushdino CLI
        Runtime + Workflow dispatcher ---> Providers
           |        |        |
           |        |        +--> Supervisor --> confined execution
-          |        +--> Main / Project PMs / Specialists
+          |        +--> Main / shared role specialists
           +--> Tools / Library / Memory / Knowledge / MCP
                 |
        SQLite + RUSHDINO_HOME files

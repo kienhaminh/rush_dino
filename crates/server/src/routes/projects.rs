@@ -163,16 +163,15 @@ pub async fn create_project(
     }
 
     let daily_usd_cap = project_limits::store(pool.as_ref(), &id, &payload.caps).await?;
-    let pm = project_team(&state).ensure_pm(&id).await?;
     let item = ProjectSummary {
         id,
         name,
         description,
         path,
         workflow_count: 0,
-        pm_agent_id: Some(pm.agent_id),
-        pm_session_id: Some(pm.session_id),
-        pm_state: Some(pm.state),
+        pm_agent_id: None,
+        pm_session_id: None,
+        pm_state: None,
         daily_usd_cap,
         created_at: now.clone(),
         updated_at: now,
@@ -357,14 +356,6 @@ fn project_team(state: &AppState) -> rushdino_agent::project_team::ProjectTeam {
             state.config().data_dir.join("agents"),
         )),
     )
-}
-
-pub async fn ensure_project_pm(
-    Path(id): Path<String>,
-    State(state): State<AppState>,
-) -> Result<Json<Value>> {
-    let pm = project_team(&state).ensure_pm(&id).await?;
-    Ok(Json(json!(pm)))
 }
 
 pub async fn update_project(

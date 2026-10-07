@@ -639,7 +639,7 @@ function getChildRuns(run: RunSnapshot, allRuns: RunSnapshot[]) {
 }
 
 function sourceLabel(source: string | null): string {
-  if (source === "project_pm") return "Project action";
+  if (source === "project_pm" || source === "project_main") return "Project action";
   if (source === "ui_action") return "Workspace action";
   if (source?.startsWith("tool:")) return "Delegated work";
   return "Background action";

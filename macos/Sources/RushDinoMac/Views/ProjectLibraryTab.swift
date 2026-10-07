@@ -52,12 +52,12 @@ struct ProjectLibraryTab: View {
                                         .overlay(RoundedRectangle(cornerRadius: Theme.Radius.sm).stroke(Theme.border))
                                     }
                                     .buttonStyle(.plain)
-                                    .hoverHint("PM is drafting Specs… Click to view background work")
+                                    .hoverHint("Main and the team are drafting Specs… Click to view background work")
                                 } else {
                                     Button("Generate Specs", action: generate)
                                         .controlSize(.small)
                                         .disabled(store.projectCommandPending)
-                                        .hoverHint("Have this Project's PM draft Specs from its folders and Library")
+                                        .hoverHint("Have Main select a teammate to draft Specs from this Project’s folders and Library")
                                 }
                             }
                             ProjectSpecsList(

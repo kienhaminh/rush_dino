@@ -48,6 +48,7 @@ cannot be upgraded after a concurrent commit. This applies to message persistenc
 turn completion, reset, conversation deletion and Project request admission.
 
 - [Shared Project agent sessions](../crates/common/migrations/20261007090000_shared_project_agent_sessions.sql): separates shared `agent_id` from Project `session_id` in PM and member assignments, backfills existing transcript identities, and adds inbox `queue_key` and runtime Project session bindings. Uniqueness applies to a Project/session rather than claiming global ownership of a definition.
+- [Project Main coordinator](../crates/common/migrations/20261008100000_project_main_coordinator.sql): persists the origin delivery session, model selection and optional thinking overrides for queued Project requests, permits direct Main-managed specialist memberships, and retires only legacy PM assignments with no active `project_pm` run. Existing PM assignments with active runs remain recoverable; retired PM rows are removed only after their specialists are detached, so specialist sessions and transcripts remain intact.
 - [Workflow templates](../crates/common/migrations/20261007130002_workflow_templates.sql): adds `workflow_templates`, immutable `workflow_template_versions`, `workflow_template_call_receipts` and `workflow_template_run_bindings`. Scoped save receipts reject changed retry payloads; run bindings retain the selected version across crash recovery. [workflow_templates.rs](../crates/server/src/orchestration/workflow_templates.rs) owns their reads and writes.
 
 ## Usage audit

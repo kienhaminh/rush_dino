@@ -171,17 +171,6 @@ impl ServerServices {
         {
             tracing::warn!(%error, "skill suites not seeded");
         }
-        if let Err(error) = rushdino_agent::project_team::ProjectTeam::new(
-            runtime_state.pool(),
-            Arc::new(rushdino_agent::AgentManager::new(
-                config.data_dir.join("agents"),
-            )),
-        )
-        .restore_pms()
-        .await
-        {
-            tracing::warn!(%error, "Project PMs not restored");
-        }
         // Reconcile stale runs in the background so it doesn't block server startup.
         let runtime_bg = runtime_state.agent_runtime();
         let booted_at = chrono::Utc::now().to_rfc3339();

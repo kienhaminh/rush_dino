@@ -67,16 +67,6 @@ pub fn nonempty_string(value: &Value, field: &str) -> String {
         .to_owned()
 }
 
-pub fn assert_pm_state(value: &Value, field: &str) {
-    assert!(
-        matches!(
-            value[field].as_str(),
-            Some("pending" | "initializing" | "ready" | "failed")
-        ),
-        "{field} must be a documented PM state: {value}"
-    );
-}
-
 pub async fn wait_for_project_results(api: &Signed, run_ids: &[String]) -> Value {
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         loop {

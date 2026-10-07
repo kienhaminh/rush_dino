@@ -86,36 +86,6 @@ impl crate::engine::AgentEngine {
         &self,
         input: crate::team_ops::AssignWorkInput,
     ) -> Result<crate::team_ops::AssignmentRecord> {
-        let owners = self.project_team.owners_of(&input.agent_id).await?;
-        if owners.len() > 1 {
-            return Err(rushdino_common::AppError::Validation(
-                "this global agent is assigned to several Projects; choose a Project before assigning work".into(),
-            ));
-        }
-        if let Some(member) = owners.first().filter(|member| member.role == "specialist") {
-            let run = self
-                .project_requests
-                .enqueue_background(&member.project_id, &input.message, Some(&input.message))
-                .await?;
-            let pm = self
-                .project_team
-                .pm(&member.project_id)
-                .await?
-                .ok_or_else(|| rushdino_common::AppError::Validation("Project has no PM".into()))?;
-            return Ok(crate::team_ops::AssignmentRecord {
-                assignment_id: run.id,
-                agent_id: pm.agent_id.clone(),
-                agent_name: pm.agent_id,
-                conversation_id: run.session_id.ok_or_else(|| {
-                    rushdino_common::AppError::Validation(
-                        "Project background run has no session".into(),
-                    )
-                })?,
-                from: "operator".into(),
-                to: input.agent_id,
-                message: input.message,
-            });
-        }
         crate::team_ops::assign_work(
             &self.agent_manager,
             &self.message_store,

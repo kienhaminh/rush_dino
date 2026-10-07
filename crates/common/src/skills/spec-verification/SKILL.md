@@ -4,7 +4,7 @@ description: Bind a Workflow to the approved Spec revisions it implements and ch
 metadata:
   author: RushDino
   version: "1"
-  audience: pm
+  audience: main
 allowed-tools: spec workflow read library_search
 ---
 

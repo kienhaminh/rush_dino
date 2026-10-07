@@ -62,6 +62,10 @@ impl BackgroundProviderSource for BackgroundChoices {
             profile_id: resolved.profile_id,
         })
     }
+
+    async fn resolve_pinned(&self, profile_id: &str, model: &str) -> Result<BackgroundChoice> {
+        BackgroundChoices::resolve_pinned(self, profile_id, model).await
+    }
 }
 
 pub(crate) async fn resolve(

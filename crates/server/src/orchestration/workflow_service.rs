@@ -454,8 +454,11 @@ impl OrchestrationService {
         context: &WorkflowToolContext,
     ) -> Result<Option<ProjectRunAuthority>> {
         let row = sqlx::query(
-            "SELECT p.project_id, p.agent_id, p.origin_conversation_id, r.conversation_id, r.source \
-             FROM runtime_runs r LEFT JOIN runtime_run_projects p ON p.run_id=r.id WHERE r.id=?",
+            "SELECT p.project_id, p.agent_id, p.session_id AS binding_session_id, \
+                    p.origin_conversation_id, r.conversation_id, r.session_id AS run_session_id, \
+                    r.source, r.state AS run_state, q.run_id AS project_request_run_id \
+             FROM runtime_runs r LEFT JOIN runtime_run_projects p ON p.run_id=r.id \
+             LEFT JOIN project_requests q ON q.run_id=r.id WHERE r.id=?",
         )
         .bind(&context.run_id)
         .fetch_optional(self.store.pool())
@@ -465,14 +468,15 @@ impl OrchestrationService {
         };
         let project_id: Option<String> = row.get("project_id");
         let agent_id: Option<String> = row.get("agent_id");
+        let binding_session_id: Option<String> = row.get("binding_session_id");
         let origin_conversation_id: Option<String> = row.get("origin_conversation_id");
         let source: Option<String> = row.get("source");
         let (Some(project_id), Some(agent_id), Some(origin_conversation_id)) =
             (project_id, agent_id, origin_conversation_id)
         else {
-            if source.as_deref() == Some("project_pm") {
+            if matches!(source.as_deref(), Some("project_pm" | "project_main")) {
                 return Err(AppError::Validation(
-                    "Project PM run has no persisted Project binding".into(),
+                    "Project coordinator run has no persisted Project binding".into(),
                 ));
             }
             if source.as_deref() == Some("command_task") {
@@ -497,12 +501,43 @@ impl OrchestrationService {
             }
             return Ok(None);
         };
+        let run_conversation_id: Option<String> = row.get("conversation_id");
+        if source.as_deref() == Some("project_main") {
+            let expected_session =
+                rushdino_agent::project_requests::project_main_session_id(&project_id);
+            let run_session_id: Option<String> = row.get("run_session_id");
+            let run_state: String = row.get("run_state");
+            let request_run_id: Option<String> = row.get("project_request_run_id");
+            if agent_id != "main"
+                || binding_session_id.as_deref() != Some(expected_session.as_str())
+                || run_session_id.as_deref() != Some(expected_session.as_str())
+                || run_conversation_id.as_deref() != Some(expected_session.as_str())
+                || run_state != "running"
+                || request_run_id.as_deref() != Some(context.run_id.as_str())
+            {
+                return Err(AppError::Validation(
+                    "only an active, persisted Project Main run can use this Workflow authority"
+                        .into(),
+                ));
+            }
+            if context.conversation_id != origin_conversation_id
+                && context.conversation_id != expected_session
+            {
+                return Err(AppError::Validation(
+                    "workflow requires the bound Project Main conversation".into(),
+                ));
+            }
+            return Ok(Some(ProjectRunAuthority {
+                project_id,
+                agent_id,
+                origin_conversation_id,
+            }));
+        }
         if source.as_deref() != Some("project_pm") {
             return Err(AppError::Validation(
-                "only a Project PM run can use this Workflow authority".into(),
+                "only a Project coordinator run can use this Workflow authority".into(),
             ));
         }
-        let run_conversation_id: Option<String> = row.get("conversation_id");
         if context.conversation_id != origin_conversation_id
             && run_conversation_id.as_deref() != Some(&context.conversation_id)
         {

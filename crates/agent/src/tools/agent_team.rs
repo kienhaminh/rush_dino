@@ -97,6 +97,9 @@ fn validate_capabilities_with(
     {
         if (MAIN_ONLY_TOOLS.contains(&name) && !allowed_management_tools.contains(&name))
             || (project_scoped && PROJECT_TEAM_BLOCKED_TOOLS.contains(&name))
+            || (project_scoped
+                && name == "workflow"
+                && !allowed_management_tools.contains(&"agent_team"))
             || (name != "tool_search" && registry.get(name).is_none())
             || registry.is_disabled(name)
         {
@@ -211,7 +214,7 @@ impl Tool for AgentTeamTool {
         "agent_team"
     }
     fn description(&self) -> &str {
-        "Main manages global teammates. Project PMs can list and inspect the shared global agent definitions, but cannot create or change them. Changes persist on disk; instructions in an existing conversation apply after its epoch refresh. Main creates teammates with spawn_agents and deletes them with agent_delete. list takes only action; get requires name; update requires name and at least one changed field."
+        "Main manages global teammates. Project runs can list and inspect the shared global agent definitions, but cannot create or change them. Changes persist on disk; instructions in an existing conversation apply after its epoch refresh. Main creates teammates with spawn_agents and deletes them with agent_delete. list takes only action; get requires name; update requires name and at least one changed field."
     }
     fn parameters(&self) -> Value {
         let mut update = json!({"type":"object","properties":{
@@ -219,7 +222,7 @@ impl Tool for AgentTeamTool {
             "name":{"type":"string","minLength":1,"description":"Existing teammate name"},
             "description":{"type":"string","minLength":1,"description":"Nonempty, single-line description"},
             "system_prompt":{"type":"string","minLength":1,"description":"Nonempty full instructions; applies after conversation epoch refresh"},
-            "tools":{"type":"string","description":"Comma-separated names from list.available_tools; Project PMs and specialists need an explicit bounded list"},
+            "tools":{"type":"string","description":"Comma-separated names from list.available_tools; Project specialists need an explicit bounded list"},
             "skills":{"type":"string","description":"Comma-separated names from list.available_skills; empty string clears skills"},
             "icon":{"type":["string","null"],"description":"Single-line emoji; null clears"},
             "model":{"type":["string","null"],"description":"Pin an exact model of the active provider; it is checked against the provider's catalog and wins over model_tier. Prefer model_tier; null removes the pin"},
@@ -257,9 +260,12 @@ impl Tool for AgentTeamTool {
         let action = args["action"].as_str().ok_or_else(|| {
             AppError::Validation("action is required: list, get, update, or resume".into())
         })?;
-        if matches!(&actor, TeamActor::ProjectPm(_)) && !matches!(action, "list" | "get") {
+        if (matches!(&actor, TeamActor::ProjectPm(_))
+            || matches!(project_scope::current(), Some(ProjectScope::Project(_))))
+            && !matches!(action, "list" | "get")
+        {
             return Err(AppError::Validation(
-                "Project PMs may inspect shared agents but cannot change them".into(),
+                "Project runs may inspect shared agents but cannot change them".into(),
             ));
         }
         if action == "delete" {

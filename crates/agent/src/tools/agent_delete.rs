@@ -46,6 +46,14 @@ impl Tool for AgentDeleteTool {
     }
     async fn execute(&self, args: Value) -> Result<String> {
         require_main_agent()?;
+        if matches!(
+            crate::project_scope::current(),
+            Some(crate::project_scope::ProjectScope::Project(_))
+        ) {
+            return Err(AppError::Validation(
+                "Project work cannot delete shared agent definitions".into(),
+            ));
+        }
         let object = args.as_object().ok_or_else(|| {
             AppError::Validation("agent_delete requires an object with only name".into())
         })?;

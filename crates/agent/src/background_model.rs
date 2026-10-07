@@ -23,6 +23,16 @@ pub struct BackgroundProvider {
 #[async_trait::async_trait]
 pub trait BackgroundProviderSource: Send + Sync {
     async fn resolve(&self) -> Result<BackgroundProvider>;
+
+    async fn resolve_pinned(&self, _profile_id: &str, model: &str) -> Result<BackgroundChoice> {
+        let resolved = self.resolve().await?;
+        Ok(BackgroundChoice {
+            provider: resolved.provider,
+            provider_name: resolved.provider_name,
+            model: model.to_owned(),
+            effort: None,
+        })
+    }
 }
 
 pub struct BackgroundChoice {
@@ -112,6 +122,49 @@ impl BackgroundModels {
             model,
             effort,
         }
+    }
+
+    pub(crate) async fn project_overrides(
+        &self,
+        selection: rushdino_common::config::ModelSelection,
+    ) -> Result<crate::engine::AssistantRunOverrides> {
+        let resolved = match &self.source {
+            Some(source) => Some(source.resolve().await?),
+            None => None,
+        };
+        let provider = resolved
+            .as_ref()
+            .map(|choice| choice.provider.clone())
+            .unwrap_or_else(|| self.fallback.clone());
+        Ok(crate::engine::AssistantRunOverrides {
+            model_selection: Some(selection),
+            model: Some(provider.model().to_owned()),
+            provider: Some(provider),
+            provider_name: Some(
+                resolved
+                    .as_ref()
+                    .map(|choice| choice.provider_name.clone())
+                    .unwrap_or_else(|| self.fallback_name.clone()),
+            ),
+            profile_id: resolved.map(|choice| choice.profile_id),
+            ..Default::default()
+        })
+    }
+
+    pub(crate) async fn choose_pinned(
+        &self,
+        profile_id: &str,
+        model: &str,
+    ) -> Result<BackgroundChoice> {
+        if let Some(source) = &self.source {
+            return source.resolve_pinned(profile_id, model).await;
+        }
+        Ok(BackgroundChoice {
+            provider: self.fallback.clone(),
+            provider_name: self.fallback_name.clone(),
+            model: model.to_owned(),
+            effort: None,
+        })
     }
 
     /// Jev's tier and effort for `input`; a text it already answered is not asked again.

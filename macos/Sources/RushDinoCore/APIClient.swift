@@ -159,11 +159,6 @@ public final class APIClient: Sendable {
         try await get("/api/projects/\(Self.pathSegment(id))")
     }
 
-    public func ensureProjectPM(projectID: String) async throws -> ProjectPMStatus {
-        let value = try await send("POST", "/api/projects/\(Self.pathSegment(projectID))/pm")
-        return try JSONDecoder().decode(ProjectPMStatus.self, from: JSONEncoder().encode(value))
-    }
-
     public func createProject(_ request: CreateProjectRequest) async throws -> ProjectSummary {
         let body = try JSONEncoder().encode(request)
         let data = try await self.request("POST", "/api/projects", body: body)

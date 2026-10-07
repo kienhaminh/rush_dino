@@ -247,24 +247,19 @@ async fn background_actions_are_isolated_scoped_and_durable() {
     for (name, slug) in projects {
         let project = h.api.post("/api/projects", json!({"name": name})).await;
         let project_id = string_field(&project, "id").to_owned();
-        let pm_agent_id = string_field(&project, "pmAgentId").to_owned();
-        let pm_session_id = string_field(&project, "pmSessionId").to_owned();
-        assert_eq!(
-            pm_agent_id, "rex",
-            "Project must use the shared PM definition"
-        );
+        let project_main_session_id = format!("project-main-{project_id}");
         let prompt = spec_draft(slug, name);
         let (status, run) = submit_background(&h, prompt.clone(), name, Some(&project_id)).await;
         evidence.record(
             "project.accepted",
-            json!({"projectId": project_id, "pmAgentId": pm_agent_id, "pmSessionId": pm_session_id, "status": status.as_u16(), "run": run}),
+            json!({"projectId": project_id, "projectMainSessionId": project_main_session_id, "status": status.as_u16(), "run": run}),
         );
         assert!(status.is_success(), "{run}");
         let run_id = string_field(&run, "id").to_owned();
-        let session_id = string_field(&run, "sessionId").to_owned();
+        let session_id = string_field(&run, "parentSessionId").to_owned();
         assert_eq!(
-            run["conversationId"], pm_session_id,
-            "Project run must use its PM transcript: {run}"
+            run["conversationId"], project_main_session_id,
+            "Project run must use its Main coordinator transcript: {run}"
         );
         let finished = wait_for_run(&h, &run_id).await;
         assert_eq!(finished["state"], "completed", "{finished}");
@@ -284,8 +279,7 @@ async fn background_actions_are_isolated_scoped_and_durable() {
         project_runs.push(json!({
             "id": run_id,
             "projectId": project_id,
-            "pmAgentId": pm_agent_id,
-            "pmSessionId": pm_session_id,
+            "projectMainSessionId": project_main_session_id,
             "sessionId": session_id,
             "prompt": prompt,
             "finished": finished,
@@ -452,12 +446,7 @@ async fn paused_project_action_is_visible_to_operator_without_main_receipts() {
         .post("/api/projects", json!({"name": "Background input"}))
         .await;
     let project_id = string_field(&project, "id").to_owned();
-    let pm_agent_id = string_field(&project, "pmAgentId").to_owned();
-    let pm_session_id = string_field(&project, "pmSessionId").to_owned();
-    assert_eq!(
-        pm_agent_id, "rex",
-        "Project must use the shared PM definition"
-    );
+    let project_main_session_id = format!("project-main-{project_id}");
     let main_before = h.api.get("/api/conversations/desktop").await;
     let marker = "PM_CHECKPOINT_MULTI_TOOL";
     let (status, run) = submit_background(
@@ -469,8 +458,8 @@ async fn paused_project_action_is_visible_to_operator_without_main_receipts() {
     .await;
     assert!(status.is_success(), "{run}");
     let run_id = string_field(&run, "id").to_owned();
-    let session_id = string_field(&run, "sessionId").to_owned();
-    assert_eq!(run["conversationId"], pm_session_id);
+    let session_id = string_field(&run, "parentSessionId").to_owned();
+    assert_eq!(run["conversationId"], project_main_session_id);
 
     let input = wait_for_input(&h, &run_id).await;
     evidence.record(
@@ -546,14 +535,8 @@ async fn failed_project_action_publishes_one_background_failure_receipt() {
         .post("/api/projects", json!({"name": "Background failure"}))
         .await;
     let project_id = string_field(&project, "id").to_owned();
-    let pm_agent_id = string_field(&project, "pmAgentId").to_owned();
-    let pm_session_id = string_field(&project, "pmSessionId").to_owned();
-    assert_eq!(
-        pm_agent_id, "rex",
-        "Project must use the shared PM definition"
-    );
-    *h.llm.rate_limit_system_with.lock().unwrap() =
-        Some("You are Rex, an indigo tyrannosaur".to_owned());
+    let project_main_session_id = format!("project-main-{project_id}");
+    *h.llm.rate_limit_system_with.lock().unwrap() = Some("Choose teammates by the task".to_owned());
     let main_before = h.api.get("/api/conversations/desktop").await;
 
     let (status, run) = submit_background(
@@ -565,8 +548,8 @@ async fn failed_project_action_publishes_one_background_failure_receipt() {
     .await;
     assert!(status.is_success(), "{run}");
     let run_id = string_field(&run, "id").to_owned();
-    let session_id = string_field(&run, "sessionId").to_owned();
-    assert_eq!(run["conversationId"], pm_session_id);
+    let session_id = string_field(&run, "parentSessionId").to_owned();
+    assert_eq!(run["conversationId"], project_main_session_id);
 
     let failed = wait_for_run(&h, &run_id).await;
     evidence.record(

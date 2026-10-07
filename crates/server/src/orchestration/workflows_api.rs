@@ -11,7 +11,6 @@ use axum::{
     Extension, Json,
 };
 use serde_json::Value;
-use sqlx::Row;
 
 pub(crate) async fn list(
     State(state): State<AppState>,
@@ -185,32 +184,21 @@ async fn template_scope(
             "projectId must be a non-empty Project ID.",
         ));
     }
-    let row = sqlx::query(
-        "SELECT m.agent_id,m.state FROM project_pm m JOIN projects p ON p.id=m.project_id WHERE p.id=?",
-    )
-    .bind(project_id)
-    .fetch_optional(state.pool().as_ref())
-    .await
-    .map_err(|error| PilotApiError::Application(error.into()))?
-    .ok_or_else(|| {
-        PilotApiError::new(
-            StatusCode::NOT_FOUND,
-            "project_pm_not_found",
-            "The Project has no assigned PM.",
-        )
-    })?;
-    let agent_id: String = row.get("agent_id");
-    let pm_state: String = row.get("state");
-    if !matches!(pm_state.as_str(), "initializing" | "ready") {
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM projects WHERE id=?)")
+        .bind(project_id)
+        .fetch_one(state.pool().as_ref())
+        .await
+        .map_err(|error| PilotApiError::Application(error.into()))?;
+    if !exists {
         return Err(PilotApiError::new(
-            StatusCode::CONFLICT,
-            "project_pm_unavailable",
-            "The assigned Project PM is not ready to use Workflow templates.",
+            StatusCode::NOT_FOUND,
+            "project_not_found",
+            "The requested Project does not exist.",
         ));
     }
     Ok(WorkflowTemplateScope::Project {
         project_id: project_id.to_owned(),
-        agent_id,
+        agent_id: "main".to_owned(),
     })
 }
 

@@ -553,37 +553,46 @@ impl crate::engine::AgentEngine {
         } else {
             (self.tool_registry.clone(), self.session_ctx.clone())
         };
-        let result = if ws_event_tx.is_some() {
-            with_tool_execution_context(
-                tool_context,
-                run_react_loop_streaming(
-                    provider.clone(),
-                    tool_registry,
-                    session_ctx,
-                    messages,
-                    &effective_config,
-                    internal_tx,
-                    Some(run_id.as_str()),
-                    Some(&trace),
-                ),
-            )
-            .await
-        } else {
-            with_tool_execution_context(
-                tool_context,
-                run_react_loop(
-                    provider,
-                    tool_registry,
-                    session_ctx,
-                    messages,
-                    &effective_config,
-                    Some(internal_tx),
-                    Some(run_id.as_str()),
-                    Some(&trace),
-                ),
-            )
-            .await
-        };
+        let result = crate::model_choice::with_provider(
+            Some(provider.clone()),
+            crate::model_choice::with_thinking_level(
+                effective_config.thinking_level.clone(),
+                async {
+                    if ws_event_tx.is_some() {
+                        with_tool_execution_context(
+                            tool_context,
+                            Box::pin(run_react_loop_streaming(
+                                provider.clone(),
+                                tool_registry,
+                                session_ctx,
+                                messages,
+                                &effective_config,
+                                internal_tx,
+                                Some(run_id.as_str()),
+                                Some(&trace),
+                            )),
+                        )
+                        .await
+                    } else {
+                        with_tool_execution_context(
+                            tool_context,
+                            Box::pin(run_react_loop(
+                                provider,
+                                tool_registry,
+                                session_ctx,
+                                messages,
+                                &effective_config,
+                                Some(internal_tx),
+                                Some(run_id.as_str()),
+                                Some(&trace),
+                            )),
+                        )
+                        .await
+                    }
+                },
+            ),
+        )
+        .await;
 
         if let Err(error) = &result {
             trace.finish_error(Some(&error.to_string()));

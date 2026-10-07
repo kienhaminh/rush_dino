@@ -208,10 +208,14 @@ impl Tool for RequestUserInputTool {
                 "request_user_input requires a workspace chat execution context".to_owned(),
             )
         })?;
-        let session_id = context.session_id.ok_or_else(|| {
+        let (session_id, conversation_id) = match context.root_chat {
+            Some(root) => (root.session_id, Some(root.conversation_id)),
+            None => (context.session_id, context.conversation_id),
+        };
+        let session_id = session_id.ok_or_else(|| {
             AppError::Agent("request_user_input requires a websocket session".to_owned())
         })?;
-        let conversation_id = context.conversation_id.ok_or_else(|| {
+        let conversation_id = conversation_id.ok_or_else(|| {
             AppError::Agent("request_user_input requires a conversation context".to_owned())
         })?;
         let run_id = context.run_id.ok_or_else(|| {

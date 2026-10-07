@@ -18,16 +18,16 @@ impl Tool for ProjectTool {
         "project"
     }
     fn description(&self) -> &str {
-        "Find Projects and their assigned PMs with search (query matches name, description, or ID) or list. Use dispatch to send a question or task to the Project's existing PM; results and decisions return to Main. ensure_pm restores a missing or failed PM idempotently."
+        "Find Projects with search (query matches name, description, or ID) or list. Dispatch a durable Project request coordinated by Main using existing teammates selected by role; results return to the originating conversation."
     }
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "action": {"type": "string", "enum": ["list", "search", "ensure_pm", "dispatch"]},
+                "action": {"type": "string", "enum": ["list", "search", "dispatch"]},
                 "query": {"type": "string", "minLength": 1, "description": "Required for search; case-insensitive literal substring of Project name, description, or ID"},
                 "project_id": {"type": "string"},
-                "task": {"type": "string", "description": "Question or work request for the assigned Project PM"}
+                "task": {"type": "string", "description": "Question or work request for Main in this Project context"}
             },
             "required": ["action"],
             "additionalProperties": false
@@ -51,25 +51,21 @@ impl Tool for ProjectTool {
             } else {
                 None
             };
-            let rows: Vec<(String, String, String, Option<String>, Option<String>)> =
-                sqlx::query_as(
-                    "SELECT p.id, p.name, p.description, m.agent_id, m.state FROM projects p \
-                     LEFT JOIN project_pm m ON m.project_id = p.id \
-                     ORDER BY p.name, p.id",
-                )
-                .fetch_all(self.0.pool.as_ref())
-                .await?;
+            let rows: Vec<(String, String, String)> =
+                sqlx::query_as("SELECT id, name, description FROM projects ORDER BY name, id")
+                    .fetch_all(self.0.pool.as_ref())
+                    .await?;
             let projects: Vec<_> = rows
                 .into_iter()
-                .filter(|(id, name, description, _, _)| {
+                .filter(|(id, name, description)| {
                     query.as_ref().is_none_or(|query| {
                         name.to_lowercase().contains(query)
                             || description.to_lowercase().contains(query)
                             || id.to_lowercase().contains(query)
                     })
                 })
-                .map(|(id, name, description, pm, state)| {
-                    json!({"id":id,"name":name,"description":description,"pmAgentId":pm,"pmState":state})
+                .map(|(id, name, description)| {
+                    json!({"id":id,"name":name,"description":description})
                 })
                 .collect();
             return Ok(json!({"projects": projects}).to_string());
@@ -79,7 +75,6 @@ impl Tool for ProjectTool {
             .filter(|s| !s.is_empty())
             .ok_or_else(|| AppError::Validation("project_id is required".into()))?;
         match args["action"].as_str() {
-            Some("ensure_pm") => Ok(json!(self.0.team.ensure_pm(project).await?).to_string()),
             Some("dispatch") => {
                 let task = args["task"]
                     .as_str()
@@ -104,7 +99,7 @@ impl Tool for ProjectTool {
                 Ok(json!({"status":"queued","runId":run.id,"projectId":project}).to_string())
             }
             _ => Err(AppError::Validation(
-                "action must be list, search, ensure_pm or dispatch".into(),
+                "action must be list, search or dispatch".into(),
             )),
         }
     }

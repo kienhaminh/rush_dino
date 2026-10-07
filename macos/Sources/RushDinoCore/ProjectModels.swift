@@ -42,7 +42,7 @@ public struct ProjectSummary: Codable, Identifiable, Hashable, Sendable {
     /// Per-Project overrides; nil falls back to the `[limits]` default.
     public let dailyUsdCap: Double?
     public let pmAgentId: String?
-    /// Project-owned runtime session for the globally shared PM agent.
+    /// Legacy Project PM session, retained for historical reads.
     public let pmSessionId: String?
     public let pmState: String?
 
@@ -50,12 +50,6 @@ public struct ProjectSummary: Codable, Identifiable, Hashable, Sendable {
         case id, name, description, path, workflowCount, folders, createdAt, updatedAt
         case dailyUsdCap, pmAgentId, pmSessionId, pmState
     }
-}
-
-public struct ProjectPMStatus: Decodable, Sendable {
-    public let agentId: String?
-    public let state: String
-    public let error: String?
 }
 
 public struct ProjectDetail: Decodable, Identifiable, Sendable {

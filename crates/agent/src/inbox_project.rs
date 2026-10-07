@@ -4,7 +4,7 @@ use rushdino_common::{
     models::{Message, Role},
     AppError, Result,
 };
-use rushdino_providers::types::ChatResponse;
+use rushdino_providers::types::{ChatResponse, ThinkingLevel};
 use sqlx::Row;
 use tokio::sync::mpsc;
 
@@ -36,6 +36,11 @@ impl InboxDispatcher {
             self.store.mark_processed(&message.id).await?;
             requests.publish_results().await?;
             return Ok(());
+        }
+        if binding.agent_id == "main" {
+            return self
+                .process_project_main_message(requests, binding, message, run)
+                .await;
         }
         let pm = requests
             .team
@@ -100,6 +105,418 @@ impl InboxDispatcher {
         Ok(())
     }
 
+    async fn process_project_main_message(
+        &self,
+        requests: &Arc<ProjectRequests>,
+        binding: ProjectRun,
+        message: AgentMessage,
+        run: crate::runtime::RunSnapshot,
+    ) -> Result<()> {
+        let expected_session =
+            crate::project_requests::project_main_session_id(&binding.project_id);
+        if binding.session_id != expected_session
+            || !requests
+                .is_active_main_run(&binding.run_id, &binding.project_id, &expected_session)
+                .await?
+        {
+            return Err(AppError::Validation(
+                "Project request does not match its persisted Main coordinator run".into(),
+            ));
+        }
+        requests
+            .runtime
+            .mark_running(&binding.run_id, "Main is coordinating the Project request.")
+            .await?;
+        let response = self
+            .run_project_main_turn(requests, &binding, &run, &message.content)
+            .await?;
+        requests
+            .runtime
+            .mark_completed(&binding.run_id, &response.content)
+            .await?;
+        self.store.mark_processed(&message.id).await?;
+        requests.publish_results().await?;
+        if let Err(error) =
+            self.task_memory
+                .append_task(&binding.session_id, &message.content, &response.content)
+        {
+            tracing::warn!(%error, "Project Main task memory failed");
+        }
+        Ok(())
+    }
+
+    async fn run_project_main_turn(
+        &self,
+        requests: &ProjectRequests,
+        binding: &ProjectRun,
+        run: &crate::runtime::RunSnapshot,
+        input: &str,
+    ) -> Result<ChatResponse> {
+        let registry = self
+            .turn
+            .registry
+            .upgrade()
+            .ok_or_else(|| AppError::Agent("tool registry unavailable".into()))?;
+        let session_ctx = self
+            .turn
+            .session_ctx
+            .upgrade()
+            .ok_or_else(|| AppError::Agent("session tools unavailable".into()))?;
+        let scoped = Arc::new(session_ctx.for_project_main());
+        let workspace = self
+            .home_dir
+            .join("agents")
+            .join("main")
+            .join("projects")
+            .join(&binding.project_id)
+            .join("workspace");
+        tokio::fs::create_dir_all(&workspace).await?;
+
+        let project_choice = sqlx::query(
+            "SELECT model_selection,thinking_level FROM project_requests WHERE run_id=?",
+        )
+        .bind(&binding.run_id)
+        .fetch_optional(requests.pool.as_ref())
+        .await?
+        .ok_or_else(|| AppError::Validation("Project request selection is missing".into()))?;
+        let model_selection: String = project_choice.get("model_selection");
+        let auto_model = match model_selection.as_str() {
+            "auto" => true,
+            "manual" => false,
+            _ => {
+                return Err(AppError::Validation(
+                    "Project request has an invalid model selection".into(),
+                ));
+            }
+        };
+        let thinking_override: Option<String> = project_choice.get("thinking_level");
+        let thinking_override = match thinking_override.as_deref() {
+            Some(level) => Some(ThinkingLevel::parse(level).ok_or_else(|| {
+                AppError::Validation("Project thinking override is invalid".into())
+            })?),
+            None => None,
+        };
+
+        let (provider, provider_name, model, routed_effort) =
+            if let Some(background) = self.background.as_ref() {
+                if let Some(profile_id) = run.fallback_profile_id.as_deref() {
+                    let choice = background.choose_pinned(profile_id, &run.model).await?;
+                    let (model, effort) = if auto_model {
+                        match background.route(input).await {
+                            Some((tier, effort)) => {
+                                (choice.provider.resolve_tier(tier).model, Some(effort))
+                            }
+                            None => (choice.model.clone(), None),
+                        }
+                    } else {
+                        (choice.model.clone(), None)
+                    };
+                    (choice.provider, choice.provider_name, model, effort)
+                } else if auto_model {
+                    let choice = background.choose(input, None).await;
+                    (
+                        choice.provider,
+                        choice.provider_name,
+                        choice.model,
+                        choice.effort,
+                    )
+                } else {
+                    (
+                        self.turn.provider.clone(),
+                        run.provider.clone(),
+                        run.model.clone(),
+                        None,
+                    )
+                }
+            } else {
+                (
+                    self.turn.provider.clone(),
+                    run.provider.clone(),
+                    run.model.clone(),
+                    None,
+                )
+            };
+        if provider_name != run.provider || model != run.model {
+            sqlx::query("UPDATE runtime_runs SET provider=?,model=? WHERE id=?")
+                .bind(&provider_name)
+                .bind(&model)
+                .bind(&binding.run_id)
+                .execute(requests.pool.as_ref())
+                .await?;
+        }
+        let config = crate::engine::AgentConfig {
+            model_override: Some(model.clone()),
+            thinking_level: routed_effort
+                .or(thinking_override)
+                .unwrap_or_else(|| self.turn.config.thinking_level.clone()),
+            ..self.turn.config.clone()
+        };
+        let history = self
+            .turn
+            .conversation
+            .context_messages(&binding.session_id, &format!("{}/{}", run.provider, model))
+            .await?;
+        let fresh = self
+            .project_main_snapshot(requests, binding, &scoped)
+            .await?;
+        let epoch = self
+            .turn
+            .epochs
+            .conversation_epoch(
+                &binding.session_id,
+                crate::epoch::PromptVariant::Operator,
+                fresh,
+            )
+            .await?;
+        let row = sqlx::query("SELECT name,description,path FROM projects WHERE id=?")
+            .bind(&binding.project_id)
+            .fetch_one(requests.pool.as_ref())
+            .await?;
+        let context = serde_json::json!({
+            "projectId":binding.project_id,
+            "name":row.get::<String,_>("name"),
+            "description":row.get::<String,_>("description"),
+            "path":row.get::<String,_>("path"),
+            "libraryPath":crate::library::managed_dir(&self.home_dir,&binding.project_id),
+            "team":requests.team.members(&binding.project_id).await?
+        });
+        let tools = scoped
+            .active_definitions()
+            .into_iter()
+            .map(|definition| definition.name)
+            .collect::<Vec<_>>();
+        let skills = epoch
+            .snapshot
+            .layers
+            .skill_index()
+            .into_iter()
+            .map(|(_, entry)| entry)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let main_prompt = format!(
+            "{}\n\n## Skills\nUse `read` to open a listed skill's SKILL.md under {}/skills before following its workflow.\n{}\n\n{}",
+            epoch.snapshot.layers.full_prompt(),
+            self.home_dir.display(),
+            skills,
+            rushdino_common::skills::WORKFLOW_ORCHESTRATION_SKILL,
+        );
+        let mut messages = agent_run_messages(
+            &main_prompt,
+            &workspace,
+            &tools,
+            &[
+                ("Project", Some(context.to_string())),
+                (
+                    "Project context",
+                    Some(epoch.snapshot.layers.project_context.clone()),
+                ),
+                (
+                    "Task history",
+                    self.task_memory.load_task_log(&binding.session_id),
+                ),
+            ],
+        );
+        let durable_history = self
+            .turn
+            .conversation
+            .get_messages(&binding.session_id)
+            .await?;
+        let mut saved = durable_history
+            .iter()
+            .map(|message| message.id.clone())
+            .collect::<HashSet<_>>();
+        let input_id = format!("project-input-{}-task", binding.run_id);
+        let resuming = saved.contains(&input_id);
+        if resuming {
+            if let Some(last) = durable_history.last().filter(|message| {
+                message.role == Role::Assistant
+                    && message.tool_calls.as_ref().is_none_or(Vec::is_empty)
+            }) {
+                return Ok(ChatResponse {
+                    content: last.content.clone(),
+                    tool_calls: Vec::new(),
+                    rich_content: last.rich_content.clone(),
+                    usage: None,
+                    finish_reason: "stop".into(),
+                    ttft_ms: None,
+                    total_ms: None,
+                    thinking: last.thinking.clone(),
+                });
+            }
+        }
+        messages.extend(
+            history
+                .into_iter()
+                .filter(|message| message.role != Role::System),
+        );
+        let pending = messages
+            .iter()
+            .flat_map(|message| message.tool_calls.iter().flatten())
+            .filter(|call| !saved.contains(&call.id))
+            .cloned()
+            .collect::<Vec<_>>();
+        for call in pending {
+            let result = Message::new(call.id, Role::Tool, "[tool_error:interrupted] Execution ended before this tool's result was recorded. Its outcome is unknown. Inspect existing artifacts and command receipts before retrying side effects.");
+            self.turn
+                .conversation
+                .save_message(&binding.session_id, &result)
+                .await?;
+            saved.insert(result.id.clone());
+            messages.push(result);
+        }
+        if !resuming {
+            let user = Message::new(input_id, Role::User, input.to_owned());
+            self.turn
+                .conversation
+                .save_message(&binding.session_id, &user)
+                .await?;
+            saved.insert(user.id.clone());
+            messages.push(user);
+        }
+        let opening = crate::epoch::history_ids(&messages);
+        let trace = self.turn.spans.root(SpanStart {
+            input_excerpt: Some(input),
+            attribution: Attribution {
+                conversation_id: Some(binding.origin_conversation_id.clone()),
+                project_id: Some(binding.project_id.clone()),
+                agent_id: Some("main".into()),
+                ..Default::default()
+            },
+            ..SpanStart::new(SpanKind::Request, "Project Main")
+        });
+        trace.bind_epoch(&epoch.id);
+        sqlx::query("UPDATE runtime_runs SET trace_id=? WHERE id=?")
+            .bind(&trace.trace_id)
+            .bind(&binding.run_id)
+            .execute(requests.pool.as_ref())
+            .await?;
+        let (tx, rx) = mpsc::channel(128);
+        let forwarder = tokio::spawn(crate::engine_assistant_runs::forward_runtime_events(
+            requests.runtime.clone(),
+            binding.run_id.clone(),
+            binding.origin_conversation_id.clone(),
+            rx,
+            None,
+        ));
+        let ctx = ToolExecutionContext {
+            actor_id: "main".into(),
+            session_id: Some(binding.session_id.clone()),
+            conversation_id: Some(binding.session_id.clone()),
+            run_id: Some(binding.run_id.clone()),
+            delegation_depth: 0,
+            workspace_override: Some(workspace.clone()),
+            root_run_id: Some(binding.run_id.clone()),
+            root_chat: Some(crate::tools::bash::RootChat {
+                session_id: binding
+                    .origin_session_id
+                    .clone()
+                    .or_else(|| Some(binding.origin_conversation_id.clone())),
+                conversation_id: binding.origin_conversation_id.clone(),
+            }),
+            parent_context: Some(format!("Main coordinating Project {}", binding.project_id)),
+            ws_event_tx: None,
+        };
+        let checkpoint = Arc::new(crate::project_checkpoint::ProjectCheckpoint {
+            conversation: self.turn.conversation.clone(),
+            actor_id: "main".into(),
+            session_id: binding.session_id.clone(),
+            runtime: requests.runtime.clone(),
+            run_id: binding.run_id.clone(),
+            saved: tokio::sync::Mutex::new(saved),
+        });
+        let execute = crate::project_scope::within(
+            Some(ProjectScope::Project(binding.project_id.clone())),
+            with_tool_execution_context(
+                ctx,
+                crate::project_checkpoint::within(
+                    checkpoint,
+                    Box::pin(run_react_loop(
+                        provider.clone(),
+                        registry,
+                        scoped.clone(),
+                        messages,
+                        &config,
+                        Some(tx),
+                        Some(&binding.run_id),
+                        Some(&trace),
+                    )),
+                ),
+            ),
+        );
+        let execute = crate::model_choice::with_provider(Some(provider), execute);
+        let result = match &self.spend {
+            Some(spend) => {
+                crate::spend::scoped(
+                    crate::spend::SpendScope::new(
+                        spend.clone(),
+                        crate::spend::Origin::Inbox,
+                        Some(binding.run_id.clone()),
+                    ),
+                    execute,
+                )
+                .await
+            }
+            None => execute.await,
+        };
+        let _ = forwarder.await;
+        if let Err(error) = &result {
+            trace.finish_error(Some(&error.to_string()));
+        }
+        let (response, all_messages, _) = result?;
+        self.turn
+            .conversation
+            .complete_turn(
+                &binding.session_id,
+                TurnCompletion {
+                    opening_ids: &opening,
+                    messages: &all_messages,
+                    transcript: TranscriptPolicy::Preserve {
+                        suppressed_reply: None,
+                    },
+                },
+                async {
+                    Ok(Some((
+                        crate::epoch::PromptVariant::Operator,
+                        self.project_main_snapshot(requests, binding, &scoped)
+                            .await?,
+                    )))
+                },
+            )
+            .await
+            .inspect_err(|error| trace.finish_error(Some(&error.to_string())))?;
+        trace.finish_ok(Some(&response.content));
+        Ok(response)
+    }
+
+    async fn project_main_snapshot(
+        &self,
+        requests: &ProjectRequests,
+        binding: &ProjectRun,
+        scoped: &crate::tool_registry::SessionToolContext,
+    ) -> Result<crate::epoch::EpochSnapshot> {
+        let mut snapshot = crate::epoch::prompt_snapshot(
+            &self.turn.config,
+            self.turn.memory.as_ref(),
+            self.turn.skill_manager.as_ref(),
+            scoped,
+            self.turn.agent_manager.list(),
+            crate::epoch::PromptVariant::Operator,
+        )
+        .await;
+        if let Err(error) = self
+            .turn
+            .epochs
+            .with_learning(&mut snapshot, crate::epoch::PromptVariant::Operator)
+            .await
+        {
+            tracing::warn!(%error, "Project Main learning guidance unavailable");
+        }
+        snapshot.layers.project_context =
+            crate::project_context::snapshot(&requests.pool, &self.home_dir, &binding.project_id)
+                .await?;
+        Ok(snapshot)
+    }
+
     async fn initialize_project_library(
         &self,
         requests: &ProjectRequests,
@@ -145,11 +562,47 @@ impl InboxDispatcher {
         phase: &str,
         input: &str,
     ) -> Result<ChatResponse> {
-        let template = self
+        let mut template = self
             .turn
             .agent_manager
             .get(&binding.agent_id)
             .ok_or_else(|| AppError::Validation("Project PM template is missing".into()))?;
+        let is_bundled_rex = template.name == rushdino_common::starter_team::PROJECT_MANAGER.name
+            && template.system_prompt
+                == rushdino_common::starter_team::PROJECT_MANAGER.system_prompt
+            && template.tools.as_deref()
+                == Some(rushdino_common::starter_team::PROJECT_MANAGER.tools);
+        if is_bundled_rex {
+            template.system_prompt = rushdino_common::starter_team::LEGACY_PROJECT_MANAGER
+                .system_prompt
+                .to_owned();
+            template.tools = Some(
+                rushdino_common::starter_team::LEGACY_PROJECT_MANAGER
+                    .tools
+                    .to_owned(),
+            );
+        }
+        if let Some(binding_epoch) = self
+            .turn
+            .epochs
+            .conversation_binding(&binding.session_id)
+            .await?
+        {
+            if binding_epoch.variant == crate::epoch::PromptVariant::AgentTurn {
+                if let Some(captured) = binding_epoch
+                    .epoch
+                    .snapshot
+                    .agents
+                    .iter()
+                    .find(|agent| agent.name == binding.agent_id)
+                {
+                    template.system_prompt = captured.system_prompt.clone();
+                    if let Some(tools) = &captured.tools {
+                        template.tools = Some(tools.join(", "));
+                    }
+                }
+            }
+        }
         let registry = self
             .turn
             .registry
@@ -180,6 +633,14 @@ impl InboxDispatcher {
             )
             .await?;
         let mut fresh = agent_turn_snapshot(&self.turn, &scoped).await;
+        if let Some(agent) = fresh
+            .agents
+            .iter_mut()
+            .find(|agent| agent.name == binding.agent_id)
+        {
+            agent.system_prompt = template.system_prompt.clone();
+            agent.tools = Some(allowed.clone());
+        }
         fresh.layers.project_context =
             crate::project_context::snapshot(&requests.pool, &self.home_dir, &binding.project_id)
                 .await?;

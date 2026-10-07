@@ -22,7 +22,7 @@ pub struct SkillRecord {
     pub tools: Vec<String>,
     /// Bundled / system skills — not editable or deletable via the dashboard API.
     pub is_built_in: bool,
-    /// Teammates that list the skill. Main and the Project PMs can use any installed skill.
+    /// Teammates that list the skill. Main can use any installed skill.
     pub used_by: Vec<SkillUser>,
     /// The skill's eval suite; none for a skill the operator wrote.
     pub evals: Option<SkillEvals>,

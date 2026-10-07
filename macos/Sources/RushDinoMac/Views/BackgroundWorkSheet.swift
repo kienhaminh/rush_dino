@@ -83,17 +83,17 @@ struct BackgroundWorkSheet: View {
                                 stop: { Task { await store.stopBackgroundRun(run) } },
                                 inspectSession: {
                                     sourceTitle = "\(run.displayTitle) · Source session"
-                                    sourceTarget = run.sessionId.map { SourceConversationTarget(id: $0) }
+                                    sourceTarget = run.sourceConversationID.map { SourceConversationTarget(id: $0) }
                                 },
                                 inspectTrace: run.traceId == nil ? nil : {
                                     traceTarget = TraceTarget(
                                         traceID: run.traceId,
-                                        scope: TraceQuery(conversationId: run.sessionId ?? run.conversationId)
+                                        scope: TraceQuery(conversationId: run.sourceConversationID)
                                     )
                                 },
                                 openChildSession: { child in
                                     sourceTitle = "\(child.displayTitle) · Child session"
-                                    sourceTarget = child.sessionId.map { SourceConversationTarget(id: $0) }
+                                    sourceTarget = child.sourceConversationID.map { SourceConversationTarget(id: $0) }
                                 },
                                 toggle: { expandedRunID = expandedRunID == run.id ? nil : run.id }
                             )
@@ -191,7 +191,7 @@ private struct BackgroundRunCard: View {
 
     private var sourceLabel: String? {
         switch run.source {
-        case .some("project_pm"): "Project action"
+        case .some("project_pm"), .some("project_main"): "Project action"
         case .some("ui_action"): "Workspace action"
         default: nil
         }

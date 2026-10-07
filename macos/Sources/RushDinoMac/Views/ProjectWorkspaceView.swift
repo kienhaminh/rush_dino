@@ -98,7 +98,6 @@ struct ProjectWorkspaceView: View {
     // MARK: Header
 
     private func header(_ project: ProjectSummary) -> some View {
-        let pm = ProjectManagerState(project: project, store: store)
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 14) {
                 Text(monogram(project.name))
@@ -113,7 +112,7 @@ struct ProjectWorkspaceView: View {
                         .font(.system(size: 22, weight: .semibold))
                         .tracking(-0.3)
                         .lineLimit(1)
-                    pathLine(project, pm: pm)
+                    pathLine(project)
                 }
                 Spacer(minLength: 12)
                 HStack(spacing: 6) {
@@ -121,18 +120,6 @@ struct ProjectWorkspaceView: View {
                         Task { await store.loadProjectDetail(projectID) }
                     }
                     iconButton("slider.horizontal.3", help: "Project settings") { showingEditSheet = true }
-                    if pm.needsSetup {
-                        Button(pm.action) {
-                            Task {
-                                await store.startProjectAction(
-                                    project,
-                                    prompt: "Initialize the assigned Project Manager for this Project. Read the Project instructions, folders, and Library, then report when you are ready.",
-                                    title: "Initialize \(project.name) PM"
-                                )
-                            }
-                        }
-                        .disabled(store.projectCommandPending)
-                    }
                     Button("Link Workflow") { showingLinkSheet = true }
                         .help("Link a workflow")
                     Button {
@@ -159,7 +146,7 @@ struct ProjectWorkspaceView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func pathLine(_ project: ProjectSummary, pm: ProjectManagerState) -> some View {
+    private func pathLine(_ project: ProjectSummary) -> some View {
         HStack(spacing: 6) {
             if !project.path.isEmpty {
                 Button {
@@ -178,10 +165,7 @@ struct ProjectWorkspaceView: View {
                 Text("·").opacity(0.6)
             }
             DinoAvatar(size: 16)
-            Text("\(project.name) PM")
-            if let state = pm.stateLabel {
-                Text("· \(state)").foregroundStyle(pm.tone.text)
-            }
+            Text("Main · team selected by role")
         }
         .font(.system(size: 12))
         .foregroundStyle(Theme.textSubtle)
@@ -219,41 +203,6 @@ struct ProjectWorkspaceView: View {
 
     private func monogram(_ name: String) -> String {
         name.first(where: { $0.isLetter || $0.isNumber }).map { String($0).uppercased() } ?? "#"
-    }
-}
-
-/// What the Project Manager row needs: its state, whether it can be set up, and the action's label.
-@MainActor
-private struct ProjectManagerState {
-    let state: String
-    let needsSetup: Bool
-
-    init(project: ProjectSummary, store: AppStore) {
-        state = project.pmState?.lowercased() ?? (project.pmAgentId == nil ? "missing" : "assigned")
-        let hasActivePMRun = store.projectDetail?.activity.contains {
-            $0.kind == "assistant" && $0.taskId == nil
-                && ["queued", "running", "awaiting_input", "awaiting_approval"].contains($0.state)
-        } == true
-        needsSetup = project.pmAgentId == nil || state == "failed" || (state == "initializing" && !hasActivePMRun)
-    }
-
-    var action: String { state == "failed" ? "Retry PM" : "Set Up PM" }
-
-    var stateLabel: String? {
-        switch state {
-        case "ready", "assigned": nil
-        case "missing": "not assigned"
-        default: state
-        }
-    }
-
-    var tone: Tone {
-        switch state {
-        case "failed": .danger
-        case "initializing": .live
-        case "pending": .attention
-        default: .neutral
-        }
     }
 }
 

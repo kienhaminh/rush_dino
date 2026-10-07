@@ -27,9 +27,13 @@ impl AgentEngine {
                     "A Project action takes no kind".into(),
                 ));
             }
+            let overrides = self
+                .background
+                .project_overrides(self.config.model_selection)
+                .await?;
             return self
                 .project_requests
-                .enqueue_background(project, message, title)
+                .enqueue_background(project, message, title, overrides)
                 .await;
         }
         let kind = BackgroundKind::parse(kind.ok_or_else(|| {

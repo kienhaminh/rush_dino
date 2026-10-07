@@ -208,7 +208,7 @@ impl AgentEngine {
         if let Some(task) = task {
             let _ = task.stop.send(true);
             let _ = task.task.await;
-            match sqlx::query_scalar::<_,String>("SELECT p.run_id FROM runtime_run_projects p JOIN runtime_runs r ON r.id=p.run_id WHERE r.source='project_pm' AND r.state NOT IN ('completed','failed','aborted')").fetch_all(self.pool.as_ref()).await {
+            match sqlx::query_scalar::<_,String>("SELECT p.run_id FROM runtime_run_projects p JOIN runtime_runs r ON r.id=p.run_id WHERE r.source IN ('project_pm','project_main') AND r.state NOT IN ('completed','failed','aborted')").fetch_all(self.pool.as_ref()).await {
                 Ok(runs) => for run in runs {
                     if let Err(error) = self.workflow_broker.discard_run_decisions(&run).await { tracing::warn!(%error, "Project decisions cleanup failed"); }
                 },

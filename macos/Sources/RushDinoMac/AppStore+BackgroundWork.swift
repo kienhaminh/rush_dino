@@ -118,7 +118,7 @@ extension AppStore {
     }
 
     func openBackgroundSession(_ run: BackgroundRun) {
-        guard let sessionID = run.sessionId else { return }
+        guard let sessionID = run.sourceConversationID else { return }
         openSourceConversation(sessionID, title: "\(run.displayTitle) · Source session")
     }
 

@@ -47,7 +47,7 @@ pub(super) async fn tool_sections(
         .map(String::as_str)
         .collect::<Vec<_>>();
     let assignments = engine.project_team.owners_of(id).await?;
-    let teammate_context = if assignments.iter().any(|member| member.role == "pm") || id == "rex" {
+    let teammate_context = if assignments.iter().any(|member| member.role == "pm") {
         engine.session_ctx().for_project_pm(&allowed_tool_refs)
     } else {
         engine.session_ctx().for_teammate(&allowed_tool_refs)

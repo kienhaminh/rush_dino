@@ -353,10 +353,6 @@ pub async fn build_app_with_state(
             get(routes::projects::list_project_conversations),
         )
         .route(
-            "/api/projects/:id/pm",
-            post(routes::projects::ensure_project_pm),
-        )
-        .route(
             "/api/workflow-templates",
             get(orchestration::workflows_api::templates_list),
         )

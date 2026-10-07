@@ -1,9 +1,8 @@
 use std::sync::Arc;
 
-use rushdino_common::{starter_team::PROJECT_MANAGER, AppError, Result};
+use rushdino_common::{AppError, Result};
 use serde::Serialize;
 use sqlx::{Row, SqlitePool};
-use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use crate::agent_manager::AgentManager;
@@ -29,7 +28,7 @@ pub struct ProjectMember {
 
 pub struct ProjectAgentRegistration<'a> {
     pub project_id: &'a str,
-    pub pm: &'a ProjectPm,
+    pub legacy_pm: Option<&'a ProjectPm>,
     pub run_id: &'a str,
     pub actor_agent_id: &'a str,
     pub actor_session_id: &'a str,
@@ -39,133 +38,11 @@ pub struct ProjectAgentRegistration<'a> {
 pub struct ProjectTeam {
     pool: Arc<SqlitePool>,
     agents: Arc<AgentManager>,
-    ensure_lock: Mutex<()>,
 }
 
 impl ProjectTeam {
     pub fn new(pool: Arc<SqlitePool>, agents: Arc<AgentManager>) -> Self {
-        Self {
-            pool,
-            agents,
-            ensure_lock: Mutex::new(()),
-        }
-    }
-
-    pub async fn ensure_pm(&self, project_id: &str) -> Result<ProjectPm> {
-        let _guard = self.ensure_lock.lock().await;
-        let project_exists: bool =
-            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?)")
-                .bind(project_id)
-                .fetch_one(self.pool.as_ref())
-                .await?;
-        if !project_exists {
-            return Err(AppError::NotFound(format!("unknown Project: {project_id}")));
-        }
-
-        let existing = self.pm(project_id).await?;
-        let agent_id = existing
-            .as_ref()
-            .map(|pm| pm.agent_id.clone())
-            .unwrap_or_else(|| PROJECT_MANAGER.name.to_owned());
-        let session_id = existing
-            .as_ref()
-            .map(|pm| pm.session_id.clone())
-            .unwrap_or_else(project_pm_session_id);
-        if self.agents.get(&agent_id).is_none() {
-            return Err(AppError::Validation(format!(
-                "Project PM definition {agent_id} is missing"
-            )));
-        }
-
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        sqlx::query(
-            "INSERT INTO project_pm (project_id, agent_id, session_id, state) VALUES (?, ?, ?, 'pending') \
-             ON CONFLICT(project_id) DO NOTHING",
-        )
-        .bind(project_id)
-        .bind(&agent_id)
-        .bind(&session_id)
-        .execute(&mut *tx)
-        .await?;
-
-        let assignment = sqlx::query(
-            "SELECT agent_id, session_id, state, error FROM project_pm WHERE project_id = ?",
-        )
-        .bind(project_id)
-        .fetch_one(&mut *tx)
-        .await?;
-        let assigned = map_pm_row(assignment);
-        if self.agents.get(&assigned.agent_id).is_none() {
-            return Err(AppError::Validation(format!(
-                "Project PM definition {} is missing",
-                assigned.agent_id
-            )));
-        }
-
-        let owner = sqlx::query(
-            "SELECT session_id, role, manager_agent_id FROM project_team_members WHERE project_id = ? AND agent_id = ?",
-        )
-        .bind(project_id)
-        .bind(&assigned.agent_id)
-        .fetch_optional(&mut *tx)
-        .await?;
-        if let Some(owner) = owner {
-            let session_id: String = owner.get("session_id");
-            let role: String = owner.get("role");
-            let manager_agent_id: Option<String> = owner.get("manager_agent_id");
-            if role != "pm" || manager_agent_id.is_some() {
-                return Err(AppError::Conflict(format!(
-                    "agent identity {} is already a Project specialist",
-                    assigned.agent_id
-                )));
-            }
-            if session_id != assigned.session_id {
-                sqlx::query(
-                    "UPDATE project_team_members SET session_id = ? WHERE project_id = ? AND agent_id = ?",
-                )
-                .bind(&assigned.session_id)
-                .bind(project_id)
-                .bind(&assigned.agent_id)
-                .execute(&mut *tx)
-                .await?;
-            }
-        } else {
-            sqlx::query(
-                "INSERT INTO project_team_members (project_id, agent_id, session_id, role, manager_agent_id) VALUES (?, ?, ?, 'pm', NULL)",
-            )
-            .bind(project_id)
-            .bind(&assigned.agent_id)
-            .bind(&assigned.session_id)
-            .execute(&mut *tx)
-            .await?;
-        }
-
-        if assigned.state == "failed" {
-            sqlx::query(
-                "UPDATE project_pm SET state = 'pending', error = NULL, updated_at = CURRENT_TIMESTAMP WHERE project_id = ?",
-            )
-            .bind(project_id)
-            .execute(&mut *tx)
-            .await?;
-        }
-        tx.commit().await?;
-
-        self.pm(project_id).await?.ok_or_else(|| {
-            AppError::Agent(format!("failed to persist Project PM for {project_id}"))
-        })
-    }
-
-    /// Rechecks assignments without recreating missing Project-specific agent definitions.
-    pub async fn restore_pms(&self) -> Result<()> {
-        let projects: Vec<String> = sqlx::query_scalar("SELECT project_id FROM project_pm")
-            .fetch_all(self.pool.as_ref())
-            .await?;
-        for project_id in projects {
-            if let Err(error) = self.ensure_pm(&project_id).await {
-                tracing::warn!(%project_id, %error, "Project PM assignment not restored");
-            }
-        }
-        Ok(())
+        Self { pool, agents }
     }
 
     pub async fn pm(&self, project_id: &str) -> Result<Option<ProjectPm>> {
@@ -291,6 +168,48 @@ impl ProjectTeam {
         Ok(())
     }
 
+    /// Once a pre-coordinator PM run has drained, drop its routing assignment
+    /// while retaining the agent conversation and specialist memberships.
+    pub(crate) async fn retire_legacy_pm_in(
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        project_id: &str,
+        agent_id: &str,
+    ) -> Result<()> {
+        let active: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM runtime_run_projects rp \
+             JOIN runtime_runs r ON r.id=rp.run_id \
+             WHERE rp.project_id=? AND rp.agent_id=? AND r.source='project_pm' \
+               AND r.state NOT IN ('completed','failed','aborted'))",
+        )
+        .bind(project_id)
+        .bind(agent_id)
+        .fetch_one(&mut **tx)
+        .await?;
+        if !active {
+            sqlx::query(
+                "UPDATE project_team_members SET manager_agent_id=NULL \
+                 WHERE project_id=? AND role='specialist' AND manager_agent_id=?",
+            )
+            .bind(project_id)
+            .bind(agent_id)
+            .execute(&mut **tx)
+            .await?;
+            sqlx::query(
+                "DELETE FROM project_team_members WHERE project_id=? AND agent_id=? AND role='pm'",
+            )
+            .bind(project_id)
+            .bind(agent_id)
+            .execute(&mut **tx)
+            .await?;
+            sqlx::query("DELETE FROM project_pm WHERE project_id=? AND agent_id=?")
+                .bind(project_id)
+                .bind(agent_id)
+                .execute(&mut **tx)
+                .await?;
+        }
+        Ok(())
+    }
+
     pub async fn members(&self, project_id: &str) -> Result<Vec<ProjectMember>> {
         let rows = sqlx::query(
             "SELECT project_id, agent_id, session_id, role, manager_agent_id FROM project_team_members WHERE project_id = ? ORDER BY role, agent_id",
@@ -315,50 +234,75 @@ impl ProjectTeam {
     ) -> Result<ProjectMember> {
         let ProjectAgentRegistration {
             project_id,
-            pm: assigned_pm,
+            legacy_pm,
             run_id,
             actor_agent_id,
             actor_session_id,
             agent_id,
         } = registration;
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let pm_row = sqlx::query(
-            "SELECT pm.agent_id, pm.session_id, pm.state FROM project_pm pm \
-             JOIN runtime_run_projects rp ON rp.project_id = pm.project_id AND rp.agent_id = pm.agent_id AND rp.session_id = pm.session_id \
-             WHERE pm.project_id = ? AND rp.run_id = ?",
-        )
-        .bind(project_id)
-        .bind(run_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(|| AppError::Validation("Project agent has no active dispatch run".into()))?;
-        let assigned_pm_id: String = pm_row.get("agent_id");
-        let assigned_pm_session: String = pm_row.get("session_id");
-        let state: String = pm_row.get("state");
-        if assigned_pm_id != assigned_pm.agent_id
-            || assigned_pm_session != assigned_pm.session_id
-            || state != "ready"
-        {
+        let manager_agent_id = if actor_agent_id == "main" {
+            let expected_session = crate::project_requests::project_main_session_id(project_id);
+            let active_run: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM runtime_run_projects rp \
+                 JOIN runtime_runs r ON r.id=rp.run_id \
+                 JOIN project_requests q ON q.run_id=r.id \
+                 WHERE rp.run_id=? AND rp.project_id=? AND rp.agent_id='main' AND rp.session_id=? \
+                   AND r.source='project_main' AND r.conversation_id=? AND r.session_id=? \
+                   AND r.state='running')",
+            )
+            .bind(run_id)
+            .bind(project_id)
+            .bind(actor_session_id)
+            .bind(&expected_session)
+            .bind(&expected_session)
+            .fetch_one(&mut *tx)
+            .await?;
+            if actor_session_id != expected_session || !active_run {
+                return Err(AppError::Validation(
+                    "Project specialist assignment requires the active Project Main run".into(),
+                ));
+            }
+            None
+        } else {
+            let assigned_pm = legacy_pm.ok_or_else(|| {
+                AppError::Validation(
+                    "only Main's Project coordinator or an active legacy PM can assign specialists"
+                        .into(),
+                )
+            })?;
+            let pm_run = sqlx::query(
+                "SELECT pm.agent_id, pm.session_id, pm.state FROM project_pm pm \
+                 JOIN runtime_run_projects rp ON rp.project_id=pm.project_id AND rp.agent_id=pm.agent_id AND rp.session_id=pm.session_id \
+                 JOIN runtime_runs r ON r.id=rp.run_id \
+                 WHERE pm.project_id=? AND rp.run_id=? AND r.source='project_pm' AND r.state='running'",
+            )
+            .bind(project_id)
+            .bind(run_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| AppError::Validation("Project agent has no active legacy dispatch run".into()))?;
+            let actual_agent: String = pm_run.get("agent_id");
+            let actual_session: String = pm_run.get("session_id");
+            let state: String = pm_run.get("state");
+            if actual_agent != assigned_pm.agent_id
+                || actual_session != assigned_pm.session_id
+                || actual_agent != actor_agent_id
+                || actual_session != actor_session_id
+                || state != "ready"
+            {
+                return Err(AppError::Validation(
+                    "only the active assigned legacy Project PM can delegate".into(),
+                ));
+            }
+            Some(actual_agent)
+        };
+        if agent_id == "main" {
             return Err(AppError::Validation(
-                "only an initialized Project PM can delegate Project work".into(),
+                "Main cannot be assigned as a Project specialist".into(),
             ));
         }
-
-        let caller = sqlx::query(
-            "SELECT session_id FROM project_team_members WHERE project_id = ? AND agent_id = ?",
-        )
-        .bind(project_id)
-        .bind(actor_agent_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(|| AppError::Validation("Project agent is outside this Project".into()))?;
-        let caller_session_id: String = caller.get("session_id");
-        if caller_session_id != actor_session_id {
-            return Err(AppError::Validation(
-                "Project agent session does not match its Project assignment".into(),
-            ));
-        }
-        if assigned_pm_id == agent_id {
+        if manager_agent_id.as_deref() == Some(agent_id) {
             return Err(AppError::Validation(
                 "a Project PM cannot delegate to itself".into(),
             ));
@@ -395,7 +339,7 @@ impl ProjectTeam {
         .bind(project_id)
         .bind(agent_id)
         .bind(session_id)
-        .bind(&assigned_pm_id)
+        .bind(manager_agent_id)
         .execute(&mut *tx)
         .await?;
         let member = sqlx::query(
@@ -420,10 +364,6 @@ impl ProjectTeam {
         .await?;
         Ok(())
     }
-}
-
-fn project_pm_session_id() -> String {
-    format!("project-pm-{}", Uuid::new_v4().simple())
 }
 
 fn project_agent_session_id() -> String {

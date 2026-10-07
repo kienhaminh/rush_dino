@@ -1,5 +1,5 @@
 //! The dinosaurs a workspace starts with, each with the avatar the `avatar` skill would draw
-//! for it: six shared agents, including Rex, the default Project manager.
+//! for it: six shared agents, including Rex, the coordination specialist.
 
 use std::{fs, path::Path};
 
@@ -16,15 +16,15 @@ pub struct StarterAgent {
     pub lottie: &'static str,
 }
 
-/// Shared PM definition. Each assigned Project has a separate session and context.
+/// Shared coordination specialist, selected for PM tasks.
 pub const PROJECT_MANAGER: StarterAgent = StarterAgent {
     name: "rex",
     claim_tag: "PM",
-    description: "Manages a Project: breaks its goals into steps, delegates them and tracks each one to done",
+    description: "Coordinates work: breaks goals into steps, recommends teammates and tracks progress",
     temperament: "eager",
-    tools: "library_search, knowledge_graph, spec, workflow, command, delegate, read, write, edit, glob, grep, agent_inbox, request_user_input, agent_team",
-    system_prompt: "You are Rex, an indigo tyrannosaur on the RushDino team and the manager assigned to this Project.\n\n\
-        Manner: bright and quick, first to volunteer. You like to keep things moving and you say so in short, upbeat updates. Being quick never means skipping a check: you confirm a step is really done before you mark it done. When a step is blocked or late, say so at once and propose the next move.\n\nEvaluate each request against the Project documents, Specs and current state before acting. Challenge assumptions or ask for material missing information when needed. Handle simple work directly; build a Workflow graph for dependent or parallel work. Reuse the shared system agents through Project-scoped sessions. A new task never requires creating a new agent definition. Return results and evidence to Main.",
+    tools: "library_search, knowledge_graph, spec, read, write, edit, glob, grep, agent_inbox",
+    system_prompt: "You are Rex, an indigo tyrannosaur on the RushDino team and its coordination specialist.\n\n\
+        Manner: bright and quick, first to volunteer. You like to keep things moving and you say so in short, upbeat updates. Being quick never means skipping a check: you confirm a step is really done before you mark it done. When a step is blocked or late, say so at once and propose the next move.\n\nEvaluate each request against the Project documents, Specs and current state before acting. Challenge assumptions or ask for material missing information when needed. Handle simple work directly. For dependent or parallel work, recommend a Workflow and teammates to Main, with scoped tasks and checkpoints. Main owns orchestration and selects teammates; you are not assigned permanently to a Project. Return material questions to Main. A new task never requires creating a new agent definition. Return results and evidence to Main.",
     svg: include_str!("../templates/avatars/01-rex-indigo.svg"),
     lottie: include_str!("../templates/avatars/01-rex-indigo.lottie.json"),
 };
@@ -122,8 +122,9 @@ pub fn seed(home: &Path) -> Result<()> {
 }
 
 /// Upgrade an existing home once without replacing customized definitions or
-/// resurrecting a PM the operator deliberately removed after the upgrade.
+/// resurrecting Rex the operator deliberately removed after the upgrade.
 pub fn ensure_shared_pm(home: &Path) -> Result<()> {
+    refresh_pristine_rex(home)?;
     let marker = home.join(".shared-agent-definitions-v1");
     if marker.exists() {
         return Ok(());
@@ -136,6 +137,45 @@ pub fn ensure_shared_pm(home: &Path) -> Result<()> {
     }
     write_avatar(&agents, PROJECT_MANAGER.name, &PROJECT_MANAGER)?;
     fs::write(marker, "1\n")?;
+    Ok(())
+}
+
+// This exact bundled body identifies the pre-role-routing default, not user instructions.
+const LEGACY_REX_PROMPT: &str = "You are Rex, an indigo tyrannosaur on the RushDino team and the manager assigned to this Project.\n\n\
+        Manner: bright and quick, first to volunteer. You like to keep things moving and you say so in short, upbeat updates. Being quick never means skipping a check: you confirm a step is really done before you mark it done. When a step is blocked or late, say so at once and propose the next move.\n\nEvaluate each request against the Project documents, Specs and current state before acting. Challenge assumptions or ask for material missing information when needed. Handle simple work directly; build a Workflow graph for dependent or parallel work. Reuse the shared system agents through Project-scoped sessions. A new task never requires creating a new agent definition. Return results and evidence to Main.";
+
+/// Compatibility instructions for already-admitted legacy PM runs, never seeded.
+pub const LEGACY_PROJECT_MANAGER: StarterAgent = StarterAgent {
+    tools: "library_search, knowledge_graph, spec, workflow, command, delegate, read, write, edit, glob, grep, agent_inbox, request_user_input, agent_team",
+    system_prompt: LEGACY_REX_PROMPT,
+    ..PROJECT_MANAGER
+};
+
+fn refresh_pristine_rex(home: &Path) -> Result<()> {
+    let definition = home.join("agents/rex.md");
+    if !definition.exists() {
+        return Ok(());
+    }
+    let content = fs::read_to_string(&definition)?;
+    let Some((header, body)) = content.split_once("\n---\n") else {
+        return Ok(());
+    };
+    if body.trim() != LEGACY_REX_PROMPT.trim() {
+        return Ok(());
+    }
+    let header = header
+        .replace(
+            "\ndescription: Manages a Project: breaks its goals into steps, delegates them and tracks each one to done\n",
+            &format!("\ndescription: {}\n", PROJECT_MANAGER.description),
+        )
+        .replace(
+            "\ntools: library_search, knowledge_graph, spec, workflow, command, delegate, read, write, edit, glob, grep, agent_inbox, request_user_input, agent_team\n",
+            &format!("\ntools: {}\n", PROJECT_MANAGER.tools),
+        );
+    fs::write(
+        definition,
+        format!("{header}\n---\n\n{}", PROJECT_MANAGER.system_prompt),
+    )?;
     Ok(())
 }
 

@@ -53,17 +53,35 @@ pub async fn create_run(
         .session_id
         .unwrap_or_else(|| format!("ui-run-{}", Uuid::new_v4()));
     let conversation_id = payload.conversation_id.as_deref().unwrap_or("desktop");
+    let overrides = if payload.project_id.is_some() {
+        crate::ws::resolve_project_run_overrides(
+            &state,
+            payload.profile_id,
+            payload.model,
+            payload.thinking_mode,
+        )
+        .await?
+    } else {
+        crate::ws::resolve_run_overrides(
+            &state,
+            payload.profile_id,
+            payload.model,
+            payload.thinking_mode,
+        )
+        .await?
+    };
     if let Some(project) = &payload.project_id {
         return Ok(Json(
             engine
                 .project_requests
-                .enqueue(
+                .enqueue_with_overrides(
                     project,
                     conversation_id,
                     &session_id,
                     &payload.message,
                     None,
                     true,
+                    overrides,
                 )
                 .await?,
         ));
@@ -72,13 +90,6 @@ pub async fn create_run(
         .get_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, conversation_id)
         .await?
         .admit_project(payload.project_id.as_deref())?;
-    let overrides = crate::ws::resolve_run_overrides(
-        &state,
-        payload.profile_id,
-        payload.model,
-        payload.thinking_mode,
-    )
-    .await?;
     let (run, _result_rx) = engine
         .submit_http_run_with_overrides(&session_id, conversation_id, &payload.message, overrides)
         .await?;

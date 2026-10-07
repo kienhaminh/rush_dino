@@ -8,7 +8,7 @@
 //! - a Workflow leaves a Spec criterion uncovered and not marked out of scope;
 //! - a Workflow binds a stale or unknown revision, or covers a criterion the
 //!   revision does not have;
-//! - a Workflow created by a Project PM through Main loses its Project attribution;
+//! - a Workflow created by Project Main loses its Project attribution;
 //! - the Verifier never sees the Spec criteria, or sees out-of-scope ones;
 //! - a failed Spec criterion leaves no Spec drift Issue, or repeats do not count;
 //! - a scheduled run keeps binding the revision its template was admitted on,
@@ -144,7 +144,7 @@ async fn scheduled_runs_bind_the_current_revision() {
             .fetch_one(h.state.pool().as_ref())
             .await
             .expect("template Project context");
-    assert_eq!(template_context, (a.clone(), Some("rex".to_owned())));
+    assert_eq!(template_context, (a.clone(), Some("main".to_owned())));
     let mut jobs = Vec::new();
     for name in [
         "nightly login check",
@@ -184,7 +184,7 @@ async fn scheduled_runs_bind_the_current_revision() {
             .fetch_one(h.state.pool().as_ref())
             .await
             .expect("scheduled Workflow Project context");
-    assert_eq!(scheduled_context, (a.clone(), Some("rex".to_owned())));
+    assert_eq!(scheduled_context, (a.clone(), Some("main".to_owned())));
     let detail = h.api.get(&format!("/api/workflows/{scheduled}")).await;
     evidence.record("rebound.workflow", detail["graph"]["specs"].clone());
     assert_eq!(detail["graph"]["specs"][0]["revision"], 2, "{detail}");

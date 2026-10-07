@@ -94,6 +94,20 @@ impl crate::engine::AgentEngine {
         let variant = PromptVariant::Operator;
         if let Some(binding) = self.epochs.conversation_binding(conversation_id).await? {
             if binding.variant == variant {
+                // The removed PM setup contract cannot remain in an active Main prompt.
+                if binding
+                    .epoch
+                    .snapshot
+                    .layers
+                    .l1_static
+                    .contains("Main coordinates Projects through their assigned PM agents.")
+                {
+                    let fresh = self.conversation_snapshot(conversation_id, variant).await;
+                    return self
+                        .epochs
+                        .rebind_conversation(conversation_id, variant, fresh)
+                        .await;
+                }
                 return Ok(binding.epoch);
             }
         }
