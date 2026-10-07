@@ -1,7 +1,6 @@
 import { useIsMobile } from "@/hooks/use-mobile";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { Badge } from "@/components/ui/badge";
 import { Field, FieldLabel, FieldGroup } from "@/components/ui/field";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Progress } from "@/components/ui/progress";
@@ -114,20 +113,6 @@ export function ChatInspector({
       request<SoulMemoryResponse>("/api/system/soul-memory", { signal }),
     staleTime: 60000,
   });
-  const capabilities = useQuery({
-    queryKey: ["system", "capabilities"],
-    queryFn: async ({ signal }) => {
-      const [tools, skills] = await Promise.all([
-        request<{ tools: { name: string }[] }>("/api/system/tools", { signal }),
-        request<{ items: { name: string; description: string }[] }>(
-          "/api/skills",
-          { signal },
-        ),
-      ]);
-      return { tools: tools.tools, skills: skills.items };
-    },
-    staleTime: 60000,
-  });
   const cap = limits.data?.caps.find((item) => item.scope === "global")?.capUsd;
   const files = identity.data
     ? [identity.data.soul, ...identity.data.identityFiles]
@@ -204,42 +189,6 @@ export function ChatInspector({
                 );
               })}
             </div>
-          </AsyncContent>
-        </section>
-        <Separator />
-        <section className="flex flex-col gap-2">
-          <div className="text-sm text-muted-foreground">Capabilities</div>
-          <AsyncContent
-            pending={capabilities.isPending}
-            error={capabilities.error}
-            retry={capabilities.refetch}
-          >
-            {capabilities.data && (
-              <>
-                <div className="flex items-center justify-between gap-2">
-                  <b>
-                    {capabilities.data.tools.length} tools ·{" "}
-                    {capabilities.data.skills.length} skills
-                  </b>
-                </div>
-                <div className="flex flex-wrap gap-1">
-                  {capabilities.data.skills.map((skill) => (
-                    <Badge
-                      variant="secondary"
-                      key={skill.name}
-                      title={skill.description}
-                    >
-                      {skill.name}
-                    </Badge>
-                  ))}
-                </div>
-                {capabilities.data.skills.length === 0 && (
-                  <div className="text-sm text-muted-foreground">
-                    No skills installed
-                  </div>
-                )}
-              </>
-            )}
           </AsyncContent>
         </section>
         <Separator />
