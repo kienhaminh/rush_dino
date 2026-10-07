@@ -6,14 +6,6 @@ import { AgentAvatar } from "./AgentAvatar";
 import { useWorkingAgents } from "./useWorkingAgents";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import {
   InputGroup,
@@ -87,73 +79,58 @@ function AgentCard({
   const roleLabel = isMain
     ? "Main agent"
     : isProjectManager
-      ? `Project Manager${projectLabel ? ` · ${projectLabel}` : ""}`
+      ? "Project Manager"
       : agent.teamRole === "specialist"
         ? `Specialist${projectLabel ? ` · ${projectLabel}` : ""}`
-        : "Teammate";
+        : null;
 
   return (
-    <Card className="h-full gap-3 rounded-[12px] border border-border py-[18px] shadow-none ring-0 transition-colors hover:bg-muted/20">
+    <div className="flex h-full flex-col gap-[14px] rounded-[12px] border border-border bg-card p-[18px] text-card-foreground transition-colors hover:bg-muted/20">
       <Link
         aria-label={`Open ${agent.name}`}
-        className="flex flex-col gap-3 rounded-t-xl outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex flex-col gap-[14px] rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring"
         to={`/agents/${encodeURIComponent(agent.id)}`}
       >
-        <CardHeader className="gap-1 px-[18px]">
-          <div className="flex min-w-0 items-center gap-3">
-            <AgentAvatar id={agent.id} working={working} />
-            <div className="min-w-0 flex-1">
-              <CardTitle className="truncate" title={agent.name}>
-                {isProjectManager && projectLabel
-                  ? `PM · ${projectLabel}`
-                  : agent.name}
-              </CardTitle>
-              <CardDescription className="mt-0.5 truncate text-[12.5px] leading-4">
-                {roleLabel}
-              </CardDescription>
+        <div className="relative flex min-w-0 items-center gap-3">
+          <AgentAvatar id={agent.id} working={working} />
+          <div className="min-w-0 flex-1">
+            <div className="truncate pr-[66px] text-[14px] font-semibold leading-[17px]" title={agent.name}>
+              {isProjectManager && projectLabel
+                ? `PM · ${projectLabel}`
+                : agent.name}
             </div>
-            <span
-              className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground"
-              title={agent.pausedReason ?? undefined}
-            >
-              <span
-                aria-hidden="true"
-                className={
-                  isPaused
-                    ? "size-1.5 rounded-full bg-destructive"
-                    : "size-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400"
-                }
-              />
-              {isPaused ? "Paused" : "Healthy"}
-            </span>
-          </div>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-3 px-[18px]">
-          <CardDescription className="line-clamp-2 min-h-10 leading-[19px]">
-            {agent.description}
-          </CardDescription>
-          <div className="flex min-w-0 items-center gap-2">
-            {agent.resolvedModel ? (
-              <span className="truncate text-sm">{agent.resolvedModel}</span>
-            ) : (
-              <span className="truncate text-sm text-muted-foreground">
-                Model unavailable
-              </span>
-            )}
-            {agent.modelTier ? (
-              <Badge className="h-5 px-2 text-xs" variant="outline">
-                {agent.modelTier} tier
-              </Badge>
+            {roleLabel ? (
+              <div className="mt-px truncate text-[12.5px] leading-[15px] text-muted-foreground">
+                {roleLabel}
+              </div>
             ) : null}
           </div>
-        </CardContent>
+          <span
+            className="absolute right-0 top-0.5 inline-flex items-center gap-1.5 text-[11.5px] leading-[14px] text-muted-foreground"
+            title={agent.pausedReason ?? undefined}
+          >
+            <span
+              aria-hidden="true"
+              className={
+                isPaused
+                  ? "size-1.5 rounded-full bg-destructive"
+                  : "size-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400"
+              }
+            />
+            {isPaused ? "Paused" : "Healthy"}
+          </span>
+        </div>
+        <p className="-mb-0.5 -mt-px line-clamp-2 min-h-[38px] text-[13px] leading-[19px] text-muted-foreground">
+          {agent.description}
+        </p>
       </Link>
-      <CardFooter className="flex-wrap gap-2 border-t-0 bg-transparent px-[18px] pb-0 pt-0">
+      <div className="mt-auto flex min-h-6 flex-wrap items-center gap-1.5">
         {isProjectManager ? (
           <>
             <Badge className="h-5 px-2 text-xs">PM</Badge>
             {projectLabel ? (
               <Badge className="h-5 max-w-full px-2 text-xs" variant="outline">
+                <QuietIcon name="folder" className="size-3" />
                 <span className="truncate">{projectLabel}</span>
               </Badge>
             ) : null}
@@ -177,8 +154,8 @@ function AgentCard({
             {resuming ? "Resuming…" : "Resume"}
           </Button>
         ) : null}
-      </CardFooter>
-    </Card>
+      </div>
+    </div>
   );
 }
 
