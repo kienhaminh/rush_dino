@@ -181,27 +181,29 @@ export function ChatInspector({
             error={identity.error}
             retry={identity.refetch}
           >
-            {identityFiles.map((item) => {
-              const file = files.find((entry) => entry.name === item.file);
-              return (
-                <div
-                  key={item.file}
-                  className="flex items-center justify-between gap-2"
-                >
-                  <b>{item.label}</b>
+            <div className="grid grid-cols-2 gap-2">
+              {identityFiles.map((item) => {
+                const file = files.find((entry) => entry.name === item.file);
+                return (
                   <Button
-                    variant="ghost"
-                    size="icon-xs"
+                    key={item.file}
+                    variant="outline"
+                    className="h-11 min-w-0 justify-between gap-2 bg-muted/20 px-2.5 text-xs"
                     aria-label={`Edit ${item.label}`}
                     title={`Edit ${item.label}`}
                     disabled={!file}
                     onClick={() => file && setEditing(file)}
                   >
-                    <QuietIcon name="pen" size={12} />
+                    <span>{item.label}</span>
+                    <QuietIcon
+                      name="pen"
+                      size={14}
+                      className="size-3.5 text-muted-foreground"
+                    />
                   </Button>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
           </AsyncContent>
         </section>
         <Separator />
