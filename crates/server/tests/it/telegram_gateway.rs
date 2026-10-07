@@ -1017,7 +1017,9 @@ async fn telegram_gateway_filters_deduplicates_replies_recalls_and_recovers() {
     .expect("read connection transition events");
     assert!(connection_events.iter().any(|event| event.0 == "connected"));
     assert!(
-        connection_events.windows(2).all(|events| events[0].0 != events[1].0),
+        connection_events
+            .windows(2)
+            .all(|events| events[0].0 != events[1].0),
         "repeated status polling must not create duplicate transition events: {connection_events:?}"
     );
     assert!(

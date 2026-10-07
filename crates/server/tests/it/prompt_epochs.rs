@@ -330,7 +330,7 @@ impl Harness {
                 let payload: Value = serde_json::from_str(&text).unwrap_or_default();
                 match payload["type"].as_str() {
                     Some("assistant_message") if payload.get("workflow_id").is_none() => {
-                        return Ok(())
+                        return Ok(());
                     }
                     Some("error") => return Err(payload.to_string()),
                     _ => {}

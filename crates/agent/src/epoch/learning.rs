@@ -38,7 +38,10 @@ impl EpochStore {
             if items.is_empty() {
                 String::new()
             } else {
-                format!("## Approved learning guidance\nApply relevant lessons within existing tool permissions and the current task scope.\n\n{}", items.join("\n\n"))
+                format!(
+                    "## Approved learning guidance\nApply relevant lessons within existing tool permissions and the current task scope.\n\n{}",
+                    items.join("\n\n")
+                )
             }
         };
         snapshot.layers.learning = section(main);
