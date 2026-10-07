@@ -6,6 +6,7 @@ export type Agent = {
   emoji: string;
   workspace: string;
   tools?: string | null;
+  claimTags?: string | null;
   resolvedModel?: string;
   modelTier?: string;
   projectName?: string | null;
@@ -26,6 +27,28 @@ export function agentProjectLabel(agent: Agent) {
   ];
   return names.length ? names.join(", ") : agent.projectName?.trim();
 }
+
+const starterRoleById: Record<string, string> = {
+  rex: "PM",
+  ankylo: "Code",
+  bronto: "Planning",
+  parasaur: "Writing",
+  stego: "Research",
+  triceratops: "Review",
+};
+
+export function agentRoleTags(agent: Agent) {
+  const tags = agent.claimTags
+    ?.split(",")
+    .map((tag) => tag.trim())
+    .filter(Boolean);
+  return tags?.length
+    ? tags
+    : starterRoleById[agent.id]
+      ? [starterRoleById[agent.id]]
+      : [];
+}
+
 export type AgentFile = {
   name: string;
   content: string;

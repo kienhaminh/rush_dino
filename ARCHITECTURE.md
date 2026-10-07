@@ -76,6 +76,8 @@ A background session takes no follow-up message. Project sessions run through
 their PM; general sessions use the Operator prompt and a tool scope fixed by
 their action kind ([ADR 0013](docs/adr/0013-ui-actions-run-in-background-sessions.md)).
 
+New workspaces start with six named, inbox-enabled definitions: Rex (PM), Ankylo (Code), Bronto (Planning), Parasaur (Writing), Stego (Research) and Triceratops (Review). These mission tags are persisted in each definition; creating a Project or task reuses this team.
+
 Creating a Project assigns the shared Rex definition to a persistent Project PM
 session idempotently. Agent definitions belong to the whole workspace; Project
 assignments and transcript identities are separate. Main discovers Projects and

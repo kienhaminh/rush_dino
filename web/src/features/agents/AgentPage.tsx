@@ -65,11 +65,7 @@ export function AgentPage() {
               title={
                 <span className="flex items-center gap-3">
                   <AgentAvatar id={agent.id} size={56} />
-                  <span>
-                    {agent.teamRole === "pm" && agentProjectLabel(agent)
-                      ? `PM · ${agentProjectLabel(agent)}`
-                      : agent.name}
-                  </span>
+                  <span>{agent.name}</span>
                 </span>
               }
               subtitle={agent.description}

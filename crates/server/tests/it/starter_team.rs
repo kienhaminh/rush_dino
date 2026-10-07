@@ -38,7 +38,10 @@ async fn app(home: &Path) -> axum::Router {
         default_model: "llama3.2".to_owned(),
         base_url: Some("http://127.0.0.1:11434".to_owned()),
     }];
-    support::build_test_app(home, config, CredentialsConfig::default()).await
+    let app = support::build_test_app(home, config, CredentialsConfig::default()).await;
+    std::fs::remove_file(home.join("agents/software-engineer.md"))
+        .expect("remove the unrelated Workflow smoke fixture");
+    app
 }
 
 async fn request(app: &axum::Router, method: &str, uri: &str) -> (StatusCode, Vec<u8>) {
@@ -85,7 +88,40 @@ async fn a_new_home_starts_with_six_teammates_and_their_avatars() {
     init::ensure_app_home(home.path()).expect("prepare home");
     let app = app(home.path()).await;
     let listed = team(&app).await;
+    assert_eq!(
+        listed.len(),
+        6,
+        "new workspaces have exactly six named agents"
+    );
 
+    let missions = [
+        ("rex", "PM"),
+        ("ankylo", "Code"),
+        ("bronto", "Planning"),
+        ("parasaur", "Writing"),
+        ("stego", "Research"),
+        ("triceratops", "Review"),
+    ];
+    for (id, mission) in missions {
+        let agent = listed
+            .iter()
+            .find(|agent| agent["id"] == id)
+            .expect("starter member");
+        assert_eq!(agent["claimTags"], mission, "{id} mission tag");
+        let (status, body) = send(
+            &app,
+            "POST",
+            &format!("/api/agents/{id}/handoff"),
+            Some(json!({"from":"operator", "to":id, "message":"Starter team admission check"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let handed_off: Value = serde_json::from_slice(&body).expect("handoff JSON");
+        assert_eq!(
+            handed_off["state"], "pending",
+            "{id} must queue assigned work rather than silently mark it processed"
+        );
+    }
     let mut evidence = Vec::new();
     for starter in &STARTER_TEAM {
         let agent = listed
@@ -125,6 +161,7 @@ async fn a_new_home_starts_with_six_teammates_and_their_avatars() {
             "agent": starter.name,
             "temperament": starter.temperament,
             "tools": agent["tools"],
+            "mission": agent["claimTags"],
             "avatarBytes": body.len(),
         }));
     }

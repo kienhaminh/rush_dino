@@ -16,7 +16,7 @@ import {
   EmptyState,
   ErrorNotice,
 } from "../../components/AsyncContent";
-import { agentsApi, agentKeys, agentProjectLabel } from "./api";
+import { agentsApi, agentKeys, agentProjectLabel, agentRoleTags } from "./api";
 import type { Agent } from "./api";
 import { AgentEditor } from "./AgentEditor";
 
@@ -36,23 +36,12 @@ function toolCount(agent: Agent): number | null {
 }
 
 function agentSummary(agents: Agent[]) {
-  const mainCount = agents.filter((agent) => agent.id === "main").length;
-  const managerCount = agents.filter(
-    (agent) => agent.id !== "main" && agent.teamRole === "pm",
-  ).length;
-  const teamCount = agents.length - mainCount - managerCount;
   const pausedCount = agents.filter((agent) =>
     Boolean(agent.pausedReason),
   ).length;
-  const parts = [];
-
-  if (mainCount) parts.push(`${mainCount} Main`);
-  if (managerCount) {
-    parts.push(`${managerCount} Project ${managerCount === 1 ? "PM" : "PMs"}`);
-  }
-  if (teamCount || (!mainCount && !managerCount)) {
-    parts.push(`${teamCount} ${teamCount === 1 ? "teammate" : "teammates"}`);
-  }
+  const parts = [
+    `${agents.length} ${agents.length === 1 ? "agent" : "agents"}`,
+  ];
   if (pausedCount) parts.push(`${pausedCount} paused`);
   return parts.join(" · ");
 }
@@ -69,17 +58,18 @@ function AgentCard({
   busy: boolean;
 }) {
   const isMain = agent.id === "main";
-  const isProjectManager = !isMain && agent.teamRole === "pm";
   const isPaused = Boolean(agent.pausedReason);
   const tools = toolCount(agent);
   const projectLabel = agentProjectLabel(agent);
-  const roleLabel = isMain
-    ? "Main agent"
-    : isProjectManager
-      ? "Project Manager"
-      : agent.teamRole === "specialist"
-        ? `Specialist${projectLabel ? ` · ${projectLabel}` : ""}`
-        : null;
+  const roleTags = agentRoleTags(agent);
+  const assignmentRole =
+    !isMain && !roleTags.length
+      ? agent.teamRole === "pm"
+        ? "PM"
+        : agent.teamRole === "specialist"
+          ? "Specialist"
+          : null
+      : null;
 
   return (
     <div className="flex h-full flex-col gap-[14px] rounded-[12px] border border-border bg-card p-[18px] text-card-foreground transition-colors hover:bg-muted/20">
@@ -91,16 +81,12 @@ function AgentCard({
         <div className="relative flex min-w-0 items-center gap-3">
           <AgentAvatar id={agent.id} />
           <div className="min-w-0 flex-1">
-            <div className="truncate pr-[66px] text-[14px] font-semibold leading-[17px]" title={agent.name}>
-              {isProjectManager && projectLabel
-                ? `PM · ${projectLabel}`
-                : agent.name}
+            <div
+              className="truncate pr-[66px] text-[14px] font-semibold leading-[17px]"
+              title={agent.name}
+            >
+              {agent.name}
             </div>
-            {roleLabel ? (
-              <div className="mt-px truncate text-[12.5px] leading-[15px] text-muted-foreground">
-                {roleLabel}
-              </div>
-            ) : null}
           </div>
           <span
             className="absolute right-0 top-0.5 inline-flex items-center gap-1.5 text-[11.5px] leading-[14px] text-muted-foreground"
@@ -122,9 +108,15 @@ function AgentCard({
         </p>
       </Link>
       <div className="mt-auto flex min-h-6 flex-wrap items-center gap-1.5">
-        {isProjectManager ? (
+        {isMain ? <Badge className="h-5 px-2 text-xs">Main</Badge> : null}
+        {roleTags.map((tag) => (
+          <Badge className="h-5 px-2 text-xs" key={tag}>
+            {tag}
+          </Badge>
+        ))}
+        {assignmentRole ? (
           <>
-            <Badge className="h-5 px-2 text-xs">PM</Badge>
+            <Badge className="h-5 px-2 text-xs">{assignmentRole}</Badge>
             {projectLabel ? (
               <Badge className="h-5 max-w-full px-2 text-xs" variant="outline">
                 <QuietIcon name="folder" className="size-3" />
@@ -132,9 +124,8 @@ function AgentCard({
               </Badge>
             ) : null}
           </>
-        ) : isMain ? (
-          <Badge className="h-5 px-2 text-xs">Main</Badge>
-        ) : tools !== null ? (
+        ) : null}
+        {tools !== null ? (
           <Badge className="h-5 px-2 text-xs" variant="outline">
             {tools} {tools === 1 ? "tool" : "tools"}
           </Badge>
@@ -153,44 +144,6 @@ function AgentCard({
         ) : null}
       </div>
     </div>
-  );
-}
-
-function AgentGroup({
-  agents,
-  title,
-  onResume,
-  resumingId,
-  resuming,
-}: {
-  agents: Agent[];
-  title: string;
-  onResume: (id: string) => void;
-  resumingId: string | undefined;
-  resuming: boolean;
-}) {
-  if (!agents.length) return null;
-
-  return (
-    <section aria-label={title} className="flex flex-col gap-2">
-      <h2 className="flex items-center gap-2 text-xs font-semibold">
-        {title}
-        <Badge className="h-5 px-2 text-xs" variant="outline">
-          {agents.length}
-        </Badge>
-      </h2>
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,280px),1fr))] items-stretch gap-3">
-        {agents.map((agent) => (
-          <AgentCard
-            agent={agent}
-            key={agent.id}
-            onResume={onResume}
-            resuming={resumingId === agent.id}
-            busy={resuming}
-          />
-        ))}
-      </div>
-    </section>
   );
 }
 
@@ -215,6 +168,7 @@ export function AgentsPage() {
           agent.name,
           agent.description,
           agentProjectLabel(agent),
+          ...agentRoleTags(agent),
           agent.teamRole,
           agent.resolvedModel,
           agent.modelTier,
@@ -226,14 +180,6 @@ export function AgentsPage() {
       )
       .sort(byName);
   }, [filter, query.data?.items]);
-
-  const mainAgents = agents.filter((agent) => agent.id === "main");
-  const projectManagers = agents.filter(
-    (agent) => agent.id !== "main" && agent.teamRole === "pm",
-  );
-  const teammates = agents.filter(
-    (agent) => agent.id !== "main" && agent.teamRole !== "pm",
-  );
 
   return (
     <div className="page flex flex-col gap-4">
@@ -296,28 +242,16 @@ export function AgentsPage() {
         retry={query.refetch}
       >
         {agents.length ? (
-          <div className="flex flex-col gap-7">
-            <AgentGroup
-              agents={mainAgents}
-              title="Main"
-              onResume={(id) => resume.mutate(id)}
-              resumingId={resume.isPending ? resume.variables : undefined}
-              resuming={resume.isPending}
-            />
-            <AgentGroup
-              agents={projectManagers}
-              title="Project PMs"
-              onResume={(id) => resume.mutate(id)}
-              resumingId={resume.isPending ? resume.variables : undefined}
-              resuming={resume.isPending}
-            />
-            <AgentGroup
-              agents={teammates}
-              title="Team"
-              onResume={(id) => resume.mutate(id)}
-              resumingId={resume.isPending ? resume.variables : undefined}
-              resuming={resume.isPending}
-            />
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,280px),1fr))] items-stretch gap-3">
+            {agents.map((agent) => (
+              <AgentCard
+                agent={agent}
+                key={agent.id}
+                onResume={(id) => resume.mutate(id)}
+                resuming={resume.isPending && resume.variables === agent.id}
+                busy={resume.isPending}
+              />
+            ))}
           </div>
         ) : (
           <EmptyState

@@ -7,6 +7,7 @@ use crate::error::Result;
 
 pub struct StarterAgent {
     pub name: &'static str,
+    pub claim_tag: &'static str,
     pub description: &'static str,
     pub temperament: &'static str,
     pub tools: &'static str,
@@ -18,6 +19,7 @@ pub struct StarterAgent {
 /// Shared PM definition. Each assigned Project has a separate session and context.
 pub const PROJECT_MANAGER: StarterAgent = StarterAgent {
     name: "rex",
+    claim_tag: "PM",
     description: "Manages a Project: breaks its goals into steps, delegates them and tracks each one to done",
     temperament: "eager",
     tools: "library_search, knowledge_graph, spec, workflow, command, delegate, read, write, edit, glob, grep, agent_inbox, request_user_input, agent_team",
@@ -31,6 +33,7 @@ pub const STARTER_TEAM: [StarterAgent; 6] = [
     PROJECT_MANAGER,
     StarterAgent {
         name: "triceratops",
+        claim_tag: "Review",
         description: "Reads a change or a draft and reports concrete defects with the evidence for each",
         temperament: "eager",
         tools: "read, glob, grep, bash, agent_inbox",
@@ -44,6 +47,7 @@ pub const STARTER_TEAM: [StarterAgent; 6] = [
     },
     StarterAgent {
         name: "stego",
+        claim_tag: "Research",
         description: "Finds reliable sources and turns them into a cited brief",
         temperament: "curious",
         tools: "web_search, web_fetch, read, glob, grep, agent_inbox",
@@ -57,6 +61,7 @@ pub const STARTER_TEAM: [StarterAgent; 6] = [
     },
     StarterAgent {
         name: "bronto",
+        claim_tag: "Planning",
         description: "Turns a goal into an ordered plan with its risks and checkpoints",
         temperament: "calm, dreamy",
         tools: "read, write, glob, grep, agent_inbox",
@@ -70,6 +75,7 @@ pub const STARTER_TEAM: [StarterAgent; 6] = [
     },
     StarterAgent {
         name: "parasaur",
+        claim_tag: "Writing",
         description: "Drafts and edits documents, release notes and messages, checking each claim against its source",
         temperament: "diligent",
         tools: "read, write, edit, glob, agent_inbox",
@@ -83,6 +89,7 @@ pub const STARTER_TEAM: [StarterAgent; 6] = [
     },
     StarterAgent {
         name: "ankylo",
+        claim_tag: "Code",
         description: "Takes a coding task and drives it to a finished change, running the checks before reporting",
         temperament: "eager",
         tools: "read, write, edit, bash, glob, grep, agent_inbox",
@@ -148,13 +155,14 @@ pub fn write_avatar(agents_dir: &Path, id: &str, dino: &StarterAgent) -> Result<
 
 fn definition_markdown(agent: &StarterAgent) -> String {
     format!(
-        "---\nname: {}\ndescription: {}\ntools: {}\nmodel_tier: {}\ntemperament: {}\ninbox_enabled: {}\n---\n\n{}",
+        "---\nname: {}\ndescription: {}\ntools: {}\nmodel_tier: {}\ntemperament: {}\nclaim_tags: {}\ninbox_enabled: {}\n---\n\n{}",
         agent.name,
         agent.description,
         agent.tools,
         MODEL_TIER,
         agent.temperament,
-        agent.name == PROJECT_MANAGER.name,
+        agent.claim_tag,
+        true,
         agent.system_prompt
     )
 }
