@@ -1,4 +1,4 @@
-import { request, segment } from "../../lib/http";
+import { ApiError, request, segment } from "../../lib/http";
 export type Agent = {
   id: string;
   name: string;
@@ -9,9 +9,23 @@ export type Agent = {
   resolvedModel?: string;
   modelTier?: string;
   projectName?: string | null;
+  projectAssignments?: {
+    projectId: string;
+    projectName: string;
+    role: string;
+  }[];
   teamRole?: string | null;
   pausedReason?: string | null;
 };
+export function agentProjectLabel(agent: Agent) {
+  const names = [
+    ...new Set(
+      agent.projectAssignments?.map((assignment) => assignment.projectName) ??
+        [],
+    ),
+  ];
+  return names.length ? names.join(", ") : agent.projectName?.trim();
+}
 export type AgentFile = {
   name: string;
   content: string;
@@ -41,9 +55,34 @@ export type AgentInput = {
 };
 export const agentKeys = {
   all: ["agents"] as const,
+  avatar: (id: string) => ["agents", id, "avatar"] as const,
   runtime: (id: string) => ["agents", id, "runtime"] as const,
 };
 export const agentsApi = {
+  activity: (signal?: AbortSignal) =>
+    request<{ lanes: { agentId: string; summary: { nowCount: number } }[] }>(
+      "/api/agents/progress?lookback_minutes=10&per_column=1",
+      { signal },
+    ),
+  avatar: async (id: string, signal?: AbortSignal) => {
+    try {
+      const data = await request<Record<string, unknown>>(
+        `/api/agents/${segment(id)}/avatar.lottie.json`,
+        { signal },
+      );
+      if (
+        !data ||
+        !Array.isArray(data.layers) ||
+        typeof data.w !== "number" ||
+        typeof data.h !== "number"
+      )
+        throw new Error("Invalid agent avatar");
+      return data;
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) return null;
+      throw error;
+    }
+  },
   list: (signal?: AbortSignal) =>
     request<{ items: Agent[] }>("/api/agents", { signal }),
   runtime: (id: string, signal?: AbortSignal) =>

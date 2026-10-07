@@ -5,7 +5,7 @@ export function PageHeading({
   subtitle,
   children,
 }: {
-  title: string;
+  title: ReactNode;
   subtitle: string;
   children?: ReactNode;
 }) {

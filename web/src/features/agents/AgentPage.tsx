@@ -19,7 +19,9 @@ import {
   DetailSection,
   PageHeading,
 } from "../../components/PageHeading";
-import { agentsApi, agentKeys } from "./api";
+import { AgentAvatar } from "./AgentAvatar";
+import { useWorkingAgents } from "./useWorkingAgents";
+import { agentsApi, agentKeys, agentProjectLabel } from "./api";
 import type { AgentFile } from "./api";
 import { AgentFileEditor } from "./AgentFileEditor";
 
@@ -27,6 +29,7 @@ export function AgentPage() {
   const { id = "" } = useParams();
   const [editing, setEditing] = useState<AgentFile | null>(null);
   const client = useQueryClient();
+  const working = useWorkingAgents();
   const list = useQuery({
     queryKey: agentKeys.all,
     queryFn: ({ signal }) => agentsApi.list(signal),
@@ -61,7 +64,20 @@ export function AgentPage() {
               ← Agents
             </Button>
             <PageHeading
-              title={`${agent.emoji} ${agent.name}`}
+              title={
+                <span className="flex items-center gap-3">
+                  <AgentAvatar
+                    id={agent.id}
+                    size={56}
+                    working={working.has(agent.id)}
+                  />
+                  <span>
+                    {agent.teamRole === "pm" && agentProjectLabel(agent)
+                      ? `PM · ${agentProjectLabel(agent)}`
+                      : agent.name}
+                  </span>
+                </span>
+              }
               subtitle={agent.description}
             >
               {agent.pausedReason ? (
@@ -80,7 +96,7 @@ export function AgentPage() {
               <dl>
                 <DetailRow label="Model" value={agent.resolvedModel} />
                 <DetailRow label="Tier" value={agent.modelTier} />
-                <DetailRow label="Project" value={agent.projectName} />
+                <DetailRow label="Projects" value={agentProjectLabel(agent)} />
                 <DetailRow label="Role" value={agent.teamRole} />
               </dl>
             </DetailSection>

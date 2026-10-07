@@ -1,7 +1,9 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { Plus, RefreshCw, Search } from "lucide-react";
+import { QuietIcon } from "@/components/QuietIcon";
+import { AgentAvatar } from "./AgentAvatar";
+import { useWorkingAgents } from "./useWorkingAgents";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -23,7 +25,7 @@ import {
   EmptyState,
   ErrorNotice,
 } from "../../components/AsyncContent";
-import { agentsApi, agentKeys } from "./api";
+import { agentsApi, agentKeys, agentProjectLabel } from "./api";
 import type { Agent } from "./api";
 import { AgentEditor } from "./AgentEditor";
 
@@ -69,17 +71,19 @@ function AgentCard({
   onResume,
   resuming,
   busy,
+  working,
 }: {
   agent: Agent;
   onResume: (id: string) => void;
   resuming: boolean;
   busy: boolean;
+  working: boolean;
 }) {
   const isMain = agent.id === "main";
   const isProjectManager = !isMain && agent.teamRole === "pm";
   const isPaused = Boolean(agent.pausedReason);
   const tools = toolCount(agent);
-  const projectLabel = agent.projectName?.trim();
+  const projectLabel = agentProjectLabel(agent);
   const roleLabel = isMain
     ? "Main agent"
     : isProjectManager
@@ -92,19 +96,18 @@ function AgentCard({
     <Card className="h-full gap-3 rounded-[12px] border border-border py-[18px] shadow-none ring-0 transition-colors hover:bg-muted/20">
       <Link
         aria-label={`Open ${agent.name}`}
-        className="block rounded-t-xl outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex flex-col gap-3 rounded-t-xl outline-none focus-visible:ring-2 focus-visible:ring-ring"
         to={`/agents/${encodeURIComponent(agent.id)}`}
       >
         <CardHeader className="gap-1 px-[18px]">
           <div className="flex min-w-0 items-center gap-3">
-            <span
-              aria-hidden="true"
-              className="grid size-[44px] shrink-0 place-items-center rounded-xl bg-muted text-2xl"
-            >
-              {agent.emoji}
-            </span>
+            <AgentAvatar id={agent.id} working={working} />
             <div className="min-w-0 flex-1">
-              <CardTitle className="truncate">{agent.name}</CardTitle>
+              <CardTitle className="truncate" title={agent.name}>
+                {isProjectManager && projectLabel
+                  ? `PM · ${projectLabel}`
+                  : agent.name}
+              </CardTitle>
               <CardDescription className="mt-0.5 truncate text-[12.5px] leading-4">
                 {roleLabel}
               </CardDescription>
@@ -150,8 +153,8 @@ function AgentCard({
           <>
             <Badge className="h-5 px-2 text-xs">PM</Badge>
             {projectLabel ? (
-              <Badge className="h-5 px-2 text-xs" variant="outline">
-                {projectLabel}
+              <Badge className="h-5 max-w-full px-2 text-xs" variant="outline">
+                <span className="truncate">{projectLabel}</span>
               </Badge>
             ) : null}
           </>
@@ -185,12 +188,14 @@ function AgentGroup({
   onResume,
   resumingId,
   resuming,
+  working,
 }: {
   agents: Agent[];
   title: string;
   onResume: (id: string) => void;
   resumingId: string | undefined;
   resuming: boolean;
+  working: Set<string>;
 }) {
   if (!agents.length) return null;
 
@@ -202,7 +207,7 @@ function AgentGroup({
           {agents.length}
         </Badge>
       </h2>
-      <div className="grid max-w-[900px] grid-cols-[repeat(auto-fill,minmax(min(100%,280px),1fr))] items-stretch gap-3">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,280px),1fr))] items-stretch gap-3">
         {agents.map((agent) => (
           <AgentCard
             agent={agent}
@@ -210,6 +215,7 @@ function AgentGroup({
             onResume={onResume}
             resuming={resumingId === agent.id}
             busy={resuming}
+            working={working.has(agent.id)}
           />
         ))}
       </div>
@@ -221,6 +227,7 @@ export function AgentsPage() {
   const [creating, setCreating] = useState(false);
   const [filter, setFilter] = useState("");
   const client = useQueryClient();
+  const working = useWorkingAgents();
   const query = useQuery({
     queryKey: agentKeys.all,
     queryFn: ({ signal }) => agentsApi.list(signal),
@@ -237,7 +244,7 @@ export function AgentsPage() {
         [
           agent.name,
           agent.description,
-          agent.projectName,
+          agentProjectLabel(agent),
           agent.teamRole,
           agent.resolvedModel,
           agent.modelTier,
@@ -269,7 +276,7 @@ export function AgentsPage() {
             </FieldLabel>
             <InputGroup className="max-w-sm">
               <InputGroupAddon>
-                <Search aria-hidden="true" />
+                <QuietIcon name="search" />
               </InputGroupAddon>
               <InputGroupInput
                 id="agent-search"
@@ -287,13 +294,16 @@ export function AgentsPage() {
         <Button
           aria-label="Refresh agents"
           disabled={query.isFetching}
-          onClick={() => void query.refetch()}
+          onClick={() =>
+            void client.invalidateQueries({ queryKey: agentKeys.all })
+          }
           size="icon-sm"
           title="Refresh agents"
           type="button"
           variant="ghost"
         >
-          <RefreshCw
+          <QuietIcon
+            name="refresh"
             aria-hidden="true"
             className={
               query.isFetching
@@ -304,7 +314,7 @@ export function AgentsPage() {
           />
         </Button>
         <Button size="sm" type="button" onClick={() => setCreating(true)}>
-          <Plus aria-hidden="true" data-icon="inline-start" />
+          <QuietIcon name="plus" data-icon="inline-start" />
           New agent
         </Button>
       </div>
@@ -323,6 +333,7 @@ export function AgentsPage() {
               onResume={(id) => resume.mutate(id)}
               resumingId={resume.isPending ? resume.variables : undefined}
               resuming={resume.isPending}
+              working={working}
             />
             <AgentGroup
               agents={projectManagers}
@@ -330,6 +341,7 @@ export function AgentsPage() {
               onResume={(id) => resume.mutate(id)}
               resumingId={resume.isPending ? resume.variables : undefined}
               resuming={resume.isPending}
+              working={working}
             />
             <AgentGroup
               agents={teammates}
@@ -337,6 +349,7 @@ export function AgentsPage() {
               onResume={(id) => resume.mutate(id)}
               resumingId={resume.isPending ? resume.variables : undefined}
               resuming={resume.isPending}
+              working={working}
             />
           </div>
         ) : (
