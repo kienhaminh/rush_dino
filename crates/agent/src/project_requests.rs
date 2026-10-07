@@ -281,7 +281,7 @@ impl ProjectRequests {
         let id = Uuid::new_v4().to_string();
         let message = Uuid::new_v4().to_string();
         let now = Utc::now().to_rfc3339();
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         if save_user_message {
             sqlx::query("INSERT INTO messages (id,conversation_id,role,content,created_at) VALUES (?,?,'user',?,?)")
                 .bind(format!("project-user-{id}")).bind(origin).bind(task).bind(&now).execute(&mut *tx).await?;

@@ -327,7 +327,7 @@ impl ConversationManager {
     }
 
     pub async fn delete_conversation(&self, id: &str) -> Result<()> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let has_durable_plan: bool =
             sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM works WHERE conversation_id = ?1)")
                 .bind(id)
@@ -372,7 +372,7 @@ impl ConversationManager {
     }
 
     pub async fn reset_conversation(&self, id: &str) -> Result<()> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let updated = Utc::now().to_rfc3339();
         sqlx::query("DELETE FROM messages WHERE conversation_id = ?1")
             .bind(id)
@@ -413,15 +413,15 @@ impl ConversationManager {
             .map(serde_json::to_string)
             .transpose()
             .map_err(|e| AppError::Validation(format!("invalid tool_calls JSON: {e}")))?;
-        let rich_content = message
-            .rich_content
-            .as_ref()
-            .map(serde_json::to_string)
-            .transpose()
-            .map_err(|e| AppError::Validation(format!("invalid rich_content JSON: {e}")))?;
-
+        let (rich_content, rich_content_encoding) =
+            crate::conversation_storage::encode_rich_content(
+                &message.content,
+                message.rich_content.as_ref(),
+            )?;
+        // FTS preparation may read shadow tables before the first message write.
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         sqlx::query(
-            "INSERT INTO messages (id, conversation_id, role, content, tool_calls, rich_content, thinking, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            "INSERT INTO messages (id, conversation_id, role, content, tool_calls, rich_content, thinking, created_at, rich_content_encoding) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         )
         .bind(&message.id)
         .bind(conversation_id)
@@ -431,21 +431,23 @@ impl ConversationManager {
         .bind(rich_content)
         .bind(&message.thinking)
         .bind(message.created_at.to_rfc3339())
-        .execute(self.pool.as_ref())
+        .bind(rich_content_encoding)
+        .execute(&mut *tx)
         .await?;
 
         sqlx::query("UPDATE conversations SET updated_at = ?1 WHERE id = ?2")
             .bind(Utc::now().to_rfc3339())
             .bind(conversation_id)
-            .execute(self.pool.as_ref())
+            .execute(&mut *tx)
             .await?;
+        tx.commit().await?;
 
         Ok(())
     }
 
     pub async fn get_messages(&self, conversation_id: &str) -> Result<Vec<Message>> {
         let rows = sqlx::query(
-            "SELECT id, role, content, tool_calls, rich_content, thinking, created_at FROM messages WHERE conversation_id = ?1 ORDER BY created_at ASC",
+            "SELECT id, role, content, tool_calls, rich_content, rich_content_encoding, thinking, created_at FROM messages WHERE conversation_id = ?1 ORDER BY created_at ASC",
         )
         .bind(conversation_id)
         .fetch_all(self.pool.as_ref())

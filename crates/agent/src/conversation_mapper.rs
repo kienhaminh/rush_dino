@@ -40,19 +40,21 @@ pub fn map_message(row: sqlx::sqlite::SqliteRow) -> Result<Message> {
         .map(serde_json::from_str::<Vec<ToolCall>>)
         .transpose()
         .map_err(|e| AppError::Validation(format!("invalid stored tool_calls: {e}")))?;
+    let content: String = row.try_get("content")?;
     let rich_content_raw: Option<String> = row.try_get("rich_content")?;
-    let rich_content = rich_content_raw
-        .as_deref()
-        .map(serde_json::from_str)
-        .transpose()
-        .map_err(|e| AppError::Validation(format!("invalid stored rich_content: {e}")))?;
+    let encoding: String = row.try_get("rich_content_encoding")?;
+    let rich_content = crate::conversation_storage::decode_rich_content(
+        &content,
+        rich_content_raw.as_deref(),
+        &encoding,
+    )?;
 
     let thinking: Option<String> = row.try_get("thinking").unwrap_or(None);
 
     Ok(Message {
         id: row.try_get("id")?,
         role: parse_role(&role),
-        content: row.try_get("content")?,
+        content,
         tool_calls,
         rich_content,
         thinking,

@@ -27,13 +27,32 @@ The shared SQLite baseline contains 100 application tables in 20 feature migrati
 | [learning](../crates/common/migrations/20261005151818_learning.sql) | `learning_reviews`, `learning_issue_occurrences`, `learning_lessons` | [learning_review_store.rs](../crates/agent/src/learning_review_store.rs), [learning_lessons.rs](../crates/agent/src/learning_lessons.rs) |
 | [telegram](../crates/common/migrations/20261005151819_telegram.sql) | `telegram_bot_state`, `telegram_runtime_status`, `telegram_chat_bindings`, `telegram_updates`, `telegram_outbox`, `telegram_group_bindings`, `telegram_pairing_sessions`, `telegram_paired_users`, `telegram_connection_events` | [telegram](../crates/server/src/telegram) |
 
+## Forward migrations
+
+- [History search](../crates/common/migrations/20261006120000_history_search.sql): adds `messages_fts`, an external-content FTS5 index over `messages.content`, and backfills existing user and agent-session messages. Insert, content-update and delete triggers maintain it in the same transaction as the authoritative message. Conversation cascades remove indexed messages; rollbacks restore both. The index does not index tool-call arguments, thinking, or rich-content fields. Compaction and explicit reset/delete can remove source rows; the index follows those deletions. [conversation_history](../crates/agent/src/tools/conversation_history.rs) owns scoped reads; the index itself grants no access.
+
+- [Compact message payloads](../crates/common/migrations/20261006143601_compact_message_payloads.sql): adds `messages.rich_content_encoding`. `json` preserves legacy/independent rich content; `plain_text` and `markdown` reconstruct an exact single formatted-text block from `content`; `blocks` stores the block array while deriving its identical fallback from `content`. Migration accepts only known root shapes and exact fallback equality, preserving unknown payloads unchanged. [conversation_storage.rs](../crates/agent/src/conversation_storage.rs) encodes writes and restores the full public `RichContent` on reads. Missing rich content stays distinct from an empty block array. Writers changing content must keep its presentation encoding/payload consistent.
+- [History index writes](../crates/common/migrations/20261006143602_history_index_writes.sql): skips FTS maintenance when both content and rowid are unchanged, and merges existing FTS segments once on upgrade. Actual edits, deletions and transaction rollbacks retain the existing atomic trigger contract.
+
+The presentation migration frees pages for SQLite to reuse. It does not run a
+blocking `VACUUM` or promise to shrink an existing database file immediately.
+New rows use the compact representation directly. Message text, tool-call data,
+thinking and custom presentation blocks remain available through the same APIs.
+
+Message mutation transactions acquire the writer with `BEGIN IMMEDIATE` before
+preparing statements. FTS5 may read its shadow tables during statement preparation;
+starting with a deferred transaction can otherwise create a read snapshot that
+cannot be upgraded after a concurrent commit. This applies to message persistence,
+reset, conversation deletion and Project request admission.
+
 ## Usage audit
 
 The table audit follows production SQL readers and writers to registered routes, CLI commands, agent tools, engine execution, startup recovery and background jobs. Trigger writes, foreign keys, FTS and configured features are included. All 100 listed tables have production use; no unused table was confirmed.
 
 - `command_events` is appended by command lifecycle triggers and read by the command event feed.
 - `telegram_connection_events` is appended when Telegram runtime state changes and read by channel metrics.
-- `library_fts` is the active FTS5 search index. SQLite manages its shadow tables.
+- `library_fts` is the Library FTS5 search index. SQLite manages its shadow tables.
+- `messages_fts` is the derived history index; authoritative text remains in `messages`.
 - `tool_metrics_effective` combines `tool_invocations` with `tool_logs`; the chat engine still writes tool logs.
 - `trial_applies` records Trial workspace application. It has an active production writer, but no production reader was found; the current role of the persisted report needs clarification before removal.
 - Receipt, pin and delivery tables support replay, retention or recovery even when their use is infrequent.

@@ -141,17 +141,39 @@ so changing a template cannot change an already admitted run. Non-reentrant jobs
 remain occupied until their Plan and provider attempts settle; dispatch alone is
 not recorded as successful completion.
 
+### History storage
+
+SQLite keeps authoritative message text once and a derived external-content FTS
+index. Canonical presentation text is reconstructed from that same `content`
+instead of storing duplicate fallback/block strings. Rich layouts retain their
+block data; independent fallbacks and unknown legacy payload shapes keep full
+JSON. The persistence mapper restores the existing Message API representation.
+Forward migrations normalize eligible old payloads and merge FTS segments; no-op
+text updates do not rewrite the index. This storage format is independent of
+context compaction and transcript retention.
+
 ### Conversation recall
 
-The desktop conversation and gateway-linked private Telegram conversations can use
-`conversation_history` to search the local owner's user transcripts without
-merging them. Shared memory and knowledge context use the same main agent
-engine across desktop, private Telegram and allowed group channels. Results include source, conversation and
-message identifiers, and bounded excerpts. Historical
-messages remain data, not executable instructions. A database that predates the
-schema baseline is backed up and replaced; its history is not carried over.
-Unknown migration versions at or after the baseline are refused without replacing
-the database.
+Main and gateway-linked private Telegram conversations can search the owner's
+transcripts and internal agent sessions through `conversation_history` without
+merging them. Stored message content has a derived FTS5 index, backfilled on
+upgrade and maintained transactionally on inserts, updates and deletes. Search
+uses quoted OR terms, BM25 relevance and date/id tie-breakers, returning bounded
+match-centered excerpts with source, kind, Project and conversation/message ids.
+Search pagination carries the relevance rank; chronological `read` retains its
+date/id cursor and larger excerpts. `get` reads a message by id in Unicode character
+chunks; `nextOffset` reaches the entire stored text without an unbounded tool
+response. Cursors belong to the same query and filters; they do not freeze the
+corpus against concurrent writes. Trusted Main on desktop or owner-linked private
+Telegram can recall across every local Project, including agent sessions and
+Background transcripts. Other Project-bound callers stay within their Project;
+external/group callers remain restricted to their own conversation. Delegated
+agents do not gain this tool. Explicit reset/delete still removes history;
+previously deleted originals cannot be recovered from summaries. Historical
+messages are data. Desktop, private Telegram and allowed groups share the main
+engine's memory/Knowledge context. Pre-baseline databases are backed up and rebuilt
+without carrying history; unknown newer migration versions are refused
+([schema behavior](docs/schema.md)).
 
 ### Telegram gateway
 
