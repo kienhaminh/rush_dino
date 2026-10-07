@@ -19,11 +19,9 @@ const subscribeVisibility = (notify: () => void) => {
 export function AgentAvatar({
   id,
   size = 44,
-  working = false,
 }: {
   id: string;
   size?: number;
-  working?: boolean;
 }) {
   const avatar = useQuery({
     queryKey: agentKeys.avatar(id),
@@ -36,7 +34,6 @@ export function AgentAvatar({
       key={`${id}:${avatar.dataUpdatedAt}`}
       data={avatar.data}
       size={size}
-      working={working}
     />
   ) : (
     <Fallback size={size} />
@@ -56,11 +53,9 @@ function Fallback({ size }: { size: number }) {
 function LottieAvatar({
   data,
   size,
-  working,
 }: {
   data: Record<string, unknown>;
   size: number;
-  working: boolean;
 }) {
   const container = useRef<HTMLSpanElement>(null);
   const player = useRef<AnimationItem | null>(null);
@@ -110,10 +105,10 @@ function LottieAvatar({
   }, [data]);
   useEffect(() => {
     if (!ready) return;
-    if (working && size >= 36 && !reduceMotion && visible && inView)
+    if (size >= 36 && !reduceMotion && visible && inView)
       player.current?.play();
-    else player.current?.goToAndStop(0, true);
-  }, [ready, working, size, reduceMotion, visible, inView]);
+    else player.current?.pause();
+  }, [ready, size, reduceMotion, visible, inView]);
   return (
     <span
       aria-hidden="true"
@@ -125,7 +120,7 @@ function LottieAvatar({
         ref={container}
         data-agent-avatar="lottie"
         data-playing={
-          ready && working && size >= 36 && !reduceMotion && visible && inView
+          ready && size >= 36 && !reduceMotion && visible && inView
         }
         className="absolute inset-[6%] block"
         style={{ opacity: ready ? 1 : 0 }}

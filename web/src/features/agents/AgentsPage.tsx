@@ -3,7 +3,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { QuietIcon } from "@/components/QuietIcon";
 import { AgentAvatar } from "./AgentAvatar";
-import { useWorkingAgents } from "./useWorkingAgents";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -63,13 +62,11 @@ function AgentCard({
   onResume,
   resuming,
   busy,
-  working,
 }: {
   agent: Agent;
   onResume: (id: string) => void;
   resuming: boolean;
   busy: boolean;
-  working: boolean;
 }) {
   const isMain = agent.id === "main";
   const isProjectManager = !isMain && agent.teamRole === "pm";
@@ -92,7 +89,7 @@ function AgentCard({
         to={`/agents/${encodeURIComponent(agent.id)}`}
       >
         <div className="relative flex min-w-0 items-center gap-3">
-          <AgentAvatar id={agent.id} working={working} />
+          <AgentAvatar id={agent.id} />
           <div className="min-w-0 flex-1">
             <div className="truncate pr-[66px] text-[14px] font-semibold leading-[17px]" title={agent.name}>
               {isProjectManager && projectLabel
@@ -165,14 +162,12 @@ function AgentGroup({
   onResume,
   resumingId,
   resuming,
-  working,
 }: {
   agents: Agent[];
   title: string;
   onResume: (id: string) => void;
   resumingId: string | undefined;
   resuming: boolean;
-  working: Set<string>;
 }) {
   if (!agents.length) return null;
 
@@ -192,7 +187,6 @@ function AgentGroup({
             onResume={onResume}
             resuming={resumingId === agent.id}
             busy={resuming}
-            working={working.has(agent.id)}
           />
         ))}
       </div>
@@ -204,7 +198,6 @@ export function AgentsPage() {
   const [creating, setCreating] = useState(false);
   const [filter, setFilter] = useState("");
   const client = useQueryClient();
-  const working = useWorkingAgents();
   const query = useQuery({
     queryKey: agentKeys.all,
     queryFn: ({ signal }) => agentsApi.list(signal),
@@ -310,7 +303,6 @@ export function AgentsPage() {
               onResume={(id) => resume.mutate(id)}
               resumingId={resume.isPending ? resume.variables : undefined}
               resuming={resume.isPending}
-              working={working}
             />
             <AgentGroup
               agents={projectManagers}
@@ -318,7 +310,6 @@ export function AgentsPage() {
               onResume={(id) => resume.mutate(id)}
               resumingId={resume.isPending ? resume.variables : undefined}
               resuming={resume.isPending}
-              working={working}
             />
             <AgentGroup
               agents={teammates}
@@ -326,7 +317,6 @@ export function AgentsPage() {
               onResume={(id) => resume.mutate(id)}
               resumingId={resume.isPending ? resume.variables : undefined}
               resuming={resume.isPending}
-              working={working}
             />
           </div>
         ) : (

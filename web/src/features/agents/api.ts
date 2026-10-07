@@ -59,11 +59,6 @@ export const agentKeys = {
   runtime: (id: string) => ["agents", id, "runtime"] as const,
 };
 export const agentsApi = {
-  activity: (signal?: AbortSignal) =>
-    request<{ lanes: { agentId: string; summary: { nowCount: number } }[] }>(
-      "/api/agents/progress?lookback_minutes=10&per_column=1",
-      { signal },
-    ),
   avatar: async (id: string, signal?: AbortSignal) => {
     try {
       const data = await request<Record<string, unknown>>(

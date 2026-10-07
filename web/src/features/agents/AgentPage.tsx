@@ -20,7 +20,6 @@ import {
   PageHeading,
 } from "../../components/PageHeading";
 import { AgentAvatar } from "./AgentAvatar";
-import { useWorkingAgents } from "./useWorkingAgents";
 import { agentsApi, agentKeys, agentProjectLabel } from "./api";
 import type { AgentFile } from "./api";
 import { AgentFileEditor } from "./AgentFileEditor";
@@ -29,7 +28,6 @@ export function AgentPage() {
   const { id = "" } = useParams();
   const [editing, setEditing] = useState<AgentFile | null>(null);
   const client = useQueryClient();
-  const working = useWorkingAgents();
   const list = useQuery({
     queryKey: agentKeys.all,
     queryFn: ({ signal }) => agentsApi.list(signal),
@@ -66,11 +64,7 @@ export function AgentPage() {
             <PageHeading
               title={
                 <span className="flex items-center gap-3">
-                  <AgentAvatar
-                    id={agent.id}
-                    size={56}
-                    working={working.has(agent.id)}
-                  />
+                  <AgentAvatar id={agent.id} size={56} />
                   <span>
                     {agent.teamRole === "pm" && agentProjectLabel(agent)
                       ? `PM · ${agentProjectLabel(agent)}`
