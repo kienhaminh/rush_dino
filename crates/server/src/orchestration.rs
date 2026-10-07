@@ -2,9 +2,11 @@
 #[path = "orchestration/activation.rs"]
 mod activation;
 mod workflow_dispatch;
+mod workflow_functions;
 mod workflow_service;
 mod workflow_specs;
 mod workflow_store;
+mod workflow_templates;
 pub(crate) mod workflow_trace;
 pub(crate) mod workflows_api;
 use axum::{

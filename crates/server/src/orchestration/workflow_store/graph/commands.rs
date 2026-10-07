@@ -50,6 +50,8 @@ pub(super) async fn command_tx(
         if let Some(graph) = &command.graph {
             validate_workflow_graph(graph)
                 .map_err(|_| StoreError::invalid("invalid_workflow_graph"))?;
+            crate::orchestration::workflow_functions::validate(graph)
+                .map_err(|_| StoreError::invalid("function_unknown"))?;
         }
         let digest = command_digest(
             "work_graph",
@@ -103,7 +105,7 @@ pub(super) async fn command_tx(
             );
             sqlx::query("INSERT INTO works (work_id,owner_id,command_id,request,objective,criteria_json,conversation_id,admission_json,budget_limits_json,deadline_at,state,reason,work_version,event_cursor,revision_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,'queued','draft',1,1,?,?,?)")
                 .bind(work).bind(owner).bind(&command.command_id).bind(&graph.objective).bind(&graph.objective).bind(encode(&graph.criteria)?)
-                .bind(admission.conversation_id).bind(encode(&json!({"kind":"workflow_graph","providerProfileId":admission.provider_profile_id,"model":admission.model,"sourceRunId":admission.source_run_id,"capabilities":["agent"]}))?).bind(encode(&budget())?).bind(deadline).bind(&revision).bind(&at).bind(&at).execute(&mut **tx).await?;
+                .bind(admission.conversation_id).bind(encode(&json!({"kind":"workflow_graph","providerProfileId":admission.provider_profile_id,"model":admission.model,"sourceRunId":admission.source_run_id,"capabilities":graph.nodes.iter().map(|node| node.capability).collect::<std::collections::HashSet<_>>()}))?).bind(encode(&budget())?).bind(deadline).bind(&revision).bind(&at).bind(&at).execute(&mut **tx).await?;
             insert_revision(tx, owner, work, &revision, graph).await?;
             events::append_tx(
                 tx,
@@ -161,8 +163,8 @@ pub(super) async fn command_tx(
                     if attempts.is_empty() {
                         return Err(StoreError::conflict("no_unknown_attempts"));
                     }
-                    // This capability has no tool/external-effect authority. The operator
-                    // discards unavailable output; unknown billing remains fully held.
+                    // Reconciliation explicitly acknowledges unknown effects before any retry.
+                    // Unknown billing remains fully held.
                     for attempt in attempts {
                         super::super::budget_settlement::settle_tx(
                             tx,
@@ -175,7 +177,7 @@ pub(super) async fn command_tx(
                             },
                         )
                         .await?;
-                        sqlx::query("UPDATE workflow_attempts SET status='failed',error='operator discarded unavailable provider result; usage unknown',completed_at=? WHERE attempt_id=? AND status='unknown'").bind(&at).bind(&attempt).execute(&mut **tx).await?;
+                        sqlx::query("UPDATE workflow_attempts SET status='failed',error='operator reconciled unknown attempt effects and discarded unavailable output; usage unknown',completed_at=? WHERE attempt_id=? AND status='unknown'").bind(&at).bind(&attempt).execute(&mut **tx).await?;
                     }
                     ("failed", "provider_result_discarded")
                 }

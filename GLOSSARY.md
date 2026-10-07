@@ -17,14 +17,14 @@ A separate conversation for a UI action, preserving Main's draft, selection, tra
 _Avoid_: Hidden chat, side chat
 
 **Project**:
-Ongoing work with its own folders, Library, PM, team, Playbooks and runs.
+Ongoing work with its own folders, Library, PM session, shared Agent assignments, Playbooks and runs.
 
 **PM**:
-A Project's persistent agent: initializes it, manages specialists, splits/delegates requests, builds Workflows and reports to the originating Main or Background session.
+A shared Agent assigned to a Project's persistent session: reads its documents and state, evaluates requests, delegates to shared specialists, builds or reuses Workflows and reports to Main or the originating Background session.
 _Avoid_: Project manager agent, lead
 
 **Agent**:
-A worker definition (prompt, model tier, tools, claim tags) to which PMs delegate tasks.
+A workspace-wide definition (prompt, model tier, tools, claim tags) reused through isolated sessions. Creating a Project does not create new Agent definitions.
 _Avoid_: Employee, worker
 
 **Model tier**:
@@ -48,14 +48,20 @@ An Agent's dinosaur SVG and five-second looping Lottie animation, generated from
 _Avoid_: Icon, profile picture
 
 **Starter team**:
-Five Agents seeded only when a home has no teammates: Triceratops (review), Stego (research), Bronto (planning), Parasaur (writing), Ankylo (code). Rex supplies PM manner/Avatar. Existing teams, including removals, stay unchanged.
+Six shared Agents: Rex (PM), Triceratops (review), Stego (research), Bronto (planning), Parasaur (writing), Ankylo (code). Empty homes receive the team; older homes receive Rex once if absent. Later removals stay removed.
 _Avoid_: Default agents, preset herd
 
 ### Workflows
 
 **Workflow**:
-A dependency graph of agent tasks built and revised by the PM; each revision is immutable. Its revision and provider/model binding remain fixed for that run.
+A dependency graph of agent tasks, agent sessions and registered functions built by Main or a PM, or instantiated from a template. Revisions, JSON edge mappings and attempt inputs are immutable.
 _Avoid_: Plan, dynamic plan
+
+**Workflow template**:
+A named graph with an input schema and immutable versions. Each run validates its input and copies a fixed template version into a new Workflow.
+
+**Agent session**:
+An isolated conversation and tool execution context using a shared Agent definition. Project PM sessions persist; Workflow sessions belong to one node attempt.
 
 **Playbook**:
 A versioned reusable process of required Stages, Gates, criteria and input slots constraining a Workflow (planned; ADR 0002).
@@ -68,7 +74,7 @@ A required ordered Playbook step inside which the PM determines the work freely 
 A quality check that must pass between Stages (planned; ADR 0002).
 
 **Function**:
-A named server-registered Workflow step that replaces an agent, reads the Library and writes only its managed folder (planned; ADR 0012).
+A named server-registered Workflow step with validated JSON input and output. Current functions copy JSON or read/search the bound Project Library.
 _Avoid_: Script, tool
 
 **Run**:

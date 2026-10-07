@@ -1,6 +1,6 @@
 # Database schema
 
-The shared SQLite baseline contains 100 application tables in 20 feature migrations. Forward migrations rename Workflow metadata, remove Library pinning, add a derived message search index and compact message presentation payloads; the current schema has 100 application tables, excluding SQLite-managed FTS shadow tables. SQLx applies the flat migration directory in timestamp order. Each file owns the feature's tables, indexes, triggers, views and seed rows.
+The shared SQLite baseline contains 100 application tables in 20 feature migrations. Forward migrations rename Workflow metadata, remove Library pinning, add a derived message search index and compact message presentation payloads; the current schema has 104 application tables, excluding SQLite-managed FTS shadow tables. SQLx applies the flat migration directory in timestamp order. Each file owns the feature's tables, indexes, triggers, views and seed rows.
 
 [`db::open_and_migrate`](../crates/common/src/db.rs) creates or resumes the baseline. Databases older than its first version are backed up and rebuilt; unknown versions at or after it fail validation without a reset.
 
@@ -47,9 +47,12 @@ starting with a deferred transaction can otherwise create a read snapshot that
 cannot be upgraded after a concurrent commit. This applies to message persistence,
 turn completion, reset, conversation deletion and Project request admission.
 
+- [Shared Project agent sessions](../crates/common/migrations/20261007090000_shared_project_agent_sessions.sql): separates shared `agent_id` from Project `session_id` in PM and member assignments, backfills existing transcript identities, and adds inbox `queue_key` and runtime Project session bindings. Uniqueness applies to a Project/session rather than claiming global ownership of a definition.
+- [Workflow templates](../crates/common/migrations/20261007130002_workflow_templates.sql): adds `workflow_templates`, immutable `workflow_template_versions`, `workflow_template_call_receipts` and `workflow_template_run_bindings`. Scoped save receipts reject changed retry payloads; run bindings retain the selected version across crash recovery. [workflow_templates.rs](../crates/server/src/orchestration/workflow_templates.rs) owns their reads and writes.
+
 ## Usage audit
 
-The table audit follows production SQL readers and writers to registered routes, CLI commands, agent tools, engine execution, startup recovery and background jobs. Trigger writes, foreign keys, FTS and configured features are included. All 100 current tables have production use; no unused table was confirmed.
+The table audit follows production SQL readers and writers to registered routes, CLI commands, agent tools, engine execution, startup recovery and background jobs. Trigger writes, foreign keys, FTS and configured features are included. All 104 current tables have production use; no unused table was confirmed.
 
 - `command_events` is appended by command lifecycle triggers and read by the command event feed.
 - `telegram_connection_events` is appended when Telegram runtime state changes and read by channel metrics.

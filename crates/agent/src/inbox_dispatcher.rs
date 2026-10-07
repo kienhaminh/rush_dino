@@ -7,6 +7,7 @@ use std::{
     time::Duration,
 };
 
+use sqlx::Row;
 use tokio::time;
 use uuid::Uuid;
 
@@ -161,43 +162,43 @@ impl InboxDispatcher {
                         }
                     }
                 }
-                let names = match self.pending_agents().await {
-                    Ok(names) => names,
+                let queue_keys = match self.pending_agents().await {
+                    Ok(queue_keys) => queue_keys,
                     Err(error) => {
                         tracing::warn!(%error, "inbox dispatcher poll error");
                         continue;
                     }
                 };
-                for name in names {
-                    if !active.insert(name.clone()) {
+                for queue_key in queue_keys {
+                    if !active.insert(queue_key.clone()) {
                         continue;
                     }
                     let dispatcher = self.clone();
                     let limit = limit.clone();
-                    let worker_name = name.clone();
+                    let worker_key = queue_key.clone();
                     let handle = workers.spawn(async move {
                         let result = async {
                             let _permit = limit
                                 .acquire_owned()
                                 .await
                                 .map_err(|error| AppError::Agent(error.to_string()))?;
-                            dispatcher.process_agent(&name).await
+                            dispatcher.process_agent(&queue_key).await
                         }
                         .await;
-                        (name, result)
+                        (queue_key, result)
                     });
-                    worker_names.insert(handle.id(), worker_name);
+                    worker_names.insert(handle.id(), worker_key);
                 }
             }
         });
         InboxTask { task, stop }
     }
 
-    async fn fail_claimed_messages(&self, name: &str, error: &str) -> Result<()> {
+    async fn fail_claimed_messages(&self, queue_key: &str, error: &str) -> Result<()> {
         let messages: Vec<String> = sqlx::query_scalar(
-            "SELECT id FROM agent_messages WHERE to_agent=? AND state='processing'",
+            "SELECT id FROM agent_messages WHERE queue_key=? AND state='processing'",
         )
-        .bind(name)
+        .bind(queue_key)
         .fetch_all(self.turn.conversation.pool().as_ref())
         .await?;
         for message in messages {
@@ -240,57 +241,72 @@ impl InboxDispatcher {
                 return Ok(Vec::new());
             }
         }
-        let pending: HashSet<String> = sqlx::query_scalar(
-            "SELECT DISTINCT to_agent FROM agent_messages WHERE state='pending'",
+        let pending = sqlx::query(
+            "SELECT DISTINCT queue_key, to_agent FROM agent_messages WHERE state='pending'",
         )
         .fetch_all(self.turn.conversation.pool().as_ref())
-        .await?
-        .into_iter()
-        .collect();
-        Ok(self
+        .await?;
+        let enabled: HashSet<String> = self
             .turn
             .agent_manager
             .list()
             .into_iter()
-            .filter(|agent| agent.inbox_enabled && pending.contains(&agent.name))
+            .filter(|agent| agent.inbox_enabled)
             .map(|agent| agent.name)
-            .collect())
+            .collect();
+        let mut queue_keys = pending
+            .into_iter()
+            .filter_map(|row| {
+                let agent_id: String = row.get("to_agent");
+                enabled
+                    .contains(&agent_id)
+                    .then(|| row.get::<String, _>("queue_key"))
+            })
+            .collect::<Vec<_>>();
+        queue_keys.sort();
+        queue_keys.dedup();
+        Ok(queue_keys)
     }
 
     #[cfg(test)]
     async fn poll_once(&self) -> Result<()> {
-        for name in self.pending_agents().await? {
-            self.process_agent(&name).await?;
+        for queue_key in self.pending_agents().await? {
+            self.process_agent(&queue_key).await?;
         }
         Ok(())
     }
 
-    async fn process_agent(&self, name: &str) -> Result<()> {
+    async fn process_agent(&self, queue_key: &str) -> Result<()> {
         loop {
-            if self.safety.kill_switch.engaged()
-                || self
-                    .safety
-                    .auto_pause
-                    .is_paused(crate::safety::ItemKind::Agent, name)
-                    .await?
-            {
+            if self.safety.kill_switch.engaged() {
                 break;
             }
-            let Some(message) = self.store.claim_next_pending(name).await? else {
+            let Some(message) = self.store.claim_next_pending(queue_key).await? else {
                 break;
             };
+            let agent_id = message.to_agent.clone();
+            if self
+                .safety
+                .auto_pause
+                .is_paused(crate::safety::ItemKind::Agent, &agent_id)
+                .await?
+            {
+                self.store.requeue(&message.id).await?;
+                break;
+            }
             let processed = self
                 .safety
                 .kill_switch
-                .guard(Box::pin(self.process_message(name, message.clone())))
+                .guard(Box::pin(self.process_message(&agent_id, message.clone())))
                 .await;
             self.safety
-                .record_agent_outcome(name, &message.id, &processed)
+                .record_agent_outcome(&agent_id, &message.id, &processed)
                 .await;
             if let Err(err) = processed {
                 self.fail_message(&message.id, &err.to_string()).await?;
                 tracing::warn!(
-                    agent = name,
+                    agent = %agent_id,
+                    queue_key,
                     message_id = %message.id,
                     error = %err,
                     "inbox message processing failed"

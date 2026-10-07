@@ -150,17 +150,24 @@ impl WorkflowStore {
             let inputs = if node.id == "__verify" {
                 json!({"outputs":successes})
             } else {
-                let mut outputs = serde_json::Map::new();
-                for producer in &graph.nodes {
-                    for output in &producer.outputs {
-                        if node.inputs.contains(output) {
-                            if let Some(value) = successes.get(&producer.id) {
-                                outputs.insert(output.clone(), json!(value));
-                            }
-                        }
+                match rushdino_common::orchestration::build_workflow_node_inputs(
+                    &graph, &node, &successes,
+                ) {
+                    Ok(inputs) => inputs,
+                    Err(diagnostics) => {
+                        events::bump_workflow(
+                            &mut tx,
+                            &owner,
+                            &id,
+                            "workflow_input_invalid",
+                            &json!({"nodeId":node.id,"diagnostics":diagnostics}),
+                            &now_rfc3339_millis(),
+                        )
+                        .await?;
+                        set_state(&mut tx, &owner, &id, "failed", "node_input_invalid").await?;
+                        continue;
                     }
                 }
-                json!({"outputs":outputs})
             };
             if encode(&inputs)?.len() > 65_536 {
                 set_state(&mut tx, &owner, &id, "failed", "node_input_too_large").await?;
@@ -230,6 +237,10 @@ impl WorkflowStore {
             tx.commit().await?;
             return Ok(None);
         }
+        let provider = provider.filter(|_| {
+            launch.node.capability
+                != rushdino_common::orchestration::WorkflowGraphCapability::Function
+        });
         if let (Some(spend), Some(provider)) = (&self.spend, provider) {
             let request = SpendRequest {
                 reservation_id: launch.attempt_id.clone(),
@@ -256,8 +267,16 @@ impl WorkflowStore {
         let reservation = ReservationRequest {
             reservation_id: launch.attempt_id.clone(),
             kind: "graph_node".into(),
-            tokens: NODE_TOKEN_LIMIT,
-            estimated_cost_usd: None,
+            tokens: if launch.node.capability
+                == rushdino_common::orchestration::WorkflowGraphCapability::Function
+            {
+                0
+            } else {
+                NODE_TOKEN_LIMIT
+            },
+            estimated_cost_usd: (launch.node.capability
+                == rushdino_common::orchestration::WorkflowGraphCapability::Function)
+                .then_some(0.0),
             process_slots: 1,
             planning: false,
             deadline: chrono::Utc::now()
@@ -321,6 +340,18 @@ impl WorkflowStore {
                 None,
             ),
         };
+        if status == "succeeded" && launch.node.id != "__verify" {
+            if let Err(diagnostics) = rushdino_common::orchestration::validate_workflow_node_output(
+                &launch.node,
+                output.as_deref().unwrap_or_default(),
+            ) {
+                status = "failed";
+                error = Some(format!(
+                    "node_output_invalid: {}",
+                    serde_json::to_string(&diagnostics).unwrap_or_default()
+                ));
+            }
+        }
         if status == "succeeded"
             && launch.node.id == "__verify"
             && !output
@@ -362,7 +393,9 @@ impl WorkflowStore {
             } else {
                 ReservationSettlement::Finished {
                     actual_tokens: tokens,
-                    actual_cost_usd: None,
+                    actual_cost_usd: (launch.node.capability
+                        == rushdino_common::orchestration::WorkflowGraphCapability::Function)
+                        .then_some(0.0),
                 }
             },
         )
@@ -470,7 +503,7 @@ impl WorkflowStore {
     pub(crate) async fn graph_recover(&self) -> Result<(), StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let rows = sqlx::query(
-            "SELECT a.owner_id,a.work_id,a.attempt_id,a.node_id,w.reason FROM workflow_attempts a JOIN works w ON w.work_id=a.work_id WHERE a.status='running'",
+            "SELECT a.owner_id,a.work_id,a.attempt_id,a.node_id,a.revision_id,w.reason FROM workflow_attempts a JOIN works w ON w.work_id=a.work_id WHERE a.status='running'",
         )
         .fetch_all(&mut *tx)
         .await?;
@@ -478,7 +511,13 @@ impl WorkflowStore {
             let owner: String = row.get("owner_id");
             let work: String = row.get("work_id");
             let attempt: String = row.get("attempt_id");
-            if row.get::<String, _>("reason") == PauseReason::KillSwitch.as_str() {
+            let graph = commands::load_graph(&mut tx, &row.get::<String, _>("revision_id")).await?;
+            let effectful = graph.nodes.iter().any(|node| {
+                node.id == row.get::<String, _>("node_id")
+                    && node.capability
+                        == rushdino_common::orchestration::WorkflowGraphCapability::AgentSession
+            });
+            if !effectful && row.get::<String, _>("reason") == PauseReason::KillSwitch.as_str() {
                 super::kill_switch::close_killed_tx(
                     &mut tx,
                     self.spend.as_deref(),

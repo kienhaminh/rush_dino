@@ -71,8 +71,10 @@ impl Tool for AgentDeleteTool {
                 "cannot delete assigned Project PM {name} without reassignment"
             )));
         }
-        if self.project_team.owner_of(&name).await?.is_some() {
-            self.project_team.remove_specialist(&name).await?;
+        if !self.project_team.owners_of(&name).await?.is_empty() {
+            return Err(AppError::Conflict(format!(
+                "cannot delete global agent {name} while it is assigned to a Project"
+            )));
         }
         self.manager.delete(&name)?;
         self.safety.auto_pause.reset(ItemKind::Agent, &name).await?;

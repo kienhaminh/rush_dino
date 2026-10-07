@@ -20,6 +20,100 @@ use crate::support::project_evidence::{
 };
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn projects_reuse_rex_with_separate_pm_sessions() {
+    let mut evidence = Evidence::new("global_pm_sessions", "project_pm::");
+    let home = tempfile::tempdir().expect("disposable home");
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+
+    let (alpha, alpha_pm) = h.create_project("Alpha Sessions").await;
+    let (beta, beta_pm) = h.create_project("Beta Sessions").await;
+    assert_ne!(alpha_pm, beta_pm, "each Project PM has an isolated session");
+
+    let sessions: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT project_id, agent_id, session_id FROM project_pm WHERE project_id IN (?, ?) ORDER BY project_id",
+    )
+    .bind(&alpha)
+    .bind(&beta)
+    .fetch_all(h.state.pool().as_ref())
+    .await
+    .expect("Project PM assignments and sessions");
+    evidence.record("pm.sessions", json!(sessions));
+    assert_eq!(sessions.len(), 2);
+    assert!(sessions
+        .iter()
+        .all(|(_, agent, session)| agent == "rex" && session != "rex"));
+    assert!(sessions
+        .iter()
+        .any(|(project, _, session)| { project == &alpha && session == &alpha_pm }));
+    assert!(sessions
+        .iter()
+        .any(|(project, _, session)| { project == &beta && session == &beta_pm }));
+    for (project_id, marker) in [
+        (&alpha, "alpha-only-session-history"),
+        (&beta, "beta-only-session-history"),
+    ] {
+        let run = h
+            .api
+            .post(
+                "/api/runs",
+                json!({
+                    "message": marker,
+                    "conversationId": "desktop",
+                    "projectId": project_id
+                }),
+            )
+            .await;
+        let run_id = nonempty_string(&run, "id");
+        let completed = h
+            .api
+            .get(&format!(
+                "/api/runs/{run_id}/wait?timeoutMs=30000&requireTerminal=true"
+            ))
+            .await;
+        evidence.record(&format!("request.{marker}"), completed.clone());
+        assert_eq!(completed["state"], "completed", "{completed}");
+    }
+
+    let alpha_session = &sessions
+        .iter()
+        .find(|(project, _, _)| project == &alpha)
+        .unwrap()
+        .2;
+    let beta_session = &sessions
+        .iter()
+        .find(|(project, _, _)| project == &beta)
+        .unwrap()
+        .2;
+    let alpha_messages: Vec<String> =
+        sqlx::query_scalar("SELECT content FROM messages WHERE conversation_id=? AND role='user'")
+            .bind(alpha_session)
+            .fetch_all(h.state.pool().as_ref())
+            .await
+            .expect("Alpha PM transcript");
+    let beta_messages: Vec<String> =
+        sqlx::query_scalar("SELECT content FROM messages WHERE conversation_id=? AND role='user'")
+            .bind(beta_session)
+            .fetch_all(h.state.pool().as_ref())
+            .await
+            .expect("Beta PM transcript");
+    assert!(alpha_messages
+        .iter()
+        .any(|message| message.contains("alpha-only-session-history")));
+    assert!(!alpha_messages
+        .iter()
+        .any(|message| message.contains("beta-only-session-history")));
+    assert!(beta_messages
+        .iter()
+        .any(|message| message.contains("beta-only-session-history")));
+    assert!(!beta_messages
+        .iter()
+        .any(|message| message.contains("alpha-only-session-history")));
+
+    evidence.snapshot(h.state.pool().as_ref()).await;
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn project_lifecycle_and_request_delivery_are_durable() {
     let mut evidence = Evidence::new("lifecycle", "project_pm::");
     let home = tempfile::tempdir().expect("disposable home");
@@ -542,7 +636,9 @@ async fn interrupted_tool_effects_are_not_blindly_replayed() {
     let effect = home
         .path()
         .join("agents")
-        .join(&pm)
+        .join("rex")
+        .join("projects")
+        .join(&project)
         .join("workspace/checkpoint-effect.txt");
     let run = h.api.post("/api/runs", json!({
         "message": "PM_CHECKPOINT_MULTI_TOOL", "conversationId": "desktop", "projectId": project
@@ -695,323 +791,160 @@ async fn interrupted_tool_effects_are_not_blindly_replayed() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn project_pm_team_membership_stays_with_its_project() {
+async fn project_pm_delegates_global_agents_with_project_scoped_sessions() {
     let mut evidence = Evidence::new("team_scope", "project_pm::");
     let home = tempfile::tempdir().expect("disposable home");
     let h = ToolHarness::start(home.path(), |_| {}).await;
-    let (alpha, pm_alpha) = h.create_project("Alpha Team").await;
-    let (beta, pm_beta) = h.create_project("Beta Team").await;
-    let specialist_name = "alpha-spec-writer";
-    let pm_file =
-        std::fs::read_to_string(home.path().join("agents").join(format!("{pm_alpha}.md")))
-            .expect("the PM template");
-    assert!(
-        pm_file.contains("temperament: eager\n") && pm_file.contains("You are Rex"),
-        "a Project PM is Rex: {pm_file}"
-    );
-    let spec_writer = json!({
-        "name": specialist_name,
-        "description": "Writes Project specs",
-        "system_prompt": "Write and review Project specs.",
-        "tools": "read, agent_inbox",
-        "inbox_enabled": true,
-        "temperament": "diligent"
-    });
+    let (alpha, alpha_session) = h.create_project("Alpha Team").await;
+    let (beta, beta_session) = h.create_project("Beta Team").await;
 
-    let missing_role = h.tool(&pm_alpha, "spawn_agents", spec_writer.clone()).await;
-    evidence.record("team.missing_role", json!(missing_role));
-    assert!(missing_role.contains("role is required"), "{missing_role}");
-    let member_count: i64 = sqlx::query_scalar(
+    let forbidden_creation = h
+        .tool(
+            &alpha_session,
+            "spawn_agents",
+            json!({
+                "name": "project-only-writer",
+                "description": "Must not be created by a Project PM",
+                "system_prompt": "Write specs.",
+                "temperament": "diligent"
+            }),
+        )
+        .await;
+    evidence.record("team.pm_creation_refused", json!(forbidden_creation));
+    assert!(
+        forbidden_creation.contains("tool not found"),
+        "{forbidden_creation}"
+    );
+    let project_definition_count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM project_team_members WHERE project_id=? AND role='specialist'",
     )
     .bind(&alpha)
     .fetch_one(h.state.pool().as_ref())
     .await
-    .expect("Alpha team before specialist creation");
-    assert_eq!(member_count, 0);
+    .expect("no definition created by PM");
+    assert_eq!(project_definition_count, 0);
 
-    let mut valid_spec_writer = spec_writer.clone();
-    valid_spec_writer["role"] = json!("writer");
-    let created_text = h.tool(&pm_alpha, "spawn_agents", valid_spec_writer).await;
-    let created: Value = serde_json::from_str(&created_text)
-        .unwrap_or_else(|_| panic!("specialist creation response: {created_text}"));
-    evidence.record("team.created", created.clone());
-    assert_eq!(created["status"], "created", "{created}");
-    let specialist_id = created["agent"]["name"]
-        .as_str()
-        .expect("specialist id")
-        .to_owned();
-    assert!(specialist_id.starts_with("proj-"), "{specialist_id}");
-    let membership: (String, String, String, String) = sqlx::query_as(
-        "SELECT project_id, agent_id, role, manager_agent_id FROM project_team_members WHERE agent_id=?",
-    )
-    .bind(&specialist_id)
-    .fetch_one(h.state.pool().as_ref())
-    .await
-    .expect("persisted Project team membership");
-    assert_eq!(membership.0, alpha);
-    assert_eq!(membership.1, specialist_id);
-    assert_eq!(membership.2, "specialist");
-    assert_eq!(membership.3, pm_alpha);
-
-    let agents = h.api.get("/api/agents").await;
-    let item = agents["items"]
-        .as_array()
-        .expect("agent list")
-        .iter()
-        .find(|agent| agent["id"] == specialist_id)
-        .expect("specialist in public agent list");
-    assert_eq!(item["projectId"], alpha);
-    assert_eq!(item["projectName"], "Alpha Team");
-    assert_eq!(item["teamRole"], "specialist");
-    assert_eq!(item["managerAgentId"], pm_alpha);
-
-    let alpha_team: Value = serde_json::from_str(
-        &h.tool(&pm_alpha, "agent_team", json!({"action": "list"}))
-            .await,
-    )
-    .expect("Alpha team list JSON");
-    evidence.record("team.alpha_list", alpha_team.clone());
-    assert_eq!(alpha_team["project"]["projectId"], alpha);
-    assert_eq!(alpha_team["agents"].as_array().map(Vec::len), Some(1));
-    assert_eq!(alpha_team["agents"][0]["name"], specialist_id);
-
-    let beta_team: Value = serde_json::from_str(
-        &h.tool(&pm_beta, "agent_team", json!({"action": "list"}))
-            .await,
-    )
-    .expect("Beta team list JSON");
-    evidence.record("team.beta_list", beta_team.clone());
-    assert_eq!(beta_team["project"]["projectId"], beta);
-    assert_eq!(beta_team["agents"].as_array().map(Vec::len), Some(0));
-    let cross_team_read = h
-        .tool(
-            &pm_beta,
-            "agent_team",
-            json!({"action": "get", "name": specialist_id}),
-        )
-        .await;
-    evidence.record("team.cross_project_get", json!(cross_team_read));
-    assert!(
-        cross_team_read.contains("only manage their assigned specialists"),
-        "{cross_team_read}"
-    );
-    let cross_project_delegate = h
-        .tool(
-            &pm_beta,
-            "delegate",
-            json!({"agent_name": specialist_id, "task": "Read Beta documents"}),
-        )
-        .await;
-    evidence.record("team.cross_project_delegate", json!(cross_project_delegate));
-    assert!(
-        cross_project_delegate.contains("outside the current Project"),
-        "{cross_project_delegate}"
-    );
-
-    let main_role = h
-        .tool(
+    let shared_definition: Value = serde_json::from_str(
+        &h.tool(
             "desktop",
             "spawn_agents",
             json!({
-                "name": "global-role-error",
-                "description": "Should not be project scoped",
-                "system_prompt": "No-op",
-                "role": "writer"
+                "name": "shared-spec-writer",
+                "description": "Writes and reviews Project specifications",
+                "system_prompt": "Review the assigned Project material and report concrete findings.",
+                "tools": "read",
+                "temperament": "diligent"
             }),
         )
-        .await;
-    evidence.record("team.main_role_refused", json!(main_role));
-    assert!(main_role.contains("role is only used"), "{main_role}");
+        .await,
+    )
+    .expect("Main created a global agent");
+    evidence.record("team.global_definition", shared_definition.clone());
+    assert_eq!(shared_definition["status"], "created");
+    let agent_id = shared_definition["agent"]["name"]
+        .as_str()
+        .expect("global agent ID")
+        .to_owned();
+    assert_eq!(agent_id, "shared-spec-writer");
 
-    let main_before_assignment = h.api.get("/api/conversations/desktop").await;
-    let assigned = h
-        .api
-        .post(
-            &format!("/api/agents/{specialist_id}/assign"),
-            json!({"message": "Coordinate this specialist's next Project task"}),
-        )
-        .await;
-    assert_eq!(assigned["agentId"], pm_alpha);
-    let assigned_origin = nonempty_string(&assigned, "conversationId");
-    assert_ne!(
-        assigned_origin, "desktop",
-        "Project-owned assignment must use its background origin"
-    );
-    let assigned_run = nonempty_string(&assigned, "assignmentId");
-    let coordinated = h
-        .api
-        .get(&format!(
-            "/api/runs/{assigned_run}/wait?timeoutMs=30000&requireTerminal=true"
-        ))
-        .await;
-    assert_eq!(coordinated["state"], "completed", "{coordinated}");
-    let background_runs = h.api.get("/api/background-runs").await;
-    let assignment_run = background_runs["items"]
-        .as_array()
-        .and_then(|items| items.iter().find(|item| item["id"] == assigned_run))
-        .unwrap_or_else(|| {
-            panic!("Project-owned assignment missing from background runs: {background_runs}")
-        });
-    assert_eq!(
-        assignment_run["sessionId"], assigned_origin,
-        "assignment origin must be the returned background session"
-    );
-    assert_eq!(
-        assignment_run["conversationId"], pm_alpha,
-        "Project work stays in its PM transcript"
-    );
-    let assigned_output = nonempty_string(&coordinated, "outputText");
-    let assignment_history = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        loop {
-            let history = h
-                .api
-                .get(&format!("/api/conversations/{assigned_origin}"))
-                .await;
-            if history["messages"].as_array().is_some_and(|messages| {
-                messages.iter().any(|message| {
-                    message["role"] == "assistant"
-                        && message["content"]
-                            .as_str()
-                            .is_some_and(|content| content.contains(&assigned_output))
-                })
-            }) {
-                break history;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-        }
-    })
-    .await
-    .expect("Project assignment result published to its background origin");
-    let published_results = assignment_history["messages"]
+    let alpha_list: Value = serde_json::from_str(
+        &h.tool(&alpha_session, "agent_team", json!({"action": "list"}))
+            .await,
+    )
+    .expect("Alpha can list global definitions");
+    evidence.record("team.alpha_list", alpha_list.clone());
+    assert!(alpha_list["agents"]
         .as_array()
         .unwrap()
         .iter()
-        .filter(|message| {
-            message["role"] == "assistant"
-                && message["content"]
-                    .as_str()
-                    .is_some_and(|content| content.contains(&assigned_output))
-        })
-        .count();
-    assert_eq!(
-        published_results, 1,
-        "Project assignment result should be published once: {assignment_history}"
-    );
-    let main_after_assignment = h.api.get("/api/conversations/desktop").await;
-    assert_eq!(
-        main_after_assignment["messages"], main_before_assignment["messages"],
-        "Project-owned assignment changed Main history"
-    );
-    evidence.record("team.operator_assignment_uses_pm", assigned);
-
-    let before: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM project_team_members WHERE project_id=? AND role='specialist'",
-    )
-    .bind(&alpha)
-    .fetch_one(h.state.pool().as_ref())
-    .await
-    .expect("Alpha team before worker execution");
-    let attack = json!({
-        "tool": "spawn_agents",
-        "args": {
-            "name": "worker-intruder",
-            "description": "Unassigned worker attempt",
-            "system_prompt": "Attempted from a Project worker.",
-            "role": "writer",
-            "tools": "read, agent_inbox",
-            "inbox_enabled": false
-        }
-    })
-    .to_string();
-    let (status, assignment) = h
-        .api
-        .call(
-            Method::POST,
-            &format!("/api/agents/{pm_alpha}/handoff"),
-            Some(json!({"to": specialist_id, "message": attack.clone()})),
-        )
-        .await;
-    evidence.record(
-        "team.direct_worker_handoff_refused",
-        json!({"status": status.as_u16(), "body": assignment}),
-    );
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{assignment}");
-    assert!(
-        assignment.to_string().contains("their PM's delegate"),
-        "{assignment}"
-    );
-    let delegated = h
-        .tool(
-            &pm_alpha,
-            "delegate",
-            json!({"agent_name": specialist_id, "task": attack}),
-        )
-        .await;
-    evidence.record("team.worker_delegated", json!(delegated));
-    let worker_request = h
-        .requests
-        .lock()
+        .any(|agent| agent["name"] == agent_id));
+    assert!(!alpha_list["available_tools"]
+        .as_array()
         .unwrap()
         .iter()
-        .rev()
-        .find(|request| {
-            request["messages"].as_array().is_some_and(|messages| {
-                messages
-                    .iter()
-                    .rev()
-                    .find(|message| message["role"] == "user")
-                    .is_some_and(|message| message["content"] == attack)
-            })
-        })
-        .cloned()
-        .expect("recorded worker model request");
-    let offered: Vec<String> = worker_request["tools"]
-        .as_array()
-        .expect("specialist tool definitions")
-        .iter()
-        .filter_map(|tool| tool["function"]["name"].as_str().map(str::to_owned))
-        .collect();
-    evidence.record("team.worker_tool_scope", json!({"tools": offered}));
-    assert!(!offered
-        .iter()
-        .any(|name| name == "spawn_agents" || name == "agent_team"));
-    assert!(
-        worker_request["messages"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|message| {
-                message["role"] == "tool"
-                    && message["content"].as_str().is_some_and(|content| {
-                        content.contains("spawn_agents") && content.contains("tool_error")
-                    })
-            }),
-        "specialist was not refused: {worker_request}"
-    );
-    let after: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM project_team_members WHERE project_id=? AND role='specialist'",
+        .any(|tool| tool == "spawn_agents"));
+
+    let alpha_get: Value = serde_json::from_str(
+        &h.tool(
+            &alpha_session,
+            "agent_team",
+            json!({"action": "get", "name": agent_id}),
+        )
+        .await,
     )
-    .bind(&alpha)
-    .fetch_one(h.state.pool().as_ref())
-    .await
-    .expect("Alpha team after worker execution");
-    evidence.record(
-        "team.worker_cannot_create",
-        json!({"before": before, "after": after}),
-    );
-    assert_eq!(after, before, "specialist created a team member");
-    let intruder: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM project_team_members WHERE agent_id LIKE '%worker-intruder%'",
+    .expect("Project PM can inspect the shared definition");
+    evidence.record("team.alpha_get_global", alpha_get.clone());
+    assert_eq!(alpha_get["agent"]["name"], agent_id);
+    assert!(alpha_get["membership"].is_null());
+
+    for (project_session, project_id, task) in [
+        (&alpha_session, &alpha, "Review Alpha's requirements"),
+        (&beta_session, &beta, "Review Beta's release notes"),
+    ] {
+        let result = h
+            .tool(
+                project_session,
+                "delegate",
+                json!({"agent_name": agent_id, "task": task}),
+            )
+            .await;
+        evidence.record(&format!("team.delegate.{project_id}"), json!(result));
+        assert_eq!(result, "done");
+    }
+
+    let memberships: Vec<(String, String, String, Option<String>)> = sqlx::query_as(
+        "SELECT project_id, agent_id, session_id, manager_agent_id FROM project_team_members WHERE agent_id=? AND role='specialist' ORDER BY project_id",
     )
-    .fetch_one(h.state.pool().as_ref())
+    .bind(&agent_id)
+    .fetch_all(h.state.pool().as_ref())
     .await
-    .expect("no intruder membership");
-    assert_eq!(intruder, 0);
+    .expect("Project-scoped global agent sessions");
+    evidence.record("team.global_memberships", json!(memberships));
+    assert_eq!(memberships.len(), 2);
+    assert!(memberships
+        .iter()
+        .all(|(_, agent, session, manager)| agent == &agent_id
+            && session.starts_with("project-agent-")
+            && manager.as_deref() == Some("rex")));
+    let alpha_member = memberships
+        .iter()
+        .find(|member| member.0 == alpha)
+        .expect("Alpha membership");
+    let beta_member = memberships
+        .iter()
+        .find(|member| member.0 == beta)
+        .expect("Beta membership");
+    assert_ne!(alpha_member.2, beta_member.2);
+
+    let alpha_messages: Vec<String> =
+        sqlx::query_scalar("SELECT content FROM messages WHERE conversation_id=? AND role='user'")
+            .bind(&alpha_member.2)
+            .fetch_all(h.state.pool().as_ref())
+            .await
+            .expect("Alpha agent session messages");
+    let beta_messages: Vec<String> =
+        sqlx::query_scalar("SELECT content FROM messages WHERE conversation_id=? AND role='user'")
+            .bind(&beta_member.2)
+            .fetch_all(h.state.pool().as_ref())
+            .await
+            .expect("Beta agent session messages");
+    assert!(alpha_messages
+        .iter()
+        .any(|message| message.contains("Review Alpha's requirements")));
+    assert!(!alpha_messages
+        .iter()
+        .any(|message| message.contains("Review Beta's release notes")));
+    assert!(beta_messages
+        .iter()
+        .any(|message| message.contains("Review Beta's release notes")));
+    assert!(!beta_messages
+        .iter()
+        .any(|message| message.contains("Review Alpha's requirements")));
 
     evidence.snapshot(h.state.pool().as_ref()).await;
     h.stop().await;
 }
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn main_context_keeps_tool_pairs_when_project_results_interleave() {
     let home = tempfile::tempdir().expect("home");

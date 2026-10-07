@@ -35,6 +35,7 @@ mod engine_trial_results;
 mod engine_trial_workspace;
 mod engine_trials;
 mod engine_workflow_nodes;
+mod engine_workflow_sessions;
 pub mod epoch;
 pub mod experiments;
 pub mod inbox_dispatcher;
@@ -96,6 +97,7 @@ pub use engine_suites::SuiteInputRun;
 pub use engine_trial_results::{VerdictSaved, WinnerOffer};
 pub use engine_trial_workspace::{sweep_trials, TRIAL_DISCARDED, TRIAL_INTERRUPTED, TRIAL_STOPPED};
 pub use engine_trials::TrialRun;
+pub use engine_workflow_sessions::{WorkflowSessionOutput, WorkflowSessionRequest};
 pub use knowledge_graph::KnowledgeGraphAccess;
 pub use learning_reviews::{LearningEvidence, LearningFinding, LearningReview, LearningReviewList};
 pub use runtime::{

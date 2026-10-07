@@ -372,7 +372,7 @@ impl SessionToolContext {
         pool.retain(|tool| {
             let name = tool.name();
             (!crate::tools::agent_team::MAIN_ONLY_TOOLS.contains(&name)
-                || (pm && matches!(name, "spawn_agents" | "agent_team")))
+                || (pm && name == "agent_team"))
                 && (!project
                     || !crate::tools::agent_team::PROJECT_TEAM_BLOCKED_TOOLS.contains(&name))
         });

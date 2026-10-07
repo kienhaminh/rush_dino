@@ -39,7 +39,11 @@ struct WorkflowCanvas: View {
         VStack(alignment: .trailing, spacing: 10) {
             HStack(spacing: 6) {
                 Image(systemName: "person.2").font(.system(size: 11))
-                Text("\(model.items.count) agent \(model.items.count == 1 ? "task" : "tasks")")
+                Text("\(model.agentTaskCount) agent \(model.agentTaskCount == 1 ? "task" : "tasks")")
+                if model.functionCount > 0 {
+                    Text("ƒ").font(.system(size: 12, weight: .medium))
+                    Text("\(model.functionCount) \(model.functionCount == 1 ? "function" : "functions")")
+                }
             }
             HStack(spacing: 16) {
                 HStack(spacing: 14) {
@@ -104,13 +108,22 @@ struct WorkflowCanvas: View {
                 let origin = model.origin(item)
                 WorkflowNodeCard(
                     item: item,
-                    agent: agentName(item.node),
+                    agent: assignmentName(item.node),
+                    showsAgentAvatar: item.node.capability != "function",
                     status: model.statusLine(item),
                     selected: selectedID == item.id
                 ) { onSelect(item.id) }
                 .help(item.node.id)
                 .offset(x: origin.x, y: origin.y)
             }
+        }
+    }
+
+    private func assignmentName(_ node: WorkflowNode) -> String {
+        switch node.capability {
+        case "function": "Function · \(node.function ?? "Unconfigured")"
+        case "agent_session": "Agent session · \(agentName(node))"
+        default: agentName(node)
         }
     }
 
@@ -226,6 +239,7 @@ private struct DotGrid: View {
 private struct WorkflowNodeCard: View {
     let item: WorkflowNodeItem
     let agent: String
+    let showsAgentAvatar: Bool
     let status: String
     let selected: Bool
     let action: () -> Void
@@ -259,13 +273,20 @@ private struct WorkflowNodeCard: View {
                         .multilineTextAlignment(.leading)
                 }
                 HStack(spacing: 6) {
-                    AgentAvatar(id: item.node.agentId ?? "", size: 16)
-                        .overlay {
-                            if item.state == .running {
-                                RoundedRectangle(cornerRadius: 4.3).strokeBorder(Theme.accent, lineWidth: 1.5)
+                    if showsAgentAvatar {
+                        AgentAvatar(id: item.node.agentId ?? "", size: 16)
+                            .overlay {
+                                if item.state == .running {
+                                    RoundedRectangle(cornerRadius: 4.3).strokeBorder(Theme.accent, lineWidth: 1.5)
+                                }
                             }
-                        }
-                        .opacity(item.state == .pending ? 0.5 : 1)
+                            .opacity(item.state == .pending ? 0.5 : 1)
+                    } else {
+                        Text("ƒ")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(Theme.textMuted)
+                            .frame(width: 16)
+                    }
                     Text(agent)
                         .font(.system(size: 11.5))
                         .foregroundStyle(Theme.textMuted)

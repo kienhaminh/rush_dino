@@ -78,6 +78,24 @@ public final class APIClient: Sendable {
         try await get("/api/workflows/\(Self.pathSegment(workflowID))")
     }
 
+    public func getWorkflowTemplates(projectID: String) async throws -> WorkflowTemplateListResponse {
+        try await get("/api/workflow-templates?projectId=\(Self.pathSegment(projectID))")
+    }
+
+    /// Sends one immutable template command in the context of a Project.
+    @discardableResult
+    public func sendWorkflowTemplateCommand(
+        projectID: String,
+        action: String,
+        arguments: [String: JSONValue]
+    ) async throws -> JSONValue {
+        var body = arguments
+        body["action"] = .string(action)
+        body["commandId"] = .string(UUID().uuidString)
+        body["projectId"] = .string(projectID)
+        return try await postJSON("/api/workflow-templates/commands", body: .object(body))
+    }
+
     public func sendWorkflowCommand(_ workflowID: String, command: WorkflowCommandRequest) async throws {
         let body = try JSONEncoder().encode(command)
         _ = try await request("POST", "/api/workflows/\(Self.pathSegment(workflowID))/commands", body: body)

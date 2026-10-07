@@ -91,6 +91,7 @@ pub async fn build_app_with_state(
     credentials_path: std::path::PathBuf,
     pool: Arc<SqlitePool>,
 ) -> Result<(Router, AppState)> {
+    rushdino_common::starter_team::ensure_shared_pm(&config.data_dir)?;
     let orchestration = Arc::new(orchestration::OrchestrationService::new(&config, &pool).await?);
     let services = startup::ServerServices::new(
         config.clone(),
@@ -341,6 +342,14 @@ pub async fn build_app_with_state(
         .route(
             "/api/projects/:id/pm",
             post(routes::projects::ensure_project_pm),
+        )
+        .route(
+            "/api/workflow-templates",
+            get(orchestration::workflows_api::templates_list),
+        )
+        .route(
+            "/api/workflow-templates/commands",
+            post(orchestration::workflows_api::template_command),
         )
         .route("/api/workflows", get(orchestration::workflows_api::list))
         .route("/api/workflows/:id", get(orchestration::workflows_api::get))

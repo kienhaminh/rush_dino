@@ -166,14 +166,14 @@ async fn project_library_and_knowledge_are_isolated_per_project() {
     assert!(paths.iter().any(|p| p.ends_with("specs/login.md")));
     assert!(paths.iter().any(|p| p.ends_with("docs/overview.md")));
 
-    // A delegated agent keeps the Project scope of the run that delegated.
+    // Main creates a reusable definition; delegation gives it a Project-scoped session.
     let specialist: Value = serde_json::from_str(
         &h.tool(
-            &conv_a,
+            "desktop",
             "spawn_agents",
-            json!({"name":"librarian","role":"librarian","description":"searches the Library","system_prompt":"You search the Project Library.","tools":"library_search","temperament":"calm"}),
+            json!({"name":"librarian","description":"searches the Library","system_prompt":"You search the Project Library.","tools":"library_search","temperament":"calm"}),
         ).await,
-    ).expect("Project librarian");
+    ).expect("global librarian");
     let librarian = specialist["agent"]["name"]
         .as_str()
         .expect("librarian identity");

@@ -5,6 +5,7 @@ struct WorkflowsView: View {
     @Bindable var store: AppStore
     @State private var selectedNodeID: String?
     @State private var revisionTarget: RevisionTarget?
+    @State private var templateWorkflow: WorkflowDetail?
     @State private var actionToConfirm: String?
     @State private var tab: WorkflowHubTab = .node
     @State private var hubOpen = true
@@ -187,6 +188,20 @@ struct WorkflowsView: View {
                 .buttonStyle(.ghost)
                 .controlSize(.small)
                 .disabled(store.workflowCommandPending)
+            }
+            if workflow.graph.schemaVersion == 3, workflow.projectId != nil {
+                Button {
+                    templateWorkflow = workflow
+                } label: {
+                    Label("Templates", systemImage: "square.stack.3d.up")
+                }
+                .buttonStyle(.ghost)
+                .controlSize(.small)
+                .disabled(store.workflowCommandPending)
+                .sheet(item: $templateWorkflow) { target in
+                    WorkflowTemplatesSheet(store: store, workflow: target)
+                        .hintHost()
+                }
             }
         }
         .padding(.horizontal, 6)

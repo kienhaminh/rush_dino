@@ -1,6 +1,6 @@
 # Workflow nodes can run a function instead of an agent
 
-Status: proposed
+Status: superseded by [0024](0024-shared-agents-and-typed-workflow-sessions.md)
 
 ## Context
 

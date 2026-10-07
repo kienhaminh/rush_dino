@@ -1,6 +1,6 @@
 # Persistent Project PMs and one desktop Main chat
 
-Status: accepted, amended by [0013](0013-ui-actions-run-in-background-sessions.md)
+Status: accepted; user-surface behavior amended by [0013](0013-ui-actions-run-in-background-sessions.md), agent ownership and session identity superseded by [0024](0024-shared-agents-and-typed-workflow-sessions.md)
 
 ## Decision
 

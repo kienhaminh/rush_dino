@@ -17,7 +17,7 @@ struct HerdMemberCard: View {
                     HStack(alignment: .center, spacing: 12) {
                         AgentAvatar(id: agent.id, size: 44, mascot: isPM)
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(isPM ? "PM · \(agent.projectName ?? "Project")" : agent.name)
+                            Text(isPM ? "PM" : agent.name)
                                 .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(Theme.text)
                                 .lineLimit(1)
@@ -33,12 +33,20 @@ struct HerdMemberCard: View {
                             .frame(maxHeight: .infinity, alignment: .top)
                             .padding(.top, 2)
                     }
-                    Text(agent.description.isEmpty ? "No description yet" : agent.description)
-                        .font(.system(size: Theme.secondary))
-                        .lineSpacing(3)
-                        .foregroundStyle(Theme.textMuted)
-                        .lineLimit(2, reservesSpace: true)
-                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(agent.description.isEmpty ? "No description yet" : agent.description)
+                            .font(.system(size: Theme.secondary))
+                            .lineSpacing(3)
+                            .foregroundStyle(Theme.textMuted)
+                            .lineLimit(2, reservesSpace: true)
+                        if let projects = agent.projectAssignmentSummary {
+                            Text(projects)
+                                .font(.system(size: Theme.micro))
+                                .foregroundStyle(Theme.textSubtle)
+                                .lineLimit(2)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
                 .multilineTextAlignment(.leading)
                 .contentShape(Rectangle())
@@ -68,15 +76,16 @@ struct HerdMemberCard: View {
     }
 }
 
-/// Footer tags of a member: PM and project, or the tool count.
+/// Footer tags of a member: PM and its project count, or the tool count.
 struct HerdMemberTags: View {
     let agent: AgentSummary
 
     var body: some View {
         if agent.teamRole == "pm" {
             HerdTag(text: "PM", emphasized: true)
-            if let project = agent.projectName {
-                HerdTag(text: project, symbol: "folder")
+            if !agent.projectAssignments.isEmpty {
+                let count = agent.projectAssignments.count
+                HerdTag(text: "\(count) \(count == 1 ? "Project" : "Projects")", symbol: "folder")
             }
         } else {
             let count = commaList(agent.tools).count

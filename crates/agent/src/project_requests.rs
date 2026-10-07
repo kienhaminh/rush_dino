@@ -17,6 +17,7 @@ pub struct ProjectRun {
     pub run_id: String,
     pub project_id: String,
     pub agent_id: String,
+    pub session_id: String,
     pub origin_conversation_id: String,
     pub root_run_id: Option<String>,
 }
@@ -37,6 +38,7 @@ pub struct ProjectRequests {
 struct PreparedProjectRequest {
     project_name: String,
     agent_id: String,
+    session_id: String,
     title: String,
 }
 
@@ -256,6 +258,7 @@ impl ProjectRequests {
         Ok(PreparedProjectRequest {
             project_name,
             agent_id: pm.agent_id,
+            session_id: pm.session_id,
             title,
         })
     }
@@ -274,7 +277,7 @@ impl ProjectRequests {
     ) -> Result<RunSnapshot> {
         self.conversation
             .create_agent_conversation_with_id(
-                &prepared.agent_id,
+                &prepared.session_id,
                 &format!("{}: Project PM", prepared.agent_id),
             )
             .await?;
@@ -304,7 +307,7 @@ impl ProjectRequests {
             &id,
             AssistantRunParams {
                 session_id: session,
-                conversation_id: &prepared.agent_id,
+                conversation_id: &prepared.session_id,
                 title: &prepared.title,
                 input_text: task,
                 provider: &self.provider,
@@ -318,10 +321,10 @@ impl ProjectRequests {
             },
         )
         .await?;
-        sqlx::query("INSERT INTO runtime_run_projects (run_id,project_id,agent_id,origin_conversation_id,root_run_id) VALUES (?,?,?,?,?)")
-            .bind(&id).bind(project).bind(&prepared.agent_id).bind(origin).bind(root_run).execute(&mut *tx).await?;
-        sqlx::query("INSERT INTO agent_messages (id,from_agent,to_agent,content,read,state,created_at) VALUES (?,'main',?,?,0,'pending',?)")
-            .bind(&message).bind(&prepared.agent_id).bind(task).bind(&now).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO runtime_run_projects (run_id,project_id,agent_id,session_id,origin_conversation_id,root_run_id) VALUES (?,?,?,?,?,?)")
+            .bind(&id).bind(project).bind(&prepared.agent_id).bind(&prepared.session_id).bind(origin).bind(root_run).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO agent_messages (id,from_agent,to_agent,content,read,state,created_at,queue_key) VALUES (?,'main',?,?,0,'pending',?,?)")
+            .bind(&message).bind(&prepared.agent_id).bind(task).bind(&now).bind(&prepared.session_id).execute(&mut *tx).await?;
         sqlx::query("INSERT INTO project_requests (message_id,run_id) VALUES (?,?)")
             .bind(message)
             .bind(&id)
@@ -349,6 +352,7 @@ impl ProjectRequests {
             run_id: r.get("run_id"),
             project_id: r.get("project_id"),
             agent_id: r.get("agent_id"),
+            session_id: r.get("session_id"),
             origin_conversation_id: r.get("origin_conversation_id"),
             root_run_id: r.get("root_run_id"),
         }))

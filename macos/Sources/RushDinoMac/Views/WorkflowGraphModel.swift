@@ -85,6 +85,9 @@ struct WorkflowGraphModel {
 
     func count(_ state: WorkflowNodeState) -> Int { items.filter { $0.state == state }.count }
 
+    var agentTaskCount: Int { items.filter { $0.node.capability != "function" }.count }
+    var functionCount: Int { items.count - agentTaskCount }
+
     func producer(of input: String, for item: WorkflowNodeItem) -> WorkflowNodeItem? {
         let parents = item.node.dependsOn.compactMap(self.item)
         return parents.first { $0.node.outputs.contains(input) } ?? parents.first

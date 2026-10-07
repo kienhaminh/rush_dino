@@ -69,7 +69,8 @@ func chatHandoffsRoundTrip(_ store: AppStore, api: APIClient) async throws -> JS
     }
 
     let project = try await api.createProject(CreateProjectRequest(name: "Background Project"))
-    guard let pmID = project.pmAgentId else { throw APIError(message: "main chat: missing Project PM") }
+    guard let pmID = project.pmAgentId, let pmSessionID = project.pmSessionId,
+          pmSessionID != pmID else { throw APIError(message: "main chat: missing isolated Project PM session") }
     await store.loadProjects()
     await store.reloadConversations()
     store.openProject(project.id)
@@ -89,7 +90,7 @@ func chatHandoffsRoundTrip(_ store: AppStore, api: APIClient) async throws -> JS
     let mainAfterProject = try await api.getConversation(main)
     let projectSessionSummary = try await api.getConversations().items.first { $0.id == projectSession }
     guard projectFinished["state"]?.stringValue == "completed",
-          projectRun.conversationId == pmID,
+          projectRun.conversationId == pmSessionID,
           specs.contains(where: { $0.slug == "main-handoff" }),
           let projectSessionSummary, projectSessionSummary.source == "background",
           projectSessionSummary.projectID == project.id,

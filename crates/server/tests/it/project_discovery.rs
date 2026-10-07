@@ -12,6 +12,30 @@ async fn main_discovers_projects_without_rebinding_its_prompt_epoch() {
     let home = tempfile::tempdir().expect("disposable home");
     let h = ToolHarness::start(home.path(), |_| {}).await;
 
+    let specialist_request = h
+        .tool(
+            "desktop",
+            "spawn_agents",
+            json!({
+                "name": "billing-reviewer",
+                "description": "Reviews billing migrations",
+                "system_prompt": "Updated Project billing reviewer instructions.",
+                "tools": "read, agent_inbox",
+                "inbox_enabled": true,
+                "temperament": "diligent"
+            }),
+        )
+        .await;
+    let created_specialist: Value = serde_json::from_str(&specialist_request)
+        .unwrap_or_else(|_| panic!("specialist creation was not JSON: {specialist_request}"));
+    evidence.record("project.specialist.created", created_specialist.clone());
+    assert_eq!(
+        created_specialist["status"], "created",
+        "{created_specialist}"
+    );
+    let specialist_id = nonempty_string(&created_specialist["agent"], "name");
+    let updated_prompt = "Updated Project billing reviewer instructions.";
+    h.api.post("/api/sessions/desktop/reset", json!({})).await;
     h.api
         .turn("desktop", "Bind Main before Project creation")
         .await;
@@ -202,66 +226,26 @@ async fn main_discovers_projects_without_rebinding_its_prompt_epoch() {
         assert_pm_state(item, "pmState");
     }
 
-    let specialist_request = h
-        .tool(
-            &alpha_pm,
-            "spawn_agents",
-            json!({
-                "name": "billing-reviewer",
-                "description": "Reviews billing migrations",
-                "system_prompt": "Review staged billing migrations.",
-                "role": "reviewer",
-                "tools": "read, agent_inbox",
-                "inbox_enabled": true,
-                "temperament": "diligent"
-            }),
-        )
-        .await;
-    let created_specialist: Value = serde_json::from_str(&specialist_request)
-        .unwrap_or_else(|_| panic!("specialist creation was not JSON: {specialist_request}"));
-    evidence.record("project.specialist.created", created_specialist.clone());
-    assert_eq!(
-        created_specialist["status"], "created",
-        "{created_specialist}"
-    );
-    let specialist_id = nonempty_string(&created_specialist["agent"], "name");
-    let after_specialist = h.api.get("/api/conversations/desktop").await;
-    evidence.record("main.after_specialist_creation", after_specialist.clone());
-    assert_eq!(
-        after_specialist["epochId"], main_epoch,
-        "{after_specialist}"
-    );
-    assert_eq!(
-        after_specialist["pendingChanges"], false,
-        "{after_specialist}"
-    );
-
-    let updated_prompt = "Updated Project billing reviewer instructions.";
+    let alpha_session: String =
+        sqlx::query_scalar("SELECT session_id FROM project_pm WHERE project_id=?")
+            .bind(&alpha_id)
+            .fetch_one(h.state.pool().as_ref())
+            .await
+            .unwrap();
     let edit_text = h
         .tool(
-            &alpha_pm,
+            &alpha_session,
             "agent_team",
-            json!({
-                "action": "update",
-                "name": specialist_id,
-                "system_prompt": updated_prompt
-            }),
+            json!({"action":"update", "name": specialist_id, "system_prompt":"unapproved edit"}),
         )
         .await;
-    let edit: Value = serde_json::from_str(&edit_text)
-        .unwrap_or_else(|_| panic!("Project specialist edit was not JSON: {edit_text}"));
-    evidence.record("project.specialist.edited", edit.clone());
-    assert_eq!(edit["status"], "updated", "{edit}");
-    let after_specialist_edit = h.api.get("/api/conversations/desktop").await;
-    evidence.record("main.after_specialist_edit", after_specialist_edit.clone());
-    assert_eq!(
-        after_specialist_edit["epochId"], main_epoch,
-        "{after_specialist_edit}"
+    assert!(
+        edit_text.starts_with("[tool_error:agent_team]"),
+        "{edit_text}"
     );
-    assert_eq!(
-        after_specialist_edit["pendingChanges"], false,
-        "{after_specialist_edit}"
-    );
+    let after_rejected_edit = h.api.get("/api/conversations/desktop").await;
+    assert_eq!(after_rejected_edit["epochId"], main_epoch);
+    assert_eq!(after_rejected_edit["pendingChanges"], false);
 
     let task = "Question for the Quito billing project: recommend the next migration step and report back to desktop.";
     let (dispatch_text, _) = h
@@ -325,7 +309,7 @@ async fn main_discovers_projects_without_rebinding_its_prompt_epoch() {
                 messages.iter().any(|message| {
                     matches!(message["role"].as_str(), Some("system" | "developer"))
                         && message["content"].as_str().is_some_and(|system| {
-                            system.contains("You are the project manager for this Project.")
+                            system.contains("You are Rex, an indigo tyrannosaur")
                         })
                 })
             })
@@ -359,7 +343,7 @@ async fn main_discovers_projects_without_rebinding_its_prompt_epoch() {
     });
     let workflow_text = h
         .tool(
-            &alpha_pm,
+            &alpha_session,
             "workflow",
             json!({"action": "create", "graph": graph}),
         )
@@ -428,8 +412,11 @@ async fn main_discovers_projects_without_rebinding_its_prompt_epoch() {
         "main.next_turn_prompt",
         json!({"epochId": main_epoch, "systemPrompt": main_system}),
     );
-    assert!(!main_system.contains(&alpha_pm), "{main_system}");
-    assert!(!main_system.contains(&specialist_id), "{main_system}");
+    assert!(!main_system.contains(&alpha_id), "{main_system}");
+    assert!(
+        main_system.contains(&specialist_id),
+        "shared agents are indexed in Main: {main_system}"
+    );
     let after_turn = h.api.get("/api/conversations/desktop").await;
     assert_eq!(after_turn["epochId"], main_epoch, "{after_turn}");
     assert_eq!(after_turn["pendingChanges"], false, "{after_turn}");

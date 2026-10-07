@@ -28,7 +28,7 @@ async fn run_session_turn(
             "Use delegate for work within this Project".into(),
         ));
     }
-    let project_agent: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM project_pm WHERE agent_id=? UNION ALL SELECT 1 FROM project_team_members WHERE agent_id=?)")
+    let project_agent: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM project_pm WHERE session_id=? UNION ALL SELECT 1 FROM project_team_members WHERE session_id=?)")
         .bind(conversation_id).bind(conversation_id).fetch_one(ctx.conversation.pool().as_ref()).await?;
     if project_agent {
         return Err(AppError::Validation(

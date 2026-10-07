@@ -44,16 +44,12 @@ impl crate::engine::AgentEngine {
             .skills
             .as_deref()
             .or_else(|| existing.as_ref().and_then(|agent| agent.skills.as_deref()));
-        let member = self
-            .project_team
-            .owner_of(&crate::team_ops::normalize_agent_name(&input.name))
-            .await?;
-        let validate = match member.as_ref().map(|member| member.role.as_str()) {
-            Some("pm") => crate::tools::agent_team::validate_project_pm_capabilities,
-            Some(_) => crate::tools::agent_team::validate_project_specialist_capabilities,
-            None => crate::tools::agent_team::validate_capabilities,
-        };
-        validate(&self.tool_registry, &self.skill_manager, tools, skills)?;
+        crate::tools::agent_team::validate_capabilities(
+            &self.tool_registry,
+            &self.skill_manager,
+            tools,
+            skills,
+        )?;
         crate::team_ops::persist_teammate(&self.agent_manager, input)
     }
 
@@ -61,7 +57,13 @@ impl crate::engine::AgentEngine {
         &self,
         input: crate::team_ops::AssignWorkInput,
     ) -> Result<crate::team_ops::AssignmentRecord> {
-        if let Some(member) = self.project_team.owner_of(&input.agent_id).await? {
+        let owners = self.project_team.owners_of(&input.agent_id).await?;
+        if owners.len() > 1 {
+            return Err(rushdino_common::AppError::Validation(
+                "this global agent is assigned to several Projects; choose a Project before assigning work".into(),
+            ));
+        }
+        if let Some(member) = owners.first().filter(|member| member.role == "specialist") {
             let run = self
                 .project_requests
                 .enqueue_background(&member.project_id, &input.message, Some(&input.message))
@@ -112,7 +114,17 @@ impl crate::engine::AgentEngine {
                 "Reassign the Project before deleting its PM".into(),
             ));
         }
-        self.project_team.remove_specialist(name).await?;
+        let project_member: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM project_team_members WHERE agent_id=?)",
+        )
+        .bind(name)
+        .fetch_one(self.pool.as_ref())
+        .await?;
+        if project_member {
+            return Err(rushdino_common::AppError::Conflict(
+                "remove the global agent from every Project before deleting its definition".into(),
+            ));
+        }
         self.agent_manager.delete(name)
     }
 

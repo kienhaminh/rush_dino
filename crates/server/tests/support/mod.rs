@@ -38,6 +38,7 @@ pub async fn build_test_app_with_state(
     credentials: CredentialsConfig,
 ) -> (axum::Router, rushdino_server::AppState) {
     init::ensure_rushdino_dir_at(home).expect("create rushdino home");
+    rushdino_common::starter_team::ensure_shared_pm(home).expect("shared PM upgrade");
     config.data_dir = home.to_path_buf();
     std::fs::write(
         home.join("agents").join("software-engineer.md"),

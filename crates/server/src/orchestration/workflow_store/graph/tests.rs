@@ -83,6 +83,9 @@ async fn selection_does_not_claim_and_stale_candidates_cannot_reserve() {
 fn graph() -> WorkflowGraph {
     use rushdino_common::orchestration::{WorkflowGraphCapability::Agent, WorkflowNode};
     WorkflowGraph {
+        input: serde_json::json!({}),
+        input_schema: None,
+        edges: Vec::new(),
         schema_version: 2,
         objective: "Prepare an evidence-based summary".into(),
         criteria: vec![
@@ -93,6 +96,10 @@ fn graph() -> WorkflowGraph {
         specs: Vec::new(),
         nodes: vec![
             WorkflowNode {
+                function: None,
+                input_schema: None,
+                output_schema: None,
+                arguments: serde_json::json!({}),
                 id: "collect".into(),
                 capability: Agent,
                 agent_id: None,
@@ -105,6 +112,10 @@ fn graph() -> WorkflowGraph {
                 covers: Vec::new(),
             },
             WorkflowNode {
+                function: None,
+                input_schema: None,
+                output_schema: None,
+                arguments: serde_json::json!({}),
                 id: "left".into(),
                 capability: Agent,
                 agent_id: None,
@@ -117,6 +128,10 @@ fn graph() -> WorkflowGraph {
                 covers: Vec::new(),
             },
             WorkflowNode {
+                function: None,
+                input_schema: None,
+                output_schema: None,
+                arguments: serde_json::json!({}),
                 id: "right".into(),
                 capability: Agent,
                 agent_id: None,
@@ -129,6 +144,10 @@ fn graph() -> WorkflowGraph {
                 covers: Vec::new(),
             },
             WorkflowNode {
+                function: None,
+                input_schema: None,
+                output_schema: None,
+                arguments: serde_json::json!({}),
                 id: "synthesize".into(),
                 capability: Agent,
                 agent_id: None,

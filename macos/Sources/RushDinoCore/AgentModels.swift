@@ -4,6 +4,19 @@ public struct AgentListResponse: Decodable, Sendable {
     public let items: [AgentSummary]
 }
 
+public struct AgentProjectAssignment: Decodable, Hashable, Sendable {
+    public let projectID: String
+    public let projectName: String
+    public let role: String
+    public let managerAgentID: String?
+    public let sessionID: String
+
+    enum CodingKeys: String, CodingKey {
+        case projectID = "projectId", projectName, role
+        case managerAgentID = "managerAgentId", sessionID = "sessionId"
+    }
+}
+
 public struct AgentSummary: Decodable, Identifiable, Hashable, Sendable {
     public let id: String
     public let name: String
@@ -18,11 +31,22 @@ public struct AgentSummary: Decodable, Identifiable, Hashable, Sendable {
     public let projectName: String?
     public let teamRole: String?
     public let managerAgentID: String?
+    public let projectAssignments: [AgentProjectAssignment]
     public let health: ItemHealth
+
+    /// Projects where this shared agent definition has a project-scoped session.
+    public var projectAssignmentSummary: String? {
+        guard !projectAssignments.isEmpty else { return nil }
+        let count = projectAssignments.count
+        let label = count == 1 ? "Project" : "Projects"
+        let names = projectAssignments.map(\.projectName).filter { !$0.isEmpty }
+        let suffix = names.isEmpty ? "" : " · \(names.joined(separator: ", "))"
+        return "Assigned to \(count) \(label)\(suffix)"
+    }
 
     enum CodingKeys: String, CodingKey {
         case id, name, emoji, workspace, description, tools, inboxEnabled, dataCapable, claimTags
-        case projectID = "projectId", projectName, teamRole, managerAgentID = "managerAgentId"
+        case projectID = "projectId", projectName, teamRole, managerAgentID = "managerAgentId", projectAssignments
     }
 
     public init(from decoder: Decoder) throws {
@@ -40,6 +64,7 @@ public struct AgentSummary: Decodable, Identifiable, Hashable, Sendable {
         projectName = try container.decodeIfPresent(String.self, forKey: .projectName)
         teamRole = try container.decodeIfPresent(String.self, forKey: .teamRole)
         managerAgentID = try container.decodeIfPresent(String.self, forKey: .managerAgentID)
+        projectAssignments = try container.decodeIfPresent([AgentProjectAssignment].self, forKey: .projectAssignments) ?? []
         health = try ItemHealth(from: decoder)
     }
 }

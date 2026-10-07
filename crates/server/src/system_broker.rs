@@ -2,7 +2,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use tokio::process::Command;
 
 use rushdino_agent::{
     seatbelt, AgentRuntime, CodingAgentOutcome, CodingAgentTask, InputRequest, InputRequestResult,
@@ -191,17 +190,15 @@ impl SystemBroker for LocalSystemBroker {
             });
         }
 
-        let mut cmd = Command::new("sh");
-        cmd.args(["-c", &request.command]).current_dir(&cwd);
-        let output = tokio::time::timeout(timeout, cmd.output())
-            .await
-            .map_err(|_| AppError::Agent("shell_exec timed out".to_owned()))?
-            .map_err(|err| AppError::Agent(format!("shell_exec failed: {err}")))?;
+        let output = seatbelt::run_unconfined(&request.command, &cwd, timeout).await?;
+        if output.status == "timed out" {
+            return Err(AppError::Agent("shell_exec timed out".to_owned()));
+        }
 
         Ok(ShellExecResult {
-            exit_status: output.status.to_string(),
-            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+            exit_status: output.status,
+            stdout: output.stdout,
+            stderr: output.stderr,
             cwd,
             source_tag: rushdino_security::guardrail::types::SourceTag::LocalFile,
         })

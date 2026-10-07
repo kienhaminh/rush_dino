@@ -13,6 +13,7 @@ use std::{
 };
 
 pub use ledger::{Pricer, SpendLedger};
+pub(crate) use metered::pre_reserved_chat;
 pub(crate) use metered::precheck_with_model;
 pub use metered::{chat, precheck, provider_label, stream_chat};
 

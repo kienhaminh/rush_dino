@@ -162,6 +162,10 @@ struct WorkflowHub: View {
                     }
                 }
             }
+            if workflow.graph.schemaVersion >= 3 {
+                workflowInput
+                nodeContracts(item)
+            }
             exchange(item)
             attempts(item)
         } else {
@@ -179,10 +183,18 @@ struct WorkflowHub: View {
     private func assignment(_ item: WorkflowNodeItem) -> some View {
         let agent = store.agents.first { $0.id == item.node.agentId }
         return HStack(spacing: 11) {
-            AgentAvatar(id: item.node.agentId ?? "", size: 34)
+            if item.node.capability == "function" {
+                Text("ƒ")
+                    .font(.system(size: 22, weight: .medium))
+                    .foregroundStyle(Theme.accent)
+                    .frame(width: 34, height: 34)
+                    .background(Theme.accentSurface, in: RoundedRectangle(cornerRadius: 10))
+            } else {
+                AgentAvatar(id: item.node.agentId ?? "", size: 34)
+            }
             VStack(alignment: .leading, spacing: 0) {
-                Text(agentName(item.node)).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                Text(agent?.description.isEmpty == false ? agent!.description : "Assigned to this step")
+                Text(assignmentTitle(item.node)).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                Text(assignmentDetail(item.node, agent: agent))
                     .font(.system(size: 11.5))
                     .foregroundStyle(Theme.textSubtle)
                     .lineLimit(1)
@@ -199,6 +211,19 @@ struct WorkflowHub: View {
         .padding(.bottom, 10)
     }
 
+    private func assignmentTitle(_ node: WorkflowNode) -> String {
+        switch node.capability {
+        case "function": "Function"
+        case "agent_session": "Agent session · \(agentName(node))"
+        default: agentName(node)
+        }
+    }
+
+    private func assignmentDetail(_ node: WorkflowNode, agent: AgentSummary?) -> String {
+        if node.capability == "function" { return node.function ?? "Function is not configured" }
+        return agent?.description.isEmpty == false ? agent!.description : "Assigned to this step"
+    }
+
     private func assignmentStatus(_ item: WorkflowNodeItem) -> String {
         let line = model.statusLine(item)
         switch item.state {
@@ -208,44 +233,178 @@ struct WorkflowHub: View {
         }
     }
 
-    private func exchange(_ item: WorkflowNodeItem) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HubLabel("Takes in")
-            if item.node.dependsOn.isEmpty {
-                        Text("Nothing · this step starts the workflow")
-                    .font(.system(size: 12)).foregroundStyle(Theme.textSubtle)
-            } else {
-                ForEach(item.node.inputs, id: \.self) { input in
+    @ViewBuilder private func exchange(_ item: WorkflowNodeItem) -> some View {
+        if workflow.graph.schemaVersion >= 3 {
+            explicitMappings(item)
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                HubLabel("Takes in")
+                if item.node.dependsOn.isEmpty {
+                    Text("Nothing · this step starts the workflow")
+                        .font(.system(size: 12)).foregroundStyle(Theme.textSubtle)
+                } else {
+                    ForEach(item.node.inputs, id: \.self) { input in
+                        FlowRow {
+                            Text("←").foregroundStyle(Theme.textSubtle).frame(width: 12)
+                            Text(plainName(input)).font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.text)
+                            if let producer = model.producer(of: input, for: item) {
+                                Text("from").font(.system(size: 11.5)).foregroundStyle(Theme.textSubtle)
+                                nodeChip(producer)
+                            }
+                        }
+                        .padding(.bottom, 3)
+                    }
+                }
+                HubLabel("Produces").padding(.top, 8)
+                ForEach(item.node.outputs, id: \.self) { output in
+                    let consumers = model.consumers(of: output, from: item)
                     FlowRow {
-                        Text("←").foregroundStyle(Theme.textSubtle).frame(width: 12)
-                        Text(plainName(input)).font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.text)
-                        if let producer = model.producer(of: input, for: item) {
-                            Text("from").font(.system(size: 11.5)).foregroundStyle(Theme.textSubtle)
-                            nodeChip(producer)
+                        Text("→").foregroundStyle(Theme.textSubtle).frame(width: 12)
+                        Text(plainName(output)).font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.text)
+                        if consumers.isEmpty {
+                            Text("· final result").font(.system(size: 11.5)).foregroundStyle(Theme.textSubtle)
+                        } else {
+                            Text("for").font(.system(size: 11.5)).foregroundStyle(Theme.textSubtle)
+                            ForEach(consumers) { nodeChip($0) }
                         }
                     }
                     .padding(.bottom, 3)
                 }
             }
-            HubLabel("Produces").padding(.top, 8)
-            ForEach(item.node.outputs, id: \.self) { output in
-                let consumers = model.consumers(of: output, from: item)
-                FlowRow {
-                    Text("→").foregroundStyle(Theme.textSubtle).frame(width: 12)
-                    Text(plainName(output)).font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.text)
-                    if consumers.isEmpty {
-                        Text("· final result").font(.system(size: 11.5)).foregroundStyle(Theme.textSubtle)
+            .font(.system(size: 12))
+            .foregroundStyle(Theme.textMuted)
+            .padding(.top, 12)
+        }
+    }
+
+    private func explicitMappings(_ item: WorkflowNodeItem) -> some View {
+        let incoming = workflow.graph.edges.enumerated().filter { $0.element.to == item.id }
+        let outgoing = workflow.graph.edges.enumerated().filter { $0.element.from == item.id }
+        return VStack(alignment: .leading, spacing: 0) {
+            HubLabel("Input mappings")
+            if incoming.isEmpty {
+                Text("Nothing is mapped into this node.")
+                    .font(.system(size: 12)).foregroundStyle(Theme.textSubtle)
+            } else {
+                ForEach(incoming, id: \.offset) { _, edge in
+                    if edge.mappings.isEmpty {
+                        mappingRow(source: edge.from, fromPointer: "(none)", toPointer: "(none)")
                     } else {
-                        Text("for").font(.system(size: 11.5)).foregroundStyle(Theme.textSubtle)
-                        ForEach(consumers) { nodeChip($0) }
+                        ForEach(Array(edge.mappings.enumerated()), id: \.offset) { _, mapping in
+                            mappingRow(source: edge.from, fromPointer: mapping.fromPointer, toPointer: mapping.toPointer)
+                        }
                     }
                 }
-                .padding(.bottom, 3)
+            }
+            HubLabel("Output mappings").padding(.top, 9)
+            if outgoing.isEmpty {
+                Text("Final result · no downstream nodes")
+                    .font(.system(size: 12)).foregroundStyle(Theme.textSubtle)
+            } else {
+                ForEach(outgoing, id: \.offset) { _, edge in
+                    if edge.mappings.isEmpty {
+                        mappingRow(target: edge.to, fromPointer: "(none)", toPointer: "(none)")
+                    } else {
+                        ForEach(Array(edge.mappings.enumerated()), id: \.offset) { _, mapping in
+                            mappingRow(target: edge.to, fromPointer: mapping.fromPointer, toPointer: mapping.toPointer)
+                        }
+                    }
+                }
             }
         }
         .font(.system(size: 12))
         .foregroundStyle(Theme.textMuted)
         .padding(.top, 12)
+    }
+
+    private func mappingRow(
+        source: String? = nil,
+        target: String? = nil,
+        fromPointer: String,
+        toPointer: String
+    ) -> some View {
+        FlowRow {
+            if let source {
+                Text(source == "__input" ? "Workflow input" : model.item(source)?.title ?? plainName(source))
+                    .foregroundStyle(Theme.textSubtle)
+            }
+            if let target {
+                Text(model.item(target)?.title ?? plainName(target))
+                    .foregroundStyle(Theme.textSubtle)
+            }
+            Text(fromPointer)
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(Theme.text)
+                .textSelection(.enabled)
+            Image(systemName: "arrow.right").font(.system(size: 9)).foregroundStyle(Theme.textSubtle)
+            Text(toPointer)
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(Theme.text)
+                .textSelection(.enabled)
+        }
+        .padding(.bottom, 4)
+    }
+
+    @ViewBuilder private var workflowInput: some View {
+        if workflow.graph.inputSchema != nil || workflow.graph.input != .object([:]) {
+            HubLabel("Workflow input").padding(.top, 12)
+            DisclosureGroup("Input value and schema") {
+                if workflow.graph.input != .object([:]) {
+                    jsonEvidence("Input", value: workflow.graph.input)
+                }
+                if let schema = workflow.graph.inputSchema {
+                    jsonEvidence("JSON Schema", value: schema)
+                }
+            }
+            .font(.system(size: 12))
+            .foregroundStyle(Theme.textMuted)
+        }
+    }
+
+    @ViewBuilder private func nodeContracts(_ item: WorkflowNodeItem) -> some View {
+        HubLabel("Node contract").padding(.top, 12)
+        VStack(alignment: .leading, spacing: 5) {
+            Text("\(item.node.capabilityLabel)\(item.node.function.map { " · \($0)" } ?? "")")
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(Theme.text)
+            if item.node.arguments != .object([:]) {
+                DisclosureGroup("Static arguments") {
+                    jsonEvidence("", value: item.node.arguments)
+                }
+                .font(.system(size: 11.5))
+            }
+            if let schema = item.node.inputSchema {
+                DisclosureGroup("Input JSON Schema") {
+                    jsonEvidence("", value: schema)
+                }
+                .font(.system(size: 11.5))
+            }
+            if let schema = item.node.outputSchema {
+                DisclosureGroup("Output JSON Schema") {
+                    jsonEvidence("", value: schema)
+                }
+                .font(.system(size: 11.5))
+            }
+        }
+        .padding(.vertical, 7)
+        .padding(.horizontal, 10)
+        .background(Theme.fill, in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    @ViewBuilder private func jsonEvidence(_ title: String, value: JSONValue) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if !title.isEmpty {
+                Text(title).font(.system(size: 10.5, weight: .medium)).foregroundStyle(Theme.textSubtle)
+            }
+            Text(value.pretty)
+                .font(.system(size: 10.5, design: .monospaced))
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(7)
+        .background(Theme.canvas, in: RoundedRectangle(cornerRadius: 7))
+        .padding(.top, 5)
     }
 
     private func nodeChip(_ item: WorkflowNodeItem) -> some View {
@@ -478,11 +637,27 @@ private struct AttemptCard: View {
                     .foregroundStyle(Theme.danger)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if let input = attempt.input {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Input")
+                        .font(.system(size: Theme.micro, weight: .medium))
+                        .foregroundStyle(Theme.textSubtle)
+                    Text(input.pretty)
+                        .font(.system(size: Theme.micro, design: .monospaced))
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
             if let output = attempt.output, !output.isEmpty {
-                Text(output)
-                    .font(.system(size: Theme.micro))
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Output")
+                        .font(.system(size: Theme.micro, weight: .medium))
+                        .foregroundStyle(Theme.textSubtle)
+                    Text(output)
+                        .font(.system(size: Theme.micro))
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
         .padding(9)

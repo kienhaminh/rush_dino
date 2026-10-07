@@ -13,6 +13,8 @@ final class ProjectModelsTests: XCTestCase {
                     "description": "iOS and macOS desktop application",
                     "path": "/Users/user/Code/mobile",
                     "workflowCount": 3,
+                    "pmAgentId": "rex",
+                    "pmSessionId": "pm-session-a",
                     "createdAt": "2026-09-26T00:00:00Z",
                     "updatedAt": "2026-09-26T01:00:00Z"
                 }
@@ -28,6 +30,8 @@ final class ProjectModelsTests: XCTestCase {
         XCTAssertEqual(item.description, "iOS and macOS desktop application")
         XCTAssertEqual(item.path, "/Users/user/Code/mobile")
         XCTAssertEqual(item.workflowCount, 3)
+        XCTAssertEqual(item.pmAgentId, "rex")
+        XCTAssertEqual(item.pmSessionId, "pm-session-a")
     }
 
     func testProjectDetailWithWorkflowsDecode() throws {

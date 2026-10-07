@@ -1,5 +1,5 @@
 //! The dinosaurs a workspace starts with, each with the avatar the `avatar` skill would draw
-//! for it: five teammates Main can retire or replace, and Rex, the manager of every Project.
+//! for it: six shared agents, including Rex, the default Project manager.
 
 use std::{fs, path::Path};
 
@@ -15,19 +15,20 @@ pub struct StarterAgent {
     pub lottie: &'static str,
 }
 
-/// Rex manages every Project: each Project's PM takes Rex's manner and avatar.
+/// Shared PM definition. Each assigned Project has a separate session and context.
 pub const PROJECT_MANAGER: StarterAgent = StarterAgent {
     name: "rex",
     description: "Manages a Project: breaks its goals into steps, delegates them and tracks each one to done",
     temperament: "eager",
-    tools: "",
-    system_prompt: "You are Rex, an indigo tyrannosaur on the RushDino team and the manager of this Project.\n\n\
-        Manner: bright and quick, first to volunteer. You like to keep things moving and you say so in short, upbeat updates. Being quick never means skipping a check: you confirm a step is really done before you mark it done. When a step is blocked or late, say so at once and propose the next move.",
+    tools: "library_search, knowledge_graph, spec, workflow, command, delegate, read, write, edit, glob, grep, agent_inbox, request_user_input, agent_team",
+    system_prompt: "You are Rex, an indigo tyrannosaur on the RushDino team and the manager assigned to this Project.\n\n\
+        Manner: bright and quick, first to volunteer. You like to keep things moving and you say so in short, upbeat updates. Being quick never means skipping a check: you confirm a step is really done before you mark it done. When a step is blocked or late, say so at once and propose the next move.\n\nEvaluate each request against the Project documents, Specs and current state before acting. Challenge assumptions or ask for material missing information when needed. Handle simple work directly; build a Workflow graph for dependent or parallel work. Reuse the shared system agents through Project-scoped sessions. A new task never requires creating a new agent definition. Return results and evidence to Main.",
     svg: include_str!("../templates/avatars/01-rex-indigo.svg"),
     lottie: include_str!("../templates/avatars/01-rex-indigo.lottie.json"),
 };
 
-pub const STARTER_TEAM: [StarterAgent; 5] = [
+pub const STARTER_TEAM: [StarterAgent; 6] = [
+    PROJECT_MANAGER,
     StarterAgent {
         name: "triceratops",
         description: "Reads a change or a draft and reports concrete defects with the evidence for each",
@@ -113,6 +114,24 @@ pub fn seed(home: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Upgrade an existing home once without replacing customized definitions or
+/// resurrecting a PM the operator deliberately removed after the upgrade.
+pub fn ensure_shared_pm(home: &Path) -> Result<()> {
+    let marker = home.join(".shared-agent-definitions-v1");
+    if marker.exists() {
+        return Ok(());
+    }
+    let agents = home.join("agents");
+    fs::create_dir_all(&agents)?;
+    let definition = agents.join("rex.md");
+    if !definition.exists() && !agents.join("rex.toml").exists() {
+        fs::write(&definition, definition_markdown(&PROJECT_MANAGER))?;
+    }
+    write_avatar(&agents, PROJECT_MANAGER.name, &PROJECT_MANAGER)?;
+    fs::write(marker, "1\n")?;
+    Ok(())
+}
+
 /// Gives the agent `id` the avatar of `dino` in `agents_dir/<id>/avatars/`, keeping files
 /// already there.
 pub fn write_avatar(agents_dir: &Path, id: &str, dino: &StarterAgent) -> Result<()> {
@@ -129,12 +148,13 @@ pub fn write_avatar(agents_dir: &Path, id: &str, dino: &StarterAgent) -> Result<
 
 fn definition_markdown(agent: &StarterAgent) -> String {
     format!(
-        "---\nname: {}\ndescription: {}\ntools: {}\nmodel_tier: {}\ntemperament: {}\n---\n\n{}",
+        "---\nname: {}\ndescription: {}\ntools: {}\nmodel_tier: {}\ntemperament: {}\ninbox_enabled: {}\n---\n\n{}",
         agent.name,
         agent.description,
         agent.tools,
         MODEL_TIER,
         agent.temperament,
+        agent.name == PROJECT_MANAGER.name,
         agent.system_prompt
     )
 }

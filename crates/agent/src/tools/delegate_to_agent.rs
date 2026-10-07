@@ -154,24 +154,6 @@ impl Tool for DelegateToAgentTool {
             .ok_or_else(|| AppError::Agent(format!("unknown agent: {agent_name}")))?;
         let project =
             crate::project_scope::current().and_then(|scope| scope.project_id().map(str::to_owned));
-        let member = self.project_team.owner_of(agent_name).await?;
-        if let Some(member) = &member {
-            if member.role == "pm" {
-                return Err(AppError::Validation(
-                    "Use project dispatch to send work to a Project PM".into(),
-                ));
-            }
-            if project.as_deref() != Some(member.project_id.as_str()) {
-                return Err(AppError::Validation(
-                    "Project specialist is outside the current Project".into(),
-                ));
-            }
-        } else if project.is_some() {
-            return Err(AppError::Validation(
-                "Create a specialist in this Project before delegating to it".into(),
-            ));
-        }
-
         if self.safety.kill_switch.engaged() {
             return Err(crate::safety::halted());
         }
@@ -183,6 +165,37 @@ impl Tool for DelegateToAgentTool {
         {
             return Err(crate::safety::agent_paused(agent_name));
         }
+
+        let project_actor = if let Some(project_id) = project.as_deref() {
+            let pm = self
+                .project_team
+                .pm(project_id)
+                .await?
+                .ok_or_else(|| AppError::Validation("Project has no assigned PM".into()))?;
+            let run_id = parent_ctx.run_id.as_deref().ok_or_else(|| {
+                AppError::Validation("Project delegation requires an active Project run".into())
+            })?;
+            if self
+                .project_team
+                .pm_for_run(project_id, &pm.agent_id, run_id)
+                .await?
+                .is_none()
+            {
+                return Err(AppError::Validation(
+                    "Project delegation requires a run assigned to this Project".into(),
+                ));
+            }
+            let parent_agent_session = self
+                .project_team
+                .session_for_agent(project_id, &parent_ctx.actor_id)
+                .await?
+                .ok_or_else(|| {
+                    AppError::Validation("delegating agent is outside the current Project".into())
+                })?;
+            Some((pm, run_id.to_owned(), parent_agent_session))
+        } else {
+            None
+        };
 
         // Upgrade the Weak<ToolRegistry> — the registry must still be alive.
         let registry = self
@@ -197,28 +210,47 @@ impl Tool for DelegateToAgentTool {
         let caller = parent_ctx.conversation_id.as_deref().ok_or_else(|| {
             AppError::Validation("delegation needs a calling conversation".to_owned())
         })?;
+        let project_parent_session = project_actor
+            .as_ref()
+            .map(|(_, _, session_id)| session_id.as_str());
         let binding = self
             .epochs
-            .conversation_binding(if project.is_some() {
-                &parent_ctx.actor_id
-            } else {
-                caller
-            })
+            .conversation_binding(project_parent_session.unwrap_or(caller))
             .await?
             .ok_or_else(|| {
                 AppError::Validation(format!("conversation {caller} has no bound epoch"))
             })?;
         let (mut epoch, variant) = (binding.epoch, binding.variant);
-        let conv_id_str = agent_name.to_lowercase().replace(' ', "-");
+        let project_member = if let (Some(project_id), Some((pm, run_id, parent_session_id))) =
+            (project.as_deref(), project_actor.as_ref())
+        {
+            Some(
+                self.project_team
+                    .register_specialist(crate::project_team::ProjectAgentRegistration {
+                        project_id,
+                        pm,
+                        run_id,
+                        actor_agent_id: &parent_ctx.actor_id,
+                        actor_session_id: parent_session_id,
+                        agent_id: agent_name,
+                    })
+                    .await?,
+            )
+        } else {
+            None
+        };
+        let conv_id_str = project_member
+            .as_ref()
+            .map(|member| member.session_id.clone())
+            .unwrap_or_else(|| agent_name.to_lowercase().replace(' ', "-"));
         self.conversation
             .create_agent_conversation_with_id(
                 &conv_id_str,
                 &format!("{agent_name}: {}", title_from(task)),
             )
             .await?;
-        let parent_session = parent_ctx
-            .session_id
-            .as_deref()
+        let parent_session = project_parent_session
+            .or(parent_ctx.session_id.as_deref())
             .or(parent_ctx.conversation_id.as_deref());
         let parent_run = parent_ctx.run_id.as_deref();
         if let Some(hook) = &self.session_hook {
@@ -245,6 +277,7 @@ impl Tool for DelegateToAgentTool {
             snapshot.agents.push(crate::epoch::EpochAgent {
                 name: template.name.clone(),
                 system_prompt: template.system_prompt.clone(),
+                tools: Some(parse_tool_list(&template.tools)),
             });
             snapshot.agents.sort_by(|a, b| a.name.cmp(&b.name));
             epoch = self
@@ -275,11 +308,20 @@ impl Tool for DelegateToAgentTool {
         };
 
         // --- Per-agent workspace isolation ---
-        let agent_workspace = self
-            .home_dir
-            .join("agents")
-            .join(agent_name)
-            .join("workspace");
+        let agent_workspace = match project.as_deref() {
+            Some(project_id) => self
+                .home_dir
+                .join("agents")
+                .join(agent_name)
+                .join("projects")
+                .join(project_id)
+                .join("workspace"),
+            None => self
+                .home_dir
+                .join("agents")
+                .join(agent_name)
+                .join("workspace"),
+        };
         std::fs::create_dir_all(&agent_workspace)
             .map_err(|e| AppError::Agent(format!("failed to create agent workspace: {e}")))?;
 
@@ -295,7 +337,7 @@ impl Tool for DelegateToAgentTool {
             &[
                 (
                     "Your Task History",
-                    self.task_memory.load_task_log(agent_name),
+                    self.task_memory.load_task_log(&conv_id_str),
                 ),
                 ("Parent Context", parent_ctx.parent_context.clone()),
                 (
@@ -312,7 +354,7 @@ impl Tool for DelegateToAgentTool {
             if task.len() > 500 { &task[..500] } else { task }
         ));
 
-        // Use agent name as the stable session ID so each team agent gets one persistent session.
+        // Keep global agent sessions stable and isolate each Project assignment by session.
         self.epochs
             .bind_conversation(&conv_id_str, &epoch.id, variant)
             .await?;
@@ -537,7 +579,7 @@ impl Tool for DelegateToAgentTool {
         // Persist the task + outcome to the agent's memory log. Best-effort only.
         if let Err(e) = self
             .task_memory
-            .append_task(agent_name, task, &response.content)
+            .append_task(&conv_id_str, task, &response.content)
         {
             tracing::warn!(agent = agent_name, error = %e, "failed to write agent task log");
         }

@@ -47,7 +47,7 @@ impl Tool for WorkflowTool {
     }
 
     fn description(&self) -> &str {
-        "Create, inspect, and control durable multi-step Workflows through the orchestration system. Use the workflow-orchestration skill for planning and graph examples."
+        "Create, inspect, control, and save versioned reusable Workflow templates through the orchestration system. Template runs require a templateId and immutable version. Use the workflow-orchestration skill for planning and graph examples."
     }
 
     fn parameters(&self) -> Value {
@@ -56,8 +56,8 @@ impl Tool for WorkflowTool {
             "action".to_owned(),
             json!({
                 "type": "string",
-                "enum": ["create", "get", "list", "nodes", "node_attempts", "events", "start", "revise", "pause", "resume", "cancel", "retry"],
-                "description": "Operation to perform. create requires graph; get and nodes require workflowId; list accepts limit; node_attempts requires workflowId and nodeId and accepts limit; events requires workflowId and accepts cursor and limit; start/pause/resume/cancel/retry require workflowId and expectedVersion; revise also requires graph."
+                "enum": ["create", "get", "list", "nodes", "node_attempts", "events", "start", "revise", "pause", "resume", "cancel", "retry", "template_save", "template_list", "template_get", "template_run"],
+                "description": "Operation to perform. template_save requires name, expectedVersion (0 to create), graph and inputSchema; template_list accepts limit; template_get requires templateId and may accept version; template_run requires templateId and immutable version and accepts JSON input."
             }),
         );
         properties.insert(
@@ -66,8 +66,22 @@ impl Tool for WorkflowTool {
         );
         properties.insert(
             "expectedVersion".to_owned(),
+            json!({"type": "integer", "minimum": 0}),
+        );
+        properties.insert(
+            "version".to_owned(),
             json!({"type": "integer", "minimum": 1}),
         );
+        properties.insert(
+            "templateId".to_owned(),
+            json!({"type": "string", "minLength": 1}),
+        );
+        properties.insert(
+            "name".to_owned(),
+            json!({"type": "string", "minLength": 1, "maxLength": 128}),
+        );
+        properties.insert("inputSchema".to_owned(), json!({"type": "object"}));
+        properties.insert("input".to_owned(), json!({}));
         properties.insert(
             "limit".to_owned(),
             json!({"type": "integer", "minimum": 1, "maximum": 100}),
@@ -148,10 +162,14 @@ fn validate_arguments(args: &Value) -> Result<()> {
             &["action", "workflowId", "expectedVersion"]
         }
         "revise" => &["action", "workflowId", "expectedVersion", "graph"],
+        "template_save" => &["action", "name", "expectedVersion", "graph", "inputSchema"],
+        "template_list" => &["action", "limit"],
+        "template_get" => &["action", "templateId", "version"],
+        "template_run" => &["action", "templateId", "version", "input"],
         _ => {
             return Err(AppError::Validation(format!(
                 "unsupported workflow action: {action}"
-            )))
+            )));
         }
     };
     reject_unknown_fields(object, allowed_fields)?;
@@ -190,6 +208,27 @@ fn validate_arguments(args: &Value) -> Result<()> {
             require_workflow_id(object)?;
             require_expected_version(object)?;
             require_graph(object)
+        }
+        "template_save" => {
+            require_name(object)?;
+            require_expected_template_version(object)?;
+            require_graph(object)?;
+            match object.get("inputSchema") {
+                Some(Value::Object(_)) => Ok(()),
+                _ => Err(AppError::Validation("inputSchema is required".into())),
+            }
+        }
+        "template_list" => {
+            check_limit(object)?;
+            Ok(())
+        }
+        "template_get" => {
+            require_template_id(object)?;
+            check_template_version(object, false)
+        }
+        "template_run" => {
+            require_template_id(object)?;
+            check_template_version(object, true)
         }
         _ => unreachable!("actions are checked above"),
     }
@@ -240,6 +279,45 @@ fn require_expected_version(object: &Map<String, Value>) -> Result<()> {
         Some(version) if version > 0 => Ok(()),
         _ => Err(AppError::Validation(
             "expectedVersion must be a positive integer".to_owned(),
+        )),
+    }
+}
+
+fn require_expected_template_version(object: &Map<String, Value>) -> Result<()> {
+    match object.get("expectedVersion").and_then(Value::as_u64) {
+        Some(_) => Ok(()),
+        _ => Err(AppError::Validation(
+            "expectedVersion must be a non-negative integer".into(),
+        )),
+    }
+}
+
+fn require_template_id(object: &Map<String, Value>) -> Result<()> {
+    match object.get("templateId").and_then(Value::as_str) {
+        Some(template_id) if !template_id.trim().is_empty() => Ok(()),
+        _ => Err(AppError::Validation("templateId is required".into())),
+    }
+}
+
+fn require_name(object: &Map<String, Value>) -> Result<()> {
+    match object.get("name").and_then(Value::as_str) {
+        Some(name) if !name.trim().is_empty() => Ok(()),
+        _ => Err(AppError::Validation("name is required".into())),
+    }
+}
+
+fn check_template_version(object: &Map<String, Value>, required: bool) -> Result<()> {
+    let Some(value) = object.get("version") else {
+        return if required {
+            Err(AppError::Validation("version is required".into()))
+        } else {
+            Ok(())
+        };
+    };
+    match value.as_u64() {
+        Some(version) if version > 0 => Ok(()),
+        _ => Err(AppError::Validation(
+            "version must be a positive integer".into(),
         )),
     }
 }

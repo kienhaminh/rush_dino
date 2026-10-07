@@ -29,6 +29,12 @@ public struct WorkflowGraph: Codable, Hashable, Sendable {
     public var nodes: [WorkflowNode]
     public var maxConcurrency: Int
     public var specs: [WorkflowSpecRef]
+    /// Static input for schema-version 3 graph edges from `__input`.
+    public var input: JSONValue
+    /// JSON Schema for the graph input value.
+    public var inputSchema: JSONValue?
+    /// Explicit JSON Pointer data-flow mappings used by schema-version 3.
+    public var edges: [WorkflowEdge]
 
     public init(
         schemaVersion: Int,
@@ -36,7 +42,10 @@ public struct WorkflowGraph: Codable, Hashable, Sendable {
         criteria: [String],
         nodes: [WorkflowNode],
         maxConcurrency: Int,
-        specs: [WorkflowSpecRef] = []
+        specs: [WorkflowSpecRef] = [],
+        input: JSONValue = .object([:]),
+        inputSchema: JSONValue? = nil,
+        edges: [WorkflowEdge] = []
     ) {
         self.schemaVersion = schemaVersion
         self.objective = objective
@@ -44,10 +53,13 @@ public struct WorkflowGraph: Codable, Hashable, Sendable {
         self.nodes = nodes
         self.maxConcurrency = maxConcurrency
         self.specs = specs
+        self.input = input
+        self.inputSchema = inputSchema
+        self.edges = edges
     }
 
     enum CodingKeys: String, CodingKey {
-        case schemaVersion, objective, criteria, nodes, maxConcurrency, specs
+        case schemaVersion, objective, criteria, nodes, maxConcurrency, specs, input, inputSchema, edges
     }
 
     public init(from decoder: Decoder) throws {
@@ -58,6 +70,9 @@ public struct WorkflowGraph: Codable, Hashable, Sendable {
         nodes = try container.decode([WorkflowNode].self, forKey: .nodes)
         maxConcurrency = try container.decode(Int.self, forKey: .maxConcurrency)
         specs = try container.decodeIfPresent([WorkflowSpecRef].self, forKey: .specs) ?? []
+        input = try container.decodeIfPresent(JSONValue.self, forKey: .input) ?? .object([:])
+        inputSchema = try container.decodeIfPresent(JSONValue.self, forKey: .inputSchema)
+        edges = try container.decodeIfPresent([WorkflowEdge].self, forKey: .edges) ?? []
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -68,7 +83,52 @@ public struct WorkflowGraph: Codable, Hashable, Sendable {
         try container.encode(nodes, forKey: .nodes)
         try container.encode(maxConcurrency, forKey: .maxConcurrency)
         if !specs.isEmpty { try container.encode(specs, forKey: .specs) }
+        if input != .object([:]) { try container.encode(input, forKey: .input) }
+        try container.encodeIfPresent(inputSchema, forKey: .inputSchema)
+        if !edges.isEmpty { try container.encode(edges, forKey: .edges) }
     }
+}
+
+/// A data-flow edge between graph input or a producer node and a consumer node.
+public struct WorkflowEdge: Codable, Hashable, Sendable {
+    public var from: String
+    public var to: String
+    public var mappings: [WorkflowEdgeMapping]
+
+    public init(from: String, to: String, mappings: [WorkflowEdgeMapping] = []) {
+        self.from = from
+        self.to = to
+        self.mappings = mappings
+    }
+
+    enum CodingKeys: String, CodingKey { case from, to, mappings }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        from = try container.decode(String.self, forKey: .from)
+        to = try container.decode(String.self, forKey: .to)
+        mappings = try container.decodeIfPresent([WorkflowEdgeMapping].self, forKey: .mappings) ?? []
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(from, forKey: .from)
+        try container.encode(to, forKey: .to)
+        if !mappings.isEmpty { try container.encode(mappings, forKey: .mappings) }
+    }
+}
+
+/// Copies one value from a producer JSON Pointer to a consumer JSON Pointer.
+public struct WorkflowEdgeMapping: Codable, Hashable, Sendable {
+    public var fromPointer: String
+    public var toPointer: String
+
+    public init(fromPointer: String, toPointer: String) {
+        self.fromPointer = fromPointer
+        self.toPointer = toPointer
+    }
+
+    enum CodingKeys: String, CodingKey { case fromPointer, toPointer }
 }
 
 /// An approved Spec revision a Workflow implements.
@@ -108,6 +168,23 @@ public struct WorkflowNode: Codable, Identifiable, Hashable, Sendable {
     public var maxAttempts: Int
     /// Spec criteria this node delivers, as `<slug>#AC-<n>`.
     public var covers: [String]
+    /// Trusted registry key for a version 3 function node.
+    public var function: String?
+    /// JSON Schema applied to this node's assembled JSON input.
+    public var inputSchema: JSONValue?
+    /// JSON Schema applied to this node's JSON output.
+    public var outputSchema: JSONValue?
+    /// Static function arguments or initial agent-session input.
+    public var arguments: JSONValue
+
+    public var capabilityLabel: String {
+        switch capability {
+        case "function": "Function"
+        case "agent_session": "Agent session"
+        case "agent": "Agent"
+        default: capability.replacingOccurrences(of: "_", with: " ").capitalized
+        }
+    }
 
     public init(
         id: String,
@@ -119,7 +196,11 @@ public struct WorkflowNode: Codable, Identifiable, Hashable, Sendable {
         outputs: [String],
         timeoutSeconds: Int,
         maxAttempts: Int,
-        covers: [String] = []
+        covers: [String] = [],
+        function: String? = nil,
+        inputSchema: JSONValue? = nil,
+        outputSchema: JSONValue? = nil,
+        arguments: JSONValue = .object([:])
     ) {
         self.id = id
         self.instructions = instructions
@@ -131,10 +212,15 @@ public struct WorkflowNode: Codable, Identifiable, Hashable, Sendable {
         self.timeoutSeconds = timeoutSeconds
         self.maxAttempts = maxAttempts
         self.covers = covers
+        self.function = function
+        self.inputSchema = inputSchema
+        self.outputSchema = outputSchema
+        self.arguments = arguments
     }
 
     enum CodingKeys: String, CodingKey {
         case id, instructions, capability, agentId, dependsOn, inputs, outputs, timeoutSeconds, maxAttempts, covers
+        case function, inputSchema, outputSchema, arguments
     }
 
     public init(from decoder: Decoder) throws {
@@ -149,6 +235,10 @@ public struct WorkflowNode: Codable, Identifiable, Hashable, Sendable {
         timeoutSeconds = try container.decode(Int.self, forKey: .timeoutSeconds)
         maxAttempts = try container.decode(Int.self, forKey: .maxAttempts)
         covers = try container.decodeIfPresent([String].self, forKey: .covers) ?? []
+        function = try container.decodeIfPresent(String.self, forKey: .function)
+        inputSchema = try container.decodeIfPresent(JSONValue.self, forKey: .inputSchema)
+        outputSchema = try container.decodeIfPresent(JSONValue.self, forKey: .outputSchema)
+        arguments = try container.decodeIfPresent(JSONValue.self, forKey: .arguments) ?? .object([:])
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -163,6 +253,10 @@ public struct WorkflowNode: Codable, Identifiable, Hashable, Sendable {
         try container.encode(timeoutSeconds, forKey: .timeoutSeconds)
         try container.encode(maxAttempts, forKey: .maxAttempts)
         if !covers.isEmpty { try container.encode(covers, forKey: .covers) }
+        try container.encodeIfPresent(function, forKey: .function)
+        try container.encodeIfPresent(inputSchema, forKey: .inputSchema)
+        try container.encodeIfPresent(outputSchema, forKey: .outputSchema)
+        if arguments != .object([:]) { try container.encode(arguments, forKey: .arguments) }
     }
 }
 
@@ -172,6 +266,7 @@ public struct WorkflowAttempt: Decodable, Identifiable, Hashable, Sendable {
     public let nodeId: String
     public let ordinal: Int?
     public let status: String
+    public let input: JSONValue?
     public let output: String?
     public let error: String?
     public let startedAt: String?
@@ -181,7 +276,7 @@ public struct WorkflowAttempt: Decodable, Identifiable, Hashable, Sendable {
     public var id: String { attemptId }
 
     enum CodingKeys: String, CodingKey {
-        case attemptId, revisionId, nodeId, ordinal, status, output, error, startedAt, completedAt, traceId
+        case attemptId, revisionId, nodeId, ordinal, status, input, output, error, startedAt, completedAt, traceId
     }
 }
 
@@ -192,6 +287,7 @@ public struct WorkflowDetail: Decodable, Identifiable, Sendable {
     public let reason: String?
     public let workflowVersion: Int
     public let revisionId: String?
+    public let projectId: String?
     public let conversationId: String?
     public let createdAt: String?
     public let updatedAt: String?
@@ -203,7 +299,7 @@ public struct WorkflowDetail: Decodable, Identifiable, Sendable {
     public var id: String { workflowId }
 
     enum CodingKeys: String, CodingKey {
-        case workflowId, objective, state, reason, workflowVersion, revisionId, conversationId, createdAt, updatedAt
+        case workflowId, objective, state, reason, workflowVersion, revisionId, projectId, conversationId, createdAt, updatedAt
         case graph, attempts, availableActions, verificationMethod
     }
 
@@ -227,6 +323,34 @@ public struct WorkflowDetail: Decodable, Identifiable, Sendable {
             updatedAt: updatedAt
         )
     }
+}
+
+public struct WorkflowTemplateListResponse: Decodable, Sendable {
+    public let items: [WorkflowTemplateSummary]
+}
+
+public struct WorkflowTemplateSummary: Decodable, Identifiable, Hashable, Sendable {
+    public let templateId: String
+    public let name: String
+    public let version: Int
+    public let createdAt: String?
+    public let updatedAt: String?
+
+    public var id: String { templateId }
+}
+
+public struct WorkflowTemplateDetail: Decodable, Identifiable, Sendable {
+    public let templateId: String
+    public let name: String
+    public let version: Int
+    public let currentVersion: Int
+    public let graph: WorkflowGraph
+    public let inputSchema: JSONValue
+    public let graphDigest: String
+    public let createdAt: String?
+    public let updatedAt: String?
+
+    public var id: String { templateId }
 }
 
 public struct WorkflowCommandRequest: Encodable, Sendable {

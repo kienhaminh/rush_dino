@@ -42,7 +42,7 @@ impl InboxDispatcher {
             .pm(&binding.project_id)
             .await?
             .ok_or_else(|| AppError::Validation("Project has no assigned PM".into()))?;
-        if pm.agent_id != binding.agent_id {
+        if pm.agent_id != binding.agent_id || pm.session_id != binding.session_id {
             return Err(AppError::Validation("Project PM assignment changed".into()));
         }
         let model = self
@@ -69,7 +69,7 @@ impl InboxDispatcher {
                 .team
                 .set_pm_state(&binding.project_id, "initializing", None)
                 .await?;
-            let bootstrap = format!("Initialize Project {}. Inspect its context, linked folders and Library, establish its glossary and working documents as needed, and report the initialization result. Do not create specialists until initialization is complete. The operator's task will follow separately.", binding.project_id);
+            let bootstrap = format!("Initialize Project {}. Inspect its context, linked folders and Library, establish its glossary and working documents as needed, and report the initialization result. After initialization, reuse shared global specialist definitions when needed; never create agent definitions for this Project. The operator's task will follow separately.", binding.project_id);
             self.initialize_project_library(requests, &binding).await?;
             self.run_project_turn(requests, &binding, &run, "bootstrap", &bootstrap)
                 .await?;
@@ -93,7 +93,7 @@ impl InboxDispatcher {
         requests.publish_results().await?;
         if let Err(error) =
             self.task_memory
-                .append_task(&binding.agent_id, &message.content, &response.content)
+                .append_task(&binding.session_id, &message.content, &response.content)
         {
             tracing::warn!(%error, "Project PM task memory failed");
         }
@@ -167,13 +167,15 @@ impl InboxDispatcher {
             .home_dir
             .join("agents")
             .join(&binding.agent_id)
+            .join("projects")
+            .join(&binding.project_id)
             .join("workspace");
         tokio::fs::create_dir_all(&workspace).await?;
         let history = self
             .turn
             .conversation
             .context_messages(
-                &binding.agent_id,
+                &binding.session_id,
                 &format!("{}/{}", run.provider, run.model),
             )
             .await?;
@@ -185,7 +187,7 @@ impl InboxDispatcher {
             .turn
             .epochs
             .conversation_epoch(
-                &binding.agent_id,
+                &binding.session_id,
                 crate::epoch::PromptVariant::AgentTurn,
                 fresh,
             )
@@ -227,14 +229,14 @@ impl InboxDispatcher {
                 ),
                 (
                     "Task history",
-                    self.task_memory.load_task_log(&binding.agent_id),
+                    self.task_memory.load_task_log(&binding.session_id),
                 ),
             ],
         );
         let durable_history = self
             .turn
             .conversation
-            .get_messages(&binding.agent_id)
+            .get_messages(&binding.session_id)
             .await?;
         let mut saved = durable_history
             .iter()
@@ -270,7 +272,7 @@ impl InboxDispatcher {
             let result = Message::new(call.id, Role::Tool, "[tool_error:interrupted] Execution ended before this tool's result was recorded. Its outcome is unknown. Inspect existing artifacts and command receipts before retrying side effects.");
             self.turn
                 .conversation
-                .save_message(&binding.agent_id, &result)
+                .save_message(&binding.session_id, &result)
                 .await?;
             saved.insert(result.id.clone());
             messages.push(result);
@@ -279,7 +281,7 @@ impl InboxDispatcher {
             let user = Message::new(input_id, Role::User, input.to_owned());
             self.turn
                 .conversation
-                .save_message(&binding.agent_id, &user)
+                .save_message(&binding.session_id, &user)
                 .await?;
             saved.insert(user.id.clone());
             messages.push(user);
@@ -336,7 +338,8 @@ impl InboxDispatcher {
         };
         let checkpoint = Arc::new(crate::project_checkpoint::ProjectCheckpoint {
             conversation: self.turn.conversation.clone(),
-            agent_id: binding.agent_id.clone(),
+            actor_id: binding.agent_id.clone(),
+            session_id: binding.session_id.clone(),
             runtime: requests.runtime.clone(),
             run_id: binding.run_id.clone(),
             saved: tokio::sync::Mutex::new(saved),
@@ -383,7 +386,7 @@ impl InboxDispatcher {
         self.turn
             .conversation
             .complete_turn(
-                &binding.agent_id,
+                &binding.session_id,
                 TurnCompletion {
                     opening_ids: &opening,
                     messages: &all_messages,

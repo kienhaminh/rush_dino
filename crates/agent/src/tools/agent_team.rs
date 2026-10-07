@@ -62,7 +62,7 @@ pub fn validate_project_pm_capabilities(
         skills,
         tools,
         configured_skills,
-        &["spawn_agents", "agent_team"],
+        &["agent_team"],
         true,
     )
 }
@@ -132,34 +132,31 @@ pub async fn authorize_team_actor(project_team: &ProjectTeam) -> Result<TeamActo
             "Project team management requires a Project scope".into(),
         ));
     };
-    if context.delegation_depth != 0 {
+    if context.delegation_depth != 0 || context.actor_id == "main" {
         return Err(AppError::Validation(
             "only the assigned Project PM can manage Project specialists".into(),
         ));
     }
     let member = project_team
-        .owner_of(&context.actor_id)
+        .pm_for_run(
+            &project_id,
+            &context.actor_id,
+            context.run_id.as_deref().unwrap_or_default(),
+        )
         .await?
-        .filter(|member| {
-            member.project_id == project_id
-                && member.agent_id == context.actor_id
-                && member.role == "pm"
-                && member.manager_agent_id.is_none()
+        .filter(|pm| pm.state == "ready")
+        .map(|pm| ProjectMember {
+            project_id: project_id.clone(),
+            agent_id: pm.agent_id,
+            session_id: pm.session_id,
+            role: "pm".to_owned(),
+            manager_agent_id: None,
         })
         .ok_or_else(|| {
             AppError::Validation(
-                "only the assigned Project PM can manage Project specialists".into(),
+                "only the assigned Project PM run can inspect Project agents".into(),
             )
         })?;
-    let pm = project_team
-        .pm(&project_id)
-        .await?
-        .ok_or_else(|| AppError::Validation("Project has no assigned PM".into()))?;
-    if pm.agent_id != context.actor_id || pm.state != "ready" {
-        return Err(AppError::Validation(
-            "only a ready assigned Project PM can manage specialists".into(),
-        ));
-    }
     Ok(TeamActor::ProjectPm(member))
 }
 
@@ -214,7 +211,7 @@ impl Tool for AgentTeamTool {
         "agent_team"
     }
     fn description(&self) -> &str {
-        "Main manages global teammates. An assigned Project PM can list, inspect, update, and resume only its Project specialists. Changes persist on disk; instructions in an existing conversation apply after its epoch refresh. Main creates teammates with spawn_agents and deletes them with agent_delete. list takes only action; get/resume require name; update requires name and at least one changed field."
+        "Main manages global teammates. Project PMs can list and inspect the shared global agent definitions, but cannot create or change them. Changes persist on disk; instructions in an existing conversation apply after its epoch refresh. Main creates teammates with spawn_agents and deletes them with agent_delete. list takes only action; get requires name; update requires name and at least one changed field."
     }
     fn parameters(&self) -> Value {
         let mut update = json!({"type":"object","properties":{
@@ -260,6 +257,11 @@ impl Tool for AgentTeamTool {
         let action = args["action"].as_str().ok_or_else(|| {
             AppError::Validation("action is required: list, get, update, or resume".into())
         })?;
+        if matches!(&actor, TeamActor::ProjectPm(_)) && !matches!(action, "list" | "get") {
+            return Err(AppError::Validation(
+                "Project PMs may inspect shared agents but cannot change them".into(),
+            ));
+        }
         if action == "delete" {
             return Err(AppError::Validation("use agent_delete with {\"name\":\"teammate-name\"} to delete a member and its workspace".into()));
         }
@@ -301,17 +303,7 @@ impl Tool for AgentTeamTool {
             let project_scoped = matches!(&actor, TeamActor::ProjectPm(_));
             let mut members = match &actor {
                 TeamActor::Main => self.manager.list(),
-                TeamActor::ProjectPm(pm) => {
-                    let members = self.project_team.members(&pm.project_id).await?;
-                    members
-                        .into_iter()
-                        .filter(|member| {
-                            member.role == "specialist"
-                                && member.manager_agent_id.as_deref() == Some(pm.agent_id.as_str())
-                        })
-                        .filter_map(|member| self.manager.get(&member.agent_id))
-                        .collect()
-                }
+                TeamActor::ProjectPm(_) => self.manager.list(),
             };
             let agents = &mut members;
             agents.sort_by(|a, b| a.name.cmp(&b.name));
@@ -319,7 +311,8 @@ impl Tool for AgentTeamTool {
                 .definitions()
                 .into_iter()
                 .filter(|tool| {
-                    !MAIN_ONLY_TOOLS.contains(&tool.name.as_str())
+                    (!MAIN_ONLY_TOOLS.contains(&tool.name.as_str())
+                        || (project_scoped && tool.name == "agent_team"))
                         && (!project_scoped
                             || !PROJECT_TEAM_BLOCKED_TOOLS.contains(&tool.name.as_str()))
                         && !registry.is_disabled(&tool.name)
@@ -349,7 +342,7 @@ impl Tool for AgentTeamTool {
                         "managerAgentId": pm.agent_id,
                         "role": "pm"
                     })),
-                    json!({"inspect":"agent_team: action=get, name=<specialist>","create":"spawn_agents"}),
+                    json!({"inspect":"agent_team: action=get, name=<global-agent>"}),
                 ),
             };
             let agents: Vec<Value> = agents
@@ -490,23 +483,20 @@ impl AgentTeamTool {
         actor: &TeamActor,
         name: &str,
     ) -> Result<Option<ProjectMember>> {
-        let owner = self.project_team.owner_of(name).await?;
-        if let TeamActor::ProjectPm(pm) = actor {
-            let Some(owner) = owner.as_ref() else {
-                return Err(AppError::Validation(
-                    "Project PMs may only manage their assigned specialists".into(),
-                ));
-            };
-            if owner.project_id != pm.project_id
-                || owner.role != "specialist"
-                || owner.manager_agent_id.as_deref() != Some(pm.agent_id.as_str())
-            {
-                return Err(AppError::Validation(
-                    "Project PMs may only manage their assigned specialists".into(),
-                ));
+        match actor {
+            TeamActor::Main => {
+                let owners = self.project_team.owners_of(name).await?;
+                Ok((owners.len() == 1).then(|| owners[0].clone()))
+            }
+            TeamActor::ProjectPm(pm) => {
+                if self.manager.get(name).is_none() {
+                    return Ok(None);
+                }
+                self.project_team
+                    .member_in_project(&pm.project_id, name)
+                    .await
             }
         }
-        Ok(owner)
     }
 
     fn validate_target_capabilities(

@@ -42,11 +42,13 @@ public struct ProjectSummary: Codable, Identifiable, Hashable, Sendable {
     /// Per-Project overrides; nil falls back to the `[limits]` default.
     public let dailyUsdCap: Double?
     public let pmAgentId: String?
+    /// Project-owned runtime session for the globally shared PM agent.
+    public let pmSessionId: String?
     public let pmState: String?
 
     enum CodingKeys: String, CodingKey {
         case id, name, description, path, workflowCount, folders, createdAt, updatedAt
-        case dailyUsdCap, pmAgentId, pmState
+        case dailyUsdCap, pmAgentId, pmSessionId, pmState
     }
 }
 

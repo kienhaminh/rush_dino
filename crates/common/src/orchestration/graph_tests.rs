@@ -75,6 +75,12 @@ fn codes(value: &Value) -> Vec<&'static str> {
 fn fork_join_graph_is_valid_and_ready_nodes_are_bounded() {
     let graph = parse(&fork_join());
     assert!(validate_workflow_graph(&graph).is_ok());
+    let serialized = serde_json::to_value(&graph).unwrap();
+    assert!(serialized.get("input").is_none());
+    assert!(serialized.get("inputSchema").is_none());
+    assert!(serialized.get("edges").is_none());
+    assert!(serialized["nodes"][0].get("function").is_none());
+    assert!(serialized["nodes"][0].get("arguments").is_none());
 
     let completed = HashSet::new();
     assert_eq!(ready_workflow_node_ids(&graph, &completed), ["collect"]);
@@ -131,4 +137,86 @@ fn completion_criteria_must_be_present_and_distinct() {
         .unwrap_err()
         .iter()
         .any(|d| d.code == "criterion_duplicate"));
+}
+
+fn typed_graph() -> Value {
+    json!({
+        "schemaVersion": 3,
+        "objective": "Pass a typed result",
+        "criteria": ["The result is retained"],
+        "maxConcurrency": 1,
+        "nodes": [
+            {
+                "id": "source",
+                "capability": "function",
+                "function": "json.identity",
+                "arguments": {"value": 1},
+                "instructions": "",
+                "dependsOn": [],
+                "inputs": [],
+                "outputs": [],
+                "inputSchema": {"type": "object"},
+                "outputSchema": {"type": "object"},
+                "timeoutSeconds": 60,
+                "maxAttempts": 1
+            },
+            {
+                "id": "sink",
+                "capability": "function",
+                "function": "json.identity",
+                "arguments": {},
+                "instructions": "",
+                "dependsOn": ["source"],
+                "inputs": [],
+                "outputs": [],
+                "inputSchema": {"type": "object"},
+                "outputSchema": {"type": "object"},
+                "timeoutSeconds": 60,
+                "maxAttempts": 1
+            }
+        ],
+        "edges": [
+            {
+                "from": "source",
+                "to": "sink",
+                "mappings": [{"fromPointer": "/value", "toPointer": "/value"}]
+            }
+        ]
+    })
+}
+
+#[test]
+fn v3_admission_rejects_unsupported_schemas_and_inconsistent_mappings() {
+    let mut unsupported_schema = typed_graph();
+    unsupported_schema["nodes"][0]["inputSchema"]["pattern"] = json!("^value");
+    let mut inconsistent_dependency = typed_graph();
+    inconsistent_dependency["nodes"][1]["dependsOn"] = json!([]);
+    let mut invalid_pointer = typed_graph();
+    invalid_pointer["edges"][0]["mappings"][0]["toPointer"] = json!("relative/path");
+
+    for (case, graph, expected_code) in [
+        (
+            "unsupported schema keyword",
+            unsupported_schema,
+            "schema_keyword_unsupported",
+        ),
+        (
+            "edge and dependency mismatch",
+            inconsistent_dependency,
+            "edge_dependency_mismatch",
+        ),
+        (
+            "invalid mapping pointer",
+            invalid_pointer,
+            "json_pointer_invalid",
+        ),
+    ] {
+        let diagnostics = parse_workflow_graph(graph.to_string().as_bytes()).unwrap_err();
+        assert!(
+            diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == expected_code),
+            "{case}: {diagnostics:?}"
+        );
+    }
 }

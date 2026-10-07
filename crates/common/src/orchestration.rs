@@ -10,10 +10,12 @@ mod graph;
 mod graph_tests;
 
 pub use graph::{
-    parse_workflow_graph, ready_workflow_node_ids, validate_workflow_graph, workflow_graph_digest,
-    workflow_graph_schema, WorkflowGraph, WorkflowGraphCapability, WorkflowGraphDiagnostic,
-    WorkflowGraphNode, WorkflowNode, MAX_WORKFLOW_GRAPH_BYTES, MAX_WORKFLOW_GRAPH_CONCURRENCY,
-    MAX_WORKFLOW_GRAPH_NODES,
+    build_workflow_node_inputs, parse_workflow_graph, ready_workflow_node_ids,
+    validate_workflow_graph, validate_workflow_node_output, validate_workflow_template,
+    workflow_graph_digest, workflow_graph_schema, WorkflowEdge, WorkflowEdgeMapping, WorkflowGraph,
+    WorkflowGraphCapability, WorkflowGraphDiagnostic, WorkflowGraphNode, WorkflowNode,
+    MAX_WORKFLOW_GRAPH_BYTES, MAX_WORKFLOW_GRAPH_CONCURRENCY, MAX_WORKFLOW_GRAPH_NODES,
+    MAX_WORKFLOW_JSON_SCHEMA_DEPTH, WORKFLOW_GRAPH_INPUT_NODE_ID,
 };
 
 /// Hash a typed, field-ordered command under an operation-specific domain.

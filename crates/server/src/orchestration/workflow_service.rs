@@ -294,6 +294,23 @@ impl OrchestrationService {
             .and_then(Value::as_str)
             .ok_or_else(|| AppError::Validation("action required".into()))?
             .to_owned();
+        if action.starts_with("template_") {
+            use super::workflow_templates::WorkflowTemplateScope;
+            let scope = if let Some(run) = &project_run {
+                WorkflowTemplateScope::Project {
+                    project_id: run.project_id.clone(),
+                    agent_id: run.agent_id.clone(),
+                }
+            } else if local {
+                WorkflowTemplateScope::Operator
+            } else {
+                WorkflowTemplateScope::Conversation(conversation.to_owned())
+            };
+            let origin = conversation.to_owned();
+            let mut context = context;
+            context.conversation_id = origin;
+            return self.workflow_template_tool(context, scope, args).await;
+        }
         if action == "list" {
             let mut result = if let Some(run) = &project_run {
                 self.project_graph_list(owner, &run.project_id, args["limit"].as_u64())
@@ -552,7 +569,7 @@ impl OrchestrationService {
         Ok(json!({"items": items}))
     }
 
-    async fn record_project_work(
+    pub(super) async fn record_project_work(
         &self,
         work: &str,
         project: &str,

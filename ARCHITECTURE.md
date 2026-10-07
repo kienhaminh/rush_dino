@@ -70,16 +70,18 @@ A background session takes no follow-up message. Project sessions run through
 their PM; general sessions use the Operator prompt and a tool scope fixed by
 their action kind ([ADR 0013](docs/adr/0013-ui-actions-run-in-background-sessions.md)).
 
-Creating a Project assigns a persistent PM idempotently. Main discovers Projects
-and PMs through `project` search/list and dispatches work to them. Main's prompt
-omits Project teams; Workflow Epochs include them because nodes can refer to them.
-The PM keeps a private transcript, initializes its Library on its first request
-and manages its specialists through persisted team ownership. Delegated
-specialists cannot manage teams or control Workflows
-([ADR 0010](docs/adr/0010-persistent-project-pm-and-single-main-chat.md)).
+Creating a Project assigns the shared Rex definition to a persistent Project PM
+session idempotently. Agent definitions belong to the whole workspace; Project
+assignments and transcript identities are separate. Main discovers Projects and
+PMs through `project` search/list and dispatches work to them. The PM reads its
+Library and state, evaluates the request, and delegates to shared specialists or
+creates a Workflow when useful. It cannot create or delete agent definitions.
+Deleting a Project preserves shared definitions and other Projects' sessions.
+Legacy PM definitions and transcripts remain readable
+([ADR 0024](docs/adr/0024-shared-agents-and-typed-workflow-sessions.md)).
 
 Project requests are durable inbox jobs, serial per Project and concurrent
-across Projects. Each run stores its Project, PM, origin conversation and parent
+across Projects. Each run stores its Project, PM definition, PM session, origin conversation and parent
 run independently of transcript ownership. Workflows, command tasks, Activity and
 spend use that stored Project binding. Operator command tasks have independent
 queues and transcripts in Main.
@@ -130,8 +132,24 @@ claiming an attempt. It revalidates the candidate and commits spend reservation,
 Workflow budget and attempt intent together. Execution and tracing use that same
 resolved choice. Node context contains objectives, criteria and declared
 upstream outputs; it inherits neither foreground history nor tool authority.
-Current graph nodes perform provider-based content work; repository edits,
-shell execution and browsing are outside their capability.
+Version 2 `agent` nodes retain provider-only execution. Version 3 adds `function`
+nodes from a trusted registry and `agent_session` nodes with isolated transcripts
+and bounded ReAct tool execution. Sessions use a shared agent definition and the
+Workflow's prompt epoch, Project scope and remaining token budget. They cannot
+manage teams, send messages, delegate or control Workflows. Tool effects interrupted
+by cancellation or restart remain unknown and require reconciliation before retry.
+
+Version 3 edges map producer JSON values into consumer inputs with JSON Pointers.
+Admission validates the DAG and declared schemas; dispatch validates assembled
+inputs and completed outputs before scheduling consumers. The supported schema
+subset is explicit and rejects unsupported keywords. Built-in functions are
+`json.identity`, `library.read` and `library.search`; Library reads stay inside the
+bound Project and do not execute arbitrary scripts.
+
+Named Workflow templates have immutable versions and declared input schemas.
+`template_save`, `template_list`, `template_get` and `template_run` share the
+Workflow tool and native controls. A run validates its supplied input, copies a
+fixed version into a new Workflow, and retains that binding across retries.
 
 A separate verification attempt records per-criterion quotes. The server checks
 their provenance against immutable outputs; content quality and natural-language
@@ -158,7 +176,7 @@ parent trace; unattended Runs open a root.
 
 Playbooks, Stages and Gates are planned
 ([ADR 0002](docs/adr/0002-workflows-are-dynamic-playbooks-are-constraints.md));
-Function nodes are planned ([ADR 0012](docs/adr/0012-workflow-function-nodes.md)).
+typed nodes and templates follow [ADR 0024](docs/adr/0024-shared-agents-and-typed-workflow-sessions.md).
 
 ### Conversation completion
 
@@ -318,9 +336,9 @@ than Main's identity files, and report through Main or their PM.
 
 ## 4. Specialist Agents
 
-A home without teammates starts with review, research, planning, writing and
-code Agents; existing teams stay unchanged. Rex supplies each PM's manner and
-Avatar. Specialists have bounded responsibilities and tool scopes, remain
+A home without teammates starts with Rex (PM), review, research, planning, writing
+and code Agents. A one-time upgrade adds the shared Rex definition when absent;
+subsequent removals remain respected. Specialists have bounded responsibilities and tool scopes, remain
 attributable in traces and can execute in parallel while reporting through
 Main or their PM.
 

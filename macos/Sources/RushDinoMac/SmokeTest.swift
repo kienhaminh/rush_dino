@@ -162,11 +162,18 @@ private func chatControlsRoundTrip(_ api: APIClient) async throws {
 private func projectPmRoundTrip(_ api: APIClient) async throws {
     let alpha = try await api.createProject(CreateProjectRequest(name: "Smoke Alpha"))
     let beta = try await api.createProject(CreateProjectRequest(name: "Smoke Beta"))
-    guard let pm = alpha.pmAgentId, pm != beta.pmAgentId else {
-        throw APIError(message: "project PM: missing independent assignment")
+    guard let pm = alpha.pmAgentId, pm == beta.pmAgentId,
+          let alphaSession = alpha.pmSessionId,
+          let betaSession = beta.pmSessionId,
+          alphaSession != betaSession else {
+        throw APIError(message: "project PM: expected a shared definition with separate Project sessions")
     }
     let ensured = try await api.ensureProjectPM(projectID: alpha.id)
     guard ensured.agentId == pm else { throw APIError(message: "project PM: duplicate assignment") }
+    let refreshedAlpha = try await api.getProject(alpha.id).project
+    guard refreshedAlpha.pmAgentId == pm, refreshedAlpha.pmSessionId == alphaSession else {
+        throw APIError(message: "project PM: ensuring a PM changed its Project session")
+    }
     let main = AppStore.defaultDesktopConversationID
     let socket = try ChatSocket(api: api, conversationID: main)
     try await socket.connect(conversationID: main)

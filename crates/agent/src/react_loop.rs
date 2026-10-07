@@ -14,7 +14,7 @@ use tokio::sync::mpsc;
 
 mod model_turn;
 
-use model_turn::{Delivery, ModelTurns};
+use model_turn::{Delivery, ModelTurns, TokenBudget};
 
 pub use crate::tool_dispatch::ToolTimingRecord;
 use crate::{
@@ -106,15 +106,65 @@ pub async fn run_react_loop(
         trace_id,
         trace,
         total_usage: None,
+        reported_usage: None,
+        reported_usage_complete: true,
+        token_budget: None,
+        pre_reserved_spend: false,
     };
     let tool_events = event_tx.as_ref();
-    drive(
+    let (response, messages, timing, _) = drive(
         &provider,
         registry,
         session_ctx,
         messages,
         config,
         tool_events,
+        turns,
+    )
+    .await?;
+    Ok((response, messages, timing))
+}
+
+/// Runs a regular ReAct session with an aggregate token ceiling.
+///
+/// Estimates constrain work when the provider omits usage. The returned usage
+/// is `None` unless every provider call reported its usage. The caller must
+/// reserve the run's aggregate spend before calling this function; provider
+/// turns use that reservation instead of creating per-call ledger entries.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn run_react_loop_bounded(
+    provider: Arc<Provider>,
+    registry: Arc<ToolRegistry>,
+    session_ctx: Arc<SessionToolContext>,
+    messages: Vec<Message>,
+    config: &AgentConfig,
+    token_limit: u64,
+    trace_id: Option<&str>,
+    trace: Option<&std::sync::Arc<crate::tracing::TraceContext>>,
+) -> Result<(
+    ChatResponse,
+    Vec<Message>,
+    Vec<ToolTimingRecord>,
+    Option<(u64, u64)>,
+)> {
+    let turns = ModelTurns {
+        provider: &provider,
+        delivery: Delivery::Blocking,
+        trace_id,
+        trace,
+        total_usage: None,
+        reported_usage: None,
+        reported_usage_complete: true,
+        token_budget: Some(TokenBudget::new(token_limit)),
+        pre_reserved_spend: true,
+    };
+    drive(
+        &provider,
+        registry,
+        session_ctx,
+        messages,
+        config,
+        None,
         turns,
     )
     .await
@@ -137,9 +187,13 @@ pub async fn run_react_loop_streaming(
         trace_id,
         trace,
         total_usage: None,
+        reported_usage: None,
+        reported_usage_complete: true,
+        token_budget: None,
+        pre_reserved_spend: false,
     };
     let tool_events = Some(&event_tx);
-    drive(
+    let (response, messages, timing, _) = drive(
         &provider,
         registry,
         session_ctx,
@@ -148,7 +202,8 @@ pub async fn run_react_loop_streaming(
         tool_events,
         turns,
     )
-    .await
+    .await?;
+    Ok((response, messages, timing))
 }
 
 async fn drive(
@@ -159,7 +214,12 @@ async fn drive(
     config: &AgentConfig,
     tool_events: Option<&mpsc::Sender<StreamingEvent>>,
     mut turns: ModelTurns<'_>,
-) -> Result<(ChatResponse, Vec<Message>, Vec<ToolTimingRecord>)> {
+) -> Result<(
+    ChatResponse,
+    Vec<Message>,
+    Vec<ToolTimingRecord>,
+    Option<(u64, u64)>,
+)> {
     let trace = turns.trace;
     let (registry, session_ctx) = session_ctx.for_turn(&registry);
     if config.tool_selection == rushdino_common::config::ToolSelection::Jev {
@@ -178,6 +238,11 @@ async fn drive(
 
     for iteration in 0..config.max_iterations {
         if needs_compaction(&messages, config.max_context_tokens, &config.compaction) {
+            if turns.token_budget.is_some() {
+                return Err(AppError::BudgetExceeded(
+                    "workflow session context exceeded its token limit".to_owned(),
+                ));
+            }
             let compacted = crate::tracing::scope::within(
                 trace,
                 compact_messages(
@@ -227,6 +292,7 @@ async fn drive(
                 response,
                 completion_transcript(messages, archived),
                 all_timing,
+                turns.reported_usage(),
             ));
         }
 
@@ -240,6 +306,7 @@ async fn drive(
             )
         });
         crate::project_checkpoint::flush(&messages).await?;
+        crate::engine_workflow_sessions::flush_session_checkpoint(&messages).await?;
 
         if let Some(observer) = tool_observer.as_mut() {
             session_ctx.refresh_tool_observer(observer);
@@ -259,6 +326,7 @@ async fn drive(
         .await;
         messages.extend(outcome.messages);
         crate::project_checkpoint::flush(&messages).await?;
+        crate::engine_workflow_sessions::flush_session_checkpoint(&messages).await?;
         all_timing.extend(outcome.timing);
         if let Some(rc) = outcome.presented {
             last_presented_content = Some(rc);
@@ -294,6 +362,7 @@ async fn drive(
         response,
         completion_transcript(messages, archived),
         all_timing,
+        turns.reported_usage(),
     ))
 }
 
@@ -347,3 +416,7 @@ fn build_chat_request(
     crate::runtime_context::add_current_time(&mut req);
     req
 }
+
+#[cfg(test)]
+#[path = "react_loop_tests.rs"]
+mod tests;

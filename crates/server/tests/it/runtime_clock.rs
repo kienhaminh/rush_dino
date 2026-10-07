@@ -335,6 +335,10 @@ async fn run_provider(provider: Provider, id: &str) -> Value {
     let workflow_context_verified = if provider == Provider::Anthropic {
         let engine = state.engine().expect("runtime engine is available");
         let node = WorkflowNode {
+            function: None,
+            input_schema: None,
+            output_schema: None,
+            arguments: serde_json::json!({}),
             id: "clock-node".to_owned(),
             capability: WorkflowGraphCapability::Agent,
             agent_id: None,

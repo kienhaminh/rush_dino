@@ -12,7 +12,7 @@ use rushdino_agent::{
     tracing::{ModelIdentity, TraceContext},
     AgentEngine,
 };
-use rushdino_common::{AppError, Result};
+use rushdino_common::{orchestration::WorkflowGraphCapability, AppError, Result};
 use rushdino_providers::{types::ChatRequest, ProviderService};
 use serde_json::Value;
 use tokio::sync::{broadcast, Semaphore};
@@ -35,6 +35,7 @@ struct GraphDispatcher {
     store: WorkflowStore,
     safety: Arc<rushdino_agent::safety::Safety>,
     preparing: Mutex<HashSet<String>>,
+    home: std::path::PathBuf,
 }
 
 struct PreparingWorkflow {
@@ -92,6 +93,7 @@ impl OrchestrationService {
             store: self.store.clone(),
             safety: self.safety.clone(),
             preparing: Mutex::default(),
+            home: self.home.clone(),
         });
         tokio::spawn(dispatcher.run(runtime, ownership, broadcast));
         Ok(())
@@ -177,7 +179,7 @@ impl GraphDispatcher {
                     match selected {
                         Ok(Some((launch, choice))) => {
                             drop(preparing);
-                            dispatcher.attempt(engine, launch, choice).await
+                            Box::pin(dispatcher.attempt(engine, launch, choice)).await
                         }
                         Ok(None) => {}
                         Err(error) => {
@@ -203,6 +205,13 @@ impl GraphDispatcher {
         runtime: &Weak<RuntimeState>,
         mut candidate: GraphCandidate,
     ) -> std::result::Result<Option<(GraphLaunch, Option<BackgroundChoice>)>, StoreError> {
+        if candidate.launch.node.capability == WorkflowGraphCapability::Function {
+            return Ok(self
+                .store
+                .graph_claim(candidate, None)
+                .await?
+                .map(|launch| (launch, None)));
+        }
         let mut choice = match choices
             .resolve_pinned(
                 &candidate.launch.provider_profile_id,
@@ -282,6 +291,10 @@ impl GraphDispatcher {
             BackgroundChoice::trace_identity,
         );
         let attempt = workflow_trace::open_attempt(pool, &engine, &launch, identity).await;
+        if launch.node.capability == WorkflowGraphCapability::Function {
+            self.function_attempt(&launch, &attempt).await;
+            return;
+        }
         let Some(choice) = choice else {
             self.no_launch(&launch, &attempt, "pinned_provider_unavailable")
                 .await;
@@ -291,6 +304,10 @@ impl GraphDispatcher {
         if self.agent_paused(agent.as_deref()).await {
             self.no_launch(&launch, &attempt, rushdino_agent::safety::AGENT_PAUSED)
                 .await;
+            return;
+        }
+        if launch.node.capability == WorkflowGraphCapability::AgentSession {
+            Box::pin(self.session_attempt(&engine, &launch, &choice, &attempt)).await;
             return;
         }
         let mut request = match self.prepare(&engine, &launch, &attempt).await {
@@ -332,6 +349,154 @@ impl GraphDispatcher {
             None => AttemptEnd::Returned,
         };
         workflow_trace::close_attempt(pool, &attempt, end).await;
+    }
+
+    async fn bound_project(&self, launch: &GraphLaunch) -> Result<Option<String>> {
+        Ok(
+            sqlx::query_scalar("SELECT project_id FROM work_project_context WHERE work_id=?")
+                .bind(&launch.workflow_id)
+                .fetch_optional(self.store.pool())
+                .await?,
+        )
+    }
+
+    async fn function_attempt(&self, launch: &GraphLaunch, attempt: &Arc<TraceContext>) {
+        let project = match self.bound_project(launch).await {
+            Ok(project) => project,
+            Err(error) => {
+                self.no_launch(launch, attempt, &error.to_string()).await;
+                return;
+            }
+        };
+        let run = async {
+            let value = super::workflow_functions::execute(
+                self.store.pool(),
+                &self.home,
+                project.as_deref(),
+                launch.node.function.as_deref().unwrap_or_default(),
+                &launch.inputs,
+            )
+            .await?;
+            Ok((
+                serde_json::to_string(&value).map_err(|e| AppError::Validation(e.to_string()))?,
+                Some((0, 0)),
+            ))
+        };
+        let execution = self.execute_effectful(launch, run).await;
+        self.settle_effectful(launch, attempt, execution).await;
+    }
+
+    async fn session_attempt(
+        &self,
+        engine: &AgentEngine,
+        launch: &GraphLaunch,
+        choice: &BackgroundChoice,
+        attempt: &Arc<TraceContext>,
+    ) {
+        let project = match self.bound_project(launch).await {
+            Ok(project) => project,
+            Err(error) => {
+                self.no_launch(launch, attempt, &error.to_string()).await;
+                return;
+            }
+        };
+        let run = async {
+            let output = Box::pin(
+                engine.execute_workflow_session(rushdino_agent::WorkflowSessionRequest {
+                    workflow_id: &launch.workflow_id,
+                    attempt_id: &launch.attempt_id,
+                    node: &launch.node,
+                    inputs: &launch.inputs,
+                    objective: &launch.objective,
+                    criteria: &launch.criteria,
+                    provider: choice.provider.clone(),
+                    model: choice.model.clone(),
+                    effort: choice
+                        .effort
+                        .as_ref()
+                        .map(|effort| effort.as_str().to_owned()),
+                    token_limit: super::workflow_store::graph::NODE_TOKEN_LIMIT,
+                    project_id: project.as_deref(),
+                    trace: Some(attempt),
+                }),
+            )
+            .await?;
+            Ok((output.content, output.usage))
+        };
+        let execution = self.execute_effectful(launch, run).await;
+        self.settle_effectful(launch, attempt, execution).await;
+    }
+
+    async fn execute_effectful<F>(&self, launch: &GraphLaunch, run: F) -> Execution
+    where
+        F: std::future::Future<Output = Result<(String, Option<(u64, u64)>)>>,
+    {
+        let execution = tokio::time::timeout(Duration::from_secs(launch.node.timeout_seconds), run);
+        tokio::pin!(execution);
+        let effects = launch.node.capability == WorkflowGraphCapability::AgentSession;
+        let mut changes = tokio::time::interval(Duration::from_millis(250));
+        loop {
+            tokio::select! {
+                biased;
+                () = self.safety.kill_switch.until_engaged() => return Execution::Killed,
+                outcome = &mut execution => {
+                    return match outcome {
+                        Ok(Ok(value)) => Execution::Finished { result:Ok(value), uncertain:false, timed_out:false },
+                        Ok(Err(error)) => Execution::Finished { result:Err(error.to_string()), uncertain:effects, timed_out:false },
+                        Err(_) => Execution::Finished { result:Err("node deadline exceeded; inspect interrupted session before retry".into()), uncertain:effects, timed_out:true },
+                    };
+                }
+                _ = changes.tick() => {
+                    let state = sqlx::query_scalar::<_,String>("SELECT state FROM works WHERE work_id=?")
+                        .bind(&launch.workflow_id).fetch_optional(self.store.pool()).await;
+                    match state {
+                        Ok(Some(state)) if matches!(state.as_str(), "cancelling" | "cancelled" | "failed" | "unknown") => {
+                            return Execution::Finished {result:Err("workflow stopped; inspect any completed tool effects before retry".into()),uncertain:effects,timed_out:false};
+                        }
+                        Ok(None) | Err(_) => return Execution::Finished {result:Err("workflow state unavailable".into()),uncertain:effects,timed_out:false},
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
+    async fn settle_effectful(
+        &self,
+        launch: &GraphLaunch,
+        attempt: &Arc<TraceContext>,
+        execution: Execution,
+    ) {
+        match execution {
+            Execution::Killed => {
+                if launch.node.capability == WorkflowGraphCapability::AgentSession {
+                    self.finish(
+                        launch,
+                        launch.node.agent_id.as_deref(),
+                        Err(
+                            "kill_switch: interrupted agent session; inspect effects before retry"
+                                .into(),
+                        ),
+                        true,
+                    )
+                    .await;
+                } else if let Err(error) = self.store.graph_killed(launch).await {
+                    tracing::error!(workflow_id=%launch.workflow_id, "workflow function kill commit failed: {error}");
+                }
+                workflow_trace::close_attempt(self.store.pool(), attempt, AttemptEnd::Killed).await;
+            }
+            Execution::Finished {
+                result, uncertain, ..
+            } => {
+                let failure = result.as_ref().err().cloned();
+                self.finish(launch, launch.node.agent_id.as_deref(), result, uncertain)
+                    .await;
+                let end = failure
+                    .as_deref()
+                    .map_or(AttemptEnd::Returned, AttemptEnd::ProviderFailed);
+                workflow_trace::close_attempt(self.store.pool(), attempt, end).await;
+            }
+        }
     }
 
     async fn no_launch(&self, launch: &GraphLaunch, attempt: &Arc<TraceContext>, reason: &str) {

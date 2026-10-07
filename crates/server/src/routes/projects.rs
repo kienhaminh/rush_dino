@@ -23,6 +23,7 @@ pub struct ProjectSummary {
     pub path: String,
     pub workflow_count: i64,
     pub pm_agent_id: Option<String>,
+    pub pm_session_id: Option<String>,
     pub pm_state: Option<String>,
     pub daily_usd_cap: Option<f64>,
     pub created_at: String,
@@ -76,7 +77,7 @@ pub async fn list_projects(State(state): State<AppState>) -> Result<Json<Value>>
     let pool = state.pool();
     let rows = sqlx::query(
         "SELECT p.id, p.name, p.description, p.path, p.created_at, p.updated_at,
-                COUNT(pw.work_id) as workflow_count, l.daily_usd, m.agent_id AS pm_agent_id, m.state AS pm_state
+                COUNT(pw.work_id) as workflow_count, l.daily_usd, m.agent_id AS pm_agent_id, m.session_id AS pm_session_id, m.state AS pm_state
          FROM projects p
          LEFT JOIN project_workflows pw ON pw.project_id = p.id
          LEFT JOIN project_limits l ON l.project_id = p.id
@@ -96,6 +97,7 @@ pub async fn list_projects(State(state): State<AppState>) -> Result<Json<Value>>
             path: r.get("path"),
             workflow_count: r.get("workflow_count"),
             pm_agent_id: r.get("pm_agent_id"),
+            pm_session_id: r.get("pm_session_id"),
             pm_state: r.get("pm_state"),
             daily_usd_cap: r.get("daily_usd"),
             created_at: r.get("created_at"),
@@ -169,6 +171,7 @@ pub async fn create_project(
         path,
         workflow_count: 0,
         pm_agent_id: Some(pm.agent_id),
+        pm_session_id: Some(pm.session_id),
         pm_state: Some(pm.state),
         daily_usd_cap,
         created_at: now.clone(),
@@ -226,6 +229,7 @@ pub async fn get_project(
         "path": row.get::<String, _>("path"),
         "workflowCount": row.get::<i64, _>("workflow_count"),
         "pmAgentId": pm.as_ref().map(|p| &p.agent_id),
+        "pmSessionId": pm.as_ref().map(|p| &p.session_id),
         "pmState": pm.as_ref().map(|p| &p.state),
         "dailyUsdCap": daily_usd_cap,
         "folders": folders,
@@ -447,6 +451,7 @@ pub async fn update_project(
         path,
         workflow_count,
         pm_agent_id: pm.as_ref().map(|p| p.agent_id.clone()),
+        pm_session_id: pm.as_ref().map(|p| p.session_id.clone()),
         pm_state: pm.map(|p| p.state),
         daily_usd_cap,
         created_at,
@@ -467,12 +472,6 @@ pub async fn delete_project(
             "Stop this Project's active runs and Workflows before deleting it".into(),
         ));
     }
-    let members: Vec<String> = sqlx::query_scalar(
-        "SELECT agent_id FROM project_team_members WHERE project_id=? ORDER BY role",
-    )
-    .bind(&id)
-    .fetch_all(&mut *tx)
-    .await?;
     let result = sqlx::query("DELETE FROM projects WHERE id = ?")
         .bind(&id)
         .execute(&mut *tx)
@@ -485,11 +484,6 @@ pub async fn delete_project(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    let agents =
-        rushdino_agent::agent_manager::AgentManager::new(state.config().data_dir.join("agents"));
-    for agent in members {
-        agents.delete(&agent)?;
-    }
     Ok(Json(json!({ "ok": true })))
 }
 

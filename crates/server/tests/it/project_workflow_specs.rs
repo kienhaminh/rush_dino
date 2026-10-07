@@ -144,7 +144,7 @@ async fn scheduled_runs_bind_the_current_revision() {
             .fetch_one(h.state.pool().as_ref())
             .await
             .expect("template Project context");
-    assert_eq!(template_context, (a.clone(), Some(conv_a.clone())));
+    assert_eq!(template_context, (a.clone(), Some("rex".to_owned())));
     let mut jobs = Vec::new();
     for name in [
         "nightly login check",
@@ -184,7 +184,7 @@ async fn scheduled_runs_bind_the_current_revision() {
             .fetch_one(h.state.pool().as_ref())
             .await
             .expect("scheduled Workflow Project context");
-    assert_eq!(scheduled_context, (a.clone(), Some(conv_a.clone())));
+    assert_eq!(scheduled_context, (a.clone(), Some("rex".to_owned())));
     let detail = h.api.get(&format!("/api/workflows/{scheduled}")).await;
     evidence.record("rebound.workflow", detail["graph"]["specs"].clone());
     assert_eq!(detail["graph"]["specs"][0]["revision"], 2, "{detail}");

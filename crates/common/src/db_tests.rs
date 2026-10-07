@@ -106,9 +106,9 @@ async fn fresh_database_migrates_and_reopens_with_supported_task_states() {
             .fetch_all(&pool)
             .await
             .expect("list applied migrations");
-    assert_eq!(applied_versions.len(), 26);
+    assert_eq!(applied_versions.len(), 28);
     assert_eq!(applied_versions.first(), Some(&EXPECTED_BASELINE_VERSION));
-    assert_eq!(applied_versions.last(), Some(&20261006143602));
+    assert_eq!(applied_versions.last(), Some(&20261007130002));
 
     sqlx::query(
         "INSERT INTO command_tasks (id, owner_id, project_id, conversation_id, run_id, admitted_by, \
@@ -312,4 +312,71 @@ fn only_prebaseline_backup(directory: &Path) -> PathBuf {
     let backups = prebaseline_backups(directory);
     assert_eq!(backups.len(), 1, "expected exactly one pre-baseline backup");
     backups.into_iter().next().expect("backup exists")
+}
+
+// Legacy Project definitions, member links and transcript identities survive
+// the move to shared definitions; a second assignment must not steal ownership.
+#[tokio::test]
+async fn shared_project_sessions_upgrade_preserves_legacy_history() {
+    let home = tempfile::tempdir().unwrap();
+    let pool = init_pool(&home.path().join("data.db")).await.unwrap();
+    let previous = tempfile::tempdir().unwrap();
+    for entry in
+        std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations")).unwrap()
+    {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_str().unwrap();
+        if name.ends_with(".sql") && name < "20261007090000" {
+            std::fs::copy(&path, previous.path().join(name)).unwrap();
+        }
+    }
+    sqlx::migrate::Migrator::new(previous.path())
+        .await
+        .unwrap()
+        .run(&pool)
+        .await
+        .unwrap();
+    sqlx::raw_sql("INSERT INTO projects(id,name,created_at,updated_at) VALUES ('legacy','Legacy','now','now'),('next','Next','now','now');
+        INSERT INTO project_pm(project_id,agent_id,state) VALUES ('legacy','pm-legacy','ready');
+        INSERT INTO project_team_members(project_id,agent_id,role) VALUES ('legacy','pm-legacy','pm');
+        INSERT INTO project_team_members(project_id,agent_id,role,manager_agent_id) VALUES ('legacy','specialist','specialist','pm-legacy');
+        INSERT INTO conversations(id,title,kind,owner_id,source,created_at,updated_at) VALUES ('pm-legacy','PM','agent','local','agent','2026-10-07T00:00:00Z','2026-10-07T00:00:00Z');
+        INSERT INTO messages(id,conversation_id,role,content,created_at) VALUES ('evidence','pm-legacy','assistant','retained evidence','2026-10-07T00:00:00Z');")
+        .execute(&pool).await.unwrap();
+    run_migrations(&pool).await.unwrap();
+    let assignments: Vec<(String, String)> =
+        sqlx::query_as("SELECT agent_id,session_id FROM project_team_members ORDER BY agent_id")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        assignments,
+        [
+            ("pm-legacy".into(), "pm-legacy".into()),
+            ("specialist".into(), "specialist".into())
+        ]
+    );
+    sqlx::query("INSERT INTO project_pm(project_id,agent_id,session_id,state) VALUES ('next','pm-legacy','next-session','pending')").execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO project_team_members(project_id,agent_id,session_id,role) VALUES ('next','pm-legacy','next-session','pm')").execute(&pool).await.unwrap();
+    sqlx::query("DELETE FROM projects WHERE id='next'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let evidence: String =
+        sqlx::query_scalar("SELECT content FROM messages WHERE conversation_id='pm-legacy'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(evidence, "retained evidence");
+    let members: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM project_team_members WHERE project_id='legacy'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(members, 2);
+    assert!(sqlx::query("PRAGMA foreign_key_check")
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+        .is_empty());
 }

@@ -11,7 +11,8 @@ use crate::{
 
 pub(crate) struct ProjectCheckpoint {
     pub conversation: Arc<ConversationManager>,
-    pub agent_id: String,
+    pub actor_id: String,
+    pub session_id: String,
     pub runtime: Arc<crate::runtime::AgentRuntime>,
     pub run_id: String,
     pub saved: Mutex<HashSet<String>>,
@@ -19,18 +20,29 @@ pub(crate) struct ProjectCheckpoint {
 
 tokio::task_local! {
     static CHECKPOINT: Arc<ProjectCheckpoint>;
+    static CHECKPOINT_SUPPRESSED: bool;
 }
 
 pub(crate) async fn within<F: Future>(checkpoint: Arc<ProjectCheckpoint>, future: F) -> F::Output {
     CHECKPOINT.scope(checkpoint, future).await
 }
 
+pub(crate) async fn without_checkpoint<F: Future>(future: F) -> F::Output {
+    CHECKPOINT_SUPPRESSED.scope(true, future).await
+}
+
 pub(crate) async fn flush(messages: &[Message]) -> Result<()> {
+    if CHECKPOINT_SUPPRESSED
+        .try_with(|suppressed| *suppressed)
+        .unwrap_or(false)
+    {
+        return Ok(());
+    }
     let Ok(checkpoint) = CHECKPOINT.try_with(Arc::clone) else {
         return Ok(());
     };
     if current_tool_execution_context()
-        .is_none_or(|context| context.actor_id != checkpoint.agent_id)
+        .is_none_or(|context| context.actor_id != checkpoint.actor_id)
     {
         return Ok(());
     }
@@ -39,7 +51,7 @@ pub(crate) async fn flush(messages: &[Message]) -> Result<()> {
     checkpoint
         .conversation
         .complete_turn(
-            &checkpoint.agent_id,
+            &checkpoint.session_id,
             TurnCompletion {
                 opening_ids: &opening_ids,
                 messages,

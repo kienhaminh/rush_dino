@@ -78,8 +78,13 @@ impl WorkflowStore {
             }
             _ => {}
         }
-        let attempts:Vec<Value>=rows.iter().map(|r|json!({"attemptId":r.get::<String,_>("attempt_id"),"revisionId":r.get::<String,_>("revision_id"),"nodeId":r.get::<String,_>("node_id"),"ordinal":r.get::<i64,_>("ordinal"),"status":r.get::<String,_>("status"),"output":r.get::<Option<String>,_>("output"),"error":r.get::<Option<String>,_>("error"),"outputDigest":r.get::<Option<String>,_>("output_digest"),"startedAt":r.get::<String,_>("started_at"),"completedAt":r.get::<Option<String>,_>("completed_at"),"traceId":trace_id})).collect();
-        let result = json!({"workflowId":work,"objective":graph.objective,"state":state,"reason":reason,"workflowVersion":row.get::<i64,_>("work_version"),"eventCursor":row.get::<i64,_>("event_cursor"),"revisionId":revision,"conversationId":row.get::<Option<String>,_>("conversation_id"),"createdAt":row.get::<String,_>("created_at"),"updatedAt":row.get::<String,_>("updated_at"),"deadlineAt":row.get::<String,_>("deadline_at"),"pausedAt":row.get::<Option<String>,_>("paused_at"),"graph":graph,"verificationMethod":"model_assessed_with_source_quotes","attempts":attempts,"traceId":(!rows.is_empty()).then_some(&trace_id),"availableActions":actions,"uiTarget":format!("rushdino://workflows/{work}")});
+        let attempts:Vec<Value>=rows.iter().map(|r|json!({"attemptId":r.get::<String,_>("attempt_id"),"revisionId":r.get::<String,_>("revision_id"),"nodeId":r.get::<String,_>("node_id"),"ordinal":r.get::<i64,_>("ordinal"),"status":r.get::<String,_>("status"),"input":serde_json::from_str::<Value>(&r.get::<String,_>("input_json")).unwrap_or(Value::Null),"output":r.get::<Option<String>,_>("output"),"error":r.get::<Option<String>,_>("error"),"outputDigest":r.get::<Option<String>,_>("output_digest"),"startedAt":r.get::<String,_>("started_at"),"completedAt":r.get::<Option<String>,_>("completed_at"),"traceId":trace_id})).collect();
+        let project: Option<String> =
+            sqlx::query_scalar("SELECT project_id FROM work_project_context WHERE work_id=?")
+                .bind(work)
+                .fetch_optional(&mut *tx)
+                .await?;
+        let result = json!({"projectId":project,"workflowId":work,"objective":graph.objective,"state":state,"reason":reason,"workflowVersion":row.get::<i64,_>("work_version"),"eventCursor":row.get::<i64,_>("event_cursor"),"revisionId":revision,"conversationId":row.get::<Option<String>,_>("conversation_id"),"createdAt":row.get::<String,_>("created_at"),"updatedAt":row.get::<String,_>("updated_at"),"deadlineAt":row.get::<String,_>("deadline_at"),"pausedAt":row.get::<Option<String>,_>("paused_at"),"graph":graph,"verificationMethod":"model_assessed_with_source_quotes","attempts":attempts,"traceId":(!rows.is_empty()).then_some(&trace_id),"availableActions":actions,"uiTarget":format!("rushdino://workflows/{work}")});
         tx.commit().await?;
         Ok(result)
     }
@@ -164,7 +169,7 @@ impl WorkflowStore {
         let limit = i64::try_from(limit.clamp(1, 100))
             .map_err(|_| StoreError::invalid("node_attempt_limit_overflow"))?;
         let rows = sqlx::query(
-            "SELECT attempt_id,revision_id,node_id,ordinal,status,output,error,output_digest,started_at,completed_at FROM workflow_attempts WHERE owner_id=? AND work_id=? AND node_id=? ORDER BY ordinal DESC LIMIT ?",
+            "SELECT attempt_id,revision_id,node_id,ordinal,status,input_json,output,error,output_digest,started_at,completed_at FROM workflow_attempts WHERE owner_id=? AND work_id=? AND node_id=? ORDER BY ordinal DESC LIMIT ?",
         )
         .bind(owner)
         .bind(work)
@@ -175,7 +180,7 @@ impl WorkflowStore {
         let trace_id = crate::orchestration::workflow_trace::trace_id(work);
         let items = rows
             .iter()
-            .map(|row| json!({"attemptId":row.get::<String,_>("attempt_id"),"revisionId":row.get::<String,_>("revision_id"),"nodeId":row.get::<String,_>("node_id"),"ordinal":row.get::<i64,_>("ordinal"),"status":row.get::<String,_>("status"),"output":row.get::<Option<String>,_>("output"),"error":row.get::<Option<String>,_>("error"),"outputDigest":row.get::<Option<String>,_>("output_digest"),"startedAt":row.get::<String,_>("started_at"),"completedAt":row.get::<Option<String>,_>("completed_at"),"traceId":trace_id}))
+            .map(|row| json!({"attemptId":row.get::<String,_>("attempt_id"),"revisionId":row.get::<String,_>("revision_id"),"nodeId":row.get::<String,_>("node_id"),"ordinal":row.get::<i64,_>("ordinal"),"status":row.get::<String,_>("status"),"input":serde_json::from_str::<Value>(&row.get::<String,_>("input_json")).unwrap_or(Value::Null),"output":row.get::<Option<String>,_>("output"),"error":row.get::<Option<String>,_>("error"),"outputDigest":row.get::<Option<String>,_>("output_digest"),"startedAt":row.get::<String,_>("started_at"),"completedAt":row.get::<Option<String>,_>("completed_at"),"traceId":trace_id}))
             .collect::<Vec<_>>();
         Ok(json!({"workflowId":work,"nodeId":node,"attempts":items}))
     }

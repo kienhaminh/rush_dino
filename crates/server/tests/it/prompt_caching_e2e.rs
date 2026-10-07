@@ -259,6 +259,10 @@ async fn prompt_caching_e2e_full_verification() {
     // Verification 6: Workflow Node prompt sends cache breakpoint through engine
     let engine = state.engine().expect("runtime engine must be available");
     let node = WorkflowNode {
+        function: None,
+        input_schema: None,
+        output_schema: None,
+        arguments: serde_json::json!({}),
         id: "node_1".to_owned(),
         capability: rushdino_common::orchestration::WorkflowGraphCapability::Agent,
         agent_id: None,
@@ -346,6 +350,10 @@ async fn prompt_caching_e2e_full_verification() {
 
     // Also verify workflow node with explicit agent_id runs through engine and sets breakpoint
     let engineer_node = WorkflowNode {
+        function: None,
+        input_schema: None,
+        output_schema: None,
+        arguments: serde_json::json!({}),
         id: "node_engineer".to_owned(),
         capability: rushdino_common::orchestration::WorkflowGraphCapability::Agent,
         agent_id: Some("software-engineer".to_owned()),

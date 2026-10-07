@@ -46,13 +46,11 @@ pub(super) async fn tool_sections(
         .iter()
         .map(String::as_str)
         .collect::<Vec<_>>();
-    let member = engine.project_team.owner_of(id).await?;
-    let teammate_context = match member.as_ref().map(|member| member.role.as_str()) {
-        Some("pm") => engine.session_ctx().for_project_pm(&allowed_tool_refs),
-        Some(_) => engine
-            .session_ctx()
-            .for_project_specialist(&allowed_tool_refs),
-        None => engine.session_ctx().for_teammate(&allowed_tool_refs),
+    let assignments = engine.project_team.owners_of(id).await?;
+    let teammate_context = if assignments.iter().any(|member| member.role == "pm") || id == "rex" {
+        engine.session_ctx().for_project_pm(&allowed_tool_refs)
+    } else {
+        engine.session_ctx().for_teammate(&allowed_tool_refs)
     };
     let teammate_tool_ids = teammate_context
         .pool_tools()

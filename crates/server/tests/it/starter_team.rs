@@ -1,9 +1,9 @@
-//! A workspace with no teammates starts with five dinosaurs, and every Project's PM is Rex; each
+//! A workspace with no teammates starts with six dinosaurs, and every Project's PM is Rex; each
 //! has the Lottie avatar the app plays, read through the same API as any teammate. Evidence goes
 //! to `$CARGO_TARGET_TMPDIR/starter_team.json`.
 //!
 //! Failure modes this guards:
-//! - a new home has fewer or other teammates than the five, or one lacks its personality or tier;
+//! - a new home has fewer or other teammates than the six, or one lacks its personality or tier;
 //! - a seeded avatar is missing from the agent's workspace or the API cannot serve it;
 //! - a workspace that already has a teammate gains the team on the next start;
 //! - a teammate the user removed comes back on the next start;
@@ -80,7 +80,7 @@ async fn team(app: &axum::Router) -> Vec<Value> {
 }
 
 #[tokio::test]
-async fn a_new_home_starts_with_five_teammates_and_their_avatars() {
+async fn a_new_home_starts_with_six_teammates_and_their_avatars() {
     let home = tempfile::tempdir().expect("home");
     init::ensure_app_home(home.path()).expect("prepare home");
     let app = app(home.path()).await;
@@ -130,14 +130,14 @@ async fn a_new_home_starts_with_five_teammates_and_their_avatars() {
     }
     assert_eq!(
         STARTER_TEAM.len(),
-        5,
-        "the workspace promises five starter teammates"
+        6,
+        "the workspace promises six shared starter agents"
     );
     assert!(
-        !listed
+        listed
             .iter()
             .any(|agent| agent["id"] == PROJECT_MANAGER.name),
-        "Rex manages Projects and is not a global teammate"
+        "Rex is a shared Project manager"
     );
 
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("starter_team.json");
@@ -236,6 +236,31 @@ async fn every_project_pm_is_rex_with_rex_avatar() {
         .expect("pm id")
         .to_owned();
 
+    assert_eq!(pm_id, "rex", "Projects use the shared PM definition");
+    let before = team(&app).await.len();
+    let (status, second) = send(
+        &app,
+        "POST",
+        "/api/projects",
+        Some(json!({"name":"Second garden"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let second: Value = serde_json::from_slice(&second).unwrap();
+    let (_, second_pm) = request(
+        &app,
+        "POST",
+        &format!("/api/projects/{}/pm", second["id"].as_str().unwrap()),
+    )
+    .await;
+    let second_pm: Value = serde_json::from_slice(&second_pm).unwrap();
+    assert_eq!(second_pm["agentId"], "rex");
+    assert_eq!(
+        team(&app).await.len(),
+        before,
+        "adding a Project must not create an agent"
+    );
+
     let pm = team(&app)
         .await
         .into_iter()
@@ -256,14 +281,32 @@ async fn every_project_pm_is_rex_with_rex_avatar() {
         "the PM plays Rex"
     );
 
+    let (status, _) = request(&app, "DELETE", &format!("/api/projects/{project_id}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(team(&app).await.iter().any(|agent| agent["id"] == "rex"));
+    let (status, _) = request(
+        &app,
+        "POST",
+        &format!("/api/projects/{}/pm", second["id"].as_str().unwrap()),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "deleting one Project retains the other's shared PM"
+    );
+
     std::fs::remove_file(home.path().join("agents").join(format!("{pm_id}.md")))
         .expect("lose the PM definition");
     std::fs::remove_dir_all(home.path().join("agents").join(&pm_id)).expect("lose its avatar");
     let restarted = self::app(home.path()).await;
-    let (status, restored) = request(&restarted, "GET", &avatar).await;
-    assert_eq!(status, StatusCode::OK, "a restart restores the PM avatar");
-    assert_eq!(restored, served);
-    assert!(team(&restarted)
+    let (status, _) = request(&restarted, "GET", &avatar).await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "a restart respects a removed shared definition"
+    );
+    assert!(!team(&restarted)
         .await
         .iter()
         .any(|agent| agent["id"] == pm_id.as_str()));
@@ -273,7 +316,7 @@ async fn every_project_pm_is_rex_with_rex_avatar() {
         &path,
         serde_json::to_string_pretty(&json!({
             "project": project_id, "pm": pm_id, "temperament": pm["temperament"],
-            "avatarBytes": served.len(), "restoredBytes": restored.len(),
+            "avatarBytes": served.len(), "removedDefinitionStayedAbsent": true,
         }))
         .unwrap(),
     )

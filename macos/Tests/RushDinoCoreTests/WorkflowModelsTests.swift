@@ -16,7 +16,7 @@ final class WorkflowModelsTests: XCTestCase {
 
         let detailJSON = #"""
         {"workflowId":"work_1","objective":"Ship feature","state":"running","reason":"Node executing",
-         "workflowVersion":4,"revisionId":"rev_2","conversationId":"desktop",
+         "workflowVersion":4,"revisionId":"rev_2","projectId":"proj_123","conversationId":"desktop",
          "createdAt":"2026-09-25T09:00:00Z","updatedAt":"2026-09-25T09:01:00Z",
          "verificationMethod":"model_assessed_with_source_quotes",
          "graph":{"schemaVersion":2,"objective":"Ship feature","criteria":["Tests pass"],
@@ -25,21 +25,65 @@ final class WorkflowModelsTests: XCTestCase {
              "timeoutSeconds":300,"maxAttempts":2}]},
         "attempts":[{"attemptId":"old","revisionId":"rev_1","ordinal":1,"nodeId":"build",
            "status":"succeeded","output":"old result","error":null,"startedAt":"then","completedAt":"then"},
-          {"attemptId":"a1","revisionId":"rev_2","ordinal":1,"nodeId":"build","status":"succeeded","output":"done",
+          {"attemptId":"a1","revisionId":"rev_2","ordinal":1,"nodeId":"build","status":"succeeded",
+           "input":{"source":"release-notes.md"},"output":"done",
            "error":null,"startedAt":"2026-09-25T09:00:01Z","completedAt":"2026-09-25T09:00:02Z"}],
          "availableActions":["retry"]}
         """#
         let detail = try JSONDecoder().decode(WorkflowDetail.self, from: Data(detailJSON.utf8))
         XCTAssertEqual(detail.graph.schemaVersion, 2)
+        XCTAssertEqual(detail.graph.input, .object([:]))
+        XCTAssertNil(detail.graph.inputSchema)
+        XCTAssertTrue(detail.graph.edges.isEmpty)
+        let legacyNode = try XCTUnwrap(detail.graph.nodes.first)
+        XCTAssertNil(legacyNode.function)
+        XCTAssertNil(legacyNode.inputSchema)
+        XCTAssertNil(legacyNode.outputSchema)
+        XCTAssertEqual(legacyNode.arguments, .object([:]))
         XCTAssertEqual(detail.graph.nodes.first?.dependsOn, [])
         XCTAssertEqual(detail.graph.nodes.first?.capability, "agent")
         XCTAssertEqual(detail.attempts.first?.output, "old result")
         XCTAssertEqual(detail.attempts.first?.revisionId, "rev_1")
         XCTAssertEqual(detail.currentRevisionAttempts.map(\.attemptId), ["a1"])
+        XCTAssertEqual(detail.currentRevisionAttempts.first?.input?["source"], .string("release-notes.md"))
         XCTAssertEqual(detail.currentRevisionAttempts.first?.output, "done")
         XCTAssertEqual(detail.verificationMethod, "model_assessed_with_source_quotes")
         XCTAssertEqual(detail.availableActions, ["retry"])
+        XCTAssertEqual(detail.projectId, "proj_123")
         XCTAssertEqual(detail.summary.workflowVersion, 4)
+    }
+
+    func testWorkflowTemplateResponsesDecodeVersionedProjectScopedGraphs() throws {
+        let listJSON = #"""
+        {"items":[{"templateId":"wftpl_1","name":"Release review","version":3,
+          "createdAt":"2026-10-01T09:00:00Z","updatedAt":"2026-10-06T09:00:00Z"}]}
+        """#
+        let list = try JSONDecoder().decode(WorkflowTemplateListResponse.self, from: Data(listJSON.utf8))
+        let summary = try XCTUnwrap(list.items.first)
+        XCTAssertEqual(summary.id, "wftpl_1")
+        XCTAssertEqual(summary.name, "Release review")
+        XCTAssertEqual(summary.version, 3)
+
+        let detailJSON = #"""
+        {"templateId":"wftpl_1","name":"Release review","version":2,"currentVersion":3,
+         "graph":{"schemaVersion":3,"objective":"Review a release","criteria":["Report findings"],
+           "maxConcurrency":1,"input":{"release":"1.2.3"},
+           "inputSchema":{"type":"object","required":["release"]},"nodes":[
+             {"id":"review","instructions":"Review the release","capability":"agent_session","agentId":"reviewer",
+              "dependsOn":[],"inputs":[],"outputs":[],"inputSchema":{"type":"object"},
+              "outputSchema":{"type":"object"},"timeoutSeconds":300,"maxAttempts":1}],
+           "edges":[{"from":"__input","to":"review","mappings":[
+             {"fromPointer":"/release","toPointer":"/release"}]}]},
+         "inputSchema":{"type":"object","required":["release"]},"graphDigest":"digest"}
+        """#
+        let detail = try JSONDecoder().decode(WorkflowTemplateDetail.self, from: Data(detailJSON.utf8))
+        XCTAssertEqual(detail.id, "wftpl_1")
+        XCTAssertEqual(detail.version, 2)
+        XCTAssertEqual(detail.currentVersion, 3)
+        XCTAssertEqual(detail.graph.schemaVersion, 3)
+        XCTAssertEqual(detail.graph.input["release"], .string("1.2.3"))
+        XCTAssertEqual(detail.graph.edges.first?.mappings.first?.fromPointer, "/release")
+        XCTAssertEqual(detail.inputSchema["required"]?.arrayValue, [.string("release")])
     }
 
     func testWorkflowCommandEncodesExpectedVersionAndGraph() throws {
@@ -80,6 +124,41 @@ final class WorkflowModelsTests: XCTestCase {
         XCTAssertEqual(node.outputs, ["patch"])
         XCTAssertEqual(node.timeoutSeconds, 300)
         XCTAssertEqual(node.maxAttempts, 2)
+    }
+
+    func testVersionThreeGraphContractsSurviveDecodeAndRevisionEncoding() throws {
+        let json = #"""
+        {
+          "schemaVersion":3,
+          "objective":"Publish the report",
+          "criteria":["The report is available"],
+          "maxConcurrency":2,
+          "input":{"release":"1.2.3","includeDrafts":false},
+          "inputSchema":{"type":"object","required":["release"],"properties":{"release":{"type":"string"},"includeDrafts":{"type":"boolean"}}},
+          "nodes":[
+            {"id":"collect","instructions":"","capability":"function",
+             "function":"release.collect","arguments":{"limit":10},
+             "inputSchema":{"type":"object"},"outputSchema":{"type":"object","required":["notes"]},
+             "dependsOn":[],"inputs":[],"outputs":["notes"],"timeoutSeconds":60,"maxAttempts":1},
+            {"id":"review","instructions":"Review the release notes","capability":"agent_session","agentId":"reviewer",
+             "arguments":{"mode":"strict"},
+             "inputSchema":{"type":"object","required":["notes"]},"outputSchema":{"type":"object"},
+             "dependsOn":["collect"],"inputs":["notes"],"outputs":["verdict"],"timeoutSeconds":300,"maxAttempts":2}
+          ],
+          "edges":[
+            {"from":"__input","to":"collect","mappings":[{"fromPointer":"/release","toPointer":"/version"}]},
+            {"from":"collect","to":"review","mappings":[{"fromPointer":"/notes","toPointer":"/notes"}]}
+          ]
+        }
+        """#
+
+        let graph = try JSONDecoder().decode(WorkflowGraph.self, from: Data(json.utf8))
+        let command = WorkflowCommandRequest(
+            action: "revise", commandId: "revise-v3", expectedVersion: 2, graph: graph
+        )
+        let encoded = try JSONValue.parse(JSONEncoder().encode(command))
+        let original = try JSONValue.parse(Data(json.utf8))
+        XCTAssertEqual(encoded["graph"], original, "Editing a revision must preserve the server's contracts and mappings")
     }
 
     func testWorkflowLinkParsesOnlyRushDinoWorkflowURLs() throws {

@@ -1,6 +1,4 @@
 //! Epoch boundaries for conversations and Workflow runs.
-use std::collections::HashSet;
-
 use rushdino_common::models::Message;
 use rushdino_common::Result;
 
@@ -21,27 +19,10 @@ impl crate::engine::AgentEngine {
         .await
     }
 
-    /// The agents a conversation's prompt of this variant lists. Main's leaves out the PMs and
-    /// specialists of Projects, so creating a Project or a specialist is not a pending change of
-    /// Main; a Workflow run's Epoch lists them all, since its nodes may use them.
+    /// Global agent definitions are reusable from every Project and appear in Main's prompt too.
     async fn listed_agents(&self, variant: PromptVariant) -> Vec<AgentTemplate> {
-        let mut agents = self.agent_manager.list();
-        if variant != PromptVariant::Operator {
-            return agents;
-        }
-        match sqlx::query_scalar::<_, String>(
-            "SELECT agent_id FROM project_team_members UNION SELECT agent_id FROM project_pm",
-        )
-        .fetch_all(self.pool.as_ref())
-        .await
-        {
-            Ok(ids) => {
-                let project_agents: HashSet<String> = ids.into_iter().collect();
-                agents.retain(|agent| !project_agents.contains(&agent.name));
-            }
-            Err(error) => tracing::warn!("Project agents are not hidden from Main: {error}"),
-        }
-        agents
+        let _ = variant;
+        self.agent_manager.list()
     }
 
     async fn epoch_snapshot_with(
