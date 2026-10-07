@@ -307,6 +307,7 @@
 .chat-toolbar {
   --toolbar-icon: #7e8085;
   height: 36px;
+  padding-right: 8px;
   background: transparent;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
@@ -315,12 +316,12 @@
   --toolbar-icon: #8b8d93;
 }
 .chat-toolbar-actions {
-  gap: 4px;
+  gap: 2px;
 }
 .quiet-header.chat-toolbar .chat-toolbar-actions button:not(#master-switch) {
   width: 28px;
   height: 28px;
-  margin: 0 4px;
+  margin: 0;
   border-radius: 7px;
 }
 .chat-toolbar .chat-toolbar-actions button[aria-expanded="true"] {
@@ -337,7 +338,8 @@
   height: 26px;
   border-radius: 13px;
   font-weight: 500;
-  gap: 7px;
+  gap: 5px;
+  padding: 0 6px;
   background: transparent;
   color: var(--secondary-foreground);
 }
