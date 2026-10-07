@@ -256,6 +256,266 @@ async fn a_model_tier_is_set_through_the_api_and_reported_with_the_model_it_reso
 }
 
 #[tokio::test]
+async fn team_activity_lists_pages_filters_and_reads_messages_without_mutating_them() {
+    let home =
+        std::env::temp_dir().join(format!("rushdino-team-activity-{}", uuid::Uuid::new_v4()));
+    let app = create_test_app(&home).await;
+    let pool = db::init_pool(&home.join("data.db"))
+        .await
+        .expect("open pool");
+    let rows = [
+        (
+            "page-a",
+            "other",
+            "receiver",
+            "2026-01-01T00:00:00.000Z",
+            "processed",
+            None,
+        ),
+        (
+            "page-b",
+            "someone",
+            "watch",
+            "2026-01-01T00:00:00.000Z",
+            "failed",
+            None,
+        ),
+        (
+            "page-c",
+            "watch",
+            "someone",
+            "2026-01-01T00:00:01.000Z",
+            "failed",
+            None,
+        ),
+        (
+            "detail-parent",
+            "sender",
+            "receiver",
+            "2026-01-01T00:00:02.000Z",
+            "processed",
+            None,
+        ),
+        (
+            "reply-older",
+            "receiver",
+            "sender",
+            "2026-01-01T00:00:03.000Z",
+            "processed",
+            Some("detail-parent"),
+        ),
+        (
+            "reply-newer",
+            "sender",
+            "receiver",
+            "2026-01-01T00:00:04.000Z",
+            "failed",
+            Some("detail-parent"),
+        ),
+        (
+            "busy-processing",
+            "someone",
+            "busy",
+            "2024-01-02T00:00:00.000Z",
+            "processing",
+            None,
+        ),
+        (
+            "busy-pending",
+            "someone",
+            "busy",
+            "2024-01-01T00:00:00.000Z",
+            "pending",
+            None,
+        ),
+    ];
+    for (id, from, to, created_at, state, reply_to) in rows {
+        sqlx::query(
+            "INSERT INTO agent_messages (id, from_agent, to_agent, content, read, state, reply_to_message_id, failure_reason, created_at, queue_key) \
+             VALUES (?, ?, ?, ?, 0, ?, ?, NULL, ?, ?)",
+        )
+        .bind(id)
+        .bind(from)
+        .bind(to)
+        .bind(format!("content for {id}"))
+        .bind(state)
+        .bind(reply_to)
+        .bind(created_at)
+        .bind(to)
+        .execute(&pool)
+        .await
+        .expect("seed activity message");
+    }
+    sqlx::query(
+        "INSERT INTO agent_messages (id, from_agent, to_agent, content, read, state, reply_to_message_id, failure_reason, created_at, queue_key) \
+         VALUES ('many-parent', 'sender', 'receiver', 'parent', 0, 'processed', NULL, NULL, '2025-01-01T00:00:00.000Z', 'receiver')",
+    )
+    .execute(&pool)
+    .await
+    .expect("seed parent with many replies");
+    for index in 0..101 {
+        let id = format!("many-reply-{index:03}");
+        sqlx::query(
+            "INSERT INTO agent_messages (id, from_agent, to_agent, content, read, state, reply_to_message_id, failure_reason, created_at, queue_key) \
+             VALUES (?, 'receiver', 'sender', 'reply', 0, 'processed', 'many-parent', NULL, '2025-01-02T00:00:00.000Z', 'sender')",
+        )
+        .bind(id)
+        .execute(&pool)
+        .await
+        .expect("seed bounded reply list");
+    }
+
+    let (_, first) = send_json(&app, Method::GET, "/api/team-activity?limit=5", json!({})).await;
+    assert_eq!(
+        first["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        [
+            "reply-newer",
+            "reply-older",
+            "detail-parent",
+            "page-c",
+            "page-b"
+        ]
+    );
+    let next_cursor = first["nextCursor"]
+        .as_str()
+        .expect("a second page should be available")
+        .to_owned();
+    let (_, second) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/team-activity?limit=5&before={next_cursor}"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(
+        second["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        [
+            "page-a",
+            "many-reply-100",
+            "many-reply-099",
+            "many-reply-098",
+            "many-reply-097"
+        ]
+    );
+
+    let (_, default_page) = send_json(&app, Method::GET, "/api/team-activity", json!({})).await;
+    assert_eq!(default_page["items"].as_array().unwrap().len(), 50);
+    assert!(default_page["nextCursor"].is_string());
+
+    let (_, filtered) = send_json(
+        &app,
+        Method::GET,
+        "/api/team-activity?agent=watch&state=failed",
+        json!({}),
+    )
+    .await;
+    assert_eq!(
+        filtered["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["page-c", "page-b"]
+    );
+    assert_eq!(filtered["nextCursor"], Value::Null);
+    assert_eq!(filtered["items"][0]["from_agent"], "watch");
+    assert_eq!(filtered["items"][1]["to_agent"], "watch");
+
+    for (state, id) in [
+        ("processing", "busy-processing"),
+        ("pending", "busy-pending"),
+    ] {
+        let (_, status_filtered) = send_json(
+            &app,
+            Method::GET,
+            &format!("/api/team-activity?agent=busy&state={state}"),
+            json!({}),
+        )
+        .await;
+        assert_eq!(status_filtered["items"].as_array().unwrap().len(), 1);
+        assert_eq!(status_filtered["items"][0]["id"], id);
+    }
+
+    let (status, detail) = send_json(
+        &app,
+        Method::GET,
+        "/api/team-activity/detail-parent",
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(detail["message"]["id"], "detail-parent");
+    assert_eq!(
+        detail["replies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["reply-older", "reply-newer"]
+    );
+    assert_eq!(detail["repliesTruncated"], false);
+    assert_eq!(detail["message"]["read"], false);
+
+    let (_, bounded_detail) = send_json(
+        &app,
+        Method::GET,
+        "/api/team-activity/many-parent",
+        json!({}),
+    )
+    .await;
+    assert_eq!(bounded_detail["replies"].as_array().unwrap().len(), 100);
+    assert_eq!(bounded_detail["replies"][0]["id"], "many-reply-000");
+    assert_eq!(bounded_detail["replies"][99]["id"], "many-reply-099");
+    assert_eq!(bounded_detail["repliesTruncated"], true);
+
+    for uri in [
+        "/api/team-activity?limit=0",
+        "/api/team-activity?limit=101",
+        "/api/team-activity?state=unknown",
+        "/api/team-activity?before=not-a-cursor",
+    ] {
+        let (status, _) = send_json(&app, Method::GET, uri, json!({})).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}");
+    }
+    let (status, _) = send_json(&app, Method::GET, "/api/team-activity/missing", json!({})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let unchanged: Vec<(String, i32, String)> = sqlx::query_as(
+        "SELECT id, read, state FROM agent_messages WHERE id NOT LIKE 'many-%' ORDER BY id",
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("read stored state after GET requests");
+    assert_eq!(
+        unchanged,
+        [
+            ("busy-pending".to_owned(), 0, "pending".to_owned()),
+            ("busy-processing".to_owned(), 0, "processing".to_owned()),
+            ("detail-parent".to_owned(), 0, "processed".to_owned()),
+            ("page-a".to_owned(), 0, "processed".to_owned()),
+            ("page-b".to_owned(), 0, "failed".to_owned()),
+            ("page-c".to_owned(), 0, "failed".to_owned()),
+            ("reply-newer".to_owned(), 0, "failed".to_owned()),
+            ("reply-older".to_owned(), 0, "processed".to_owned()),
+        ]
+    );
+
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[tokio::test]
 async fn create_rejects_an_existing_agent_id() {
     let home = std::env::temp_dir().join(format!("rushdino-team-dup-{}", uuid::Uuid::new_v4()));
     let app = create_test_app(&home).await;

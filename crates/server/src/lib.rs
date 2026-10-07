@@ -250,6 +250,14 @@ pub async fn build_app_with_state(
             get(routes::agents::list_agents).post(routes::agent_team::persist_agent),
         )
         .route(
+            "/api/team-activity",
+            get(routes::team_activity::list_team_activity),
+        )
+        .route(
+            "/api/team-activity/:id",
+            get(routes::team_activity::get_team_activity_message),
+        )
+        .route(
             "/api/agents/progress",
             get(routes::agent_progress::get_agent_progress),
         )

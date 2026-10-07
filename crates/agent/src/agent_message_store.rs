@@ -182,6 +182,53 @@ impl AgentMessageStore {
         rows.into_iter().map(Self::map_row).collect()
     }
 
+    pub(crate) async fn list_page(
+        &self,
+        limit: i64,
+        before: Option<(&str, &str)>,
+        agent: Option<&str>,
+        state: Option<AgentMessageState>,
+    ) -> Result<Vec<AgentMessage>> {
+        let rows = sqlx::query(
+            "SELECT id, from_agent, to_agent, content, read, created_at, state, reply_to_message_id, failure_reason \
+             FROM agent_messages \
+             WHERE (?1 IS NULL OR created_at < ?1 OR (created_at = ?1 AND id < ?2)) \
+               AND (?3 IS NULL OR from_agent = ?3 OR to_agent = ?3) \
+               AND (?4 IS NULL OR state = ?4) \
+             ORDER BY created_at DESC, id DESC LIMIT ?5",
+        )
+        .bind(before.map(|(created_at, _)| created_at))
+        .bind(before.map(|(_, id)| id))
+        .bind(agent)
+        .bind(state.map(AgentMessageState::as_str))
+        .bind(limit)
+        .fetch_all(self.pool.as_ref())
+        .await?;
+
+        rows.into_iter().map(Self::map_row).collect()
+    }
+
+    pub(crate) async fn replies(&self, message_id: &str) -> Result<(Vec<AgentMessage>, bool)> {
+        const REPLY_LIMIT: i64 = 100;
+        let rows = sqlx::query(
+            "SELECT id, from_agent, to_agent, content, read, created_at, state, reply_to_message_id, failure_reason \
+             FROM agent_messages WHERE reply_to_message_id = ?1 \
+             ORDER BY created_at ASC, id ASC LIMIT ?2",
+        )
+        .bind(message_id)
+        .bind(REPLY_LIMIT + 1)
+        .fetch_all(self.pool.as_ref())
+        .await?;
+
+        let truncated = rows.len() > REPLY_LIMIT as usize;
+        let replies = rows
+            .into_iter()
+            .take(REPLY_LIMIT as usize)
+            .map(Self::map_row)
+            .collect::<Result<Vec<_>>>()?;
+        Ok((replies, truncated))
+    }
+
     pub async fn claim_next_pending(&self, agent_name: &str) -> Result<Option<AgentMessage>> {
         let row = sqlx::query(
             "SELECT id FROM agent_messages \

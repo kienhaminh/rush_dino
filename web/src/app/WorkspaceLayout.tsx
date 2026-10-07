@@ -176,6 +176,11 @@ function WorkspaceShell() {
                   <SidebarMenu>
                     {nav("/projects", "Projects", <QuietIcon name="folder" />)}
                     {nav("/agents", "Agents", <QuietIcon name="agents" />)}
+                    {nav(
+                      "/team-activity",
+                      "Team Activity",
+                      <QuietIcon name="trace" />,
+                    )}
                   </SidebarMenu>
                 </SidebarGroupContent>
               </SidebarGroup>
@@ -262,6 +267,7 @@ function WorkspaceShell() {
                 {
                   projects: "Projects",
                   agents: "Agents",
+                  "team-activity": "Team Activity",
                   settings: "Settings",
                 } as Record<string, string>
               )[page] ?? "RushDino"}

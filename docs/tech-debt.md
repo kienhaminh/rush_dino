@@ -56,3 +56,7 @@ Not worth porting: the approval and Decisions screens, `AppIcon`, the 3D knowled
 
 - **JSON contracts use a bounded subset of JSON Schema.** Unsupported keywords are rejected at admission; references and combinators require a deliberate validator extension and compatibility tests.
 - **Registered functions are read-only.** `json.identity`, `library.read` and `library.search` are available. Managed-document writes and arbitrary custom function registration need their own effect/recovery contract before admission.
+
+## Team visibility
+
+- **Team Activity covers inbox exchanges.** Isolated Workflow agent sessions cannot send team messages; their execution is visible in traces and Background work rather than the communication feed. A unified view linking inbox handoffs to runs, Project sessions and Workflow attempts is still missing.

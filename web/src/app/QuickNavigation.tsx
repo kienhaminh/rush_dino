@@ -21,6 +21,11 @@ export function QuickNavigation({
     { label: "Dino", detail: "Main conversation", to: "/chat" },
     { label: "Projects", detail: "Workspace", to: "/projects" },
     { label: "Agents", detail: "Workspace", to: "/agents" },
+    {
+      label: "Team Activity",
+      detail: "Agent communication",
+      to: "/team-activity",
+    },
     { label: "General", detail: "Settings", to: "/settings" },
     {
       label: "Providers",

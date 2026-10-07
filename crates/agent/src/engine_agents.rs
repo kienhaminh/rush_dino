@@ -6,6 +6,35 @@ use crate::{
 };
 
 impl crate::engine::AgentEngine {
+    pub async fn list_team_activity_messages(
+        &self,
+        limit: i64,
+        before: Option<(&str, &str)>,
+        agent: Option<&str>,
+        state: Option<crate::agent_message_store::AgentMessageState>,
+    ) -> Result<Vec<crate::agent_message_store::AgentMessage>> {
+        self.message_store
+            .list_page(limit, before, agent, state)
+            .await
+    }
+
+    pub async fn get_team_activity_message(
+        &self,
+        message_id: &str,
+    ) -> Result<
+        Option<(
+            crate::agent_message_store::AgentMessage,
+            Vec<crate::agent_message_store::AgentMessage>,
+            bool,
+        )>,
+    > {
+        let Some(message) = self.message_store.get(message_id).await? else {
+            return Ok(None);
+        };
+        let (replies, replies_truncated) = self.message_store.replies(message_id).await?;
+        Ok(Some((message, replies, replies_truncated)))
+    }
+
     pub fn list_agent_templates(&self) -> Vec<AgentTemplate> {
         crate::team_ops::list_teammates(&self.agent_manager)
     }
