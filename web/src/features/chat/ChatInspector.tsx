@@ -183,34 +183,22 @@ export function ChatInspector({
           >
             {identityFiles.map((item) => {
               const file = files.find((entry) => entry.name === item.file);
-              const preview = file?.content
-                .split("\n")
-                .map((line) => line.replace(/^#+\s*/, "").trim())
-                .find(Boolean);
               return (
-                <div key={item.file} className="flex flex-col gap-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <b>{item.label}</b>
-                    <span className="flex items-center gap-2">
-                      <span className="text-xs text-muted-foreground">
-                        {item.file}
-                      </span>
-                      <Button
-                        variant="ghost"
-                        size="icon-xs"
-                        aria-label={`Edit ${item.file}`}
-                        title={`Edit ${item.file}`}
-                        disabled={!file}
-                        onClick={() => file && setEditing(file)}
-                      >
-                        <QuietIcon name="pen" size={12} />
-                      </Button>
-                    </span>
-                  </div>
-                  <div className="text-sm text-muted-foreground">
-                    {preview ||
-                      (file?.exists ? "Empty file" : "Not created yet")}
-                  </div>
+                <div
+                  key={item.file}
+                  className="flex items-center justify-between gap-2"
+                >
+                  <b>{item.label}</b>
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label={`Edit ${item.label}`}
+                    title={`Edit ${item.label}`}
+                    disabled={!file}
+                    onClick={() => file && setEditing(file)}
+                  >
+                    <QuietIcon name="pen" size={12} />
+                  </Button>
                 </div>
               );
             })}

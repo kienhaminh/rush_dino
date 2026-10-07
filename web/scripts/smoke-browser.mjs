@@ -296,7 +296,7 @@ try {
     pass(
       "Sidebar, page search and live autonomy controls work across navigation and reload",
     );
-    await click("Edit SOUL.md");
+    await click("Edit Soul");
     await input(
       'dialog textarea[name="content"]',
       "# Dino\n\nWeb smoke identity.",
@@ -305,10 +305,10 @@ try {
     await wait("!document.querySelector('dialog')", "identity editor saved");
     await send("Page.reload");
     await wait(
-      "!!document.querySelector('button[aria-label=\"Edit SOUL.md\"]')",
+      "!!document.querySelector('button[aria-label=\"Edit Soul\"]')",
       "inspector reload",
     );
-    await click("Edit SOUL.md");
+    await click("Edit Soul");
     await wait(
       "document.querySelector('dialog textarea')?.value.includes('Web smoke identity.')",
       "identity persisted",
