@@ -16,13 +16,7 @@ const subscribeVisibility = (notify: () => void) => {
   return () => document.removeEventListener("visibilitychange", notify);
 };
 
-export function AgentAvatar({
-  id,
-  size = 44,
-}: {
-  id: string;
-  size?: number;
-}) {
+export function AgentAvatar({ id, size = 44 }: { id: string; size?: number }) {
   const avatar = useQuery({
     queryKey: agentKeys.avatar(id),
     queryFn: ({ signal }) => agentsApi.avatar(id, signal),
@@ -53,9 +47,11 @@ function Fallback({ size }: { size: number }) {
 export function LottieAvatar({
   data,
   size,
+  framed = true,
 }: {
   data: Record<string, unknown>;
   size: number;
+  framed?: boolean;
 }) {
   const container = useRef<HTMLSpanElement>(null);
   const player = useRef<AnimationItem | null>(null);
@@ -112,17 +108,22 @@ export function LottieAvatar({
   return (
     <span
       aria-hidden="true"
-      className="relative block shrink-0 rounded-xl bg-muted"
+      className={
+        framed
+          ? "relative block shrink-0 rounded-xl bg-muted"
+          : "relative block shrink-0"
+      }
       style={{ width: size, height: size }}
     >
-      {!ready && <Fallback size={size} />}
+      {!ready &&
+        (framed ? <Fallback size={size} /> : <MascotAvatar size={size} />)}
       <span
         ref={container}
         data-agent-avatar="lottie"
-        data-playing={
-          ready && size >= 36 && !reduceMotion && visible && inView
+        data-playing={ready && size >= 36 && !reduceMotion && visible && inView}
+        className={
+          framed ? "absolute inset-[6%] block" : "absolute inset-0 block"
         }
-        className="absolute inset-[6%] block"
         style={{ opacity: ready ? 1 : 0 }}
       />
     </span>

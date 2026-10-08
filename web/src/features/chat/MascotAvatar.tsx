@@ -1,5 +1,4 @@
 import { cn } from "@/lib/utils";
-import { Badge } from "@/components/ui/badge";
 
 export function MascotAvatar({
   size = 56,
@@ -179,16 +178,5 @@ export function MascotAvatar({
         </g>
       </g>
     </svg>
-  );
-}
-
-export function ChatMascotHeader({ compact = false }: { compact?: boolean }) {
-  return (
-    <div
-      className={compact ? "flex shrink-0 items-center gap-2" : "chat-mascot"}
-    >
-      <MascotAvatar size={compact ? 44 : 56} />
-      <Badge variant="secondary">Dino</Badge>
-    </div>
   );
 }

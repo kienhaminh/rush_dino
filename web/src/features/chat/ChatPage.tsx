@@ -44,7 +44,7 @@ import { AsyncContent, ErrorNotice } from "../../components/AsyncContent";
 import { AutonomyBanner, WorkspaceControls } from "../../app/WorkspaceControls";
 import type { WorkspaceContext } from "../../app/WorkspaceLayout";
 import { useChat } from "./useChat";
-import { ChatMascotHeader } from "./MascotAvatar";
+import { ChatMascotHeader } from "./ChatMascotHeader";
 import { EmptyChatState } from "./EmptyChatState";
 import { AgentTurn, FailureBubble, UserTurn, WorkingBubble } from "./TurnView";
 import { QuestionForm } from "./QuestionForm";

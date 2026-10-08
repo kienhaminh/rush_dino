@@ -396,7 +396,7 @@
   align-items: center;
   gap: 2px;
 }
-.chat-mascot > svg {
+.chat-mascot > span {
   flex: none;
   filter: drop-shadow(0 2px 5px rgb(0 0 0 / 22%));
 }
