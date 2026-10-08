@@ -577,34 +577,28 @@ function SpecDetailContent({
     <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="flex flex-col gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            {detail.retiredAt ? (
-              <Badge variant="secondary">Retired</Badge>
-            ) : null}
-            {detail.revisions.some(
-              (revision) => revision.state === "submitted",
-            ) ? (
-              <Badge variant="outline">Awaiting approval</Badge>
-            ) : null}
-            {detail.revisions.some((revision) => revision.state === "draft") ? (
-              <Badge variant="secondary">Draft</Badge>
-            ) : null}
-            {approved ? (
-              <Badge variant="secondary">
-                {detail.retiredAt ? "Last approved" : "Current"} r
-                {approved.number}
-              </Badge>
-            ) : null}
-            {detail.drift.length ? (
-              <Badge variant="destructive">
-                Drift ×
-                {detail.drift.reduce(
-                  (count, issue) => count + issue.occurrences,
-                  0,
-                )}
-              </Badge>
-            ) : null}
-          </div>
+          {detail.retiredAt || approved || detail.drift.length ? (
+            <div className="flex flex-wrap items-center gap-2">
+              {detail.retiredAt ? (
+                <Badge variant="secondary">Retired</Badge>
+              ) : null}
+              {approved ? (
+                <Badge variant="secondary">
+                  {detail.retiredAt ? "Last approved" : "Current"} r
+                  {approved.number}
+                </Badge>
+              ) : null}
+              {detail.drift.length ? (
+                <Badge variant="destructive">
+                  Drift ×
+                  {detail.drift.reduce(
+                    (count, issue) => count + issue.occurrences,
+                    0,
+                  )}
+                </Badge>
+              ) : null}
+            </div>
+          ) : null}
           <p className="break-all font-mono text-xs text-muted-foreground">
             {detail.path}
           </p>
@@ -638,7 +632,7 @@ function SpecDetailContent({
         </Alert>
       ) : null}
 
-      {detail.revisions.length ? (
+      {detail.revisions.length > 1 ? (
         <Tabs
           value={activeRevision?.id ?? ""}
           onValueChange={(value) => onRevisionChange(String(value))}
@@ -659,10 +653,16 @@ function SpecDetailContent({
           </div>
           {detail.revisions.map((revision) => (
             <TabsContent value={revision.id} key={revision.id} className="mt-4">
-              <RevisionContent revision={revision} approved={approved} />
+              <RevisionContent
+                revision={revision}
+                approved={approved}
+                showState={false}
+              />
             </TabsContent>
           ))}
         </Tabs>
+      ) : activeRevision ? (
+        <RevisionContent revision={activeRevision} approved={approved} />
       ) : (
         <Empty className="rounded-lg border border-dashed p-5">
           <EmptyHeader>
@@ -680,9 +680,11 @@ function SpecDetailContent({
 function RevisionContent({
   revision,
   approved,
+  showState = true,
 }: {
   revision: SpecRevision;
   approved: SpecRevision | undefined;
+  showState?: boolean;
 }) {
   const isSubmitted = revision.state === "submitted";
   const hasProposal =
@@ -695,11 +697,15 @@ function RevisionContent({
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-2">
-        <Badge
-          variant={revision.state === "rejected" ? "destructive" : "secondary"}
-        >
-          {revisionStateLabel(revision)}
-        </Badge>
+        {showState ? (
+          <Badge
+            variant={
+              revision.state === "rejected" ? "destructive" : "secondary"
+            }
+          >
+            {revisionStateLabel(revision)}
+          </Badge>
+        ) : null}
         {revision.baseNumber !== null ? (
           <span className="text-xs text-muted-foreground">
             Based on r{revision.baseNumber}

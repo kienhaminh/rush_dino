@@ -61,7 +61,7 @@ Not worth porting: the approval and Decisions screens, `AppIcon`, the 3D knowled
 
 The web Project now follows Overview, Workflows, Library and Activity, with the native header (Link Workflow and Project Chat actions) and compact two-column Overview (work on the left, cap and folders on the right). Overview
 exposes live Specs and links to Library, where operators read draft/current
-revisions and decide submitted revisions through the existing Spec lifecycle.
+revisions and decide submitted revisions through the existing Spec lifecycle. Revision state appears once rather than repeating Draft in the summary, history tab and metadata.
 Uploaded documents open their bounded extracted text through the authenticated
 Project upload reader. Draft editing/submission stays agent-owned; rich-file
 extraction/upload stays native. Generic Library document browsing and Knowledge

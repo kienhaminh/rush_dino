@@ -511,6 +511,13 @@ try {
       `document.querySelector('[role="dialog"]')?.textContent.includes('Draft')`,
       "draft status",
     );
+    assert.equal(
+      await evaluate(
+        `[...document.querySelectorAll('[role="dialog"] *')].filter(node => node.checkVisibility() && node.children.length === 0 && node.textContent.trim() === 'Draft').length`,
+      ),
+      1,
+      "A single-revision Spec shows its Draft state once",
+    );
     const renderedHeadings = await evaluate(
       `[...document.querySelectorAll('[role="dialog"] h1, [role="dialog"] h2, [role="dialog"] h3')].map(node => node.textContent.trim())`,
     );
