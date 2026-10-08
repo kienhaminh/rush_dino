@@ -5,13 +5,6 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -40,6 +33,8 @@ import {
   type SpecRevision,
   type SpecSummary,
 } from "./specs-api";
+
+import "./ProjectSpecs.css";
 
 type ProjectSpecsProps = {
   projectId: string;
@@ -121,10 +116,18 @@ function ProjectSpecsPanel({
   const failedWithoutData = specsQuery.isError && !specsQuery.data;
 
   return (
-    <Card className="min-w-0">
-      <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+    <section
+      className={`project-specs${compact ? " is-compact" : ""}`}
+      aria-labelledby={
+        compact ? "overview-specs-heading" : "library-specs-heading"
+      }
+    >
+      <header className="project-specs-header">
         <div className="grid gap-1">
-          <CardTitle className="flex flex-wrap items-center gap-2">
+          <h2
+            id={compact ? "overview-specs-heading" : "library-specs-heading"}
+            className="flex flex-wrap items-center gap-2"
+          >
             Specs
             <Badge variant="secondary">{specs.length}</Badge>
             {specsQuery.isFetching && specsQuery.data ? (
@@ -132,10 +135,13 @@ function ProjectSpecsPanel({
                 Refreshing…
               </span>
             ) : null}
-          </CardTitle>
-          <CardDescription>
-            Living behavior documents managed through agent-authored revisions.
-          </CardDescription>
+          </h2>
+          {!compact ? (
+            <p className="text-xs text-muted-foreground">
+              Living behavior documents managed through agent-authored
+              revisions.
+            </p>
+          ) : null}
         </div>
         {compact && onOpenLibrary ? (
           <Button
@@ -147,9 +153,9 @@ function ProjectSpecsPanel({
             Open in Library
           </Button>
         ) : null}
-      </CardHeader>
+      </header>
 
-      <CardContent className="flex min-w-0 flex-col gap-4">
+      <div className="flex min-w-0 flex-col gap-3">
         {specsQuery.isPending ? (
           <SpecsLoading compact={compact} />
         ) : failedWithoutData ? (
@@ -189,27 +195,25 @@ function ProjectSpecsPanel({
             ) : null}
 
             {specs.length === 0 ? (
-              <Empty className="min-h-44 rounded-lg border border-dashed p-5">
-                <EmptyHeader>
-                  <EmptyMedia variant="icon">
-                    <FileText />
-                  </EmptyMedia>
-                  <EmptyTitle>No Specs yet</EmptyTitle>
-                  <EmptyDescription>
-                    Main and the team draft a Spec when a request changes an
-                    area or when you ask them to define its behavior.
-                  </EmptyDescription>
-                </EmptyHeader>
-                {compact && onOpenLibrary ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => onOpenLibrary()}
-                  >
-                    Open in Library
-                  </Button>
-                ) : null}
-              </Empty>
+              compact ? (
+                <p className="text-sm text-muted-foreground">
+                  No Specs yet. Main and the team draft one when a request
+                  changes an area or you ask them to define its behavior.
+                </p>
+              ) : (
+                <Empty className="min-h-44 rounded-lg border border-dashed p-5">
+                  <EmptyHeader>
+                    <EmptyMedia variant="icon">
+                      <FileText />
+                    </EmptyMedia>
+                    <EmptyTitle>No Specs yet</EmptyTitle>
+                    <EmptyDescription>
+                      Main and the team draft a Spec when a request changes an
+                      area or when you ask them to define its behavior.
+                    </EmptyDescription>
+                  </EmptyHeader>
+                </Empty>
+              )
             ) : (
               <>
                 {!compact ? (
@@ -237,16 +241,14 @@ function ProjectSpecsPanel({
                 ) : null}
 
                 {visibleSpecs.length ? (
-                  <div className="divide-y rounded-lg border">
-                    {(compact ? visibleSpecs.slice(0, 5) : visibleSpecs).map(
-                      (spec) => (
-                        <SpecRow
-                          key={spec.slug}
-                          spec={spec}
-                          onOpen={() => openSpec(spec.slug)}
-                        />
-                      ),
-                    )}
+                  <div className="project-spec-list">
+                    {visibleSpecs.map((spec) => (
+                      <SpecRow
+                        key={spec.slug}
+                        spec={spec}
+                        onOpen={() => openSpec(spec.slug)}
+                      />
+                    ))}
                   </div>
                 ) : (
                   <Empty className="min-h-36 rounded-lg border border-dashed p-5">
@@ -258,16 +260,11 @@ function ProjectSpecsPanel({
                     </EmptyHeader>
                   </Empty>
                 )}
-                {compact && visibleSpecs.length > 5 ? (
-                  <p className="text-center text-sm text-muted-foreground">
-                    And {visibleSpecs.length - 5} more Specs in the Library.
-                  </p>
-                ) : null}
               </>
             )}
           </>
         )}
-      </CardContent>
+      </div>
 
       {!compact && selectedSlug ? (
         <SpecReviewDialog
@@ -286,7 +283,7 @@ function ProjectSpecsPanel({
           }
         />
       ) : null}
-    </Card>
+    </section>
   );
 }
 
@@ -332,12 +329,12 @@ function SpecRow({ spec, onOpen }: { spec: SpecSummary; onOpen: () => void }) {
     <Button
       type="button"
       variant="ghost"
-      className="h-auto w-full justify-start rounded-none px-3 py-3 text-left first:rounded-t-lg last:rounded-b-lg hover:bg-muted/50"
+      className="project-spec-row"
       onClick={onOpen}
       aria-label={`Open Spec ${spec.title}`}
     >
       <FileText className="shrink-0 text-muted-foreground" />
-      <span className="flex min-w-0 flex-1 flex-col gap-1">
+      <span className="project-spec-identity">
         <span className="flex min-w-0 flex-wrap items-center gap-2">
           <span
             className={`truncate font-medium ${spec.retiredAt ? "text-muted-foreground" : "text-foreground"}`}
@@ -354,9 +351,7 @@ function SpecRow({ spec, onOpen }: { spec: SpecSummary; onOpen: () => void }) {
             <Badge variant="destructive">Drift ×{spec.drift}</Badge>
           ) : null}
         </span>
-        <span className="truncate font-mono text-xs text-muted-foreground">
-          {spec.slug}
-        </span>
+        <span className="project-spec-slug">{spec.slug}</span>
       </span>
       <span className="shrink-0 text-right text-xs text-muted-foreground">
         {spec.current === null

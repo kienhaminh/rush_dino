@@ -131,6 +131,87 @@ try {
     await evaluate(`location.hash = ${JSON.stringify(path)}`);
     await wait(`!!document.querySelector(${JSON.stringify(selector)})`, path);
   };
+  const assertProjectOverviewLayout = async (projectId) => {
+    const detail = await evaluate(
+      `(async()=>{const r=await fetch('/api/projects/${encodeURIComponent(projectId)}');if(!r.ok)throw new Error(await r.text());return r.json()})()`,
+    );
+    const expectedCounts = {
+      Workflows: detail.workflows.length,
+      Running: detail.workflows.filter((workflow) =>
+        ["queued", "executing", "waiting_for_input", "cancelling"].includes(
+          workflow.state,
+        ),
+      ).length,
+      Completed: detail.workflows.filter(
+        (workflow) => workflow.state === "completed",
+      ).length,
+      Failed: detail.workflows.filter((workflow) => workflow.state === "failed")
+        .length,
+    };
+    const displayedCounts = await evaluate(`(()=>{
+      const group=[...document.querySelectorAll('[aria-label="Workflow counts"]')]
+        .find(node=>node.checkVisibility());
+      if(!group)return null;
+      return [...group.children].map(node=>{
+        const parts=[...node.children].map(child=>child.innerText.trim()).filter(Boolean);
+        return {label:parts[0],value:Number(parts.at(-1))};
+      });
+    })()`);
+    assert.ok(displayedCounts, "Visible workflow counts on Project Overview");
+    assert.deepEqual(
+      Object.fromEntries(
+        displayedCounts.map(({ label, value }) => [label, value]),
+      ),
+      expectedCounts,
+      "Project Overview workflow counts match linked workflow data",
+    );
+
+    const geometry = await evaluate(`(()=>{
+      const visibleHeading=(label)=>[...document.querySelectorAll('h2')]
+        .find(node=>node.textContent.trim()===label&&node.checkVisibility());
+      const workflow=visibleHeading('Workflows')?.closest('section');
+      const cap=visibleHeading('Daily cap')?.closest('section');
+      const folders=visibleHeading('Folders')?.closest('section');
+      const primary=workflow?.parentElement;
+      const rail=cap?.parentElement;
+      if(!workflow||!cap||!folders||!primary||!rail)return null;
+      const rect=(node)=>{const r=node.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height}};
+      const counts=[...document.querySelectorAll('[aria-label="Workflow counts"]')]
+        .find(node=>node.checkVisibility());
+      if(!counts)return null;
+      return {
+        primary:rect(primary),rail:rect(rail),cap:rect(cap),folders:rect(folders),
+        counts:rect(counts),workflow:rect(workflow),
+        viewportWidth:innerWidth,
+        specsVisible:[...primary.querySelectorAll('h2')].some(node=>node.textContent.trim().startsWith('Specs')&&node.checkVisibility()),
+      };
+    })()`);
+    assert.ok(
+      geometry,
+      "Project Overview workflow and rail sections are visible",
+    );
+    assert.ok(
+      geometry.viewportWidth > 1000
+        ? geometry.primary.right <= geometry.rail.left + 1 &&
+            Math.abs(geometry.primary.top - geometry.rail.top) <= 8
+        : geometry.primary.bottom <= geometry.rail.top + 1 &&
+            Math.abs(geometry.primary.left - geometry.rail.left) <= 8,
+      `Project Overview uses its responsive columns at ${geometry.viewportWidth}px: ${JSON.stringify(geometry)}`,
+    );
+    assert.ok(
+      geometry.cap.left >= geometry.rail.left &&
+        geometry.folders.left >= geometry.rail.left,
+      `Daily cap and Folders are inside the right rail: ${JSON.stringify(geometry)}`,
+    );
+    assert.ok(
+      geometry.counts.left >= geometry.primary.left - 1 &&
+        geometry.counts.right <= geometry.primary.right + 1 &&
+        geometry.counts.top < geometry.workflow.top,
+      `Workflow counts are above the workflow summary in the primary column: ${JSON.stringify(geometry)}`,
+    );
+    assert.ok(geometry.specsVisible, "Compact Specs summary is visible");
+    return geometry;
+  };
   const screenshot = async (name) => {
     let result;
     try {
@@ -303,12 +384,144 @@ try {
       ),
       "Project overview shows the draft title and state",
     );
+    await assertProjectOverviewLayout(projectId);
+    await screenshot("project-documents-overview-draft");
+    await click("Project settings");
+    await wait(
+      `!!document.querySelector('[role="dialog"] input[name="name"]')`,
+      "Project settings editor",
+    );
+    assert.equal(
+      await evaluate(
+        `document.querySelector('[role="dialog"] input[name="name"]')?.value`,
+      ),
+      "Web smoke documents",
+      "Project settings opens the existing project in the editor",
+    );
+    await click("Cancel");
+    await wait(
+      "!document.querySelector('[role=\"dialog\"]')",
+      "close Project settings",
+    );
+    await click("Edit");
+    await wait(
+      `!!document.querySelector('[role="dialog"] input[name="dailyUsdCap"]')`,
+      "Daily cap editor",
+    );
+    await click("Cancel");
+    await wait(
+      "!document.querySelector('[role=\"dialog\"]')",
+      "close Daily cap editor",
+    );
+    pass(
+      "Project settings and Daily cap Edit open the existing project editor",
+    );
     await click(`Open Spec ${specTitle}`);
     await wait(
       `location.hash.includes('tab=library') && document.querySelector('[role="dialog"]')?.textContent.includes('${specMarker}') && document.querySelector('[role="dialog"]')?.textContent.includes('Draft')`,
       "overview opens the persisted draft in the Library",
     );
     pass("Overview discovery opens the same persisted Spec in the Library");
+    await send("Input.dispatchKeyEvent", {
+      type: "keyDown",
+      key: "Escape",
+      code: "Escape",
+    });
+    await wait(
+      "!document.querySelector('[role=\"dialog\"]')",
+      "close draft before mobile Overview",
+    );
+    await send("Emulation.setDeviceMetricsOverride", {
+      width: 390,
+      height: 844,
+      deviceScaleFactor: 1,
+      mobile: true,
+    });
+    await click("Overview");
+    await wait(
+      `(()=>{const tabs=[...document.querySelectorAll('[role="tab"]')];const overview=tabs.find(node=>node.textContent.trim()==='Overview');const library=tabs.find(node=>node.textContent.trim()==='Library');return location.hash.includes('tab=overview')&&overview?.getAttribute('aria-selected')==='true'&&overview?.hasAttribute('data-active')&&!library?.hasAttribute('data-active')&&library?.getAttribute('aria-selected')==='false'&&document.body.textContent.includes('${specTitle}')&&[...document.querySelectorAll('h2')].some(node=>node.textContent.trim().startsWith('Specs')&&node.checkVisibility())})()`,
+      "mobile Overview selection and seeded draft",
+    );
+    assert.ok(
+      await evaluate(
+        "document.documentElement.scrollWidth <= window.innerWidth",
+      ),
+      "Project Overview fits the mobile viewport without horizontal overflow",
+    );
+    const overviewViewport = await evaluate(`(()=>{
+      const panel=[...document.querySelectorAll('[role="tabpanel"]')]
+        .find(node=>node.checkVisibility());
+      if(!panel)return null;
+      return {clientWidth:panel.clientWidth,scrollWidth:panel.scrollWidth};
+    })()`);
+    assert.ok(
+      overviewViewport &&
+        overviewViewport.scrollWidth <= overviewViewport.clientWidth + 1,
+      `Project Overview content does not scroll horizontally on mobile: ${JSON.stringify(overviewViewport)}`,
+    );
+    await assertProjectOverviewLayout(projectId);
+    await screenshot("project-documents-mobile-overview-draft");
+    pass(
+      "Mobile Overview shows the persisted draft without horizontal overflow",
+    );
+    await click("Project settings");
+    await wait(
+      `!!document.querySelector('[role="dialog"] input[name="name"]')`,
+      "mobile Project settings editor",
+    );
+    const settingsDialog = await evaluate(`(()=>{
+      const dialog=document.querySelector('[role="dialog"][data-slot="dialog-content"]');
+      if(!dialog)return null;
+      const rect=dialog.getBoundingClientRect();
+      return {left:rect.left,right:rect.right,clientWidth:dialog.clientWidth,scrollWidth:dialog.scrollWidth};
+    })()`);
+    assert.ok(
+      settingsDialog &&
+        settingsDialog.left >= 0 &&
+        settingsDialog.right <= 390 &&
+        settingsDialog.scrollWidth <= settingsDialog.clientWidth + 1,
+      `Mobile Project settings fits without horizontal scrolling: ${JSON.stringify(settingsDialog)}`,
+    );
+    await click("Cancel");
+    await wait(
+      "!document.querySelector('[role=\"dialog\"]')",
+      "close mobile Project settings editor",
+    );
+    await send("Emulation.setDeviceMetricsOverride", {
+      width: 768,
+      height: 844,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    assert.ok(
+      await evaluate(
+        "document.documentElement.scrollWidth <= window.innerWidth",
+      ),
+      "Project Overview fits a narrow desktop viewport without horizontal overflow",
+    );
+    const narrowOverview = await evaluate(`(()=>{
+      const panel=[...document.querySelectorAll('[role="tabpanel"]')]
+        .find(node=>node.checkVisibility());
+      if(!panel)return null;
+      return {clientWidth:panel.clientWidth,scrollWidth:panel.scrollWidth};
+    })()`);
+    assert.ok(
+      narrowOverview &&
+        narrowOverview.scrollWidth <= narrowOverview.clientWidth + 1,
+      `Project Overview content does not scroll horizontally at 768px: ${JSON.stringify(narrowOverview)}`,
+    );
+    await assertProjectOverviewLayout(projectId);
+    await send("Emulation.setDeviceMetricsOverride", {
+      width: 1180,
+      height: 780,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await click(`Open Spec ${specTitle}`);
+    await wait(
+      `document.querySelector('[role="dialog"]')?.textContent.includes('${specMarker}') && document.querySelector('[role="dialog"]')?.textContent.includes('Draft')`,
+      "reopen the draft after mobile Overview",
+    );
 
     await projectRun(
       "web-smoke-project-documents-submit",
@@ -533,6 +746,15 @@ try {
       "Upload text dialog fits the mobile viewport",
     );
     await screenshot("project-documents-mobile");
+    await send("Input.dispatchKeyEvent", {
+      type: "keyDown",
+      key: "Escape",
+      code: "Escape",
+    });
+    await wait(
+      "!document.querySelector('[role=\"dialog\"]')",
+      "close upload text",
+    );
     pass("Project Library and read-only upload dialog fit a mobile viewport");
 
     await writeFile(
@@ -974,10 +1196,10 @@ try {
     await input('[role="dialog"] input[name="dailyUsdCap"]', "1.25");
     await click("Create project");
     await wait(
-      `!!document.querySelector('.detail-section') && document.querySelector('h1')?.textContent === 'Web smoke project'`,
-      "new project detail",
+      `document.querySelector('h1')?.textContent === 'Web smoke project' && !!document.querySelector('[aria-label="Workflow counts"]') && [...document.querySelectorAll('h2')].some(node => node.textContent.trim() === 'Daily cap' && node.checkVisibility())`,
+      "new project Overview",
     );
-    await click("Edit project");
+    await click("Project settings");
     await input('[role="dialog"] input[name="name"]', "Web smoke updated");
     await click("Save changes");
     await wait(
@@ -991,7 +1213,12 @@ try {
     );
     await screenshot("project-detail");
     pass("Project create/edit/cap persists through browser reload");
-    await click("Delete");
+    await click("Project settings");
+    await wait(
+      `!![...document.querySelectorAll('[role="dialog"] button')].find(node => node.textContent.trim() === 'Delete project…' && node.checkVisibility())`,
+      "delete action in Project settings",
+    );
+    await click("Delete project…");
     await click("Delete project");
     await wait(
       `document.querySelector('h1')?.textContent === 'Projects' && !document.querySelector('[role="dialog"]')`,

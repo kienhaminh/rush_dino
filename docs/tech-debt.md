@@ -59,7 +59,7 @@ Not worth porting: the approval and Decisions screens, `AppIcon`, the 3D knowled
 
 ## Project document visibility
 
-The web Project now follows Overview, Workflows, Library and Activity. Overview
+The web Project now follows Overview, Workflows, Library and Activity, with the native header and compact two-column Overview (work on the left, cap and folders on the right). Overview
 exposes live Specs and links to Library, where operators read draft/current
 revisions and decide submitted revisions through the existing Spec lifecycle.
 Uploaded documents open their bounded extracted text through the authenticated

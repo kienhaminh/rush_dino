@@ -63,6 +63,10 @@ function WorkspaceShell() {
     retry: false,
   });
   const page = (location.pathname.split("/")[1] || "chat").toLowerCase();
+  const activeProject = projects.data?.items.find(
+    (project) =>
+      location.pathname === `/projects/${encodeURIComponent(project.id)}`,
+  );
   const isChat = page === "chat";
   const isSettings = page === "settings";
   const settingsSection =
@@ -262,16 +266,28 @@ function WorkspaceShell() {
                 className="size-4 text-muted-foreground"
               />
             ) : null}
-            <span className="text-sm font-semibold">
-              {(
-                {
-                  projects: "Projects",
-                  agents: "Agents",
-                  "team-activity": "Team Activity",
-                  settings: "Settings",
-                } as Record<string, string>
-              )[page] ?? "RushDino"}
+            <span className="min-w-0 truncate text-sm font-semibold">
+              {activeProject ? (
+                <Link to="/projects">Projects</Link>
+              ) : (
+                ((
+                  {
+                    projects: "Projects",
+                    agents: "Agents",
+                    "team-activity": "Team Activity",
+                    settings: "Settings",
+                  } as Record<string, string>
+                )[page] ?? "RushDino")
+              )}
             </span>
+            {activeProject ? (
+              <>
+                <span className="text-muted-foreground">/</span>
+                <span className="min-w-0 truncate text-sm font-semibold">
+                  {activeProject.name}
+                </span>
+              </>
+            ) : null}
             {isSettings && (
               <span className="text-muted-foreground">
                 / {settingsSection === "providers" ? "Providers" : "General"}

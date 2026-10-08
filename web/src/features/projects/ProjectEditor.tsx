@@ -17,9 +17,11 @@ import type { Project } from "./api";
 export function ProjectEditor({
   project,
   onClose,
+  onDelete,
 }: {
   project?: Project;
   onClose: () => void;
+  onDelete?: () => void;
 }) {
   const client = useQueryClient();
   const navigate = useNavigate();
@@ -104,22 +106,34 @@ export function ProjectEditor({
           </Field>
         </FieldGroup>
         <ErrorNotice error={mutation.error} />
-        <div className="flex justify-end gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            disabled={mutation.isPending}
-            onClick={onClose}
-          >
-            Cancel
-          </Button>
-          <Button type="submit" disabled={mutation.isPending}>
-            {mutation.isPending
-              ? "Saving…"
-              : project
-                ? "Save changes"
-                : "Create project"}
-          </Button>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {onDelete ? (
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={mutation.isPending}
+              onClick={onDelete}
+            >
+              Delete project…
+            </Button>
+          ) : null}
+          <div className="ml-auto flex justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={mutation.isPending}
+              onClick={onClose}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" disabled={mutation.isPending}>
+              {mutation.isPending
+                ? "Saving…"
+                : project
+                  ? "Save changes"
+                  : "Create project"}
+            </Button>
+          </div>
         </div>
       </form>
     </Modal>
