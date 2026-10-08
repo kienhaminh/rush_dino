@@ -4,9 +4,13 @@ import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
-  NativeSelect,
-  NativeSelectOption,
-} from "@/components/ui/native-select";
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { QuietIcon } from "@/components/QuietIcon";
 import { AsyncContent, EmptyState } from "@/components/AsyncContent";
 import { agentsApi, agentKeys, type Agent } from "../agents/api";
@@ -47,6 +51,22 @@ export function TeamActivityPage() {
     queryKey: agentKeys.all,
     queryFn: ({ signal }) => agentsApi.list(signal),
   });
+  const agentOptions = [
+    { value: "", label: "All agents" },
+    ...(agent &&
+    agent !== "main" &&
+    !agents.data?.items.some((a) => a.id === agent)
+      ? [{ value: agent, label: agent }]
+      : []),
+    ...(!agents.data?.items.some((a) => a.id === "main")
+      ? [{ value: "main", label: "Dino" }]
+      : []),
+    ...(agents.data?.items.map((a) => ({ value: a.id, label: a.name })) ?? []),
+  ];
+  const statusOptions = [
+    { value: "", label: "All statuses" },
+    ...Object.entries(states).map(([value, label]) => ({ value, label })),
+  ];
   return (
     <main className="flex min-h-0 flex-1 flex-col overflow-y-auto p-4 md:p-6">
       <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
@@ -57,40 +77,48 @@ export function TeamActivityPage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <NativeSelect
-            className="max-w-full"
-            aria-label="Filter by agent"
+          <Select
+            items={agentOptions}
             value={agent}
-            onChange={(e) => setAgent(e.target.value)}
+            onValueChange={(value) => setAgent(value ?? "")}
           >
-            <NativeSelectOption value="">All agents</NativeSelectOption>
-            {agent &&
-              agent !== "main" &&
-              !agents.data?.items.some((a) => a.id === agent) && (
-                <NativeSelectOption value={agent}>{agent}</NativeSelectOption>
-              )}
-            {!agents.data?.items.some((a) => a.id === "main") && (
-              <NativeSelectOption value="main">Dino</NativeSelectOption>
-            )}
-            {agents.data?.items.map((a) => (
-              <NativeSelectOption key={a.id} value={a.id}>
-                {a.emoji} {a.name}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
-          <NativeSelect
-            className="max-w-full"
-            aria-label="Filter by message status"
+            <SelectTrigger
+              aria-label="Filter by agent"
+              className="w-40 max-w-full"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent align="end" alignItemWithTrigger={false}>
+              <SelectGroup>
+                {agentOptions.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+          <Select
+            items={statusOptions}
             value={state}
-            onChange={(e) => setState(e.target.value)}
+            onValueChange={(value) => setState(value ?? "")}
           >
-            <NativeSelectOption value="">All statuses</NativeSelectOption>
-            {Object.entries(states).map(([id, label]) => (
-              <NativeSelectOption key={id} value={id}>
-                {label}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
+            <SelectTrigger
+              aria-label="Filter by message status"
+              className="w-36 max-w-full"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent align="end" alignItemWithTrigger={false}>
+              <SelectGroup>
+                {statusOptions.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
         </div>
       </div>
       {agents.isError && (
