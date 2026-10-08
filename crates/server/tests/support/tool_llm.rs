@@ -64,6 +64,7 @@ pub struct Llm {
     pub call_id: Arc<Mutex<Option<String>>>,
     /// Requests whose system prompt contains this text get HTTP 429.
     pub rate_limit_system_with: Arc<Mutex<Option<String>>>,
+    pub final_replies: Arc<Mutex<std::collections::BTreeMap<String, String>>>,
     pause_request: PausedRequest,
 }
 
@@ -211,7 +212,20 @@ async fn recorded_reply(llm: Llm, body: Value) -> String {
                                 "finish_reason": "tool_calls"}]})
         }
         None => {
-            json!({"choices": [{"index": 0, "delta": {"content": "done"}, "finish_reason": "stop"}]})
+            let user = messages
+                .iter()
+                .rev()
+                .find(|message| message["role"] == "user")
+                .and_then(|message| message["content"].as_str())
+                .unwrap_or_default();
+            let reply = llm
+                .final_replies
+                .lock()
+                .unwrap()
+                .get(user)
+                .cloned()
+                .unwrap_or_else(|| "done".into());
+            json!({"choices": [{"index": 0, "delta": {"content": reply}, "finish_reason": "stop"}]})
         }
     };
     let usage = json!({"choices": [], "usage": {

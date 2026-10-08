@@ -84,6 +84,7 @@ coordination, Ankylo for code, Bronto for planning, Parasaur for writing, Stego
 for research and Triceratops for review. Main discovers Projects through
 `project` search/list and dispatches durable work into a scoped Main coordinator
 session. Teammates use isolated Project sessions; tasks never create definitions.
+Main treats delegate results and read inbox replies as internal evidence. It combines relevant findings, resolves disagreement and produces one answer in the operator’s language; complete teammate reports remain in task sessions, inbox history and traces. Project receipts deliver the Main coordinator’s final answer, rather than publishing each child result.
 Legacy PM runs and transcripts remain readable and recoverable
 ([ADR 0026](docs/adr/0026-main-selects-teammates-by-role.md)).
 

@@ -13,7 +13,9 @@ mission tags and capabilities. The starter roles are Rex (PM/coordination), Anky
 Project request.
 
 Main can handle simple work directly, delegate focused work, or create a durable
-Workflow. Each execution retains its Project binding, policy, budget, trace,
+Workflow. Main synthesizes teammate results into one operator-facing answer instead of concatenating or forwarding their reports. Raw replies remain evidence in isolated sessions, inbox history and traces. Full original material is included only when the operator asks for it.
+
+Each execution retains its Project binding, policy, budget, trace,
 cancellation and result receipt. Sharing an agent definition never shares another
 Project's transcript or permissions. Team administration still requires explicit
 operator intent.
@@ -38,3 +40,5 @@ boundary, and an already-running turn keeps its captured Epoch.
 The pristine bundled Rex definition upgrades to advisory coordination instructions
 and a bounded specialist tool list. Customized definitions keep their existing
 instructions and configuration; removed teammates are not recreated.
+
+Main snapshots without the response-synthesis contract refresh once before their next turn. Project coordinator sessions refresh before a new request; an interrupted request keeps its captured snapshot. The upgrade preserves messages and historical Epoch bindings.

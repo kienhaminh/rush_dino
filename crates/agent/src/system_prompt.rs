@@ -133,6 +133,19 @@ fn build_safety_section() -> Vec<String> {
     ]
 }
 
+pub(crate) const MAIN_RESPONSE_SYNTHESIS: &str = "## Main response synthesis\nMain owns the user-facing answer. Treat delegate results, inbox replies and Workflow outputs as internal evidence, not text to forward. Read the relevant teammates' answers, reconcile overlaps and disagreements, and write one concise synthesis in the user's language that answers their original request. State the conclusion, supporting evidence, uncertainties or blockers, and the next decision or action when needed. Do not concatenate reports, quote entire teammate replies, or expose internal task logs. Attribute a finding when it helps assess evidence; do not narrate every agent's work. Keep complete reports in their task sessions, traces and inbox history, and offer an artifact or focused detail when useful. Include a full report or verbatim material only when the user explicitly requests it. Pending work and unsupported claims are not completed results.";
+
+pub(crate) fn needs_main_response_upgrade(layers: &PromptLayers) -> bool {
+    !layers.l1_static.contains("## Main response synthesis")
+        && (layers.l1_static.contains("## Team management")
+            || layers
+                .l1_static
+                .contains("Main coordinates Project work directly.")
+            || layers
+                .l1_static
+                .contains("Main coordinates Projects through their assigned PM agents."))
+}
+
 fn build_agents_section(agents: &[AgentEntry], tools: &[ToolDefinition]) -> Vec<String> {
     if agents.is_empty() {
         return vec![];
@@ -216,6 +229,15 @@ pub fn build_prompt_layers(params: SystemPromptParams) -> PromptLayers {
     sorted_tools.sort_by(|a, b| a.name.cmp(&b.name));
     l1_lines.extend(build_tooling_section(&sorted_tools));
     l1_lines.extend(build_safety_section());
+    if sorted_tools.iter().any(|tool| {
+        matches!(
+            tool.name.as_str(),
+            "delegate" | "agent_inbox" | "agent_team" | "project"
+        )
+    }) {
+        l1_lines.push(MAIN_RESPONSE_SYNTHESIS.to_owned());
+        l1_lines.push(String::new());
+    }
     if sorted_tools.iter().any(|tool| tool.name == "workflow") {
         // Core workflow guidance must remain usable before first-run assets are downloaded.
         l1_lines.push("## Built-in workflow guidance (already loaded)".to_owned());

@@ -812,6 +812,34 @@ async fn project_main_delegates_directly_to_shared_specialist_roles() {
     rushdino_common::starter_team::seed(home.path()).expect("seed the shared specialist roles");
     let h = ToolHarness::start(home.path(), |_| {}).await;
     let (project_id, _session) = h.create_project("Role Routed Project").await;
+    rushdino_agent::conversation::ConversationManager::new(h.state.pool().clone())
+        .create_agent_conversation_with_id(&_session, "Project Main")
+        .await
+        .unwrap();
+    h.state
+        .engine_opt()
+        .expect("engine")
+        .pin_conversation_epoch(&_session)
+        .await
+        .unwrap();
+    let epochs = rushdino_agent::epoch::EpochStore::new(h.state.pool().clone());
+    let mut old_snapshot = epochs
+        .conversation_binding(&_session)
+        .await
+        .unwrap()
+        .unwrap()
+        .epoch
+        .snapshot;
+    old_snapshot.layers.l1_static = "Main coordinates Project work directly.".into();
+    let old_epoch = epochs
+        .rebind_conversation(
+            &_session,
+            rushdino_agent::epoch::PromptVariant::Operator,
+            old_snapshot,
+        )
+        .await
+        .unwrap();
+
     let input = json!({"steps": [[
         {"tool": "delegate", "args": {
             "agent_name": "stego", "task": "Research how the Project can validate demand."
@@ -821,6 +849,19 @@ async fn project_main_delegates_directly_to_shared_specialist_roles() {
             "agent_name": "parasaur", "task": "Write a concise Project concept brief."
         }}
     ]]});
+    let summary = "Main synthesis: validate demand with customer interviews, then use those findings in the concept brief.";
+    h.llm
+        .final_replies
+        .lock()
+        .unwrap()
+        .insert(input.to_string(), summary.into());
+    for (task, report) in [
+        ("Research how the Project can validate demand.", "done: Stego research report: interview customers to validate demand; sample sizes and recruiting still need confirmation."),
+        ("Write a concise Project concept brief.", "done: Parasaur writing report: use the demand findings in the concept brief; audience and positioning remain open.")
+    ] {
+        h.llm.final_replies.lock().unwrap().insert(task.into(), report.into());
+    }
+
     let run = h
         .api
         .post(
@@ -937,6 +978,60 @@ async fn project_main_delegates_directly_to_shared_specialist_roles() {
         }
     }
     evidence.record("team.delegate_results", json!(returned_results));
+    let final_request = provider_requests
+        .iter()
+        .rev()
+        .find(|request| {
+            request["messages"].as_array().is_some_and(|messages| {
+                messages
+                    .iter()
+                    .filter(|message| message["role"] == "tool")
+                    .count()
+                    >= 2
+            })
+        })
+        .expect("Main model sees both teammate results before replying");
+    let system = final_request["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|message| matches!(message["role"].as_str(), Some("system" | "developer")))
+        .filter_map(|message| message["content"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        system.contains("## Main response synthesis"),
+        "Main never received its synthesis contract: {system}"
+    );
+    assert_eq!(completed["outputText"], summary, "{completed}");
+    wait_for_project_results(&h.api, std::slice::from_ref(&run_id)).await;
+    let visible: Vec<String> = sqlx::query_scalar("SELECT content FROM messages WHERE conversation_id='desktop' AND role='assistant' AND id NOT LIKE 'project-ack-%'")
+        .fetch_all(h.state.pool().as_ref()).await.unwrap();
+    assert_eq!(
+        visible.len(),
+        1,
+        "unexpected teammate prose in Main chat: {visible:?}"
+    );
+    assert!(visible[0].ends_with(summary), "{visible:?}");
+    assert!(!returned_results
+        .values()
+        .any(|raw| visible[0].ends_with(raw)));
+    let upgraded = epochs
+        .conversation_binding(&_session)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_ne!(upgraded.epoch.id, old_epoch.id);
+    assert!(upgraded
+        .epoch
+        .snapshot
+        .layers
+        .l1_static
+        .contains("## Main response synthesis"));
+    evidence.record(
+        "team.main_synthesis",
+        json!({"visible":visible,"summary":summary}),
+    );
 
     let child_runs: Vec<(
         String,
@@ -962,7 +1057,9 @@ async fn project_main_delegates_directly_to_shared_specialist_roles() {
             state == "completed"
                 && source == "tool:delegate"
                 && session.starts_with("project-agent-")
-                && output.as_deref() == Some("done")
+                && output
+                    .as_deref()
+                    .is_some_and(|text| text.starts_with("done:"))
                 && error.is_none()
                 && role_requests
                     .iter()

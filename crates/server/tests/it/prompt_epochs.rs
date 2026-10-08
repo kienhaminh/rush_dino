@@ -1039,6 +1039,7 @@ async fn legacy_pm_routing_epoch_refreshes_without_resetting_chat_history() {
     let system = h.last_chat_system();
     assert!(!system.contains("assigned PM agents"), "{system}");
     assert!(system.contains("select existing teammates"), "{system}");
+    assert!(system.contains("## Main response synthesis"), "{system}");
     let old_retained = epochs
         .conversation_binding("desktop")
         .await

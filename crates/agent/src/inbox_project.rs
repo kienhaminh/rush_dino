@@ -259,15 +259,40 @@ impl InboxDispatcher {
         let fresh = self
             .project_main_snapshot(requests, binding, &scoped)
             .await?;
-        let epoch = self
+        let old = self
             .turn
             .epochs
-            .conversation_epoch(
-                &binding.session_id,
-                crate::epoch::PromptVariant::Operator,
-                fresh,
-            )
+            .conversation_binding(&binding.session_id)
             .await?;
+        let started: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM messages WHERE id=? AND conversation_id=?)",
+        )
+        .bind(format!("project-input-{}-task", binding.run_id))
+        .bind(&binding.session_id)
+        .fetch_one(requests.pool.as_ref())
+        .await?;
+        let epoch = if !started
+            && old.as_ref().is_some_and(|binding| {
+                crate::system_prompt::needs_main_response_upgrade(&binding.epoch.snapshot.layers)
+            }) {
+            self.turn
+                .epochs
+                .rebind_conversation(
+                    &binding.session_id,
+                    crate::epoch::PromptVariant::Operator,
+                    fresh,
+                )
+                .await?
+        } else {
+            self.turn
+                .epochs
+                .conversation_epoch(
+                    &binding.session_id,
+                    crate::epoch::PromptVariant::Operator,
+                    fresh,
+                )
+                .await?
+        };
         let row = sqlx::query("SELECT name,description,path FROM projects WHERE id=?")
             .bind(&binding.project_id)
             .fetch_one(requests.pool.as_ref())

@@ -94,13 +94,8 @@ impl crate::engine::AgentEngine {
         let variant = PromptVariant::Operator;
         if let Some(binding) = self.epochs.conversation_binding(conversation_id).await? {
             if binding.variant == variant {
-                // The removed PM setup contract cannot remain in an active Main prompt.
-                if binding
-                    .epoch
-                    .snapshot
-                    .layers
-                    .l1_static
-                    .contains("Main coordinates Projects through their assigned PM agents.")
+                // Upgrade the Main response contract once without clearing history.
+                if crate::system_prompt::needs_main_response_upgrade(&binding.epoch.snapshot.layers)
                 {
                     let fresh = self.conversation_snapshot(conversation_id, variant).await;
                     return self
