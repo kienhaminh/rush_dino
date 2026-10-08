@@ -1067,7 +1067,7 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     // and the operator renews live tasks through their admission receipts.
     let before_restart = count(
         &db,
-        "SELECT COUNT(*) FROM runtime_runs WHERE conversation_id != ?",
+        "SELECT COUNT(*) FROM runtime_runs WHERE conversation_id != ? AND COALESCE(source,'') != 'project_synthesis'",
         "",
     )
     .await;
@@ -1122,11 +1122,14 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     assert_eq!(status, 401);
     let after_restart = count(
         &db,
-        "SELECT COUNT(*) FROM runtime_runs WHERE conversation_id != ?",
+        "SELECT COUNT(*) FROM runtime_runs WHERE conversation_id != ? AND COALESCE(source,'') != 'project_synthesis'",
         "",
     )
     .await;
-    assert_eq!(before_restart, after_restart, "recovery created no run");
+    assert_eq!(
+        before_restart, after_restart,
+        "recovery duplicated an admitted task or Project execution"
+    );
     phases.push(db_counts(&db, "after-restart").await);
 
     // Deleting a project keeps its history and ends its tasks' authority.

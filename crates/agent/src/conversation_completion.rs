@@ -83,10 +83,24 @@ impl ConversationManager {
                 _ => true,
             }
         }) {
+            if let Some(project_run) = message.id.strip_prefix("project-result-") {
+                let cancelled: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM project_result_synthesis s JOIN runtime_runs r ON r.id=s.synthesis_run_id WHERE s.project_run_id=? AND r.abort_requested=1 AND r.state='running')")
+                    .bind(project_run).fetch_one(&mut *tx).await?;
+                if cancelled {
+                    return Err(rushdino_common::AppError::Agent(
+                        "Main synthesis was cancelled before delivery".into(),
+                    ));
+                }
+            }
             if self
                 .insert_message(&mut tx, conversation_id, message, true)
                 .await?
             {
+                if let Some(project_run) = message.id.strip_prefix("project-result-") {
+                    sqlx::query("INSERT OR IGNORE INTO project_result_messages (run_id,conversation_id,message_id,created_at) SELECT project_run_id,conversation_id,?,? FROM project_result_synthesis WHERE project_run_id=? AND conversation_id=?")
+                        .bind(&message.id).bind(Utc::now().to_rfc3339()).bind(project_run).bind(conversation_id)
+                        .execute(&mut *tx).await?;
+                }
                 stored.push(message.clone());
             }
         }

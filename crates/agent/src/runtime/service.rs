@@ -612,6 +612,17 @@ impl AgentRuntime {
         })
     }
 
+    pub(crate) async fn is_admitted(&self, conversation_id: &str, run_id: &str) -> bool {
+        self.lanes
+            .lock()
+            .await
+            .get(conversation_id)
+            .is_some_and(|lane| {
+                lane.active_run_id.as_deref() == Some(run_id)
+                    || lane.queue.iter().any(|id| id == run_id)
+            })
+    }
+
     async fn enqueue_run(&self, conversation_id: &str, run_id: &str) -> (bool, usize) {
         let mut lanes = self.lanes.lock().await;
         let lane = lanes

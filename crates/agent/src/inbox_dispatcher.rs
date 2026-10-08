@@ -119,7 +119,10 @@ impl InboxDispatcher {
         self
     }
 
-    pub(crate) fn start(self: Arc<Self>) -> InboxTask {
+    pub(crate) fn start(
+        self: Arc<Self>,
+        engine: std::sync::Weak<crate::engine::AgentEngine>,
+    ) -> InboxTask {
         let (stop, mut stopped) = tokio::sync::watch::channel(false);
         let task = tokio::spawn(async move {
             if let Some(projects) = &self.projects {
@@ -169,6 +172,11 @@ impl InboxDispatcher {
                         continue;
                     }
                 };
+                if let Some(engine) = engine.upgrade() {
+                    if let Err(error) = engine.dispatch_project_results().await {
+                        tracing::warn!(%error, "Project result synthesis dispatch failed");
+                    }
+                }
                 for queue_key in queue_keys {
                     if !active.insert(queue_key.clone()) {
                         continue;

@@ -580,7 +580,7 @@ impl ProjectRequests {
 
     pub async fn publish_results(&self) -> Result<()> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let rows = sqlx::query("SELECT r.id,r.source,r.state,r.output_text,r.error,r.trace_id,p.project_id,p.agent_id,p.origin_conversation_id,c.source AS origin_source FROM runtime_runs r JOIN runtime_run_projects p ON p.run_id=r.id JOIN project_requests q ON q.run_id=r.id JOIN conversations c ON c.id=p.origin_conversation_id WHERE r.state IN ('completed','failed','aborted') AND NOT EXISTS (SELECT 1 FROM project_result_messages d WHERE d.run_id=r.id) ORDER BY r.created_at LIMIT 100")
+        let rows = sqlx::query("SELECT r.id,r.source,r.state,r.output_text,r.error,r.trace_id,r.input_text,p.project_id,p.agent_id,p.origin_conversation_id,c.source AS origin_source FROM runtime_runs r JOIN runtime_run_projects p ON p.run_id=r.id JOIN project_requests q ON q.run_id=r.id JOIN conversations c ON c.id=p.origin_conversation_id WHERE r.state IN ('completed','failed','aborted') AND NOT EXISTS (SELECT 1 FROM project_result_messages d WHERE d.run_id=r.id) AND NOT EXISTS (SELECT 1 FROM project_result_synthesis s WHERE s.project_run_id=r.id) ORDER BY r.created_at LIMIT 100")
             .fetch_all(&mut *tx).await?;
         let mut frames = Vec::new();
         for r in rows {
@@ -609,6 +609,26 @@ impl ProjectRequests {
                         .unwrap_or_else(|| "Main execution did not complete.".into())
                 ),
             };
+            if origin_source != "background" {
+                let input = json!({
+                    "project_id": project,
+                    "project_run_id": run,
+                    "request": r.get::<Option<String>, _>("input_text"),
+                    "state": state,
+                    "report": output
+                })
+                .to_string();
+                sqlx::query("INSERT INTO project_result_synthesis (project_run_id,conversation_id,input_text,created_at) VALUES (?,?,?,?)")
+                    .bind(&run).bind(&conversation).bind(input).bind(Utc::now().to_rfc3339())
+                    .execute(&mut *tx).await?;
+                if let Some(trace) = r.get::<Option<String>, _>("trace_id") {
+                    for id in [format!("project-user-{run}"), format!("project-ack-{run}")] {
+                        sqlx::query("INSERT OR IGNORE INTO trace_message_links (message_id,trace_id,conversation_id,created_at) SELECT id,?,?,? FROM messages WHERE id=?")
+                            .bind(&trace).bind(&conversation).bind(Utc::now().to_rfc3339()).bind(id).execute(&mut *tx).await?;
+                    }
+                }
+                continue;
+            }
             let content = format!("[Project](rushdino://projects/{project})\n\n{output}");
             let now = Utc::now().to_rfc3339();
             sqlx::query("INSERT INTO messages (id,conversation_id,role,content,created_at) VALUES (?,?,'assistant',?,?)")

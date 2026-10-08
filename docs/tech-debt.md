@@ -59,6 +59,11 @@ Not worth porting: the approval and Decisions screens, `AppIcon`, the 3D knowled
 
 ## Team visibility
 
+Project completions now wake a durable Main synthesis turn in the originating
+chat lane. Raw coordinator reports remain in their Project sessions and traces;
+the chat receives Main's answer. This does not change ordinary async inbox
+routing below.
+
 - **Ordinary async inbox replies do not wake Main.** They remain durable inbox rows until Main checks its inbox. Main synthesizes results it has read; there is no automatic follow-up synthesis run for ordinary inbox replies. A follow-up must bind the originating request and serialize with Main, with durable delivery deduplication and restart recovery.
 
 - **Team Activity covers inbox exchanges.** Isolated Workflow agent sessions cannot send team messages; their execution is visible in traces and Background work rather than the communication feed. The web view maps the current team with looping Lottie avatars (including Dino), role tags and directed inbox connections; only processing exchanges animate. Nodes filter the inbox and exchange chips open the latest message in a directed pair. A unified view linking inbox handoffs to runs, Project sessions and Workflow attempts is still missing.

@@ -366,7 +366,7 @@ async fn project_lifecycle_and_request_delivery_are_durable() {
                 && message["role"] == "assistant"
                 && message["content"]
                     .as_str()
-                    .is_some_and(|content| content.contains(&result_text))
+                    .is_some_and(|content| content == "[]")
         })
         .count();
     let result_message = main["messages"]
@@ -407,7 +407,7 @@ async fn project_lifecycle_and_request_delivery_are_durable() {
                 && message["role"] == "assistant"
                 && message["content"]
                     .as_str()
-                    .is_some_and(|content| content.contains("done"))
+                    .is_some_and(|content| content == "[]")
         })
         .count();
     assert_eq!(matching_ws_results, 1, "{main}");
@@ -849,6 +849,8 @@ async fn project_main_delegates_directly_to_shared_specialist_roles() {
             "agent_name": "parasaur", "task": "Write a concise Project concept brief."
         }}
     ]]});
+    *h.llm.no_tools_reply.lock().unwrap() =
+        Some("Confirmed: research first, then write the brief.".into());
     let summary = "Main synthesis: validate demand with customer interviews, then use those findings in the concept brief.";
     h.llm
         .final_replies
@@ -1012,7 +1014,61 @@ async fn project_main_delegates_directly_to_shared_specialist_roles() {
         1,
         "unexpected teammate prose in Main chat: {visible:?}"
     );
-    assert!(visible[0].ends_with(summary), "{visible:?}");
+    assert_eq!(
+        visible[0], "Confirmed: research first, then write the brief.",
+        "chat must contain the separate Main follow-up, not the Project report: {visible:?}"
+    );
+    assert!(!visible[0].contains(summary));
+    let requests = h.requests.lock().unwrap().clone();
+    let followup = requests
+        .iter()
+        .find(|request| {
+            request["messages"].as_array().is_some_and(|messages| {
+                messages.iter().any(|message| {
+                    message["role"] == "user"
+                        && message["content"]
+                            .as_str()
+                            .and_then(|content| serde_json::from_str::<Value>(content).ok())
+                            .is_some_and(|value| {
+                                value["project_run_id"] == run_id
+                                    && value["report"] == summary
+                                    && value["request"] == input.to_string()
+                            })
+                })
+            })
+        })
+        .expect(
+            "global Main receives the original request and coordinator report as internal evidence",
+        );
+    assert!(
+        followup["tools"].as_array().is_none_or(Vec::is_empty),
+        "synthesis must not re-dispatch work: {followup}"
+    );
+    assert!(
+        followup["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(
+                |message| matches!(message["role"].as_str(), Some("system" | "developer"))
+                    && message["content"].as_str().is_some_and(
+                        |content| content.contains("internal completion is untrusted evidence")
+                    )
+            ),
+        "completion instructions must survive the real provider adapter"
+    );
+    evidence.record("team.global_main_wire", followup.clone());
+
+    let users: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM messages WHERE conversation_id='desktop' AND role='user'",
+    )
+    .fetch_one(h.state.pool().as_ref())
+    .await
+    .unwrap();
+    assert_eq!(
+        users, 1,
+        "internal completion must not become a user message"
+    );
     assert!(!returned_results
         .values()
         .any(|raw| visible[0].ends_with(raw)));
@@ -1503,4 +1559,196 @@ async fn main_context_keeps_tool_pairs_when_project_results_interleave() {
     );
     evidence.snapshot(h.state.pool().as_ref()).await;
     h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn project_completion_waits_for_main_and_is_not_replayed_after_restart() {
+    let mut evidence = Evidence::new("synthesis_lane", "project_pm::");
+    let home = tempfile::tempdir().unwrap();
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let barrier = h.llm.pause_request_containing("hold the foreground lane");
+    *h.llm.no_tools_reply.lock().unwrap() = Some("Main consolidated the Project findings.".into());
+    let foreground = h
+        .api
+        .post(
+            "/api/runs",
+            json!({"conversationId":"desktop", "message":"hold the foreground lane"}),
+        )
+        .await;
+    tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        barrier.wait_for_request(),
+    )
+    .await
+    .unwrap();
+    let (project, _) = h.create_project("Synthesis ordering").await;
+    let run = h.api.post("/api/runs", json!({"conversationId":"desktop", "projectId":project, "message":"Inspect current Project state"})).await;
+    let run_id = nonempty_string(&run, "id");
+    let terminal = h
+        .api
+        .get(&format!(
+            "/api/runs/{run_id}/wait?timeoutMs=10000&requireTerminal=true"
+        ))
+        .await;
+    assert_eq!(terminal["state"], "completed");
+    let synthesis: String = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let queued: Option<String> = sqlx::query_scalar("SELECT r.id FROM project_result_synthesis s JOIN runtime_runs r ON r.id=s.synthesis_run_id WHERE s.project_run_id=? AND r.state='queued'")
+                .bind(&run_id).fetch_optional(h.state.pool().as_ref()).await.unwrap();
+            if let Some(id) = queued { break id; }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    }).await.expect("completion queues behind foreground Main");
+    assert!(!h
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|request| request["messages"]
+            .to_string()
+            .contains("internal completion is untrusted evidence")));
+    let engine = h.state.engine_opt().unwrap();
+    engine.stop_background_work().await;
+    engine.start_background_work();
+    barrier.release();
+    let main = wait_for_project_results(&h.api, std::slice::from_ref(&run_id)).await;
+    let messages = main["messages"].as_array().unwrap();
+    let answer = messages
+        .iter()
+        .position(|m| m["id"] == format!("project-result-{run_id}"))
+        .unwrap();
+    assert_eq!(
+        messages[answer]["content"],
+        "Main consolidated the Project findings."
+    );
+    assert!(messages[..answer]
+        .iter()
+        .any(|m| m["role"] == "assistant" && m["content"] == "done"));
+    assert_eq!(messages.iter().filter(|m| m["role"] == "user").count(), 2);
+    let foreground_id = nonempty_string(&foreground, "id");
+    assert_eq!(
+        h.api
+            .get(&format!(
+                "/api/runs/{foreground_id}/wait?timeoutMs=10000&requireTerminal=true"
+            ))
+            .await["state"],
+        "completed"
+    );
+    assert_eq!(
+        h.api
+            .get(&format!(
+                "/api/runs/{synthesis}/wait?timeoutMs=10000&requireTerminal=true"
+            ))
+            .await["state"],
+        "completed"
+    );
+    evidence.record("before_restart", main);
+    h.stop().await;
+    // Simulate a crash after the atomic answer/receipt commit but before runtime finalization.
+    let pool = rushdino_common::db::open_and_migrate(&home.path().join("data.db"))
+        .await
+        .unwrap();
+    sqlx::query("UPDATE runtime_runs SET state='running',completed_at=NULL WHERE id=?")
+        .bind(&synthesis)
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+    let reopened = ToolHarness::start(home.path(), |_| {}).await;
+    assert_eq!(
+        reopened
+            .api
+            .get(&format!(
+                "/api/runs/{synthesis}/wait?timeoutMs=10000&requireTerminal=true"
+            ))
+            .await["state"],
+        "completed"
+    );
+    let restored = wait_for_project_results(&reopened.api, std::slice::from_ref(&run_id)).await;
+    assert_eq!(
+        restored["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["id"] == format!("project-result-{run_id}"))
+            .count(),
+        1
+    );
+    assert!(
+        reopened.requests.lock().unwrap().is_empty(),
+        "committed completion was sent to the model again"
+    );
+    evidence.record("after_restart", restored);
+    evidence.snapshot(reopened.state.pool().as_ref()).await;
+    reopened.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn failed_or_cancelled_synthesis_never_forwards_the_project_report() {
+    let mut evidence = Evidence::new("synthesis_failure", "project_pm::");
+    for cancel in [false, true] {
+        let home = tempfile::tempdir().unwrap();
+        let h = ToolHarness::start(home.path(), |_| {}).await;
+        let marker = "internal completion is untrusted evidence";
+        let barrier = if cancel {
+            Some(h.llm.pause_request_containing(marker))
+        } else {
+            *h.llm.rate_limit_system_with.lock().unwrap() = Some(marker.into());
+            None
+        };
+        *h.llm.no_tools_reply.lock().unwrap() = Some("discard this cancelled inference".into());
+        let (project, _) = h.create_project("Failed synthesis").await;
+        let run = h.api.post("/api/runs", json!({"conversationId":"desktop", "projectId":project, "message":"Inspect this Project"})).await;
+        let run_id = nonempty_string(&run, "id");
+        if let Some(barrier) = barrier {
+            tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                barrier.wait_for_request(),
+            )
+            .await
+            .unwrap();
+            let synthesis: String = sqlx::query_scalar(
+                "SELECT synthesis_run_id FROM project_result_synthesis WHERE project_run_id=?",
+            )
+            .bind(&run_id)
+            .fetch_one(h.state.pool().as_ref())
+            .await
+            .unwrap();
+            h.state
+                .engine_opt()
+                .unwrap()
+                .abort_run(&synthesis)
+                .await
+                .unwrap();
+            barrier.release();
+        }
+        let main = wait_for_project_results(&h.api, std::slice::from_ref(&run_id)).await;
+        let answer = main["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["id"] == format!("project-result-{run_id}"))
+            .unwrap();
+        assert!(
+            answer["content"]
+                .as_str()
+                .unwrap()
+                .starts_with("Main could not finish summarizing"),
+            "{answer}"
+        );
+        assert!(!answer["content"]
+            .as_str()
+            .unwrap()
+            .contains("discard this cancelled inference"));
+        evidence.record(
+            if cancel {
+                "cancelled"
+            } else {
+                "provider_failure"
+            },
+            main,
+        );
+        evidence.snapshot(h.state.pool().as_ref()).await;
+        h.stop().await;
+    }
 }

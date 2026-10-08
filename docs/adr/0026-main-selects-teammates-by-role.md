@@ -42,3 +42,22 @@ and a bounded specialist tool list. Customized definitions keep their existing
 instructions and configuration; removed teammates are not recreated.
 
 Main snapshots without the response-synthesis contract refresh once before their next turn. Project coordinator sessions refresh before a new request; an interrupted request keeps its captured snapshot. The upgrade preserves messages and historical Epoch bindings.
+
+
+## Asynchronous completion delivery
+
+A Project coordinator's terminal report is internal evidence for the originating
+chat Main, not an assistant message copied into that chat. The completion queue
+binds the original task, Project run and report. Main reads this evidence with the
+current chat context and produces one final answer in a separate, traced run,
+serialized with foreground turns. The synthesis turn has no tools, preventing
+accidental redispatch and allowing interrupted inference to resume safely.
+
+Admission and completion receipts are durable. A restart resumes an unfinished
+synthesis with its saved model/profile; an answer already committed is not sent
+to the model again. Engine reload does not re-admit work still owned by a live
+conversation lane. Model failure or cancellation produces a short status rather
+than forwarding the raw report. The master switch and unattended spend cap hold
+new synthesis work. Background actions retain their isolated result delivery.
+Ordinary async inbox messages still require Main to read its inbox; synchronous
+delegation already supplies tool results to the calling Main turn.

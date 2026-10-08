@@ -189,13 +189,13 @@ pub struct AssistantRunOverrides {
 }
 
 impl AgentEngine {
-    pub fn start_background_work(&self) {
+    pub fn start_background_work(self: &Arc<Self>) {
         let mut task = self
             .inbox_task
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         if task.is_none() {
-            *task = Some(self.inbox_dispatcher.clone().start());
+            *task = Some(self.inbox_dispatcher.clone().start(Arc::downgrade(self)));
         }
     }
 

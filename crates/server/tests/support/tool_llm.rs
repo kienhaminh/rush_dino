@@ -64,6 +64,7 @@ pub struct Llm {
     pub call_id: Arc<Mutex<Option<String>>>,
     /// Requests whose system prompt contains this text get HTTP 429.
     pub rate_limit_system_with: Arc<Mutex<Option<String>>>,
+    pub no_tools_reply: Arc<Mutex<Option<String>>>,
     pub final_replies: Arc<Mutex<std::collections::BTreeMap<String, String>>>,
     pause_request: PausedRequest,
 }
@@ -140,23 +141,9 @@ async fn recorded_llm(State(llm): State<Llm>, Json(body): Json<Value>) -> Respon
 }
 
 async fn recorded_reply(llm: Llm, body: Value) -> String {
-    if body["tools"].as_array().is_none_or(Vec::is_empty) {
-        let user = body["messages"]
-            .as_array()
-            .and_then(|all| all.iter().rev().find(|m| m["role"] == "user"))
-            .and_then(|m| m["content"].as_str())
-            .and_then(|content| serde_json::from_str::<Value>(content).ok());
-        return match user.filter(|request| request.get("criteria").is_some()) {
-            Some(request) => {
-                llm.workflow_requests.lock().unwrap().push(request.clone());
-                text(&workflow_reply(&llm, &request))
-            }
-            None => text("[]"),
-        };
-    }
-    let requests = llm.requests.clone();
+    llm.requests.lock().unwrap().push(body.clone());
     let messages = body["messages"].as_array().cloned().unwrap_or_default();
-    requests.lock().unwrap().push(body);
+
     let barrier = llm
         .pause_request
         .lock()
@@ -172,6 +159,26 @@ async fn recorded_reply(llm: Llm, body: Value) -> String {
     if let Some(barrier) = barrier {
         barrier.started.notify_one();
         barrier.wait_until_released().await;
+    }
+    if body["tools"].as_array().is_none_or(Vec::is_empty) {
+        let user = body["messages"]
+            .as_array()
+            .and_then(|all| all.iter().rev().find(|m| m["role"] == "user"))
+            .and_then(|m| m["content"].as_str())
+            .and_then(|content| serde_json::from_str::<Value>(content).ok());
+        return match user.filter(|request| request.get("criteria").is_some()) {
+            Some(request) => {
+                llm.workflow_requests.lock().unwrap().push(request.clone());
+                text(&workflow_reply(&llm, &request))
+            }
+            None => text(
+                llm.no_tools_reply
+                    .lock()
+                    .unwrap()
+                    .as_deref()
+                    .unwrap_or("[]"),
+            ),
+        };
     }
     let last = messages.last().cloned().unwrap_or_default();
     let content = last["content"].as_str().unwrap_or_default();
