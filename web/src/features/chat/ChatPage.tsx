@@ -256,11 +256,12 @@ export function ChatPage() {
                             onEdit={pickDraft}
                             onRetry={handleRetry}
                           />
-                          {activeRun && (
-                            <MessageScrollerItem messageId="working">
-                              <WorkingBubble />
-                            </MessageScrollerItem>
-                          )}
+                          {activeRun &&
+                            lastUserIndex === messages.length - 1 && (
+                              <MessageScrollerItem messageId="working">
+                                <WorkingBubble />
+                              </MessageScrollerItem>
+                            )}
                           {!activeRun && latest?.state === "failed" && (
                             <MessageScrollerItem messageId="failure">
                               <FailureBubble
@@ -656,10 +657,7 @@ function MessageList({
             </Marker>
           </MessageScrollerItem>
         )}
-        <MessageScrollerItem
-          messageId={message.id}
-          scrollAnchor={message.role === "user"}
-        >
+        <MessageScrollerItem messageId={message.id}>
           {message.role === "user" ? (
             <UserTurn
               message={message}

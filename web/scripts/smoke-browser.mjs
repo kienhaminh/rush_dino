@@ -172,7 +172,112 @@ try {
     deviceScaleFactor: 1,
     mobile: false,
   });
-  if (process.argv.includes("--model-choice")) {
+  if (process.argv.includes("--scroll")) {
+    await send("Page.navigate", { url: base + "/#/chat" });
+    await wait("!!document.querySelector('.chat-model')", "chat ready");
+    const post = async (message) => {
+      const run = await evaluate(
+        `(async()=>{const r=await fetch('/api/runs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({conversationId:'desktop',message:${JSON.stringify(message)}})});if(!r.ok)throw new Error(await r.text());return r.json()})()`,
+      );
+      await wait(
+        `(async()=>['completed','failed'].includes((await (await fetch('/api/runs/${run.id}')).json()).snapshot.state))()`,
+        "seed completed",
+      );
+    };
+    await post(
+      Array.from(
+        { length: 45 },
+        (_, i) =>
+          `History ${i}: ${"A previous discussion with the team. ".repeat(6)}`,
+      ).join("\n\n"),
+    );
+    await send("Page.reload");
+    await wait(
+      "document.querySelector('#cscroll')?.scrollHeight > 2500",
+      "long transcript ready",
+    );
+    await pause(800);
+    await input(
+      'textarea[aria-label="Message RushDino"]',
+      "web-smoke-scroll-new-message",
+    );
+    await wait(
+      "!document.querySelector('[aria-label=\"Send message\"]').disabled",
+      "send enabled",
+    );
+    await evaluate(
+      `window.scrollSamples=[];window.scrollSampling=true;const sample=()=>{const e=document.querySelector('#cscroll');if(e)window.scrollSamples.push({top:e.scrollTop,height:e.scrollHeight,viewport:e.clientHeight,time:performance.now()});if(window.scrollSampling)requestAnimationFrame(sample)};sample()`,
+    );
+    await click("Send message");
+    await wait(
+      "document.querySelector('#cscroll')?.textContent.includes('web-smoke-scroll-new-message') && !document.querySelector('[aria-label=\"Stop run\"]')",
+      "new exchange visible",
+    );
+    await pause(3500);
+    const samples = await evaluate(
+      "window.scrollSampling=false;window.scrollSamples",
+    );
+    await writeFile(
+      join(output, "scroll-samples.json"),
+      JSON.stringify(samples, null, 2),
+    );
+    const reversals = samples
+      .slice(1)
+      .filter((p, i) => p.top < samples[i].top - 4);
+    assert.equal(
+      reversals.length,
+      0,
+      `Scroll reversed while following a new exchange: ${JSON.stringify(reversals)}`,
+    );
+    const distanceToEnd = () =>
+      evaluate(
+        "(()=>{const e=document.querySelector('#cscroll');return e.scrollHeight-e.clientHeight-e.scrollTop})()",
+      );
+    assert.ok(
+      (await distanceToEnd()) < 2,
+      "new reply remains visible at the bottom",
+    );
+    pass("new exchange scrolls without backward jumps");
+    const viewport = await evaluate(
+      "(()=>{const r=document.querySelector('#cscroll').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2,top:document.querySelector('#cscroll').scrollTop}})()",
+    );
+    await send("Input.dispatchMouseEvent", {
+      type: "mouseWheel",
+      x: viewport.x,
+      y: viewport.y,
+      deltaX: 0,
+      deltaY: -350,
+    });
+    await wait(
+      `document.querySelector('#cscroll').scrollTop < ${viewport.top - 250}`,
+      "reader scrolled up",
+    );
+    await pause(300);
+    const readingTop = await evaluate(
+      "document.querySelector('#cscroll').scrollTop",
+    );
+    await post("web-smoke-scroll-incoming");
+    await wait(
+      "document.querySelector('#cscroll').textContent.includes('web-smoke-scroll-incoming')",
+      "incoming exchange loaded",
+    );
+    await pause(1200);
+    const afterReply = await evaluate(
+      "document.querySelector('#cscroll').scrollTop",
+    );
+    assert.ok(
+      Math.abs(afterReply - readingTop) < 2,
+      `Incoming exchange moved reader: ${readingTop} -> ${afterReply}`,
+    );
+    pass("incoming exchange preserves a reader's scroll position");
+    await click("Scroll to latest");
+    await wait(
+      "(()=>{const e=document.querySelector('#cscroll');return e.scrollHeight-e.clientHeight-e.scrollTop<2})()",
+      "explicit latest button reaches bottom",
+    );
+    pass("scroll to latest restores bottom following");
+    await screenshot("chat-scroll");
+  } else if (process.argv.includes("--model-choice")) {
     await send("Page.navigate", { url: base + "/#/chat" });
     await wait(
       "!!document.querySelector('[aria-label=\"Model: benchmark\"]') && document.querySelector('.chat-model')?.disabled === false",
@@ -604,9 +709,11 @@ try {
         results,
         exceptions,
         consoleIssues,
-        viewport: process.argv.includes("--model-choice")
-          ? { desktop: [1180, 780] }
-          : { desktop: [1180, 780], mobile: [390, 844] },
+        viewport:
+          process.argv.includes("--model-choice") ||
+          process.argv.includes("--scroll")
+            ? { desktop: [1180, 780] }
+            : { desktop: [1180, 780], mobile: [390, 844] },
       },
       null,
       2,

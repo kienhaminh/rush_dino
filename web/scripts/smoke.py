@@ -27,6 +27,8 @@ class BrowserLlm(fixture.MockUpstreamHandler):
         last_user = max((i for i, m in enumerate(messages) if m.get('role') == 'user'), default=-1)
         content = str(messages[last_user].get('content', '')) if last_user >= 0 else ''
         answered = any(m.get('role') == 'tool' for m in messages[last_user + 1:])
+        if 'web-smoke-scroll' in content:
+            time.sleep(1)
         if 'web-smoke-cancel' in content:
             time.sleep(10)
         if 'web-smoke-question' in content and not answered:
@@ -104,6 +106,8 @@ def main():
                 browser_args = ['node', 'scripts/smoke-browser.mjs', f'http://{browser_host}:{frontend_port}', str(evidence)]
                 if '--model-choice' in sys.argv:
                     browser_args.append('--model-choice')
+                if '--scroll' in sys.argv:
+                    browser_args.append('--scroll')
                 result = subprocess.run(browser_args, cwd=ROOT / 'web')
                 if result.returncode:
                     raise RuntimeError('Browser smoke failed; see ' + str(evidence))
