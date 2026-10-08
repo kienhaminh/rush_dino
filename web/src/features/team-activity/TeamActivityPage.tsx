@@ -12,6 +12,7 @@ import { AsyncContent, EmptyState } from "@/components/AsyncContent";
 import { agentsApi, agentKeys, type Agent } from "../agents/api";
 import { messageOf } from "../../lib/http";
 import { teamActivityApi, type MessageState } from "./api";
+import { TeamNetwork, type CommunicationFlow } from "./TeamNetwork";
 
 const states: Record<MessageState, string> = {
   pending: "Queued",
@@ -127,12 +128,13 @@ function ActivityFeed({
   setAgent: (id: string) => void;
 }) {
   const [selected, setSelected] = useState<string | null>(null);
-  const [allFlows, setAllFlows] = useState(false);
   const detailPanel = useRef<HTMLElement>(null);
   useEffect(() => {
     if (selected && window.matchMedia("(max-width: 1023px)").matches) {
       detailPanel.current?.scrollIntoView({
-        behavior: "smooth",
+        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+          ? "auto"
+          : "smooth",
         block: "start",
       });
       detailPanel.current?.focus({ preventScroll: true });
@@ -168,10 +170,7 @@ function ActivityFeed({
         ? "You"
         : (agentMap.get(id)?.name ?? id);
   const flows = useMemo(() => {
-    const pairs = new Map<
-      string,
-      { from: string; to: string; count: number; working: number }
-    >();
+    const pairs = new Map<string, CommunicationFlow>();
     for (const m of messages) {
       const key = JSON.stringify([m.from_agent, m.to_agent]);
       const pair = pairs.get(key) ?? {
@@ -179,9 +178,14 @@ function ActivityFeed({
         to: m.to_agent,
         count: 0,
         working: 0,
+        processing: 0,
+        failed: 0,
+        latest: m.id,
       };
       pair.count++;
       if (m.state === "pending" || m.state === "processing") pair.working++;
+      if (m.state === "failed") pair.failed++;
+      if (m.state === "processing") pair.processing++;
       pairs.set(key, pair);
     }
     return [...pairs.values()].sort(
@@ -222,6 +226,14 @@ function ActivityFeed({
         error={!feed.data ? feed.error : null}
         retry={() => feed.refetch()}
       >
+        <TeamNetwork
+          agents={agents}
+          messages={messages}
+          flows={flows}
+          selectedAgent={agent}
+          selectAgent={setAgent}
+          selectExchange={setSelected}
+        />
         {messages.length === 0 ? (
           <EmptyState
             title={
@@ -233,67 +245,10 @@ function ActivityFeed({
           />
         ) : (
           <>
-            <section aria-label="Communication flows" className="mb-5">
-              <h2 className="mb-2 text-sm font-medium">
-                Communication flows{" "}
-                <span className="font-normal text-muted-foreground">
-                  · loaded messages
-                </span>
-              </h2>
-              <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-                {(allFlows ? flows : flows.slice(0, 6)).map((flow) => (
-                  <div
-                    key={JSON.stringify([flow.from, flow.to])}
-                    className="rounded-xl border bg-card p-3"
-                  >
-                    <div className="flex min-w-0 items-center gap-2 text-sm font-medium">
-                      <button
-                        className="min-w-0 truncate text-left hover:underline"
-                        title={flow.from}
-                        onClick={() => setAgent(flow.from)}
-                      >
-                        {name(flow.from)}
-                      </button>
-                      <span
-                        aria-label="sends to"
-                        className="text-muted-foreground"
-                      >
-                        →
-                      </span>
-                      <button
-                        className="min-w-0 truncate text-left hover:underline"
-                        title={flow.to}
-                        onClick={() => setAgent(flow.to)}
-                      >
-                        {name(flow.to)}
-                      </button>
-                    </div>
-                    <p className="mt-2 text-xs text-muted-foreground">
-                      {flow.count} {flow.count === 1 ? "message" : "messages"}
-                      {flow.working
-                        ? ` · ${flow.working} queued / processing`
-                        : ""}
-                    </p>
-                  </div>
-                ))}
-              </div>
-              {flows.length > 6 && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="mt-2"
-                  onClick={() => setAllFlows(!allFlows)}
-                >
-                  {allFlows
-                    ? "Show fewer flows"
-                    : `Show all ${flows.length} flows`}
-                </Button>
-              )}
-            </section>
             <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
               <section aria-label="Agent messages" className="min-w-0">
                 <h2 className="mb-2 text-sm font-medium">
-                  Messages{" "}
+                  Exchange timeline{" "}
                   <span className="font-normal text-muted-foreground">
                     · newest first
                   </span>
