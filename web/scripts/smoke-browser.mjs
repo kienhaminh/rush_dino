@@ -1432,6 +1432,10 @@ try {
     );
 
     await route("/settings", ".settings-page");
+    await wait(
+      `!!document.querySelector('input[name="globalCap"]')`,
+      "general settings form",
+    );
     await input('input[name="globalCap"]', "7.50");
     await click("Save settings");
     await wait(
