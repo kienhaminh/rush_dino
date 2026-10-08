@@ -39,6 +39,9 @@ const pause = (milliseconds) =>
 const results = [];
 const exceptions = [];
 const consoleIssues = [];
+let failWorkflowListRequest = false;
+let interceptedWorkflowListRequests = 0;
+let fetchInterceptionError;
 try {
   let target;
   for (let i = 0; i < 100 && !target; i++) {
@@ -72,6 +75,34 @@ try {
           .map((arg) => arg.value ?? arg.description)
           .join(" "),
       });
+    if (frame.method === "Fetch.requestPaused") {
+      const { requestId, request } = frame.params;
+      const method =
+        failWorkflowListRequest &&
+        request.method === "GET" &&
+        new URL(request.url).pathname === "/api/workflows"
+          ? "Fetch.fulfillRequest"
+          : "Fetch.continueRequest";
+      const params =
+        method === "Fetch.fulfillRequest"
+          ? {
+              requestId,
+              responseCode: 503,
+              responseHeaders: [
+                { name: "Content-Type", value: "application/json" },
+              ],
+              body: Buffer.from(
+                JSON.stringify({ error: "Workflow service unavailable" }),
+              ).toString("base64"),
+            }
+          : { requestId };
+      if (method === "Fetch.fulfillRequest")
+        interceptedWorkflowListRequests += 1;
+      void send(method, params).catch((error) => {
+        fetchInterceptionError = error.message;
+      });
+      return;
+    }
     if (!frame.id) return;
     const entry = pending.get(frame.id);
     if (!entry) return;
@@ -212,6 +243,36 @@ try {
     assert.ok(geometry.specsVisible, "Compact Specs summary is visible");
     return geometry;
   };
+  const assertProjectWindowToolbar = async () => {
+    const geometry = await evaluate(`(()=>{
+      const toolbar=document.querySelector('header.quiet-header.project-window-toolbar');
+      if(!toolbar)return null;
+      const rect=toolbar.getBoundingClientRect();
+      return {
+        height:rect.height,
+        controls:[...toolbar.querySelectorAll('button')]
+          .filter(node=>node.checkVisibility())
+          .map(node=>{
+            const r=node.getBoundingClientRect();
+            return {label:node.getAttribute('aria-label'),width:r.width,height:r.height};
+          }),
+      };
+    })()`);
+    assert.ok(geometry, "Visible Project window toolbar");
+    assert.ok(
+      Math.abs(geometry.height - 36) <= 1,
+      `Project window toolbar is 36px high: ${JSON.stringify(geometry)}`,
+    );
+    assert.ok(
+      geometry.controls.length >= 2 &&
+        geometry.controls.every(
+          ({ width, height }) =>
+            Math.abs(width - 28) <= 1 && Math.abs(height - 28) <= 1,
+        ),
+      `Project window toolbar controls are 28px: ${JSON.stringify(geometry)}`,
+    );
+    return geometry;
+  };
   const screenshot = async (name) => {
     let result;
     try {
@@ -275,6 +336,110 @@ try {
       `decodeURIComponent(location.hash.match(/^#\\/projects\\/([^/?]+)/)?.[1] ?? '')`,
     );
     assert.match(projectId, /^proj_[a-zA-Z0-9_-]+$/, "Project id in route");
+    await assertProjectWindowToolbar();
+    const mainMarkMask = await evaluate(
+      `(()=>{const mark=document.querySelector('.project-main-mark');if(!mark)return null;const style=getComputedStyle(mark);return style.maskImage||style.webkitMaskImage})()`,
+    );
+    assert.ok(
+      mainMarkMask && mainMarkMask !== "none",
+      `Main header mark has a loaded branded mask: ${mainMarkMask}`,
+    );
+    const projectChatHref = await evaluate(
+      `(()=>[...document.querySelectorAll('.project-toolbar a')].find(node=>node.textContent.includes('Project Chat')&&node.checkVisibility())?.getAttribute('href')??null)()`,
+    );
+    assert.ok(
+      projectChatHref?.endsWith("/chat"),
+      `Project Chat points to Main chat: ${projectChatHref}`,
+    );
+    await evaluate(
+      `(()=>{const link=[...document.querySelectorAll('.project-toolbar a')].find(node=>node.textContent.includes('Project Chat')&&node.checkVisibility());if(!link)throw new Error('Project Chat link is not visible');link.click()})()`,
+    );
+    await wait(
+      `location.hash.endsWith('/chat') && !!document.querySelector('textarea[aria-label="Message RushDino"]')`,
+      "Project Chat opens Main chat",
+    );
+    await route(`/projects/${projectId}`, ".project-header h1");
+    await screenshot("project-header-toolbar");
+    pass("Project header links to Main chat and renders the branded controls");
+    const availableWorkflows = await evaluate(
+      `(async()=>{const r=await fetch('/api/workflows');if(!r.ok)throw new Error(await r.text());return r.json()})()`,
+    );
+    assert.ok(
+      Array.isArray(availableWorkflows.items),
+      "Workflow catalog response",
+    );
+    if (availableWorkflows.items.length === 0) {
+      await click("Link Workflow");
+      await wait(
+        `document.querySelector('[role="dialog"] h2')?.textContent === 'Link workflow' && document.querySelector('[role="dialog"]')?.textContent.includes('No workflows available')`,
+        "empty Link Workflow state",
+      );
+      assert.equal(
+        await evaluate(
+          `[...document.querySelectorAll('[role="dialog"] button')].find(node=>node.textContent.trim()==='Link workflow')?.disabled`,
+        ),
+        true,
+        "Link action is disabled when there are no workflows",
+      );
+      await click("Cancel");
+      await wait(
+        "!document.querySelector('[role=\"dialog\"]')",
+        "cancel empty workflow link",
+      );
+      const emptyProjectWorkflows = await evaluate(
+        `(async()=>{const r=await fetch('/api/projects/${projectId}/workflows');return r.json()})()`,
+      );
+      assert.deepEqual(
+        emptyProjectWorkflows.items,
+        [],
+        "Cancel leaves links empty",
+      );
+
+      await send("Page.reload");
+      await wait(
+        `document.querySelector('.project-header h1')?.textContent === 'Web smoke documents'`,
+        "Project reload before workflow error state",
+      );
+      failWorkflowListRequest = true;
+      await send("Fetch.enable", {
+        patterns: [
+          { urlPattern: "*://*/api/workflows", requestStage: "Request" },
+        ],
+      });
+      await click("Link Workflow");
+      await wait(
+        `document.querySelector('[role="dialog"]')?.textContent.includes('Unable to load workflow choices')`,
+        "workflow catalog error state",
+        30000,
+      );
+      assert.ok(
+        interceptedWorkflowListRequests > 0,
+        "Workflow request failure was injected",
+      );
+      assert.equal(
+        fetchInterceptionError,
+        undefined,
+        "Workflow failure response delivered",
+      );
+      await click("Cancel");
+      await wait(
+        "!document.querySelector('[role=\"dialog\"]')",
+        "cancel failed workflow link",
+      );
+      failWorkflowListRequest = false;
+      await send("Fetch.disable");
+      const afterErrorProjectWorkflows = await evaluate(
+        `(async()=>{const r=await fetch('/api/projects/${projectId}/workflows');return r.json()})()`,
+      );
+      assert.deepEqual(
+        afterErrorProjectWorkflows.items,
+        [],
+        "Error and cancel leave links empty",
+      );
+      pass(
+        "Link Workflow empty and error states cancel without changing the Project",
+      );
+    }
     const projectRun = async (message, label) => {
       const run = await evaluate(
         `(async()=>{const r=await fetch('/api/runs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({projectId:${JSON.stringify(projectId)},conversationId:'desktop',message:${JSON.stringify(message)}})});const body=await r.json();if(!r.ok)throw new Error(JSON.stringify(body));return body})()`,

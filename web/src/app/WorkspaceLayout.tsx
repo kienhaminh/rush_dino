@@ -250,7 +250,9 @@ function WorkspaceShell() {
       </Sidebar>
       <SidebarInset className="min-w-0 overflow-hidden border border-border">
         {!isChat && (
-          <header className="quiet-header flex shrink-0 items-center border-b">
+          <header
+            className={`quiet-header flex shrink-0 items-center ${activeProject ? "project-window-toolbar" : "border-b"}`}
+          >
             <SidebarTrigger
               aria-label="Toggle sidebar"
               className={open ? "md:hidden" : ""}

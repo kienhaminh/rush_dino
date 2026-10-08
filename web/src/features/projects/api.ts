@@ -14,6 +14,11 @@ export type ProjectDetail = {
   workflows: { workflowId: string; objective: string; state: string }[];
   activity: { id: string; title: string; state: string }[];
 };
+export type WorkflowSummary = {
+  workflowId: string;
+  objective: string;
+  state: string;
+};
 export type ProjectInput = {
   name: string;
   description: string;
@@ -24,6 +29,9 @@ export const projectKeys = {
   all: ["projects"] as const,
   detail: (id: string) => ["projects", id] as const,
 };
+export const workflowKeys = {
+  all: ["workflows"] as const,
+};
 export const projectsApi = {
   list: (signal?: AbortSignal) =>
     request<{ items: Project[] }>("/api/projects", { signal }),
@@ -33,6 +41,15 @@ export const projectsApi = {
     request<Project>("/api/projects", { method: "POST", body }),
   update: (id: string, body: ProjectInput) =>
     request<Project>(`/api/projects/${segment(id)}`, { method: "PATCH", body }),
+  linkWorkflow: (id: string, workflowId: string) =>
+    request<{ ok: boolean }>(`/api/projects/${segment(id)}/workflows`, {
+      method: "POST",
+      body: { workflowId },
+    }),
   remove: (id: string) =>
     request(`/api/projects/${segment(id)}`, { method: "DELETE" }),
+};
+export const workflowsApi = {
+  list: (signal?: AbortSignal) =>
+    request<{ items: WorkflowSummary[] }>("/api/workflows", { signal }),
 };

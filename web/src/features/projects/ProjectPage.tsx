@@ -2,14 +2,10 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
-  Bot,
   CheckCircle2,
   Clock3,
   Folder,
   LoaderCircle,
-  MessageSquareText,
-  RefreshCw,
-  Settings2,
 } from "lucide-react";
 import {
   Link,
@@ -17,15 +13,18 @@ import {
   useParams,
   useSearchParams,
 } from "react-router-dom";
+import { QuietIcon } from "@/components/QuietIcon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AsyncContent, ErrorNotice } from "../../components/AsyncContent";
 import { Modal } from "../../components/Modal";
+import { ProjectWorkflowLink } from "./ProjectWorkflowLink";
 import { ProjectEditor } from "./ProjectEditor";
 import { ProjectLibrary } from "./ProjectLibrary";
 import { ProjectSpecs } from "./ProjectSpecs";
 import { projectKeys, projectsApi } from "./api";
+import mainMark from "../../../../docs/brand/assets/rushdino-menu-bar.svg?inline";
 import "./ProjectPage.css";
 
 const projectTabs = ["overview", "workflows", "library", "activity"] as const;
@@ -119,6 +118,7 @@ export function ProjectPage() {
   const requestedTab = params.get("tab");
   const tab = isProjectTab(requestedTab) ? requestedTab : "overview";
   const [editing, setEditing] = useState(false);
+  const [linking, setLinking] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const client = useQueryClient();
   const navigate = useNavigate();
@@ -190,16 +190,21 @@ export function ProjectPage() {
                     className="project-path"
                     title={project.path || undefined}
                   >
-                    {project.path || "Managed by RushDino"}
+                    {project.path.replace(/^\/Users\/[^/]+(?=\/|$)/, "~") ||
+                      "Managed by RushDino"}
                   </span>
                   <span className="project-meta-separator" aria-hidden="true">
                     ·
                   </span>
                   <span className="project-coordination">
                     <span className="project-coordination-icon">
-                      <Bot aria-hidden="true" />
+                      <span
+                        className="project-main-mark"
+                        style={{ maskImage: `url("${mainMark}")` }}
+                        aria-hidden="true"
+                      />
                     </span>
-                    Main · teammates selected by role
+                    Main · team selected by role
                   </span>
                 </div>
               </div>
@@ -213,8 +218,8 @@ export function ProjectPage() {
                   disabled={query.isFetching}
                   onClick={() => void query.refetch()}
                 >
-                  <RefreshCw
-                    aria-hidden="true"
+                  <QuietIcon
+                    name="projectRefresh"
                     className={query.isFetching ? "animate-spin" : undefined}
                   />
                 </Button>
@@ -226,14 +231,18 @@ export function ProjectPage() {
                   title="Project settings"
                   onClick={() => setEditing(true)}
                 >
-                  <Settings2 aria-hidden="true" />
+                  <QuietIcon name="projectSettings" />
                 </Button>
-                <Button nativeButton={false} render={<Link to="/chat" />}>
-                  <MessageSquareText
-                    data-icon="inline-start"
-                    aria-hidden="true"
-                  />
-                  Talk to Main
+                <Button variant="outline" onClick={() => setLinking(true)}>
+                  Link Workflow
+                </Button>
+                <Button
+                  nativeButton={false}
+                  render={<Link to="/chat" />}
+                  title="Show Main Agent Chat"
+                >
+                  <QuietIcon name="chat" />
+                  Project Chat
                 </Button>
               </div>
             </header>
@@ -485,6 +494,13 @@ export function ProjectPage() {
               </TabsContent>
             </Tabs>
 
+            {linking ? (
+              <ProjectWorkflowLink
+                key={id}
+                projectId={id}
+                onClose={() => setLinking(false)}
+              />
+            ) : null}
             {editing ? (
               <ProjectEditor
                 project={project}

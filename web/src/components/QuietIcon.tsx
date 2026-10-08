@@ -2,6 +2,23 @@ import type { SVGProps } from "react";
 
 // The shared 16px icon vocabulary from docs/design/mock.html.
 const icons = {
+  projectRefresh: (
+    <g>
+      <path d="M12.6 8.5A4.6 4.6 0 1 1 8 3.9" />
+      <path d="M7 1.9 9.2 3.9 7 5.9" />
+    </g>
+  ),
+  projectSettings: (
+    <g>
+      <path d="M1.8 4.2h6.9M11.3 4.2h2.9M1.8 8h2.9M7.3 8h6.9M1.8 11.8h6.9M11.3 11.8h2.9" />
+      <circle cx="10" cy="4.2" r="1.3" />
+      <circle cx="6" cy="8" r="1.3" />
+      <circle cx="10" cy="11.8" r="1.3" />
+    </g>
+  ),
+  chat: (
+    <path d="M3 4.5A1.5 1.5 0 0 1 4.5 3h7A1.5 1.5 0 0 1 13 4.5v5a1.5 1.5 0 0 1-1.5 1.5H7.2L4.2 13.4V11A1.5 1.5 0 0 1 3 9.5z" />
+  ),
   power: <path d="M8 2.5v5M4.6 4.6a5 5 0 1 0 6.8 0" />,
   refresh: (
     <path d="M13 8a5 5 0 0 0-8.6-3.4L3 6M3 2.8V6h3.2M3 8a5 5 0 0 0 8.6 3.4L13 10M13 13.2V10H9.8" />

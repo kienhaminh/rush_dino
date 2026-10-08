@@ -1,3 +1,16 @@
+.quiet-header.project-window-toolbar {
+  height: 36px;
+  background: transparent;
+  backdrop-filter: none;
+}
+.project-window-toolbar .text-sm {
+  font-size: 13px;
+}
+.quiet-header.project-window-toolbar button {
+  width: 28px;
+  height: 28px;
+}
+
 .project-page {
   display: flex;
   min-height: 0;
@@ -96,10 +109,14 @@
   color: var(--primary);
 }
 
-.project-coordination-icon svg {
+.project-main-mark {
+  display: block;
   width: 10px;
   height: 10px;
-  stroke-width: 1.6;
+  background: currentColor;
+  mask-position: center;
+  mask-size: contain;
+  mask-repeat: no-repeat;
 }
 
 .project-toolbar {
@@ -111,19 +128,20 @@
 }
 
 .project-toolbar > [data-slot="button"] {
-  height: 30px;
-  font-size: 12px;
+  height: 28px;
+  border-radius: 7px;
+  padding-inline: 11px;
+  gap: 8px;
+  font-size: 12.5px;
 }
-
-.project-toolbar > [data-slot="button"][aria-label="Refresh project"] {
-  width: 30px;
+.project-toolbar > [data-slot="button"][aria-label] {
+  width: 28px;
   padding: 0;
+  color: var(--muted-foreground);
 }
-
-.project-toolbar > [data-slot="button"][aria-label="Refresh project"] svg {
+.project-toolbar > [data-slot="button"] svg {
   width: 16px;
   height: 16px;
-  stroke-width: 1.6;
 }
 
 .project-description {
