@@ -677,6 +677,7 @@ async fn empty_projects_skip_inference_and_real_completed_chat_enters_the_corpus
                 "SELECT COUNT(*) FROM runtime_run_projects rp \
                  JOIN runtime_runs r ON r.id=rp.run_id \
                  JOIN project_requests pr ON pr.run_id=r.id \
+                 JOIN project_result_messages delivered ON delivered.run_id=r.id \
                  JOIN trace_spans t ON t.trace_id=r.trace_id \
                  WHERE r.id=? AND rp.project_id=? AND rp.origin_conversation_id='desktop' \
                    AND t.parent_span_id IS NULL AND t.kind='request' AND t.name='Project Main' \
@@ -696,7 +697,7 @@ async fn empty_projects_skip_inference_and_real_completed_chat_enters_the_corpus
     })
     .await
     .expect(
-        "completed Project Main request, assignment, and correctly attributed root trace flush",
+        "completed Project Main request, Main synthesis delivery, and correctly attributed root trace flush",
     );
     let (coordinator_agent,): (String,) =
         sqlx::query_as("SELECT agent_id FROM runtime_run_projects WHERE run_id=?")

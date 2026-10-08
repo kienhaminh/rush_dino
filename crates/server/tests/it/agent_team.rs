@@ -637,3 +637,54 @@ fn desktop_agents_surface_is_team_hq_not_raw_json_inspector() {
         "Agent rows must render curated titles and subtitles, not raw JSON"
     );
 }
+
+#[tokio::test]
+async fn team_activity_excludes_internal_project_coordination_but_keeps_teammate_handoffs() {
+    let home = std::env::temp_dir().join(format!(
+        "rushdino-internal-activity-{}",
+        uuid::Uuid::new_v4()
+    ));
+    let app = create_test_app(&home).await;
+    let pool = db::init_pool(&home.join("data.db")).await.unwrap();
+    for (id, recipient, source) in [
+        ("internal", "main", "project_main"),
+        ("handoff", "rex", "project_pm"),
+    ] {
+        sqlx::query("INSERT INTO runtime_runs (id,kind,state,title,provider,model,source,created_at,updated_at) VALUES (?,'assistant','completed','test','test','test',?,'2026-01-01','2026-01-01')")
+            .bind(id).bind(source).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO agent_messages (id,from_agent,to_agent,content,state,created_at,queue_key) VALUES (?,'main',?,'task','processed','2026-01-01',?)")
+            .bind(id).bind(recipient).bind(recipient).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO project_requests (message_id,run_id) VALUES (?,?)")
+            .bind(id)
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    for uri in [
+        "/api/team-activity?limit=1",
+        "/api/team-activity?agent=main&state=processed",
+    ] {
+        let (status, page) = send_json(&app, Method::GET, uri, json!({})).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(page["items"].as_array().unwrap().len(), 1);
+        assert_eq!(page["items"][0]["id"], "handoff");
+        assert!(page["nextCursor"].is_null());
+    }
+    let (status, _) = send_json(&app, Method::GET, "/api/team-activity/internal", json!({})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, detail) =
+        send_json(&app, Method::GET, "/api/team-activity/handoff", json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(detail["message"]["to_agent"], "rex");
+    let remaining: i64 = sqlx::query_scalar("SELECT count(*) FROM project_requests")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        remaining, 2,
+        "viewing activity must retain durable queue jobs"
+    );
+    pool.close().await;
+    let _ = std::fs::remove_dir_all(home);
+}

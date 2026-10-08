@@ -151,6 +151,21 @@ impl AgentMessageStore {
         row.map(Self::map_row).transpose()
     }
 
+    /// Project coordinator jobs use the inbox as transport, not as a team exchange.
+    pub(crate) async fn get_exchange(&self, message_id: &str) -> Result<Option<AgentMessage>> {
+        let row = sqlx::query(
+            "SELECT id, from_agent, to_agent, content, read, created_at, state, reply_to_message_id, failure_reason \
+             FROM agent_messages \
+             WHERE id = ?1 AND NOT EXISTS (\
+                 SELECT 1 FROM project_requests q JOIN runtime_runs r ON r.id = q.run_id \
+                 WHERE q.message_id = agent_messages.id AND r.source = 'project_main')",
+        )
+        .bind(message_id)
+        .fetch_optional(self.pool.as_ref())
+        .await?;
+        row.map(Self::map_row).transpose()
+    }
+
     pub async fn inbox(&self, agent_name: &str, unread_only: bool) -> Result<Vec<AgentMessage>> {
         let query = if unread_only {
             "SELECT id, from_agent, to_agent, content, read, created_at, state, reply_to_message_id, failure_reason \
@@ -195,6 +210,8 @@ impl AgentMessageStore {
              WHERE (?1 IS NULL OR created_at < ?1 OR (created_at = ?1 AND id < ?2)) \
                AND (?3 IS NULL OR from_agent = ?3 OR to_agent = ?3) \
                AND (?4 IS NULL OR state = ?4) \
+               AND NOT EXISTS (SELECT 1 FROM project_requests q JOIN runtime_runs r ON r.id = q.run_id \
+                   WHERE q.message_id = agent_messages.id AND r.source = 'project_main') \
              ORDER BY created_at DESC, id DESC LIMIT ?5",
         )
         .bind(before.map(|(created_at, _)| created_at))
@@ -213,6 +230,8 @@ impl AgentMessageStore {
         let rows = sqlx::query(
             "SELECT id, from_agent, to_agent, content, read, created_at, state, reply_to_message_id, failure_reason \
              FROM agent_messages WHERE reply_to_message_id = ?1 \
+               AND NOT EXISTS (SELECT 1 FROM project_requests q JOIN runtime_runs r ON r.id = q.run_id \
+                   WHERE q.message_id = agent_messages.id AND r.source = 'project_main') \
              ORDER BY created_at ASC, id ASC LIMIT ?2",
         )
         .bind(message_id)

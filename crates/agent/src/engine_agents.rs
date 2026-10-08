@@ -28,7 +28,7 @@ impl crate::engine::AgentEngine {
             bool,
         )>,
     > {
-        let Some(message) = self.message_store.get(message_id).await? else {
+        let Some(message) = self.message_store.get_exchange(message_id).await? else {
             return Ok(None);
         };
         let (replies, replies_truncated) = self.message_store.replies(message_id).await?;
