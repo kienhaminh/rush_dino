@@ -1,6 +1,6 @@
 import { useId } from "react";
-import { AgentAvatar } from "../agents/AgentAvatar";
-import { MascotAvatar } from "../chat/MascotAvatar";
+import { AgentAvatar, LottieAvatar } from "../agents/AgentAvatar";
+import mascotAnimation from "../../../../docs/brand/mascot/pocket-rex.lottie.json";
 import { agentRoleTags, type Agent } from "../agents/api";
 import type { TeamMessage } from "./api";
 import "./team-activity.css";
@@ -147,7 +147,7 @@ export function TeamNetwork({
             >
               <span className="team-network-avatar">
                 {node.id === "main" ? (
-                  <MascotAvatar size={40} />
+                  <LottieAvatar data={mascotAnimation} size={40} />
                 ) : agents.some((a) => a.id === node.id) ? (
                   <AgentAvatar id={node.id} size={40} />
                 ) : (

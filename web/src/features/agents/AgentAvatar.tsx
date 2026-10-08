@@ -50,7 +50,7 @@ function Fallback({ size }: { size: number }) {
     </span>
   );
 }
-function LottieAvatar({
+export function LottieAvatar({
   data,
   size,
 }: {
