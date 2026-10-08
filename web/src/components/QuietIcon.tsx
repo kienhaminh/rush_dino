@@ -2,6 +2,7 @@ import type { SVGProps } from "react";
 
 // The shared 16px icon vocabulary from docs/design/mock.html.
 const icons = {
+  power: <path d="M8 2.5v5M4.6 4.6a5 5 0 1 0 6.8 0" />,
   refresh: (
     <path d="M13 8a5 5 0 0 0-8.6-3.4L3 6M3 2.8V6h3.2M3 8a5 5 0 0 0 8.6 3.4L13 10M13 13.2V10H9.8" />
   ),

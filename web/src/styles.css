@@ -318,7 +318,7 @@
 .chat-toolbar-actions {
   gap: 2px;
 }
-.quiet-header.chat-toolbar .chat-toolbar-actions button:not(#master-switch) {
+.quiet-header.chat-toolbar .chat-toolbar-actions button {
   width: 28px;
   height: 28px;
   margin: 0;
@@ -333,19 +333,6 @@
 }
 .chat-toolbar .chat-toolbar-actions button {
   color: var(--toolbar-icon);
-}
-.quiet-header.chat-toolbar #master-switch {
-  height: 26px;
-  border-radius: 13px;
-  font-weight: 500;
-  gap: 5px;
-  padding: 0 6px;
-  background: transparent;
-  color: var(--secondary-foreground);
-}
-.quiet-header.chat-toolbar #master-switch > span:first-child {
-  width: 6px;
-  height: 6px;
 }
 .chat-header-blur {
   z-index: 4;
@@ -369,7 +356,7 @@
   color: var(--muted-foreground);
 }
 .workspace-shell [data-slot="sidebar-header"] [data-slot="sidebar-trigger"],
-.quiet-header button:not(#master-switch),
+.quiet-header button,
 .dino-inspector-header button {
   width: 32px;
   height: 32px;
@@ -379,10 +366,11 @@
   width: 16px;
   height: 16px;
 }
-.quiet-header #master-switch {
-  height: 28px;
-  padding: 0 10px;
-  font-size: 12px;
+.quiet-header #master-switch[aria-checked="true"] {
+  color: var(--primary);
+}
+.quiet-header #master-switch[aria-checked="false"] {
+  color: var(--destructive);
 }
 .chat-mascot {
   position: absolute;

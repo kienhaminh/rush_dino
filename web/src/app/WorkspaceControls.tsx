@@ -1,4 +1,9 @@
 import { QuietIcon } from "@/components/QuietIcon";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { useState } from "react";
@@ -63,36 +68,41 @@ export function WorkspaceControls() {
   const off = state.data?.engaged;
   return (
     <>
-      <Button
-        id="master-switch"
-        variant="outline"
-        role="switch"
-        aria-label="Master switch"
-        aria-checked={state.data ? !off : false}
-        disabled={!state.data || change.isPending}
-        onClick={() => change.mutate(!off)}
-        className="h-6 shrink-0 gap-1.5 rounded-full bg-card/60 px-2 text-xs font-normal text-muted-foreground"
-      >
-        <span
-          className={
-            off
-              ? "size-1 shrink-0 rounded-full bg-destructive"
-              : "size-1 shrink-0 rounded-full bg-emerald-600"
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              id="master-switch"
+              variant="ghost"
+              size="icon-sm"
+              role="switch"
+              aria-label="Master switch"
+              aria-checked={state.data ? !off : false}
+              aria-busy={change.isPending}
+              disabled={!state.data || change.isPending}
+              onClick={() => change.mutate(!off)}
+            />
           }
-        />
-        <span>
-          <span className="hidden sm:inline">Master switch · </span>
+        >
+          <QuietIcon
+            name={change.isPending ? "refresh" : "power"}
+            className={
+              change.isPending ? "motion-safe:animate-spin" : undefined
+            }
+          />
+        </TooltipTrigger>
+        <TooltipContent side="bottom">
           {change.isPending
-            ? "Updating…"
+            ? "Updating master switch…"
             : state.isError
-              ? "Unavailable"
-              : state.data
-                ? off
-                  ? "Off"
-                  : "On"
-                : "Loading…"}
-        </span>
-      </Button>
+              ? "Master switch unavailable"
+              : !state.data
+                ? "Loading master switch…"
+                : off
+                  ? "Autonomous work is off · Click to turn on"
+                  : "Autonomous work is on · Click to turn off"}
+        </TooltipContent>
+      </Tooltip>
       <Button
         variant="ghost"
         size="icon-sm"
