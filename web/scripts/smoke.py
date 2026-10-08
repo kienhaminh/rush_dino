@@ -31,7 +31,64 @@ class BrowserLlm(fixture.MockUpstreamHandler):
             time.sleep(1)
         if 'web-smoke-cancel' in content:
             time.sleep(10)
-        if 'web-smoke-question' in content and not answered:
+        project_tool = None
+        if 'web-smoke-project-documents-draft' in content and not answered:
+            project_tool = {
+                'name': 'spec',
+                'arguments': {
+                    'action': 'draft',
+                    'slug': 'browser-access',
+                    'title': 'Browser access review',
+                    'content': (
+                        '# Browser access review\n\n'
+                        '## Goal\n'
+                        'Operators can inspect saved Project documents. '
+                        'web-smoke-spec-content-731\n\n'
+                        '## Scope\n'
+                        'Read-only browser access to a Project upload.\n\n'
+                        '## Acceptance criteria\n'
+                        '- AC-1: An operator can open saved extracted text.\n'
+                    ),
+                },
+            }
+        elif 'web-smoke-project-documents-revision-two' in content and not answered:
+            project_tool = {
+                'name': 'spec',
+                'arguments': {
+                    'action': 'draft',
+                    'slug': 'browser-access',
+                    'content': (
+                        '# Browser access review\n\n'
+                        '## Goal\n'
+                        'Operators can inspect saved Project documents. '
+                        'web-smoke-spec-content-731\n\n'
+                        '## Scope\n'
+                        'Read-only browser access to a Project upload.\n\n'
+                        '## Acceptance criteria\n'
+                        '- AC-1: An operator can open saved extracted text.\n'
+                        '- AC-2: A reviewer can compare proposals with the approved revision.\n'
+                    ),
+                },
+            }
+        elif 'web-smoke-project-documents-submit' in content and not answered:
+            project_tool = {
+                'name': 'spec',
+                'arguments': {'action': 'submit', 'slug': 'browser-access'},
+            }
+        if project_tool:
+            delta = {
+                'tool_calls': [{
+                    'index': 0,
+                    'id': 'smoke-project-documents-' + str(time.time_ns()),
+                    'type': 'function',
+                    'function': {
+                        'name': project_tool['name'],
+                        'arguments': json.dumps(project_tool['arguments']),
+                    },
+                }]
+            }
+            finish = 'tool_calls'
+        elif 'web-smoke-question' in content and not answered:
             delta = {'tool_calls': [{'index': 0, 'id': 'smoke-question-tool', 'type': 'function', 'function': {'name': 'request_user_input', 'arguments': json.dumps({'kind': 'question', 'prompt': 'Which smoke option?', 'name': 'answer', 'type': 'text', 'required': True})}}]}
             finish = 'tool_calls'
         else:
@@ -106,6 +163,8 @@ def main():
                 browser_args = ['node', 'scripts/smoke-browser.mjs', f'http://{browser_host}:{frontend_port}', str(evidence)]
                 if '--model-choice' in sys.argv:
                     browser_args.append('--model-choice')
+                if '--project-documents' in sys.argv:
+                    browser_args.append('--project-documents')
                 if '--scroll' in sys.argv:
                     browser_args.append('--scroll')
                 result = subprocess.run(browser_args, cwd=ROOT / 'web')

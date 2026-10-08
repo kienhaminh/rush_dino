@@ -318,6 +318,10 @@ pub async fn build_app_with_state(
             get(routes::library::uploads).post(routes::library::upload),
         )
         .route(
+            "/api/projects/:id/library/uploads/:name/text",
+            get(routes::library::upload_text),
+        )
+        .route(
             "/api/learning-lessons",
             get(routes::learning_reviews::lessons).post(routes::learning_reviews::approve_lesson),
         )

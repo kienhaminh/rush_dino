@@ -48,6 +48,13 @@ must pass Host and Origin checks before receiving operator authority. The gatewa
 reads credentials only from an explicitly selected runtime home or environment;
 it does not launch another runtime or manage the desktop process.
 
+The web Project follows the native Overview, Workflows, Library and Activity
+sections. Specs use the existing revision lifecycle: agents draft and submit,
+operators review and decide, and the database owns approval. Library uploads
+expose bounded extracted text through a Project-scoped reader; rich-file extraction
+and upload remain native. No raw browser filesystem access or document pins are
+introduced.
+
 Team Activity reads the durable agent inbox through authenticated, read-only `/api/team-activity` endpoints. It displays directed communication flows, paginated messages, processing states and direct replies. Polling runs only while the screen is visible; it neither acknowledges messages nor changes dispatcher state. Workflow session execution remains available through traces and Background work.
 
 The web chat inspector polls authenticated host CPU, memory, swap and uptime metrics while visible. A server-owned collector refreshes OS counters on demand in a blocking worker and keeps the CPU baseline between requests; it does not start an idle sampling loop.

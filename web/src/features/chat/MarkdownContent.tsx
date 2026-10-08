@@ -1,7 +1,7 @@
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { useEffect, useRef, useState } from "react";
+import { createElement, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { AlertCircle, Check, Copy, LoaderCircle } from "lucide-react";
 
@@ -23,6 +23,16 @@ export function MarkdownContent({
               language={part.language}
               code={part.content}
             />
+          );
+        }
+        if (part.type === "heading") {
+          return createElement(
+            `h${part.level}`,
+            {
+              key: index,
+              className: "mt-5 mb-2 text-base font-semibold first:mt-0",
+            },
+            renderInline(part.content),
           );
         }
         if (part.type === "list") {
@@ -132,6 +142,7 @@ function CodeBlock({ language, code }: { language?: string; code: string }) {
 }
 
 type BlockPart =
+  | { type: "heading"; level: number; content: string }
   | { type: "paragraph"; content: string }
   | { type: "codeblock"; language?: string; content: string }
   | { type: "list"; items: string[] };
@@ -196,6 +207,18 @@ function parseMarkdown(text: string): BlockPart[] {
     if (!trimmed) {
       flushParagraph();
       flushList();
+      continue;
+    }
+
+    const heading = /^ {0,3}(#{1,6})[ \t]+(.+)$/.exec(line);
+    if (heading) {
+      flushParagraph();
+      flushList();
+      blocks.push({
+        type: "heading",
+        level: heading[1]!.length,
+        content: heading[2]!.replace(/[ \t]+#+[ \t]*$/, "").trim(),
+      });
       continue;
     }
 

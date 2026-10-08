@@ -57,6 +57,17 @@ Not worth porting: the approval and Decisions screens, `AppIcon`, the 3D knowled
 - **JSON contracts use a bounded subset of JSON Schema.** Unsupported keywords are rejected at admission; references and combinators require a deliberate validator extension and compatibility tests.
 - **Registered functions are read-only.** `json.identity`, `library.read` and `library.search` are available. Managed-document writes and arbitrary custom function registration need their own effect/recovery contract before admission.
 
+## Project document visibility
+
+The web Project now follows Overview, Workflows, Library and Activity. Overview
+exposes live Specs and links to Library, where operators read draft/current
+revisions and decide submitted revisions through the existing Spec lifecycle.
+Uploaded documents open their bounded extracted text through the authenticated
+Project upload reader. Draft editing/submission stays agent-owned; rich-file
+extraction/upload stays native. Generic Library document browsing and Knowledge
+views remain unported; linked folders are shown as Project metadata rather than
+an unrestricted filesystem browser.
+
 ## Team visibility
 
 Project completions now wake a durable Main synthesis turn in the originating

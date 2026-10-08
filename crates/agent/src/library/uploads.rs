@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
+use tokio::io::AsyncReadExt;
 
 use rushdino_common::{AppError, Result};
 
@@ -51,6 +52,104 @@ fn valid_name(name: &str) -> bool {
         && !name
             .chars()
             .any(|c| c.is_control() || c == '/' || c == '\\')
+}
+
+/// Reads an upload's extracted text from its own managed uploads directory.
+pub async fn read_text(home: &Path, project: &str, name: &str) -> Result<String> {
+    if project.is_empty()
+        || project == "."
+        || project == ".."
+        || project
+            .chars()
+            .any(|c| c.is_control() || c == '/' || c == '\\')
+    {
+        return Err(AppError::Validation("invalid Project id".into()));
+    }
+    if !valid_name(name) {
+        return Err(AppError::Validation("invalid upload name".into()));
+    }
+
+    let projects = canonicalize_or_not_found(&home.join("projects")).await?;
+    let library = projects.join(project).join("library");
+    let resolved_library = canonicalize_or_not_found(&library).await?;
+    if resolved_library != library {
+        return Err(AppError::Validation(
+            "Project Library path is not managed by this Project".into(),
+        ));
+    }
+    let uploads = library.join("uploads");
+    let resolved_uploads = canonicalize_or_not_found(&uploads).await?;
+    if resolved_uploads != uploads {
+        return Err(AppError::Validation(
+            "Project uploads path is not managed by this Project".into(),
+        ));
+    }
+
+    let original = uploads.join(name);
+    let text_path = uploads.join(format!("{name}.txt"));
+    let original_meta = symlink_metadata_or_not_found(&original).await?;
+    if !original_meta.file_type().is_file() {
+        return Err(AppError::Validation(
+            "upload original is not a regular file".into(),
+        ));
+    }
+    let text_meta = symlink_metadata_or_not_found(&text_path).await?;
+    if !text_meta.file_type().is_file() {
+        return Err(AppError::Validation(
+            "upload text is not a regular file".into(),
+        ));
+    }
+
+    let resolved_original = canonicalize_or_not_found(&original).await?;
+    let resolved_text = canonicalize_or_not_found(&text_path).await?;
+    if resolved_original != original || resolved_text != text_path {
+        return Err(AppError::Validation(
+            "upload files must remain inside the Project uploads directory".into(),
+        ));
+    }
+    if text_meta.len() > MAX_TEXT_BYTES as u64 {
+        return Err(AppError::Validation(format!(
+            "the text of {name} is over the {MAX_TEXT_BYTES} byte limit"
+        )));
+    }
+
+    // Limit the read itself too, in case the file grows after its metadata was checked.
+    let file = tokio::fs::File::open(&resolved_text).await?;
+    let mut reader = file.take(MAX_TEXT_BYTES as u64 + 1);
+    let mut text = String::new();
+    reader.read_to_string(&mut text).await.map_err(|error| {
+        if error.kind() == std::io::ErrorKind::InvalidData {
+            AppError::Validation("upload text is not valid UTF-8".into())
+        } else {
+            AppError::Io(error)
+        }
+    })?;
+    if text.len() > MAX_TEXT_BYTES {
+        return Err(AppError::Validation(format!(
+            "the text of {name} is over the {MAX_TEXT_BYTES} byte limit"
+        )));
+    }
+    Ok(text)
+}
+
+async fn canonicalize_or_not_found(path: &Path) -> Result<PathBuf> {
+    tokio::fs::canonicalize(path)
+        .await
+        .map_err(|error| map_missing_upload(error, "upload not found"))
+}
+
+async fn symlink_metadata_or_not_found(path: &Path) -> Result<std::fs::Metadata> {
+    tokio::fs::symlink_metadata(path)
+        .await
+        .map_err(|error| map_missing_upload(error, "upload not found"))
+}
+
+fn map_missing_upload(error: std::io::Error, message: &str) -> AppError {
+    if error.kind() == std::io::ErrorKind::NotFound {
+        AppError::NotFound(message.into())
+    } else {
+        AppError::Io(error)
+    }
 }
 
 /// Copies `source` into the Project's uploads with its extracted `text`.

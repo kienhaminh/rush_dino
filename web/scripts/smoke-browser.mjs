@@ -172,7 +172,385 @@ try {
     deviceScaleFactor: 1,
     mobile: false,
   });
-  if (process.argv.includes("--scroll")) {
+  if (process.argv.includes("--project-documents")) {
+    await send("Page.navigate", { url: base });
+    await wait(
+      `!!document.querySelector('textarea[aria-label="Message RushDino"]')`,
+      "Main composer",
+    );
+    await route("/projects", ".page-heading h1");
+    await click("New project");
+    await input('[role="dialog"] input[name="name"]', "Web smoke documents");
+    await input(
+      '[role="dialog"] textarea[name="description"]',
+      "Disposable Project Specs and Library browser fixture.",
+    );
+    await click("Create project");
+    await wait(
+      `document.querySelector('h1')?.textContent === 'Web smoke documents'`,
+      "Project detail",
+    );
+    const projectId = await evaluate(
+      `decodeURIComponent(location.hash.match(/^#\\/projects\\/([^/?]+)/)?.[1] ?? '')`,
+    );
+    assert.match(projectId, /^proj_[a-zA-Z0-9_-]+$/, "Project id in route");
+    const projectRun = async (message, label) => {
+      const run = await evaluate(
+        `(async()=>{const r=await fetch('/api/runs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({projectId:${JSON.stringify(projectId)},conversationId:'desktop',message:${JSON.stringify(message)}})});const body=await r.json();if(!r.ok)throw new Error(JSON.stringify(body));return body})()`,
+      );
+      assert.ok(run.id, `${label} created: ${JSON.stringify(run)}`);
+      await wait(
+        `(async()=>{const r=await fetch('/api/runs/${run.id}');if(!r.ok)return false;const body=await r.json();return ['completed','failed','aborted'].includes(body.snapshot.state)})()`,
+        `${label} completes`,
+        30000,
+      );
+      const result = await evaluate(
+        `(async()=>{const r=await fetch('/api/runs/${run.id}');return r.json()})()`,
+      );
+      assert.equal(
+        result.snapshot.state,
+        "completed",
+        `${label} through real project-scoped tools: ${JSON.stringify(result.snapshot)}`,
+      );
+      return result;
+    };
+    await wait(
+      `!![...document.querySelectorAll('[role="tab"]')].find(node => node.textContent.trim() === 'Overview')`,
+      "Project overview tabs",
+    );
+    await wait(
+      `document.body.textContent.includes('No Specs yet')`,
+      "empty Project Specs state",
+    );
+    await click("Open in Library");
+    await wait(
+      `location.hash.includes('tab=library') && !!document.querySelector('[aria-labelledby="project-library-heading"]')`,
+      "Project Library empty state",
+    );
+    await wait(
+      `document.body.textContent.includes('No uploaded documents yet')`,
+      "empty uploads state",
+    );
+    await screenshot("project-documents-empty");
+    pass("Project overview and Library distinguish empty Specs and uploads");
+
+    const slug = "browser-access";
+    const specTitle = "Browser access review";
+    const specMarker = "web-smoke-spec-content-731";
+    await evaluate(
+      `location.hash = ${JSON.stringify(`/projects/${projectId}?tab=library&spec=${slug}`)}`,
+    );
+    await wait(
+      `document.querySelector('[role="dialog"]')?.textContent.includes('Spec could not be loaded')`,
+      "missing Spec error state",
+    );
+    assert.ok(
+      await evaluate(
+        `[...document.querySelectorAll('[role="dialog"] button')].some(node => node.textContent.trim() === 'Try again' && !node.disabled)`,
+      ),
+      "missing Spec exposes retry",
+    );
+    await projectRun("web-smoke-project-documents-draft", "Project draft run");
+    const draftData = await evaluate(
+      `(async()=>{const r=await fetch('/api/projects/${projectId}/specs/${slug}');if(!r.ok)throw new Error(await r.text());return r.json()})()`,
+    );
+    assert.equal(draftData.revisions[0].state, "draft");
+    assert.ok(draftData.revisions[0].content.includes(specMarker));
+    await click("Try again");
+    await wait(
+      `document.querySelector('[role="dialog"]')?.textContent.includes('${specTitle}') && document.querySelector('[role="dialog"]')?.textContent.includes('${specMarker}')`,
+      "retried draft content and status",
+    );
+    await wait(
+      `document.querySelector('[role="dialog"]')?.textContent.includes('Draft')`,
+      "draft status",
+    );
+    const renderedHeadings = await evaluate(
+      `[...document.querySelectorAll('[role="dialog"] h1, [role="dialog"] h2, [role="dialog"] h3')].map(node => node.textContent.trim())`,
+    );
+    assert.ok(
+      renderedHeadings.includes("Goal") &&
+        renderedHeadings.includes("Scope") &&
+        renderedHeadings.includes("Acceptance criteria"),
+      `Spec Markdown headings render as headings: ${JSON.stringify(renderedHeadings)}`,
+    );
+    await screenshot("project-documents-spec-draft");
+    pass(
+      "Project Library opens a real draft and recovers after a missing-Spec error",
+    );
+    await send("Input.dispatchKeyEvent", {
+      type: "keyDown",
+      key: "Escape",
+      code: "Escape",
+    });
+    await wait(
+      "!document.querySelector('[role=\"dialog\"]')",
+      "close draft review",
+    );
+    await send("Page.reload");
+    await wait(
+      `!!document.querySelector('[role="tab"]') && [...document.querySelectorAll('[role="tab"]')].some(node => node.textContent.trim() === 'Overview')`,
+      "persisted Project sections",
+    );
+    await click("Overview");
+    await wait(
+      `[...document.querySelectorAll('button')].some(node => node.getAttribute('aria-label') === 'Open Spec ${specTitle}' && node.checkVisibility())`,
+      "draft discovered in the Project overview",
+    );
+    assert.ok(
+      await evaluate(
+        `document.body.textContent.includes('${specTitle}') && document.body.textContent.includes('Draft')`,
+      ),
+      "Project overview shows the draft title and state",
+    );
+    await click(`Open Spec ${specTitle}`);
+    await wait(
+      `location.hash.includes('tab=library') && document.querySelector('[role="dialog"]')?.textContent.includes('${specMarker}') && document.querySelector('[role="dialog"]')?.textContent.includes('Draft')`,
+      "overview opens the persisted draft in the Library",
+    );
+    pass("Overview discovery opens the same persisted Spec in the Library");
+
+    await projectRun(
+      "web-smoke-project-documents-submit",
+      "Project submit run",
+    );
+    const submittedData = await evaluate(
+      `(async()=>{const r=await fetch('/api/projects/${projectId}/specs/${slug}');if(!r.ok)throw new Error(await r.text());return r.json()})()`,
+    );
+    const submittedRevision = submittedData.revisions.find(
+      (revision) => revision.state === "submitted",
+    );
+    assert.ok(submittedRevision, "submitted revision from real spec tool");
+    await send("Page.reload");
+    await wait(
+      `document.querySelector('[role="dialog"]')?.textContent.includes('Awaiting approval') && document.querySelector('[role="dialog"]')?.textContent.includes('${specMarker}')`,
+      "submitted revision content and status after reload",
+    );
+    await wait(
+      `!!document.querySelector('[role="dialog"] [aria-label="Operator decision"] textarea')`,
+      "operator decision note field",
+    );
+    assert.equal(
+      await evaluate(
+        `[...document.querySelectorAll('[role="dialog"] button')].find(node => node.textContent.trim() === 'Request Changes')?.disabled`,
+      ),
+      true,
+      "requesting changes requires a note",
+    );
+    assert.equal(
+      await evaluate(
+        `[...document.querySelectorAll('[role="dialog"] button')].find(node => node.textContent.trim() === 'Reject')?.disabled`,
+      ),
+      true,
+      "rejecting requires a note",
+    );
+    const decisionNote = "Clarify the supported browser boundary.";
+    await input('[role="dialog"] textarea[id^="spec-note-"]', decisionNote);
+    await click("Request Changes");
+    await wait(
+      `document.querySelector('[role="dialog"]')?.textContent.includes('Last note: ${decisionNote}') && document.querySelector('[role="dialog"]')?.textContent.includes('Draft')`,
+      "request-changes note persists and the revision returns to draft",
+    );
+    pass(
+      "Operator change requests require a note and return the submitted revision to draft",
+    );
+
+    await projectRun(
+      "web-smoke-project-documents-submit",
+      "Project resubmit run",
+    );
+    await send("Page.reload");
+    await wait(
+      `document.querySelector('[role="dialog"]')?.textContent.includes('Awaiting approval')`,
+      "resubmitted revision after reload",
+    );
+    const competitor = await evaluate(
+      `(async()=>{const r=await fetch('/api/projects/${projectId}/specs/${slug}/revisions/${submittedRevision.id}/decision',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({decision:'approve'})});const body=await r.json();return {status:r.status,body}})()`,
+    );
+    assert.equal(competitor.status, 200, JSON.stringify(competitor.body));
+    assert.equal(competitor.body.revision.state, "approved");
+    await click("Approve");
+    await wait(
+      `document.querySelector('[role="dialog"]')?.textContent.includes('Action could not be completed')`,
+      "stale operator decision conflict",
+    );
+    await wait(
+      `document.querySelector('[role="dialog"]')?.textContent.includes('Current r1') && !document.querySelector('[role="dialog"] [aria-label="Operator decision"]')`,
+      "conflict refetches the approved revision and removes stale decisions",
+    );
+    await screenshot("project-documents-spec-conflict-refetched");
+    pass(
+      "A stale approval reports the conflict and refreshes persisted Spec state",
+    );
+
+    await send("Input.dispatchKeyEvent", {
+      type: "keyDown",
+      key: "Escape",
+      code: "Escape",
+    });
+    await wait(
+      "!document.querySelector('[role=\"dialog\"]')",
+      "close conflict review",
+    );
+    await projectRun(
+      "web-smoke-project-documents-revision-two",
+      "Second Spec draft run",
+    );
+    await projectRun(
+      "web-smoke-project-documents-submit",
+      "Second Spec submit run",
+    );
+    const history = await evaluate(
+      `(async()=>{const r=await fetch('/api/projects/${projectId}/specs/${slug}');if(!r.ok)throw new Error(await r.text());return r.json()})()`,
+    );
+    assert.ok(
+      history.revisions.some(
+        (revision) => revision.state === "approved" && revision.number === 1,
+      ),
+    );
+    assert.ok(
+      history.revisions.some((revision) => revision.state === "submitted"),
+    );
+    await evaluate(
+      `location.hash = ${JSON.stringify(`/projects/${projectId}?tab=library&spec=${slug}`)}`,
+    );
+    await send("Page.reload");
+    await wait(
+      `document.querySelector('[role="dialog"]')?.textContent.includes('Changes from r1') && document.querySelector('[role="dialog"]')?.textContent.includes('AC-2: A reviewer can compare proposals with the approved revision.')`,
+      "submitted proposal compares with current approved revision",
+    );
+    assert.ok(
+      await evaluate(
+        `[...document.querySelectorAll('[role="dialog"] [role="tab"]')].some(node => node.getAttribute('aria-label') === 'Show Submitted revision') && [...document.querySelectorAll('[role="dialog"] [role="tab"]')].some(node => node.getAttribute('aria-label') === 'Show r1 revision')`,
+      ),
+      "revision history exposes submitted and approved revisions",
+    );
+    await click("Show r1 revision");
+    await wait(
+      `document.querySelector('[role="tab"][aria-label="Show r1 revision"]')?.getAttribute('aria-selected') === 'true' && !document.querySelector('[role="dialog"] [aria-label="Operator decision"]')`,
+      "historical approved revision has no decision controls",
+    );
+    const historicalContent = await evaluate(
+      `(()=>{const tab=document.querySelector('[role="tab"][aria-label="Show r1 revision"]');const panel=tab?.getAttribute('aria-controls');return panel?document.getElementById(panel)?.innerText??'':''})()`,
+    );
+    assert.ok(
+      historicalContent.includes(specMarker),
+      "historical revision shows its original content",
+    );
+    assert.equal(
+      historicalContent.includes(
+        "AC-2: A reviewer can compare proposals with the approved revision.",
+      ),
+      false,
+      "historical revision shows its own content",
+    );
+    await click("Show Submitted revision");
+    await wait(
+      `!!document.querySelector('[role="dialog"] [aria-label="Operator decision"]')`,
+      "decision controls follow the submitted revision",
+    );
+    await click("Approve");
+    await wait(
+      `document.querySelector('[role="dialog"]')?.textContent.includes('Current r2') && [...document.querySelectorAll('[role="dialog"] button')].some(node => node.textContent.trim() === 'Retire')`,
+      "approval refreshes the current revision and enables retirement",
+    );
+    await click("Retire");
+    await wait(
+      `document.querySelector('[role="dialog"]')?.textContent.includes('Retired') && document.querySelector('[role="dialog"]')?.textContent.includes('Last approved r2') && [...document.querySelectorAll('[role="dialog"] button')].some(node => node.textContent.trim() === 'Reinstate')`,
+      "retirement refreshes status and exposes reinstatement",
+    );
+    await click("Reinstate");
+    await wait(
+      `document.querySelector('[role="dialog"]')?.textContent.includes('Current r2') && !document.querySelector('[role="dialog"]')?.textContent.includes('Retired') && [...document.querySelectorAll('[role="dialog"] button')].some(node => node.textContent.trim() === 'Retire')`,
+      "reinstatement refreshes the active approved state",
+    );
+    pass(
+      "Revision history compares proposals, scopes decisions, and refreshes lifecycle actions",
+    );
+    await send("Input.dispatchKeyEvent", {
+      type: "keyDown",
+      key: "Escape",
+      code: "Escape",
+    });
+    await wait(
+      "!document.querySelector('[role=\"dialog\"]')",
+      "close Spec review before upload",
+    );
+
+    const uploadName = "web-smoke-notes.txt";
+    const uploadMarker = "web-smoke-extracted-upload-text-294";
+    const source = join(temporary, uploadName);
+    await writeFile(source, "Disposable browser upload fixture.");
+    const uploadResponse = await evaluate(
+      `(async()=>{const r=await fetch('/api/projects/${projectId}/library/uploads',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:${JSON.stringify(source)},text:${JSON.stringify(`Upload verification marker: ${uploadMarker}`)}})});const body=await r.json();return {status:r.status,body}})()`,
+    );
+    assert.equal(
+      uploadResponse.status,
+      200,
+      JSON.stringify(uploadResponse.body),
+    );
+    await send("Page.reload");
+    await wait(
+      `document.querySelector('[aria-labelledby="project-library-heading"]')?.textContent.includes('${uploadName}')`,
+      "uploaded Project document appears in Library",
+    );
+    await input('input[aria-label="Search uploads"]', "missing-upload-name");
+    await wait(
+      `document.querySelector('[aria-labelledby="project-library-heading"]')?.textContent.includes('No uploads match')`,
+      "upload search empty state",
+    );
+    await input('input[aria-label="Search uploads"]', uploadName);
+    await wait(
+      `document.querySelector('[aria-labelledby="project-library-heading"]')?.textContent.includes('${uploadName}')`,
+      "upload search result",
+    );
+    await evaluate(
+      `(()=>{const button=[...document.querySelectorAll('[aria-labelledby="project-library-heading"] button')].find(node=>node.textContent.includes('${uploadName}')&&node.textContent.includes('Open'));if(!button)throw new Error('Upload row not found');button.click()})()`,
+    );
+    await wait(
+      `document.querySelector('[role="dialog"]')?.textContent.includes('Read-only extracted text from this Project upload.') && document.querySelector('[role="dialog"]')?.textContent.includes('${uploadMarker}')`,
+      "real extracted upload text opens read-only",
+    );
+    await screenshot("project-documents-upload-text");
+    pass("Library searches uploads and reads their persisted extracted text");
+
+    await send("Emulation.setDeviceMetricsOverride", {
+      width: 390,
+      height: 844,
+      deviceScaleFactor: 1,
+      mobile: true,
+    });
+    assert.ok(
+      await evaluate(
+        "document.documentElement.scrollWidth <= window.innerWidth",
+      ),
+      "Project Library fits the mobile viewport without horizontal overflow",
+    );
+    assert.ok(
+      await evaluate(
+        `(()=>{const box=document.querySelector('[role="dialog"][data-slot="dialog-content"]')?.getBoundingClientRect();return !!box&&box.left>=0&&box.right<=innerWidth})()`,
+      ),
+      "Upload text dialog fits the mobile viewport",
+    );
+    await screenshot("project-documents-mobile");
+    pass("Project Library and read-only upload dialog fit a mobile viewport");
+
+    await writeFile(
+      join(output, "project-documents.json"),
+      JSON.stringify(
+        {
+          projectId,
+          slug,
+          draftRevisionId: draftData.revisions[0].id,
+          submittedRevisionId: submittedRevision.id,
+          uploadName,
+          checks: results,
+        },
+        null,
+        2,
+      ),
+    );
+  } else if (process.argv.includes("--scroll")) {
     await send("Page.navigate", { url: base + "/#/chat" });
     await wait("!!document.querySelector('.chat-model')", "chat ready");
     const post = async (message) => {
@@ -394,19 +772,21 @@ try {
     );
     await click("Collapse sidebar");
     await wait(
-      `!document.querySelector('aside').checkVisibility({ visibilityProperty: true })`,
+      `(()=>{const sidebar=document.querySelector('[data-slot="sidebar"][data-side="left"]');const rect=sidebar?.querySelector('[data-slot="sidebar-container"]')?.getBoundingClientRect();return sidebar?.getAttribute('data-state')==='collapsed'&&!!rect&&rect.right<=0})()`,
       "desktop sidebar collapsed",
     );
     await click("Toggle sidebar");
     await wait(
-      `document.querySelector('aside').checkVisibility({ visibilityProperty: true })`,
+      `(()=>{const sidebar=document.querySelector('[data-slot="sidebar"][data-side="left"]');const rect=sidebar?.querySelector('[data-slot="sidebar-container"]')?.getBoundingClientRect();return sidebar?.getAttribute('data-state')==='expanded'&&!!rect&&rect.left>=0&&rect.right<=innerWidth})()`,
       "desktop sidebar restored",
     );
     await click("Search workspace");
     await input('input[aria-label="Search pages and projects"]', "Providers");
-    await evaluate(`document.querySelector('dialog a').click()`);
+    await evaluate(
+      `(()=>{const option=[...document.querySelectorAll('[data-slot="command-item"]')].find(node=>node.textContent.includes('Providers')&&node.textContent.includes('Settings'));if(!option)throw new Error('Providers search option not found');option.click()})()`,
+    );
     await wait(
-      `location.hash.includes('section=providers') && !document.querySelector('dialog')`,
+      `location.hash.includes('section=providers') && !document.querySelector('[role="dialog"]')`,
       "search navigates to providers",
     );
     await route("/chat", 'textarea[aria-label="Message RushDino"]');
@@ -427,20 +807,23 @@ try {
     );
     await click("Background work");
     await wait(
-      `document.querySelector('dialog')?.textContent.includes('No background work yet.')`,
+      `document.querySelector('[role="dialog"]')?.textContent.includes('No background work yet')`,
       "background work empty state",
     );
-    await click("Close dialog");
+    await click("Close background work");
     pass(
       "Sidebar, page search and live autonomy controls work across navigation and reload",
     );
     await click("Edit Soul");
     await input(
-      'dialog textarea[name="content"]',
+      '[role="dialog"] textarea[name="content"]',
       "# Dino\n\nWeb smoke identity.",
     );
     await click("Save file");
-    await wait("!document.querySelector('dialog')", "identity editor saved");
+    await wait(
+      `!document.querySelector('[role="dialog"]')`,
+      "identity editor saved",
+    );
     await send("Page.reload");
     await wait(
       "!!document.querySelector('button[aria-label=\"Edit Soul\"]')",
@@ -448,29 +831,40 @@ try {
     );
     await click("Edit Soul");
     await wait(
-      "document.querySelector('dialog textarea')?.value.includes('Web smoke identity.')",
+      `document.querySelector('[role="dialog"] textarea')?.value.includes('Web smoke identity.')`,
       "identity persisted",
     );
     await click("Cancel");
     pass("Dino identity file editing persists through reload");
+    const starterPrompts = await evaluate(
+      `[...document.querySelectorAll('.chat-empty button')].filter(node=>node.textContent.trim()!=='More ideas').map(node=>node.textContent.trim())`,
+    );
     await click("More ideas");
-    assert.equal(
-      await evaluate(
-        "new Set([...document.querySelectorAll('.chem-c')].map(n => n.textContent)).size",
-      ),
-      3,
+    const shuffledPrompts = await evaluate(
+      `[...document.querySelectorAll('.chat-empty button')].filter(node=>node.textContent.trim()!=='More ideas').map(node=>node.textContent.trim())`,
+    );
+    assert.equal(shuffledPrompts.length, 3, "More ideas keeps three prompts");
+    assert.ok(
+      shuffledPrompts.every((prompt) => !starterPrompts.includes(prompt)),
+      "More ideas replaces the current prompt suggestions",
     );
 
-    await click("Model: benchmark");
-    await input("#chat-model", "smoke-custom-model");
-    await send("Input.dispatchKeyEvent", {
-      type: "keyDown",
-      key: "Escape",
-      code: "Escape",
-    });
+    const invalidModelChoice = await evaluate(
+      `(async()=>{const config=await (await fetch('/api/config')).json();const profiles=await (await fetch('/api/profiles')).json();const profileId=config.chat_model_choice?.profile_id??profiles[0]?.id;if(!profileId)throw new Error('No provider profile available for invalid-model fixture');const r=await fetch('/api/config',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_model_choice:{profile_id:profileId,model:'smoke-custom-model'}})});return {status:r.status,body:await r.json()}})()`,
+    );
+    assert.equal(
+      invalidModelChoice.status,
+      200,
+      JSON.stringify(invalidModelChoice.body),
+    );
+    assert.equal(
+      invalidModelChoice.body.chat_model_choice.model,
+      "smoke-custom-model",
+    );
+    await send("Page.reload");
     await wait(
-      "!document.querySelector('#model-picker')",
-      "model picker dismisses with Escape",
+      "!!document.querySelector('[aria-label=\"Model: smoke-custom-model\"]')",
+      "server restores an invalid model preference",
     );
     await route("/settings", ".settings-page");
     await route("/chat", 'textarea[aria-label="Message RushDino"]');
@@ -535,8 +929,14 @@ try {
       "web-smoke-question",
     );
     await click("Send message");
-    await wait(`!!document.querySelector('.questions form')`, "agent question");
-    await input('.questions form input[name="answer"]', "browser smoke answer");
+    await wait(
+      `!!document.querySelector('.chat-question form')`,
+      "agent question",
+    );
+    await input(
+      '.chat-question form input[name="answer"]',
+      "browser smoke answer",
+    );
     await click("Submit");
     await wait(
       `!!document.querySelector('[aria-label="Main conversation"]')?.textContent.includes('Smoke answer received.')`,
@@ -554,7 +954,7 @@ try {
     );
     await click("Stop run");
     await wait(
-      `document.querySelector('.run-status')?.textContent === 'Ready'`,
+      `document.querySelector('.chat-toolbar [role="status"]')?.textContent.trim() === 'Ready'`,
       "run cancellation",
     );
     const aborted = await evaluate(
@@ -566,19 +966,22 @@ try {
 
     await route("/projects", ".page-heading h1");
     await click("New project");
-    await input('dialog input[name="name"]', "Web smoke project");
-    await input('dialog textarea[name="description"]', "Created from React");
-    await input('dialog input[name="dailyUsdCap"]', "1.25");
+    await input('[role="dialog"] input[name="name"]', "Web smoke project");
+    await input(
+      '[role="dialog"] textarea[name="description"]',
+      "Created from React",
+    );
+    await input('[role="dialog"] input[name="dailyUsdCap"]', "1.25");
     await click("Create project");
     await wait(
       `!!document.querySelector('.detail-section') && document.querySelector('h1')?.textContent === 'Web smoke project'`,
       "new project detail",
     );
     await click("Edit project");
-    await input('dialog input[name="name"]', "Web smoke updated");
+    await input('[role="dialog"] input[name="name"]', "Web smoke updated");
     await click("Save changes");
     await wait(
-      `!document.querySelector('dialog') && document.querySelector('h1')?.textContent === 'Web smoke updated'`,
+      `!document.querySelector('[role="dialog"]') && document.querySelector('h1')?.textContent === 'Web smoke updated'`,
       "project edited",
     );
     await send("Page.reload");
@@ -591,7 +994,7 @@ try {
     await click("Delete");
     await click("Delete project");
     await wait(
-      `document.querySelector('h1')?.textContent === 'Projects' && !document.querySelector('dialog')`,
+      `document.querySelector('h1')?.textContent === 'Projects' && !document.querySelector('[role="dialog"]')`,
       "project deleted",
     );
     assert.equal(
@@ -602,33 +1005,33 @@ try {
       "Project delete confirmation removes the project from content and sidebar",
     );
 
-    await route("/agents", ".filter-input");
+    await route("/agents", "#agent-search");
     await click("New agent");
-    await input('dialog input[name="name"]', "web-smoke-agent");
+    await input('[role="dialog"] input[name="name"]', "web-smoke-agent");
     await input(
-      'dialog input[name="description"]',
+      '[role="dialog"] input[name="description"]',
       "Browser verification agent",
     );
     await input(
-      'dialog textarea[name="systemPrompt"]',
+      '[role="dialog"] textarea[name="systemPrompt"]',
       "Answer local test requests briefly.",
     );
     await click("Create agent");
     await wait(
-      `!!document.querySelector('.file-item') && document.body.textContent.includes('Browser verification agent')`,
+      `document.body.textContent.includes('Browser verification agent') && [...document.querySelectorAll('button')].some(node => node.textContent.includes('SOUL.md'))`,
       "agent runtime",
     );
     await evaluate(
-      `[...document.querySelectorAll('.file-item summary')].find(node => node.textContent.includes('SOUL.md')).click()`,
+      `(()=>{const button=[...document.querySelectorAll('button')].find(node=>node.textContent.includes('SOUL.md'));if(!button)throw new Error('SOUL.md accordion not found');button.click()})()`,
     );
     await click("Edit file");
     await input(
-      'dialog textarea[name="content"]',
+      '[role="dialog"] textarea[name="content"]',
       "# web-smoke-agent\n\nBrowser-edited instructions.",
     );
     await click("Save file");
     await wait(
-      `!document.querySelector('dialog') && [...document.querySelectorAll('.file-item pre')].some(node => node.textContent.includes('Browser-edited instructions.'))`,
+      `!document.querySelector('[role="dialog"]') && [...document.querySelectorAll('.page pre')].some(node => node.textContent.includes('Browser-edited instructions.'))`,
       "agent file saved",
     );
     await screenshot("agent-runtime");
@@ -636,7 +1039,7 @@ try {
       "Agent creation and workspace file editing use real runtime endpoints",
     );
 
-    await route("/settings", ".settings-form");
+    await route("/settings", ".settings-page");
     await input('input[name="globalCap"]', "7.50");
     await click("Save settings");
     await wait(
@@ -648,20 +1051,33 @@ try {
       `document.querySelector('input[name="globalCap"]')?.value === '7.5'`,
       "settings persisted",
     );
-    await route("/settings?section=providers", ".section-actions");
+    await route(
+      "/settings?section=providers",
+      '[role="tab"][aria-selected="true"]',
+    );
+    await wait(
+      `[...document.querySelectorAll('[role="tab"][aria-selected="true"]')].some(node => node.textContent.trim() === 'Providers')`,
+      "providers settings section",
+    );
     await click("Add provider");
-    await input('dialog input[name="name"]', "Web smoke Ollama");
-    await input('dialog input[name="default_model"]', "smoke-model");
-    await input('dialog input[name="base_url"]', "http://127.0.0.1:11434");
+    await input('[role="dialog"] input[name="name"]', "Web smoke Ollama");
+    await input('[role="dialog"] input[name="default_model"]', "smoke-model");
+    await input(
+      '[role="dialog"] input[name="base_url"]',
+      "http://127.0.0.1:11434",
+    );
     await click("Save provider");
     await wait(
-      `!document.querySelector('dialog') && document.body.textContent.includes('Web smoke Ollama')`,
+      `!document.querySelector('[role="dialog"]') && document.body.textContent.includes('Web smoke Ollama')`,
       "provider created",
     );
-    await screenshot("settings-light");
-    await evaluate(
-      `document.querySelector('.sidebar-footer .appearance-button').click(); document.querySelector('.sidebar-footer .appearance-button').click()`,
+    await click("General");
+    await wait(
+      `!!document.querySelector('input[name="globalCap"]')`,
+      "general appearance section",
     );
+    await screenshot("settings-light");
+    await click("Dark");
     await wait(
       `document.documentElement.dataset.theme === 'dark'`,
       "dark appearance",
@@ -669,8 +1085,13 @@ try {
     await screenshot("settings-dark");
     await send("Page.reload");
     await wait(
-      `document.documentElement.dataset.theme === 'dark' && document.body.textContent.includes('Web smoke Ollama')`,
+      `document.documentElement.dataset.theme === 'dark' && document.querySelector('input[name="globalCap"]')?.value === '7.5'`,
       "appearance retained",
+    );
+    await click("Providers");
+    await wait(
+      `document.body.textContent.includes('Web smoke Ollama')`,
+      "provider retained after reload",
     );
     pass("Settings, provider creation and appearance persist after reload");
 
@@ -694,32 +1115,32 @@ try {
     await screenshot("mobile-chat");
     await click("Show Dino settings");
     await wait(
-      "!!document.querySelector('[aria-label=\"Dino settings\"]').checkVisibility()",
+      `document.querySelector('[role="dialog"]')?.textContent.includes('Dino settings')`,
       "mobile inspector visible",
     );
-    assert.ok(
-      await evaluate(
-        "!!document.querySelector('[aria-label=\"Dino settings\"]').getBoundingClientRect().right <= innerWidth",
-      ),
-      "Inspector fits mobile viewport",
+    await wait(
+      `(()=>{const dialog=document.querySelector('[role="dialog"]');const box=dialog?.getBoundingClientRect();return !!box&&box.left>=0&&box.right<=innerWidth&&getComputedStyle(dialog).opacity==='1'})()`,
+      "Inspector finishes opening inside the mobile viewport",
     );
     await screenshot("mobile-inspector");
     await click("Close Dino settings");
+    await wait(
+      `!document.querySelector('[role="dialog"]')`,
+      "mobile inspector finishes closing",
+    );
     pass("Mobile inspector opens and closes independently of navigation");
 
     await evaluate(
       `document.querySelector('button[aria-label="Toggle sidebar"]').click()`,
     );
     await wait(
-      `document.querySelector('.workspace').classList.contains('sidebar-open')`,
+      `!!document.querySelector('[data-slot="sidebar"][data-mobile="true"]')?.checkVisibility()`,
       "mobile sidebar",
     );
     await screenshot("mobile-navigation");
-    await evaluate(
-      `document.querySelector('aside a[href="#/agents"]').click()`,
-    );
+    await evaluate(`document.querySelector('a[href="#/agents"]').click()`);
     await wait(
-      `!!document.querySelector('.filter-input') && !document.querySelector('.workspace').classList.contains('sidebar-open')`,
+      `!!document.querySelector('#agent-search') && !document.querySelector('[data-slot="sidebar"][data-mobile="true"]')?.checkVisibility()`,
       "mobile route closes sidebar",
     );
     pass(
@@ -763,7 +1184,7 @@ try {
   socket?.close();
   browser.kill("SIGTERM");
   await new Promise((resolveExit) => {
-    if (browser.exitCode !== null) resolveExit();
+    if (browser.exitCode !== null || browser.signalCode !== null) resolveExit();
     else browser.once("exit", resolveExit);
   });
   await rm(temporary, { recursive: true, force: true });

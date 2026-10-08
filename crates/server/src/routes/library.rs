@@ -23,6 +23,15 @@ pub async fn uploads(Path(id): Path<String>, State(state): State<AppState>) -> R
     Ok(Json(json!({ "items": items })))
 }
 
+pub async fn upload_text(
+    Path((id, name)): Path<(String, String)>,
+    State(state): State<AppState>,
+) -> Result<Json<Value>> {
+    crate::project_store::ensure_project(state.pool().as_ref(), &id).await?;
+    let text = uploads::read_text(&state.config().data_dir, &id, &name).await?;
+    Ok(Json(json!({ "name": name, "text": text })))
+}
+
 pub async fn upload(
     Path(id): Path<String>,
     State(state): State<AppState>,

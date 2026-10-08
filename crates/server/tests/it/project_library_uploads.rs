@@ -241,3 +241,233 @@ async fn uploads_are_searchable_read_only_text() {
         "project_library_uploads::uploads_are_searchable_read_only_text",
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn upload_text_api_is_project_scoped_confined_and_bounded() {
+    let mut evidence = Evidence(Vec::new());
+    let home = tempfile::tempdir().expect("home");
+    let sources = tempfile::tempdir().expect("sources");
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let (a, _) = h.create_project("Alpha").await;
+    let (b, _) = h.create_project("Beta").await;
+    let route = format!("/api/projects/{a}/library/uploads");
+    let uploads = home
+        .path()
+        .join("projects")
+        .join(&a)
+        .join("library/uploads");
+    let source = sources.path().join("report.html");
+    std::fs::write(&source, "original markup is not returned").unwrap();
+    let extracted = "The launch date is October 20.";
+    let (status, stored) = h
+        .api
+        .call(
+            Method::POST,
+            &route,
+            Some(json!({"path": source.to_str().unwrap(), "text": extracted})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{stored}");
+    assert!(stored["upload"].is_object(), "{stored}");
+
+    let (status, body) = h
+        .api
+        .call(Method::GET, &format!("{route}/report.html/text"), None)
+        .await;
+    evidence.record("read.own", json!({"status": status.as_u16(), "body": body}));
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({"name": "report.html", "text": extracted}));
+
+    let (status, missing) = h
+        .api
+        .call(Method::GET, &format!("{route}/missing.html/text"), None)
+        .await;
+    evidence.record(
+        "read.missing",
+        json!({"status": status.as_u16(), "body": missing}),
+    );
+    assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
+
+    let (status, isolated) = h
+        .api
+        .call(
+            Method::GET,
+            &format!("/api/projects/{b}/library/uploads/report.html/text"),
+            None,
+        )
+        .await;
+    evidence.record(
+        "read.other_project",
+        json!({"status": status.as_u16(), "body": isolated}),
+    );
+    assert_eq!(status, StatusCode::NOT_FOUND, "{isolated}");
+
+    let (status, unknown_project) = h
+        .api
+        .call(
+            Method::GET,
+            "/api/projects/missing-project/library/uploads/report.html/text",
+            None,
+        )
+        .await;
+    evidence.record(
+        "read.unknown_project",
+        json!({"status": status.as_u16(), "body": unknown_project}),
+    );
+    assert_eq!(status, StatusCode::NOT_FOUND, "{unknown_project}");
+
+    for (case, encoded_name) in [
+        ("traversal", "%2E%2E%2Foutside"),
+        ("absolute", "%2Fetc%2Fpasswd"),
+    ] {
+        let (status, body) = h
+            .api
+            .call(Method::GET, &format!("{route}/{encoded_name}/text"), None)
+            .await;
+        evidence.record(
+            &format!("read.{case}"),
+            json!({"status": status.as_u16(), "body": body}),
+        );
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{case}: {body}");
+    }
+
+    let linked_source = sources.path().join("linked.pdf");
+    std::fs::write(&linked_source, "pdf source").unwrap();
+    let (status, stored) = h
+        .api
+        .call(
+            Method::POST,
+            &route,
+            Some(json!({"path": linked_source.to_str().unwrap(), "text": "safe text"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{stored}");
+    assert!(stored["upload"].is_object(), "{stored}");
+    let sidecar = uploads.join("linked.pdf.txt");
+    std::fs::remove_file(&sidecar).unwrap();
+    let outside = sources.path().join("outside.txt");
+    std::fs::write(&outside, "must not be returned").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, &sidecar).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_file(&outside, &sidecar).unwrap();
+    let (status, escaped) = h
+        .api
+        .call(Method::GET, &format!("{route}/linked.pdf/text"), None)
+        .await;
+    evidence.record(
+        "read.symlink_escape",
+        json!({"status": status.as_u16(), "body": escaped}),
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{escaped}");
+
+    let original_link_source = sources.path().join("linked-original.pdf");
+    std::fs::write(&original_link_source, "pdf source").unwrap();
+    let (status, stored) = h
+        .api
+        .call(
+            Method::POST,
+            &route,
+            Some(json!({
+                "path": original_link_source.to_str().unwrap(),
+                "text": "safe extracted text"
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{stored}");
+    let original = uploads.join("linked-original.pdf");
+    std::fs::remove_file(&original).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, &original).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_file(&outside, &original).unwrap();
+    let (status, escaped_original) = h
+        .api
+        .call(
+            Method::GET,
+            &format!("{route}/linked-original.pdf/text"),
+            None,
+        )
+        .await;
+    evidence.record(
+        "read.original_symlink_escape",
+        json!({"status": status.as_u16(), "body": escaped_original}),
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{escaped_original}");
+
+    for (project, file, library_symlink) in [
+        ("Library link", "root-escape.pdf", true),
+        ("Uploads link", "uploads-escape.pdf", false),
+    ] {
+        let (project_id, _) = h.create_project(project).await;
+        let project_route = format!("/api/projects/{project_id}/library/uploads");
+        let project_library = home
+            .path()
+            .join("projects")
+            .join(&project_id)
+            .join("library");
+        let external_library = sources.path().join(format!("external-{project_id}"));
+        let external_uploads = external_library.join("uploads");
+        std::fs::create_dir_all(&external_uploads).unwrap();
+        std::fs::write(external_uploads.join(file), "outside original").unwrap();
+        std::fs::write(
+            external_uploads.join(format!("{file}.txt")),
+            "outside extracted text",
+        )
+        .unwrap();
+        std::fs::create_dir_all(project_library.parent().unwrap()).unwrap();
+        if library_symlink {
+            if project_library.exists() {
+                std::fs::remove_dir_all(&project_library).unwrap();
+            }
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(&external_library, &project_library).unwrap();
+            #[cfg(windows)]
+            std::os::windows::fs::symlink_dir(&external_library, &project_library).unwrap();
+        } else {
+            std::fs::create_dir_all(&project_library).unwrap();
+            let uploads_root = project_library.join("uploads");
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(&external_uploads, &uploads_root).unwrap();
+            #[cfg(windows)]
+            std::os::windows::fs::symlink_dir(&external_uploads, &uploads_root).unwrap();
+        }
+        let (status, escaped_root) = h
+            .api
+            .call(Method::GET, &format!("{project_route}/{file}/text"), None)
+            .await;
+        evidence.record(
+            if library_symlink {
+                "read.library_root_symlink_escape"
+            } else {
+                "read.uploads_root_symlink_escape"
+            },
+            json!({"status": status.as_u16(), "body": escaped_root}),
+        );
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{escaped_root}");
+    }
+
+    let oversized = uploads.join("report.html.txt");
+    std::fs::File::create(&oversized)
+        .unwrap()
+        .set_len(1024 * 1024 + 1)
+        .unwrap();
+    let (status, too_large) = h
+        .api
+        .call(Method::GET, &format!("{route}/report.html/text"), None)
+        .await;
+    evidence.record(
+        "read.oversized",
+        json!({"status": status.as_u16(), "body": too_large}),
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{too_large}");
+    assert!(
+        h.requests.lock().unwrap().is_empty(),
+        "reading upload text must not call a model"
+    );
+
+    evidence.write(
+        "project_library_upload_text",
+        "project_library_uploads::upload_text_api_is_project_scoped_confined_and_bounded",
+    );
+}
