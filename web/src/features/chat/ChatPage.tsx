@@ -30,6 +30,7 @@ import {
   InputGroupText,
 } from "@/components/ui/input-group";
 import {
+  useMessageScroller,
   MessageScrollerProvider,
   MessageScroller,
   MessageScrollerViewport,
@@ -69,6 +70,7 @@ export function ChatPage() {
   const [draft, setDraft] = useState(
     () => sessionStorage.getItem(draftKey) ?? "",
   );
+  const [sendScrollRequest, setSendScrollRequest] = useState(0);
   const [modelChoice, setModelChoice] = useState<ChatModelChoice | null>(null);
   const isMobile = useIsMobile(1024);
   const [inspectorOpen, setInspectorOpen] = useState(true);
@@ -138,6 +140,7 @@ export function ChatPage() {
     )
       return;
     try {
+      setSendScrollRequest((request) => request + 1);
       await submit.mutateAsync({
         message,
         profileId: activeProfile.id,
@@ -242,6 +245,7 @@ export function ChatPage() {
                     autoScroll
                     defaultScrollPosition="end"
                   >
+                    <ScrollOnSend request={sendScrollRequest} />
                     <MessageScroller>
                       <MessageScrollerViewport
                         id="cscroll"
@@ -593,6 +597,14 @@ export function ChatPage() {
       />
     </div>
   );
+}
+
+function ScrollOnSend({ request }: { request: number }) {
+  const { scrollToEnd } = useMessageScroller();
+  useEffect(() => {
+    if (request > 0) scrollToEnd({ behavior: "instant" });
+  }, [request, scrollToEnd]);
+  return null;
 }
 
 function formatTokenCount(count: number): string {

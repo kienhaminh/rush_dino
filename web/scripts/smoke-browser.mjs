@@ -276,6 +276,39 @@ try {
       "explicit latest button reaches bottom",
     );
     pass("scroll to latest restores bottom following");
+    const beforeSend = await evaluate(
+      "document.querySelector('#cscroll').scrollTop",
+    );
+    await send("Input.dispatchMouseEvent", {
+      type: "mouseWheel",
+      x: viewport.x,
+      y: viewport.y,
+      deltaX: 0,
+      deltaY: -350,
+    });
+    await wait(
+      `document.querySelector('#cscroll').scrollTop < ${beforeSend - 250}`,
+      "reader scrolls up before sending",
+    );
+    await input(
+      'textarea[aria-label="Message RushDino"]',
+      "web-smoke-scroll-send-from-history",
+    );
+    await wait(
+      "!document.querySelector('[aria-label=\"Send message\"]').disabled",
+      "send from history enabled",
+    );
+    await click("Send message");
+    await wait(
+      "document.querySelector('#cscroll').textContent.includes('web-smoke-scroll-send-from-history') && !document.querySelector('[aria-label=\"Stop run\"]')",
+      "sent from history exchange loaded",
+    );
+    await pause(3500);
+    assert.ok(
+      (await distanceToEnd()) < 2,
+      "sending from history resumes bottom following",
+    );
+    pass("sending from history resumes bottom following");
     await screenshot("chat-scroll");
   } else if (process.argv.includes("--model-choice")) {
     await send("Page.navigate", { url: base + "/#/chat" });
