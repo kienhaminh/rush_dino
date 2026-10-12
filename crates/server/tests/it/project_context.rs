@@ -1,6 +1,6 @@
-//! Approved Specs are Project-scoped context, refreshed at Epoch boundaries.
-//! The provider observes stable revisions before compaction, updated criteria
-//! and changed sections afterward, and no automatic Library document injection.
+//! Project instructions and Approved Specs are scoped context, refreshed at Epoch boundaries.
+//! The provider observes frozen instructions/revisions before compaction, updated sources
+//! afterward, and no automatic injection of ordinary or nested Markdown.
 //! Evidence: `$CARGO_TARGET_TMPDIR/project_context/`.
 use crate::support::tool_llm::ToolHarness;
 
@@ -92,6 +92,16 @@ pub(super) async fn system_prompt(h: &ToolHarness, conversation: &str) -> String
     prompt
 }
 
+fn provider_text(request: &Value) -> String {
+    request["messages"]
+        .as_array()
+        .expect("provider messages")
+        .iter()
+        .filter_map(|message| message["content"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
 async fn epochs(h: &ToolHarness, conversation: &str) -> usize {
     h.api
         .get(&format!("/api/epochs?conversationId={conversation}"))
@@ -143,21 +153,109 @@ async fn approved_specs_refresh_at_project_epoch_boundaries() {
     let (a, conv_a) = h.create_project("Alpha").await;
     let (_, conv_b) = h.create_project("Beta").await;
     let managed = home.path().join("projects").join(&a).join("library");
+    let project_root = home.path().join("projects").join(&a);
     std::fs::create_dir_all(&managed).unwrap();
+    std::fs::create_dir_all(project_root.join("docs")).unwrap();
+    std::fs::write(
+        project_root.join("AGENTS.md"),
+        "Project instructions: preserve provider-observed behavior.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        project_root.join("README.md"),
+        "Ordinary project Markdown is loaded on demand.",
+    )
+    .unwrap();
+    std::fs::write(
+        project_root.join("docs").join("AGENTS.md"),
+        "Nested instructions apply only inside docs.",
+    )
+    .unwrap();
     std::fs::write(
         managed.join("glossary.md"),
         "**Session**: one signed-in period of an operator.",
     )
     .unwrap();
+    h.api
+        .post(
+            &format!("/api/projects/{a}/folders"),
+            json!({"path": project_root}),
+        )
+        .await;
 
     let prompt = system_prompt(&h, &conv_a).await;
     assert!(prompt.contains("# Project context"), "{prompt}");
+    assert!(
+        prompt.contains("You are working in this Project in your assigned role."),
+        "{prompt}"
+    );
+    assert!(!prompt.contains("You are the PM of this Project."));
+    assert!(!prompt.contains("Write Documents here."));
+    assert!(
+        prompt.contains("Project instructions: preserve provider-observed behavior."),
+        "{prompt}"
+    );
+    assert!(!prompt.contains("Ordinary project Markdown is loaded on demand."));
+    assert!(!prompt.contains("Nested instructions apply only inside docs."));
     assert!(!prompt.contains("**Session**: one signed-in period"));
+    let (_, main_request) = h
+        .tool_request("desktop", "spec", json!({"action": "list"}))
+        .await;
+    let prompt_main = provider_text(&main_request);
+    assert!(
+        !prompt_main.contains("Project instructions: preserve provider-observed behavior."),
+        "{prompt_main}"
+    );
     let prompt_b = system_prompt(&h, &conv_b).await;
+    assert!(
+        !prompt_b.contains("Project instructions: preserve provider-observed behavior."),
+        "{prompt_b}"
+    );
     assert!(
         !prompt_b.contains("**Session**: one signed-in period"),
         "{prompt_b}"
     );
+
+    // Source files change only when the next Project Epoch starts. Lowercase
+    // `agents.md` is the fallback once the root `AGENTS.md` is removed.
+    let instructions_path = project_root.join("AGENTS.md");
+    std::fs::write(
+        &instructions_path,
+        "Updated Project instructions: use the new workflow.\n",
+    )
+    .unwrap();
+    let frozen = system_prompt(&h, &conv_a).await;
+    assert!(frozen.contains("Project instructions: preserve provider-observed behavior."));
+    assert!(!frozen.contains("Updated Project instructions: use the new workflow."));
+    std::fs::remove_file(&instructions_path).unwrap();
+    std::fs::write(
+        project_root.join("agents.md"),
+        "Fallback Project instructions: keep changes reviewable.\n",
+    )
+    .unwrap();
+    let frozen = system_prompt(&h, &conv_a).await;
+    assert!(frozen.contains("Project instructions: preserve provider-observed behavior."));
+    assert!(!frozen.contains("Fallback Project instructions: keep changes reviewable."));
+    h.api
+        .call(Method::POST, &format!("/api/sessions/{conv_a}/reset"), None)
+        .await;
+    let prompt = system_prompt(&h, &conv_a).await;
+    assert!(
+        prompt.contains("Fallback Project instructions: keep changes reviewable."),
+        "{prompt}"
+    );
+    assert!(!prompt.contains("Project instructions: preserve provider-observed behavior."));
+    assert!(!prompt.contains("Updated Project instructions: use the new workflow."));
+    assert!(!prompt.contains("Ordinary project Markdown is loaded on demand."));
+    assert!(!prompt.contains("Nested instructions apply only inside docs."));
+    assert!(!system_prompt(&h, &conv_b)
+        .await
+        .contains("Fallback Project instructions: keep changes reviewable."));
+    let (_, main_request) = h
+        .tool_request("desktop", "spec", json!({"action": "list"}))
+        .await;
+    assert!(!provider_text(&main_request)
+        .contains("Fallback Project instructions: keep changes reviewable."));
 
     // Approved Specs become context at the next Epoch boundary.
     let before = epochs(&h, &conv_a).await;
@@ -186,6 +284,14 @@ async fn approved_specs_refresh_at_project_epoch_boundaries() {
     assert!(!frozen.contains("### login (login r2)"), "{frozen}");
     let history_path = managed.join("history.txt");
     std::fs::write(&history_path, "Previous task observation.\n".repeat(300)).unwrap();
+    std::fs::write(
+        project_root.join("agents.md"),
+        "Compaction refreshed Project instructions.\n",
+    )
+    .unwrap();
+    let frozen = system_prompt(&h, &conv_a).await;
+    assert!(frozen.contains("Fallback Project instructions: keep changes reviewable."));
+    assert!(!frozen.contains("Compaction refreshed Project instructions."));
     let history = h.tool(&conv_a, "read", json!({"path": history_path})).await;
     assert!(history.contains("Previous task observation."), "{history}");
     let before_compaction = epochs(&h, &conv_a).await;
@@ -203,6 +309,11 @@ async fn approved_specs_refresh_at_project_epoch_boundaries() {
         "compaction did not refresh the Epoch"
     );
     let prompt = system_prompt(&h, &conv_a).await;
+    assert!(
+        prompt.contains("Compaction refreshed Project instructions."),
+        "{prompt}"
+    );
+    assert!(!prompt.contains("Fallback Project instructions: keep changes reviewable."));
     evidence.record("context.r2", json!(prompt));
     assert!(prompt.contains("### login (login r2)"));
     assert!(prompt.contains("- AC-2: passkeys are offered first."));

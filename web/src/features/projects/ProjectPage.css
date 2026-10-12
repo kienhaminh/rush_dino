@@ -456,32 +456,11 @@
   line-height: 14px;
 }
 
-.project-library-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(280px, 0.7fr);
-  align-items: start;
-  gap: 24px;
-  padding-top: 16px;
-}
-
-.project-library-specs,
-.project-library-uploads {
-  min-width: 0;
-}
-
-.project-library-layout > div > * {
-  min-width: 0;
-}
-
 @media (max-width: 1000px) {
   .project-overview-grid {
     grid-template-columns: minmax(0, 1fr);
     min-height: 0;
     gap: 24px;
-  }
-
-  .project-library-layout {
-    grid-template-columns: minmax(0, 1fr);
   }
 
   .project-stats {
@@ -532,10 +511,6 @@
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
     gap: 20px;
     margin-top: 4px;
-  }
-
-  .project-library-layout {
-    grid-template-columns: minmax(0, 1fr);
   }
 }
 

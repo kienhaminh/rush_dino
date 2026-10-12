@@ -50,7 +50,8 @@ import { EmptyChatState } from "./EmptyChatState";
 import { AgentTurn, FailureBubble, UserTurn, WorkingBubble } from "./TurnView";
 import { QuestionForm } from "./QuestionForm";
 import { ChatInspector } from "./ChatInspector";
-import type { Message } from "./api";
+import { maxSelectedSkills, SkillPicker } from "./SkillPicker";
+import type { ChatSkill, Message } from "./api";
 
 const draftKey = "rushdino-web-draft-v1";
 type ChatModelChoice = { profileId: string; model: string | null };
@@ -72,6 +73,8 @@ export function ChatPage() {
   );
   const [sendScrollRequest, setSendScrollRequest] = useState(0);
   const [modelChoice, setModelChoice] = useState<ChatModelChoice | null>(null);
+  const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
+  const [skillSearch, setSkillSearch] = useState("");
   const isMobile = useIsMobile(1024);
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
@@ -79,7 +82,33 @@ export function ChatPage() {
   const closeInspector = () =>
     isMobile ? setMobileInspectorOpen(false) : setInspectorOpen(false);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  const [skillPickerOpen, setSkillPickerOpen] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const composerRef = useRef<HTMLDivElement>(null);
+  const skillCommandRange = useRef<{ start: number; end: number } | null>(null);
+  const changeSkillPickerOpen = (open: boolean) => {
+    const textarea = textareaRef.current;
+    if (open && !skillCommandRange.current && textarea) {
+      const start = textarea.selectionStart;
+      const end = textarea.selectionEnd;
+      setDraft((value) => value.slice(0, start) + "/" + value.slice(end));
+      skillCommandRange.current = { start, end: start + 1 };
+      requestAnimationFrame(() => {
+        textarea.focus();
+        textarea.setSelectionRange(start + 1, start + 1);
+      });
+    } else if (!open && skillCommandRange.current) {
+      const { start, end } = skillCommandRange.current;
+      setDraft((value) => value.slice(0, start) + value.slice(end));
+      skillCommandRange.current = null;
+      requestAnimationFrame(() => {
+        textarea?.focus();
+        textarea?.setSelectionRange(start, start);
+      });
+    }
+    setSkillSearch("");
+    setSkillPickerOpen(open);
+  };
   const modelTriggerRef = useRef<HTMLButtonElement>(null);
   const data = conversation.data;
   const activeRun = data?.activeRun;
@@ -121,11 +150,12 @@ export function ChatPage() {
     !saveModelChoice.isPending &&
     !modelChoice &&
     !modelPickerOpen &&
+    !skillPickerOpen &&
     !busy;
   const stopRun = () => {
     if (activeRun && !abort.isPending) abort.mutate(activeRun.id);
   };
-  async function handleSend(text?: string) {
+  async function handleSend(text?: string, skillNames?: string[]) {
     const message = (text ?? draft).trim();
     if (
       !message ||
@@ -136,17 +166,22 @@ export function ChatPage() {
       config.isError ||
       saveModelChoice.isPending ||
       modelChoice ||
-      modelPickerOpen
+      modelPickerOpen ||
+      skillPickerOpen
     )
       return;
     try {
       setSendScrollRequest((request) => request + 1);
       await submit.mutateAsync({
         message,
+        skillNames: skillNames ?? selectedSkills,
         profileId: activeProfile.id,
         model: activeModelName,
       });
-      if (!text) setDraft("");
+      if (text === undefined) {
+        setDraft("");
+        setSelectedSkills([]);
+      }
     } catch {
       /* Keep the draft; the mutation error is shown below. */
     }
@@ -175,7 +210,24 @@ export function ChatPage() {
   };
   const handleRetry = () => {
     const last = [...messages].reverse().find((m) => m.role === "user");
-    if (last) void handleSend(last.content);
+    if (last) {
+      void handleSend(
+        last.content,
+        latest?.selectedSkills?.map((skill) => skill.name) ?? [],
+      );
+    }
+  };
+  const addSkill = (skill: ChatSkill) => {
+    if (!skill.enabled) return;
+    setSelectedSkills((current) => {
+      if (current.includes(skill.name) || current.length >= maxSelectedSkills)
+        return current;
+      return [...current, skill.name];
+    });
+    changeSkillPickerOpen(false);
+  };
+  const removeSkill = (name: string) => {
+    setSelectedSkills((current) => current.filter((skill) => skill !== name));
   };
   const pickDraft = (text: string) => {
     setDraft(text);
@@ -319,17 +371,94 @@ export function ChatPage() {
                       : null)
                   }
                 />
-                <InputGroup>
+                <InputGroup ref={composerRef}>
+                  {selectedSkills.length > 0 && (
+                    <div
+                      className="flex flex-wrap gap-1 px-2 pt-1"
+                      role="list"
+                      aria-label="Selected skills"
+                    >
+                      {selectedSkills.map((name) => (
+                        <span
+                          key={name}
+                          className="inline-flex max-w-full items-center gap-1 rounded-md bg-secondary px-2 py-1 text-xs text-secondary-foreground"
+                          role="listitem"
+                        >
+                          <span className="truncate">{name}</span>
+                          <Button
+                            variant="ghost"
+                            size="icon-xs"
+                            aria-label={`Remove skill ${name}`}
+                            disabled={submit.isPending}
+                            onClick={() => removeSkill(name)}
+                          >
+                            <QuietIcon name="close" size={12} />
+                          </Button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
                   <InputGroupTextarea
                     className="max-h-40 overflow-y-auto"
                     ref={textareaRef}
                     aria-label="Message RushDino"
                     placeholder="Message RushDino…"
                     value={draft}
-                    onChange={(e) => setDraft(e.target.value)}
+                    onChange={(e) => {
+                      const value = e.target.value;
+                      const cursor = e.target.selectionStart;
+                      setDraft(value);
+                      const match = /(?:^|\s)\/([^\s/]*)$/.exec(
+                        value.slice(0, cursor),
+                      );
+                      const query = match?.[1];
+                      if (query !== undefined && !submit.isPending) {
+                        skillCommandRange.current = {
+                          start: cursor - query.length - 1,
+                          end: cursor,
+                        };
+                        setSkillSearch(query);
+                        setSkillPickerOpen(true);
+                      } else {
+                        skillCommandRange.current = null;
+                        setSkillPickerOpen(false);
+                      }
+                    }}
+                    aria-expanded={skillPickerOpen}
+                    role={skillPickerOpen ? "combobox" : undefined}
+                    aria-autocomplete={skillPickerOpen ? "list" : undefined}
                     rows={1}
                     maxLength={100000}
                     onKeyDown={(e) => {
+                      const cursor = e.currentTarget.selectionStart;
+                      const atCommandBoundary =
+                        cursor === e.currentTarget.selectionEnd &&
+                        (cursor === 0 ||
+                          /\s/.test(e.currentTarget.value.charAt(cursor - 1)));
+                      if (
+                        e.key === "/" &&
+                        !e.ctrlKey &&
+                        !e.metaKey &&
+                        !e.altKey &&
+                        !e.nativeEvent.isComposing &&
+                        !submit.isPending &&
+                        atCommandBoundary
+                      ) {
+                        e.preventDefault();
+                        changeSkillPickerOpen(true);
+                        return;
+                      }
+                      if (skillPickerOpen) {
+                        if (e.key === "Enter") e.preventDefault();
+                        if (e.key === "Escape") {
+                          e.preventDefault();
+                          changeSkillPickerOpen(false);
+                          requestAnimationFrame(() =>
+                            textareaRef.current?.focus(),
+                          );
+                        }
+                        return;
+                      }
                       if (
                         e.key === "Enter" &&
                         !e.shiftKey &&
@@ -341,15 +470,16 @@ export function ChatPage() {
                     }}
                   />
                   <InputGroupAddon align="block-end">
-                    <InputGroupButton
-                      className="chat-composer-action"
-                      size="icon-sm"
-                      disabled
-                      aria-label="Add skill or file (unavailable in web)"
-                      title="Adding skills and files is not yet available in web"
-                    >
-                      <QuietIcon name="plus" />
-                    </InputGroupButton>
+                    <SkillPicker
+                      open={skillPickerOpen}
+                      onOpenChange={changeSkillPickerOpen}
+                      selectedNames={selectedSkills}
+                      onSelectSkill={addSkill}
+                      query={skillSearch}
+                      textareaRef={textareaRef}
+                      composerRef={composerRef}
+                      disabled={submit.isPending}
+                    />
                     {tokenContext && (
                       <InputGroupText
                         className="chat-context"

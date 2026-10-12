@@ -186,6 +186,7 @@ pub struct AssistantRunOverrides {
     pub model: Option<String>,
     pub profile_id: Option<String>,
     pub thinking_level: Option<ThinkingLevel>,
+    pub selected_skills: Vec<crate::skill_manager::LoadedSkill>,
 }
 
 impl AgentEngine {

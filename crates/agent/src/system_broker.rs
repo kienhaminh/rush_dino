@@ -68,9 +68,12 @@ pub enum InputFieldType {
     Text,
     Textarea,
     Select,
+    Radio,
     Multiselect,
     Boolean,
+    Checkbox,
     Number,
+    Date,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -78,6 +81,22 @@ pub enum InputFieldType {
 pub struct InputFieldOption {
     pub label: String,
     pub value: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct InputFieldCondition {
+    pub field: String,
+    pub equals: Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct InputFormSection {
+    pub id: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -105,11 +124,19 @@ pub struct InputFieldSpec {
     pub max_length: Option<usize>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<InputFieldOption>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visible_when: Option<InputFieldCondition>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct InputRequestSpec {
+    #[serde(default = "default_input_schema_version")]
+    pub version: u32,
+    #[serde(default = "default_input_columns")]
+    pub columns: u8,
     pub kind: InputRequestKind,
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -119,6 +146,16 @@ pub struct InputRequestSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cancel_label: Option<String>,
     pub fields: Vec<InputFieldSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sections: Vec<InputFormSection>,
+}
+
+fn default_input_schema_version() -> u32 {
+    1
+}
+
+fn default_input_columns() -> u8 {
+    1
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

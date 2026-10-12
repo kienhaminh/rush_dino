@@ -27,6 +27,7 @@ class BrowserLlm(fixture.MockUpstreamHandler):
         last_user = max((i for i, m in enumerate(messages) if m.get('role') == 'user'), default=-1)
         content = str(messages[last_user].get('content', '')) if last_user >= 0 else ''
         answered = any(m.get('role') == 'tool' for m in messages[last_user + 1:])
+        system = str(messages[0].get('content', '')) if messages else ''
         if 'web-smoke-scroll' in content:
             time.sleep(1)
         if 'web-smoke-cancel' in content:
@@ -75,6 +76,90 @@ class BrowserLlm(fixture.MockUpstreamHandler):
                 'name': 'spec',
                 'arguments': {'action': 'submit', 'slug': 'browser-access'},
             }
+        elif 'web-smoke-workflow-legacy' in content and not answered:
+            project_tool = {
+                'name': 'workflow',
+                'arguments': {
+                    'action': 'create',
+                    'graph': {
+                        'schemaVersion': 2,
+                        'objective': 'Browser smoke legacy graph',
+                        'criteria': ['Legacy graph fixture renders'],
+                        'maxConcurrency': 1,
+                        'nodes': [
+                            {
+                                'id': 'legacy_step',
+                                'capability': 'agent',
+                                'instructions': 'Legacy graph fixture node.',
+                                'dependsOn': [],
+                                'inputs': [],
+                                'outputs': [],
+                                'timeoutSeconds': 60,
+                                'maxAttempts': 1,
+                            },
+                        ],
+                    },
+                },
+            }
+        elif 'web-smoke-workflow-create' in content and not answered:
+            project_id = next(
+                (word for word in content.split() if word.startswith('proj_')),
+                None,
+            )
+            if not project_id:
+                raise ValueError('Workflow smoke prompt did not include its Project id')
+            project_tool = {
+                'name': 'workflow',
+                'arguments': {
+                    'action': 'create',
+                    'projectId': project_id,
+                    'graph': {
+                        'schemaVersion': 3,
+                        'objective': 'Browser smoke dependency workflow',
+                        'criteria': ['Browser smoke workflow output is available'],
+                        'maxConcurrency': 1,
+                        'input': {},
+                        'inputSchema': {'type': 'object'},
+                        'nodes': [
+                            {
+                                'id': 'prepare_output',
+                                'capability': 'agent',
+                                'instructions': 'Produce the browser smoke workflow output.',
+                                'dependsOn': [],
+                                'inputs': [],
+                                'outputs': [],
+                                'inputSchema': {'type': 'object'},
+                                'outputSchema': {'type': 'string', 'minLength': 1},
+                                'timeoutSeconds': 60,
+                                'maxAttempts': 1,
+                            },
+                            {
+                                'id': 'verify_output',
+                                'capability': 'agent',
+                                'instructions': 'Verify the prepared browser smoke output.',
+                                'dependsOn': ['prepare_output'],
+                                'inputs': [],
+                                'outputs': [],
+                                'inputSchema': {'type': 'object'},
+                                'outputSchema': {'type': 'string', 'minLength': 1},
+                                'timeoutSeconds': 60,
+                                'maxAttempts': 1,
+                            },
+                        ],
+                        'edges': [
+                            {'from': 'prepare_output', 'to': 'verify_output', 'mappings': []},
+                        ],
+                    },
+                },
+            }
+        elif 'web-smoke-workflow-link' in content and not answered:
+            workflow_id = next(
+                (word for word in content.split() if word.startswith('work_')),
+                None,
+            )
+            if not workflow_id:
+                raise ValueError('Workflow link smoke prompt did not include its Workflow id')
+            workflow_link = f'[Open workflow](rushdino://workflows/{workflow_id})'
         if project_tool:
             delta = {
                 'tool_calls': [{
@@ -89,10 +174,53 @@ class BrowserLlm(fixture.MockUpstreamHandler):
             }
             finish = 'tool_calls'
         elif 'web-smoke-question' in content and not answered:
-            delta = {'tool_calls': [{'index': 0, 'id': 'smoke-question-tool', 'type': 'function', 'function': {'name': 'request_user_input', 'arguments': json.dumps({'kind': 'question', 'prompt': 'Which smoke option?', 'name': 'answer', 'type': 'text', 'required': True})}}]}
+            delta = {'tool_calls': [{'index': 0, 'id': 'smoke-question-tool', 'type': 'function', 'function': {'name': 'request_user_input', 'arguments': json.dumps({
+                'kind': 'form', 'version': 1, 'title': 'Which smoke option?', 'columns': 2,
+                'sections': [{'id': 'routing', 'title': 'Scope', 'description': 'Choose how to prepare documentation.'}, {'id': 'output', 'title': 'Output'}],
+                'fields': [
+                    {'name': 'answer', 'section': 'routing', 'label': 'Answer', 'type': 'select', 'required': True, 'choices': [{'label': 'Create documentation in the project workspace and report its location', 'value': 'workspace'}, {'label': 'Review the existing documentation first', 'value': 'review'}]},
+                    {'name': 'module', 'section': 'routing', 'label': 'Module', 'type': 'text', 'required': True, 'visibleWhen': {'field': 'answer', 'equals': 'workspace'}},
+                    {'name': 'method', 'section': 'routing', 'label': 'Method', 'type': 'radio', 'required': True, 'defaultValue': 'auto', 'choices': [{'label': 'Automatic', 'value': 'auto'}, {'label': 'Manual', 'value': 'manual'}]},
+                    {'name': 'topics', 'section': 'output', 'label': 'Topics', 'type': 'multiselect', 'required': True, 'defaultValue': ['glossary'], 'choices': [{'label': 'Glossary', 'value': 'glossary'}, {'label': 'Architecture decisions', 'value': 'adr'}]},
+                    {'name': 'note', 'section': 'output', 'label': 'Note', 'type': 'text', 'required': True, 'minLength': 3},
+                    {'name': 'due', 'section': 'output', 'label': 'Due date', 'type': 'date', 'required': True, 'defaultValue': '2026-10-09'},
+                    {'name': 'count', 'section': 'output', 'label': 'Count', 'type': 'number', 'required': True, 'min': 1, 'max': 5, 'defaultValue': 2},
+                    {'name': 'details', 'section': 'output', 'label': 'Details', 'type': 'textarea', 'maxLength': 120},
+                    {'name': 'enabled', 'section': 'output', 'label': 'Enable notifications', 'type': 'boolean', 'required': True, 'defaultValue': False},
+                    {'name': 'confirmed', 'section': 'output', 'label': 'Confirm scope', 'type': 'checkbox', 'required': True}
+                ]
+            })}}]}
             finish = 'tool_calls'
+        elif 'web-smoke-selected-skill' in content:
+            context = json.dumps(messages, ensure_ascii=False)
+            version = 'v2' if 'skill-evidence-version-two-931' in context else 'v1' if 'skill-evidence-version-one-824' in context else 'missing'
+            delta = {'content': 'Selected skill context: ' + version}
+            finish = 'stop'
+        elif 'web-smoke-workflow-link' in content:
+            delta = {'content': workflow_link}
+            finish = 'stop'
+        elif 'Evaluate every success criterion' in content:
+            request = json.loads(content)
+            outputs = request['inputs']['outputs']
+            node_id, output = next(iter(outputs.items()))
+            delta = {'content': json.dumps({
+                'passed': True,
+                'criteria': [
+                    {
+                        'criterion': criterion,
+                        'passed': True,
+                        'evidence': [{'nodeId': node_id, 'quote': str(output)}],
+                    }
+                    for criterion in request['criteria']
+                ],
+                'summary': 'Browser smoke output verified.',
+            })}
+            finish = 'stop'
+        elif 'isolated workflow node' in system:
+            delta = {'content': json.dumps('web-smoke-workflow-node-output')}
+            finish = 'stop'
         else:
-            delta = {'content': 'Smoke answer received.' if answered else 'Local web smoke reply.'}
+            delta = {'content': ('Smoke answer received. ' + json.dumps([m.get('content') for m in messages[last_user + 1:] if m.get('role') == 'tool'], ensure_ascii=False)) if answered else 'Local web smoke reply.'}
             finish = 'stop'
         chunk = {'choices': [{'index': 0, 'delta': delta, 'finish_reason': finish}], 'usage': {'prompt_tokens': 40, 'completion_tokens': 5, 'total_tokens': 45}}
         body = ('data: %s\n\ndata: [DONE]\n\n' % json.dumps(chunk)).encode()
@@ -152,7 +280,7 @@ def main():
                 frontend_port = free_port() if '--dev' in sys.argv else web_port
                 env['RUSHDINO_WEB_VITE_PORT'] = str(frontend_port)
                 entrypoint = 'scripts/dev.mjs' if '--dev' in sys.argv else 'server.mjs'
-                gateway = subprocess.Popen(['node', entrypoint], env=env, cwd=ROOT / 'web', stdout=gateway_log, stderr=subprocess.STDOUT)
+                gateway = subprocess.Popen(['bun', entrypoint], env=env, cwd=ROOT / 'web', stdout=gateway_log, stderr=subprocess.STDOUT)
                 processes.append(gateway)
                 ready(f'http://127.0.0.1:{frontend_port}/healthz', gateway)
                 if '--inspect' in sys.argv:
@@ -160,13 +288,24 @@ def main():
                     time.sleep(600)
                     return
                 browser_host = 'localhost' if '--localhost' in sys.argv else '127.0.0.1'
-                browser_args = ['node', 'scripts/smoke-browser.mjs', f'http://{browser_host}:{frontend_port}', str(evidence)]
+                browser_args = [
+                    'bun',
+                    'scripts/smoke-workflows.mjs' if '--workflows' in sys.argv else 'scripts/smoke-browser.mjs',
+                    f'http://{browser_host}:{frontend_port}',
+                    str(evidence),
+                ]
                 if '--model-choice' in sys.argv:
                     browser_args.append('--model-choice')
+                if '--project-files' in sys.argv:
+                    browser_args.append('--project-files')
                 if '--project-documents' in sys.argv:
                     browser_args.append('--project-documents')
                 if '--scroll' in sys.argv:
                     browser_args.append('--scroll')
+                if '--questions' in sys.argv:
+                    browser_args.append('--questions')
+                if '--skills' in sys.argv:
+                    browser_args.append('--skills')
                 result = subprocess.run(browser_args, cwd=ROOT / 'web')
                 if result.returncode:
                     raise RuntimeError('Browser smoke failed; see ' + str(evidence))

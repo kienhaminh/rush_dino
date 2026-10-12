@@ -47,7 +47,7 @@ impl Tool for WorkflowTool {
     }
 
     fn description(&self) -> &str {
-        "Create, inspect, control, and save versioned reusable Workflow templates through the orchestration system. Template runs require a templateId and immutable version. Use the workflow-orchestration skill for planning and graph examples."
+        "Create, inspect, control, and save versioned reusable Workflow templates through the orchestration system. Keep graph.objective and template names concise; put detailed scope in node instructions and completion conditions in criteria. For a Project Workflow created from desktop Main, resolve the Project with the project list/search tool and pass its projectId to create. Only claim the Workflow is assigned after create succeeds and returns that projectId with its workflowId. Template runs require a templateId and immutable version. For an explicit user deletion request, find the Workflow with list/get, resolve an ambiguous name before acting, then use delete with workflowId and its current expectedVersion. Delete accepts only idle drafts or settled terminal runs and retains files, chat and accounting history. Do not cancel running work unless the user authorizes stopping it. Only report deletion after the tool confirms deleted=true. Use the workflow-orchestration skill for naming, planning, and graph examples."
     }
 
     fn parameters(&self) -> Value {
@@ -56,12 +56,16 @@ impl Tool for WorkflowTool {
             "action".to_owned(),
             json!({
                 "type": "string",
-                "enum": ["create", "get", "list", "nodes", "node_attempts", "events", "start", "revise", "pause", "resume", "cancel", "retry", "template_save", "template_list", "template_get", "template_run"],
-                "description": "Operation to perform. template_save requires name, expectedVersion (0 to create), graph and inputSchema; template_list accepts limit; template_get requires templateId and may accept version; template_run requires templateId and immutable version and accepts JSON input."
+                "enum": ["create", "get", "list", "nodes", "node_attempts", "events", "start", "revise", "pause", "resume", "cancel", "retry", "delete", "template_save", "template_list", "template_get", "template_run"],
+                "description": "Operation to perform. create may include projectId to bind a desktop Main Workflow to an existing Project. template_save requires name, expectedVersion (0 to create), graph and inputSchema; template_list accepts limit; template_get requires templateId and may accept version; template_run requires templateId and immutable version and accepts JSON input."
             }),
         );
         properties.insert(
             "workflowId".to_owned(),
+            json!({"type": "string", "minLength": 1}),
+        );
+        properties.insert(
+            "projectId".to_owned(),
             json!({"type": "string", "minLength": 1}),
         );
         properties.insert(
@@ -152,13 +156,13 @@ fn validate_arguments(args: &Value) -> Result<()> {
         .ok_or_else(|| AppError::Validation("workflow action is required".to_owned()))?;
 
     let allowed_fields: &[&str] = match action {
-        "create" => &["action", "graph"],
+        "create" => &["action", "graph", "projectId"],
         "get" => &["action", "workflowId"],
         "list" => &["action", "limit"],
         "nodes" => &["action", "workflowId"],
         "node_attempts" => &["action", "workflowId", "nodeId", "limit"],
         "events" => &["action", "workflowId", "cursor", "limit"],
-        "start" | "pause" | "resume" | "cancel" | "retry" => {
+        "start" | "pause" | "resume" | "cancel" | "retry" | "delete" => {
             &["action", "workflowId", "expectedVersion"]
         }
         "revise" => &["action", "workflowId", "expectedVersion", "graph"],
@@ -175,7 +179,19 @@ fn validate_arguments(args: &Value) -> Result<()> {
     reject_unknown_fields(object, allowed_fields)?;
 
     match action {
-        "create" => require_graph(object),
+        "create" => {
+            require_graph(object)?;
+            if let Some(project_id) = object.get("projectId") {
+                match project_id.as_str() {
+                    Some(project_id) if !project_id.trim().is_empty() => Ok(()),
+                    _ => Err(AppError::Validation(
+                        "projectId must be a non-empty string".to_owned(),
+                    )),
+                }
+            } else {
+                Ok(())
+            }
+        }
         "get" => require_workflow_id(object),
         "list" => {
             check_limit(object)?;
@@ -200,7 +216,7 @@ fn validate_arguments(args: &Value) -> Result<()> {
             check_limit(object)?;
             Ok(())
         }
-        "start" | "pause" | "resume" | "cancel" | "retry" => {
+        "start" | "pause" | "resume" | "cancel" | "retry" | "delete" => {
             require_workflow_id(object)?;
             require_expected_version(object)
         }

@@ -67,6 +67,50 @@ async fn create(service: &OrchestrationService, id: &str, objective: &str) {
 }
 
 #[tokio::test]
+async fn main_tool_deletes_workflow_only_with_current_version() {
+    let (_home, service) = setup().await;
+    sqlx::query("INSERT INTO conversations(id,title,source,created_at,updated_at) VALUES('delete-chat','Delete test','desktop','2026-10-09','2026-10-09')")
+        .execute(service.store.pool()).await.unwrap();
+    create(&service, "delete-tool-work", "Disposable draft").await;
+    let context = || WorkflowToolContext {
+        conversation_id: "delete-chat".into(),
+        run_id: "delete-run".into(),
+        tool_call_id: "delete-call".into(),
+    };
+    let detail = service
+        .store
+        .graph_get(service.graph_owner().unwrap(), "delete-tool-work")
+        .await
+        .unwrap();
+    let version = detail["workflowVersion"].as_u64().unwrap();
+    assert!(service
+        .graph_tool(
+            context(),
+            json!({"action":"delete","workflowId":"delete-tool-work","expectedVersion":version+1})
+        )
+        .await
+        .is_err());
+    service
+        .store
+        .graph_get(service.graph_owner().unwrap(), "delete-tool-work")
+        .await
+        .unwrap();
+    let result = service
+        .graph_tool(
+            context(),
+            json!({"action":"delete","workflowId":"delete-tool-work","expectedVersion":version}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(result["deleted"], true);
+    assert!(service
+        .store
+        .graph_get(service.graph_owner().unwrap(), "delete-tool-work")
+        .await
+        .is_err());
+}
+
+#[tokio::test]
 async fn scheduled_recovery_starts_original_draft_without_reading_template() {
     let (_home, service) = setup().await;
     let digest = rushdino_common::orchestration::command_digest(

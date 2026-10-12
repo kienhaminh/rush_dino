@@ -125,7 +125,9 @@ pub async fn collect(pool: &SqlitePool, since: &str) -> Result<ToolQualityMetric
 }
 
 async fn groups(pool: &SqlitePool, since: &str, column: &str) -> Result<Vec<QualityGroup>> {
-    let query = format!("SELECT {column} AS label, COUNT(*) AS calls, SUM(status = 'failed') AS errors, SUM(status = 'blocked') AS blocked, SUM(judge_status = 'evaluated') AS judged, AVG(relevance) AS relevance, AVG(arguments_alignment) AS arguments, AVG(usefulness) AS usefulness, SUM(judge_status = 'evaluated' AND relevance < 0.4) AS irrelevant, SUM(judge_status = 'evaluated' AND arguments_alignment < 0.4) AS mismatch, SUM(judge_status = 'evaluated' AND usefulness < 0.4) AS unhelpful FROM tool_invocations WHERE julianday(created_at) >= julianday(?1) GROUP BY {column} ORDER BY calls DESC, label");
+    let query = format!(
+        "SELECT {column} AS label, COUNT(*) AS calls, SUM(status = 'failed') AS errors, SUM(status = 'blocked') AS blocked, SUM(judge_status = 'evaluated') AS judged, AVG(relevance) AS relevance, AVG(arguments_alignment) AS arguments, AVG(usefulness) AS usefulness, SUM(judge_status = 'evaluated' AND relevance < 0.4) AS irrelevant, SUM(judge_status = 'evaluated' AND arguments_alignment < 0.4) AS mismatch, SUM(judge_status = 'evaluated' AND usefulness < 0.4) AS unhelpful FROM tool_invocations WHERE julianday(created_at) >= julianday(?1) GROUP BY {column} ORDER BY calls DESC, label"
+    );
     Ok(sqlx::query(&query)
         .bind(since)
         .fetch_all(pool)

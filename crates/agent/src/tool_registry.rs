@@ -392,7 +392,11 @@ impl SessionToolContext {
                     || !crate::tools::agent_team::PROJECT_TEAM_BLOCKED_TOOLS.contains(&name))
                 && (!project || pm || name != "workflow")
         });
-        let mut scoped = Self::scoped(&pool, allowed).with_jev(self.jev.clone());
+        let mut allowed_with_skill_tools = allowed.to_vec();
+        if !allowed.is_empty() && allowed.contains(&"read") {
+            allowed_with_skill_tools.extend(["skill_search", "skill_load"]);
+        }
+        let mut scoped = Self::scoped(&pool, &allowed_with_skill_tools).with_jev(self.jev.clone());
         scoped.tool_metrics = self.tool_metrics.clone();
         scoped
     }
@@ -558,3 +562,7 @@ mod session_ctx_tests {
         assert_eq!(names, sorted);
     }
 }
+
+#[cfg(test)]
+#[path = "tool_registry_skill_tests.rs"]
+mod skill_tests;

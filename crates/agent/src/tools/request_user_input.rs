@@ -7,9 +7,10 @@ use uuid::Uuid;
 use rushdino_common::{AppError, Result};
 
 use crate::{
+    input_validation::{validate_field_definition, validate_input_spec},
     system_broker::{
-        InputFieldOption, InputFieldSpec, InputFieldType, InputRequest, InputRequestKind,
-        InputRequestPayload, InputRequestSpec, SharedSystemBroker,
+        InputFieldCondition, InputFieldOption, InputFieldSpec, InputFieldType, InputFormSection,
+        InputRequest, InputRequestKind, InputRequestPayload, InputRequestSpec, SharedSystemBroker,
     },
     tool_registry::Tool,
     tools::bash::current_tool_execution_context,
@@ -29,6 +30,8 @@ impl RequestUserInputTool {
 #[serde(rename_all = "camelCase")]
 struct RequestUserInputArgs {
     kind: InputRequestKind,
+    version: Option<u32>,
+    columns: Option<u8>,
     prompt: Option<String>,
     title: Option<String>,
     description: Option<String>,
@@ -46,8 +49,12 @@ struct RequestUserInputArgs {
     max: Option<i64>,
     min_length: Option<usize>,
     max_length: Option<usize>,
-    #[serde(default)]
+    #[serde(default, alias = "options")]
     choices: Vec<ChoiceInput>,
+    section: Option<String>,
+    visible_when: Option<InputFieldCondition>,
+    #[serde(default)]
+    sections: Vec<InputFormSection>,
     #[serde(default)]
     fields: Vec<InputFieldArgs>,
 }
@@ -68,8 +75,10 @@ struct InputFieldArgs {
     max: Option<i64>,
     min_length: Option<usize>,
     max_length: Option<usize>,
-    #[serde(default)]
+    #[serde(default, alias = "options")]
     choices: Vec<ChoiceInput>,
+    section: Option<String>,
+    visible_when: Option<InputFieldCondition>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -115,7 +124,7 @@ impl Tool for RequestUserInputTool {
     }
 
     fn description(&self) -> &str {
-        "Ask the workspace user a question or form, pause the current run, and resume when they respond."
+        "Ask the workspace user for informational input through a question or form, pause the current run, and resume when they respond. Forms collect data only and do not grant permissions."
     }
 
     fn parameters(&self) -> Value {
@@ -134,25 +143,36 @@ impl Tool for RequestUserInputTool {
         });
         let field_type_enum = json!({
             "type": "string",
-            "enum": ["text", "textarea", "select", "multiselect", "boolean", "number"]
+            "enum": ["text", "textarea", "select", "radio", "multiselect", "boolean", "checkbox", "number", "date"]
+        });
+        let field_properties = json!({
+            "name": {"type": "string", "maxLength": 64},
+            "label": {"type": "string", "maxLength": 160},
+            "description": {"type": "string", "maxLength": 1024},
+            "type": field_type_enum,
+            "required": {"type": "boolean"},
+            "placeholder": {"type": "string", "maxLength": 256},
+            "defaultValue": {},
+            "min": {"type": "integer"},
+            "max": {"type": "integer"},
+            "minLength": {"type": "integer", "maximum": 4096},
+            "maxLength": {"type": "integer", "maximum": 4096},
+            "choices": {"type": "array", "maxItems": 64, "items": choice_items.clone()},
+            "options": {"type": "array", "maxItems": 64, "items": choice_items.clone()},
+            "section": {"type": "string", "maxLength": 64},
+            "visibleWhen": {
+                "type": "object",
+                "required": ["field", "equals"],
+                "properties": {
+                    "field": {"type": "string"},
+                    "equals": {}
+                }
+            }
         });
         let fields_items = json!({
             "type": "object",
             "required": ["name", "label", "type"],
-            "properties": {
-                "name": {"type": "string"},
-                "label": {"type": "string"},
-                "description": {"type": "string"},
-                "type": field_type_enum,
-                "required": {"type": "boolean"},
-                "placeholder": {"type": "string"},
-                "defaultValue": {},
-                "min": {"type": "integer"},
-                "max": {"type": "integer"},
-                "minLength": {"type": "integer"},
-                "maxLength": {"type": "integer"},
-                "choices": {"type": "array", "items": choice_items.clone()},
-            }
+            "properties": field_properties.clone()
         });
         json!({
             "type": "object",
@@ -160,33 +180,53 @@ impl Tool for RequestUserInputTool {
             "additionalProperties": false,
             "properties": {
                 "kind": {"type": "string", "enum": ["question", "form"]},
+                "version": {"type": "integer", "minimum": 1},
+                "columns": {"type": "integer", "enum": [1, 2]},
                 "prompt": {"type": "string", "description": "Question prompt for kind=question"},
                 "title": {"type": "string", "description": "Form title for kind=form"},
-                "description": {"type": "string"},
-                "submitLabel": {"type": "string"},
-                "cancelLabel": {"type": "string"},
+                "description": {"type": "string", "maxLength": 1024},
+                "submitLabel": {"type": "string", "maxLength": 160},
+                "cancelLabel": {"type": "string", "maxLength": 160},
                 "name": {"type": "string", "description": "Optional field name for kind=question; defaults to answer"},
                 "label": {"type": "string", "description": "Optional field label for kind=question"},
-                "type": {
-                    "type": "string",
-                    "enum": ["text", "textarea", "select", "multiselect", "boolean", "number"],
-                    "description": "Field type for kind=question"
-                },
+                "type": {"type": "string", "enum": ["text", "textarea", "select", "radio", "multiselect", "boolean", "checkbox", "number", "date"], "description": "Field type for kind=question"},
                 "required": {"type": "boolean"},
-                "placeholder": {"type": "string"},
+                "placeholder": {"type": "string", "maxLength": 256},
                 "defaultValue": {},
                 "min": {"type": "integer"},
                 "max": {"type": "integer"},
-                "minLength": {"type": "integer"},
-                "maxLength": {"type": "integer"},
+                "minLength": {"type": "integer", "maximum": 4096},
+                "maxLength": {"type": "integer", "maximum": 4096},
                 "choices": {
                     "type": "array",
                     "description": "For select/multiselect questions: strings or {label, value} objects",
+                    "maxItems": 64,
                     "items": choice_items
+                },
+                "options": {"type": "array", "maxItems": 64, "items": choice_items.clone()},
+                "section": {"type": "string", "maxLength": 64},
+                "visibleWhen": {
+                    "type": "object",
+                    "required": ["field", "equals"],
+                    "properties": {"field": {"type": "string"}, "equals": {}}
+                },
+                "sections": {
+                    "type": "array",
+                    "maxItems": 8,
+                    "items": {
+                        "type": "object",
+                        "required": ["id", "title"],
+                        "properties": {
+                            "id": {"type": "string", "maxLength": 64},
+                            "title": {"type": "string", "maxLength": 160},
+                            "description": {"type": "string", "maxLength": 1024}
+                        }
+                    }
                 },
                 "fields": {
                     "type": "array",
                     "description": "For kind=form: array of field specs with name, label, type, and optional validation",
+                    "maxItems": 32,
                     "items": fields_items
                 }
             }
@@ -254,7 +294,9 @@ fn asks_for_secret(args: &Value) -> bool {
 }
 
 fn normalize_spec(args: RequestUserInputArgs) -> Result<InputRequestSpec> {
-    match args.kind {
+    let version = args.version.unwrap_or(1);
+    let columns = args.columns.unwrap_or(1);
+    let spec = match args.kind {
         InputRequestKind::Question => {
             let prompt = required_trimmed(args.prompt, "prompt")?;
             let field_type = args.field_type.ok_or_else(|| {
@@ -278,19 +320,29 @@ fn normalize_spec(args: RequestUserInputArgs) -> Result<InputRequestSpec> {
                 min_length: args.min_length,
                 max_length: args.max_length,
                 choices: args.choices,
+                section: args.section,
+                visible_when: args.visible_when,
             })?;
-            Ok(InputRequestSpec {
+            InputRequestSpec {
+                version,
+                columns,
                 kind: InputRequestKind::Question,
                 title: prompt,
                 description: optional_trimmed(args.description),
                 submit_label: optional_trimmed(args.submit_label),
                 cancel_label: optional_trimmed(args.cancel_label),
                 fields: vec![field],
-            })
+                sections: normalize_sections(args.sections)?,
+            }
         }
         InputRequestKind::Form => {
             let title = required_trimmed(args.title, "title")?;
-            if args.field_type.is_some() || !args.choices.is_empty() || args.prompt.is_some() {
+            if args.field_type.is_some()
+                || !args.choices.is_empty()
+                || args.prompt.is_some()
+                || args.section.is_some()
+                || args.visible_when.is_some()
+            {
                 return Err(AppError::Validation(
                     "form input must define fields[] instead of question-only properties"
                         .to_owned(),
@@ -305,52 +357,45 @@ fn normalize_spec(args: RequestUserInputArgs) -> Result<InputRequestSpec> {
             for field in args.fields {
                 fields.push(normalize_field(field)?);
             }
-            Ok(InputRequestSpec {
+            InputRequestSpec {
+                version,
+                columns,
                 kind: InputRequestKind::Form,
                 title,
                 description: optional_trimmed(args.description),
                 submit_label: optional_trimmed(args.submit_label),
                 cancel_label: optional_trimmed(args.cancel_label),
                 fields,
-            })
+                sections: normalize_sections(args.sections)?,
+            }
         }
-    }
+    };
+    validate_input_spec(&spec)?;
+    Ok(spec)
+}
+
+fn normalize_sections(sections: Vec<InputFormSection>) -> Result<Vec<InputFormSection>> {
+    sections
+        .into_iter()
+        .map(|section| {
+            Ok(InputFormSection {
+                id: required_trimmed(Some(section.id), "section.id")?,
+                title: required_trimmed(Some(section.title), "section.title")?,
+                description: optional_trimmed(section.description),
+            })
+        })
+        .collect()
 }
 
 fn normalize_field(field: InputFieldArgs) -> Result<InputFieldSpec> {
     let name = required_trimmed(Some(field.name), "field.name")?;
     let label = required_trimmed(Some(field.label), "field.label")?;
-    if let (Some(min), Some(max)) = (field.min, field.max) {
-        if min > max {
-            return Err(AppError::Validation(format!(
-                "field '{name}' has min greater than max"
-            )));
-        }
-    }
-    if let (Some(min_length), Some(max_length)) = (field.min_length, field.max_length) {
-        if min_length > max_length {
-            return Err(AppError::Validation(format!(
-                "field '{name}' has minLength greater than maxLength"
-            )));
-        }
-    }
-
     let options = field
         .choices
         .into_iter()
         .map(ChoiceInput::into_option)
         .collect::<Result<Vec<_>>>()?;
-    let constraints = FieldConstraints {
-        default_value: field.default_value.as_ref(),
-        min: field.min,
-        max: field.max,
-        min_length: field.min_length,
-        max_length: field.max_length,
-        options: &options,
-    };
-    validate_field_constraints(&name, &field.field_type, &constraints)?;
-
-    Ok(InputFieldSpec {
+    let field = InputFieldSpec {
         name,
         label,
         description: optional_trimmed(field.description),
@@ -363,143 +408,14 @@ fn normalize_field(field: InputFieldArgs) -> Result<InputFieldSpec> {
         min_length: field.min_length,
         max_length: field.max_length,
         options,
-    })
-}
-
-struct FieldConstraints<'a> {
-    default_value: Option<&'a Value>,
-    min: Option<i64>,
-    max: Option<i64>,
-    min_length: Option<usize>,
-    max_length: Option<usize>,
-    options: &'a [InputFieldOption],
-}
-
-fn validate_field_constraints(
-    name: &str,
-    field_type: &InputFieldType,
-    constraints: &FieldConstraints<'_>,
-) -> Result<()> {
-    let FieldConstraints {
-        default_value,
-        min,
-        max,
-        min_length,
-        max_length,
-        options,
-    } = *constraints;
-
-    match field_type {
-        InputFieldType::Text | InputFieldType::Textarea => {
-            if min.is_some() || max.is_some() {
-                return Err(AppError::Validation(format!(
-                    "field '{name}' only supports min/max for number inputs"
-                )));
-            }
-            if !options.is_empty() {
-                return Err(AppError::Validation(format!(
-                    "field '{name}' does not support choices"
-                )));
-            }
-            if let Some(value) = default_value {
-                value.as_str().ok_or_else(|| {
-                    AppError::Validation(format!("field '{name}' defaultValue must be a string"))
-                })?;
-            }
-        }
-        InputFieldType::Select => {
-            validate_option_list(name, options)?;
-            if min.is_some() || max.is_some() || min_length.is_some() || max_length.is_some() {
-                return Err(AppError::Validation(format!(
-                    "field '{name}' does not support min/max or minLength/maxLength"
-                )));
-            }
-            if let Some(value) = default_value {
-                let selected = value.as_str().ok_or_else(|| {
-                    AppError::Validation(format!("field '{name}' defaultValue must be a string"))
-                })?;
-                ensure_option_membership(name, selected, options)?;
-            }
-        }
-        InputFieldType::Multiselect => {
-            validate_option_list(name, options)?;
-            if min.is_some() || max.is_some() || min_length.is_some() || max_length.is_some() {
-                return Err(AppError::Validation(format!(
-                    "field '{name}' does not support min/max or minLength/maxLength"
-                )));
-            }
-            if let Some(value) = default_value {
-                let values = value.as_array().ok_or_else(|| {
-                    AppError::Validation(format!("field '{name}' defaultValue must be an array"))
-                })?;
-                for item in values {
-                    let selected = item.as_str().ok_or_else(|| {
-                        AppError::Validation(format!(
-                            "field '{name}' multiselect defaultValue entries must be strings"
-                        ))
-                    })?;
-                    ensure_option_membership(name, selected, options)?;
-                }
-            }
-        }
-        InputFieldType::Boolean => {
-            if min.is_some() || max.is_some() || min_length.is_some() || max_length.is_some() {
-                return Err(AppError::Validation(format!(
-                    "field '{name}' does not support numeric or length constraints"
-                )));
-            }
-            if !options.is_empty() {
-                return Err(AppError::Validation(format!(
-                    "field '{name}' does not support choices"
-                )));
-            }
-            if let Some(value) = default_value {
-                value.as_bool().ok_or_else(|| {
-                    AppError::Validation(format!("field '{name}' defaultValue must be a boolean"))
-                })?;
-            }
-        }
-        InputFieldType::Number => {
-            if min_length.is_some() || max_length.is_some() {
-                return Err(AppError::Validation(format!(
-                    "field '{name}' does not support minLength/maxLength"
-                )));
-            }
-            if !options.is_empty() {
-                return Err(AppError::Validation(format!(
-                    "field '{name}' does not support choices"
-                )));
-            }
-            if let Some(value) = default_value {
-                value.as_i64().ok_or_else(|| {
-                    AppError::Validation(format!("field '{name}' defaultValue must be an integer"))
-                })?;
-            }
-        }
-    }
-    Ok(())
-}
-
-fn validate_option_list(name: &str, options: &[InputFieldOption]) -> Result<()> {
-    if options.is_empty() {
-        return Err(AppError::Validation(format!(
-            "field '{name}' requires at least one choice"
-        )));
-    }
-    Ok(())
-}
-
-fn ensure_option_membership(
-    name: &str,
-    selected: &str,
-    options: &[InputFieldOption],
-) -> Result<()> {
-    if options.iter().any(|option| option.value == selected) {
-        return Ok(());
-    }
-    Err(AppError::Validation(format!(
-        "field '{name}' defaultValue must match one of the provided choices"
-    )))
+        section: field.section.and_then(|section| {
+            let trimmed = section.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        }),
+        visible_when: field.visible_when,
+    };
+    validate_field_definition(&field)?;
+    Ok(field)
 }
 
 fn required_trimmed(value: Option<String>, field_name: &str) -> Result<String> {
@@ -644,7 +560,7 @@ mod tests {
 
         assert!(error
             .to_string()
-            .contains("defaultValue must match one of the provided choices"));
+            .contains("must match one of the provided choices"));
     }
 
     #[tokio::test]
@@ -687,6 +603,8 @@ mod tests {
             min_length: None,
             max_length: None,
             choices: vec![ChoiceInput::Value("unexpected".to_owned())],
+            section: None,
+            visible_when: None,
         })
         .expect_err("text fields should reject choices");
 

@@ -2,6 +2,12 @@ import type { SVGProps } from "react";
 
 // The shared 16px icon vocabulary from docs/design/mock.html.
 const icons = {
+  workflows: (
+    <g>
+      <path d="M8 13.5V8.6M8 8.6 4 3.4M8 8.6l4-5.2" />
+      <path d="M3.2 5.6 4 3.4l2.2.5M12.8 5.6 12 3.4l-2.2.5" />
+    </g>
+  ),
   projectRefresh: (
     <g>
       <path d="M12.6 8.5A4.6 4.6 0 1 1 8 3.9" />

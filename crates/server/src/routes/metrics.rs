@@ -159,7 +159,7 @@ impl Window {
             other => {
                 return Err(AppError::Validation(format!(
                     "range must be 24h, 7d or 30d, got {other}"
-                )))
+                )));
             }
         };
         let current = if unit == "hour" {

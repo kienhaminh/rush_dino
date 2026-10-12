@@ -32,7 +32,10 @@ when deepening an operation or consolidating its tests across these layers.
 
 The macOS app launches the server and uses HTTP plus a chat WebSocket. Its
 floating chat reaches Main from every page; the Dino panel exposes Main's
-model, identity files, skills and spend. Agent questions appear as chat cards.
+model, identity files, skills and spend. Agent questions appear as chat cards. Versioned agent forms use the same input
+broker and request lifecycle. The agent owns the typed schema and answer
+validation; web maps admitted fields to shadcn controls. See
+[agent forms](docs/agent-forms.md).
 
 Telegram supplies additional owner/private and explicitly allowed group
 conversations. The app manages its connection, separate history and questions;
@@ -53,13 +56,18 @@ sections. Specs use the existing revision lifecycle: agents draft and submit,
 operators review and decide, and the database owns approval. Library uploads
 expose bounded extracted text through a Project-scoped reader; rich-file extraction
 and upload remain native. No raw browser filesystem access or document pins are
-introduced.
+introduced. Linked Project folders also expose a bounded Markdown document tree
+and read-only reader. Creation and folder changes refresh the existing Library
+search index; Library refresh rescans originals in place. See
+[project documents](docs/project-documents.md).
 
 Team Activity reads the durable agent inbox through authenticated, read-only `/api/team-activity` endpoints. It displays directed communication flows, paginated messages, processing states and direct replies. Polling runs only while the screen is visible; it neither acknowledges messages nor changes dispatcher state. Workflow session execution remains available through traces and Background work.
 
 The web chat inspector polls authenticated host CPU, memory, swap and uptime metrics while visible. A server-owned collector refreshes OS counters on demand in a blocking worker and keeps the CPU baseline between requests; it does not start an idle sampling loop.
 
 Web and desktop persist the Main chat model picker in server configuration (ADR 0025); requests still carry explicit profile/model choices per run.
+
+Workflow lifecycle receipts preserve event-level deduplication in the source conversation. Reports use a short linked name and readable outcome; verification summaries and unmet criteria accompany failed verification as well as successful completion. Historical technical receipts are formatted for readability by web without rewriting stored messages. Raw node outputs remain in Workflow details.
 
 Chat submits durable HTTP Runs and polls the shared `desktop` conversation for
 results, active Runs and pending questions. This first surface does not stream
@@ -122,10 +130,10 @@ revision immutable. Markdown lives in the managed folder, while SQLite owns
 status, revision, approver and hash and refuses writes to approved files. A
 Workflow binds approved revisions and admission requires every criterion to
 be covered by a node or explicitly out of scope. A Project Epoch captures
-Project instructions and approved Spec criteria plus changed sections as
+root `AGENTS.md` instructions from its workspace and linked folders, and approved Spec criteria plus changed sections as
 rendered by `SpecStore::context`. The snapshot is created on first use and
 refreshed after successful compaction or a context reset; a running turn keeps
-its original snapshot. The Glossary remains a normal searchable Library
+its original snapshot. Root instruction sources are bounded, labelled by folder and inherited by Project delegates. New Project Workflow runs capture them at admission and both agent node capabilities receive the frozen Project context. Ordinary Markdown and nested instruction files are not globally injected. The Glossary remains a normal searchable Library
 Document and is not specially injected. An already-bound historical Epoch
 retains its original blob and digest, including any former pin text it
 captured. See [ADR 0008](docs/adr/0008-living-specs-with-approved-revisions.md)
@@ -140,6 +148,13 @@ and repair CLI share the control service. SQLite Workflow state, command receipt
 events and budget ledger are authoritative. Graph revisions and attempt inputs
 are immutable; stable command identity and expected versions make retries
 idempotent.
+
+Desktop Main may select an existing Project with explicit `create.projectId`.
+Trusted Project-run and conversation scope take precedence; mismatches and unbound
+remote assignment are rejected. The create receipt confirms `projectId` after
+canonical and display links persist. Names in prose do not establish scope, and
+manual display links do not change the canonical Project. Revisions through tools
+and HTTP validate Specs against that canonical binding.
 
 The [server dispatcher](crates/server/src/orchestration/workflow_dispatch.rs)
 selects ready DAG nodes and resolves the Workflow's bound profile and node model before
@@ -305,7 +320,19 @@ See [ADR 0007](docs/adr/0007-operator-side-by-side-trials.md),
 Skills use Agent Skills `SKILL.md` metadata. Embedded core skills install into
 `~/.rushdino/skills/` at startup while preserving operator edits; bundled
 `evals/suite.json` files seed their Suites. Project bindings identify Spec skills;
-Agents discover other skills through the index. Sources and metadata live in
+Main's composer can select installed skills with `/` or the add button. Run
+admission validates the selected names and captures each `SKILL.md` body, path
+and SHA-256 hash. SQLite retains these snapshots with the run; editing a skill
+does not rewrite an admitted run's instructions. Selection applies to that run,
+not permanently to its conversation. Referenced resource files remain ordinary,
+scoped file reads rather than part of the captured `SKILL.md` snapshot.
+
+Sessions with skill discovery tools use `skill_search` to query the live catalog
+and `skill_load` to load a specific skill's instructions and hash. New or edited
+installed skills are visible on the next search/load without refreshing the
+conversation Epoch. Restricted sessions retain their tool scope; neither
+selection nor a skill's `allowed-tools` metadata expands permission. The web
+picker refreshes its catalog when opened and omits disabled skills. Sources and metadata live in
 [`crates/common/src/skills`](crates/common/src/skills).
 
 ### Agent models and temperaments

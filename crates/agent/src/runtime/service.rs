@@ -28,6 +28,7 @@ pub struct AssistantRunParams<'a> {
     pub origin: RunOriginMetadata,
     pub parent_session_id: Option<&'a str>,
     pub parent_run_id: Option<&'a str>,
+    pub selected_skills: &'a [crate::skill_manager::LoadedSkill],
 }
 
 #[derive(Debug, Clone)]
@@ -131,6 +132,7 @@ impl AgentRuntime {
             origin: RunOriginMetadata::default(),
             parent_session_id: None,
             parent_run_id: None,
+            selected_skills: &[],
         })
         .await
     }
@@ -552,6 +554,13 @@ impl AgentRuntime {
         self.store.get_run(run_id).await
     }
 
+    pub async fn get_selected_skills(
+        &self,
+        run_id: &str,
+    ) -> Result<Vec<crate::skill_manager::LoadedSkill>> {
+        self.store.get_selected_skills(run_id).await
+    }
+
     pub async fn get_run_detail(&self, run_id: &str, event_limit: i64) -> Result<RunDetail> {
         self.store.get_run_detail(run_id, event_limit).await
     }
@@ -758,5 +767,6 @@ fn assistant_record(run_id: &str, p: AssistantRunParams<'_>) -> NewRunRecord {
         trace_id: Some(Uuid::new_v4().to_string()),
         parent_session_id: p.parent_session_id.map(ToOwned::to_owned),
         parent_run_id: p.parent_run_id.map(ToOwned::to_owned),
+        selected_skills: p.selected_skills.to_vec(),
     }
 }

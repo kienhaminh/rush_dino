@@ -24,6 +24,8 @@ pub mod present_message;
 pub mod project;
 pub mod request_user_input;
 pub mod session_tools;
+pub mod skill_load;
+pub mod skill_search;
 pub mod spawn_agent;
 pub mod spec;
 pub mod tool_search;

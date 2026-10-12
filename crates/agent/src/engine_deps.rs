@@ -47,6 +47,8 @@ use crate::{
         present_message::PresentMessageTool,
         request_user_input::RequestUserInputTool,
         session_tools::{SessionManageTool, SessionSendTool},
+        skill_load::SkillLoadTool,
+        skill_search::SkillSearchTool,
         spawn_agent::SpawnAgentTool,
         spec::SpecTool,
         web_fetch::WebFetchTool,
@@ -274,6 +276,8 @@ pub fn build_engine_deps(
         r.register(PresentMessageTool::new());
         r.register(RequestUserInputTool::new(system_broker_c.clone()));
         r.register(LibrarySearchTool::new(library.clone()));
+        r.register(SkillSearchTool::new(skills.clone()));
+        r.register(SkillLoadTool::new(skills.clone()));
         r.register(SpecTool::new(Arc::new(crate::specs::SpecStore::new(
             (*pool_c).clone(),
             home_c.clone(),

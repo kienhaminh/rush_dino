@@ -61,7 +61,7 @@ pub(super) async fn command_tx(
         if command.reason.is_some() && command.action != GraphAction::Pause {
             return Err(StoreError::invalid("unexpected_reason"));
         }
-        if let Some(row) = sqlx::query("SELECT payload_digest,response_json FROM work_command_receipts WHERE owner_id=? AND work_id=? AND command_id=?")
+        if let Some(row) = sqlx::query("SELECT r.payload_digest,r.response_json FROM work_command_receipts r JOIN works w ON w.owner_id=r.owner_id AND w.work_id=r.work_id WHERE r.owner_id=? AND r.work_id=? AND r.command_id=? AND w.reason <> 'deleted'")
             .bind(owner).bind(work).bind(&command.command_id).fetch_optional(&mut **tx).await? {
             if row.get::<String,_>("payload_digest") != digest {return Err(StoreError::conflict("command_content_conflict"));}
             let mut response: Value=serde_json::from_str(&row.get::<String,_>("response_json")).map_err(|_| StoreError::Corrupt("graph receipt"))?;
@@ -118,7 +118,7 @@ pub(super) async fn command_tx(
             )
             .await?;
         } else {
-            let row=sqlx::query("SELECT w.state,w.reason,w.work_version,w.revision_id FROM works w JOIN workflow_revisions g ON g.revision_id=w.revision_id WHERE w.owner_id=? AND w.work_id=?")
+            let row=sqlx::query("SELECT w.state,w.reason,w.work_version,w.revision_id FROM works w JOIN workflow_revisions g ON g.revision_id=w.revision_id WHERE w.owner_id=? AND w.work_id=? AND w.reason <> 'deleted'")
                 .bind(owner).bind(work).fetch_optional(&mut **tx).await?.ok_or(StoreError::NotFound)?;
             if row.get::<i64, _>("work_version") as u64 != command.expected_version {
                 return Err(StoreError::conflict("version_conflict"));

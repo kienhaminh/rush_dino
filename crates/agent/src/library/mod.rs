@@ -1,5 +1,6 @@
 //! A Project's Library: its managed folder plus its linked folders, indexed
 //! with FTS5 and refreshed on every search.
+pub mod documents;
 mod index;
 pub mod uploads;
 
@@ -25,6 +26,7 @@ pub struct Root {
     pub project_id: String,
     /// `managed`, or the linked folder's id.
     pub name: String,
+    pub display_name: String,
     pub path: PathBuf,
 }
 
@@ -67,10 +69,11 @@ impl Library {
         let mut roots = vec![Root {
             project_id: project_id.to_owned(),
             name: "managed".to_owned(),
+            display_name: "managed".to_owned(),
             path: self.managed_dir(project_id),
         }];
         let rows = sqlx::query(
-            "SELECT id, path FROM project_folders WHERE project_id = ? ORDER BY created_at",
+            "SELECT id, path, name FROM project_folders WHERE project_id = ? ORDER BY created_at",
         )
         .bind(project_id)
         .fetch_all(&self.pool)
@@ -79,10 +82,37 @@ impl Library {
             roots.push(Root {
                 project_id: project_id.to_owned(),
                 name: row.try_get("id")?,
+                display_name: row.try_get("name")?,
                 path: PathBuf::from(row.try_get::<String, _>("path")?),
             });
         }
         Ok(roots)
+    }
+
+    /// Refreshes only bounded Markdown documents in linked roots.
+    pub async fn refresh_documents(&self, project_id: &str) -> Result<()> {
+        let mut remaining_bytes = 32 * 1024 * 1024;
+        let mut remaining_files = 2_000usize;
+        for root in self
+            .roots(project_id)
+            .await?
+            .into_iter()
+            .filter(|root| root.name != "managed")
+        {
+            let (indexed_files, indexed_bytes) =
+                index::refresh_markdown(&self.pool, &root, remaining_files, remaining_bytes)
+                    .await?;
+            remaining_files = remaining_files.saturating_sub(indexed_files);
+            remaining_bytes = remaining_bytes.saturating_sub(indexed_bytes);
+            if remaining_bytes == 0 || remaining_files == 0 {
+                tracing::warn!(
+                    project_id,
+                    "Project Library Markdown indexing reached its bounded listing limit"
+                );
+                break;
+            }
+        }
+        Ok(())
     }
 
     /// Projects `scope` may search: its own, or every Project for Main.

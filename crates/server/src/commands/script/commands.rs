@@ -153,7 +153,7 @@ impl CommandHandler for Script {
             _ => {
                 return Err(CommandError::invalid(
                     "give exactly one of source or sourceArtifactId",
-                ))
+                ));
             }
         };
         let input = call

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AlertCircle, Check, Copy, Edit2, RotateCw } from "lucide-react";
 import { MessageTraceButton } from "./MessageTrace";
-import { MarkdownContent } from "./MarkdownContent";
+import { CodeBlock, MarkdownContent } from "./MarkdownContent";
 import type { Message as ChatMessage } from "./api";
 import {
   Message,
@@ -66,6 +66,41 @@ export function UserTurn({
   );
 }
 
+function readableWorkflowNotice(message: ChatMessage): string | null {
+  if (!message.id.startsWith("plan-result-")) return null;
+  const match = message.content.match(
+    /^\[Workflow: ([\s\S]*?)\]\(rushdino:\/\/workflows\/([a-zA-Z0-9_-]+)\)\nStatus: ([a-z_]+) — [^\n]*(?:\n\n([\s\S]*))?$/,
+  );
+  if (!match) return null;
+  const [, title, id, state, summary] = match;
+  if (!title || !id || !state) return null;
+  const labels: Record<string, string> = {
+    completed: "The Workflow completed.",
+    failed:
+      "The Workflow did not complete. Open it to review the report and what needs attention.",
+    cancelled:
+      "The Workflow was cancelled. Results from earlier steps remain available.",
+    unknown:
+      "The result could not be confirmed. Check the recorded attempts before running it again.",
+    waiting_for_input:
+      "The Workflow is paused. Open it to see what is needed to continue.",
+  };
+  if (!labels[state]) return null;
+  const cleanTitle = title
+    .replace(/[[\]\\`*_<>]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const characters = Array.from(cleanTitle);
+  const shortTitle =
+    characters.length > 60
+      ? `${characters
+          .slice(0, 57)
+          .join("")
+          .replace(/\s+\S*$/, "")}…`
+      : cleanTitle;
+  return `[${shortTitle || "View workflow"}](rushdino://workflows/${id})\n\n${labels[state]}${summary ? `\n\n${summary}` : ""}`;
+}
+
 export function AgentTurn({
   message,
   onRetry,
@@ -74,6 +109,7 @@ export function AgentTurn({
   onRetry?: () => void;
 }) {
   const time = formatTime(message.created_at);
+  const workflowNotice = readableWorkflowNotice(message);
 
   return (
     <Message>
@@ -81,15 +117,57 @@ export function AgentTurn({
         <Bubble variant="muted">
           <BubbleContent
             role="article"
-            aria-label={`RushDino: ${message.content}`}
+            aria-label={`RushDino: ${workflowNotice ?? message.content}`}
           >
-            <MarkdownContent content={message.content} />
+            {workflowNotice ? (
+              <MarkdownContent content={workflowNotice} />
+            ) : message.rich_content?.blocks?.length ? (
+              message.rich_content.blocks.map((block, index) => {
+                if (block.type === "formatted_text")
+                  return block.format === "markdown" ? (
+                    <MarkdownContent key={index} content={block.text} />
+                  ) : (
+                    <p key={index} className="whitespace-pre-wrap">
+                      {block.text}
+                    </p>
+                  );
+                if (block.type === "code_block")
+                  return (
+                    <CodeBlock
+                      key={index}
+                      code={block.code}
+                      language={block.language ?? undefined}
+                    />
+                  );
+                if (block.type === "link_list" || block.type === "link_buttons")
+                  return (
+                    <MarkdownContent
+                      key={index}
+                      content={block.items
+                        .map(
+                          (item) =>
+                            `[${item.label.replaceAll("[", "").replaceAll("]", "")}](${item.url})`,
+                        )
+                        .join("\n\n")}
+                    />
+                  );
+                if (block.type === "image")
+                  return (
+                    <p key={index}>
+                      {block.alt ?? "Image"}: {block.url}
+                    </p>
+                  );
+                return null;
+              })
+            ) : (
+              <MarkdownContent content={message.content} />
+            )}
           </BubbleContent>
         </Bubble>
         <MessageFooter>
-          <CopyButton content={message.content} />
+          <CopyButton content={workflowNotice ?? message.content} />
           <MessageTraceButton traceId={message.traceId} />
-          {onRetry && (
+          {onRetry && !message.id.startsWith("plan-result-") && (
             <Button
               variant="ghost"
               size="icon-xs"

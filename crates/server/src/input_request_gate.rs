@@ -4,7 +4,10 @@ use chrono::{DateTime, Utc};
 use tokio::sync::{mpsc, oneshot, Mutex};
 use uuid::Uuid;
 
-use rushdino_agent::{InputRequest, InputRequestPayload, InputRequestResult};
+use rushdino_agent::{
+    input_validation::{validate_input_spec, validate_input_values},
+    InputRequest, InputRequestPayload, InputRequestResult, InputRequestStatus,
+};
 use rushdino_common::{AppError, Result};
 
 const DEFAULT_INPUT_REQUEST_TIMEOUT: Duration = Duration::from_secs(1800);
@@ -51,6 +54,7 @@ impl InputRequestGate {
         run_id: Option<&str>,
         payload: InputRequestPayload,
     ) -> Result<InputRequestResult> {
+        validate_input_spec(&payload.spec)?;
         let request_id = Uuid::new_v4().to_string();
         let created_at = Utc::now();
         let request = InputRequest {
@@ -140,11 +144,20 @@ impl InputRequestGate {
         result: InputRequestResult,
     ) -> Result<InputRequest> {
         let mut pending = self.pending.lock().await;
-        let Some(entry) = pending.remove(request_id) else {
+        let Some(entry) = pending.get(request_id) else {
             return Err(AppError::NotFound(format!(
                 "input request '{request_id}' not found"
             )));
         };
+        if result.status == InputRequestStatus::Submitted {
+            let values = result.values.as_ref().ok_or_else(|| {
+                AppError::Validation("submitted input request requires values".to_owned())
+            })?;
+            validate_input_values(&entry.request.payload.spec, values)?;
+        }
+        let entry = pending
+            .remove(request_id)
+            .expect("pending request was checked while holding its lock");
         let request = entry.request.clone();
         let _ = entry.responder.send(result);
         Ok(request)
@@ -166,6 +179,8 @@ mod tests {
 
     fn sample_spec() -> InputRequestSpec {
         InputRequestSpec {
+            version: 1,
+            columns: 1,
             kind: InputRequestKind::Question,
             title: "Project details".to_owned(),
             description: Some("Tell me about the target".to_owned()),
@@ -181,8 +196,8 @@ mod tests {
                 default_value: None,
                 min: None,
                 max: None,
-                min_length: Some(2),
-                max_length: Some(40),
+                min_length: None,
+                max_length: None,
                 options: vec![
                     InputFieldOption {
                         label: "RushDino".to_owned(),
@@ -193,7 +208,10 @@ mod tests {
                         value: "gateway".to_owned(),
                     },
                 ],
+                section: None,
+                visible_when: None,
             }],
+            sections: Vec::new(),
         }
     }
 
@@ -292,3 +310,7 @@ mod tests {
         assert!(result.is_err());
     }
 }
+
+#[cfg(test)]
+#[path = "input_request_gate_tests.rs"]
+mod contract_tests;

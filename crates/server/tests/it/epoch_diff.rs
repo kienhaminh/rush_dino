@@ -1,7 +1,8 @@
 //! Epoch history and diffs through `/api/epochs`.
 //!
 //! Against a mock OpenAI-compatible endpoint, a conversation runs a turn,
-//! the operator lengthens a skill's description and applies changes, and a
+//! with discovery tools disabled (the static-index fallback), the operator
+//! lengthens a skill's description and applies changes, and a
 //! second turn runs:
 //! - the conversation's Epoch list returns both Epochs in bound order;
 //! - their diff names the edited skill with a positive token delta, shows the
@@ -54,6 +55,7 @@ async fn start(home: &Path) -> Signed {
     let mock = serve(Router::new().route("/v1/chat/completions", post(mock_completions))).await;
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("home");
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("config");
+    config.capabilities.disabled_tools = vec!["skill_search".into(), "skill_load".into()];
     config.profiles = vec![ProviderProfile {
         id: "mock".to_owned(),
         name: "mock".to_owned(),

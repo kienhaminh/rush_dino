@@ -125,13 +125,14 @@ export function ProjectPage() {
   const query = useQuery({
     queryKey: projectKeys.detail(id),
     queryFn: ({ signal }) => projectsApi.get(id, signal),
+    refetchOnMount: "always",
     refetchInterval: 15000,
   });
   const remove = useMutation({
     mutationFn: () => projectsApi.remove(id),
     onSuccess: async () => {
       await client.invalidateQueries({ queryKey: projectKeys.all });
-      navigate("/projects");
+      navigate("/chat");
     },
   });
   const project = query.data?.project;
@@ -324,9 +325,10 @@ export function ProjectPage() {
                       {overviewWorkflows.length ? (
                         <div className="project-compact-list">
                           {overviewWorkflows.map((workflow) => (
-                            <div
+                            <Link
                               className="project-list-row"
                               key={workflow.workflowId}
+                              to={`/workflows/${encodeURIComponent(workflow.workflowId)}`}
                             >
                               <div className="project-row-copy">
                                 <span className="project-row-title">
@@ -337,7 +339,7 @@ export function ProjectPage() {
                                 </span>
                               </div>
                               <ProjectState state={workflow.state} />
-                            </div>
+                            </Link>
                           ))}
                         </div>
                       ) : (
@@ -351,7 +353,6 @@ export function ProjectPage() {
                       <ProjectSpecs
                         key={id}
                         projectId={id}
-                        compact
                         onOpenLibrary={openLibrary}
                       />
                     </section>
@@ -424,9 +425,10 @@ export function ProjectPage() {
                 <section className="project-detail-list">
                   {workflows.length ? (
                     workflows.map((workflow) => (
-                      <div
+                      <Link
                         className="project-list-row"
                         key={workflow.workflowId}
+                        to={`/workflows/${encodeURIComponent(workflow.workflowId)}`}
                       >
                         <div className="project-row-copy">
                           <span className="project-row-title">
@@ -437,7 +439,7 @@ export function ProjectPage() {
                           </span>
                         </div>
                         <ProjectState state={workflow.state} />
-                      </div>
+                      </Link>
                     ))
                   ) : (
                     <p className="project-empty-inline">
@@ -446,30 +448,22 @@ export function ProjectPage() {
                   )}
                 </section>
               </TabsContent>
-              <TabsContent
-                value="library"
-                className="project-tab-content project-library-layout"
-              >
-                <div className="project-library-specs">
-                  <ProjectSpecs
-                    key={id}
-                    projectId={id}
-                    initialSlug={params.get("spec") ?? undefined}
-                    onCloseSpec={() =>
-                      setParams(
-                        (previous) => {
-                          const next = new URLSearchParams(previous);
-                          next.delete("spec");
-                          return next;
-                        },
-                        { replace: true },
-                      )
-                    }
-                  />
-                </div>
-                <div className="project-library-uploads">
-                  <ProjectLibrary key={`uploads-${id}`} projectId={id} />
-                </div>
+              <TabsContent value="library" className="project-tab-content">
+                <ProjectLibrary
+                  key={`library-${id}`}
+                  projectId={id}
+                  initialSlug={params.get("spec") ?? undefined}
+                  onCloseSpec={() =>
+                    setParams(
+                      (previous) => {
+                        const next = new URLSearchParams(previous);
+                        next.delete("spec");
+                        return next;
+                      },
+                      { replace: true },
+                    )
+                  }
+                />
               </TabsContent>
               <TabsContent value="activity" className="project-tab-content">
                 <section className="project-detail-list">

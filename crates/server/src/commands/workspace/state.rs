@@ -132,7 +132,7 @@ pub(crate) fn current(
     };
     match inspected.kind {
         EntryKind::File if inspected.size > MAX_FILE_BYTES => {
-            return Ok(Some(Now::Unsupported("too_large")))
+            return Ok(Some(Now::Unsupported("too_large")));
         }
         EntryKind::File => {}
         EntryKind::Symlink => return Ok(Some(Now::Unsupported("symlink"))),

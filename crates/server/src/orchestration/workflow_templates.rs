@@ -667,7 +667,7 @@ fn validate_template_arguments(args: &Value, action: &str) -> Result<()> {
         _ => {
             return Err(AppError::Validation(
                 "unsupported workflow template action".into(),
-            ))
+            ));
         }
     };
     if object

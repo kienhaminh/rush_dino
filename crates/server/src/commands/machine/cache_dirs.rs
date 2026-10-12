@@ -115,7 +115,7 @@ fn measure(root: &Path, deadline: Instant) -> Measured {
     let children = match std::fs::read_dir(root) {
         Ok(children) => children,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return Measured::empty("missing", None)
+            return Measured::empty("missing", None);
         }
         Err(error) => return Measured::empty("unreadable", Some(describe(&error))),
     };
@@ -198,7 +198,7 @@ pub(super) fn empty(home: &Path, target: &Target) -> Result<Value, CommandError>
                     target.id,
                     before.reason.unwrap_or_default()
                 ),
-            ))
+            ));
         }
         _ => {}
     }

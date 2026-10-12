@@ -119,6 +119,7 @@ impl crate::engine::AgentEngine {
                     &mut tx,
                     &run,
                     AssistantRunParams {
+                        selected_skills: &[],
                         session_id: &conversation,
                         conversation_id: &conversation,
                         title: "Main: synthesize Project result",

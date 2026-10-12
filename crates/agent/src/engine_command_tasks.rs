@@ -25,6 +25,7 @@ impl crate::engine::AgentEngine {
             conn,
             run_id,
             AssistantRunParams {
+                selected_skills: &[],
                 session_id: &format!("task-{task_id}"),
                 conversation_id,
                 title: title_from(input),

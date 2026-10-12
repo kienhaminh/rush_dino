@@ -9,7 +9,7 @@ impl WorkflowStore {
         owner: &str,
         conversation: Option<&str>,
     ) -> Result<Value, StoreError> {
-        let rows=sqlx::query("SELECT w.work_id,w.conversation_id,w.state,w.reason,w.work_version,w.revision_id,w.created_at,w.updated_at,g.graph_json FROM works w JOIN workflow_revisions g ON g.revision_id=w.revision_id WHERE w.owner_id=? AND (? IS NULL OR w.conversation_id=?) ORDER BY w.created_at DESC,w.work_id LIMIT 200")
+        let rows=sqlx::query("SELECT w.work_id,w.conversation_id,w.state,w.reason,w.work_version,w.revision_id,w.created_at,w.updated_at,g.graph_json FROM works w JOIN workflow_revisions g ON g.revision_id=w.revision_id WHERE w.owner_id=? AND w.reason <> 'deleted' AND (? IS NULL OR w.conversation_id=?) ORDER BY w.created_at DESC,w.work_id LIMIT 200")
             .bind(owner).bind(conversation).bind(conversation).fetch_all(&self.pool).await?;
         let items=rows.into_iter().map(|row| {
             let graph:WorkflowGraph=serde_json::from_str(&row.get::<String,_>("graph_json")).map_err(|_|StoreError::Corrupt("graph"))?;
@@ -21,7 +21,7 @@ impl WorkflowStore {
     pub(crate) async fn graph_get(&self, owner: &str, work: &str) -> Result<Value, StoreError> {
         let trace_id = crate::orchestration::workflow_trace::trace_id(work);
         let mut tx = self.pool.begin().await?;
-        let row=sqlx::query("SELECT w.* FROM works w JOIN workflow_revisions g ON g.revision_id=w.revision_id WHERE w.owner_id=? AND w.work_id=?").bind(owner).bind(work).fetch_optional(&mut *tx).await?.ok_or(StoreError::NotFound)?;
+        let row=sqlx::query("SELECT w.* FROM works w JOIN workflow_revisions g ON g.revision_id=w.revision_id WHERE w.owner_id=? AND w.work_id=? AND w.reason <> 'deleted'").bind(owner).bind(work).fetch_optional(&mut *tx).await?.ok_or(StoreError::NotFound)?;
         let revision: String = row.get("revision_id");
         let graph = commands::load_graph(&mut tx, &revision).await?;
         let rows=sqlx::query("SELECT * FROM workflow_attempts WHERE owner_id=? AND work_id=? ORDER BY started_at,attempt_id").bind(owner).bind(work).fetch_all(&mut *tx).await?;
@@ -78,6 +78,21 @@ impl WorkflowStore {
             }
             _ => {}
         }
+        let active_reservation: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM work_budget_ledger \
+             WHERE owner_id=? AND work_id=? AND status IN ('reserved','unknown'))",
+        )
+        .bind(owner)
+        .bind(work)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !pending
+            && !active_reservation
+            && ((state == "queued" && reason == "draft")
+                || matches!(state.as_str(), "completed" | "failed" | "cancelled"))
+        {
+            actions.push("delete");
+        }
         let attempts:Vec<Value>=rows.iter().map(|r|json!({"attemptId":r.get::<String,_>("attempt_id"),"revisionId":r.get::<String,_>("revision_id"),"nodeId":r.get::<String,_>("node_id"),"ordinal":r.get::<i64,_>("ordinal"),"status":r.get::<String,_>("status"),"input":serde_json::from_str::<Value>(&r.get::<String,_>("input_json")).unwrap_or(Value::Null),"output":r.get::<Option<String>,_>("output"),"error":r.get::<Option<String>,_>("error"),"outputDigest":r.get::<Option<String>,_>("output_digest"),"startedAt":r.get::<String,_>("started_at"),"completedAt":r.get::<Option<String>,_>("completed_at"),"traceId":trace_id})).collect();
         let project: Option<String> =
             sqlx::query_scalar("SELECT project_id FROM work_project_context WHERE work_id=?")
@@ -96,12 +111,14 @@ impl WorkflowStore {
     pub(crate) async fn graph_nodes(&self, owner: &str, work: &str) -> Result<Value, StoreError> {
         let trace_id = crate::orchestration::workflow_trace::trace_id(work);
         let mut tx = self.pool.begin().await?;
-        let row = sqlx::query("SELECT revision_id FROM works WHERE owner_id=? AND work_id=?")
-            .bind(owner)
-            .bind(work)
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or(StoreError::NotFound)?;
+        let row = sqlx::query(
+            "SELECT revision_id FROM works WHERE owner_id=? AND work_id=? AND reason <> 'deleted'",
+        )
+        .bind(owner)
+        .bind(work)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(StoreError::NotFound)?;
         let revision: Option<String> = row.get("revision_id");
         let revision = revision.ok_or(StoreError::NotFound)?;
         let graph = commands::load_graph(&mut tx, &revision).await?;
@@ -158,7 +175,7 @@ impl WorkflowStore {
         limit: u64,
     ) -> Result<Value, StoreError> {
         let exists: bool =
-            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM works WHERE owner_id=? AND work_id=?)")
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM works WHERE owner_id=? AND work_id=? AND reason <> 'deleted')")
                 .bind(owner)
                 .bind(work)
                 .fetch_one(&self.pool)
@@ -195,7 +212,7 @@ impl WorkflowStore {
         limit: u64,
     ) -> Result<Value, StoreError> {
         let exists: bool =
-            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM works WHERE owner_id=? AND work_id=?)")
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM works WHERE owner_id=? AND work_id=? AND reason <> 'deleted')")
                 .bind(owner)
                 .bind(work)
                 .fetch_one(&self.pool)

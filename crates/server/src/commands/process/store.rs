@@ -732,7 +732,7 @@ pub(crate) fn page(path: &Path, offset: u64, max: Option<u64>) -> Result<Value, 
         Err(_) => {
             return Err(CommandError::invalid(
                 "the stream has no bytes at this offset",
-            ))
+            ));
         }
     };
     let (content, encoding) = match String::from_utf8(bytes.clone()) {

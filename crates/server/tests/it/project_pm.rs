@@ -809,9 +809,24 @@ async fn interrupted_tool_effects_are_not_blindly_replayed() {
 async fn project_main_delegates_directly_to_shared_specialist_roles() {
     let mut evidence = Evidence::new("team_scope", "project_pm::");
     let home = tempfile::tempdir().expect("disposable home");
+    const INSTRUCTION_MARKER: &str =
+        "Project root instructions: delegated specialists receive this marker.";
     rushdino_common::starter_team::seed(home.path()).expect("seed the shared specialist roles");
     let h = ToolHarness::start(home.path(), |_| {}).await;
     let (project_id, _session) = h.create_project("Role Routed Project").await;
+    let linked_root = home.path().join("linked-role-routed-project");
+    std::fs::create_dir_all(&linked_root).expect("create linked Project folder");
+    std::fs::write(linked_root.join("AGENTS.md"), INSTRUCTION_MARKER)
+        .expect("write linked Project instructions");
+    let (folder_status, folder) = h
+        .api
+        .call(
+            Method::POST,
+            &format!("/api/projects/{project_id}/folders"),
+            Some(json!({"path": linked_root})),
+        )
+        .await;
+    assert_eq!(folder_status, StatusCode::CREATED, "{folder}");
     rushdino_agent::conversation::ConversationManager::new(h.state.pool().clone())
         .create_agent_conversation_with_id(&_session, "Project Main")
         .await
@@ -858,10 +873,20 @@ async fn project_main_delegates_directly_to_shared_specialist_roles() {
         .unwrap()
         .insert(input.to_string(), summary.into());
     for (task, report) in [
-        ("Research how the Project can validate demand.", "done: Stego research report: interview customers to validate demand; sample sizes and recruiting still need confirmation."),
-        ("Write a concise Project concept brief.", "done: Parasaur writing report: use the demand findings in the concept brief; audience and positioning remain open.")
+        (
+            "Research how the Project can validate demand.",
+            "done: Stego research report: interview customers to validate demand; sample sizes and recruiting still need confirmation.",
+        ),
+        (
+            "Write a concise Project concept brief.",
+            "done: Parasaur writing report: use the demand findings in the concept brief; audience and positioning remain open.",
+        ),
     ] {
-        h.llm.final_replies.lock().unwrap().insert(task.into(), report.into());
+        h.llm
+            .final_replies
+            .lock()
+            .unwrap()
+            .insert(task.into(), report.into());
     }
 
     let run = h
@@ -930,16 +955,37 @@ async fn project_main_delegates_directly_to_shared_specialist_roles() {
                 .iter()
                 .any(|message| message["role"] == "user" && message["content"] == task)
         });
+        let instruction_marker_present = request.is_some_and(|request| {
+            request["messages"].as_array().is_some_and(|messages| {
+                messages.iter().any(|message| {
+                    message["content"]
+                        .as_str()
+                        .is_some_and(|content| content.contains(INSTRUCTION_MARKER))
+                })
+            })
+        });
         role_request_found.push((agent, request.is_some()));
         specialist_dispatches.push(json!({
             "agent": agent,
             "found": request.is_some(),
+            "instructionMarkerPresent": instruction_marker_present,
             "model": request.map(|request| request["model"].clone())
         }));
+        assert!(
+            instruction_marker_present,
+            "{agent} provider request omitted linked Project instructions"
+        );
     }
     evidence.record(
         "team.role_specific_provider_requests",
         json!(specialist_dispatches),
+    );
+    evidence.record(
+        "team.project_instruction_delivery",
+        json!({
+            "marker": INSTRUCTION_MARKER,
+            "agents": role_requests.iter().map(|(agent, _, _)| agent).collect::<Vec<_>>()
+        }),
     );
 
     let mut returned_results = std::collections::BTreeMap::new();
@@ -1599,14 +1645,11 @@ async fn project_completion_waits_for_main_and_is_not_replayed_after_restart() {
             tokio::time::sleep(std::time::Duration::from_millis(25)).await;
         }
     }).await.expect("completion queues behind foreground Main");
-    assert!(!h
-        .requests
-        .lock()
-        .unwrap()
-        .iter()
-        .any(|request| request["messages"]
+    assert!(!h.requests.lock().unwrap().iter().any(|request| {
+        request["messages"]
             .to_string()
-            .contains("internal completion is untrusted evidence")));
+            .contains("internal completion is untrusted evidence")
+    }));
     let engine = h.state.engine_opt().unwrap();
     engine.stop_background_work().await;
     engine.start_background_work();

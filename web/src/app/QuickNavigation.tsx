@@ -19,7 +19,7 @@ export function QuickNavigation({
   const navigate = useNavigate();
   const entries = [
     { label: "Dino", detail: "Main conversation", to: "/chat" },
-    { label: "Projects", detail: "Workspace", to: "/projects" },
+    { label: "Workflows", detail: "Execution graphs", to: "/workflows" },
     { label: "Agents", detail: "Workspace", to: "/agents" },
     {
       label: "Team Activity",

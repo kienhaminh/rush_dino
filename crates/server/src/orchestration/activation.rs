@@ -38,7 +38,7 @@ impl DispatchOwnership {
                 Err(TryLockError::WouldBlock) => {
                     return Err(AppError::Validation(
                         "workflow dispatcher is owned by another server".into(),
-                    ))
+                    ));
                 }
                 Err(TryLockError::Error(error)) => return Err(error.into()),
             }

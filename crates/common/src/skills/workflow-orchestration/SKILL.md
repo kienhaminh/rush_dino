@@ -19,6 +19,12 @@ Use the `workflow` tool when a request needs several meaningful stages, independ
 4. Keep the graph a directed acyclic graph. `dependsOn` contains node IDs. Output IDs are globally unique, and an input may reference an output only from an ancestor node. Use independent nodes for work that can run concurrently. Set `maxConcurrency` to a modest value that matches the task and its resource needs.
 5. Choose `agent` for provider-only content work, `function` for a trusted registered operation, or `agent_session` for bounded tool execution by a shared `agentId`. Sessions have isolated transcripts, Project scope and tool restrictions; they cannot delegate, create agents, send messages, control Workflows, launch `coding_agent` subruns or use `command` tasks. Use their directly offered tools for supported operations. Do not claim checks ran unless their executor actually ran them. Do not encode shell scripts, direct database writes, or hidden actor/conversation identifiers in the graph.
 
+## Name the workflow
+
+`graph.objective` is also the Workflow's displayed name. Use a short action and its object in the user's language: aim for 3–8 words and at most 60 characters. Apply the same rule to reusable template `name`. Examples: `Tiếp nhận và xử lý bug`, `Chuẩn hóa tài liệu dự án`, `Review patch and test evidence`.
+
+Before creating or revising, check that the name communicates the outcome in one short line. Add the Project name only when needed to distinguish otherwise identical Workflows. Put detailed scope, source material, stage sequences and constraints in graph input or the relevant nodes' instructions; put observable completion conditions in `criteria`. Ensure every node receives the context and constraints it needs.
+
 ## Workflows that implement a Spec
 
 In a Project, a Workflow that delivers any criterion of an approved Spec binds it. List each Spec under the graph's `specs` as `{"slug": "login", "revision": 2, "outOfScope": ["AC-3"]}` using the approved revision number, and give each node the criteria it delivers in `covers`, such as `["login#AC-1"]`. Every criterion of a bound revision is covered by a node or listed in `outOfScope`; admission refuses a stale revision or an uncovered criterion, and the Verifier scores each covered criterion. When a request changes a Spec's goal, scope or criteria, the Spec needs a new approved revision before the Workflow binds it. The `spec-verification` skill covers refusals and Spec drift.
@@ -38,7 +44,7 @@ Use this version 2 shape for `workflow` create and revise calls:
 ```json
 {
   "schemaVersion": 2,
-  "objective": "A concrete outcome",
+  "objective": "Summarize research findings",
   "criteria": ["An observable condition for completion"],
   "nodes": [
     {
@@ -63,26 +69,26 @@ For a dependent node, set `dependsOn` to its predecessor IDs and include the pre
 - Create with `workflow` action `create` and the graph. Read the returned receipt, workflow ID, state, version, and validation details. A saved draft means only that the proposal was accepted.
 - If validation returns errors, fix the graph and create it again. Do not guess that an invalid graph started.
 - Start an accepted draft with `workflow` action `start`, passing its `workflowId` and current `expectedVersion`. The tool may be called again in the same user turn when the requested work already authorizes those steps.
-- Use `get` to inspect one Workflow and `list` to find available Workflow. Use the current version for every lifecycle mutation: `pause`, `resume`, `cancel`, `retry`, or `revise`.
+- Use `get` to inspect one Workflow and `list` to find available Workflow. Use the current version for every lifecycle mutation: `pause`, `resume`, `cancel`, `retry`, `revise`, or `delete`.
 - Treat a revision as a new graph proposal. Do not claim a changed graph is active until the service confirms the revision and version. Follow service guidance if a running graph must first reach a safe pause boundary.
 - A `blocked` or `failed` state is not completion. Read the reported node, error, and outputs; explain what is missing. Revise the workflow when requirements or inputs changed. Retry only after identifying a transient failure or a safe, understood retry target. Never retry blindly.
-- After `start` succeeds, acknowledge that durable Workflow has started, include its workflow ID and any returned UI link or receipt, and finish the current chat turn. Do not poll for completion. The service posts lifecycle updates and results to the source conversation.
+- After `start` succeeds, acknowledge that the Workflow has started using its short name as a Markdown link, such as `[Tiếp nhận và xử lý bug](rushdino://workflows/<workflowId>)`, and finish the current chat turn. Keep IDs and raw state/reason codes in tool calls and diagnostic details; show them in the reply only when the user asks. Explain status and blockers in the user's language. Do not poll for completion. The service posts lifecycle updates and results to the source conversation.
 - Use `get` or `list` when the user asks for status or when a follow-up needs the latest result. Once terminal, check each completion criterion against the returned outputs and summarize the result with unresolved limits. A created Workflow or queued run is not a completed result.
 
 ## Example: research and content
 
-Summarize supplied source notes, then write from the reviewed findings. Include the notes and their source links in the objective or first node's instructions; version 2 graph agents cannot browse for new sources:
+Summarize supplied source notes, then write from the reviewed findings. Include the notes and their source links in the first node's instructions; version 2 graph agents cannot browse for new sources:
 
 ```json
 {
   "schemaVersion": 2,
-  "objective": "Using the source notes supplied here: [include notes and links], produce a concise overview of the requested topic",
+  "objective": "Write a sourced topic overview",
   "criteria": ["Claims are supported by sources", "The overview matches the requested audience and length"],
   "nodes": [
     {
       "id": "research",
       "capability": "agent",
-      "instructions": "Check the supplied source notes for relevant findings, links, dates, and uncertainties. Do not add unsupported claims.",
+      "instructions": "Topic, audience and length: [include requested values]. Source notes: [include notes and links]. Check these notes for relevant findings, links, dates, and uncertainties. Do not add unsupported claims. Carry the requested topic, audience and length into the findings for the drafting node.",
       "dependsOn": [],
       "inputs": [],
       "outputs": ["research_findings"],
@@ -111,13 +117,13 @@ Use this shape to analyze a supplied patch and test report. Version 2 graph agen
 ```json
 {
   "schemaVersion": 2,
-  "objective": "Analyze this supplied patch and test report: [include the patch and exact check output]",
+  "objective": "Review patch and test evidence",
   "criteria": ["The change intent and test evidence are summarized accurately", "Review findings cite concrete lines or output", "Unverified behavior is clearly identified"],
   "nodes": [
     {
       "id": "analyze_change",
       "capability": "agent",
-      "instructions": "Analyze the supplied patch and test report. Summarize the behavior, affected contract, and what the test output does and does not verify.",
+      "instructions": "Patch and test report: [include the patch and exact check output]. Summarize the behavior, affected contract, and what the test output does and does not verify. Carry relevant patch lines and exact test commands and output into the analysis for downstream review.",
       "dependsOn": [],
       "inputs": [],
       "outputs": ["change_analysis"],
@@ -150,3 +156,7 @@ Use this shape to analyze a supplied patch and test report. Version 2 graph agen
 ```
 
 After reviewing the evidence, report findings and unresolved checks in the requesting conversation. Do not present a created Workflow, a queued run, or an unverified node output as a completed result.
+
+## Delete a Workflow
+
+When the user asks to delete a Workflow, resolve its name with `list`, inspect it with `get`, then call `workflow` with `action: "delete"`, `workflowId` and the current `expectedVersion`. Ask which one if several names match. Delete is available for idle drafts and settled terminal runs. Running or unresolved work must be settled first; cancel it only when the user authorizes stopping it. Files, Chat, execution evidence and accounting history are retained. Confirm success using the returned `deleted: true` and use the human-friendly name in the reply. On version conflict, re-read the Workflow before deciding whether the request still applies.

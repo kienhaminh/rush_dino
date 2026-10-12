@@ -182,12 +182,23 @@ public struct HealthResponse: Decodable, Sendable {
 // MARK: - Structured input requests
 
 public enum InputFieldType: String, Decodable, Sendable {
-    case text, textarea, select, multiselect, boolean, number
+    case text, textarea, select, multiselect, boolean, number, radio, checkbox, date
 }
 
 public struct InputFieldOption: Decodable, Hashable, Sendable {
     public let label: String
     public let value: String
+}
+
+public struct InputFieldCondition: Decodable, Hashable, Sendable {
+    public let field: String
+    public let equals: JSONValue
+}
+
+public struct InputFormSection: Decodable, Identifiable, Hashable, Sendable {
+    public let id: String
+    public let title: String
+    public let description: String?
 }
 
 public struct InputFieldSpec: Decodable, Identifiable, Hashable, Sendable {
@@ -199,10 +210,16 @@ public struct InputFieldSpec: Decodable, Identifiable, Hashable, Sendable {
     public let placeholder: String?
     public let defaultValue: JSONValue?
     public let options: [InputFieldOption]
+    public let section: String?
+    public let visibleWhen: InputFieldCondition?
+    public let min: Int?
+    public let max: Int?
+    public let minLength: Int?
+    public let maxLength: Int?
     public var id: String { name }
 
     enum CodingKeys: String, CodingKey {
-        case name, label, description, type, required, placeholder, defaultValue, options
+        case name, label, description, type, required, placeholder, defaultValue, options, section, visibleWhen, min, max, minLength, maxLength
     }
 
     public init(from decoder: Decoder) throws {
@@ -215,15 +232,42 @@ public struct InputFieldSpec: Decodable, Identifiable, Hashable, Sendable {
         placeholder = try container.decodeIfPresent(String.self, forKey: .placeholder)
         defaultValue = try container.decodeIfPresent(JSONValue.self, forKey: .defaultValue)
         options = try container.decodeIfPresent([InputFieldOption].self, forKey: .options) ?? []
+        section = try container.decodeIfPresent(String.self, forKey: .section)
+        visibleWhen = try container.decodeIfPresent(InputFieldCondition.self, forKey: .visibleWhen)
+        min = try container.decodeIfPresent(Int.self, forKey: .min)
+        max = try container.decodeIfPresent(Int.self, forKey: .max)
+        minLength = try container.decodeIfPresent(Int.self, forKey: .minLength)
+        maxLength = try container.decodeIfPresent(Int.self, forKey: .maxLength)
     }
 }
 
 public struct InputRequestSpec: Decodable, Hashable, Sendable {
+    public let kind: String
+    public let version: Int
+    public let columns: Int
+    public let sections: [InputFormSection]
     public let title: String
     public let description: String?
     public let submitLabel: String?
     public let cancelLabel: String?
     public let fields: [InputFieldSpec]
+
+    enum CodingKeys: String, CodingKey {
+        case kind, version, columns, sections, title, description, submitLabel, cancelLabel, fields
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try container.decodeIfPresent(String.self, forKey: .kind) ?? "form"
+        version = try container.decodeIfPresent(Int.self, forKey: .version) ?? 1
+        columns = try container.decodeIfPresent(Int.self, forKey: .columns) ?? 1
+        sections = try container.decodeIfPresent([InputFormSection].self, forKey: .sections) ?? []
+        title = try container.decode(String.self, forKey: .title)
+        description = try container.decodeIfPresent(String.self, forKey: .description)
+        submitLabel = try container.decodeIfPresent(String.self, forKey: .submitLabel)
+        cancelLabel = try container.decodeIfPresent(String.self, forKey: .cancelLabel)
+        fields = try container.decode([InputFieldSpec].self, forKey: .fields)
+    }
 }
 
 public struct InputRequest: Decodable, Identifiable, Hashable, Sendable {

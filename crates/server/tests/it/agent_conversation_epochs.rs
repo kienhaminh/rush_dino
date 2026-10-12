@@ -1,7 +1,7 @@
 //! Agent conversations driven by cron and by the session tool keep an Epoch like operator
 //! conversations. A mock OpenAI-compatible provider records every request; nested agent turns are
 //! labelled by their conversation:
-//! - a cron job run through the API, with a skill edit in between, retains its bound prompt until
+//! - a cron job run through the API, with a USER.md edit in between, retains its bound prompt until
 //!   reset, then sends the edit under a new `epochId` and keeps that prompt stable;
 //! - the same holds for a cron job run by the `cron_manage` tool and for a turn sent with
 //!   `session_send`, and `pendingChanges` stays true until reset takes up the edit.
@@ -38,7 +38,7 @@ use tokio_tungstenite::{
 };
 
 const SECRET: &str = "agent-conversation-epochs-secret";
-const SKILL_MARKER: &str = "AGENT_EPOCH_SKILL_MARKER";
+const USER_CONTEXT_MARKER: &str = "AGENT_EPOCH_USER_CONTEXT_MARKER";
 
 #[derive(Clone, Default)]
 struct Mock {
@@ -187,7 +187,7 @@ struct Harness {
     base: String,
     client: reqwest::Client,
     mock: Mock,
-    skill_edits: Mutex<usize>,
+    user_edits: Mutex<usize>,
 }
 
 impl Harness {
@@ -235,7 +235,7 @@ impl Harness {
             base: serve(app).await,
             client: reqwest::Client::new(),
             mock,
-            skill_edits: Mutex::new(0),
+            user_edits: Mutex::new(0),
         }
     }
 
@@ -294,23 +294,22 @@ impl Harness {
         let _ = socket.close(None).await;
     }
 
-    async fn edit_skill(&self) -> String {
+    async fn edit_user_context(&self) -> String {
         let n = {
-            let mut edits = self.skill_edits.lock().unwrap();
+            let mut edits = self.user_edits.lock().unwrap();
             *edits += 1;
             *edits
         };
         self.request(
-            reqwest::Method::POST,
-            "/api/skills",
+            reqwest::Method::PATCH,
+            "/api/system/soul-memory/file",
             Some(json!({
-                "name": format!("agent-epoch-probe-{n}"),
-                "description": format!("{SKILL_MARKER}_{n}"),
-                "instructions": "Probe the epoch.",
+                "filename": "USER.md",
+                "content": format!("{USER_CONTEXT_MARKER}_{n}: prefer concise answers."),
             })),
         )
         .await;
-        format!("{SKILL_MARKER}_{n}")
+        format!("{USER_CONTEXT_MARKER}_{n}")
     }
 
     async fn epoch(&self, conversation: &str) -> Value {
@@ -353,7 +352,7 @@ impl Harness {
     }
 }
 
-/// Runs `turn`, edits a skill, confirms ordinary turns keep the old Epoch, then resets and verifies
+/// Runs `turn`, edits USER.md, confirms ordinary turns keep the old Epoch, then resets and verifies
 /// that the next turn takes up the edit under a new Epoch.
 async fn takes_up_an_edit_after_reset<F, Fut>(h: &Harness, conversation: &str, turn: F) -> Value
 where
@@ -365,7 +364,7 @@ where
     assert!(first["epochId"].is_string(), "{conversation}: {first}");
     assert_eq!(first["pendingChanges"], false, "{conversation}: {first}");
 
-    let marker = h.edit_skill().await;
+    let marker = h.edit_user_context().await;
     let pending = h.epoch(conversation).await;
     assert_eq!(pending["pendingChanges"], true, "{conversation}: {pending}");
     assert_eq!(pending["epochId"], first["epochId"], "{conversation}");
@@ -462,7 +461,7 @@ async fn session_compaction_keeps_summary_and_reply_after_restart() {
         .iter()
         .filter(|(label, _)| label == "session-compaction")
         .count();
-    let marker = h.edit_skill().await;
+    let marker = h.edit_user_context().await;
     turn("ping:session-compaction".to_owned()).await;
     let compacted = h.epoch("session-compaction").await;
     assert_ne!(compacted["epochId"], first["epochId"]);
@@ -510,7 +509,7 @@ async fn session_compaction_keeps_summary_and_reply_after_restart() {
     assert_eq!(
         system_of(&calls[session_calls_before_edit - 1]),
         system_of(&calls[session_calls_before_edit]),
-        "ordinary session turn refreshed its prompt after the skill edit"
+        "ordinary session turn refreshed its prompt after the USER.md edit"
     );
 
     let restarted = Harness::start(home.path()).await;

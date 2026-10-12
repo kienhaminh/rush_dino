@@ -87,7 +87,9 @@ export function ProjectEditor({
               placeholder="/absolute/path/to/project"
             />
             <FieldDescription>
-              Enter a path on the machine running RushDino.
+              Enter a path on the machine running RushDino. Markdown files in
+              this folder appear in Library automatically. Files stay in your
+              project.
             </FieldDescription>
           </Field>
           <Field>

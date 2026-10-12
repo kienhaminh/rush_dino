@@ -84,7 +84,7 @@ pub async fn list_epochs(
         _ => {
             return Err(AppError::Validation(
                 "pass exactly one of conversationId or workflowId".into(),
-            ))
+            ));
         }
     };
     let items = history

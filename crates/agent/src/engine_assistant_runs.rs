@@ -63,6 +63,7 @@ impl crate::engine::AgentEngine {
             model: Some(choice.model),
             profile_id: None,
             thinking_level: choice.effort,
+            selected_skills: Vec::new(),
         }
     }
 
@@ -204,6 +205,7 @@ impl crate::engine::AgentEngine {
                 },
                 parent_session_id: conversation.parent_id.as_deref(),
                 parent_run_id: None,
+                selected_skills: &overrides.selected_skills,
             })
             .await?;
 
@@ -517,10 +519,18 @@ impl crate::engine::AgentEngine {
             auth_method_db,
             Some(user_input),
         );
-        let prepared = crate::tracing::scope::within(
-            Some(&trace),
-            self.prepare_assistant_turn(run_id, conversation_id, user_input, provider_name, model),
-        )
+        let prepared = crate::tracing::scope::within(Some(&trace), async {
+            let selected_skills = self.runtime.get_selected_skills(run_id).await?;
+            self.prepare_assistant_turn(
+                run_id,
+                conversation_id,
+                user_input,
+                provider_name,
+                model,
+                &selected_skills,
+            )
+            .await
+        })
         .await;
         let PreparedTurn {
             messages,
@@ -717,6 +727,7 @@ impl crate::engine::AgentEngine {
         user_input: &str,
         provider_name: &str,
         model: &str,
+        selected_skills: &[crate::skill_manager::LoadedSkill],
     ) -> Result<PreparedTurn> {
         let background = self.background_kind(conversation_id).await?;
         let is_telegram_group = self.is_telegram_group_conversation(conversation_id).await?;
@@ -730,14 +741,23 @@ impl crate::engine::AgentEngine {
             last.cache_breakpoint = Some(true);
         }
 
-        let epoch_id = if is_telegram_group {
-            messages.insert(0, self.telegram_group_system_message());
-            None
+        let (epoch_id, mut system_message) = if is_telegram_group {
+            (None, self.telegram_group_system_message())
         } else {
             let epoch = self.conversation_epoch(conversation_id).await?;
-            messages.insert(0, epoch.system_message());
-            Some(epoch.id)
+            let system_message = epoch.system_message();
+            (Some(epoch.id), system_message)
         };
+        if let Some(prompt) = selected_skills_prompt(selected_skills) {
+            if let Some(layers) = system_message.system_layers.as_mut() {
+                layers.push(prompt);
+                system_message.content = layers.join("\n\n");
+            } else {
+                system_message.content.push_str("\n\n");
+                system_message.content.push_str(&prompt);
+            }
+        }
+        messages.insert(0, system_message);
 
         let internal: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM project_result_synthesis WHERE synthesis_run_id=?)",
@@ -818,6 +838,24 @@ impl crate::engine::AgentEngine {
             background,
         })
     }
+}
+
+pub(crate) fn selected_skills_prompt(
+    skills: &[crate::skill_manager::LoadedSkill],
+) -> Option<String> {
+    if skills.is_empty() {
+        return None;
+    }
+    let mut prompt = String::from(
+        "## Skills selected for this run\nThese instructions apply only to this run. Selecting a skill does not grant any additional tools or permissions.\n",
+    );
+    for skill in skills {
+        prompt.push_str(&format!(
+            "\n### {}\n{}\nSource: {}\nSHA-256: {}\n\n{}\n",
+            skill.name, skill.description, skill.path, skill.hash, skill.instructions
+        ));
+    }
+    Some(prompt)
 }
 
 pub(crate) async fn forward_runtime_events(

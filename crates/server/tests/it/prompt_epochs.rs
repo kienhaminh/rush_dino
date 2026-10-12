@@ -1,6 +1,6 @@
 //! Epochs keep a conversation's prompt fixed until compaction or a reset/new context. Against a mock
 //! OpenAI-compatible endpoint that records every request:
-//! - a skill, USER.md and an agent definition edited mid-conversation stay pending across ordinary
+//! - USER.md and an agent definition edited mid-conversation stay pending across ordinary
 //!   turns, while a fresh conversation takes them up;
 //! - a turn after that, with nothing edited, sends a byte-identical system prompt and keeps `epochId`;
 //! - prompt file edits survive an app restart, stay fixed through a successful compaction turn and
@@ -8,8 +8,8 @@
 //! - a failed compaction leaves the existing epoch bound;
 //! - an explicit reset clears the epoch and takes up all current prompt files;
 //! - an agent's own USER.md edit remains pending until reset or successful compaction;
-//! - a running Workflow keeps its Epoch: node B still gets the agent definition node A saw after the
-//!   skill and agent file are edited mid-run, and the next Workflow run loads the edit.
+//! - a running Workflow keeps its Epoch: node B still gets the agent definition node A saw after
+//!   USER.md and the agent file are edited mid-run, and the next Workflow run loads the edit.
 //!
 //! Writes the timeline to `$CARGO_TARGET_TMPDIR/prompt_epochs.json`.
 //!
@@ -56,7 +56,7 @@ use tokio_tungstenite::{
 };
 
 const SECRET: &str = "prompt-epochs-operator-secret";
-const SKILL_MARKER: &str = "EPOCH_SKILL_MARKER";
+const USER_CONTEXT_MARKER: &str = "EPOCH_USER_CONTEXT_MARKER";
 const MEMORY_MARKER: &str = "EPOCH_MEMORY_MARKER";
 const AGENT_MARKER: &str = "EPOCH_AGENT_MARKER";
 const PREFERENCE_MARKER: &str = "EPOCH_PREFERENCE_MARKER";
@@ -383,21 +383,16 @@ impl Harness {
         body
     }
 
-    async fn edit_skill_and_memory(&self) {
-        self.send(
-            reqwest::Method::POST,
-            "/api/skills",
-            json!({
-                "name": "epoch-probe",
-                "description": format!("{SKILL_MARKER} probe skill"),
-                "instructions": "Probe the epoch.",
-            }),
-        )
-        .await;
+    async fn edit_user_context(&self) {
         self.send(
             reqwest::Method::PATCH,
             "/api/system/soul-memory/file",
-            json!({"filename": "USER.md", "content": format!("{MEMORY_MARKER}: prefers short answers.")}),
+            json!({
+                "filename": "USER.md",
+                "content": format!(
+                    "{USER_CONTEXT_MARKER}: give concise explanations.\n{MEMORY_MARKER}: prefer short answers."
+                ),
+            }),
         )
         .await;
     }
@@ -435,7 +430,7 @@ impl Harness {
 }
 
 fn has_new_content(system: &str) -> bool {
-    system.contains(SKILL_MARKER) && system.contains(MEMORY_MARKER)
+    system.contains(USER_CONTEXT_MARKER) && system.contains(MEMORY_MARKER)
 }
 
 fn prepare_prompt_files(home: &Path) {
@@ -576,7 +571,7 @@ async fn edits_wait_for_a_new_context(home: &Path) -> Value {
     let epoch_one = first["epochId"].as_str().expect("epochId").to_owned();
     assert_eq!(first["pendingChanges"], false, "{first}");
     let system_one = h.last_chat_system();
-    h.edit_skill_and_memory().await;
+    h.edit_user_context().await;
     std::fs::write(
         home.join("agents").join("software-engineer.md"),
         format!("---\nname: software-engineer\ndescription: {AGENT_MARKER} edited agent\n---\n\nEdited.\n"),
@@ -642,7 +637,7 @@ async fn compaction_keeps_the_epoch(home: &Path) -> Value {
     let epoch_one = before["epochId"].as_str().expect("epochId").to_owned();
     let system_one = h.last_chat_system();
 
-    h.edit_skill_and_memory().await;
+    h.edit_user_context().await;
     h.turn("desktop", "short follow-up").await;
     assert!(
         !h.mock.labelled("summary").is_empty(),
@@ -735,7 +730,7 @@ async fn agent_edit_waits_until_reset(home: &Path) -> Value {
     assert_eq!(waiting["epochId"], epoch_one.as_str(), "{waiting}");
     assert_eq!(waiting["pendingChanges"], true, "{waiting}");
 
-    h.edit_skill_and_memory().await;
+    h.edit_user_context().await;
     let pending = h.get("/api/conversations/desktop").await;
     assert_eq!(pending["pendingChanges"], true, "{pending}");
     h.reset("desktop").await;
@@ -822,7 +817,7 @@ async fn workflow_run_keeps_epoch(home: &Path) -> Value {
         .expect("workflow epochId")
         .to_owned();
 
-    h.edit_skill_and_memory().await;
+    h.edit_user_context().await;
     std::fs::write(
         home.join("agents").join("software-engineer.md"),
         format!("---\nname: software-engineer\ndescription: Edited agent\n---\n\n{AGENT_MARKER} replaced prompt.\n"),

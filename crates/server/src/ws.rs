@@ -657,6 +657,7 @@ async fn resolve_profile_override(
         model: Some(model),
         profile_id: Some(resolved.profile_id),
         thinking_level: thinking_mode,
+        selected_skills: Vec::new(),
     })
 }
 

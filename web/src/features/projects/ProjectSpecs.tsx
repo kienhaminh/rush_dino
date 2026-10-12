@@ -1,30 +1,21 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, FileText, RotateCcw } from "lucide-react";
+import { AlertCircle, ArrowLeft, FileText, RotateCcw } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {
   Empty,
   EmptyDescription,
   EmptyHeader,
-  EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { messageOf } from "../../lib/http";
-import { MarkdownContent } from "../chat/MarkdownContent";
+import { DocumentMarkdown } from "./DocumentMarkdown";
 import {
   specKeys,
   specsApi,
@@ -38,263 +29,84 @@ import "./ProjectSpecs.css";
 
 type ProjectSpecsProps = {
   projectId: string;
-  compact?: boolean;
   onOpenLibrary?: (slug?: string) => void;
-  onCloseSpec?: (slug: string) => void;
-  initialSlug?: string;
 };
 
-type SpecFilter = "all" | "pending" | "retired";
-const EMPTY_SPECS: SpecSummary[] = [];
-
-export function ProjectSpecs(props: ProjectSpecsProps) {
-  return <ProjectSpecsPanel key={props.projectId} {...props} />;
-}
-
-function ProjectSpecsPanel({
-  projectId,
-  compact = false,
-  onOpenLibrary,
-  onCloseSpec,
-  initialSlug,
-}: ProjectSpecsProps) {
-  const client = useQueryClient();
-  const [filter, setFilter] = useState<SpecFilter>("all");
-  const [search, setSearch] = useState("");
-  const [selection, setSelection] = useState<{
-    initialSlug: string | undefined;
-    compact: boolean;
-    slug: string | null;
-  }>(() => ({
-    initialSlug,
-    compact,
-    slug: compact ? null : (initialSlug ?? null),
-  }));
-  const selectedSlug =
-    selection.initialSlug === initialSlug && selection.compact === compact
-      ? selection.slug
-      : compact
-        ? null
-        : (initialSlug ?? null);
-
+export function ProjectSpecs({ projectId, onOpenLibrary }: ProjectSpecsProps) {
   const specsQuery = useQuery({
     queryKey: specKeys.list(projectId),
     queryFn: ({ signal }) => specsApi.list(projectId, signal),
-    enabled: !!projectId,
     staleTime: 5_000,
     refetchInterval: 15_000,
   });
-  const specs = specsQuery.data?.items ?? EMPTY_SPECS;
-  const visibleSpecs = useMemo(() => {
-    const needle = search.trim().toLocaleLowerCase();
-    return specs
-      .filter((spec) => {
-        const matchesFilter =
-          filter === "all" ||
-          (filter === "pending" && spec.openState === "submitted") ||
-          (filter === "retired" && spec.retiredAt !== null);
-        const matchesSearch =
-          !needle ||
-          spec.title.toLocaleLowerCase().includes(needle) ||
-          spec.slug.toLocaleLowerCase().includes(needle);
-        return matchesFilter && matchesSearch;
-      })
-      .sort(
-        (a, b) => rankSpec(a) - rankSpec(b) || a.title.localeCompare(b.title),
-      );
-  }, [filter, search, specs]);
-
-  const openSpec = (slug: string) => {
-    if (compact && onOpenLibrary) {
-      onOpenLibrary(slug);
-      return;
-    }
-    setSelection({ initialSlug, compact, slug });
-  };
-
-  const listError = specsQuery.error;
-  const failedWithoutData = specsQuery.isError && !specsQuery.data;
-
+  const specs = [...(specsQuery.data?.items ?? [])].sort(
+    (a, b) => rankSpec(a) - rankSpec(b) || a.title.localeCompare(b.title),
+  );
   return (
     <section
-      className={`project-specs${compact ? " is-compact" : ""}`}
-      aria-labelledby={
-        compact ? "overview-specs-heading" : "library-specs-heading"
-      }
+      className="project-specs is-compact"
+      aria-labelledby="overview-specs-heading"
     >
       <header className="project-specs-header">
-        <div className="grid gap-1">
-          <h2
-            id={compact ? "overview-specs-heading" : "library-specs-heading"}
-            className="flex flex-wrap items-center gap-2"
-          >
-            Specs
-            <Badge variant="secondary">{specs.length}</Badge>
-            {specsQuery.isFetching && specsQuery.data ? (
-              <span className="text-xs font-normal text-muted-foreground">
-                Refreshing…
-              </span>
-            ) : null}
-          </h2>
-          {!compact ? (
-            <p className="text-xs text-muted-foreground">
-              Living behavior documents managed through agent-authored
-              revisions.
-            </p>
-          ) : null}
-        </div>
-        {compact && onOpenLibrary ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => onOpenLibrary()}
-          >
-            Open in Library
-          </Button>
-        ) : null}
+        <h2 id="overview-specs-heading" className="flex items-center gap-2">
+          Specs <span className="project-section-count">{specs.length}</span>
+        </h2>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => onOpenLibrary?.()}
+        >
+          Open in Library
+        </Button>
       </header>
-
-      <div className="flex min-w-0 flex-col gap-3">
-        {specsQuery.isPending ? (
-          <SpecsLoading compact={compact} />
-        ) : failedWithoutData ? (
-          <Alert variant="destructive">
-            <AlertCircle />
-            <AlertTitle>Specs could not be loaded</AlertTitle>
-            <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
-              <span>{messageOf(listError)}</span>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => void specsQuery.refetch()}
-              >
-                Try again
-              </Button>
-            </AlertDescription>
-          </Alert>
+      {specsQuery.isPending ? <SpecsLoading /> : null}
+      {specsQuery.error ? (
+        <Alert variant="destructive">
+          <AlertCircle />
+          <AlertTitle>Specs could not be loaded</AlertTitle>
+          <AlertDescription>
+            {messageOf(specsQuery.error)}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void specsQuery.refetch()}
+            >
+              Try again
+            </Button>
+          </AlertDescription>
+        </Alert>
+      ) : null}
+      {specsQuery.data ? (
+        specs.length ? (
+          <div className="project-spec-list">
+            {specs.map((spec) => (
+              <SpecRow
+                key={spec.slug}
+                spec={spec}
+                onOpen={() => onOpenLibrary?.(spec.slug)}
+              />
+            ))}
+          </div>
         ) : (
-          <>
-            {specsQuery.isError ? (
-              <Alert variant="destructive">
-                <AlertCircle />
-                <AlertTitle>Showing saved Specs</AlertTitle>
-                <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
-                  <span>Refresh failed: {messageOf(listError)}</span>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => void specsQuery.refetch()}
-                  >
-                    Try again
-                  </Button>
-                </AlertDescription>
-              </Alert>
-            ) : null}
-
-            {specs.length === 0 ? (
-              compact ? (
-                <p className="text-sm text-muted-foreground">
-                  No Specs yet. Main and the team draft one when a request
-                  changes an area or you ask them to define its behavior.
-                </p>
-              ) : (
-                <Empty className="min-h-44 rounded-lg border border-dashed p-5">
-                  <EmptyHeader>
-                    <EmptyMedia variant="icon">
-                      <FileText />
-                    </EmptyMedia>
-                    <EmptyTitle>No Specs yet</EmptyTitle>
-                    <EmptyDescription>
-                      Main and the team draft a Spec when a request changes an
-                      area or when you ask them to define its behavior.
-                    </EmptyDescription>
-                  </EmptyHeader>
-                </Empty>
-              )
-            ) : (
-              <>
-                {!compact ? (
-                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                    <Tabs
-                      value={filter}
-                      onValueChange={(value) => setFilter(value as SpecFilter)}
-                    >
-                      <TabsList aria-label="Filter Specs">
-                        <TabsTrigger value="all">All</TabsTrigger>
-                        <TabsTrigger value="pending">
-                          Awaiting approval
-                        </TabsTrigger>
-                        <TabsTrigger value="retired">Retired</TabsTrigger>
-                      </TabsList>
-                    </Tabs>
-                    <Input
-                      value={search}
-                      onChange={(event) => setSearch(event.target.value)}
-                      className="sm:max-w-xs"
-                      placeholder="Search Specs"
-                      aria-label="Search Specs"
-                    />
-                  </div>
-                ) : null}
-
-                {visibleSpecs.length ? (
-                  <div className="project-spec-list">
-                    {visibleSpecs.map((spec) => (
-                      <SpecRow
-                        key={spec.slug}
-                        spec={spec}
-                        onOpen={() => openSpec(spec.slug)}
-                      />
-                    ))}
-                  </div>
-                ) : (
-                  <Empty className="min-h-36 rounded-lg border border-dashed p-5">
-                    <EmptyHeader>
-                      <EmptyTitle>No Specs match</EmptyTitle>
-                      <EmptyDescription>
-                        Try another filter or search term.
-                      </EmptyDescription>
-                    </EmptyHeader>
-                  </Empty>
-                )}
-              </>
-            )}
-          </>
-        )}
-      </div>
-
-      {!compact && selectedSlug ? (
-        <SpecReviewDialog
-          key={`${projectId}/${selectedSlug}`}
-          projectId={projectId}
-          slug={selectedSlug}
-          close={() => {
-            setSelection({ initialSlug, compact, slug: null });
-            onCloseSpec?.(selectedSlug);
-          }}
-          refreshList={() =>
-            client.invalidateQueries({
-              queryKey: specKeys.list(projectId),
-              exact: true,
-            })
-          }
-        />
+          <p className="project-empty-inline">
+            No Specs yet. Main and the team draft one when a request changes an
+            area or you ask them to define its behavior.
+          </p>
+        )
       ) : null}
     </section>
   );
 }
 
-function SpecsLoading({ compact }: { compact: boolean }) {
+function SpecsLoading() {
   return (
     <div
       className="flex flex-col gap-3"
       role="status"
       aria-label="Loading Specs"
     >
-      {Array.from({ length: compact ? 3 : 5 }, (_, index) => (
+      {Array.from({ length: 3 }, (_, index) => (
         <div className="flex items-center gap-3 py-2" key={index}>
           <Skeleton className="size-8 rounded-md" />
           <div className="flex min-w-0 flex-1 flex-col gap-2">
@@ -364,7 +176,7 @@ function SpecRow({ spec, onOpen }: { spec: SpecSummary; onOpen: () => void }) {
   );
 }
 
-function SpecReviewDialog({
+export function SpecReviewPanel({
   projectId,
   slug,
   close,
@@ -430,122 +242,124 @@ function SpecReviewDialog({
   const error = decision.error ?? lifecycle.error;
 
   return (
-    <Dialog
-      open
-      onOpenChange={(open) => !open && !busy(decision, lifecycle) && close()}
-    >
-      <DialogContent className="flex max-h-[92dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-4xl">
-        <DialogHeader className="shrink-0 border-b px-4 py-4 pr-12 sm:px-6">
-          <DialogTitle>{detail?.title ?? slug}</DialogTitle>
-          <DialogDescription>
-            Read drafts, proposals and approved revisions for this Spec.
-          </DialogDescription>
-        </DialogHeader>
-
-        <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
-          <div className="flex flex-col gap-4">
-            {detailQuery.isPending ? (
-              <div
-                className="flex flex-col gap-4"
-                role="status"
-                aria-label="Loading Spec"
-              >
-                <Skeleton className="h-6 w-48" />
-                <Skeleton className="h-5 w-72" />
-                <Skeleton className="h-56 w-full" />
-              </div>
-            ) : detailQuery.isError && !detail ? (
-              <Alert variant="destructive">
-                <AlertCircle />
-                <AlertTitle>Spec could not be loaded</AlertTitle>
-                <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
-                  <span>{messageOf(detailQuery.error)}</span>
+    <section className="project-spec-reader" aria-label="Spec reader">
+      <header className="project-document-header">
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={busy(decision, lifecycle)}
+          onClick={close}
+        >
+          <ArrowLeft aria-hidden="true" /> Back to documents
+        </Button>
+        <h2>{detail?.title ?? slug}</h2>
+        <p className="text-xs text-muted-foreground">
+          Spec · Revisions and approval
+        </p>
+      </header>
+      <div className="project-document-body">
+        <div className="flex flex-col gap-4">
+          {detailQuery.isPending ? (
+            <div
+              className="flex flex-col gap-4"
+              role="status"
+              aria-label="Loading Spec"
+            >
+              <Skeleton className="h-6 w-48" />
+              <Skeleton className="h-5 w-72" />
+              <Skeleton className="h-56 w-full" />
+            </div>
+          ) : detailQuery.isError && !detail ? (
+            <Alert variant="destructive">
+              <AlertCircle />
+              <AlertTitle>Spec could not be loaded</AlertTitle>
+              <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
+                <span>{messageOf(detailQuery.error)}</span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void detailQuery.refetch()}
+                >
+                  Try again
+                </Button>
+              </AlertDescription>
+            </Alert>
+          ) : detail ? (
+            <>
+              {detailQuery.isError ? (
+                <Alert variant="destructive">
+                  <AlertCircle />
+                  <AlertDescription>
+                    Showing saved revision data. Refresh failed:{" "}
+                    {messageOf(detailQuery.error)}
+                  </AlertDescription>
+                </Alert>
+              ) : null}
+              {detail.restored ? (
+                <Alert>
+                  <RotateCcw />
+                  <AlertDescription>
+                    The approved Spec file differed from its saved revision and
+                    was restored from the database.
+                  </AlertDescription>
+                </Alert>
+              ) : null}
+              <SpecDetailContent
+                detail={detail}
+                revisionId={selectedRevision?.id ?? ""}
+                onRevisionChange={setRevisionId}
+              />
+              {error ? <MutationError error={error} /> : null}
+              {submitted && canDecide ? (
+                <DecisionPanel
+                  submitted={submitted}
+                  note={note}
+                  setNote={setNote}
+                  pending={decision.isPending || lifecycle.isPending}
+                  onDecide={(choice) =>
+                    decision.mutate({
+                      revision: submitted,
+                      choice,
+                      decisionNote: note.trim() || undefined,
+                    })
+                  }
+                />
+              ) : submitted ? (
+                <section className="flex flex-col gap-3 rounded-lg border p-4 sm:flex-row sm:items-center sm:justify-between">
+                  <p className="text-sm text-muted-foreground">
+                    A revision is awaiting approval. Select it in the history
+                    above to compare it with the current approved Spec and make
+                    an operator decision.
+                  </p>
                   <Button
                     type="button"
-                    size="sm"
                     variant="outline"
-                    onClick={() => void detailQuery.refetch()}
+                    onClick={() => setRevisionId(submitted.id)}
                   >
-                    Try again
+                    Review submitted revision
                   </Button>
-                </AlertDescription>
-              </Alert>
-            ) : detail ? (
-              <>
-                {detailQuery.isError ? (
-                  <Alert variant="destructive">
-                    <AlertCircle />
-                    <AlertDescription>
-                      Showing saved revision data. Refresh failed:{" "}
-                      {messageOf(detailQuery.error)}
-                    </AlertDescription>
-                  </Alert>
-                ) : null}
-                {detail.restored ? (
-                  <Alert>
-                    <RotateCcw />
-                    <AlertDescription>
-                      The approved Spec file differed from its saved revision
-                      and was restored from the database.
-                    </AlertDescription>
-                  </Alert>
-                ) : null}
-                <SpecDetailContent
+                </section>
+              ) : detail.retiredAt ? (
+                <LifecyclePanel
                   detail={detail}
-                  revisionId={selectedRevision?.id ?? ""}
-                  onRevisionChange={setRevisionId}
+                  action="reinstate"
+                  pending={lifecycle.isPending || decision.isPending}
+                  onAction={() => lifecycle.mutate("reinstate")}
                 />
-                {error ? <MutationError error={error} /> : null}
-                {submitted && canDecide ? (
-                  <DecisionPanel
-                    submitted={submitted}
-                    note={note}
-                    setNote={setNote}
-                    pending={decision.isPending || lifecycle.isPending}
-                    onDecide={(choice) =>
-                      decision.mutate({
-                        revision: submitted,
-                        choice,
-                        decisionNote: note.trim() || undefined,
-                      })
-                    }
-                  />
-                ) : submitted ? (
-                  <section className="flex flex-col gap-3 rounded-lg border p-4 sm:flex-row sm:items-center sm:justify-between">
-                    <p className="text-sm text-muted-foreground">
-                      A revision is awaiting approval. Select it in the history
-                      above to compare it with the current approved Spec and
-                      make an operator decision.
-                    </p>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => setRevisionId(submitted.id)}
-                    >
-                      Review submitted revision
-                    </Button>
-                  </section>
-                ) : detail.retiredAt ? (
-                  <LifecyclePanel
-                    detail={detail}
-                    action="reinstate"
-                    pending={lifecycle.isPending || decision.isPending}
-                    onAction={() => lifecycle.mutate("reinstate")}
-                  />
-                ) : (
-                  <LifecyclePanel
-                    detail={detail}
-                    action="retire"
-                    pending={lifecycle.isPending || decision.isPending}
-                    onAction={() => lifecycle.mutate("retire")}
-                  />
-                )}
-              </>
-            ) : null}
-          </div>
+              ) : (
+                <LifecyclePanel
+                  detail={detail}
+                  action="retire"
+                  pending={lifecycle.isPending || decision.isPending}
+                  onAction={() => lifecycle.mutate("retire")}
+                />
+              )}
+            </>
+          ) : null}
         </div>
-      </DialogContent>
-    </Dialog>
+      </div>
+    </section>
   );
 }
 
@@ -575,8 +389,8 @@ function SpecDetailContent({
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="flex flex-col gap-2">
+      <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="flex min-w-0 flex-1 flex-col gap-2">
           {detail.retiredAt || approved || detail.drift.length ? (
             <div className="flex flex-wrap items-center gap-2">
               {detail.retiredAt ? (
@@ -603,7 +417,7 @@ function SpecDetailContent({
             {detail.path}
           </p>
         </div>
-        <p className="text-xs text-muted-foreground">
+        <p className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">
           {detail.revisions.length}{" "}
           {detail.revisions.length === 1 ? "revision" : "revisions"}
         </p>
@@ -812,8 +626,8 @@ function RevisionContent({
 
 function MarkdownPanel({ content }: { content: string }) {
   return (
-    <div className="max-h-[45dvh] overflow-y-auto rounded-lg border bg-card p-4">
-      <MarkdownContent content={content} />
+    <div className="project-spec-content">
+      <DocumentMarkdown content={content} />
     </div>
   );
 }

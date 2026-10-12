@@ -5,6 +5,12 @@ export type Run = {
   title: string;
   error: string | null;
   model: string;
+  selectedSkills?: { name: string; path: string; hash: string }[];
+};
+export type ChatSkill = {
+  name: string;
+  description: string;
+  enabled: boolean;
 };
 export type Message = {
   id: string;
@@ -12,11 +18,36 @@ export type Message = {
   content: string;
   created_at: string;
   traceId?: string | null;
+  rich_content?: {
+    fallbackText: string;
+    blocks: (
+      | {
+          type: "formatted_text";
+          text: string;
+          format: "plain_text" | "markdown";
+        }
+      | { type: "code_block"; code: string; language?: string | null }
+      | {
+          type: "link_list" | "link_buttons";
+          items: { label: string; url: string }[];
+        }
+      | { type: "image"; url: string; alt?: string | null }
+    )[];
+  } | null;
 };
 export type InputField = {
   name: string;
   label: string;
-  type: "text" | "textarea" | "select" | "multiselect" | "boolean" | "number";
+  type:
+    | "text"
+    | "textarea"
+    | "select"
+    | "multiselect"
+    | "boolean"
+    | "number"
+    | "radio"
+    | "checkbox"
+    | "date";
   required: boolean;
   description?: string;
   placeholder?: string;
@@ -26,17 +57,23 @@ export type InputField = {
   minLength?: number;
   maxLength?: number;
   options: { label: string; value: string }[];
+  section?: string;
+  visibleWhen?: { field: string; equals: string | number | boolean | string[] };
+};
+export type FormSpec = {
+  version?: number;
+  columns?: 1 | 2;
+  title: string;
+  description?: string;
+  submitLabel?: string;
+  cancelLabel?: string;
+  sections?: { id: string; title: string; description?: string }[];
+  fields: InputField[];
 };
 export type InputRequest = {
   requestId: string;
   payload: {
-    spec: {
-      title: string;
-      description?: string;
-      submitLabel?: string;
-      cancelLabel?: string;
-      fields: InputField[];
-    };
+    spec: FormSpec;
   };
 };
 export type Conversation = {
@@ -57,8 +94,11 @@ export type Conversation = {
 export const chatKeys = {
   conversation: ["conversation", "desktop"] as const,
   runs: ["runs", "desktop"] as const,
+  skillCatalog: ["skills", "catalog"] as const,
 };
 export const chatApi = {
+  skills: (signal?: AbortSignal) =>
+    request<{ items: ChatSkill[] }>("/api/skill-catalog", { signal }),
   conversation: (signal?: AbortSignal) =>
     request<Conversation>("/api/conversations/desktop", { signal }),
   runs: (signal?: AbortSignal) =>
@@ -66,7 +106,12 @@ export const chatApi = {
       "/api/runs?conversationId=desktop&kind=assistant&limit=1",
       { signal },
     ),
-  submit: (body: { message: string; profileId?: string; model?: string }) =>
+  submit: (body: {
+    message: string;
+    skillNames: string[];
+    profileId?: string;
+    model?: string;
+  }) =>
     request<Run>("/api/runs", {
       method: "POST",
       body: { ...body, conversationId: "desktop" },

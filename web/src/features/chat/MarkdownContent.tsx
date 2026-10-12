@@ -54,7 +54,13 @@ export function MarkdownContent({
   );
 }
 
-function CodeBlock({ language, code }: { language?: string; code: string }) {
+export function CodeBlock({
+  language,
+  code,
+}: {
+  language?: string;
+  code: string;
+}) {
   const [copyState, setCopyState] = useState<CopyState>("idle");
   const timer = useRef<number | null>(null);
   const attempt = useRef(0);
@@ -271,13 +277,13 @@ function renderInline(text: string): React.ReactNode[] {
     const linkMatch = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(part);
     if (linkMatch) {
       const [, label = "", url = ""] = linkMatch;
-      const projectId = projectIdFromHref(url);
-      if (projectId) {
+      const workspacePath = workspacePathFromHref(url);
+      if (workspacePath) {
         return (
           <Badge
             key={index}
             variant="outline"
-            render={<Link to={`/projects/${encodeURIComponent(projectId)}`} />}
+            render={<Link to={workspacePath} />}
           >
             {label}
           </Badge>
@@ -302,12 +308,12 @@ function renderInline(text: string): React.ReactNode[] {
   });
 }
 
-function projectIdFromHref(href: string): string | null {
+function workspacePathFromHref(href: string): string | null {
   try {
     const url = new URL(href.trim());
     if (
       url.protocol !== "rushdino:" ||
-      url.hostname !== "projects" ||
+      !["projects", "workflows"].includes(url.hostname) ||
       url.search ||
       url.hash
     ) {
@@ -315,7 +321,8 @@ function projectIdFromHref(href: string): string | null {
     }
     const encodedId = url.pathname.slice(1).replace(/\/$/, "");
     if (!encodedId || encodedId.includes("/")) return null;
-    return decodeURIComponent(encodedId) || null;
+    const id = decodeURIComponent(encodedId);
+    return id ? `/${url.hostname}/${encodeURIComponent(id)}` : null;
   } catch {
     return null;
   }

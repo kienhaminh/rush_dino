@@ -181,8 +181,9 @@ async fn run_protocol(
         .ok_or_else(unavailable)?
         .to_owned();
 
-    let mut request =
-        format!("Use your built-in image generation tool to create exactly one actual image now. Requested resolution: {resolution}.");
+    let mut request = format!(
+        "Use your built-in image generation tool to create exactly one actual image now. Requested resolution: {resolution}."
+    );
     if let Some(aspect_ratio) = aspect_ratio {
         request.push_str(&format!(" Requested aspect ratio: {aspect_ratio}."));
     }

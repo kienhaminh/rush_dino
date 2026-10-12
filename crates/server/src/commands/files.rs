@@ -536,7 +536,7 @@ impl CommandHandler for Write {
             _ => {
                 return Err(CommandError::invalid(
                     "give exactly one of expectedDigest or createOnly: true",
-                ))
+                ));
             }
         };
         let (bytes, source) = match (arguments.content, arguments.content_artifact_id) {
@@ -564,7 +564,7 @@ impl CommandHandler for Write {
             _ => {
                 return Err(CommandError::invalid(
                     "give exactly one of content or contentArtifactId; encoding applies to content only",
-                ))
+                ));
             }
         };
         let applied = apply(

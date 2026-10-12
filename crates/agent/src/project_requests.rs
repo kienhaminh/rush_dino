@@ -51,6 +51,7 @@ struct PreparedProjectRequest {
     profile_id: Option<String>,
     model_selection: rushdino_common::config::ModelSelection,
     thinking_level: Option<rushdino_providers::types::ThinkingLevel>,
+    selected_skills: Vec<crate::skill_manager::LoadedSkill>,
 }
 
 fn thinking_level_key(level: &rushdino_providers::types::ThinkingLevel) -> &'static str {
@@ -359,6 +360,7 @@ impl ProjectRequests {
             profile_id: overrides.profile_id,
             model_selection: overrides.model_selection.unwrap_or(self.model_selection),
             thinking_level: overrides.thinking_level,
+            selected_skills: overrides.selected_skills,
         })
     }
 
@@ -430,6 +432,7 @@ impl ProjectRequests {
                 },
                 parent_session_id: Some(origin),
                 parent_run_id: root_run,
+                selected_skills: &prepared.selected_skills,
             },
         )
         .await?;

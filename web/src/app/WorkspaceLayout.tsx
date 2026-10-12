@@ -24,6 +24,7 @@ import { request } from "../lib/http";
 import { projectsApi, projectKeys } from "../features/projects/api";
 import { ProjectEditor } from "../features/projects/ProjectEditor";
 import { MascotAvatar } from "../features/chat/MascotAvatar";
+import { workflowKeys, workflowsApi } from "../features/workflows/api";
 import { QuickNavigation } from "./QuickNavigation";
 import { AutonomyBanner, WorkspaceControls } from "./WorkspaceControls";
 
@@ -67,6 +68,13 @@ function WorkspaceShell() {
     (project) =>
       location.pathname === `/projects/${encodeURIComponent(project.id)}`,
   );
+  const workflowId =
+    page === "workflows" ? location.pathname.split("/")[2] : undefined;
+  const workflow = useQuery({
+    queryKey: workflowKeys.detail(workflowId ?? ""),
+    queryFn: ({ signal }) => workflowsApi.get(workflowId!, signal),
+    enabled: Boolean(workflowId),
+  });
   const isChat = page === "chat";
   const isSettings = page === "settings";
   const settingsSection =
@@ -174,11 +182,16 @@ function WorkspaceShell() {
               <SidebarGroup>
                 <SidebarMenu>
                   {nav("/chat", "Dino", <MascotAvatar size={20} />)}
+                  {nav(
+                    "/workflows",
+                    "Workflows",
+                    <QuietIcon name="workflows" />,
+                    page === "workflows",
+                  )}
                 </SidebarMenu>
                 <SidebarGroupLabel>Workspace</SidebarGroupLabel>
                 <SidebarGroupContent>
                   <SidebarMenu>
-                    {nav("/projects", "Projects", <QuietIcon name="folder" />)}
                     {nav("/agents", "Agents", <QuietIcon name="agents" />)}
                     {nav(
                       "/team-activity",
@@ -262,31 +275,46 @@ function WorkspaceShell() {
                 name="agents"
                 className="size-4 text-muted-foreground"
               />
+            ) : page === "workflows" ? (
+              <QuietIcon
+                name="workflows"
+                className="size-4 text-muted-foreground"
+              />
             ) : page === "projects" ? (
               <QuietIcon
                 name="folder"
                 className="size-4 text-muted-foreground"
               />
             ) : null}
-            <span className="min-w-0 truncate text-sm font-semibold">
-              {activeProject ? (
-                <Link to="/projects">Projects</Link>
-              ) : (
-                ((
-                  {
-                    projects: "Projects",
-                    agents: "Agents",
-                    "team-activity": "Team Activity",
-                    settings: "Settings",
-                  } as Record<string, string>
-                )[page] ?? "RushDino")
-              )}
+            <span className="shrink-0 text-sm font-semibold">
+              {activeProject
+                ? "Projects"
+                : ((
+                    {
+                      projects: "Projects",
+                      workflows: "Workflows",
+                      agents: "Agents",
+                      "team-activity": "Team Activity",
+                      settings: "Settings",
+                    } as Record<string, string>
+                  )[page] ?? "RushDino")}
             </span>
             {activeProject ? (
               <>
-                <span className="text-muted-foreground">/</span>
+                <span className="shrink-0 text-muted-foreground">/</span>
                 <span className="min-w-0 truncate text-sm font-semibold">
                   {activeProject.name}
+                </span>
+              </>
+            ) : null}
+            {workflow.data && workflowId ? (
+              <>
+                <span className="shrink-0 text-muted-foreground">/</span>
+                <span
+                  className="min-w-0 truncate text-sm font-semibold"
+                  title={workflow.data.objective}
+                >
+                  {workflow.data.objective}
                 </span>
               </>
             ) : null}

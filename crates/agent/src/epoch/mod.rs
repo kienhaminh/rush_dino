@@ -58,18 +58,17 @@ pub(crate) async fn prompt_snapshot(
     agents: Vec<AgentTemplate>,
     variant: PromptVariant,
 ) -> EpochSnapshot {
-    let skills = resolve_skills_for_prompt(skill_manager).await;
+    let tool_defs = session_ctx.active_definitions();
+    let skills = if tool_defs.iter().any(|tool| tool.name == "skill_search") {
+        Vec::new()
+    } else {
+        resolve_skills_for_prompt(skill_manager).await
+    };
     let index = match variant {
         PromptVariant::Operator => agents.as_slice(),
         PromptVariant::AgentTurn => &[],
     };
-    let params = system_prompt_params(
-        config,
-        memory,
-        skills,
-        session_ctx.active_definitions(),
-        index,
-    );
+    let params = system_prompt_params(config, memory, skills, tool_defs, index);
     EpochSnapshot::build(params, agents)
 }
 

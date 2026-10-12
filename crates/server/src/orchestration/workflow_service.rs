@@ -233,7 +233,7 @@ impl OrchestrationService {
             }),
             None => None,
         };
-        let epoch = self.admission_epoch(command.action).await?;
+        let epoch = self.admission_epoch(command.action, work).await?;
         self.store
             .graph_command(owner, work, command, admission, epoch.as_deref())
             .await
@@ -241,7 +241,11 @@ impl OrchestrationService {
     }
 
     /// The Epoch a Start admits the Run with: the prompts as they are now.
-    pub(crate) async fn admission_epoch(&self, action: GraphAction) -> Result<Option<String>> {
+    pub(crate) async fn admission_epoch(
+        &self,
+        action: GraphAction,
+        work: &str,
+    ) -> Result<Option<String>> {
         if action != GraphAction::Start {
             return Ok(None);
         }
@@ -253,7 +257,14 @@ impl OrchestrationService {
         else {
             return Ok(None);
         };
-        Ok(Some(engine.capture_run_epoch().await?))
+        let project: Option<String> =
+            sqlx::query_scalar("SELECT project_id FROM work_project_context WHERE work_id=?")
+                .bind(work)
+                .fetch_optional(self.store.pool())
+                .await?;
+        Ok(Some(
+            engine.capture_project_run_epoch(project.as_deref()).await?,
+        ))
     }
 
     pub(crate) async fn graph_tool(
@@ -294,6 +305,66 @@ impl OrchestrationService {
             .and_then(Value::as_str)
             .ok_or_else(|| AppError::Validation("action required".into()))?
             .to_owned();
+        let requested_project = if action == "create" {
+            match args.get("projectId") {
+                Some(Value::String(project)) if !project.trim().is_empty() => {
+                    Some(project.to_owned())
+                }
+                Some(_) => {
+                    return Err(AppError::Validation(
+                        "projectId must be a non-empty string".into(),
+                    ));
+                }
+                None => None,
+            }
+        } else {
+            None
+        };
+        let expected_project = project_run
+            .as_ref()
+            .map(|run| run.project_id.as_str())
+            .or(conversation_project.as_deref());
+        if action == "create"
+            && project_run.as_ref().is_some_and(|run| {
+                conversation_project
+                    .as_deref()
+                    .is_some_and(|project| project != run.project_id)
+            })
+        {
+            return Err(AppError::Validation(
+                "trusted Project run and conversation Project bindings do not match".into(),
+            ));
+        }
+        let create_project = if action == "create" {
+            if let Some(requested) = requested_project.as_deref() {
+                if let Some(expected) = expected_project {
+                    if requested != expected {
+                        return Err(AppError::Validation(
+                            "projectId does not match the trusted Project context".into(),
+                        ));
+                    }
+                } else if !local {
+                    return Err(AppError::Validation(
+                        "only unbound desktop Main may select a Workflow Project".into(),
+                    ));
+                }
+                Some(requested.to_owned())
+            } else {
+                expected_project.map(str::to_owned)
+            }
+        } else {
+            None
+        };
+        if let Some(project) = create_project.as_deref() {
+            let exists: bool =
+                sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM projects WHERE id=?)")
+                    .bind(project)
+                    .fetch_one(self.store.pool())
+                    .await?;
+            if !exists {
+                return Err(AppError::NotFound(format!("Project {project} not found")));
+            }
+        }
         if action.starts_with("template_") {
             use super::workflow_templates::WorkflowTemplateScope;
             let scope = if let Some(run) = &project_run {
@@ -374,6 +445,26 @@ impl OrchestrationService {
             if action == "get" {
                 return Ok(detail);
             }
+            if action == "delete" {
+                if self.graph_ownership.is_none() {
+                    return Err(AppError::Validation(
+                        "Workflow dispatcher is owned by another server".into(),
+                    ));
+                }
+                let version = args["expectedVersion"]
+                    .as_u64()
+                    .filter(|v| *v > 0)
+                    .ok_or_else(|| {
+                        AppError::Validation("expectedVersion must be a positive integer".into())
+                    })?;
+                self.store
+                    .graph_delete(owner, &work, version)
+                    .await
+                    .map_err(store_error)?;
+                return Ok(
+                    json!({"workflowId":work,"objective":detail["objective"],"deleted":true}),
+                );
+            }
             if action == "nodes" {
                 return self
                     .store
@@ -404,10 +495,27 @@ impl OrchestrationService {
                     .map_err(store_error);
             }
         }
+        let revision_project = if action == "revise" {
+            let project: Option<String> =
+                sqlx::query_scalar("SELECT project_id FROM work_project_context WHERE work_id=?")
+                    .bind(&work)
+                    .fetch_optional(self.store.pool())
+                    .await?
+                    .flatten();
+            if let Some(expected) = expected_project {
+                if project.as_deref() != Some(expected) {
+                    return Err(AppError::NotFound("workflow not found".into()));
+                }
+            }
+            project
+        } else {
+            None
+        };
         let object = args
             .as_object_mut()
             .ok_or_else(|| AppError::Validation("object required".into()))?;
         object.remove("workflowId");
+        object.remove("projectId");
         object.insert(
             "commandId".into(),
             json!(format!("{}:{}", context.run_id, context.tool_call_id)),
@@ -419,23 +527,50 @@ impl OrchestrationService {
             .map_err(|e| AppError::Validation(format!("invalid work command: {e}")))?;
         let project = match &command.graph {
             Some(graph) => match &project_run {
-                Some(run) => {
+                Some(run) if action == "create" => {
                     super::workflow_specs::admit_for_project(&self.specs(), &run.project_id, graph)
                         .await?
                 }
-                None => {
-                    super::workflow_specs::admit(
-                        self.store.pool(),
-                        &self.specs(),
-                        conversation,
-                        graph,
-                    )
-                    .await?
-                }
+                _ if action == "create" => match create_project.as_deref() {
+                    Some(project) => {
+                        super::workflow_specs::admit_for_project(&self.specs(), project, graph)
+                            .await?
+                    }
+                    None => {
+                        super::workflow_specs::admit(
+                            self.store.pool(),
+                            &self.specs(),
+                            conversation,
+                            graph,
+                        )
+                        .await?
+                    }
+                },
+                _ => match revision_project.as_deref() {
+                    Some(project) => {
+                        super::workflow_specs::admit_for_project(&self.specs(), project, graph)
+                            .await?
+                    }
+                    None => {
+                        let inferred = super::workflow_specs::admit(
+                            self.store.pool(),
+                            &self.specs(),
+                            conversation,
+                            graph,
+                        )
+                        .await?;
+                        if inferred.is_some() {
+                            return Err(AppError::Validation(
+                                "revising a Workflow cannot change its Project binding".into(),
+                            ));
+                        }
+                        None
+                    }
+                },
             },
             None => None,
         };
-        let result = self
+        let mut result = self
             .execute_graph_command(&work, &command, Some(conversation), Some(&context.run_id))
             .await?;
         if let (Some(project), "create") = (project, action.as_str()) {
@@ -445,6 +580,9 @@ impl OrchestrationService {
                 project_run.as_ref().map(|run| run.agent_id.as_str()),
             )
             .await?;
+            if let Some(object) = result.as_object_mut() {
+                object.insert("projectId".into(), json!(project));
+            }
         }
         Ok(result)
     }

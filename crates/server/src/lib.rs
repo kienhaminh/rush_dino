@@ -322,6 +322,14 @@ pub async fn build_app_with_state(
             get(routes::library::upload_text),
         )
         .route(
+            "/api/projects/:id/library/documents",
+            get(routes::library::documents),
+        )
+        .route(
+            "/api/projects/:id/library/documents/text",
+            get(routes::library::document_text),
+        )
+        .route(
             "/api/learning-lessons",
             get(routes::learning_reviews::lessons).post(routes::learning_reviews::approve_lesson),
         )
@@ -365,7 +373,10 @@ pub async fn build_app_with_state(
             post(orchestration::workflows_api::template_command),
         )
         .route("/api/workflows", get(orchestration::workflows_api::list))
-        .route("/api/workflows/:id", get(orchestration::workflows_api::get))
+        .route(
+            "/api/workflows/:id",
+            get(orchestration::workflows_api::get).delete(orchestration::workflows_api::delete),
+        )
         .route(
             "/api/workflows/:id/commands",
             post(orchestration::workflows_api::command),
@@ -513,6 +524,7 @@ pub async fn build_app_with_state(
             "/api/skills",
             get(routes::skills::list_skills).post(routes::skills::upsert_skill),
         )
+        .route("/api/skill-catalog", get(routes::skills::skill_catalog))
         .route(
             "/api/skills/:name",
             axum::routing::delete(routes::skills::delete_skill),

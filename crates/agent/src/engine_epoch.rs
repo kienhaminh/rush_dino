@@ -94,8 +94,23 @@ impl crate::engine::AgentEngine {
         let variant = PromptVariant::Operator;
         if let Some(binding) = self.epochs.conversation_binding(conversation_id).await? {
             if binding.variant == variant {
-                // Upgrade the Main response contract once without clearing history.
-                if crate::system_prompt::needs_main_response_upgrade(&binding.epoch.snapshot.layers)
+                // Upgrade changed prompt contracts once without clearing history.
+                if crate::project_context::needs_instruction_upgrade(
+                    &binding.epoch.snapshot.layers.project_context,
+                ) || crate::system_prompt::needs_main_response_upgrade(
+                    &binding.epoch.snapshot.layers,
+                ) || (self.background_kind(conversation_id).await?.is_none()
+                    && self
+                        .session_ctx
+                        .active_definitions()
+                        .iter()
+                        .any(|tool| tool.name == "skill_search")
+                    && !binding
+                        .epoch
+                        .snapshot
+                        .layers
+                        .l2_slow
+                        .contains("## Skill discovery"))
                 {
                     let fresh = self.conversation_snapshot(conversation_id, variant).await;
                     return self
@@ -154,10 +169,13 @@ impl crate::engine::AgentEngine {
         if let Some(epoch) = self.epochs.workflow_run_epoch(workflow_id).await? {
             return Ok(epoch);
         }
-        let fresh = self
-            .epochs
-            .capture(self.current_epoch_snapshot(PromptVariant::Operator).await)
-            .await?;
+        let project: Option<String> =
+            sqlx::query_scalar("SELECT project_id FROM work_project_context WHERE work_id=?")
+                .bind(workflow_id)
+                .fetch_optional(self.pool.as_ref())
+                .await?;
+        let id = self.capture_project_run_epoch(project.as_deref()).await?;
+        let fresh = self.epochs.epoch(&id).await?;
         self.epochs
             .bind_workflow_run_once(workflow_id, &fresh.id)
             .await
@@ -165,7 +183,15 @@ impl crate::engine::AgentEngine {
 
     /// Captures the current prompts as an Epoch for a Run being admitted.
     pub async fn capture_run_epoch(&self) -> Result<String> {
-        let snapshot = self.current_epoch_snapshot(PromptVariant::Operator).await;
+        self.capture_project_run_epoch(None).await
+    }
+
+    pub async fn capture_project_run_epoch(&self, project: Option<&str>) -> Result<String> {
+        let mut snapshot = self.current_epoch_snapshot(PromptVariant::Operator).await;
+        if let Some(project) = project {
+            snapshot.layers.project_context =
+                crate::project_context::snapshot(&self.pool, self.memory.root(), project).await?;
+        }
         Ok(self.epochs.capture(snapshot).await?.id)
     }
 

@@ -22,6 +22,7 @@ pub struct SkillRecord {
     pub tools: Vec<String>,
     /// Bundled / system skills — not editable or deletable via the dashboard API.
     pub is_built_in: bool,
+    pub enabled: bool,
     /// Teammates that list the skill. Main can use any installed skill.
     pub used_by: Vec<SkillUser>,
     /// The skill's eval suite; none for a skill the operator wrote.
@@ -39,6 +40,36 @@ pub struct SkillUser {
 #[serde(rename_all = "camelCase")]
 pub struct SkillsListResponse {
     pub items: Vec<SkillRecord>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SelectableSkill {
+    pub name: String,
+    pub description: String,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SkillCatalogResponse {
+    pub items: Vec<SelectableSkill>,
+}
+
+/// Picker metadata excludes bodies and evaluation suites until a skill is selected.
+pub async fn skill_catalog(State(state): State<AppState>) -> Result<Json<SkillCatalogResponse>> {
+    let engine = state.engine()?;
+    let config = state.config();
+    let mut items: Vec<_> = engine
+        .list_skills()?
+        .into_iter()
+        .filter(|skill| !config.capabilities.disabled_skills.contains(&skill.name))
+        .map(|skill| SelectableSkill {
+            name: skill.name,
+            description: skill.description,
+            enabled: true,
+        })
+        .collect();
+    items.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(Json(SkillCatalogResponse { items }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -133,6 +164,7 @@ fn map_skill(
 ) -> SkillRecord {
     let is_built_in = is_built_in_skill_name(&skill.name);
     SkillRecord {
+        enabled: !config.capabilities.disabled_skills.contains(&skill.name),
         path: config
             .data_dir
             .join("skills")

@@ -646,3 +646,228 @@ async fn operator_can_discard_unknown_content_result_without_erasing_usage() {
     assert_eq!(budget["tokensUnknown"], true);
     assert_eq!(budget["activeProcesses"], 0);
 }
+
+#[tokio::test]
+async fn workflow_delete_requires_owner_current_version_and_no_running_or_unknown_attempts() {
+    let (_home, _pool, store) = setup().await;
+    let (work, _, created) = create_graph(&store, graph()).await;
+    let initial_version = created["workflowVersion"].as_u64().unwrap();
+    assert!(
+        store.graph_get("owner-a", &work).await.unwrap()["availableActions"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("delete"))
+    );
+
+    assert_eq!(
+        store
+            .graph_delete("owner-b", &work, initial_version)
+            .await
+            .unwrap_err()
+            .code(),
+        "not_found"
+    );
+    assert_eq!(
+        store
+            .graph_delete("owner-a", &work, initial_version - 1)
+            .await
+            .unwrap_err()
+            .code(),
+        "version_conflict"
+    );
+
+    let started = transition(
+        &store,
+        "owner-a",
+        &work,
+        GraphAction::Start,
+        initial_version,
+    )
+    .await
+    .unwrap();
+    let launch = claim(&store).await.unwrap().unwrap();
+    let active = store.graph_get("owner-a", &work).await.unwrap();
+    assert!(!active["availableActions"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("delete")));
+    assert_eq!(
+        store
+            .graph_delete(
+                "owner-a",
+                &work,
+                active["workflowVersion"].as_u64().unwrap(),
+            )
+            .await
+            .unwrap_err()
+            .code(),
+        "attempts_still_active"
+    );
+
+    store.graph_recover().await.unwrap();
+    let unknown = store.graph_get("owner-a", &work).await.unwrap();
+    assert_eq!(unknown["state"], "unknown");
+    assert!(!unknown["availableActions"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("delete")));
+    assert_eq!(
+        store
+            .graph_delete(
+                "owner-a",
+                &work,
+                unknown["workflowVersion"].as_u64().unwrap(),
+            )
+            .await
+            .unwrap_err()
+            .code(),
+        "attempts_still_active"
+    );
+    assert_eq!(started["state"], "executing");
+    assert_eq!(launch.workflow_id, work);
+}
+
+#[tokio::test]
+async fn workflow_delete_hides_terminal_work_and_preserves_accounting_and_chat_history() {
+    let (_home, pool, store) = setup().await;
+    let (work, _, created) = create_graph(&store, graph()).await;
+    sqlx::query(
+        "INSERT INTO conversations (id,title,source,created_at,updated_at) \
+         VALUES ('conversation-a','Workflow conversation','test','now','now')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO messages (id,conversation_id,role,content,created_at) \
+         VALUES ('message-a','conversation-a','user','Keep this conversation','now')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO projects (id,name,created_at,updated_at) VALUES ('project-a','Project','now','now')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO work_project_context (work_id,project_id) VALUES (?, 'project-a')")
+        .bind(&work)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO project_workflows (project_id,work_id,created_at) VALUES ('project-a',?,'now')",
+    )
+    .bind(&work)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    transition(
+        &store,
+        "owner-a",
+        &work,
+        GraphAction::Start,
+        created["workflowVersion"].as_u64().unwrap(),
+    )
+    .await
+    .unwrap();
+    let launch = claim(&store).await.unwrap().unwrap();
+    store
+        .graph_no_launch(&launch, "provider_unavailable")
+        .await
+        .unwrap();
+    let terminal = store.graph_get("owner-a", &work).await.unwrap();
+    assert_eq!(terminal["state"], "failed");
+    assert!(terminal["availableActions"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("delete")));
+
+    let history_before: (i64, i64, i64, i64, i64) = sqlx::query_as(
+        "SELECT \
+            (SELECT COUNT(*) FROM work_command_receipts WHERE work_id=?), \
+            (SELECT COUNT(*) FROM workflow_revisions WHERE work_id=?), \
+            (SELECT COUNT(*) FROM workflow_attempts WHERE work_id=?), \
+            (SELECT COUNT(*) FROM work_budget_ledger WHERE work_id=?), \
+            (SELECT COUNT(*) FROM work_events WHERE work_id=?)",
+    )
+    .bind(&work)
+    .bind(&work)
+    .bind(&work)
+    .bind(&work)
+    .bind(&work)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(history_before.2 > 0 && history_before.3 > 0);
+
+    store
+        .graph_delete(
+            "owner-a",
+            &work,
+            terminal["workflowVersion"].as_u64().unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(
+        store.graph_get("owner-a", &work).await.unwrap_err().code(),
+        "not_found"
+    );
+    assert!(store.graph_list("owner-a", None).await.unwrap()["items"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        store
+            .graph_events("owner-a", &work, 0, 10)
+            .await
+            .unwrap_err()
+            .code(),
+        "not_found"
+    );
+    let history_after: (i64, i64, i64, i64, i64) = sqlx::query_as(
+        "SELECT \
+            (SELECT COUNT(*) FROM work_command_receipts WHERE work_id=?), \
+            (SELECT COUNT(*) FROM workflow_revisions WHERE work_id=?), \
+            (SELECT COUNT(*) FROM workflow_attempts WHERE work_id=?), \
+            (SELECT COUNT(*) FROM work_budget_ledger WHERE work_id=?), \
+            (SELECT COUNT(*) FROM work_events WHERE work_id=?)",
+    )
+    .bind(&work)
+    .bind(&work)
+    .bind(&work)
+    .bind(&work)
+    .bind(&work)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(history_after.0, history_before.0);
+    assert_eq!(history_after.1, history_before.1);
+    assert_eq!(history_after.2, history_before.2);
+    assert_eq!(history_after.3, history_before.3);
+    assert_eq!(history_after.4, history_before.4 + 1);
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM messages WHERE id='message-a'")
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM project_workflows WHERE work_id=?")
+            .bind(&work)
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM work_project_context WHERE work_id=?")
+            .bind(&work)
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        0
+    );
+}

@@ -223,6 +223,33 @@ test("forwards exact body bytes and query while signing the backend pathname, th
   assert.equal(new TextDecoder().decode(second.value), "second-chunk");
   assert.equal((await reader.read()).done, true);
   assert.equal(upstreamFinished, true);
+
+  const deletionBody = Buffer.from('{"expectedVersion":34}', "utf8");
+  const deletion = await fetch(`${url}/api/workflows/test-workflow`, {
+    method: "DELETE",
+    headers: { origin: url, "content-type": "application/json" },
+    body: deletionBody,
+  });
+  assert.equal(deletion.status, 207);
+  assert.equal(forwarded.method, "DELETE");
+  assert.deepEqual(forwarded.body, deletionBody);
+  const deletionAuthorization =
+    /^HMAC-SHA256 (\d+)\.([a-f\d]{32})\.([A-Za-z\d_-]+)$/.exec(
+      forwarded.authorization ?? "",
+    );
+  assert.ok(deletionAuthorization);
+  assert.equal(
+    deletionAuthorization[3],
+    expectedSignature(
+      secret,
+      "DELETE",
+      "/api/workflows/test-workflow",
+      forwarded.body,
+      deletionAuthorization[1],
+      deletionAuthorization[2],
+    ),
+  );
+  assert.equal(await deletion.text(), "first-chunk:second-chunk");
 });
 
 test("loads only the top-level api_secret from the explicitly selected runtime home", async (t) => {

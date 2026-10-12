@@ -241,6 +241,8 @@ async function proxyRequest(
   if (request.aborted || response.destroyed) return;
 
   const headers = forwardedRequestHeaders(request.headers);
+  // Frame the buffered bytes explicitly: DELETE does not default to chunked bodies.
+  headers["content-length"] = String(bodyResult.body.length);
   if (secret && pathname !== "/healthz") {
     const timestamp = String(Math.floor(Date.now() / 1000));
     const nonce = randomBytes(16).toString("hex");

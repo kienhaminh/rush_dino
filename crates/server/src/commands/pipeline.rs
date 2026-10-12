@@ -35,7 +35,7 @@ impl CommandService {
                     version,
                     request_id,
                     CommandError::invalid(format!("invalid request envelope: {error}")),
-                )
+                );
             }
         };
         let fail = |error| {
@@ -95,7 +95,7 @@ impl CommandService {
     ) -> Result<Option<TaskBinding>, CommandError> {
         let binding = match (caller.own_task(), requested) {
             (Some(own), Some(requested)) if own.task_id != requested => {
-                return Err(task::task_not_found(requested))
+                return Err(task::task_not_found(requested));
             }
             (Some(own), _) => Some(own.clone()),
             (None, Some(requested)) if matches!(caller, Caller::Operator) => {

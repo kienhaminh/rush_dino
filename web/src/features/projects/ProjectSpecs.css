@@ -72,3 +72,45 @@
     max-width: 76px;
   }
 }
+
+.project-spec-reader {
+  min-width: 0;
+}
+.project-document-header {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.project-document-header h2 {
+  max-width: 100%;
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.project-document-header p {
+  margin: 0;
+}
+.project-document-body {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.project-spec-content {
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.65;
+}
+.project-spec-content .document-markdown h1 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+.project-spec-content .document-markdown h2,
+.project-spec-content .document-markdown h3 {
+  margin: 14px 0 4px;
+  font-size: 13px;
+}

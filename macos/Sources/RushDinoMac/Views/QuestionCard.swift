@@ -4,7 +4,8 @@ import SwiftUI
 extension InputRequestSpec {
     /// The one choice field of a request that asks a plain question; nil for forms.
     var choiceField: InputFieldSpec? {
-        guard fields.count == 1, let field = fields.first,
+        guard kind == "question", version == 1, sections.isEmpty, fields.count == 1, let field = fields.first,
+              field.visibleWhen == nil,
               field.type == .select || field.type == .multiselect,
               field.options.count >= 2 else { return nil }
         return field

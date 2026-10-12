@@ -226,7 +226,7 @@ async fn background_actions_are_isolated_scoped_and_durable() {
                 "/api/input-requests/{}",
                 string_field(&main_input, "requestId")
             ),
-            Some(json!({"status": "submitted", "values": {"answer": "Main input confirmed"}})),
+            Some(json!({"status": "submitted", "values": {"approved": "Main input confirmed"}})),
         )
         .await;
     assert_eq!(
@@ -488,7 +488,7 @@ async fn paused_project_action_is_visible_to_operator_without_main_receipts() {
             Method::POST,
             &format!("/api/input-requests/{}", string_field(&input, "requestId")),
             Some(
-                json!({"status": "submitted", "values": {"answer": "background input confirmed"}}),
+                json!({"status": "submitted", "values": {"approved": "background input confirmed"}}),
             ),
         )
         .await;

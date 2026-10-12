@@ -382,7 +382,7 @@ impl SseReader {
                 None => {
                     return Err(anyhow::anyhow!(
                         "SSE stream closed before receiving id={id}"
-                    ))
+                    ));
                 }
                 Some((_evt, data)) => {
                     let v = match serde_json::from_str::<Value>(&data) {

@@ -799,17 +799,12 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     let pinned = receipt["data"]["pinned"].clone();
     assert!(pinned["epochId"].is_string(), "{pinned}");
     assert!(pinned["catalogHash"].is_string(), "{pinned}");
-    let (status, skill) = http
-        .post(
-            "/api/skills",
-            &json!({
-                "name": "admission-probe",
-                "description": "Probe skill that changes the prompt after admission",
-                "instructions": "Probe.",
-            }),
-        )
-        .await;
-    assert_eq!(status, 200, "{skill}");
+    // Installed skills are now discovered live; change actual frozen context.
+    std::fs::write(
+        home.join("USER.md"),
+        "Prefer brief answers. Epoch admission probe.",
+    )
+    .expect("update user preference context after admission");
     let (_, after) = t1_http
         .invoke("exec.task", 1, json!({"mode": "reasoning"}))
         .await;

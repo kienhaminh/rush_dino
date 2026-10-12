@@ -1,4 +1,4 @@
-use std::{collections::HashSet, sync::Arc};
+use std::{collections::HashSet, path::Path, sync::Arc};
 
 use rushdino_common::{
     models::{Message, Role},
@@ -23,6 +23,20 @@ use crate::{
     },
     tracing::{Attribution, SpanKind, SpanStart},
 };
+
+fn project_skill_guidance(tools: &[String], home_dir: &Path, skill_index: &str) -> String {
+    if tools.iter().any(|tool| tool == "skill_search")
+        && tools.iter().any(|tool| tool == "skill_load")
+    {
+        "## Skills\nUse `skill_search` to find relevant skills, then `skill_load` to load their instructions before following a workflow.".to_owned()
+    } else {
+        format!(
+            "## Skills\nUse `read` to open a listed skill's SKILL.md under {}/skills before following its workflow.\n{}",
+            home_dir.display(),
+            skill_index
+        )
+    }
+}
 
 impl InboxDispatcher {
     pub(crate) async fn process_project_message(
@@ -74,7 +88,10 @@ impl InboxDispatcher {
                 .team
                 .set_pm_state(&binding.project_id, "initializing", None)
                 .await?;
-            let bootstrap = format!("Initialize Project {}. Inspect its context, linked folders and Library, establish its glossary and working documents as needed, and report the initialization result. After initialization, reuse shared global specialist definitions when needed; never create agent definitions for this Project. The operator's task will follow separately.", binding.project_id);
+            let bootstrap = format!(
+                "Initialize Project {}. Inspect its context, linked folders and Library, establish its glossary and working documents as needed, and report the initialization result. After initialization, reuse shared global specialist definitions when needed; never create agent definitions for this Project. The operator's task will follow separately.",
+                binding.project_id
+            );
             self.initialize_project_library(requests, &binding).await?;
             self.run_project_turn(requests, &binding, &run, "bootstrap", &bootstrap)
                 .await?;
@@ -274,6 +291,9 @@ impl InboxDispatcher {
         let epoch = if !started
             && old.as_ref().is_some_and(|binding| {
                 crate::system_prompt::needs_main_response_upgrade(&binding.epoch.snapshot.layers)
+                    || crate::project_context::needs_instruction_upgrade(
+                        &binding.epoch.snapshot.layers.project_context,
+                    )
             }) {
             self.turn
                 .epochs
@@ -310,7 +330,7 @@ impl InboxDispatcher {
             .into_iter()
             .map(|definition| definition.name)
             .collect::<Vec<_>>();
-        let skills = epoch
+        let skill_index = epoch
             .snapshot
             .layers
             .skill_index()
@@ -318,11 +338,19 @@ impl InboxDispatcher {
             .map(|(_, entry)| entry)
             .collect::<Vec<_>>()
             .join("\n");
+        let skill_guidance = project_skill_guidance(&tools, &self.home_dir, &skill_index);
+        let selected_skills = requests
+            .runtime
+            .get_selected_skills(&binding.run_id)
+            .await?;
+        let selected_skills =
+            crate::engine_assistant_runs::selected_skills_prompt(&selected_skills)
+                .unwrap_or_default();
         let main_prompt = format!(
-            "{}\n\n## Skills\nUse `read` to open a listed skill's SKILL.md under {}/skills before following its workflow.\n{}\n\n{}",
+            "{}\n\n{}\n\n{}\n\n{}",
             epoch.snapshot.layers.full_prompt(),
-            self.home_dir.display(),
-            skills,
+            skill_guidance,
+            selected_skills,
             rushdino_common::skills::WORKFLOW_ORCHESTRATION_SKILL,
         );
         let mut messages = agent_run_messages(
@@ -381,7 +409,11 @@ impl InboxDispatcher {
             .cloned()
             .collect::<Vec<_>>();
         for call in pending {
-            let result = Message::new(call.id, Role::Tool, "[tool_error:interrupted] Execution ended before this tool's result was recorded. Its outcome is unknown. Inspect existing artifacts and command receipts before retrying side effects.");
+            let result = Message::new(
+                call.id,
+                Role::Tool,
+                "[tool_error:interrupted] Execution ended before this tool's result was recorded. Its outcome is unknown. Inspect existing artifacts and command receipts before retrying side effects.",
+            );
             self.turn
                 .conversation
                 .save_message(&binding.session_id, &result)
@@ -669,15 +701,42 @@ impl InboxDispatcher {
         fresh.layers.project_context =
             crate::project_context::snapshot(&requests.pool, &self.home_dir, &binding.project_id)
                 .await?;
-        let epoch = self
+        let old = self
             .turn
             .epochs
-            .conversation_epoch(
-                &binding.session_id,
-                crate::epoch::PromptVariant::AgentTurn,
-                fresh,
-            )
+            .conversation_binding(&binding.session_id)
             .await?;
+        let started: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM messages WHERE id=? AND conversation_id=?)",
+        )
+        .bind(format!("project-input-{}-{phase}", binding.run_id))
+        .bind(&binding.session_id)
+        .fetch_one(requests.pool.as_ref())
+        .await?;
+        let epoch = if !started
+            && old.as_ref().is_some_and(|binding| {
+                crate::project_context::needs_instruction_upgrade(
+                    &binding.epoch.snapshot.layers.project_context,
+                )
+            }) {
+            self.turn
+                .epochs
+                .rebind_conversation(
+                    &binding.session_id,
+                    crate::epoch::PromptVariant::AgentTurn,
+                    fresh,
+                )
+                .await?
+        } else {
+            self.turn
+                .epochs
+                .conversation_epoch(
+                    &binding.session_id,
+                    crate::epoch::PromptVariant::AgentTurn,
+                    fresh,
+                )
+                .await?
+        };
         let row = sqlx::query("SELECT name,description,path FROM projects WHERE id=?")
             .bind(&binding.project_id)
             .fetch_one(requests.pool.as_ref())
@@ -688,7 +747,7 @@ impl InboxDispatcher {
             .into_iter()
             .map(|d| d.name)
             .collect::<Vec<_>>();
-        let skills = epoch
+        let skill_index = epoch
             .snapshot
             .layers
             .skill_index()
@@ -696,11 +755,11 @@ impl InboxDispatcher {
             .map(|(_, entry)| entry)
             .collect::<Vec<_>>()
             .join("\n");
+        let skill_guidance = project_skill_guidance(&tools, &self.home_dir, &skill_index);
         let agent_prompt = format!(
-            "{}\n\n## Skills\nUse `read` to open a listed skill's SKILL.md under {}/skills before following its workflow.\n{}\n\n{}",
+            "{}\n\n{}\n\n{}",
             epoch.require_agent_prompt(&binding.agent_id)?,
-            self.home_dir.display(),
-            skills,
+            skill_guidance,
             rushdino_common::skills::WORKFLOW_ORCHESTRATION_SKILL,
         );
         let mut messages = agent_run_messages(
@@ -755,7 +814,11 @@ impl InboxDispatcher {
             .cloned()
             .collect::<Vec<_>>();
         for call in pending {
-            let result = Message::new(call.id, Role::Tool, "[tool_error:interrupted] Execution ended before this tool's result was recorded. Its outcome is unknown. Inspect existing artifacts and command receipts before retrying side effects.");
+            let result = Message::new(
+                call.id,
+                Role::Tool,
+                "[tool_error:interrupted] Execution ended before this tool's result was recorded. Its outcome is unknown. Inspect existing artifacts and command receipts before retrying side effects.",
+            );
             self.turn
                 .conversation
                 .save_message(&binding.session_id, &result)

@@ -3,6 +3,7 @@
 //! stays admitted but unlaunched while the test edits agents:
 //! - Workflow detail has `epochId` right after Start, before any node launches;
 //! - an agent edit after Start does not reach the node prompt;
+//! - root Project AGENTS instructions reach both node capabilities and stay frozen;
 //! - a node naming an agent created after Start fails with `agent_not_in_epoch`;
 //! - a scheduled Run started by cron binds its own Epoch.
 //!
@@ -11,6 +12,7 @@
 //! Failure modes this guards:
 //! - the Epoch is bound at first launch, so edits between Start and launch
 //!   enter the Run;
+//! - a Project binding is ignored at admission or nodes read Project instructions live;
 //! - a missing agent fails with a generic validation error;
 //! - scheduled Runs start without an Epoch.
 use crate::support;
@@ -37,6 +39,7 @@ use tokio_tungstenite::{
 
 const SECRET: &str = "workflow-admission-epoch-secret";
 const AGENT_MARKER: &str = "ADMISSION_EPOCH_AGENT_MARKER";
+const PROJECT_MARKER: &str = "ADMISSION_EPOCH_PROJECT_MARKER";
 
 #[derive(Clone)]
 struct Mock {
@@ -75,7 +78,21 @@ fn node(id: &str, agent: &str, instructions: &str) -> Value {
     })
 }
 
+fn session_node(id: &str, agent: &str, instructions: &str) -> Value {
+    json!({
+        "id": id, "capability": "agent_session", "agentId": agent, "instructions": instructions,
+        "dependsOn": [], "inputs": [], "outputs": [],
+        "inputSchema": {"type": "object"},
+        "outputSchema": {
+            "type": "object", "properties": {"result": {"type": "string"}},
+            "required": ["result"], "additionalProperties": false
+        },
+        "timeoutSeconds": 60, "maxAttempts": 1,
+    })
+}
+
 fn graph(name: &str) -> Value {
+    let schema_version = if name == "sessiontarget" { 3 } else { 2 };
     let (nodes, concurrency) = match name {
         "blockers" => (
             (1..=4)
@@ -90,15 +107,29 @@ fn graph(name: &str) -> Value {
             ],
             1,
         ),
+        "sessiontarget" => (
+            vec![session_node(
+                "session",
+                "software-engineer",
+                "Write the session result.",
+            )],
+            1,
+        ),
         _ => (vec![node("a", "software-engineer", "Write part A.")], 1),
     };
-    json!({
-        "schemaVersion": 2,
+    let mut graph = json!({
+        "schemaVersion": schema_version,
         "objective": format!("Run the {name} workflow"),
         "criteria": ["The output is written"],
         "maxConcurrency": concurrency,
         "nodes": nodes,
-    })
+    });
+    if schema_version == 3 {
+        graph["input"] = json!({});
+        graph["inputSchema"] = json!({"type": "object"});
+        graph["edges"] = json!([]);
+    }
+    graph
 }
 
 fn verification(user: &str) -> String {
@@ -132,7 +163,9 @@ async fn completions(State(mock): State<Mock>, Json(body): Json<Value>) -> Strin
             .unwrap()
             .push((label.to_owned(), body.clone()))
     };
-    if system.contains("isolated workflow node") {
+    if system.contains("isolated workflow node")
+        || system.contains("isolated agent session for one persisted Workflow node")
+    {
         if last_user.contains("Evaluate every success criterion") {
             return reply(&verification(&last_user), None);
         }
@@ -141,7 +174,12 @@ async fn completions(State(mock): State<Mock>, Json(body): Json<Value>) -> Strin
             mock.release.acquire().await.expect("release").forget();
             return reply("Held.", None);
         }
-        record("node");
+        if system.contains("isolated agent session for one persisted Workflow node") {
+            record("session_node");
+            return reply(r#"{"result":"Part A: the opening."}"#, None);
+        } else {
+            record("node");
+        }
         return reply("Part A: the opening.", None);
     }
     if last["role"] == "tool" {
@@ -322,7 +360,7 @@ async fn workflow_runs_bind_their_epoch_at_admission() {
             ..Default::default()
         },
     );
-    let app = support::build_test_app(home.path(), config, credentials).await;
+    let (app, state) = support::build_test_app_with_state(home.path(), config, credentials).await;
     let h = Harness {
         base: serve(app).await,
         client: reqwest::Client::new(),
@@ -336,15 +374,56 @@ async fn workflow_runs_bind_their_epoch_at_admission() {
     })
     .await;
 
+    let project_root = home.path().join("project-root");
+    std::fs::create_dir_all(&project_root).expect("create Project root");
+    std::fs::write(
+        project_root.join("AGENTS.md"),
+        format!("{PROJECT_MARKER}_V1: Keep the checked-in plan authoritative.\n"),
+    )
+    .expect("write Project instructions");
+    let project = h
+        .request(
+            reqwest::Method::POST,
+            "/api/projects",
+            Some(json!({"name": "Workflow Prompt Project", "path": project_root})),
+        )
+        .await;
+    let project_id = project["id"].as_str().expect("Project ID");
+
     let target = h.draft("target").await;
     let target_id = target["workflowId"].as_str().unwrap().to_owned();
+    let session_target = h.draft("sessiontarget").await;
+    let session_target_id = session_target["workflowId"].as_str().unwrap().to_owned();
+    for workflow_id in [&target_id, &session_target_id] {
+        sqlx::query(
+            "INSERT INTO work_project_context (work_id,project_id,agent_id) VALUES (?,?,NULL)",
+        )
+        .bind(workflow_id)
+        .bind(project_id)
+        .execute(state.pool().as_ref())
+        .await
+        .expect("bind Workflow to Project");
+    }
     let admitted = h.start(&target).await;
     let epoch = admitted["epochId"].clone();
     assert!(epoch.is_string(), "no epochId at admission: {admitted}");
+    let session_admitted = h.start(&session_target).await;
+    let session_epoch = session_admitted["epochId"].clone();
+    assert!(
+        session_epoch.is_string(),
+        "no agent_session epochId at admission: {session_admitted}"
+    );
     assert!(
         h.mock.labelled("node").is_empty(),
         "a target node launched while every slot was held"
     );
+    assert!(h.mock.labelled("session_node").is_empty());
+
+    std::fs::write(
+        project_root.join("AGENTS.md"),
+        format!("{PROJECT_MARKER}_V2: Use a different plan.\n"),
+    )
+    .expect("edit Project instructions after Start");
 
     let agents = home.path().join("agents");
     std::fs::write(
@@ -360,13 +439,29 @@ async fn workflow_runs_bind_their_epoch_at_admission() {
     h.mock.release.add_permits(64);
 
     let failed = h.wait_for_workflow(&target_id, "failed").await;
+    let session_completed = h.wait_for_workflow(&session_target_id, "completed").await;
     assert_eq!(failed["epochId"], epoch, "{failed}");
+    assert_eq!(
+        session_completed["epochId"], session_epoch,
+        "{session_completed}"
+    );
     let node_a = h.mock.labelled("node");
     assert_eq!(node_a.len(), 1, "only node A reaches the provider");
     let system_a = text_of(&node_a[0]["messages"][0]);
     assert!(
-        system_a.contains("offline smoke-test agent") && !system_a.contains(AGENT_MARKER),
-        "an edit after Start reached the node: {system_a}"
+        system_a.contains("offline smoke-test agent")
+            && system_a.contains(&format!("{PROJECT_MARKER}_V1"))
+            && !system_a.contains(&format!("{PROJECT_MARKER}_V2"))
+            && !system_a.contains(AGENT_MARKER),
+        "the node did not receive the frozen Project instructions: {system_a}"
+    );
+    let session_node = h.mock.labelled("session_node");
+    assert_eq!(session_node.len(), 1, "agent_session provider request");
+    let session_system = text_of(&session_node[0]["messages"][0]);
+    assert!(
+        session_system.contains(&format!("{PROJECT_MARKER}_V1"))
+            && !session_system.contains(&format!("{PROJECT_MARKER}_V2")),
+        "agent_session did not receive the frozen Project instructions: {session_system}"
     );
     let b_error = failed["attempts"]
         .as_array()
@@ -417,6 +512,10 @@ async fn workflow_runs_bind_their_epoch_at_admission() {
         "epochAtAdmission": epoch,
         "epochAtEnd": failed["epochId"],
         "nodeAWithoutEdit": true,
+        "projectInstructionsFrozen": true,
+        "agentSessionProjectInstructionsFrozen": true,
+        "sessionPlan": session_target_id,
+        "sessionEpoch": session_completed["epochId"],
         "missingAgentError": b_error,
         "scheduledPlan": scheduled_id,
         "scheduledEpoch": scheduled["epochId"],

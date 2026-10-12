@@ -162,6 +162,8 @@ pub async fn create_project(
         .await;
     }
 
+    refresh_project_library(&state, &id).await;
+
     let daily_usd_cap = project_limits::store(pool.as_ref(), &id, &payload.caps).await?;
     let item = ProjectSummary {
         id,
@@ -433,6 +435,8 @@ pub async fn update_project(
         .await;
     }
 
+    refresh_project_library(&state, &id).await;
+
     let daily_usd_cap = project_limits::store(pool.as_ref(), &id, &payload.caps).await?;
     let pm = project_team(&state).pm(&id).await?;
     Ok(Json(ProjectSummary {
@@ -448,6 +452,17 @@ pub async fn update_project(
         created_at,
         updated_at: now,
     }))
+}
+
+async fn refresh_project_library(state: &AppState, project_id: &str) {
+    let library = rushdino_agent::library::Library::new(
+        (*state.pool()).clone(),
+        state.config().data_dir.clone(),
+        None,
+    );
+    if let Err(error) = library.refresh_documents(project_id).await {
+        tracing::warn!(project_id, %error, "could not refresh Project Library after folder change");
+    }
 }
 
 pub async fn delete_project(
@@ -575,6 +590,8 @@ pub async fn add_project_folder(
     .bind(&now)
     .execute(pool.as_ref())
     .await?;
+
+    refresh_project_library(&state, &id).await;
 
     let folder = ProjectFolder {
         id: folder_id,

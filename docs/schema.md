@@ -29,6 +29,8 @@ The shared SQLite baseline contains 100 application tables in 20 feature migrati
 
 ## Forward migrations
 
+- [Selected run skills](../crates/common/migrations/20261009100000_run_selected_skills.sql): adds `runtime_runs.selected_skills_json`, defaulting existing runs to an empty selection. Main and Project request admission persist the selected `SKILL.md` instructions, path and SHA-256 hash with the run. Execution reads that captured content rather than a subsequently edited file; public run snapshots expose name/path/hash provenance only. Skill tool loads retain their own content and hash in ordinary tool traces.
+
 - [Workflow names](../crates/common/migrations/20261006043000_workflow_names.sql): preserves existing execution records while updating Workflow identifiers and persisted dispatch metadata.
 - [Remove Library pins](../crates/common/migrations/20261006043001_remove_library_pins.sql): drops only `library_pins`. Documents, approved Specs, historical prompt snapshots and command artifact pins remain intact.
 - [History search](../crates/common/migrations/20261006120000_history_search.sql): adds `messages_fts`, an external-content FTS5 index over `messages.content`, and backfills existing user and agent-session messages. Insert, content-update and delete triggers maintain it in the same transaction as the authoritative message. Conversation cascades remove indexed messages; rollbacks restore both. The index does not index tool-call arguments, thinking, or rich-content fields. Compaction preserves original user and internal-agent messages; `context_summary` and `context_start_id` select the compact working context. Explicit reset/delete still removes the source rows. [conversation_history](../crates/agent/src/tools/conversation_history.rs) owns scoped reads; the index itself grants no access.
@@ -70,3 +72,14 @@ The table audit follows production SQL readers and writers to registered routes,
 ## Historical migration byte compatibility
 
 A local pre-commit application of `20261007090000_shared_project_agent_sessions.sql` contained one additional trailing LF. Its SHA384 checksum is `5b7ebf23038922843de0a3f4ddf984cabb5bc24b3a54dba7e0e9ca90b28a8a58d6969a295b497a8e77dbbfc327190a26`. The migration owner reconstructs those exact historical bytes only when this version already has that recorded checksum and the reconstructed checksum matches. It runs normal SQLx validation with the historical SQL/checksum pair; migration files and database metadata stay unchanged. Fresh databases use canonical migrations. Other whitespace variants, SQL edits, dirty migrations and unknown versions retain normal refusal behavior.
+
+## Workflow deletion
+
+Operator deletion is version-checked and records a `deleted` tombstone in
+`works.reason`; idle drafts become cancelled. Only idle drafts and terminal
+Workflows with no running/unknown attempts or reserved/unknown budget entries
+can be deleted. The same transaction removes `project_workflows` and
+`work_project_context` bindings. Workflow reads, lists and command replay
+exclude tombstones. Revisions, attempts, receipts, events and cost ledgers remain
+for durable audit; existing chat messages and files created by steps are not
+deleted. No table or foreign-key change is required.

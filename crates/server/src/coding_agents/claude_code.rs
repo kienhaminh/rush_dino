@@ -115,7 +115,7 @@ pub(super) async fn run(
                 state,
                 true,
                 format!("Claude Code timed out after {}s", task.timeout_secs),
-            ))
+            ));
         }
         Ok(Err(err)) => return Err(err),
         Ok(Ok(())) => {}

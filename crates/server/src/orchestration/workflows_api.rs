@@ -10,7 +10,14 @@ use axum::{
     http::StatusCode,
     Extension, Json,
 };
+use serde::Deserialize;
 use serde_json::Value;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct DeleteWorkflowRequest {
+    expected_version: u64,
+}
 
 pub(crate) async fn list(
     State(state): State<AppState>,
@@ -37,6 +44,28 @@ pub(crate) async fn get(
         detail["epochId"] = serde_json::json!(epoch_id);
     }
     Ok(Json(detail))
+}
+
+pub(crate) async fn delete(
+    Path(id): Path<String>,
+    State(state): State<AppState>,
+    principal: Option<Extension<AuthenticatedOperator>>,
+    Json(request): Json<DeleteWorkflowRequest>,
+) -> Result<StatusCode, PilotApiError> {
+    let owner = state.orchestration.owner(principal)?;
+    if state.orchestration.graph_ownership.is_none() {
+        return Err(PilotApiError::new(
+            StatusCode::CONFLICT,
+            "dispatcher_owned_elsewhere",
+            "Workflow dispatcher is owned by another server.",
+        ));
+    }
+    state
+        .orchestration
+        .store
+        .graph_delete(&owner, &id, request.expected_version)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 pub(crate) async fn command(
@@ -67,9 +96,59 @@ pub(crate) async fn command(
             "Workflow dispatcher is owned by another server.",
         ));
     }
+    if command.action == GraphAction::Revise {
+        if let Some(graph) = command.graph.as_ref() {
+            let project: Option<String> = sqlx::query_scalar(
+                "SELECT p.project_id FROM work_project_context p \
+                 JOIN works w ON w.work_id=p.work_id WHERE p.work_id=? AND w.owner_id=? AND w.reason <> 'deleted'",
+            )
+            .bind(&id)
+            .bind(&owner)
+            .fetch_optional(state.pool().as_ref())
+            .await
+            .map_err(|error| PilotApiError::Application(error.into()))?
+            .flatten();
+            if let Some(project) = project {
+                super::workflow_specs::admit_for_project(
+                    &state.orchestration.specs(),
+                    &project,
+                    graph,
+                )
+                .await
+                .map_err(PilotApiError::Application)?;
+            } else {
+                let conversation: Option<String> = sqlx::query_scalar(
+                    "SELECT conversation_id FROM works WHERE work_id=? AND owner_id=? AND reason <> 'deleted'",
+                )
+                .bind(&id)
+                .bind(&owner)
+                .fetch_optional(state.pool().as_ref())
+                .await
+                .map_err(|error| PilotApiError::Application(error.into()))?
+                .flatten();
+                if let Some(conversation) = conversation {
+                    let inferred = super::workflow_specs::admit(
+                        state.pool().as_ref(),
+                        &state.orchestration.specs(),
+                        &conversation,
+                        graph,
+                    )
+                    .await
+                    .map_err(PilotApiError::Application)?;
+                    if !graph.specs.is_empty() && inferred.is_some() {
+                        return Err(PilotApiError::Application(
+                            rushdino_common::AppError::Validation(
+                                "revising a Workflow cannot change its Project binding".into(),
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+    }
     let epoch = state
         .orchestration
-        .admission_epoch(command.action)
+        .admission_epoch(command.action, &id)
         .await
         .map_err(PilotApiError::Application)?;
     Ok(Json(

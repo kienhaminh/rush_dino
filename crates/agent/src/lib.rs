@@ -41,6 +41,7 @@ pub mod epoch;
 pub mod experiments;
 pub mod inbox_dispatcher;
 mod inbox_project;
+pub mod input_validation;
 pub mod knowledge_graph;
 pub mod learning_lessons;
 mod learning_review_budget;
@@ -108,10 +109,10 @@ pub use runtime::{
 pub use session_hook::{ChildRunStartParams, RuntimeSessionHook, ToolSessionHook};
 pub use skill_manager::{Skill, SkillManager};
 pub use system_broker::{
-    CodingAgentOutcome, CodingAgentTask, CommandCallContext, InputFieldOption, InputFieldSpec,
-    InputFieldType, InputRequest, InputRequestKind, InputRequestPayload, InputRequestResult,
-    InputRequestSpec, InputRequestStatus, SharedSystemBroker, ShellExecRequest, ShellExecResult,
-    SystemBroker, WorkflowToolContext,
+    CodingAgentOutcome, CodingAgentTask, CommandCallContext, InputFieldCondition, InputFieldOption,
+    InputFieldSpec, InputFieldType, InputFormSection, InputRequest, InputRequestKind,
+    InputRequestPayload, InputRequestResult, InputRequestSpec, InputRequestStatus,
+    SharedSystemBroker, ShellExecRequest, ShellExecResult, SystemBroker, WorkflowToolContext,
 };
 pub use tool_registry::{Tool, ToolRegistry};
 pub use usage_metrics_store::{UsageMetricRow, UsageMetricSnapshot, UsageMetricsStore};

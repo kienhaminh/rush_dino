@@ -34,7 +34,8 @@ const SPEC_SKILLS: [&str; 6] = [
     "project-glossary",
     "spec-verification",
 ];
-const GENERAL_SKILLS: [&str; 13] = [
+const GENERAL_SKILLS: [&str; 14] = [
+    "setup-project-docs",
     "implement",
     "testing",
     "diagnosing-bugs",
@@ -334,12 +335,14 @@ async fn bundled_skills_install_with_suites_and_guide_the_pm() {
             "workflow misses {skill}"
         );
     }
-    for skill in SPEC_SKILLS.iter().chain(&GENERAL_SKILLS) {
-        assert!(
-            prompt.contains(&format!("\n- {skill}: ")),
-            "index misses {skill}: {prompt}"
-        );
-    }
+    assert!(
+        prompt.contains("skill_search") && prompt.contains("skill_load"),
+        "Project can discover bundled skills: {prompt}"
+    );
+    assert!(
+        !prompt.contains("\n- setup-project-docs: "),
+        "installed skills are discovered live rather than frozen into the prompt"
+    );
     assert!(prompt.contains("`specs`") && prompt.contains("`covers`"));
     let main = system_prompt(&h, rushdino_common::models::DESKTOP_CONVERSATION_ID).await;
     assert!(!main.contains("# Project context"));
