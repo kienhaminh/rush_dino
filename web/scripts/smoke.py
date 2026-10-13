@@ -216,6 +216,12 @@ class BrowserLlm(fixture.MockUpstreamHandler):
                 'summary': 'Browser smoke output verified.',
             })}
             finish = 'stop'
+        elif 'web-smoke-task-failure' in content:
+            delta = {'content': '{invalid JSON'}
+            finish = 'stop'
+        elif 'web-smoke-task-success' in content:
+            delta = {'content': json.dumps('web-smoke-task-persisted-output')}
+            finish = 'stop'
         elif 'isolated workflow node' in system:
             delta = {'content': json.dumps('web-smoke-workflow-node-output')}
             finish = 'stop'
@@ -290,7 +296,7 @@ def main():
                 browser_host = 'localhost' if '--localhost' in sys.argv else '127.0.0.1'
                 browser_args = [
                     'bun',
-                    'scripts/smoke-workflows.mjs' if '--workflows' in sys.argv else 'scripts/smoke-browser.mjs',
+                    'scripts/smoke-tasks.mjs' if '--tasks' in sys.argv else 'scripts/smoke-workflows.mjs' if '--workflows' in sys.argv else 'scripts/smoke-browser.mjs',
                     f'http://{browser_host}:{frontend_port}',
                     str(evidence),
                 ]

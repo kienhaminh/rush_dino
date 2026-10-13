@@ -81,3 +81,9 @@ routing below.
 - **Ordinary async inbox replies do not wake Main.** They remain durable inbox rows until Main checks its inbox. Main synthesizes results it has read; there is no automatic follow-up synthesis run for ordinary inbox replies. A follow-up must bind the originating request and serialize with Main, with durable delivery deduplication and restart recovery.
 
 - **Team Activity covers inbox exchanges.** Internal `project_main` coordinator jobs are excluded by provenance before pagination and detail lookup; they remain durable for execution and recovery. Teammate handoffs are still visible. Isolated Workflow agent sessions cannot send team messages; their execution is visible in traces and Background work rather than the communication feed. The web view maps the current team with looping Lottie avatars (including Dino), role tags and directed inbox connections; only processing exchanges animate. Nodes filter the inbox and exchange chips open the latest message in a directed pair. A unified view linking inbox handoffs to runs, Project sessions and Workflow attempts is still missing.
+
+## Agent Tasks
+
+The web Tasks board now creates Project-bound Agent Workflows, edits idle drafts, starts real execution and displays persisted results. Filters run before the list limit; multi-node Workflows open their existing detail. There is no separate task state machine.
+
+- **Factory runs still require bounded handoffs.** Long coding sessions can exhaust the cumulative session reservation; uncertain attempts need trace inspection and explicit reconciliation before continuation. This run also exposed nested macOS sandbox restrictions for full CLI/browser checks. The operator verified the same candidate externally rather than relaxing containment. Split future delivery templates into smaller implementation/check stages with durable evidence handoffs.

@@ -415,7 +415,7 @@ impl GraphDispatcher {
                         .effort
                         .as_ref()
                         .map(|effort| effort.as_str().to_owned()),
-                    token_limit: super::workflow_store::graph::NODE_TOKEN_LIMIT,
+                    token_limit: super::workflow_store::graph::node_token_limit(&launch.node),
                     project_id: project.as_deref(),
                     trace: Some(attempt),
                 }),

@@ -1,6 +1,10 @@
 import { request, segment } from "../../lib/http";
 
 export type WorkflowSummary = {
+  projectId?: string | null;
+  agentIds?: string[];
+  nodeCount?: number;
+  taskEditable?: boolean;
   workflowId: string;
   objective: string;
   state: string;
@@ -80,6 +84,24 @@ export const workflowKeys = {
 };
 
 export const workflowsApi = {
+  tasks: (
+    filters: { projectId: string; agentId: string },
+    signal?: AbortSignal,
+  ) => {
+    const query = new URLSearchParams();
+    if (filters.projectId) query.set("projectId", filters.projectId);
+    if (filters.agentId) query.set("agentId", filters.agentId);
+    return request<{ items: WorkflowSummary[] }>(`/api/workflows?${query}`, {
+      signal,
+    });
+  },
+  create: (body: {
+    commandId: string;
+    expectedVersion: number;
+    projectId: string;
+    graph: WorkflowGraph;
+  }) =>
+    request<{ workflowId: string }>("/api/workflows", { method: "POST", body }),
   list: (signal?: AbortSignal) =>
     request<{ items: WorkflowSummary[] }>("/api/workflows", { signal }),
   get: (id: string, signal?: AbortSignal) =>

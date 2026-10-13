@@ -138,7 +138,7 @@ impl WorkflowStore {
                 && !unavailable.contains("__verify")
                 && !successes.contains_key("__verify")
             {
-                serde_json::from_value(json!({"id":"__verify","capability":"agent","instructions":"Evaluate every success criterion using only the supplied node outputs. Do not assert external actions occurred without evidence. Return ONLY JSON: {\"passed\":true|false,\"criteria\":[{\"criterion\":\"exact criterion text\",\"passed\":true|false,\"evidence\":[{\"nodeId\":\"source node ID\",\"quote\":\"exact nonempty excerpt of that node output\"}]}],\"summary\":\"result or missing evidence\"}.","dependsOn":[],"inputs":[],"outputs":[],"timeoutSeconds":120,"maxAttempts":2})).map_err(|_|StoreError::Corrupt("verification node"))?
+                serde_json::from_value(json!({"id":"__verify","capability":"agent","instructions":"Evaluate every success criterion using only the supplied node outputs. Do not assert external actions occurred without evidence. For each evidence quote copy a short contiguous substring from the source output text exactly, without adding wrapping quotation marks, ellipses or punctuation. The server validates every quote as an exact substring; one supporting quote per criterion is sufficient. Return ONLY JSON: {\"passed\":true|false,\"criteria\":[{\"criterion\":\"exact criterion text\",\"passed\":true|false,\"evidence\":[{\"nodeId\":\"source node ID\",\"quote\":\"exact nonempty excerpt of that node output\"}]}],\"summary\":\"result or missing evidence\"}.","dependsOn":[],"inputs":[],"outputs":[],"timeoutSeconds":120,"maxAttempts":2})).map_err(|_|StoreError::Corrupt("verification node"))?
             } else {
                 continue;
             };
@@ -249,7 +249,7 @@ impl WorkflowStore {
                 provider: rushdino_agent::spend::provider_label(provider).to_owned(),
                 model: launch.model.clone(),
                 subscription: provider.subscription_auth(),
-                prompt_tokens: NODE_TOKEN_LIMIT - NODE_COMPLETION_ESTIMATE,
+                prompt_tokens: node_token_limit(&launch.node) - NODE_COMPLETION_ESTIMATE,
                 completion_tokens: NODE_COMPLETION_ESTIMATE,
             };
             if spend.reserve_tx(&mut tx, &request).await? == Decision::Deny {
@@ -267,13 +267,7 @@ impl WorkflowStore {
         let reservation = ReservationRequest {
             reservation_id: launch.attempt_id.clone(),
             kind: "graph_node".into(),
-            tokens: if launch.node.capability
-                == rushdino_common::orchestration::WorkflowGraphCapability::Function
-            {
-                0
-            } else {
-                NODE_TOKEN_LIMIT
-            },
+            tokens: node_token_limit(&launch.node),
             estimated_cost_usd: (launch.node.capability
                 == rushdino_common::orchestration::WorkflowGraphCapability::Function)
                 .then_some(0.0),
@@ -372,7 +366,7 @@ impl WorkflowStore {
             .map_err(|_| StoreError::Corrupt("spec drift"))?;
         }
         let tokens = usage.map(|(prompt, completion)| prompt.saturating_add(completion));
-        if tokens.is_some_and(|used| used > NODE_TOKEN_LIMIT) {
+        if tokens.is_some_and(|used| used > node_token_limit(&launch.node)) {
             status = "failed";
             error = Some("provider token usage exceeded the attempt reservation".into());
         }

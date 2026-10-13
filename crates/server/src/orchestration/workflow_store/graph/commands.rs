@@ -53,17 +53,39 @@ pub(super) async fn command_tx(
             crate::orchestration::workflow_functions::validate(graph)
                 .map_err(|_| StoreError::invalid("function_unknown"))?;
         }
-        let digest = command_digest(
-            "work_graph",
-            &(command, admission.as_ref().map(|a| a.conversation_id)),
-        )
+        let digest = if admission.as_ref().is_some_and(|a| a.project_id.is_some()) {
+            command_digest(
+                "work_graph_project",
+                &(
+                    command,
+                    admission
+                        .as_ref()
+                        .map(|a| (a.conversation_id, a.project_id, a.project_agent_id)),
+                ),
+            )
+        } else {
+            command_digest(
+                "work_graph",
+                &(command, admission.as_ref().map(|a| a.conversation_id)),
+            )
+        }
         .map_err(|_| StoreError::invalid("invalid_graph_command"))?;
         if command.reason.is_some() && command.action != GraphAction::Pause {
             return Err(StoreError::invalid("unexpected_reason"));
         }
         if let Some(row) = sqlx::query("SELECT r.payload_digest,r.response_json FROM work_command_receipts r JOIN works w ON w.owner_id=r.owner_id AND w.work_id=r.work_id WHERE r.owner_id=? AND r.work_id=? AND r.command_id=? AND w.reason <> 'deleted'")
             .bind(owner).bind(work).bind(&command.command_id).fetch_optional(&mut **tx).await? {
-            if row.get::<String,_>("payload_digest") != digest {return Err(StoreError::conflict("command_content_conflict"));}
+            if row.get::<String,_>("payload_digest") != digest {
+                // Receipts written before atomic Project admission used the unbound digest.
+                let legacy = command_digest("work_graph", &(command, admission.as_ref().map(|a| a.conversation_id)))
+                    .map_err(|_| StoreError::invalid("invalid_graph_command"))?;
+                if admission.as_ref().is_none_or(|a| a.project_id.is_none()) || row.get::<String,_>("payload_digest") != legacy {
+                    return Err(StoreError::conflict("command_content_conflict"));
+                }
+            }
+            if let Some(a) = admission.as_ref().filter(|a| a.project_id.is_some()) {
+                bind_project(tx, work, a, &now_rfc3339_millis()).await?;
+            }
             let mut response: Value=serde_json::from_str(&row.get::<String,_>("response_json")).map_err(|_| StoreError::Corrupt("graph receipt"))?;
             let object=response.as_object_mut().ok_or(StoreError::Corrupt("graph receipt"))?;
             for (stored, current) in [("workId","workflowId"),("workVersion","workflowVersion")] {
@@ -106,6 +128,7 @@ pub(super) async fn command_tx(
             sqlx::query("INSERT INTO works (work_id,owner_id,command_id,request,objective,criteria_json,conversation_id,admission_json,budget_limits_json,deadline_at,state,reason,work_version,event_cursor,revision_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,'queued','draft',1,1,?,?,?)")
                 .bind(work).bind(owner).bind(&command.command_id).bind(&graph.objective).bind(&graph.objective).bind(encode(&graph.criteria)?)
                 .bind(admission.conversation_id).bind(encode(&json!({"kind":"workflow_graph","providerProfileId":admission.provider_profile_id,"model":admission.model,"sourceRunId":admission.source_run_id,"capabilities":graph.nodes.iter().map(|node| node.capability).collect::<std::collections::HashSet<_>>()}))?).bind(encode(&budget())?).bind(deadline).bind(&revision).bind(&at).bind(&at).execute(&mut **tx).await?;
+            bind_project(tx, work, &admission, &at).await?;
             insert_revision(tx, owner, work, &revision, graph).await?;
             events::append_tx(
                 tx,
@@ -265,4 +288,30 @@ pub(super) async fn load_graph(
         return Err(StoreError::Corrupt("graph digest"));
     }
     Ok(graph)
+}
+
+// Binding and command receipt commit together, including recovery of legacy creates.
+async fn bind_project(
+    tx: &mut Transaction<'_, Sqlite>,
+    work: &str,
+    admission: &GraphAdmission<'_>,
+    at: &str,
+) -> Result<(), StoreError> {
+    if let Some(project) = admission.project_id {
+        sqlx::query("INSERT INTO work_project_context (work_id,project_id,agent_id) VALUES (?,?,?) ON CONFLICT(work_id) DO NOTHING")
+            .bind(work).bind(project).bind(admission.project_agent_id).execute(&mut **tx).await?;
+        let row =
+            sqlx::query("SELECT project_id,agent_id FROM work_project_context WHERE work_id=?")
+                .bind(work)
+                .fetch_one(&mut **tx)
+                .await?;
+        if row.get::<String, _>("project_id") != project
+            || row.get::<Option<String>, _>("agent_id").as_deref() != admission.project_agent_id
+        {
+            return Err(StoreError::conflict("command_content_conflict"));
+        }
+        sqlx::query("INSERT OR IGNORE INTO project_workflows (project_id,work_id,created_at) VALUES (?,?,?)")
+            .bind(project).bind(work).bind(at).execute(&mut **tx).await?;
+    }
+    Ok(())
 }

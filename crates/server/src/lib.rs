@@ -372,7 +372,10 @@ pub async fn build_app_with_state(
             "/api/workflow-templates/commands",
             post(orchestration::workflows_api::template_command),
         )
-        .route("/api/workflows", get(orchestration::workflows_api::list))
+        .route(
+            "/api/workflows",
+            get(orchestration::workflows_api::list).post(orchestration::workflows_api::create),
+        )
         .route(
             "/api/workflows/:id",
             get(orchestration::workflows_api::get).delete(orchestration::workflows_api::delete),

@@ -179,6 +179,8 @@ fn command(
 
 fn admission() -> GraphAdmission<'static> {
     GraphAdmission {
+        project_id: None,
+        project_agent_id: None,
         conversation_id: "conversation-a",
         source_run_id: Some("run-a"),
         provider_profile_id: "provider-a",
@@ -870,4 +872,133 @@ async fn workflow_delete_hides_terminal_work_and_preserves_accounting_and_chat_h
             .unwrap(),
         0
     );
+}
+
+#[tokio::test]
+async fn task_project_binding_is_atomic_and_part_of_create_identity() {
+    let (_home, pool, store) = setup().await;
+    let command = command(GraphAction::Create, 0, Some(graph()));
+    let mut bound = admission();
+    bound.project_id = Some("missing-project");
+    assert!(store
+        .graph_command("owner-a", "bound-task", &command, Some(bound), None)
+        .await
+        .is_err());
+    assert!(store.graph_get("owner-a", "bound-task").await.is_err());
+    sqlx::query("INSERT INTO projects(id,name,created_at,updated_at) VALUES('project-a','A','now','now'),('project-b','B','now','now')")
+        .execute(&pool).await.unwrap();
+    let binding = || {
+        let mut a = admission();
+        a.project_id = Some("project-a");
+        a
+    };
+    let created = store
+        .graph_command("owner-a", "bound-task", &command, Some(binding()), None)
+        .await
+        .unwrap();
+    assert_eq!(created["replayed"], false);
+    assert_eq!(
+        store.graph_get("owner-a", "bound-task").await.unwrap()["projectId"],
+        "project-a"
+    );
+    assert_eq!(
+        store
+            .graph_command("owner-a", "bound-task", &command, Some(binding()), None)
+            .await
+            .unwrap()["replayed"],
+        true
+    );
+    let mut changed = binding();
+    changed.project_id = Some("project-b");
+    assert!(store
+        .graph_command("owner-a", "bound-task", &command, Some(changed), None)
+        .await
+        .is_err());
+}
+
+#[tokio::test]
+async fn task_filters_precede_limit_and_use_current_revision_agents() {
+    let (_home, pool, store) = setup().await;
+    sqlx::query(
+        "INSERT INTO projects(id,name,created_at,updated_at) VALUES('project-a','A','now','now')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let mut assigned = graph();
+    assigned.nodes[0].agent_id = Some("old-agent".into());
+    let create = command(GraphAction::Create, 0, Some(assigned.clone()));
+    let mut a = admission();
+    a.project_id = Some("project-a");
+    store
+        .graph_command("owner-a", "old-task", &create, Some(a), None)
+        .await
+        .unwrap();
+    assigned.nodes[0].agent_id = Some("current-agent".into());
+    store
+        .graph_command(
+            "owner-a",
+            "old-task",
+            &command(GraphAction::Revise, 1, Some(assigned)),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    for _ in 0..205 {
+        create_graph(&store, graph()).await;
+    }
+    let all = store.graph_list("owner-a", None).await.unwrap();
+    assert_eq!(all["items"].as_array().unwrap().len(), 200);
+    let filtered = store
+        .graph_list_filtered("owner-a", None, Some("project-a"), Some("current-agent"))
+        .await
+        .unwrap();
+    assert_eq!(filtered["items"].as_array().unwrap().len(), 1);
+    assert_eq!(filtered["items"][0]["workflowId"], "old-task");
+    assert_eq!(filtered["items"][0]["nodeCount"], 4);
+    assert!(store
+        .graph_list_filtered("owner-a", None, None, Some("old-agent"))
+        .await
+        .unwrap()["items"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn task_legacy_receipt_replay_recovers_binding_without_accepting_changes() {
+    let (_home, pool, store) = setup().await;
+    sqlx::query("INSERT INTO projects(id,name,created_at,updated_at) VALUES('project-a','A','now','now'),('project-b','B','now','now')")
+        .execute(&pool).await.unwrap();
+    let create = command(GraphAction::Create, 0, Some(graph()));
+    store
+        .graph_command("owner-a", "legacy-task", &create, Some(admission()), None)
+        .await
+        .unwrap();
+    let mut bound = admission();
+    bound.project_id = Some("project-a");
+    let replay = store
+        .graph_command("owner-a", "legacy-task", &create, Some(bound), None)
+        .await
+        .unwrap();
+    assert_eq!(replay["replayed"], true);
+    assert_eq!(
+        store.graph_get("owner-a", "legacy-task").await.unwrap()["projectId"],
+        "project-a"
+    );
+    let mut changed = admission();
+    changed.project_id = Some("project-b");
+    assert!(store
+        .graph_command("owner-a", "legacy-task", &create, Some(changed), None)
+        .await
+        .is_err());
+    let mut altered = create.clone();
+    altered.graph.as_mut().unwrap().objective = "changed".into();
+    let mut bound = admission();
+    bound.project_id = Some("project-a");
+    assert!(store
+        .graph_command("owner-a", "legacy-task", &altered, Some(bound), None)
+        .await
+        .is_err());
 }

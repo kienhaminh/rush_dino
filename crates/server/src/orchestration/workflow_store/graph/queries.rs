@@ -9,11 +9,23 @@ impl WorkflowStore {
         owner: &str,
         conversation: Option<&str>,
     ) -> Result<Value, StoreError> {
-        let rows=sqlx::query("SELECT w.work_id,w.conversation_id,w.state,w.reason,w.work_version,w.revision_id,w.created_at,w.updated_at,g.graph_json FROM works w JOIN workflow_revisions g ON g.revision_id=w.revision_id WHERE w.owner_id=? AND w.reason <> 'deleted' AND (? IS NULL OR w.conversation_id=?) ORDER BY w.created_at DESC,w.work_id LIMIT 200")
-            .bind(owner).bind(conversation).bind(conversation).fetch_all(&self.pool).await?;
+        self.graph_list_filtered(owner, conversation, None, None)
+            .await
+    }
+
+    pub(crate) async fn graph_list_filtered(
+        &self,
+        owner: &str,
+        conversation: Option<&str>,
+        project: Option<&str>,
+        agent: Option<&str>,
+    ) -> Result<Value, StoreError> {
+        let rows = sqlx::query("SELECT w.work_id,w.conversation_id,w.state,w.reason,w.work_version,w.revision_id,w.created_at,w.updated_at,g.graph_json,p.project_id FROM works w JOIN workflow_revisions g ON g.revision_id=w.revision_id LEFT JOIN work_project_context p ON p.work_id=w.work_id WHERE w.owner_id=? AND w.reason <> 'deleted' AND (? IS NULL OR w.conversation_id=?) AND (? IS NULL OR p.project_id=?) AND (? IS NULL OR EXISTS(SELECT 1 FROM json_each(g.graph_json, '$.nodes') n WHERE json_extract(n.value, '$.agentId')=?)) ORDER BY w.created_at DESC,w.work_id LIMIT 200")
+            .bind(owner).bind(conversation).bind(conversation).bind(project).bind(project).bind(agent).bind(agent).fetch_all(&self.pool).await?;
         let items=rows.into_iter().map(|row| {
             let graph:WorkflowGraph=serde_json::from_str(&row.get::<String,_>("graph_json")).map_err(|_|StoreError::Corrupt("graph"))?;
-            Ok(json!({"workflowId":row.get::<String,_>("work_id"),"objective":graph.objective,"state":row.get::<String,_>("state"),"reason":row.get::<String,_>("reason"),"workflowVersion":row.get::<i64,_>("work_version"),"revisionId":row.get::<String,_>("revision_id"),"conversationId":row.get::<Option<String>,_>("conversation_id"),"createdAt":row.get::<String,_>("created_at"),"updatedAt":row.get::<String,_>("updated_at")}))
+            let agents: std::collections::BTreeSet<_> = graph.nodes.iter().filter_map(|node| node.agent_id.as_deref()).collect();
+            Ok(json!({"projectId":row.get::<Option<String>,_>("project_id"),"agentIds":agents,"nodeCount":graph.nodes.len(),"taskEditable":row.get::<Option<String>,_>("project_id").is_some() && graph.schema_version == 3 && graph.nodes.len() == 1 && graph.nodes[0].capability == rushdino_common::orchestration::WorkflowGraphCapability::AgentSession,"workflowId":row.get::<String,_>("work_id"),"objective":graph.objective,"state":row.get::<String,_>("state"),"reason":row.get::<String,_>("reason"),"workflowVersion":row.get::<i64,_>("work_version"),"revisionId":row.get::<String,_>("revision_id"),"conversationId":row.get::<Option<String>,_>("conversation_id"),"createdAt":row.get::<String,_>("created_at"),"updatedAt":row.get::<String,_>("updated_at")}))
         }).collect::<Result<Vec<_>,StoreError>>()?;
         Ok(json!({"items":items}))
     }

@@ -76,6 +76,8 @@ async fn create_and_start(store: &WorkflowStore, objective: impl Into<String>) -
             &work,
             &create,
             Some(GraphAdmission {
+                project_id: None,
+                project_agent_id: None,
                 conversation_id: CONVERSATION,
                 source_run_id: Some("source-run"),
                 provider_profile_id: "provider-a",

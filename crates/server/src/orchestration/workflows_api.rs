@@ -22,11 +22,97 @@ pub(crate) struct DeleteWorkflowRequest {
 pub(crate) async fn list(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
+    Query(query): Query<WorkflowListQuery>,
 ) -> Result<Json<Value>, PilotApiError> {
     let owner = state.orchestration.owner(principal)?;
     Ok(Json(
-        state.orchestration.store.graph_list(&owner, None).await?,
+        state
+            .orchestration
+            .store
+            .graph_list_filtered(
+                &owner,
+                None,
+                query.project_id.as_deref(),
+                query.agent_id.as_deref(),
+            )
+            .await?,
     ))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct WorkflowListQuery {
+    project_id: Option<String>,
+    agent_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct CreateWorkflowRequest {
+    command_id: String,
+    expected_version: u64,
+    project_id: String,
+    graph: rushdino_common::orchestration::WorkflowGraph,
+}
+
+pub(crate) async fn create(
+    State(state): State<AppState>,
+    principal: Option<Extension<AuthenticatedOperator>>,
+    Json(request): Json<CreateWorkflowRequest>,
+) -> Result<Json<Value>, PilotApiError> {
+    let owner = state.orchestration.owner(principal)?;
+    if request.command_id.trim().is_empty() || request.command_id.len() > 128 {
+        return Err(PilotApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_command_id",
+            "commandId must contain 1 to 128 bytes.",
+        ));
+    }
+    if state.orchestration.graph_ownership.is_none() {
+        return Err(PilotApiError::new(
+            StatusCode::CONFLICT,
+            "dispatcher_owned_elsewhere",
+            "Workflow dispatcher is owned by another server.",
+        ));
+    }
+    let digest = rushdino_common::orchestration::command_digest(
+        "operator_workflow",
+        &(&owner, &request.command_id),
+    )
+    .map_err(|_| {
+        PilotApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_command_id",
+            "Invalid command identity.",
+        )
+    })?;
+    let work = format!("work_{}", &digest[..32]);
+    let conversation = desktop_conversation(&state).await?;
+    let command = GraphCommand {
+        action: GraphAction::Create,
+        command_id: request.command_id,
+        expected_version: request.expected_version,
+        graph: Some(request.graph),
+        reason: None,
+    };
+    let result = state
+        .orchestration
+        .create_project_graph(
+            &work,
+            &command,
+            &conversation,
+            None,
+            &request.project_id,
+            None,
+        )
+        .await
+        .map_err(|error| match error {
+            rushdino_common::AppError::Conflict(code) => {
+                PilotApiError::new(StatusCode::CONFLICT, &code, "Workflow command conflict.")
+            }
+            other => PilotApiError::Application(other),
+        })?;
+    Ok(Json(result))
 }
 
 pub(crate) async fn get(
@@ -98,6 +184,7 @@ pub(crate) async fn command(
     }
     if command.action == GraphAction::Revise {
         if let Some(graph) = command.graph.as_ref() {
+            state.orchestration.validate_graph_agents(graph)?;
             let project: Option<String> = sqlx::query_scalar(
                 "SELECT p.project_id FROM work_project_context p \
                  JOIN works w ON w.work_id=p.work_id WHERE p.work_id=? AND w.owner_id=? AND w.reason <> 'deleted'",

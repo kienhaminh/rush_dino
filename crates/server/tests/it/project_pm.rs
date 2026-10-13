@@ -308,8 +308,9 @@ async fn project_lifecycle_and_request_delivery_are_durable() {
         "automatic model did not reach the provider request"
     );
 
+    // Result synthesis may add runs asynchronously; count admitted requests.
     let project_runs_before_invalid_origin: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM runtime_run_projects WHERE project_id=?")
+        sqlx::query_scalar("SELECT COUNT(*) FROM project_requests WHERE project_id=?")
             .bind(&project_id)
             .fetch_one(h.state.pool().as_ref())
             .await
@@ -332,7 +333,7 @@ async fn project_lifecycle_and_request_delivery_are_durable() {
     );
     assert_eq!(status, StatusCode::BAD_REQUEST, "{wrong_origin}");
     let project_runs_after_invalid_origin: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM runtime_run_projects WHERE project_id=?")
+        sqlx::query_scalar("SELECT COUNT(*) FROM project_requests WHERE project_id=?")
             .bind(&project_id)
             .fetch_one(h.state.pool().as_ref())
             .await

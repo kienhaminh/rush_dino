@@ -64,6 +64,8 @@ pub(crate) enum GraphAction {
 }
 
 pub(crate) struct GraphAdmission<'a> {
+    pub project_id: Option<&'a str>,
+    pub project_agent_id: Option<&'a str>,
     pub conversation_id: &'a str,
     pub source_run_id: Option<&'a str>,
     pub provider_profile_id: &'a str,
@@ -90,6 +92,16 @@ pub(crate) struct GraphCandidate {
 }
 
 pub(crate) const NODE_TOKEN_LIMIT: u64 = 32_768;
+
+pub(crate) fn node_token_limit(node: &rushdino_common::orchestration::WorkflowNode) -> u64 {
+    use rushdino_common::orchestration::WorkflowGraphCapability;
+    match node.capability {
+        WorkflowGraphCapability::Agent => NODE_TOKEN_LIMIT,
+        // A session pays for the accumulated prompt on every tool round.
+        WorkflowGraphCapability::AgentSession => 1_048_576,
+        WorkflowGraphCapability::Function => 0,
+    }
+}
 
 pub(super) fn budget() -> rushdino_common::PilotBudget {
     rushdino_common::PilotBudget {
