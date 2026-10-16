@@ -71,6 +71,15 @@ fn latest_user(body: &Value) -> String {
         .to_owned()
 }
 
+fn first_user(body: &Value) -> String {
+    body["messages"]
+        .as_array()
+        .and_then(|messages| messages.iter().find(|message| message["role"] == "user"))
+        .and_then(|message| message["content"].as_str())
+        .unwrap_or_default()
+        .to_owned()
+}
+
 fn sse(content: &str) -> String {
     let chunk = json!({
         "id": "task-process-test",
@@ -93,6 +102,8 @@ fn node_reply(instructions: &str) -> String {
         json!({"summary":"recovery repaired evidence"}).to_string()
     } else if instructions.contains("recovery-original") {
         json!({"summary":"recovery original evidence"}).to_string()
+    } else if instructions.contains("repair-quoted") {
+        json!({"summary":"\"repair\" anchor *evidence* [kept]"}).to_string()
     } else if instructions.contains("parallel-a") {
         "parallel-a evidence".to_owned()
     } else if instructions.contains("parallel-b") {
@@ -166,6 +177,26 @@ fn plan(request: &Value, planner_call: usize) -> String {
                 "inputSchema":{"type":"object","properties":{},"additionalProperties":false},
                 "outputSchema":{"type":"object","properties":{"summary":{"type":"string"}},"required":["summary"],"additionalProperties":false}}]
         }}).to_string();
+    }
+    if let Some(rest) = title.strip_prefix("repair planner ") {
+        if !phases.is_empty() {
+            return json!({"decision":"complete","summary":"Repaired plan ran.","criteriaEvidence":[{"criterion":task["criteria"][0],"phaseOrdinal":0,"nodeId":"work","quote":"anchor *evidence* [kept]"}]}).to_string();
+        }
+        let schema = if planner_call == 1 || rest == "stays invalid" {
+            json!({"type":"object","properties":{},"additionalProperties":false,"arguments":{}})
+        } else {
+            json!({"type":"object","properties":{},"additionalProperties":false})
+        };
+        let reply = json!({"decision":"continue","processId":"analysis","graph":{
+            "schemaVersion":3,"objective":"Produce repaired evidence","criteria":["Repaired evidence is produced."],"maxConcurrency":1,
+            "nodes":[{"id":"work","capability":"agent","instructions":"repair-quoted evidence","dependsOn":[],"inputs":[],"outputs":[],"timeoutSeconds":60,"maxAttempts":1,
+                "inputSchema":schema,
+                "outputSchema":{"type":"object","properties":{"summary":{"type":"string"}},"required":["summary"],"additionalProperties":false},"arguments":{}}]
+        }}).to_string();
+        if planner_call == 1 && rest == "truncated json" {
+            return reply[..reply.len() - 2].to_owned();
+        }
+        return reply;
     }
     if title == "different generated graph" {
         if phases.is_empty() {
@@ -355,6 +386,7 @@ async fn completions(State(mock): State<Mock>, Json(body): Json<Value>) -> Strin
         .join("\n");
 
     if system.contains("TASK_PROCESS_ROUTER") {
+        let value = serde_json::from_str::<Value>(&first_user(&body)).ok();
         let title = value
             .as_ref()
             .and_then(|value| value["task"]["title"].as_str())
@@ -1075,6 +1107,122 @@ async fn task_routes_by_phase_outcome_pins_process_snapshots_and_cancels_plannin
 }
 
 #[tokio::test]
+async fn malformed_planner_replies_get_one_repair_turn_with_diagnostics() {
+    let home = tempfile::tempdir().unwrap();
+    let mut harness = Harness::start(home.path()).await;
+    let mut evidence = Evidence::new(
+        "task_planner_repair",
+        "task_processes::malformed_planner_replies_get_one_repair_turn_with_diagnostics",
+    );
+    let workspace = home.path().join("workspace");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let project = harness
+        .api
+        .post(
+            "/api/projects",
+            json!({"name":"Planner Repair Project","path":workspace.to_string_lossy()}),
+        )
+        .await;
+    for (title, feedback) in [
+        ("repair planner invalid graph", "schema_keyword_unsupported"),
+        ("repair planner truncated json", "not a valid decision"),
+        ("repair planner stays invalid", "schema_keyword_unsupported"),
+    ] {
+        let created = harness.api.post("/api/tasks", json!({"commandId":title,"expectedVersion":0,"title":title,"request":"Produce repaired evidence.","criteria":["Repaired evidence is produced."],"projectId":project["id"]})).await;
+        let id = created["id"].as_str().unwrap();
+        harness
+            .api
+            .post(
+                &format!("/api/tasks/{id}/commands"),
+                json!({"commandId":"start","expectedVersion":0,"action":"start"}),
+            )
+            .await;
+        let task = wait_for_task_settlement(&harness.api, id).await;
+        let router_requests: Vec<Value> = harness
+            .mock
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|body| first_user(body).contains(id))
+            .cloned()
+            .collect();
+        let repair = router_requests
+            .iter()
+            .find(|body| latest_user(body) != first_user(body))
+            .unwrap_or_else(|| panic!("{title}: planner received no repair turn"));
+        assert!(
+            latest_user(repair).contains(feedback),
+            "{title}: repair turn must carry the rejection diagnostics: {}",
+            latest_user(repair)
+        );
+        assert_eq!(
+            repair["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|message| message["role"] == "assistant")
+                .count(),
+            1,
+            "{title}: repair turn must include the rejected reply"
+        );
+        if title == "repair planner stays invalid" {
+            assert_eq!(task["state"], "needs_attention", "{task}");
+            assert!(
+                task["reason"]
+                    .as_str()
+                    .unwrap()
+                    .contains("schema_keyword_unsupported at graph.nodes[0].inputSchema.arguments"),
+                "a rejected graph must name its diagnostics: {task}"
+            );
+            assert_eq!(
+                router_requests.len(),
+                2,
+                "only one repair turn is allowed per planning call"
+            );
+            let reason: String = sqlx::query_scalar(
+                "SELECT reason FROM task_planner_calls WHERE task_id=? ORDER BY created_at DESC LIMIT 1",
+            )
+            .bind(task["id"].as_str().unwrap())
+            .fetch_one(harness.state.as_ref().unwrap().pool().as_ref())
+            .await
+            .unwrap();
+            assert!(
+                reason.starts_with("Repaired a rejected reply.")
+                    && reason.ends_with("Phase decision could not be accepted."),
+                "the planner call must keep its repair diagnostics: {reason}"
+            );
+        } else {
+            assert_eq!(task["state"], "completed", "{title}: {task}");
+            let child = harness
+                .api
+                .get(&format!(
+                    "/api/workflows/{}",
+                    task["phases"][0]["workflowId"].as_str().unwrap()
+                ))
+                .await;
+            assert!(
+                child["attempts"].as_array().unwrap().iter().any(|attempt| {
+                    attempt["nodeId"] == "work"
+                        && attempt["status"] == "succeeded"
+                        && attempt["output"].as_str().is_some_and(|output| {
+                            serde_json::from_str::<Value>(output).unwrap()["summary"]
+                                == "\"repair\" anchor *evidence* [kept]"
+                        })
+                }),
+                "JSON node output must keep escapes and Markdown characters: {child}"
+            );
+        }
+        evidence.record(title, task);
+    }
+    evidence
+        .snapshot(harness.state.as_ref().unwrap().pool().as_ref())
+        .await;
+    harness.app_server.stop().await;
+    harness.llm_server.stop().await;
+}
+
+#[tokio::test]
 async fn task_router_prompt_example_starts_and_completes_a_child_workflow() {
     let home = tempfile::tempdir().expect("temporary runtime home");
     let mut harness = Harness::start(home.path()).await;
@@ -1111,6 +1259,20 @@ async fn task_router_prompt_example_starts_and_completes_a_child_workflow() {
         )
         .await;
     let task_id = task["id"].as_str().expect("Task ID").to_owned();
+    let agents = harness.api.get("/api/agents").await;
+    let paused_agent = agents["items"]
+        .as_array()
+        .filter(|items| items.len() > 1)
+        .and_then(|items| items.last()?["id"].as_str())
+        .expect("at least two registered agents")
+        .to_owned();
+    sqlx::query("INSERT INTO auto_pause(item_kind,item_id,consecutive_failures,failing_run_ids,paused_reason,paused_at,updated_at) VALUES('agent',?,3,'[]','auto_paused_failures',?,?)")
+        .bind(&paused_agent)
+        .bind(chrono::Utc::now().to_rfc3339())
+        .bind(chrono::Utc::now().to_rfc3339())
+        .execute(harness.state.as_ref().unwrap().pool().as_ref())
+        .await
+        .unwrap();
     let started = harness
         .api
         .post(
@@ -1169,6 +1331,15 @@ async fn task_router_prompt_example_starts_and_completes_a_child_workflow() {
         .collect::<Vec<_>>()
         .join("\n");
     let router_input: Value = serde_json::from_str(&latest_user(&router_request)).unwrap();
+    assert!(
+        !router_input["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|agent| agent["id"] == paused_agent.as_str()),
+        "the planner must not be offered an auto-paused agent: {}",
+        router_input["agents"]
+    );
     let prompt_example = router_prompt_example(&system, &router_input);
     assert_eq!(
         child["graph"]["nodes"][0]["capability"],
@@ -1554,9 +1725,6 @@ async fn task_cost_is_counted_without_a_usd_budget() {
         )
         .await;
     assert_eq!(status, reqwest::StatusCode::UNPROCESSABLE_ENTITY, "{error}");
-    harness.app_server.stop().await;
-    harness.llm_server.stop().await;
-}
 
     harness
         .api
@@ -1586,3 +1754,6 @@ async fn task_cost_is_counted_without_a_usd_budget() {
         "settled cost replaces its estimate: {spent}"
     );
 
+    harness.app_server.stop().await;
+    harness.llm_server.stop().await;
+}

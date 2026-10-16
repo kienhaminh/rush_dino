@@ -208,7 +208,7 @@ impl WorkflowStore {
                         arguments: json!({}),
                     }
                 } else {
-                    serde_json::from_value(json!({"id":"__verify","capability":"agent","instructions":"Evaluate every success criterion using only the supplied node outputs. Do not assert external actions occurred without evidence. For each evidence quote copy a short contiguous substring from the source output text exactly, without adding wrapping quotation marks, ellipses or punctuation. The server validates every quote as an exact substring; one supporting quote per criterion is sufficient. Return ONLY JSON: {\"passed\":true|false,\"criteria\":[{\"criterion\":\"exact criterion text\",\"passed\":true|false,\"evidence\":[{\"nodeId\":\"source node ID\",\"quote\":\"exact nonempty excerpt of that node output\"}]}],\"summary\":\"result or missing evidence\"}.","dependsOn":[],"inputs":[],"outputs":[],"timeoutSeconds":120,"maxAttempts":2})).map_err(|_|StoreError::Corrupt("verification node"))?
+                    serde_json::from_value(json!({"id":"__verify","capability":"agent","instructions":"Evaluate every success criterion using only the supplied node outputs. Do not assert external actions occurred without evidence. Mark a criterion passed:false when no output shows it; never quote the criterion text itself. Judge only the listed criteria, not the wider Task; the top-level passed is true exactly when every listed criterion passed. For each evidence quote copy a short contiguous substring from the source output text exactly, without adding wrapping quotation marks, ellipses or punctuation. The server validates every quote as an exact substring; one supporting quote per criterion is sufficient. Return ONLY JSON: {\"passed\":true|false,\"criteria\":[{\"criterion\":\"exact criterion text\",\"passed\":true|false,\"evidence\":[{\"nodeId\":\"source node ID\",\"quote\":\"exact nonempty excerpt of that node output\"}]}],\"summary\":\"result or missing evidence\"}.","dependsOn":[],"inputs":[],"outputs":[],"timeoutSeconds":120,"maxAttempts":2})).map_err(|_|StoreError::Corrupt("verification node"))?
                 }
             } else {
                 continue;
@@ -892,12 +892,13 @@ pub(super) async fn system_pause(
 
 // Semantic quality remains model-assessed. Every cited excerpt must nevertheless
 // be traceable to the immutable output supplied to this verification attempt.
+// The per-criterion verdicts decide: models often set the overall flag from the
+// whole Task rather than this Workflow's criteria, contradicting their own items.
 pub(super) fn verification_passed(raw: &str, criteria: &[String], inputs: &Value) -> bool {
     let Ok(value) = serde_json::from_str::<Value>(raw) else {
         return false;
     };
     !criteria.is_empty()
-        && value["passed"] == true
         && value["summary"]
             .as_str()
             .is_some_and(|s| !s.trim().is_empty())
@@ -945,10 +946,41 @@ fn criterion_verified(items: &[Value], criterion: &str, inputs: &Value) -> bool 
                             };
                             inputs["outputs"][node]
                                 .as_str()
-                                .is_some_and(|output| output.contains(quote))
+                                .is_some_and(|output| quote_found(output, quote))
                         })
                 })
         })
         .count()
         == 1
+}
+
+/// Whether `quote` appears in a node output, ignoring case and whitespace runs. A JSON output
+/// is also searched through its decoded string values, so quotes need not repeat its escapes.
+pub(crate) fn quote_found(output: &str, quote: &str) -> bool {
+    fn normalize(text: &str) -> String {
+        text.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase()
+    }
+    fn strings(value: &Value, out: &mut Vec<String>) {
+        match value {
+            Value::String(text) => out.push(text.clone()),
+            Value::Array(items) => items.iter().for_each(|item| strings(item, out)),
+            Value::Object(fields) => fields.values().for_each(|field| strings(field, out)),
+            _ => {}
+        }
+    }
+    let quote = normalize(quote);
+    if quote.is_empty() {
+        return false;
+    }
+    if normalize(output).contains(&quote) {
+        return true;
+    }
+    serde_json::from_str::<Value>(output).is_ok_and(|value| {
+        let mut values = Vec::new();
+        strings(&value, &mut values);
+        values.iter().any(|text| normalize(text).contains(&quote))
+    })
 }

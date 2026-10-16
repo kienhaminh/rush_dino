@@ -381,10 +381,12 @@ fn select_workflow_session_tool_names(
         if BLOCKED_TOOLS.contains(&name.as_str()) {
             continue;
         }
+        // The epoch tool digest already matches the live registry, so a missing
+        // name was never registered (for example a disabled knowledge graph).
+        // Dropping it narrows authority and keeps bundled agents runnable.
         if name != "tool_search" && !available.contains(name) {
-            return Err(AppError::Validation(format!(
-                "workflow agent tool is unavailable: {name}"
-            )));
+            tracing::info!(tool = %name, "workflow agent tool is not registered; skipping");
+            continue;
         }
         if !allowed.iter().any(|candidate| candidate == name) {
             allowed.push(name.clone());

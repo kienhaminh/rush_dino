@@ -645,6 +645,50 @@ fn verification_requires_quotes_from_the_supplied_output() {
     ));
 }
 
+#[test]
+fn verification_follows_the_evidenced_criteria_not_a_contradicting_overall_flag() {
+    let criteria = vec!["Gap reported".to_owned()];
+    let inputs = json!({"outputs":{"check":"The no-modifications gap remains."}});
+    let mut verdict = json!({"passed":false,"summary":"Gap stays open","criteria":[{"criterion":"Gap reported","passed":true,"evidence":[{"nodeId":"check","quote":"The no-modifications gap remains."}]}]});
+    assert!(super::dispatch::verification_passed(
+        &verdict.to_string(),
+        &criteria,
+        &inputs
+    ));
+    verdict["criteria"][0]["passed"] = json!(false);
+    verdict["passed"] = json!(true);
+    assert!(!super::dispatch::verification_passed(
+        &verdict.to_string(),
+        &criteria,
+        &inputs
+    ));
+}
+
+#[test]
+fn verification_quotes_tolerate_case_spacing_and_json_escapes_but_not_new_words() {
+    let criteria = vec!["Gap reported".to_owned()];
+    let inputs = json!({"outputs":{"check":"{\"summary\":\"The required\\nevidence is \\\"missing\\\".\"}"}});
+    let verdict = |quote: &str| {
+        json!({"passed":true,"summary":"Ready","criteria":[{"criterion":"Gap reported","passed":true,"evidence":[{"nodeId":"check","quote":quote}]}]}).to_string()
+    };
+    for quote in [
+        "the required evidence",
+        "The  required\nevidence",
+        "evidence is \"missing\"",
+    ] {
+        assert!(
+            super::dispatch::verification_passed(&verdict(quote), &criteria, &inputs),
+            "{quote}"
+        );
+    }
+    for quote in ["the required proof", "No Project files are modified."] {
+        assert!(
+            !super::dispatch::verification_passed(&verdict(quote), &criteria, &inputs),
+            "{quote}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn operator_can_discard_unknown_content_result_without_erasing_usage() {
     let (_home, _pool, store) = setup().await;

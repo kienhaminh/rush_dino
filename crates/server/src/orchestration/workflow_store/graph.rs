@@ -2,6 +2,7 @@
 mod commands;
 mod delivery;
 mod dispatch;
+pub(crate) use dispatch::quote_found;
 mod kill_switch;
 mod queries;
 
