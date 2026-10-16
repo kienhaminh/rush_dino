@@ -55,22 +55,27 @@ Create and start durable Workflows through the `workflow` tool; the CLI is for i
 
 ## Configure (credential flags)
 
-Set API keys and tokens non-interactively. Multiple flags can be combined in one command.
+Set API keys and add provider profiles non-interactively. Multiple key flags can be combined in one command.
 
-| Flag | Credential set |
-|------|----------------|
+| Flag | Effect |
+|------|--------|
 | `--openai-key <key>` | OpenAI API key |
 | `--anthropic-key <key>` | Anthropic API key |
 | `--brave-api-key <key>` | Brave Search API key |
 | `--gemini-key <key>` | Google Gemini API key |
+| `--typesafe-key <key>` | TypeSafe API key, so Jev picks the model and effort of each message |
+| `--provider <ollama\|openai\|anthropic\|openrouter>` | Add a provider profile; with `--model`, `--base-url`, `--name` and `--api-key-stdin` |
+
+The first profile added becomes the chat choice. Restart the server (`rushdino restart`) for changes to take effect.
 
 Configure Telegram connections and the bot token in the native app's Telegram settings.
 
 Example:
 ```bash
 rushdino configure --openai-key sk-... --anthropic-key ant-...
+rushdino configure --provider ollama --model qwen3:8b
 ```
-Output: `✔ Credentials saved.`
+Output: `✔ Credentials saved.` / `✔ Added provider profile ...`
 
 > **Security policy:** Agents cannot read credential files directly (`credentials.toml`, `.env`).
 > All credential management must go through `rushdino configure`. The CLI writes to the

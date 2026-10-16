@@ -1,0 +1,141 @@
+//! A server reached only over SSH can be set up with the CLI alone: `init`
+//! turns the browser workspace on or off, and `configure` adds provider
+//! profiles and keys without a terminal. Writes
+//! `$CARGO_TARGET_TMPDIR/headless_setup.json`.
+//!
+//! Failure modes this guards:
+//! - `init --web` / `--no-web` does not change `web.enabled`;
+//! - a profile is written without being selected for chat, so nothing runs;
+//! - an API key lands in `config.toml` instead of `credentials.toml`;
+//! - `configure` without a terminal hangs on a prompt instead of failing.
+use std::{
+    io::Write,
+    path::Path,
+    process::{Command, Output, Stdio},
+};
+
+use rushdino_common::{config::Provider, AppConfig, CredentialsConfig};
+use serde_json::json;
+
+fn rushdino(home: &Path, args: &[&str], stdin: Option<&str>) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rushdino"))
+        .env("RUSHDINO_HOME", home)
+        .env("RUSHDINO_ASSETS_BASE", "http://127.0.0.1:9")
+        .args(args)
+        .stdin(if stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run rushdino");
+    if let Some(input) = stdin {
+        child
+            .stdin
+            .take()
+            .expect("stdin")
+            .write_all(input.as_bytes())
+            .expect("write stdin");
+    }
+    child.wait_with_output().expect("rushdino output")
+}
+
+fn config(home: &Path) -> AppConfig {
+    AppConfig::load_from_path(&home.join("config.toml")).expect("load config")
+}
+
+#[test]
+fn cli_sets_up_a_headless_server() {
+    let home = tempfile::tempdir().expect("home");
+    let home = home.path();
+    let mut transcript = Vec::new();
+    let mut step = |args: &[&str], stdin: Option<&str>| {
+        let output = rushdino(home, args, stdin);
+        transcript.push(json!({
+            "args": args,
+            "code": output.status.code(),
+            "stdout": String::from_utf8_lossy(&output.stdout),
+            "stderr": String::from_utf8_lossy(&output.stderr),
+        }));
+        output
+    };
+
+    let output = step(&["init", "--web"], None);
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("http://127.0.0.1:28848"));
+    assert!(config(home).web.enabled);
+
+    let output = step(&["configure"], None);
+    assert!(!output.status.success(), "configure waited for a terminal");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--provider"));
+
+    let output = step(
+        &["configure", "--provider", "ollama", "--model", "qwen3:8b"],
+        None,
+    );
+    assert!(output.status.success(), "{output:?}");
+    let saved = config(home);
+    let ollama = &saved.profiles[0];
+    assert_eq!(ollama.provider_kind, Provider::Ollama);
+    assert_eq!(ollama.default_model, "qwen3:8b");
+    assert_eq!(
+        saved
+            .chat_model_choice
+            .as_ref()
+            .map(|c| c.profile_id.as_str()),
+        Some(ollama.id.as_str())
+    );
+
+    let output = step(&["configure", "--provider", "openai"], None);
+    assert!(!output.status.success(), "OpenAI profile without a key");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--api-key-stdin"));
+
+    let output = step(
+        &["configure", "--provider", "openai", "--api-key-stdin"],
+        Some("sk-headless-e2e\n"),
+    );
+    assert!(output.status.success(), "{output:?}");
+    let output = step(&["configure", "--typesafe-key", "ts-headless-e2e"], None);
+    assert!(output.status.success(), "{output:?}");
+
+    let saved = config(home);
+    let openai = saved
+        .profiles
+        .iter()
+        .find(|p| p.provider_kind == Provider::OpenAI)
+        .expect("OpenAI profile");
+    assert_eq!(
+        saved
+            .chat_model_choice
+            .as_ref()
+            .map(|c| c.profile_id.as_str()),
+        Some(ollama.id.as_str()),
+        "a later profile replaced the chat choice"
+    );
+    let credentials =
+        CredentialsConfig::load_from_path(&home.join("credentials.toml")).expect("credentials");
+    assert_eq!(
+        credentials.profiles[&openai.id].api_key.as_deref(),
+        Some("sk-headless-e2e")
+    );
+    assert_eq!(
+        credentials.typesafe_api_key.as_deref(),
+        Some("ts-headless-e2e")
+    );
+    let config_text = std::fs::read_to_string(home.join("config.toml")).expect("config text");
+    assert!(!config_text.contains("sk-headless-e2e"));
+    assert!(!config_text.contains("active_provider"));
+
+    let output = step(&["init", "--no-web"], None);
+    assert!(output.status.success(), "{output:?}");
+    assert!(!config(home).web.enabled);
+    assert_eq!(config(home).profiles.len(), 2, "init dropped profiles");
+
+    std::fs::write(
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join("headless_setup.json"),
+        serde_json::to_vec_pretty(&transcript).expect("transcript"),
+    )
+    .expect("write transcript");
+}

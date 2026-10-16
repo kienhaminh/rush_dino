@@ -16,7 +16,7 @@ those sources of truth.
 | Boundary | Owns |
 | --- | --- |
 | macOS app | Operator interaction, server launch, authenticated transport |
-| Local web app | React operator interaction; loopback gateway signs HTTP requests without exposing HMAC credentials to browser code |
+| Local web app | React operator interaction; the server's web listener or the loopback dev gateway admits same-origin requests as the operator without exposing HMAC credentials to browser code |
 | Server | HTTP/WebSocket adapters, provider resolution, Workflow dispatch/store, Telegram gateway |
 | Agent runtime | Turns, conversation completion, queues, cron lifecycle, Epochs, spend, tools, Library, Specs, learning and Trials |
 | Providers | LLM transports, model catalog/tiers and subscription quotas |
@@ -50,6 +50,12 @@ and signs requests to an explicitly selected local Rust server. Browser requests
 must pass Host and Origin checks before receiving operator authority. The gateway
 reads credentials only from an explicitly selected runtime home or environment;
 it does not launch another runtime or manage the desktop process.
+
+For headless installs the server embeds the built bundle and serves it on its own
+listener (`web.enabled`, default `127.0.0.1:28848`) with the same Host/Origin
+checks, admitting `/api/*` calls as the operator. It binds only loopback or
+Tailscale addresses; `tailscale serve` publishes it to the tailnet and Funnel
+requests are refused ([ADR 0028](docs/adr/0028-server-hosts-the-browser-workspace.md)).
 
 The web Project follows the native Overview, Workflows, Library and Activity
 sections. Specs use the existing revision lifecycle: agents draft and submit,
@@ -466,7 +472,9 @@ and `machine.usage` serve app/Agent reviews; disk-wide `machine.scan` and
 The app bundles `rushdino-server` and `rushdino-supervisor`, selects a loopback
 port and creates a per-launch HMAC secret. Its server stops with the app.
 `rushdino start` runs the server as a launchd/systemd service, default port
-`28847`, outliving the app. Without config, the server binds loopback.
+`28847`, outliving the app. Without config, the server binds loopback. On Linux
+it is a systemd user unit; `start` enables lingering so it survives logout and
+boots without a session.
 
 State lives in `~/.rushdino` or `RUSHDINO_HOME`: config, separate credentials,
 SQLite, instruction/memory files, Agents, skills, Documents, workspaces, logs

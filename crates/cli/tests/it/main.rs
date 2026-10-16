@@ -9,6 +9,7 @@ mod command_discovery;
 mod contained_process;
 mod desktop_traces;
 mod execution_recovery;
+mod headless_setup;
 mod kill_switch_cli;
 mod legacy_config;
 mod machine_health;

@@ -1,5 +1,7 @@
 # Local web workspace
 
+On a headless server you do not need this gateway: `rushdino init --web` makes the server serve the bundle it embeds (see the root README and [ADR 0028](../docs/adr/0028-server-hosts-the-browser-workspace.md)). The gateway below is for frontend development and for a backend the desktop app launched.
+
 The web app uses Bun 1.4.2 or newer. Install its dependencies, build the React app, then start the local gateway:
 
 ```sh

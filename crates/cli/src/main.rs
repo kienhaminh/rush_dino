@@ -2,6 +2,7 @@ mod api_client;
 mod commands;
 mod journal;
 mod service;
+mod tailscale;
 
 use clap::{Parser, Subcommand};
 
@@ -16,7 +17,7 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Command {
-    Init,
+    Init(commands::init::InitArgs),
     Start {
         #[arg(short, long)]
         foreground: bool,
@@ -66,7 +67,7 @@ async fn run() -> Result<()> {
     let cli = Cli::parse();
 
     match cli.command {
-        Command::Init => commands::init::run().await,
+        Command::Init(args) => commands::init::run(args).await,
         Command::Start { foreground } => commands::start::run(foreground).await,
         Command::Stop => commands::stop::run().await,
         Command::Restart => {

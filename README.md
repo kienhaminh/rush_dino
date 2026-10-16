@@ -35,18 +35,23 @@ Install:
 curl -fsSL https://raw.githubusercontent.com/kienhaminh/rush_dino/main/scripts/install.sh | bash
 ```
 
-From a source checkout, `./scripts/install.sh` builds and installs the CLI instead. Then:
+From a source checkout, `./scripts/install.sh` builds and installs the CLI instead (with Bun installed it also builds the web UI into the binary). Then:
 
 ```bash
-rushdino init
+rushdino init --web --tailscale   # or --no-web; on a terminal, init asks
+rushdino configure --provider anthropic --api-key-stdin < key.txt
+rushdino configure --typesafe-key <key>   # optional: Jev picks the model of each message
 rushdino start              # add --foreground to stay attached
 ```
+
+`rushdino configure` with no arguments asks for a provider on a terminal; `--provider ollama --model <name>` needs no key. `--web` serves the browser workspace on `127.0.0.1:28848`. `--tailscale` also publishes it to your tailnet as `https://<machine>.<tailnet>.ts.net/` through `tailscale serve`; it needs MagicDNS and HTTPS certificates enabled for the tailnet. The workspace has no login of its own, so restrict who reaches the machine with Tailscale ACLs; Funnel requests are refused ([ADR 0028](docs/adr/0028-server-hosts-the-browser-workspace.md)). On Linux, `rushdino start` installs a systemd user service and enables lingering so it keeps running after you log out.
 
 ## CLI
 
 | Command | Purpose |
 | --- | --- |
-| `rushdino init` | Create the runtime home and config |
+| `rushdino init [--web \| --no-web] [--tailscale]` | Create the runtime home and config; choose whether to host the web UI |
+| `rushdino configure` | Add a provider profile or API keys |
 | `rushdino start` / `stop` / `restart` / `status` | Control the local server |
 | `rushdino health`, `rushdino doctor` | Check the running system |
 | `rushdino workflow` | List, inspect, pause, resume, cancel or retry workflows |

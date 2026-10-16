@@ -33,7 +33,12 @@ pub async fn run(foreground: bool) -> Result<()> {
     )?;
 
     println!("\n🚀 RushDino started as system service!");
-    println!("Web UI: http://{}:{}", config.host, config.port);
+    if config.web.enabled {
+        println!("Web UI: http://{}:{}", config.web.host, config.web.port);
+        for host in &config.web.allowed_hosts {
+            println!("        https://{host}/");
+        }
+    }
     println!("Log: {}", log_path.display());
     Ok(())
 }

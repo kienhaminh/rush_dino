@@ -32,11 +32,14 @@ mod system_broker;
 mod telegram;
 mod trace_retention;
 mod usage_pricing;
+pub mod web_host;
 pub mod ws;
 
 use std::sync::Arc;
 
 use sqlx::SqlitePool;
+
+use std::future::IntoFuture;
 
 use axum::{
     middleware as axum_middleware,
@@ -642,6 +645,21 @@ pub async fn run_server() -> Result<()> {
     let listener = TcpListener::bind(&addr).await?;
     tracing::info!("rushdino server listening on http://{addr}");
 
+    let web = if config.web.enabled {
+        let web_app = web_host::router(app.clone(), &config.web)?;
+        let web_addr = format!("{}:{}", config.web.host, config.web.port);
+        let web_listener = TcpListener::bind(&web_addr).await?;
+        if config.web.assets_dir.is_none() && !web_host::has_embedded_assets() {
+            tracing::warn!(
+                "web.enabled is set but this build embeds no frontend; set web.assets_dir"
+            );
+        }
+        tracing::info!("browser workspace listening on http://{web_addr}");
+        Some((web_listener, web_app))
+    } else {
+        None
+    };
+
     let asset_home = init::default_home_dir();
     tokio::spawn(async move {
         if let Err(e) = asset_sync::sync_bundled_assets(&asset_home).await {
@@ -649,10 +667,15 @@ pub async fn run_server() -> Result<()> {
         }
     });
 
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-        .map_err(|e| AppError::Agent(format!("server error: {e}")))
+    let api = axum::serve(listener, app).with_graceful_shutdown(shutdown_signal());
+    let served = match web {
+        Some((web_listener, web_app)) => {
+            let web = axum::serve(web_listener, web_app).with_graceful_shutdown(shutdown_signal());
+            tokio::try_join!(api.into_future(), web.into_future()).map(|_| ())
+        }
+        None => api.await,
+    };
+    served.map_err(|e| AppError::Agent(format!("server error: {e}")))
 }
 
 async fn log_runtime(
