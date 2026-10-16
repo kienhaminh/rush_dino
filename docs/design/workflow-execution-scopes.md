@@ -8,6 +8,11 @@ Cập nhật định hướng 2026-10-15: [Workflow gồm các script thực thi
 chốt mô hình node chạy script; coding-agent session do script gọi. Hướng này thay
 thế đề xuất capability `coding_agent` trực tiếp trong node ở tài liệu dưới; các
 ràng buộc scope, evidence, lifecycle và nhóm bước kế tiếp vẫn được giữ.
+
+Cập nhật 2026-10-16: [ADR 0033](../adr/0033-remove-resource-budgets.md) đã bỏ mọi
+budget chi phí và token. Các phần dưới nói về budget của root bao trùm scope con
+hay reserve/settle tại leaf không còn áp dụng; scope chỉ còn giới hạn attempt,
+số node, kích thước và thời gian chạy.
 Thiết kế mới cũng chốt hai chế độ fixed/adaptive do PM tạo, lựa chọn quy trình
 theo ý người dùng, version có thể duyệt/tái sử dụng và validator bắt buộc cho
 từng node lẫn toàn workflow. Phần mô tả lịch sử bên dưới không có nghĩa node mới

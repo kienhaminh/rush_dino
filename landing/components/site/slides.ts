@@ -59,8 +59,8 @@ export const SLIDES: SlideMeta[] = [
     label: "Tokens",
     narration: [
       "I reuse what I've already read, so each task needs fewer tokens.",
-      "Long chats get trimmed down so they don't eat your budget.",
-      "And a daily cap stops spending where you set it.",
+      "Long chats get trimmed down so they don't keep growing.",
+      "And every call logs what it cost, so you can see where it went.",
     ],
   },
   {

@@ -114,7 +114,7 @@ adapters currently support Claude Code and Pi; other CLIs require an adapter.
 - **A rebuilt web bundle blanks open tabs.** After `web/dist` was rebuilt, navigating to `#/workflows` in an open tab failed to load the old lazy chunk and rendered an empty page. Add a route error boundary that offers reload.
 
 
-- **Factory runs still require bounded handoffs.** Long coding sessions can exhaust the cumulative session reservation; uncertain attempts need trace inspection and explicit reconciliation before continuation. This run also exposed nested macOS sandbox restrictions for full CLI/browser checks. The operator verified the same candidate externally rather than relaxing containment. Split future delivery templates into smaller implementation/check stages with durable evidence handoffs.
+- **Factory runs still require bounded handoffs.** Uncertain attempts from long coding sessions need trace inspection and explicit reconciliation before continuation. This run also exposed nested macOS sandbox restrictions for full CLI/browser checks. The operator verified the same candidate externally rather than relaxing containment. Split future delivery templates into smaller implementation/check stages with durable evidence handoffs.
 
 ## Server API
 

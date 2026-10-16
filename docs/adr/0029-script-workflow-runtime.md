@@ -1,7 +1,10 @@
 # PM-managed fixed and adaptive script Workflows
 
 Status: accepted. Extends ADR 0028 for schemaVersion 4 execution; legacy graphs
-and phase recovery retain their existing contracts.
+and phase recovery retain their existing contracts. Amended by
+[ADR 0033](0033-remove-resource-budgets.md): cumulative planning reservations no
+longer exist; batch count, graph size, node duration and retry limits still bound
+adaptive execution.
 
 A Workflow is a process of scripts, with either a fixed approved graph or
 adaptive batches discovered from results. PM can author catalog drafts through

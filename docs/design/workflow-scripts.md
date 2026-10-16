@@ -2,6 +2,10 @@
 
 Ngày: 2026-10-15. Trạng thái: **đã nối vào runtime schemaVersion 4; xem [ADR 0029](../adr/0029-script-workflow-runtime.md) và các kiểm thử tích hợp script_workflows**.
 
+Cập nhật 2026-10-16: [ADR 0033](../adr/0033-remove-resource-budgets.md) đã bỏ mọi
+budget chi phí và token. Những chỗ dưới đây nói về budget hay reserve/settle chi
+phí không còn áp dụng; chi phí chỉ được ghi theo trace span.
+
 ## Mô hình đích
 
 Workflow có hai chế độ thực thi: **cố định** và **linh hoạt**. Cả hai tổ chức

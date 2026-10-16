@@ -381,7 +381,7 @@ Temperament is assigned once. Model choice stays within the run's provider:
 | Delegated/inbox Agent | Catalog-validated pinned model, then `model_tier`, then run model; synchronous delegates inherit the parent provider |
 | Project Main | Request's persisted profile/model/effort; Auto routes within that profile |
 | Legacy Project PM inbox | Pinned model, then request model; ignores tier |
-| Workflow node | Workflow's bound profile/model, with Jev routing within that profile before reservation |
+| Workflow node | Workflow's bound profile/model, with Jev routing within that profile |
 
 Tiers are `fast`, `balanced` and `deep`; local profiles use their own model for
 all tiers. See [`model_choice`](crates/agent/src/model_choice.rs).

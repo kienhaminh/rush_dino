@@ -47,7 +47,8 @@ impl From<rushdino_common::AppError> for StoreError {
     fn from(error: rushdino_common::AppError) -> Self {
         match error {
             rushdino_common::AppError::Db(error) => Self::Unavailable(*error),
-            _ => Self::Corrupt("spend ledger"),
+            // Only the pause trace span converts here; see workflow_trace::record_pause_tx.
+            _ => Self::Corrupt("workflow pause trace"),
         }
     }
 }

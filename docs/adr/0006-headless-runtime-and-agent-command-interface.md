@@ -1,6 +1,6 @@
 # Agents compose documented commands with JEV selecting bounded next steps
 
-Status: accepted; amended by ADR 0016, which removes command approvals: no `approval` scope, `approvalRequired` grant rule or durable approval waits. The contract field `approval` is `authority`.
+Status: accepted; amended by ADR 0016, which removes command approvals: no `approval` scope, `approvalRequired` grant rule or durable approval waits. The contract field `approval` is `authority`. Also amended by [ADR 0033](0033-remove-resource-budgets.md), which removes spend and token budgets: the Project budgets, budget allocation and budget exhaustion described below no longer exist.
 
 ## Context
 

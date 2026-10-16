@@ -259,13 +259,13 @@ impl OrchestrationService {
                     "Task phase history exceeds the planning input limit.".into(),
                 ));
             }
-            // One token per input byte is deliberately conservative, including unknown usage.
-            let reservation =
+            // Recorded upper bound for the call: one token per input byte plus the reply limit.
+            let planned_tokens =
                 input.len() as u64 + ROUTER_PROMPT.len() as u64 + u64::from(MAX_ROUTER_TOKENS);
             super::task::ensure_settled_task_children(&mut tx, owner, task_id).await?;
             let now = chrono::Utc::now().to_rfc3339();
             sqlx::query("INSERT INTO task_planner_calls(call_id,owner_id,task_id,phase_id,stage,request_json,planned_tokens,state,created_at,updated_at) VALUES(?,?,?,?,?,?,?,'planning',?,?)")
-                .bind(&call_id).bind(owner).bind(task_id).bind(phase_id).bind(stage).bind(&input).bind(reservation as i64).bind(&now).bind(&now).execute(&mut *tx).await?;
+                .bind(&call_id).bind(owner).bind(task_id).bind(phase_id).bind(stage).bind(&input).bind(planned_tokens as i64).bind(&now).bind(&now).execute(&mut *tx).await?;
             tx.commit().await?;
             let mut response = self.call_task_router(task, &call_id, input.clone()).await;
             let mut repaired = None;
