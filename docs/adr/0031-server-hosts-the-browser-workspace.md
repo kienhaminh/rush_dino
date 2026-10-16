@@ -21,11 +21,14 @@ reached over SSH or Tailscale had no web UI.
   same-origin or none; writes need a same-origin `Origin`. Admitted `/api/*`
   requests lose any `Authorization` or task token and run as the operator, as a
   signed gateway request does. The API listener keeps requiring HMAC when enabled.
-- **Tailscale is the login.** The workspace has no login of its own. It binds only
-  loopback or Tailscale addresses, and `rushdino init --web --tailscale` adds the
-  machine's MagicDNS name to `web.allowed_hosts` and runs
-  `tailscale serve --bg --https=443 http://127.0.0.1:<port>`. Tailscale Serve keeps
-  the browser's `Host`; requests marked `Tailscale-Funnel-Request` are refused, so
+- **Tailscale is the login, and the only way in.** The workspace has no login of
+  its own. `rushdino init --web` refuses to turn it on unless `tailscale` runs and
+  the machine has a MagicDNS name; it then adds that name to `web.allowed_hosts`
+  and runs `tailscale serve --bg --https=443 http://127.0.0.1:<port>`. There is no
+  loopback-only mode for remote use: an SSH tunnel would work, but it leaves each
+  operator to get forwarding and ports right, so the CLI does not offer it. The
+  listener binds only loopback or Tailscale addresses. Tailscale Serve keeps the
+  browser's `Host`; requests marked `Tailscale-Funnel-Request` are refused, so
   Funnel never exposes it. Tailnet ACLs decide who reaches it.
 - **Off by default.** `rushdino init` asks on a terminal; `--web`/`--no-web` decide
   without one.

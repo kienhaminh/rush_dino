@@ -38,19 +38,19 @@ curl -fsSL https://raw.githubusercontent.com/kienhaminh/rush_dino/main/scripts/i
 From a source checkout, `./scripts/install.sh` builds and installs the CLI instead (with Bun installed it also builds the web UI into the binary). Then:
 
 ```bash
-rushdino init --web --tailscale   # or --no-web; on a terminal, init asks
+rushdino init --web               # needs Tailscale; or --no-web; on a terminal, init asks
 rushdino configure --provider anthropic --api-key-stdin < key.txt
 rushdino configure --typesafe-key <key> --model-selection auto   # optional: Jev picks each message's model
 rushdino start              # add --foreground to stay attached
 ```
 
-`rushdino configure` with no arguments asks for a provider and the model selection on a terminal; `--provider ollama --model <name>` needs no key. Runs that name no model use the model picked in Main chat; `auto` lets Jev pick instead and needs a TypeSafe key ([ADR 0032](docs/adr/0032-runs-default-to-the-main-chat-model.md)). `--web` serves the browser workspace on `127.0.0.1:28848`. `--tailscale` also publishes it to your tailnet as `https://<machine>.<tailnet>.ts.net/` through `tailscale serve`; it needs MagicDNS and HTTPS certificates enabled for the tailnet. The workspace has no login of its own, so restrict who reaches the machine with Tailscale ACLs; Funnel requests are refused ([ADR 0031](docs/adr/0031-server-hosts-the-browser-workspace.md)). On Linux, `rushdino start` installs a systemd user service and enables lingering so it keeps running after you log out.
+`rushdino configure` with no arguments asks for a provider and the model selection on a terminal; `--provider ollama --model <name>` needs no key. Runs that name no model use the model picked in Main chat; `auto` lets Jev pick instead and needs a TypeSafe key ([ADR 0032](docs/adr/0032-runs-default-to-the-main-chat-model.md)). `--web` serves the browser workspace on `127.0.0.1:28848` and publishes it to your tailnet as `https://<machine>.<tailnet>.ts.net/` through `tailscale serve`. It requires [Tailscale](https://tailscale.com/download) installed and connected (`tailscale up`), with MagicDNS and HTTPS certificates enabled for the tailnet; without Tailscale, init refuses to turn the web UI on. The workspace has no login of its own, so restrict who reaches the machine with Tailscale ACLs; Funnel requests are refused ([ADR 0031](docs/adr/0031-server-hosts-the-browser-workspace.md)). On Linux, `rushdino start` installs a systemd user service and enables lingering so it keeps running after you log out.
 
 ## CLI
 
 | Command | Purpose |
 | --- | --- |
-| `rushdino init [--web \| --no-web] [--tailscale]` | Create the runtime home and config; choose whether to host the web UI |
+| `rushdino init [--web \| --no-web]` | Create the runtime home and config; choose whether to host the web UI on your tailnet |
 | `rushdino configure` | Add a provider profile or API keys |
 | `rushdino start` / `stop` / `restart` / `status` | Control the local server |
 | `rushdino health`, `rushdino doctor` | Check the running system |

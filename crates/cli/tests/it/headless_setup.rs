@@ -4,7 +4,8 @@
 //! `$CARGO_TARGET_TMPDIR/headless_setup.json`.
 //!
 //! Failure modes this guards:
-//! - `init --web` / `--no-web` does not change `web.enabled`;
+//! - `init --web` turns the web UI on without Tailscale, or without publishing it with
+//!   `tailscale serve`; `--no-web` does not turn it off;
 //! - a profile is written without being selected for chat, so nothing runs;
 //! - an API key lands in `config.toml` instead of `credentials.toml`;
 //! - `configure` without a terminal hangs on a prompt instead of failing;
@@ -21,9 +22,29 @@ use rushdino_common::{
 };
 use serde_json::json;
 
-fn rushdino(home: &Path, args: &[&str], stdin: Option<&str>) -> Output {
+const TAILNET_NAME: &str = "box.tailnet-e2e.ts.net";
+
+/// A `tailscale` that reports this machine as `TAILNET_NAME` and records `serve` calls.
+fn fake_tailscale(dir: &Path) {
+    let script = dir.join("tailscale");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = status ]; then echo '{{\"Self\":{{\"DNSName\":\"{TAILNET_NAME}.\"}}}}'; exit 0; fi\n\
+             echo \"$@\" >> \"{}\"\n",
+            dir.join("serve.log").display()
+        ),
+    )
+    .expect("write fake tailscale");
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
+        .expect("chmod fake tailscale");
+}
+
+fn rushdino(home: &Path, path: &Path, args: &[&str], stdin: Option<&str>) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_rushdino"))
         .env("RUSHDINO_HOME", home)
+        .env("PATH", path)
         .env("RUSHDINO_ASSETS_BASE", "http://127.0.0.1:9")
         .args(args)
         .stdin(if stdin.is_some() {
@@ -54,9 +75,12 @@ fn config(home: &Path) -> AppConfig {
 fn cli_sets_up_a_headless_server() {
     let home = tempfile::tempdir().expect("home");
     let home = home.path();
+    let no_tailscale = tempfile::tempdir().expect("empty PATH dir");
+    let bin = tempfile::tempdir().expect("fake bin");
+    fake_tailscale(bin.path());
     let mut transcript = Vec::new();
-    let mut step = |args: &[&str], stdin: Option<&str>| {
-        let output = rushdino(home, args, stdin);
+    let mut run = |path: &Path, args: &[&str], stdin: Option<&str>| {
+        let output = rushdino(home, path, args, stdin);
         transcript.push(json!({
             "args": args,
             "code": output.status.code(),
@@ -66,10 +90,26 @@ fn cli_sets_up_a_headless_server() {
         output
     };
 
+    let output = run(no_tailscale.path(), &["init", "--web"], None);
+    assert!(!output.status.success(), "web UI enabled without Tailscale");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("tailscale.com/download"));
+    assert!(
+        !config(home).web.enabled,
+        "a failed init --web turned the web UI on"
+    );
+
+    let mut step = |args: &[&str], stdin: Option<&str>| run(bin.path(), args, stdin);
     let output = step(&["init", "--web"], None);
     assert!(output.status.success(), "{output:?}");
-    assert!(String::from_utf8_lossy(&output.stdout).contains("http://127.0.0.1:28848"));
-    assert!(config(home).web.enabled);
+    assert!(String::from_utf8_lossy(&output.stdout).contains(&format!("https://{TAILNET_NAME}/")));
+    let saved = config(home);
+    assert!(saved.web.enabled);
+    assert_eq!(saved.web.allowed_hosts, [TAILNET_NAME]);
+    let served = std::fs::read_to_string(bin.path().join("serve.log")).expect("serve called");
+    assert_eq!(
+        served.trim(),
+        "serve --bg --https=443 http://127.0.0.1:28848"
+    );
 
     let output = step(&["configure"], None);
     assert!(!output.status.success(), "configure waited for a terminal");
