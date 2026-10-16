@@ -17,35 +17,60 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Command {
+    /// Set up ~/.rushdino: directories, bundled skills and config
     Init(commands::init::InitArgs),
+    /// Start the server as a background service
     Start {
+        /// Run in this terminal instead of as a service
         #[arg(short, long)]
         foreground: bool,
     },
+    /// Stop the server
     Stop,
+    /// Stop and start the server
     Restart,
+    /// Show whether the server is running and healthy
     Status,
+    /// Install a newer release
     Upgrade {
+        /// Take the newest beta release
         #[arg(long, conflicts_with = "version")]
         beta: bool,
+        /// Install this release version
         #[arg(long)]
         version: Option<String>,
     },
+    /// Install an older release
     Downgrade {
+        /// Release version to install
         #[arg(long)]
         version: String,
     },
+    /// Set API keys and provider profiles
+    ///
+    /// With no arguments on a terminal it asks for a provider profile. Secrets go to
+    /// `credentials.toml`; profiles go to `config.toml`.
     Configure(commands::configure::ConfigureArgs),
+    /// Show the running server's health
     Health,
+    /// Diagnose the running system
     Doctor(commands::doctor::DoctorArgs),
+    /// Delete ~/.rushdino and start fresh
     Reset,
+    /// Stop the service and delete ~/.rushdino
     Uninstall,
+    /// List, create, message and spawn chat sessions
     Sessions(commands::sessions::SessionsArgs),
+    /// List, create and assign work to agents
     Agents(commands::agents::AgentsArgs),
+    /// Inspect and recover durable Workflows
     Workflow(commands::workflow::WorkflowArgs),
+    /// Schedule recurring work
     Cron(commands::cron::CronArgs),
     /// Halt or resume all autonomous work; works while the server is down
     KillSwitch(commands::kill_switch::KillSwitchArgs),
+    /// Call any server API route, signed with the local secret
+    Api(commands::api::ApiArgs),
 }
 
 #[tokio::main]
@@ -87,5 +112,6 @@ async fn run() -> Result<()> {
         Command::Workflow(args) => commands::workflow::run(args).await,
         Command::Cron(args) => commands::cron::run(args).await,
         Command::KillSwitch(args) => commands::kill_switch::run(args).await,
+        Command::Api(args) => commands::api::run(args).await,
     }
 }

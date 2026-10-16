@@ -8,10 +8,6 @@ use rushdino_common::{
     init, AppConfig, AppError, CredentialsConfig, Result,
 };
 
-/// Arguments for the `rushdino configure` command.
-///
-/// With no arguments on a terminal it asks for a provider profile. Secrets go to
-/// `credentials.toml`; profiles go to `config.toml`.
 #[derive(clap::Args, Debug)]
 pub struct ConfigureArgs {
     /// Add a provider profile: ollama, openai, anthropic or openrouter

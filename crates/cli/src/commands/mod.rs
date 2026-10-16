@@ -1,4 +1,5 @@
 pub mod agents;
+pub mod api;
 pub mod configure;
 pub mod cron;
 pub mod doctor;

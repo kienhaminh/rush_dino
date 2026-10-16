@@ -4,7 +4,6 @@ use colored::Colorize;
 use dialoguer::{theme::ColorfulTheme, Confirm};
 use rushdino_common::{asset_sync, init, AppConfig, AppError, Result};
 
-/// Arguments for `rushdino init`.
 #[derive(clap::Args, Debug)]
 pub struct InitArgs {
     /// Host the browser workspace and publish it to your tailnet with `tailscale serve`
@@ -15,17 +14,6 @@ pub struct InitArgs {
     /// Turn the browser workspace off
     #[arg(long)]
     pub no_web: bool,
-}
-
-fn install_agent_cli_skill(data_dir: &std::path::Path) -> rushdino_common::Result<()> {
-    let skill_dir = data_dir.join("skills").join("agent-cli");
-    std::fs::create_dir_all(&skill_dir)?;
-    let dest = skill_dir.join("SKILL.md");
-    if !dest.exists() {
-        let content = include_str!("../../../agent/src/skills/agent-cli/SKILL.md");
-        std::fs::write(&dest, content)?;
-    }
-    Ok(())
 }
 
 pub async fn run(args: InitArgs) -> Result<()> {
@@ -39,8 +27,6 @@ pub async fn run(args: InitArgs) -> Result<()> {
     println!("{}", "System Check...".blue().bold());
     let home = init::ensure_rushdino_dir()?;
     println!("{} Created directories at {}", "✔".green(), home.display());
-
-    install_agent_cli_skill(&home)?;
 
     // Sync remote bundled skills.
     // Uses version + hash manifest to detect updates and preserve user modifications.
