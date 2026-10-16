@@ -73,156 +73,11 @@ export function ProjectWorkflowLink({
   const isQueryFetching = workflowsQuery.isFetching || projectQuery.isFetching;
 
   return (
-    <Modal title="Link workflow" busy={link.isPending} onClose={onClose}>
-      <div className="flex flex-col gap-4">
-        {workflowsQuery.isPending || projectQuery.isPending ? (
-          <div
-            className="flex items-center gap-2 py-6 text-sm text-muted-foreground"
-            role="status"
-          >
-            <Spinner />
-            Loading workflow choices…
-          </div>
-        ) : hasQueryError ? (
-          <div className="flex flex-col gap-3">
-            <Alert variant="destructive">
-              <AlertCircle />
-              <AlertTitle>Unable to load workflow choices</AlertTitle>
-              {workflowsQuery.isError ? (
-                <AlertDescription>
-                  Workflows: {messageOf(workflowsQuery.error)}
-                </AlertDescription>
-              ) : null}
-              {projectQuery.isError ? (
-                <AlertDescription>
-                  Project workflows: {messageOf(projectQuery.error)}
-                </AlertDescription>
-              ) : null}
-            </Alert>
-            <div className="flex justify-end">
-              <Button
-                type="button"
-                variant="outline"
-                disabled={isQueryFetching}
-                onClick={() => {
-                  if (workflowsQuery.isError) void workflowsQuery.refetch();
-                  if (projectQuery.isError) void projectQuery.refetch();
-                }}
-              >
-                {isQueryFetching ? "Retrying…" : "Try again"}
-              </Button>
-            </div>
-          </div>
-        ) : workflows.length === 0 ? (
-          <Empty className="min-h-40 border">
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <AlertCircle />
-              </EmptyMedia>
-              <EmptyTitle>No workflows available</EmptyTitle>
-              <EmptyDescription>
-                There are no workflows available to link to this project.
-              </EmptyDescription>
-            </EmptyHeader>
-          </Empty>
-        ) : unlinkedWorkflows.length === 0 ? (
-          <Empty className="min-h-40 border">
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <AlertCircle />
-              </EmptyMedia>
-              <EmptyTitle>No unlinked workflows</EmptyTitle>
-              <EmptyDescription>
-                Every available workflow is already linked to this project.
-              </EmptyDescription>
-            </EmptyHeader>
-          </Empty>
-        ) : (
-          <>
-            <div className="flex flex-col gap-2">
-              <label className="text-sm font-medium" htmlFor="workflow-search">
-                Search workflows
-              </label>
-              <div className="relative">
-                <Search
-                  aria-hidden="true"
-                  className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
-                />
-                <Input
-                  id="workflow-search"
-                  type="search"
-                  value={search}
-                  onChange={(event) => {
-                    const nextSearch = event.currentTarget.value;
-                    const term = nextSearch.trim().toLocaleLowerCase();
-                    setSearch(nextSearch);
-                    if (
-                      selectedWorkflow &&
-                      ![
-                        selectedWorkflow.objective,
-                        selectedWorkflow.workflowId,
-                        selectedWorkflow.state,
-                      ].some((value) =>
-                        value.toLocaleLowerCase().includes(term),
-                      )
-                    ) {
-                      setSelectedWorkflowId("");
-                    }
-                  }}
-                  placeholder="Search by objective, ID, or state"
-                  className="pl-8"
-                />
-              </div>
-            </div>
-            {filteredWorkflows.length ? (
-              <div className="flex flex-col gap-2">
-                <label
-                  className="text-sm font-medium"
-                  htmlFor="workflow-choice"
-                >
-                  Workflow
-                </label>
-                <Select
-                  value={selectedWorkflowId || null}
-                  onValueChange={(value) => setSelectedWorkflowId(value ?? "")}
-                >
-                  <SelectTrigger id="workflow-choice" className="w-full">
-                    <SelectValue placeholder="Choose a workflow" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {filteredWorkflows.map((workflow) => (
-                      <SelectItem
-                        key={workflow.workflowId}
-                        value={workflow.workflowId}
-                      >
-                        <span className="min-w-0 flex-1 truncate">
-                          {workflow.objective}
-                        </span>
-                        <span className="max-w-40 truncate text-xs text-muted-foreground">
-                          {workflow.workflowId}
-                        </span>
-                        <span className="text-xs text-muted-foreground">
-                          {workflow.state.replaceAll("_", " ")}
-                        </span>
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                {selectedWorkflow ? (
-                  <p className="break-all text-xs text-muted-foreground">
-                    {selectedWorkflow.workflowId}
-                  </p>
-                ) : null}
-              </div>
-            ) : (
-              <p className="py-3 text-sm text-muted-foreground" role="status">
-                No workflows match your search.
-              </p>
-            )}
-          </>
-        )}
-
-        <ErrorNotice error={link.error} />
+    <Modal
+      title="Link execution"
+      busy={link.isPending}
+      onClose={onClose}
+      footer={
         <div className="flex justify-end gap-2">
           <Button
             type="button"
@@ -253,10 +108,153 @@ export function ProjectWorkflowLink({
                 Linking…
               </>
             ) : (
-              "Link workflow"
+              "Link execution"
             )}
           </Button>
         </div>
+      }
+    >
+      <div className="flex flex-col gap-4">
+        {workflowsQuery.isPending || projectQuery.isPending ? (
+          <div
+            className="flex items-center gap-2 py-6 text-sm text-muted-foreground"
+            role="status"
+          >
+            <Spinner />
+            Loading execution choices…
+          </div>
+        ) : hasQueryError ? (
+          <div className="flex flex-col gap-3">
+            <Alert variant="destructive">
+              <AlertCircle />
+              <AlertTitle>Unable to load execution choices</AlertTitle>
+              {workflowsQuery.isError ? (
+                <AlertDescription>
+                  Executions: {messageOf(workflowsQuery.error)}
+                </AlertDescription>
+              ) : null}
+              {projectQuery.isError ? (
+                <AlertDescription>
+                  Project executions: {messageOf(projectQuery.error)}
+                </AlertDescription>
+              ) : null}
+            </Alert>
+            <div className="flex justify-end">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={isQueryFetching}
+                onClick={() => {
+                  if (workflowsQuery.isError) void workflowsQuery.refetch();
+                  if (projectQuery.isError) void projectQuery.refetch();
+                }}
+              >
+                {isQueryFetching ? "Retrying…" : "Try again"}
+              </Button>
+            </div>
+          </div>
+        ) : workflows.length === 0 ? (
+          <Empty className="min-h-40 border">
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <AlertCircle />
+              </EmptyMedia>
+              <EmptyTitle>No executions available</EmptyTitle>
+              <EmptyDescription>
+                There are no executions available to link to this project.
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        ) : unlinkedWorkflows.length === 0 ? (
+          <Empty className="min-h-40 border">
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <AlertCircle />
+              </EmptyMedia>
+              <EmptyTitle>No unlinked executions</EmptyTitle>
+              <EmptyDescription>
+                Every available execution is already linked to this project.
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        ) : (
+          <>
+            <div className="flex flex-col gap-2">
+              <label className="text-sm font-medium" htmlFor="workflow-search">
+                Search executions
+              </label>
+              <div className="relative">
+                <Search
+                  aria-hidden="true"
+                  className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+                />
+                <Input
+                  id="workflow-search"
+                  type="search"
+                  value={search}
+                  onChange={(event) => {
+                    const nextSearch = event.currentTarget.value;
+                    const term = nextSearch.trim().toLocaleLowerCase();
+                    setSearch(nextSearch);
+                    if (
+                      selectedWorkflow &&
+                      ![
+                        selectedWorkflow.objective,
+                        selectedWorkflow.workflowId,
+                        selectedWorkflow.state,
+                      ].some((value) =>
+                        value.toLocaleLowerCase().includes(term),
+                      )
+                    ) {
+                      setSelectedWorkflowId("");
+                    }
+                  }}
+                  placeholder="Search by objective or status"
+                  className="pl-8"
+                />
+              </div>
+            </div>
+            {filteredWorkflows.length ? (
+              <div className="flex flex-col gap-2">
+                <label
+                  className="text-sm font-medium"
+                  htmlFor="workflow-choice"
+                >
+                  Execution
+                </label>
+                <Select
+                  value={selectedWorkflowId || null}
+                  onValueChange={(value) => setSelectedWorkflowId(value ?? "")}
+                >
+                  <SelectTrigger id="workflow-choice" className="w-full">
+                    <SelectValue placeholder="Choose an execution" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {filteredWorkflows.map((workflow) => (
+                      <SelectItem
+                        key={workflow.workflowId}
+                        value={workflow.workflowId}
+                      >
+                        <span className="min-w-0 flex-1 truncate">
+                          {workflow.objective}
+                        </span>
+                        <span className="text-xs text-muted-foreground">
+                          {workflow.state.replaceAll("_", " ")}
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            ) : (
+              <p className="py-3 text-sm text-muted-foreground" role="status">
+                No executions match your search.
+              </p>
+            )}
+          </>
+        )}
+
+        <ErrorNotice error={link.error} />
       </div>
     </Modal>
   );

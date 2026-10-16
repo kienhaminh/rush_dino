@@ -12,7 +12,23 @@ export type Project = {
 export type ProjectDetail = {
   project: Project & { folders: { id: string; name: string; path: string }[] };
   workflows: { workflowId: string; objective: string; state: string }[];
-  activity: { id: string; title: string; state: string }[];
+  activity: ProjectActivity[];
+};
+export type ProjectActivity = {
+  id: string;
+  title: string;
+  state: string;
+  kind?: string;
+  createdAt?: string;
+  completedAt?: string | null;
+  conversationId?: string;
+  executions?: {
+    total: number;
+    running: number;
+    failed: number;
+    unknown: number;
+    cleanupUnconfirmed: number;
+  } | null;
 };
 export type WorkflowSummary = {
   workflowId: string;

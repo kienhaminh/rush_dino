@@ -133,17 +133,21 @@ async fn start_frame(
     let input: Value = serde_json::from_slice(&read(claimed.get("input_artifact_id")).await?)
         .map_err(|_| CommandError::invalid("the stored input is not JSON"))?;
     let binding = service.tasks.for_domain(&origin.task_id).await?;
+    let mut context = json!({
+        "taskId": origin.task_id,
+        "executionId": origin.execution_id,
+        "projectId": binding.project_id,
+        "protocolVersion": PROTOCOL_VERSION,
+    });
+    if let Some(workflow) = service.workflow_script_context(&origin.task_id).await? {
+        context["workflow"] = workflow;
+    }
     Ok(json!({
         "kind": "start",
         "source": source,
         "input": input,
         "limits": limits,
-        "context": {
-            "taskId": origin.task_id,
-            "executionId": origin.execution_id,
-            "projectId": binding.project_id,
-            "protocolVersion": PROTOCOL_VERSION,
-        },
+        "context": context,
     }))
 }
 

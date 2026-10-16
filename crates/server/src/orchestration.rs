@@ -1,6 +1,10 @@
 //! Durable Workflow authority: operator identity, graph dispatch ownership and storage.
 #[path = "orchestration/activation.rs"]
 mod activation;
+pub(crate) mod process;
+pub(crate) mod task;
+mod task_dispatch;
+mod task_scripts;
 mod workflow_dispatch;
 mod workflow_functions;
 mod workflow_service;
@@ -39,6 +43,7 @@ pub struct OrchestrationService {
         std::sync::OnceLock<Arc<dyn rushdino_agent::background_model::BackgroundProviderSource>>,
     runtime: std::sync::OnceLock<std::sync::Weak<crate::runtime_state::RuntimeState>>,
     home: std::path::PathBuf,
+    commands: std::sync::OnceLock<Arc<crate::commands::CommandService>>,
 }
 
 impl OrchestrationService {
@@ -80,7 +85,7 @@ impl OrchestrationService {
             safety.kill_switch.clone(),
         ));
         spend.set_experiment_limits(&config.experiments);
-        Ok(Self {
+        let service = Self {
             store: workflow_store::WorkflowStore::new(pool.clone()).with_spend(spend.clone()),
             spend,
             safety,
@@ -89,7 +94,14 @@ impl OrchestrationService {
             background: std::sync::OnceLock::new(),
             runtime: std::sync::OnceLock::new(),
             home: config.data_dir.clone(),
-        })
+            commands: std::sync::OnceLock::new(),
+        };
+        service.seed_processes().await?;
+        Ok(service)
+    }
+
+    pub(crate) fn set_commands(&self, commands: Arc<crate::commands::CommandService>) {
+        let _ = self.commands.set(commands);
     }
 
     pub(crate) fn principal(&self) -> Option<AuthenticatedOperator> {
@@ -159,3 +171,5 @@ impl From<AppError> for PilotApiError {
         Self::Application(error)
     }
 }
+
+pub(crate) use workflow_store::graph::validator_passed;

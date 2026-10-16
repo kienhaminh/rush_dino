@@ -119,6 +119,9 @@ pub async fn create_project(
     payload.caps.validate()?;
     let description = payload.description.unwrap_or_default().trim().to_string();
     let path = payload.path.unwrap_or_default().trim().to_string();
+    if !path.is_empty() {
+        validate_project_folder(&path).await?;
+    }
     let id = format!(
         "proj_{}",
         &uuid::Uuid::new_v4().to_string().replace('-', "")[..16]
@@ -397,7 +400,11 @@ pub async fn update_project(
         description = d.trim().to_string();
     }
     if let Some(p) = payload.path {
-        path = p.trim().to_string();
+        let next_path = p.trim().to_string();
+        if !next_path.is_empty() && next_path != path {
+            validate_project_folder(&next_path).await?;
+        }
+        path = next_path;
     }
     let now = Utc::now().to_rfc3339();
 
@@ -465,17 +472,40 @@ async fn refresh_project_library(state: &AppState, project_id: &str) {
     }
 }
 
+async fn validate_project_folder(path: &str) -> Result<()> {
+    if !std::path::Path::new(path).is_absolute() {
+        return Err(AppError::Validation(
+            "Workspace path must be an absolute folder path on the server.".into(),
+        ));
+    }
+    let metadata = tokio::fs::metadata(path).await.map_err(|_| {
+        AppError::Validation(
+            "Workspace folder is unavailable. Check that it exists and the server can access it."
+                .into(),
+        )
+    })?;
+    if !metadata.is_dir() {
+        return Err(AppError::Validation(
+            "Workspace path must point to a folder, not a file.".into(),
+        ));
+    }
+    let _ = tokio::fs::read_dir(path).await.map_err(|_| {
+        AppError::Validation("Workspace folder cannot be read by the server.".into())
+    })?;
+    Ok(())
+}
+
 pub async fn delete_project(
     Path(id): Path<String>,
     State(state): State<AppState>,
 ) -> Result<Json<Value>> {
     let pool = state.pool();
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let active: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM runtime_run_projects p JOIN runtime_runs r ON r.id=p.run_id WHERE p.project_id=? AND r.state NOT IN ('completed','failed','aborted') UNION ALL SELECT 1 FROM work_project_context p JOIN works w ON w.work_id=p.work_id WHERE p.project_id=? AND w.state NOT IN ('completed','failed','cancelled'))")
-        .bind(&id).bind(&id).fetch_one(&mut *tx).await?;
+    let active: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM runtime_run_projects p JOIN runtime_runs r ON r.id=p.run_id WHERE p.project_id=? AND r.state NOT IN ('completed','failed','aborted') UNION ALL SELECT 1 FROM work_project_context p JOIN works w ON w.work_id=p.work_id WHERE p.project_id=? AND w.state NOT IN ('completed','failed','cancelled') UNION ALL SELECT 1 FROM tasks WHERE project_id=? AND state NOT IN ('completed','cancelled'))")
+        .bind(&id).bind(&id).bind(&id).fetch_one(&mut *tx).await?;
     if active {
         return Err(AppError::Conflict(
-            "Stop this Project's active runs and Workflows before deleting it".into(),
+            "Stop this Project's active Tasks and executions before deleting it".into(),
         ));
     }
     let result = sqlx::query("DELETE FROM projects WHERE id = ?")
@@ -536,6 +566,7 @@ pub async fn add_project_folder(
     if path.is_empty() {
         return Err(AppError::Validation("folder path cannot be empty".into()));
     }
+    validate_project_folder(&path).await?;
 
     // Check if already exists for this project
     if let Some(existing) = sqlx::query(

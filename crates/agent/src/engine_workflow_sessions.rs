@@ -32,7 +32,6 @@ pub struct WorkflowSessionRequest<'a> {
     pub provider: Arc<Provider>,
     pub model: String,
     pub effort: Option<String>,
-    pub token_limit: u64,
     pub project_id: Option<&'a str>,
     pub trace: Option<&'a Arc<TraceContext>>,
 }
@@ -61,6 +60,7 @@ const BLOCKED_TOOLS: &[&str] = &[
     "session_send",
     "spec",
     "spawn_agents",
+    "task",
     "workflow",
 ];
 
@@ -146,11 +146,6 @@ impl crate::AgentEngine {
         if request.model.trim().is_empty() {
             return Err(AppError::Validation(
                 "workflow session model is required".into(),
-            ));
-        }
-        if request.token_limit == 0 {
-            return Err(AppError::BudgetExceeded(
-                "workflow session token limit reached".into(),
             ));
         }
         let agent_id =
@@ -268,7 +263,6 @@ impl crate::AgentEngine {
             )),
             ws_event_tx: None,
         };
-        let token_limit_usize = usize::try_from(request.token_limit).unwrap_or(usize::MAX);
         let thinking_level = match request.effort.as_deref() {
             Some(value) => ThinkingLevel::parse(value).ok_or_else(|| {
                 AppError::Validation(format!("unsupported workflow reasoning effort: {value}"))
@@ -278,7 +272,6 @@ impl crate::AgentEngine {
         let config = crate::AgentConfig {
             model_override: Some(request.model.clone()),
             thinking_level,
-            max_context_tokens: self.config.max_context_tokens.min(token_limit_usize),
             ..self.config.clone()
         };
         // ReAct plus its provider and tool state is large enough to overflow a
@@ -292,7 +285,6 @@ impl crate::AgentEngine {
                 Arc::new(session_tools),
                 messages,
                 &config,
-                request.token_limit,
                 Some(request.attempt_id),
                 request.trace,
             ));

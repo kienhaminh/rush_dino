@@ -13,7 +13,6 @@ use std::{
 };
 
 pub use ledger::{Pricer, SpendLedger};
-pub(crate) use metered::pre_reserved_chat;
 pub(crate) use metered::precheck_with_model;
 pub use metered::{chat, precheck, provider_label, stream_chat};
 
@@ -97,7 +96,7 @@ pub enum Settlement {
 pub const BUDGET_EXCEEDED: &str = "budget_exceeded";
 
 pub fn budget_exceeded() -> rushdino_common::AppError {
-    rushdino_common::AppError::BudgetExceeded("daily spend cap reached".into())
+    rushdino_common::AppError::BudgetExceeded("spend cap or budget reached".into())
 }
 
 #[derive(Clone)]

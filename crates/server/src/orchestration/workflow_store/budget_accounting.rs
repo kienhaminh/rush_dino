@@ -203,17 +203,6 @@ pub(super) fn dollars_to_micros_ceil(value: f64) -> Result<i64, StoreError> {
     Ok(micros as i64)
 }
 
-pub(super) fn dollars_to_micros_floor(value: f64) -> Result<i64, StoreError> {
-    if !value.is_finite() || value <= 0.0 || value > (i64::MAX as f64 / 1_000_000.0) {
-        return Err(StoreError::invalid("invalid_budget"));
-    }
-    let micros = (value * 1_000_000.0).floor();
-    if micros > i64::MAX as f64 {
-        return Err(StoreError::invalid("invalid_budget"));
-    }
-    Ok(micros as i64)
-}
-
 pub(super) fn micros_to_dollars(value: i64) -> f64 {
     value as f64 / 1_000_000.0
 }

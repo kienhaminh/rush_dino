@@ -1,0 +1,208 @@
+.workflow-canvas {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+}
+
+.workflow-canvas:active {
+  cursor: grabbing;
+}
+
+.workflow-world {
+  position: absolute;
+  transform-origin: top left;
+  transition: transform 120ms ease-out;
+}
+
+.workflow-edges {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  color: var(--muted-foreground);
+  pointer-events: none;
+}
+
+.workflow-edges path:not(:first-child) {
+  fill: none;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.workflow-edges path.complete {
+  stroke: var(--muted-foreground);
+  opacity: 0.42;
+}
+
+.workflow-edges path.idle {
+  stroke: var(--muted-foreground);
+  stroke-dasharray: 3 5;
+  opacity: 0.38;
+}
+
+.workflow-edges path.active {
+  stroke: var(--primary);
+  stroke-dasharray: 5 4;
+}
+
+.workflow-node {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 5px;
+  padding: 10px 12px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: var(--card);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 5%);
+  color: var(--foreground);
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+
+.workflow-node:hover {
+  border-color: color-mix(in srgb, var(--muted-foreground) 60%, var(--border));
+}
+
+.workflow-node.selected {
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 5%, var(--card));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 14%, transparent);
+}
+
+.workflow-node:focus-visible {
+  outline: none;
+  border-color: var(--ring);
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--ring) 45%, transparent),
+    0 0 0 6px color-mix(in srgb, var(--primary) 10%, transparent);
+}
+
+.workflow-node-pending {
+  background: color-mix(in srgb, var(--background) 70%, transparent);
+}
+
+.workflow-node-failed {
+  border-color: color-mix(in srgb, var(--destructive) 55%, var(--border));
+}
+
+.workflow-node-title {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--foreground);
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.workflow-node-kind {
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workflow-node-state {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 5px;
+  margin-top: auto;
+  padding-top: 5px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  color: var(--muted-foreground);
+  font-size: 10.5px;
+  font-weight: 550;
+  line-height: 1;
+}
+
+.workflow-node-state svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+
+.workflow-node-running .workflow-node-state {
+  color: var(--primary);
+}
+
+.workflow-node-failed .workflow-node-state {
+  color: var(--destructive);
+}
+
+.workflow-spin {
+  animation: workflow-spin 1.1s linear infinite;
+}
+
+@keyframes workflow-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.workflow-graph-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--muted-foreground);
+}
+
+.workflow-zoom-controls {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  display: flex;
+  min-height: 38px;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: 0 4px 18px rgb(0 0 0 / 8%);
+}
+
+.workflow-zoom-controls [data-slot="button"] {
+  color: var(--muted-foreground);
+}
+
+.workflow-zoom-controls [data-slot="button"]:hover {
+  color: var(--foreground);
+}
+
+.workflow-zoom-value {
+  min-width: 42px;
+  color: var(--muted-foreground);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+@media (max-width: 640px) {
+  .workflow-zoom-controls {
+    right: 10px;
+    bottom: 10px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workflow-spin {
+    animation: none;
+  }
+
+  .workflow-world {
+    transition: none;
+  }
+}

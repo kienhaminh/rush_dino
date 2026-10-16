@@ -36,6 +36,8 @@ struct GraphDispatcher {
     safety: Arc<rushdino_agent::safety::Safety>,
     preparing: Mutex<HashSet<String>>,
     home: std::path::PathBuf,
+    commands: Option<Arc<crate::commands::CommandService>>,
+    script_traces: Arc<rushdino_agent::tracing::TraceStore>,
 }
 
 struct PreparingWorkflow {
@@ -87,6 +89,7 @@ impl OrchestrationService {
         self.apply_kill_switch(self.safety.kill_switch.engaged())
             .await?;
         self.store.graph_recover().await.map_err(store_error)?;
+        self.start_task_dispatch().await?;
         // Graph tasks must not keep the dispatcher lock after the application drops.
         let ownership = Arc::downgrade(ownership);
         let dispatcher = Arc::new(GraphDispatcher {
@@ -94,6 +97,13 @@ impl OrchestrationService {
             safety: self.safety.clone(),
             preparing: Mutex::default(),
             home: self.home.clone(),
+            commands: self.commands.get().cloned(),
+            script_traces: rushdino_agent::tracing::TraceStore::new(
+                Arc::new(self.store.pool().clone()),
+                Vec::new(),
+                0,
+                128,
+            ),
         });
         tokio::spawn(dispatcher.run(runtime, ownership, broadcast));
         Ok(())
@@ -140,12 +150,14 @@ impl GraphDispatcher {
         let Some(state) = runtime.upgrade() else {
             return Tick::Stop;
         };
-        let Ok(engine) = state.engine() else {
-            return Tick::Wait(Duration::from_millis(500));
-        };
+        let engine = state.engine_opt();
         let choices = state.background_choices();
         drop(state);
-        self.sweep_traces(&engine, sweeps).await;
+        let traces = engine
+            .as_ref()
+            .map(|e| e.trace_store())
+            .unwrap_or(&self.script_traces);
+        self.sweep_traces(traces, sweeps).await;
         if self.safety.kill_switch.engaged() {
             return Tick::Wait(Duration::from_millis(250));
         }
@@ -157,7 +169,12 @@ impl GraphDispatcher {
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .clone();
-        match self.store.graph_ready(&preparing).await {
+        let ready = if engine.is_some() {
+            self.store.graph_ready(&preparing).await
+        } else {
+            self.store.graph_ready_scripts(&preparing).await
+        };
+        match ready {
             Ok(Some(candidate)) => {
                 let workflow_id = candidate.launch.workflow_id.clone();
                 self.preparing
@@ -174,12 +191,16 @@ impl GraphDispatcher {
                     let _permit = permit;
                     let _ownership = dispatch_guard;
                     let selected = dispatcher
-                        .claim(&engine, &choices, &runtime, candidate)
+                        .claim(engine.as_deref(), &choices, &runtime, candidate)
                         .await;
                     match selected {
                         Ok(Some((launch, choice))) => {
                             drop(preparing);
-                            Box::pin(dispatcher.attempt(engine, launch, choice)).await
+                            if launch.node.capability == WorkflowGraphCapability::Script {
+                                dispatcher.script_attempt(launch, engine.as_deref()).await;
+                            } else if let Some(engine) = engine {
+                                Box::pin(dispatcher.attempt(engine, launch, choice)).await;
+                            }
                         }
                         Ok(None) => {}
                         Err(error) => {
@@ -200,18 +221,24 @@ impl GraphDispatcher {
 
     async fn claim(
         &self,
-        engine: &AgentEngine,
+        engine: Option<&AgentEngine>,
         choices: &crate::background_choice::BackgroundChoices,
         runtime: &Weak<RuntimeState>,
         mut candidate: GraphCandidate,
     ) -> std::result::Result<Option<(GraphLaunch, Option<BackgroundChoice>)>, StoreError> {
-        if candidate.launch.node.capability == WorkflowGraphCapability::Function {
+        if matches!(
+            candidate.launch.node.capability,
+            WorkflowGraphCapability::Function | WorkflowGraphCapability::Script
+        ) {
             return Ok(self
                 .store
                 .graph_claim(candidate, None)
                 .await?
                 .map(|launch| (launch, None)));
         }
+        let Some(engine) = engine else {
+            return Ok(None);
+        };
         let mut choice = match choices
             .resolve_pinned(
                 &candidate.launch.provider_profile_id,
@@ -260,18 +287,21 @@ impl GraphDispatcher {
         }
     }
 
-    async fn sweep_traces(&self, engine: &AgentEngine, sweeps: &mut TraceSweeps) {
+    async fn sweep_traces(
+        &self,
+        store: &Arc<rushdino_agent::tracing::TraceStore>,
+        sweeps: &mut TraceSweeps,
+    ) {
         if !sweeps.recovered {
             sweeps.recovered = true;
-            workflow_trace::close_interrupted_attempts(self.store.pool(), engine.trace_store())
-                .await;
+            workflow_trace::close_interrupted_attempts(self.store.pool(), store).await;
         }
         if sweeps
             .last_sweep
             .is_none_or(|last| last.elapsed() >= Duration::from_secs(1))
         {
             sweeps.last_sweep = Some(Instant::now());
-            workflow_trace::close_settled_runs(self.store.pool(), engine.trace_store()).await;
+            workflow_trace::close_settled_runs(self.store.pool(), store).await;
         }
     }
 
@@ -351,6 +381,91 @@ impl GraphDispatcher {
         workflow_trace::close_attempt(pool, &attempt, end).await;
     }
 
+    async fn script_attempt(&self, launch: GraphLaunch, engine: Option<&AgentEngine>) {
+        let traces = engine
+            .map(|e| e.trace_store().clone())
+            .unwrap_or_else(|| self.script_traces.clone());
+        let attempt = workflow_trace::open_attempt_with_store(
+            self.store.pool(),
+            traces,
+            &launch,
+            ModelIdentity::default(),
+        )
+        .await;
+        let run = async {
+            let commands = self
+                .commands
+                .as_ref()
+                .ok_or_else(|| AppError::Validation("Script runtime is unavailable.".into()))?;
+            let project = self.bound_project(&launch).await?.ok_or_else(|| {
+                AppError::Validation("Script requires a Project workspace.".into())
+            })?;
+            let source = launch
+                .node
+                .script
+                .as_ref()
+                .ok_or_else(|| AppError::Validation("Script source is missing.".into()))?;
+            let verify = launch.node.id == "__verify";
+            let input = if verify {
+                serde_json::json!({"criteria":launch.criteria,"inputs":launch.inputs})
+            } else {
+                launch.inputs.clone()
+            };
+            let output = commands
+                .run_workflow_script(crate::commands::WorkflowScriptRequest {
+                    owner: &launch.owner,
+                    workflow_id: &launch.workflow_id,
+                    attempt_id: &launch.attempt_id,
+                    project_id: &project,
+                    stage: if verify { "verify" } else { "execute" },
+                    source: &source.source,
+                    input,
+                    timeout: Duration::from_secs(launch.node.timeout_seconds),
+                })
+                .await?;
+            script_outcome(&output)?;
+            let candidate = serde_json::to_string(&output["value"])
+                .map_err(|e| AppError::Validation(e.to_string()))?;
+            if !verify {
+                rushdino_common::orchestration::validate_workflow_node_output(
+                    &launch.node,
+                    &candidate,
+                )
+                .map_err(|_| {
+                    AppError::Validation("Script output does not match the node schema.".into())
+                })?;
+                let validator = launch
+                    .node
+                    .validator
+                    .as_ref()
+                    .ok_or_else(|| AppError::Validation("Node validator is missing.".into()))?;
+                let input = serde_json::json!({"criteria":validator.criteria,"inputs":{"outputs":{launch.node.id.clone():candidate}},"value":output["value"],"input":launch.inputs});
+                let report = commands
+                    .run_workflow_script(crate::commands::WorkflowScriptRequest {
+                        owner: &launch.owner,
+                        workflow_id: &launch.workflow_id,
+                        attempt_id: &launch.attempt_id,
+                        project_id: &project,
+                        stage: "validate",
+                        source: &validator.source,
+                        input,
+                        timeout: Duration::from_secs(launch.node.timeout_seconds),
+                    })
+                    .await?;
+                script_outcome(&report)?;
+                let report = serde_json::to_string(&report["value"])
+                    .map_err(|e| AppError::Validation(e.to_string()))?;
+                self.store
+                    .graph_record_validation(&launch, &candidate, &report)
+                    .await
+                    .map_err(store_error)?;
+            }
+            Ok((candidate, Some((0, 0))))
+        };
+        let execution = self.execute_effectful(&launch, run).await;
+        self.settle_effectful(&launch, &attempt, execution).await;
+    }
+
     async fn bound_project(&self, launch: &GraphLaunch) -> Result<Option<String>> {
         Ok(
             sqlx::query_scalar("SELECT project_id FROM work_project_context WHERE work_id=?")
@@ -415,7 +530,6 @@ impl GraphDispatcher {
                         .effort
                         .as_ref()
                         .map(|effort| effort.as_str().to_owned()),
-                    token_limit: super::workflow_store::graph::NODE_TOKEN_LIMIT,
                     project_id: project.as_deref(),
                     trace: Some(attempt),
                 }),
@@ -433,7 +547,10 @@ impl GraphDispatcher {
     {
         let execution = tokio::time::timeout(Duration::from_secs(launch.node.timeout_seconds), run);
         tokio::pin!(execution);
-        let effects = launch.node.capability == WorkflowGraphCapability::AgentSession;
+        let effects = matches!(
+            launch.node.capability,
+            WorkflowGraphCapability::AgentSession | WorkflowGraphCapability::Script
+        );
         let mut changes = tokio::time::interval(Duration::from_millis(250));
         loop {
             tokio::select! {
@@ -442,7 +559,7 @@ impl GraphDispatcher {
                 outcome = &mut execution => {
                     return match outcome {
                         Ok(Ok(value)) => Execution::Finished { result:Ok(value), uncertain:false, timed_out:false },
-                        Ok(Err(error)) => Execution::Finished { result:Err(error.to_string()), uncertain:effects, timed_out:false },
+                        Ok(Err(error)) => Execution::Finished { result:Err(error.to_string()), uncertain:effects && !matches!(error,AppError::Validation(_)), timed_out:false },
                         Err(_) => Execution::Finished { result:Err("node deadline exceeded; inspect interrupted session before retry".into()), uncertain:effects, timed_out:true },
                     };
                 }
@@ -469,7 +586,10 @@ impl GraphDispatcher {
     ) {
         match execution {
             Execution::Killed => {
-                if launch.node.capability == WorkflowGraphCapability::AgentSession {
+                if matches!(
+                    launch.node.capability,
+                    WorkflowGraphCapability::AgentSession | WorkflowGraphCapability::Script
+                ) {
                     self.finish(
                         launch,
                         launch.node.agent_id.as_deref(),
@@ -607,5 +727,17 @@ impl GraphDispatcher {
                 tracing::error!(workflow_id=%launch.workflow_id,"workflow result commit failed: {error}");
             }
         }
+    }
+}
+
+fn script_outcome(outcome: &Value) -> Result<()> {
+    match outcome["status"].as_str() {
+        Some("succeeded") => Ok(()),
+        Some("failed" | "cancelled") => Err(AppError::Validation(
+            "Script or a required child failed. Inspect the execution audit.".into(),
+        )),
+        _ => Err(AppError::Conflict(
+            "Script effects are uncertain. Reconcile the execution before retrying.".into(),
+        )),
     }
 }

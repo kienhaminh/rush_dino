@@ -320,11 +320,16 @@ async fn bounded(
     }
     result.replayed = handler.replayed(&data);
     result.truncated = data["truncated"] == Value::Bool(true);
-    let size = data.to_string().len();
-    if contract.scope == "artifact" || size <= call.artifacts.inline_max() {
+    let raw_bytes = data.to_string().into_bytes();
+    if contract.scope == "artifact" || raw_bytes.len() <= call.artifacts.inline_max() {
         result.data = data;
         return result;
     }
+    let size = call
+        .artifacts
+        .redact_for_storage("application/json", raw_bytes.clone())
+        .0
+        .len();
     result.truncated = true;
     let (Some(task), Some(invocation)) = (call.task, call.invocation_id) else {
         result.data = json!({"truncated": true, "originalBytes": size, "artifact": null, "reason": "no_task"});
@@ -336,7 +341,7 @@ async fn bounded(
             task,
             invocation_id: invocation,
             producer: &contract.id,
-            bytes: data.to_string().into_bytes(),
+            bytes: raw_bytes,
             mime_type: "application/json",
             encoding: artifact::Encoding::Utf8,
             display_name: Some(&format!("{} result", contract.id)),
@@ -346,7 +351,7 @@ async fn bounded(
         Ok(stored) => {
             let reference = artifact::reference(&stored.row);
             result.artifacts.push(reference.clone());
-            json!({"truncated": true, "originalBytes": size, "artifact": reference})
+            json!({"truncated": true, "originalBytes": stored.size, "artifact": reference})
         }
         Err(error) => json!({
             "truncated": true,

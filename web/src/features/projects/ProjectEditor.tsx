@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -23,6 +24,7 @@ export function ProjectEditor({
   onClose: () => void;
   onDelete?: () => void;
 }) {
+  const formId = useId();
   const client = useQueryClient();
   const navigate = useNavigate();
   const mutation = useMutation({
@@ -49,8 +51,40 @@ export function ProjectEditor({
       title={project ? "Edit project" : "New project"}
       busy={mutation.isPending}
       onClose={onClose}
+      footer={
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {onDelete ? (
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={mutation.isPending}
+              onClick={onDelete}
+            >
+              Delete project…
+            </Button>
+          ) : null}
+          <div className="ml-auto flex flex-wrap justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={mutation.isPending}
+              onClick={onClose}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" form={formId} disabled={mutation.isPending}>
+              {mutation.isPending
+                ? "Saving…"
+                : project
+                  ? "Save changes"
+                  : "Create project"}
+            </Button>
+          </div>
+        </div>
+      }
     >
       <form
+        id={formId}
         className="flex flex-col gap-4"
         onSubmit={(event) => {
           event.preventDefault();
@@ -87,9 +121,9 @@ export function ProjectEditor({
               placeholder="/absolute/path/to/project"
             />
             <FieldDescription>
-              Enter a path on the machine running RushDino. Markdown files in
-              this folder appear in Library automatically. Files stay in your
-              project.
+              Enter an existing absolute folder path on the machine running
+              RushDino, or leave it empty. Markdown files in this folder appear
+              in Library automatically. Files stay in your project.
             </FieldDescription>
           </Field>
           <Field>
@@ -108,35 +142,6 @@ export function ProjectEditor({
           </Field>
         </FieldGroup>
         <ErrorNotice error={mutation.error} />
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          {onDelete ? (
-            <Button
-              type="button"
-              variant="destructive"
-              disabled={mutation.isPending}
-              onClick={onDelete}
-            >
-              Delete project…
-            </Button>
-          ) : null}
-          <div className="ml-auto flex justify-end gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              disabled={mutation.isPending}
-              onClick={onClose}
-            >
-              Cancel
-            </Button>
-            <Button type="submit" disabled={mutation.isPending}>
-              {mutation.isPending
-                ? "Saving…"
-                : project
-                  ? "Save changes"
-                  : "Create project"}
-            </Button>
-          </div>
-        </div>
       </form>
     </Modal>
   );

@@ -333,6 +333,47 @@ async fn authenticated_command_id_replays_the_same_template_run() {
         .await;
     assert_eq!(status, reqwest::StatusCode::CONFLICT, "{error}");
 
+    let budgeted = h
+        .api
+        .post(
+            "/api/workflow-templates/commands",
+            json!({
+                "commandId": "run-budgeted-template",
+                "action": "template_run",
+                "templateId": template_id,
+                "version": 1,
+                "input": {"topic": "budgeted topic"},
+                "budgetUsd": 1.25
+            }),
+        )
+        .await;
+    let workflow = h
+        .api
+        .get(&format!(
+            "/api/workflows/{}",
+            budgeted["workflowId"]
+                .as_str()
+                .expect("budgeted Workflow ID")
+        ))
+        .await;
+    assert_eq!(workflow["budgetUsd"], 1.25, "{workflow}");
+    let (status, error) = h
+        .api
+        .call(
+            reqwest::Method::POST,
+            "/api/workflow-templates/commands",
+            Some(json!({
+                "commandId": "run-negative-budget",
+                "action": "template_run",
+                "templateId": template_id,
+                "version": 1,
+                "input": {"topic": "budgeted topic"},
+                "budgetUsd": -1
+            })),
+        )
+        .await;
+    assert_eq!(status, reqwest::StatusCode::BAD_REQUEST, "{error}");
+
     let list = h.api.get("/api/workflow-templates").await;
     assert!(list["items"]
         .as_array()

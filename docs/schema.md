@@ -1,6 +1,6 @@
 # Database schema
 
-The shared SQLite baseline contains 100 application tables in 20 feature migrations. Forward migrations rename Workflow metadata, remove Library pinning, add a derived message search index and compact message presentation payloads; the current schema has 105 application tables, excluding SQLite-managed FTS shadow tables. SQLx applies the flat migration directory in timestamp order. Each file owns the feature's tables, indexes, triggers, views and seed rows.
+The shared SQLite baseline contains 100 application tables in 20 feature migrations. Forward migrations rename Workflow metadata, remove Library pinning, add a derived message search index and compact message presentation payloads; the current schema has 115 application tables, excluding SQLite-managed FTS shadow tables. SQLx applies the flat migration directory in timestamp order. Each file owns the feature's tables, indexes, triggers, views and seed rows.
 
 [`db::open_and_migrate`](../crates/common/src/db.rs) creates or resumes the baseline. Databases older than its first version are backed up and rebuilt; unknown versions at or after it fail validation without a reset.
 
@@ -29,6 +29,13 @@ The shared SQLite baseline contains 100 application tables in 20 feature migrati
 
 ## Forward migrations
 
+- [Task USD budget](../crates/common/migrations/20261016090000_task_budget_usd.sql): adds the optional `tasks.budget_usd`. The spend ledger denies a priced call when the Task's planner calls and the Workflows of its phases and batches would exceed it (ADR 0030). A Workflow's own budget is stored as `max_cost_usd` in `works.budget_limits_json`.
+- [Workflow script bindings](../crates/common/migrations/20261015090100_workflow_script_bindings.sql): pins each attempt/stage to an internal command Task, immutable source/input digests, stable request identity, child execution and durable outcome. Unknown effects are reconciled rather than replayed.
+- [Script Workflow catalog and batches](../crates/common/migrations/20261015090200_script_workflow_catalog.sql): adds Task selection policy, immutable version approvals, adaptive batches within a phase, and durable PM planning calls. Existing process revisions retain legacy behavior.
+- [Validated script workflow attempts](../crates/common/migrations/20261015090000_script_workflow_attempts.sql): adds `workflow_attempts.node_validation_json` to durably store each Script node's validator report beside the exact candidate output. The store only releases a Script output to dependent nodes after checking the persisted report against that candidate.
+
+- [Workflow phase processes](../crates/common/migrations/20261014013000_process_definitions.sql): `process_definitions` points to the current owner-scoped version; append-only `process_revisions` stores each complete definition. [process.rs](../crates/server/src/orchestration/process.rs) validates readable phase guidance, completion criteria and node limits. Updates compare versions in one write transaction. Seeded guides have no fixed nodes; disabling a guide prevents new selection, while existing phases retain their captured definitions.
+
 - [Selected run skills](../crates/common/migrations/20261009100000_run_selected_skills.sql): adds `runtime_runs.selected_skills_json`, defaulting existing runs to an empty selection. Main and Project request admission persist the selected `SKILL.md` instructions, path and SHA-256 hash with the run. Execution reads that captured content rather than a subsequently edited file; public run snapshots expose name/path/hash provenance only. Skill tool loads retain their own content and hash in ordinary tool traces.
 
 - [Workflow names](../crates/common/migrations/20261006043000_workflow_names.sql): preserves existing execution records while updating Workflow identifiers and persisted dispatch metadata.
@@ -55,9 +62,15 @@ turn completion, reset, conversation deletion and Project request admission.
 
 - [Project result synthesis](../crates/common/migrations/20261008160000_project_result_synthesis.sql): adds `project_result_synthesis`, a durable internal completion queue keyed by Project run. A Main synthesis run is admitted atomically with its queue binding, then enters the originating conversation's normal lane. Its final answer and `project_result_messages` receipt commit together. Existing receipts are not replayed; background Project results remain in their dedicated background conversation.
 
+## Tasks and phase execution
+
+[Task processing](../crates/common/migrations/20261014013100_tasks.sql) adds `tasks`, `task_command_receipts`, `task_phases` and `task_planner_calls`. A Task stores the request, original completion criteria, Project and lifecycle. Command identities reject changed replay payloads. Phase rows freeze the selected process revision, available catalog, planner input, generated graph and child execution identity. Planner calls persist before model dispatch. Interrupted calls require an explicit resume; recovery does not silently repeat them.
+
+The controller runs generated graphs through the existing dispatcher, with a phase limit and an optional USD budget. Completion requires exact source quotes from verified child executions for each original Task criterion. Cancellation and graph admission share the SQLite writer transaction so cancelled Tasks cannot start a later phase. Bound executions cannot be revised or deleted, preserving their evidence. Active Tasks prevent Project deletion; terminal Tasks retain the historical Project identifier after deletion.
+
 ## Usage audit
 
-The table audit follows production SQL readers and writers to registered routes, CLI commands, agent tools, engine execution, startup recovery and background jobs. Trigger writes, foreign keys, FTS and configured features are included. All 105 current tables have production use; no unused table was confirmed.
+The table audit follows production SQL readers and writers to registered routes, CLI commands, agent tools, engine execution, startup recovery and background jobs. Trigger writes, foreign keys, FTS and configured features are included. All 115 current tables have production use; no unused table was confirmed.
 
 - `command_events` is appended by command lifecycle triggers and read by the command event feed.
 - `telegram_connection_events` is appended when Telegram runtime state changes and read by channel metrics.
@@ -76,7 +89,7 @@ A local pre-commit application of `20261007090000_shared_project_agent_sessions.
 ## Workflow deletion
 
 Operator deletion is version-checked and records a `deleted` tombstone in
-`works.reason`; idle drafts become cancelled. Only idle drafts and terminal
+`works.reason`; idle drafts become cancelled. Executions bound to Task phases cannot be deleted. Only idle drafts and terminal
 Workflows with no running/unknown attempts or reserved/unknown budget entries
 can be deleted. The same transaction removes `project_workflows` and
 `work_project_context` bindings. Workflow reads, lists and command replay

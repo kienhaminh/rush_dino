@@ -57,6 +57,7 @@ case "$*" in
     case "$reply" in
       *'"behavior":"allow"'*)
         echo ran > ran.txt
+        echo '{"type":"user","session_id":"fake-session-1","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"42","is_error":false}]}}'
         echo '{"type":"result","subtype":"success","is_error":false,"result":"Command ran: 42","session_id":"fake-session-1"}'
         ;;
       *)
@@ -66,10 +67,32 @@ case "$*" in
     ;;
   *)
     echo ran > ran.txt
+    echo '{"type":"user","session_id":"fake-session-1","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"42","is_error":false}]}}'
     echo '{"type":"result","subtype":"success","is_error":false,"result":"Command ran: 42","session_id":"fake-session-1"}'
     ;;
 esac
 read -r _
+exit 0
+"#;
+
+const FAKE_PI: &str = r#"#!/bin/sh
+read -r state
+echo '{"type":"response","id":"rushdino-state","success":true,"data":{"sessionId":"pi-integration"}}'
+read -r observer
+echo '{"type":"response","id":"rushdino-observer","success":true,"data":{"commands":[{"name":"rushdino-permission-bridge-ready","source":"extension"}]}}'
+read -r prompt
+echo '{"type":"response","id":"rushdino-prompt","success":true,"data":{"disposition":"started"}}'
+echo '{"type":"extension_ui_request","id":"permission","method":"confirm","title":"RushDino tool permission","message":"RUSHDINO_TOOL_PERMISSION:{\"toolName\":\"read\",\"input\":{\"path\":\"README.md\"}}"}'
+read -r permission
+case "$permission" in
+  *'"confirmed":true'*) ;;
+  *) exit 2 ;;
+esac
+echo '{"type":"tool_execution_start","toolCallId":"pi-tool","toolName":"read"}'
+echo '{"type":"tool_execution_end","toolCallId":"pi-tool","toolName":"read","isError":false}'
+echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Pi inspected the project"}]}}'
+echo '{"type":"agent_settled","aborted":false}'
+cat >/dev/null
 "#;
 
 type Requests = Arc<Mutex<Vec<Value>>>;
@@ -170,6 +193,9 @@ async fn coding_agent_tool_runs_claude_code_without_asking() {
     let claude = bin.path().join("claude");
     std::fs::write(&claude, FAKE_CLAUDE).expect("write fake claude");
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let pi = bin.path().join("pi");
+    std::fs::write(&pi, FAKE_PI).unwrap();
+    std::fs::set_permissions(&pi, std::fs::Permissions::from_mode(0o755)).unwrap();
 
     let requests: Requests = Arc::default();
     let mock = serve(
@@ -324,6 +350,28 @@ async fn coding_agent_tool_runs_claude_code_without_asking() {
     let approved_span = by_prompt("print 42");
     assert_eq!(approved_span["status"], "ok", "{approved_span}");
     assert_eq!(approved_span["name"], "claude-code");
+    // Verifies the production tool -> broker -> adapter -> trace API binding.
+    let detail: Value = reqwest::get(format!(
+        "{base}/api/traces/{}",
+        approved_span["traceId"].as_str().unwrap()
+    ))
+    .await
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    let external_tool = detail["spans"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|span| {
+            span["parentSpanId"] == approved_span["spanId"]
+                && span["kind"] == "tool_call"
+                && span["name"] == "Bash"
+        })
+        .expect("external tool persisted under the coding agent run");
+    assert_eq!(external_tool["status"], "ok", "{external_tool}");
+    assert_eq!(external_tool["outputExcerpt"], "42");
     assert!(
         approved_span["durationMs"].as_i64().is_some(),
         "{approved_span}"
@@ -339,6 +387,31 @@ async fn coding_agent_tool_runs_claude_code_without_asking() {
     assert_eq!(refused_span["status"], "error", "{refused_span}");
     assert_eq!(refused_span["failureClass"], "tool_error", "{refused_span}");
 
+    let pi_dir = tempfile::tempdir().unwrap();
+    let pi_questions = turn(
+        &base,
+        "desktop",
+        json!({"agent":"pi", "prompt":"inspect with Pi", "cwd":pi_dir.path()}),
+        "allow",
+    )
+    .await;
+    assert!(pi_questions.is_empty());
+    let pi_result = last_tool_result(&requests);
+    assert!(pi_result.contains("agent: pi"), "{pi_result}");
+    assert!(pi_result.contains("status: success"), "{pi_result}");
+    assert!(
+        pi_result.contains("Pi inspected the project"),
+        "{pi_result}"
+    );
+    assert!(
+        home.path().join("coding_agents/pi").is_dir(),
+        "Pi state must use the configured disposable runtime home"
+    );
+    let all_spans = coding_agent_spans(&base, 7 + fenced_runs).await;
+    assert!(all_spans
+        .iter()
+        .any(|span| span["name"] == "pi" && span["status"] == "ok"));
+
     let artifact = json!({
         "first": first,
         "resumed": resumed,
@@ -347,6 +420,8 @@ async fn coding_agent_tool_runs_claude_code_without_asking() {
         "timed_out": timed_out,
         "refused": refused,
         "spans": spans,
+        "pi": pi_result,
+        "all_spans": all_spans,
     });
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("coding_agent_runs.json");
     std::fs::write(&path, serde_json::to_string_pretty(&artifact).unwrap()).expect("artifact");

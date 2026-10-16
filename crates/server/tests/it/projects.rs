@@ -51,9 +51,88 @@ async fn send_json(
 }
 
 #[tokio::test]
+async fn project_folder_admission_rejects_unavailable_paths_without_mutation() {
+    let dir = tempfile::tempdir().expect("home");
+    let app = create_test_app(dir.path()).await;
+    let workspace = dir.path().join("workspace");
+    std::fs::create_dir(&workspace).expect("workspace");
+    let file = dir.path().join("file.txt");
+    std::fs::write(&file, "not a directory").expect("file");
+    let invalid = [
+        dir.path().join("missing").to_string_lossy().into_owned(),
+        file.to_string_lossy().into_owned(),
+        "relative/folder".to_owned(),
+    ];
+    for path in &invalid {
+        let (status, _) = send_json(
+            &app,
+            Method::POST,
+            "/api/projects",
+            json!({"name":"Invalid", "path":path}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "create accepted {path}");
+    }
+    let (_, list) = send_json(&app, Method::GET, "/api/projects", Value::Null).await;
+    assert_eq!(list["items"].as_array().unwrap().len(), 0);
+    let (status, created) = send_json(
+        &app,
+        Method::POST,
+        "/api/projects",
+        json!({"name":"Original", "path":workspace}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let id = created["id"].as_str().unwrap();
+    for path in &invalid {
+        let (status, _) = send_json(
+            &app,
+            Method::PATCH,
+            &format!("/api/projects/{id}"),
+            json!({"name":"Must not persist", "path":path}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "update accepted {path}");
+        let (status, _) = send_json(
+            &app,
+            Method::POST,
+            &format!("/api/projects/{id}/folders"),
+            json!({"path":path}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "folder accepted {path}");
+    }
+    let (_, detail) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/projects/{id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(detail["project"]["name"], "Original");
+    assert_eq!(detail["project"]["path"], workspace.to_str().unwrap());
+    assert_eq!(detail["project"]["folders"].as_array().unwrap().len(), 1);
+    let (status, _) = send_json(
+        &app,
+        Method::POST,
+        "/api/projects",
+        json!({"name":"No folder"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "folder remains optional");
+}
+
+#[tokio::test]
 async fn test_project_lifecycle_and_plan_management_e2e() {
     let dir = tempfile::tempdir().expect("create temp dir");
     let app = create_test_app(dir.path()).await;
+
+    let mobile = dir.path().join("mobile");
+    let source = dir.path().join("src");
+    let documentation = dir.path().join("documentation");
+    for folder in [&mobile, &source, &documentation] {
+        std::fs::create_dir(folder).expect("create project folder");
+    }
 
     // 1. Initially projects list is empty
     let (status, body) = send_json(&app, Method::GET, "/api/projects", Value::Null).await;
@@ -79,7 +158,7 @@ async fn test_project_lifecycle_and_plan_management_e2e() {
         json!({
             "name": "RushDino Mobile",
             "description": "Native iOS/macOS client",
-            "path": "/workspace/mobile"
+            "path": mobile.to_str().unwrap()
         }),
     )
     .await;
@@ -88,7 +167,7 @@ async fn test_project_lifecycle_and_plan_management_e2e() {
     assert!(project_id.starts_with("proj_"));
     assert_eq!(created["name"], "RushDino Mobile");
     assert_eq!(created["description"], "Native iOS/macOS client");
-    assert_eq!(created["path"], "/workspace/mobile");
+    assert_eq!(created["path"], mobile.to_str().unwrap());
     assert_eq!(created["workflowCount"], 0);
 
     // 4. List projects shows the newly created project
@@ -125,7 +204,7 @@ async fn test_project_lifecycle_and_plan_management_e2e() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(updated["name"], "RushDino Desktop & Mobile");
     assert_eq!(updated["description"], "Cross-platform clients");
-    assert_eq!(updated["path"], "/workspace/mobile");
+    assert_eq!(updated["path"], mobile.to_str().unwrap());
 
     // 7. Test linking a workflow
     // First, link nonexistent workflow fails with 404
@@ -277,13 +356,13 @@ async fn test_project_lifecycle_and_plan_management_e2e() {
         Method::POST,
         &format!("/api/projects/{project_id}/folders"),
         json!({
-            "path": "/workspace/src",
+            "path": source.to_str().unwrap(),
             "name": "Source Code"
         }),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED);
-    assert_eq!(folder1["path"], "/workspace/src");
+    assert_eq!(folder1["path"], source.to_str().unwrap());
     assert_eq!(folder1["name"], "Source Code");
     let folder1_id = folder1["id"].as_str().expect("folder id");
 
@@ -293,12 +372,12 @@ async fn test_project_lifecycle_and_plan_management_e2e() {
         Method::POST,
         &format!("/api/projects/{project_id}/folders"),
         json!({
-            "path": "/workspace/documentation"
+            "path": documentation.to_str().unwrap()
         }),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED);
-    assert_eq!(folder2["path"], "/workspace/documentation");
+    assert_eq!(folder2["path"], documentation.to_str().unwrap());
     assert_eq!(folder2["name"], "documentation");
 
     // 9d. Adding duplicate folder returns existing folder (idempotent)
@@ -307,7 +386,7 @@ async fn test_project_lifecycle_and_plan_management_e2e() {
         Method::POST,
         &format!("/api/projects/{project_id}/folders"),
         json!({
-            "path": "/workspace/src"
+            "path": source.to_str().unwrap()
         }),
     )
     .await;

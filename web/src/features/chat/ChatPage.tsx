@@ -4,6 +4,7 @@ import { useNavigate, useOutletContext } from "react-router-dom";
 import { QuietIcon } from "@/components/QuietIcon";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { useQuery } from "@tanstack/react-query";
 import { settingsApi, settingsKeys } from "../settings/api";
 import {
@@ -27,7 +28,6 @@ import {
   InputGroupTextarea,
   InputGroupAddon,
   InputGroupButton,
-  InputGroupText,
 } from "@/components/ui/input-group";
 import {
   useMessageScroller,
@@ -50,11 +50,63 @@ import { EmptyChatState } from "./EmptyChatState";
 import { AgentTurn, FailureBubble, UserTurn, WorkingBubble } from "./TurnView";
 import { QuestionForm } from "./QuestionForm";
 import { ChatInspector } from "./ChatInspector";
+import { SpendToday } from "./SpendToday";
 import { maxSelectedSkills, SkillPicker } from "./SkillPicker";
 import type { ChatSkill, Message } from "./api";
 
-const draftKey = "rushdino-web-draft-v1";
+const draftKey = "rushdino-web-draft-v2";
+const legacyDraftKey = "rushdino-web-draft-v1";
+type ComposerDraft = {
+  version: 2;
+  text: string;
+  selectedSkills: string[];
+};
 type ChatModelChoice = { profileId: string; model: string | null };
+
+function readComposerDraft(): ComposerDraft {
+  try {
+    const saved = sessionStorage.getItem(draftKey);
+    if (saved) {
+      const parsed: unknown = JSON.parse(saved);
+      if (
+        typeof parsed === "object" &&
+        parsed !== null &&
+        "version" in parsed &&
+        parsed.version === 2 &&
+        "text" in parsed &&
+        typeof parsed.text === "string" &&
+        "selectedSkills" in parsed &&
+        Array.isArray(parsed.selectedSkills) &&
+        parsed.selectedSkills.every((skill) => typeof skill === "string")
+      ) {
+        return {
+          version: 2,
+          text: parsed.text,
+          selectedSkills: parsed.selectedSkills,
+        };
+      }
+    }
+    return {
+      version: 2,
+      text: sessionStorage.getItem(legacyDraftKey) ?? "",
+      selectedSkills: [],
+    };
+  } catch {
+    return { version: 2, text: "", selectedSkills: [] };
+  }
+}
+
+function saveComposerDraft(text: string, selectedSkills: string[]) {
+  try {
+    sessionStorage.setItem(
+      draftKey,
+      JSON.stringify({ version: 2, text, selectedSkills }),
+    );
+    sessionStorage.removeItem(legacyDraftKey);
+  } catch {
+    /* Keep the composer usable when browser storage is unavailable. */
+  }
+}
 
 export function ChatPage() {
   const navigate = useNavigate();
@@ -68,12 +120,13 @@ export function ChatPage() {
     submit,
     abort,
   } = useChat();
-  const [draft, setDraft] = useState(
-    () => sessionStorage.getItem(draftKey) ?? "",
-  );
+  const [savedDraft] = useState(readComposerDraft);
+  const [draft, setDraft] = useState(savedDraft.text);
   const [sendScrollRequest, setSendScrollRequest] = useState(0);
   const [modelChoice, setModelChoice] = useState<ChatModelChoice | null>(null);
-  const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
+  const [selectedSkills, setSelectedSkills] = useState(
+    savedDraft.selectedSkills,
+  );
   const [skillSearch, setSkillSearch] = useState("");
   const isMobile = useIsMobile(1024);
   const [inspectorOpen, setInspectorOpen] = useState(true);
@@ -81,6 +134,29 @@ export function ChatPage() {
   const inspectorVisible = isMobile ? mobileInspectorOpen : inspectorOpen;
   const closeInspector = () =>
     isMobile ? setMobileInspectorOpen(false) : setInspectorOpen(false);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.altKey && event.metaKey && event.code === "Digit0") {
+        event.preventDefault();
+        if (isMobile) setMobileInspectorOpen((value) => !value);
+        else setInspectorOpen((value) => !value);
+      } else if (
+        event.key === "Escape" &&
+        inspectorVisible &&
+        !document.querySelector('[role="dialog"]')
+      ) {
+        if (isMobile) setMobileInspectorOpen(false);
+        else setInspectorOpen(false);
+        document
+          .querySelector<HTMLButtonElement>(
+            '[aria-controls="chat-runtime-status"]',
+          )
+          ?.focus();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [isMobile, inspectorVisible]);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [skillPickerOpen, setSkillPickerOpen] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -113,8 +189,8 @@ export function ChatPage() {
   const data = conversation.data;
   const activeRun = data?.activeRun;
   useEffect(() => {
-    sessionStorage.setItem(draftKey, draft);
-  }, [draft]);
+    saveComposerDraft(draft, selectedSkills);
+  }, [draft, selectedSkills]);
   const messages = useMemo(
     () =>
       data?.messages.filter(
@@ -134,10 +210,6 @@ export function ChatPage() {
   const modelOverride = model?.trim() ?? "";
   const activeModelName =
     model === null ? activeProfile?.default_model || "" : modelOverride;
-  const metrics = data?.latestMetrics;
-  const tokenContext = metrics
-    ? `${formatTokenCount(metrics.contextTokens ?? metrics.promptTokens)}${metrics.limitTokens ? ` / ${formatTokenCount(metrics.limitTokens)}` : " tokens"}`
-    : null;
   const latest = runs.data?.items[0];
   const busy = submit.isPending || !!activeRun;
   const canSend =
@@ -208,7 +280,7 @@ export function ChatPage() {
     setModelPickerOpen(open);
     if (open && !saveModelChoice.isPending) saveModelChoice.reset();
   };
-  const handleRetry = () => {
+  const handleSendAgain = () => {
     const last = [...messages].reverse().find((m) => m.role === "user");
     if (last) {
       void handleSend(
@@ -234,9 +306,8 @@ export function ChatPage() {
     textareaRef.current?.focus();
   };
   return (
-    <div className="flex min-h-0 flex-1">
-      <div className="relative flex min-w-0 min-h-0 flex-1 flex-col">
-        {messages.length > 0 && <ChatMascotHeader />}
+    <div className="chat-workspace flex min-h-0 flex-1">
+      <div className="chat-main relative flex min-w-0 min-h-0 flex-1 flex-col">
         <header className="quiet-header chat-toolbar flex shrink-0 items-center">
           {workspace && (
             <Button
@@ -260,13 +331,16 @@ export function ChatPage() {
                     ? activeRun.state.replaceAll("_", " ")
                     : "Ready"}
             </Badge>
-            <WorkspaceControls />
+            <SpendToday />
+            <WorkspaceControls showBackground={false} />
             <Button
               variant="ghost"
               size="icon-sm"
               aria-label={
-                inspectorVisible ? "Hide Dino settings" : "Show Dino settings"
+                inspectorVisible ? "Hide runtime status" : "Show runtime status"
               }
+              title="Runtime status (⌥⌘0)"
+              aria-controls="chat-runtime-status"
               aria-expanded={inspectorVisible}
               onClick={() =>
                 isMobile
@@ -286,12 +360,26 @@ export function ChatPage() {
         >
           {data && (
             <>
-              <div className="relative min-h-0 flex-1 overflow-y-auto">
+              <div className="chat-scroll-region relative min-h-0 flex-1 overflow-hidden">
                 <div className="chat-header-blur" aria-hidden="true" />
                 {messages.length === 0 ? (
-                  data.pendingInputRequests.length === 0 ? (
-                    <EmptyChatState onPick={pickDraft} />
-                  ) : null
+                  <ScrollArea
+                    className="size-full"
+                    viewportProps={{
+                      "aria-label": "Conversation start",
+                      className: "chat-scroll-viewport",
+                    }}
+                  >
+                    {data.pendingInputRequests.length === 0 ? (
+                      <EmptyChatState onPick={pickDraft} />
+                    ) : (
+                      <div className="mx-auto max-w-[672px] p-4">
+                        {data.pendingInputRequests.map((r) => (
+                          <QuestionForm key={r.requestId} request={r} />
+                        ))}
+                      </div>
+                    )}
+                  </ScrollArea>
                 ) : (
                   <MessageScrollerProvider
                     autoScroll
@@ -302,15 +390,22 @@ export function ChatPage() {
                       <MessageScrollerViewport
                         id="cscroll"
                         aria-label="Main conversation"
+                        className="chat-scroll-viewport"
                       >
                         <MessageScrollerContent className="chat-transcript mx-auto">
+                          <MessageScrollerItem
+                            messageId="sticky-mascot-header"
+                            className="chat-sticky-mascot-header"
+                          >
+                            <ChatMascotHeader sticky />
+                          </MessageScrollerItem>
                           <MessageList
                             messages={messages}
                             lastUserIndex={lastUserIndex}
                             busy={busy}
                             failed={latest?.state === "failed"}
-                            onEdit={pickDraft}
-                            onRetry={handleRetry}
+                            onCopyToComposer={pickDraft}
+                            onSendAgain={handleSendAgain}
                           />
                           {activeRun &&
                             lastUserIndex === messages.length - 1 && (
@@ -322,7 +417,7 @@ export function ChatPage() {
                             <MessageScrollerItem messageId="failure">
                               <FailureBubble
                                 error={latest.error ?? undefined}
-                                onRetry={handleRetry}
+                                onSendAgain={handleSendAgain}
                               />
                             </MessageScrollerItem>
                           )}
@@ -340,14 +435,6 @@ export function ChatPage() {
                     </MessageScroller>
                   </MessageScrollerProvider>
                 )}
-                {messages.length === 0 &&
-                  data.pendingInputRequests.length > 0 && (
-                    <div className="mx-auto max-w-3xl p-4">
-                      {data.pendingInputRequests.map((r) => (
-                        <QuestionForm key={r.requestId} request={r} />
-                      ))}
-                    </div>
-                  )}
               </div>
               <div className="chat-composer mx-auto flex w-full shrink-0 flex-col">
                 {conversation.isError && (
@@ -480,22 +567,6 @@ export function ChatPage() {
                       composerRef={composerRef}
                       disabled={submit.isPending}
                     />
-                    {tokenContext && (
-                      <InputGroupText
-                        className="chat-context"
-                        aria-label={`Context usage: ${tokenContext}`}
-                        title="Reported by the provider for the latest turn"
-                      >
-                        <span
-                          className="chat-context-ring"
-                          aria-hidden="true"
-                          style={{
-                            background: `conic-gradient(var(--muted-foreground) ${metrics?.limitTokens ? Math.min(100, Math.max(0, ((metrics.contextTokens ?? metrics.promptTokens) / metrics.limitTokens) * 100)) : 0}%, var(--border) 0)`,
-                          }}
-                        />
-                        {tokenContext}
-                      </InputGroupText>
-                    )}
                     <Popover
                       open={modelPickerOpen}
                       onOpenChange={(open) => changeModelPickerOpen(open)}
@@ -703,13 +774,6 @@ export function ChatPage() {
                     )}
                   </InputGroupAddon>
                 </InputGroup>
-                <p
-                  className={`chat-hint text-muted-foreground ${draft.trim() || busy ? "" : "invisible"}`}
-                >
-                  {busy
-                    ? "Reply in progress · use Stop to cancel"
-                    : "↩ send · ⇧↩ newline"}
-                </p>
               </div>
             </>
           )}
@@ -717,12 +781,8 @@ export function ChatPage() {
       </div>
       <ChatInspector
         open={inspectorVisible}
-        activeProfile={activeProfile}
-        activeModel={activeModelName}
-        onOpenModelPicker={() => {
-          if (isMobile) setMobileInspectorOpen(false);
-          changeModelPickerOpen(true);
-        }}
+        isMobile={isMobile}
+        conversation={data}
         onClose={closeInspector}
       />
     </div>
@@ -735,14 +795,6 @@ function ScrollOnSend({ request }: { request: number }) {
     if (request > 0) scrollToEnd({ behavior: "instant" });
   }, [request, scrollToEnd]);
   return null;
-}
-
-function formatTokenCount(count: number): string {
-  const safeCount = Math.max(0, count);
-  return new Intl.NumberFormat(undefined, {
-    notation: "compact",
-    maximumFractionDigits: 1,
-  }).format(safeCount);
 }
 
 function localDateKey(date: Date): string {
@@ -770,15 +822,15 @@ function MessageList({
   lastUserIndex,
   busy,
   failed,
-  onEdit,
-  onRetry,
+  onCopyToComposer,
+  onSendAgain,
 }: {
   messages: Message[];
   lastUserIndex: number;
   busy: boolean;
   failed: boolean;
-  onEdit: (content: string) => void;
-  onRetry: () => void;
+  onCopyToComposer: (content: string) => void;
+  onSendAgain: () => void;
 }) {
   const today = new Date();
   let previous: string | null = null;
@@ -803,14 +855,16 @@ function MessageList({
           {message.role === "user" ? (
             <UserTurn
               message={message}
-              onEdit={!busy && index === lastUserIndex ? onEdit : undefined}
+              onCopyToComposer={
+                !busy && index === lastUserIndex ? onCopyToComposer : undefined
+              }
             />
           ) : (
             <AgentTurn
               message={message}
-              onRetry={
+              onSendAgain={
                 !busy && !failed && index === messages.length - 1
-                  ? onRetry
+                  ? onSendAgain
                   : undefined
               }
             />

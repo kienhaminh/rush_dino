@@ -111,7 +111,11 @@ function WorkspaceShell() {
   );
   return (
     <>
-      <Sidebar variant="inset" aria-label="Workspace navigation">
+      <Sidebar
+        variant="inset"
+        className="workspace-sidebar"
+        aria-label="Workspace navigation"
+      >
         <SidebarHeader>
           <div className="flex items-center justify-between gap-2">
             <Link
@@ -167,21 +171,22 @@ function WorkspaceShell() {
             </>
           ) : (
             <>
-              <SidebarGroup>
+              <SidebarGroup className="workspace-search-group">
                 <Button
                   variant="outline"
-                  className="h-[30px] w-full justify-start bg-card/60 text-muted-foreground shadow-none"
+                  className="workspace-search"
                   aria-label="Search workspace"
                   onClick={() => setSearching(true)}
                 >
                   <QuietIcon name="search" data-icon="inline-start" />
                   <span>Search</span>
-                  <kbd className="ml-auto">⌘ K</kbd>
+                  <kbd className="ml-auto">⌘K</kbd>
                 </Button>
               </SidebarGroup>
               <SidebarGroup>
                 <SidebarMenu>
                   {nav("/chat", "Dino", <MascotAvatar size={20} />)}
+                  {nav("/tasks", "Tasks", <QuietIcon name="workflows" />)}
                   {nav(
                     "/workflows",
                     "Workflows",
@@ -202,20 +207,27 @@ function WorkspaceShell() {
                 </SidebarGroupContent>
               </SidebarGroup>
               <SidebarGroup>
-                <SidebarGroupLabel>Projects</SidebarGroupLabel>
-                <SidebarGroupAction
-                  aria-label="New project"
-                  onClick={() => setCreating(true)}
-                >
-                  <QuietIcon name="plus" />
-                </SidebarGroupAction>
+                <SidebarGroupLabel>
+                  Projects
+                  <SidebarGroupAction
+                    aria-label="New project"
+                    onClick={() => setCreating(true)}
+                  >
+                    <QuietIcon name="plus" />
+                  </SidebarGroupAction>
+                </SidebarGroupLabel>
                 <SidebarGroupContent>
                   <SidebarMenu>
                     {projects.data?.items.map((p) =>
                       nav(
                         `/projects/${encodeURIComponent(p.id)}`,
                         p.name,
-                        <QuietIcon name="folder" />,
+                        <span
+                          className="sidebar-project-icon"
+                          aria-hidden="true"
+                        >
+                          {Array.from(p.name.trim())[0]?.toUpperCase() || "#"}
+                        </span>,
                       ),
                     )}
                   </SidebarMenu>
@@ -238,34 +250,43 @@ function WorkspaceShell() {
           )}
         </SidebarContent>
         <SidebarFooter>
-          <div className="flex items-center gap-2">
-            <SidebarMenu className="min-w-0 flex-1">
-              {nav(
-                "/settings",
-                "Settings",
-                <QuietIcon name="settings" />,
-                isSettings,
-              )}
-            </SidebarMenu>
-            <span
-              className="ml-auto flex items-center gap-1.5 whitespace-nowrap text-xs text-muted-foreground"
-              role="status"
-            >
-              <span className="size-1.5 rounded-full bg-emerald-600" />
-              {health.isPending
-                ? "Connecting"
-                : health.isSuccess
-                  ? "Connected"
-                  : "Offline"}
-            </span>
-          </div>
+          <SidebarMenu>
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                aria-label="Settings"
+                isActive={isSettings}
+                render={
+                  <Link to="/settings" onClick={() => setOpenMobile(false)} />
+                }
+              >
+                <QuietIcon name="settings" />
+                <span>Settings</span>
+                <span
+                  className="workspace-connection ml-auto flex shrink-0 items-center whitespace-nowrap font-normal text-muted-foreground"
+                  role="status"
+                  data-connection={
+                    health.isPending
+                      ? "connecting"
+                      : health.isSuccess
+                        ? "connected"
+                        : "offline"
+                  }
+                >
+                  <span className="size-1.5 rounded-full" />
+                  {health.isPending
+                    ? "Connecting"
+                    : health.isSuccess
+                      ? "Connected"
+                      : "Offline"}
+                </span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          </SidebarMenu>
         </SidebarFooter>
       </Sidebar>
-      <SidebarInset className="min-w-0 overflow-hidden border border-border">
+      <SidebarInset className="min-w-0 overflow-hidden border-border md:border-l md:peer-data-[state=collapsed]:border-l-0">
         {!isChat && (
-          <header
-            className={`quiet-header flex shrink-0 items-center ${activeProject ? "project-window-toolbar" : "border-b"}`}
-          >
+          <header className="quiet-header flex shrink-0 items-center">
             <SidebarTrigger
               aria-label="Toggle sidebar"
               className={open ? "md:hidden" : ""}
@@ -293,6 +314,7 @@ function WorkspaceShell() {
                     {
                       projects: "Projects",
                       workflows: "Workflows",
+                      tasks: "Tasks",
                       agents: "Agents",
                       "team-activity": "Team Activity",
                       settings: "Settings",
@@ -323,7 +345,7 @@ function WorkspaceShell() {
                 / {settingsSection === "providers" ? "Providers" : "General"}
               </span>
             )}
-            <div className="ml-auto flex items-center gap-2">
+            <div className="workspace-toolbar-actions ml-auto flex items-center">
               {!isSettings && <WorkspaceControls />}
             </div>
           </header>

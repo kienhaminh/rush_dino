@@ -28,6 +28,37 @@ See [schema ownership](docs/schema.md) for persisted state and production owners
 Use the [logical module and test ownership map](docs/testing.md#logical-modules)
 when deepening an operation or consolidating its tests across these layers.
 
+## Task processing
+
+Tasks own the request, criteria and phase history. Reusable Workflows describe
+one processing phase; an agent chooses a Workflow and plans a bounded execution
+graph for the Task's current evidence. Each phase retains its process version and
+child graph. The orchestration controller advances only from settled results;
+completion requires evidence for the Task criteria. Unknown effects require
+review through the existing execution recovery controls.
+
+Settled failures feed outputs, errors and validator reports back to planning.
+Adaptive script repairs add immutable batches in the same phase while retaining
+prior evidence; fixed workflows require explicit review and recovery. Legacy
+phase routing retains its separate repair phases. Captured outcomes cannot be retried underneath a subsequent
+decision, and failed phases cannot supply completion evidence. Interrupted
+planning or uncertain execution still requires operator recovery and Resume.
+
+The web Tasks board and agent `task` tool share the Task service. The Workflows
+catalog uses `/api/processes`; legacy `/api/workflows` remains the graph execution
+API and audit screen. See [ADR 0028](docs/adr/0028-task-process-phases.md).
+
+The [script workflow runtime](docs/design/workflow-scripts.md) makes each
+node execute a script with explicit inputs, outputs and a required node validator.
+PM can create fixed Workflows with reviewable, reusable versions or adaptive
+Workflows whose steps develop from observed results. Users can select a saved
+Workflow, delegate selection to PM or request adaptive exploration; catalog
+availability is separate from version review. Every Workflow also requires a
+validator of its integrated deliverables. A script may transform data or open
+coding-agent sessions and propose scripts for subsequent steps.
+Schema 4 retains the existing dispatcher and command Supervisor, with durable
+attempt/stage bindings and adaptive batches. See [ADR 0029](docs/adr/0029-script-workflow-runtime.md).
+
 ## 1. Desktop Surface
 
 The macOS app launches the server and uses HTTP plus a chat WebSocket. Its
@@ -165,7 +196,8 @@ upstream outputs; it inherits neither foreground history nor tool authority.
 Version 2 `agent` nodes retain provider-only execution. Version 3 adds `function`
 nodes from a trusted registry and `agent_session` nodes with isolated transcripts
 and bounded ReAct tool execution. Sessions use a shared agent definition and the
-Workflow's prompt epoch, Project scope and remaining token budget. They cannot
+Workflow's prompt epoch and Project scope, and meter each provider call against
+the spend caps and any USD budget (ADR 0030). They cannot
 manage teams, send messages, delegate or control Workflows. Tool effects interrupted
 by cancellation or restart remain unknown and require reconciliation before retry.
 

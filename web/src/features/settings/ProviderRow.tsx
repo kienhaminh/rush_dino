@@ -33,7 +33,7 @@ export function ProviderRow({
             disabled={verification.isPending}
             onClick={() => verification.mutate()}
           >
-            {verification.isPending ? "Checking…" : "Verify"}
+            {verification.isPending ? "Checking catalog…" : "Check catalog"}
           </Button>
           <Button
             className="h-7 px-2 text-xs"
@@ -49,11 +49,19 @@ export function ProviderRow({
       <ErrorNotice error={verification.error} />
       {verification.data ? (
         <Alert
-          variant={verification.data.ok ? "default" : "destructive"}
+          variant={
+            verification.data.verification === "not_performed" ||
+            verification.data.ok
+              ? "default"
+              : "destructive"
+          }
           role="status"
           className="py-2"
         >
           <AlertDescription className="text-xs">
+            {verification.data.verification === "not_performed"
+              ? "Catalog information only. "
+              : null}
             {verification.data.message}
           </AlertDescription>
         </Alert>

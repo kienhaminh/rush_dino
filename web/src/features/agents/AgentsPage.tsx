@@ -5,6 +5,7 @@ import { QuietIcon } from "@/components/QuietIcon";
 import { AgentAvatar } from "./AgentAvatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import {
   InputGroup,
@@ -182,7 +183,14 @@ export function AgentsPage() {
   }, [filter, query.data?.items]);
 
   return (
-    <div className="page flex flex-col gap-4">
+    <ScrollArea
+      className="min-h-0 flex-1 overflow-hidden"
+      viewportProps={{
+        "aria-label": "Agents",
+        className: "page flex flex-col gap-4",
+        role: "region",
+      }}
+    >
       <h1 className="sr-only">Agents</h1>
       <div className="flex flex-wrap items-center gap-2">
         <FieldGroup className="min-w-0 flex-1">
@@ -265,6 +273,6 @@ export function AgentsPage() {
         )}
       </AsyncContent>
       {creating ? <AgentEditor onClose={() => setCreating(false)} /> : null}
-    </div>
+    </ScrollArea>
   );
 }

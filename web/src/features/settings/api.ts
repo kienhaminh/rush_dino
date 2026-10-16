@@ -32,6 +32,7 @@ export type ProviderVerification = {
   ok: boolean;
   message: string;
   remoteVerified: boolean;
+  verification: string;
 };
 export const settingsKeys = {
   config: ["config"] as const,

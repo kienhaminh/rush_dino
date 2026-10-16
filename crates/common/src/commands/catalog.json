@@ -266,6 +266,32 @@
       ]
     },
     {
+      "id": "coding_agent",
+      "purpose": "Run a bounded coding-agent session inside a Workflow Project.",
+      "resourceBoundary": "A live workflow script binding, its assigned Project workspace, tool policy, and session timeout.",
+      "delivery": "coding",
+      "neighbors": [
+        {
+          "scope": "workflow",
+          "distinction": "workflow scripts define a stage; coding_agent.run performs one scoped coding session."
+        },
+        {
+          "scope": "files",
+          "distinction": "coding agents work through an assigned Project session; files commands read or patch one file directly."
+        },
+        {
+          "scope": "exec",
+          "distinction": "coding agents use a provider session; exec.process runs an exact program in the confined Supervisor."
+        }
+      ],
+      "routingExamples": [
+        {
+          "request": "Implement the assigned Workflow stage in its Project workspace",
+          "scope": "coding_agent"
+        }
+      ]
+    },
+    {
       "id": "conversation",
       "purpose": "Recall and route messages.",
       "resourceBoundary": "Authorized conversation IDs and separately granted send targets.",
@@ -1100,6 +1126,182 @@
       "contractVersion": 1,
       "declared": "delivered",
       "audience": "task",
+      "backend": null,
+      "followUps": [
+        "files.read",
+        "files.patch",
+        "exec.process",
+        "execution.get",
+        "execution.wait"
+      ],
+      "id": "coding_agent.run",
+      "scope": "coding_agent",
+      "purpose": "Run a bounded Claude Code or Pi session for the live Workflow stage in its assigned Project workspace.",
+      "fits": [
+        "A Workflow script needs a coding-agent session to implement its current stage.",
+        "The session must use the Project workspace and return its result and activity."
+      ],
+      "doesNotFit": [
+        "You need to start a free-form conversation or an unbound coding-agent session.",
+        "You need a one-shot command; use exec.process.",
+        "You need Codex or Antigravity; this command currently supports Claude Code and Pi only."
+      ],
+      "effects": [
+        "process_execution",
+        "project_modification"
+      ],
+      "requiredCapabilities": [
+        "coding_agent.run"
+      ],
+      "resources": [
+        {
+          "resource": "workflow",
+          "selector": "the live workflow attempt and stage bound to the calling command task"
+        },
+        {
+          "resource": "workspace",
+          "selector": "workspaceId and optional cwd resolved under the bound Project"
+        },
+        {
+          "resource": "coding-agent session",
+          "selector": "the selected supported agent and prompt supplied by this call"
+        }
+      ],
+      "preconditions": [
+        "the caller is a running workflow-bound script task with a live Project binding",
+        "the workflow attempt and node are still running and its deadline has not passed",
+        "the workspace belongs to the bound Project",
+        "the kill switch is released and the configured agent adapter is available"
+      ],
+      "authority": "Only a persisted workflow script binding grants access; the command does not grant general coding-agent access to command tasks.",
+      "idempotency": "the same task requestId and payload return the first receipt; callers must not retry an unknown session with a new requestId",
+      "recovery": "If the parent script or server stops before the receipt is recorded, the session outcome is unknown. Do not start another session to replace it; inspect the workflow execution and its child-call receipt.",
+      "completionSignals": [
+        "status succeeded with data.status succeeded, result, activity and any agent sessionId",
+        "status failed or unknown means the node must not be reported successful"
+      ],
+      "artifactPolicy": "The bounded result and activity are returned inline; provider transcripts follow the configured coding-agent retention policy.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent": {
+            "type": "string",
+            "enum": [
+              "claude-code",
+              "pi"
+            ]
+          },
+          "prompt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32768
+          },
+          "workspaceId": {
+            "type": "string",
+            "description": "A folder belonging to the bound Project."
+          },
+          "cwd": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional path under workspaceId."
+          },
+          "resumeSessionId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional provider session returned by an earlier call in this workflow."
+          },
+          "timeoutSecs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1800
+          }
+        },
+        "required": [
+          "agent",
+          "prompt",
+          "workspaceId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "agent": {
+            "type": "string"
+          },
+          "sessionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "succeeded"
+            ]
+          },
+          "result": {
+            "type": "string"
+          },
+          "activity": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "agent",
+          "sessionId",
+          "status",
+          "result",
+          "activity"
+        ],
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "capability_denied",
+          "when": "the calling task is not bound to a running workflow stage or the stage policy disallows coding agents"
+        },
+        {
+          "code": "command_unavailable",
+          "when": "the workflow coding-agent broker or selected adapter is unavailable"
+        },
+        {
+          "code": "execution_failed",
+          "when": "the provider session failed, timed out, or was cancelled"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "the agent, prompt, workspace, cwd, or timeout is invalid"
+        },
+        {
+          "code": "expired",
+          "when": "the workflow or command-task deadline has passed"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Implement a workflow stage in its assigned workspace",
+          "arguments": {
+            "agent": "claude-code",
+            "prompt": "Implement the current stage and run the focused project checks.",
+            "workspaceId": "fld_1",
+            "timeoutSecs": 900
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
       "backend": "process_supervisor",
       "followUps": [
         "execution.get",
@@ -1340,7 +1542,7 @@
         "data.script.children lists every child call; data.script.failedChildren counts failures the script caught",
         "script completion is not task success; verification is separate"
       ],
-      "artifactPolicy": "Source and input are stored as immutable task artifacts before the worker starts; emitted values and the return value share a bounded output budget.",
+      "artifactPolicy": "Source and input are stored byte-for-byte as immutable task artifacts before the worker starts; known configured credentials and task tokens are refused rather than altering executable source or data. Standard command output artifacts remain redacted. Emitted values and the return value share a bounded output budget.",
       "inputSchema": {
         "type": "object",
         "properties": {

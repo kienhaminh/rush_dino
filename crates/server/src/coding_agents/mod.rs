@@ -1,8 +1,11 @@
 //! Local coding-agent CLIs: detection for Settings and headless runs for the
 //! `coding_agent` tool.
 mod claude_code;
+mod claude_hooks;
 mod detect;
 mod folders;
+mod pi;
+mod stream;
 
 use std::path::{Path, PathBuf};
 
@@ -14,8 +17,17 @@ pub(crate) use folders::writable_folder;
 
 /// Runs the task. With a `task.permission` the agent asks before each tool call it is not
 /// already allowed; without one it runs without asking.
-pub async fn run(probe: &CodingAgentProbe, task: &CodingAgentTask) -> Result<CodingAgentOutcome> {
+pub async fn run(
+    probe: &CodingAgentProbe,
+    task: &CodingAgentTask,
+    runtime_home: &Path,
+) -> Result<CodingAgentOutcome> {
     let cwd = allowed_cwd(&task.cwd, &probe.home)?;
+    if cwd.starts_with(runtime_home.canonicalize()?) {
+        return Err(AppError::Validation(
+            "coding agent cwd cannot be the runtime data directory".into(),
+        ));
+    }
     let binary = probe.locate(&task.agent).ok_or_else(|| {
         AppError::Validation(format!(
             "coding agent '{}' is not installed or not supported",
@@ -24,6 +36,7 @@ pub async fn run(probe: &CodingAgentProbe, task: &CodingAgentTask) -> Result<Cod
     })?;
     match task.agent.as_str() {
         "claude-code" => claude_code::run(&binary, probe.child_path(), &cwd, task).await,
+        "pi" => pi::run(&binary, probe.child_path(), &cwd, task, runtime_home).await,
         other => Err(AppError::Validation(format!(
             "coding agent '{other}' cannot be run yet"
         ))),

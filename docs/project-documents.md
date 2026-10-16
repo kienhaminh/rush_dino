@@ -11,6 +11,10 @@ the existing managed Specs and uploads. Managed groups appear directly in the tr
 Markdown filenames and relative paths. The selected tree row identifies the file; the linked-file reader starts directly with document content and has no repeated filename/path, read-only label or Back button. Selecting a file reads and renders its
 original Markdown through an authenticated Project-scoped endpoint. The reader supports CommonMark/GFM tables, nested lists, task lists, blockquotes, links and fenced code with Copy. Frontmatter is available in a collapsed Metadata disclosure. Raw HTML is not executed; images display alt text without fetching external resources. Refresh
 rescans the folders and updates the selected reader; removed files disappear.
+Relative Markdown links open indexed documents within the same registered root through the scoped reader. Unsupported local destinations stay in place with an explanation. Searches with no matches name the query and identify any retained reader as outside those results.
+
+New or changed nonempty workspace paths and linked folders must be absolute, existing, readable directories on the server before they are saved. Empty workspace paths are allowed. Unchanged legacy paths can still be retained when editing other Project fields; scan warnings report later unavailability.
+
 Existing Projects use this path without recreation. Updating the workspace path links the new folder and retains previously linked folders. No filesystem watcher runs.
 
 The backend owns discovery and read confinement. Root IDs must belong to the
@@ -57,4 +61,4 @@ and sources over 32 KiB are not injected. The combined source budget is 64 KiB;
 files are never partially injected. Read issues appear explicitly in the Project
 context and server log. Ordinary Markdown, Glossaries and ADRs continue to be
 read on demand rather than automatically added to every prompt. Existing node
-context/token limits still apply to Workflows.
+context limits still apply to Workflows.

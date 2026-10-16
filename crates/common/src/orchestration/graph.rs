@@ -5,6 +5,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
+use serde::de::Error as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -14,6 +15,7 @@ pub const MAX_WORKFLOW_GRAPH_CONCURRENCY: u32 = 4;
 pub const MAX_WORKFLOW_GRAPH_CRITERIA: usize = 128;
 pub const MAX_WORKFLOW_GRAPH_REFERENCES_PER_NODE: usize = 64;
 pub const MAX_WORKFLOW_GRAPH_TEXT_BYTES: usize = 8_192;
+pub const MAX_WORKFLOW_SCRIPT_SOURCE_BYTES: usize = 65_536;
 pub const MAX_WORKFLOW_GRAPH_CRITERION_BYTES: usize = 4_096;
 pub const MAX_WORKFLOW_GRAPH_NODE_TIMEOUT_SECONDS: u64 = 86_400;
 pub const MAX_WORKFLOW_GRAPH_NODE_ATTEMPTS: u32 = 10;
@@ -37,9 +39,9 @@ impl WorkflowGraphDiagnostic {
     }
 }
 
-/// Immutable revision content for workflow graph schema versions 2 and 3.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+/// Immutable revision content for workflow graph schema versions 2, 3 and 4.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct WorkflowGraph {
     pub schema_version: u32,
     pub objective: String,
@@ -55,9 +57,116 @@ pub struct WorkflowGraph {
     /// Schema for the graph's static input value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_schema: Option<Value>,
+    /// Version 4 validator for the integrated workflow output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub validator: Option<WorkflowValidator>,
     /// Explicit JSON Pointer mappings for version 3 graphs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub edges: Vec<WorkflowEdge>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WorkflowGraphRepr {
+    schema_version: u32,
+    objective: String,
+    criteria: Vec<String>,
+    nodes: Vec<WorkflowNode>,
+    max_concurrency: u32,
+    #[serde(default)]
+    specs: Vec<WorkflowSpecRef>,
+    #[serde(default = "empty_object")]
+    input: Value,
+    #[serde(default)]
+    input_schema: Option<Value>,
+    #[serde(default)]
+    validator: Option<WorkflowValidator>,
+    #[serde(default)]
+    edges: Vec<WorkflowEdge>,
+}
+
+impl<'de> Deserialize<'de> for WorkflowGraph {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = Value::deserialize(deserializer)?;
+        if graph_has_v4_fields(&value) {
+            return Err(D::Error::custom(
+                "version 4 graph fields require schemaVersion 4",
+            ));
+        }
+        let raw = serde_json::from_value::<WorkflowGraphRepr>(value).map_err(D::Error::custom)?;
+        Ok(Self {
+            schema_version: raw.schema_version,
+            objective: raw.objective,
+            criteria: raw.criteria,
+            nodes: raw.nodes,
+            max_concurrency: raw.max_concurrency,
+            specs: raw.specs,
+            input: raw.input,
+            input_schema: raw.input_schema,
+            validator: raw.validator,
+            edges: raw.edges,
+        })
+    }
+}
+
+fn graph_has_v4_fields(value: &Value) -> bool {
+    let Some(object) = value.as_object() else {
+        return false;
+    };
+    if !matches!(
+        object.get("schemaVersion").and_then(Value::as_u64),
+        Some(2 | 3)
+    ) {
+        return false;
+    }
+    object.contains_key("validator")
+        || object
+            .get("nodes")
+            .and_then(Value::as_array)
+            .is_some_and(|nodes| {
+                nodes.iter().any(|node| {
+                    node.as_object().is_some_and(|node| {
+                        node.contains_key("script") || node.contains_key("validator")
+                    })
+                })
+            })
+}
+
+fn graph_has_v4_incompatible_node_fields(value: &Value) -> bool {
+    let Some(object) = value.as_object() else {
+        return false;
+    };
+    if object.get("schemaVersion").and_then(Value::as_u64) != Some(4) {
+        return false;
+    }
+    object
+        .get("nodes")
+        .and_then(Value::as_array)
+        .is_some_and(|nodes| {
+            nodes.iter().any(|node| {
+                node.as_object().is_some_and(|node| {
+                    node.contains_key("agentId") || node.contains_key("function")
+                })
+            })
+        })
+}
+
+/// Pinned source for one schema version 4 workflow script.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowScript {
+    pub source: String,
+}
+
+/// Pinned validator source and the criteria it must assess.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowValidator {
+    pub source: String,
+    pub criteria: Vec<String>,
 }
 
 /// A data-flow edge between nodes, or from the graph's `__input` value.
@@ -89,9 +198,9 @@ pub struct WorkflowSpecRef {
     pub out_of_scope: Vec<String>,
 }
 
-/// A node is an agent task, bounded function call, or session task. `agentId` is
-/// a routing hint resolved by trusted server policy; it does not grant authority
-/// or select arbitrary credentials.
+/// A node is an agent task, bounded function call, session task, or pinned script.
+/// `agentId` is a routing hint resolved by trusted server policy; it does not
+/// grant authority or select arbitrary credentials.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowNode {
@@ -111,6 +220,12 @@ pub struct WorkflowNode {
     /// Trusted registry key used only by a version 3 function node.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub function: Option<String>,
+    /// Pinned source for a version 4 script node.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script: Option<WorkflowScript>,
+    /// Node-level validation policy for a version 4 script node.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub validator: Option<WorkflowValidator>,
     /// JSON Schema applied to this node's assembled JSON input.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_schema: Option<Value>,
@@ -122,7 +237,7 @@ pub struct WorkflowNode {
     pub arguments: Value,
 }
 
-/// Capabilities admitted by workflow graph schema version 3. Version 2 remains
+/// Capabilities admitted by workflow graph schemas 3 and 4. Version 2 remains
 /// restricted to `Agent`.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
@@ -130,12 +245,13 @@ pub enum WorkflowGraphCapability {
     Agent,
     Function,
     AgentSession,
+    Script,
 }
 
 /// Backward-compatible descriptive name for graph nodes.
 pub type WorkflowGraphNode = WorkflowNode;
 
-/// Parse and structurally validate a serialized version 2 or 3 graph.
+/// Parse and structurally validate a serialized version 2, 3 or 4 graph.
 pub fn parse_workflow_graph(bytes: &[u8]) -> Result<WorkflowGraph, Vec<WorkflowGraphDiagnostic>> {
     if bytes.len() > MAX_WORKFLOW_GRAPH_BYTES {
         return Err(vec![WorkflowGraphDiagnostic::new(
@@ -143,7 +259,21 @@ pub fn parse_workflow_graph(bytes: &[u8]) -> Result<WorkflowGraph, Vec<WorkflowG
             "graph",
         )]);
     }
-    let graph: WorkflowGraph = serde_json::from_slice(bytes)
+    let value = serde_json::from_slice::<Value>(bytes)
+        .map_err(|_| vec![WorkflowGraphDiagnostic::new("graph_malformed", "graph")])?;
+    if graph_has_v4_fields(&value) {
+        return Err(vec![WorkflowGraphDiagnostic::new(
+            "graph_feature_requires_v4",
+            "graph.schemaVersion",
+        )]);
+    }
+    if graph_has_v4_incompatible_node_fields(&value) {
+        return Err(vec![WorkflowGraphDiagnostic::new(
+            "node_field_incompatible",
+            "graph.nodes",
+        )]);
+    }
+    let graph: WorkflowGraph = serde_json::from_value(value)
         .map_err(|_| vec![WorkflowGraphDiagnostic::new("graph_malformed", "graph")])?;
     validate_workflow_graph(&graph)?;
     Ok(graph)
@@ -168,7 +298,7 @@ fn validate_workflow_graph_inner(
     validate_input_value: bool,
 ) -> Result<(), Vec<WorkflowGraphDiagnostic>> {
     let mut out = Vec::new();
-    if !matches!(graph.schema_version, 2 | 3) {
+    if !matches!(graph.schema_version, 2..=4) {
         push(&mut out, "unsupported_graph_schema", "graph.schemaVersion");
     }
     if graph.objective.len() > MAX_WORKFLOW_GRAPH_TEXT_BYTES || graph.objective.trim().is_empty() {
@@ -214,12 +344,32 @@ fn validate_workflow_graph_inner(
         );
     }
 
+    match graph.schema_version {
+        2 | 3 if graph.validator.is_some() => {
+            push(&mut out, "graph_feature_requires_v4", "graph.validator");
+        }
+        4 => match &graph.validator {
+            Some(validator) => {
+                validate_validator(validator, "graph.validator", &mut out);
+                if validator.criteria != graph.criteria {
+                    push(
+                        &mut out,
+                        "workflow_validator_criteria_mismatch",
+                        "graph.validator.criteria",
+                    );
+                }
+            }
+            None => push(&mut out, "workflow_validator_required", "graph.validator"),
+        },
+        _ => {}
+    }
+
     if graph.schema_version == 2 {
         if !graph.edges.is_empty() || graph.input_schema.is_some() || !is_empty_object(&graph.input)
         {
             push(&mut out, "graph_feature_requires_v3", "graph.schemaVersion");
         }
-    } else if graph.schema_version == 3 {
+    } else if matches!(graph.schema_version, 3 | 4) {
         match &graph.input_schema {
             Some(schema) => {
                 validate_json_schema(schema, "graph.inputSchema", &mut out);
@@ -265,7 +415,17 @@ fn validate_workflow_graph_inner(
         {
             push(&mut out, "agent_id_invalid", format!("{path}.agentId"));
         }
+        if graph.schema_version != 4 && (node.script.is_some() || node.validator.is_some()) {
+            push(&mut out, "graph_feature_requires_v4", path.clone());
+        }
         match graph.schema_version {
+            2 if node.capability == WorkflowGraphCapability::Script => {
+                push(
+                    &mut out,
+                    "capability_requires_v4",
+                    format!("{path}.capability"),
+                );
+            }
             2 if node.capability != WorkflowGraphCapability::Agent => {
                 push(
                     &mut out,
@@ -274,6 +434,7 @@ fn validate_workflow_graph_inner(
                 );
             }
             3 => validate_v3_node(node, &path, &mut out),
+            4 => validate_v4_node(node, &path, &mut out),
             _ => {}
         }
         if graph.schema_version == 2
@@ -285,8 +446,10 @@ fn validate_workflow_graph_inner(
             push(&mut out, "node_feature_requires_v3", path.clone());
         }
         if node.instructions.len() > MAX_WORKFLOW_GRAPH_TEXT_BYTES
-            || (node.capability != WorkflowGraphCapability::Function
-                && node.instructions.trim().is_empty())
+            || (!matches!(
+                node.capability,
+                WorkflowGraphCapability::Function | WorkflowGraphCapability::Script
+            ) && node.instructions.trim().is_empty())
         {
             push(
                 &mut out,
@@ -415,7 +578,7 @@ fn validate_workflow_graph_inner(
         }
     }
 
-    if graph.schema_version == 3 {
+    if matches!(graph.schema_version, 3 | 4) {
         validate_graph_edges(graph, &node_index, &mut out);
     }
 
@@ -435,8 +598,8 @@ fn validate_workflow_graph_inner(
 }
 
 /// Assemble one node's inputs. Version 2 preserves the legacy named-output
-/// envelope; version 3 starts with `arguments`, applies incoming pointer maps,
-/// then validates the result against the node's input schema.
+/// envelope; versions 3 and 4 start with `arguments`, apply incoming pointer
+/// maps, then validate the result against the node's input schema.
 pub fn build_workflow_node_inputs(
     graph: &WorkflowGraph,
     node: &WorkflowNode,
@@ -474,7 +637,7 @@ pub fn build_workflow_node_inputs(
         return Err(diagnostics);
     }
 
-    if graph.schema_version != 3 {
+    if !matches!(graph.schema_version, 3 | 4) {
         push(
             &mut diagnostics,
             "unsupported_graph_schema",
@@ -594,7 +757,9 @@ pub fn validate_workflow_node_output(
     if node.output_schema.is_none()
         && matches!(
             node.capability,
-            WorkflowGraphCapability::Function | WorkflowGraphCapability::AgentSession
+            WorkflowGraphCapability::Function
+                | WorkflowGraphCapability::AgentSession
+                | WorkflowGraphCapability::Script
         )
     {
         return Err(vec![WorkflowGraphDiagnostic::new(
@@ -661,6 +826,9 @@ fn validate_v3_node(node: &WorkflowNode, path: &str, out: &mut Vec<WorkflowGraph
                 push(out, "instructions_invalid", format!("{path}.instructions"));
             }
         }
+        WorkflowGraphCapability::Script => {
+            push(out, "capability_requires_v4", format!("{path}.capability"));
+        }
     }
     if !node.inputs.is_empty() || !node.outputs.is_empty() {
         push(out, "legacy_io_requires_v2", path);
@@ -680,6 +848,109 @@ fn validate_v3_node(node: &WorkflowNode, path: &str, out: &mut Vec<WorkflowGraph
             "node_output_schema_required",
             format!("{path}.outputSchema"),
         ),
+    }
+}
+
+fn validate_v4_node(node: &WorkflowNode, path: &str, out: &mut Vec<WorkflowGraphDiagnostic>) {
+    if node.capability != WorkflowGraphCapability::Script {
+        push(
+            out,
+            "script_capability_required",
+            format!("{path}.capability"),
+        );
+    }
+    if node.agent_id.is_some() || node.function.is_some() {
+        push(out, "node_field_incompatible", path);
+    }
+    match &node.script {
+        Some(script)
+            if !script.source.trim().is_empty()
+                && script.source.len() <= MAX_WORKFLOW_SCRIPT_SOURCE_BYTES => {}
+        Some(_) => push(
+            out,
+            "script_source_invalid",
+            format!("{path}.script.source"),
+        ),
+        None => push(out, "script_required", format!("{path}.script")),
+    }
+    match &node.validator {
+        Some(validator) => validate_validator(validator, &format!("{path}.validator"), out),
+        None => push(out, "node_validator_required", format!("{path}.validator")),
+    }
+    if !node.inputs.is_empty() || !node.outputs.is_empty() {
+        push(out, "legacy_io_requires_v2", path);
+    }
+    match &node.input_schema {
+        Some(schema) => {
+            validate_json_schema(schema, &format!("{path}.inputSchema"), out);
+            if schema.get("type").and_then(Value::as_str) != Some("object") {
+                push(
+                    out,
+                    "node_schema_must_be_object",
+                    format!("{path}.inputSchema.type"),
+                );
+            }
+        }
+        None => push(
+            out,
+            "node_input_schema_required",
+            format!("{path}.inputSchema"),
+        ),
+    }
+    match &node.output_schema {
+        Some(schema) => {
+            validate_json_schema(schema, &format!("{path}.outputSchema"), out);
+            if schema.get("type").and_then(Value::as_str) != Some("object") {
+                push(
+                    out,
+                    "node_schema_must_be_object",
+                    format!("{path}.outputSchema.type"),
+                );
+            }
+        }
+        None => push(
+            out,
+            "node_output_schema_required",
+            format!("{path}.outputSchema"),
+        ),
+    }
+}
+
+fn validate_validator(
+    validator: &WorkflowValidator,
+    path: &str,
+    out: &mut Vec<WorkflowGraphDiagnostic>,
+) {
+    if validator.source.trim().is_empty()
+        || validator.source.len() > MAX_WORKFLOW_SCRIPT_SOURCE_BYTES
+    {
+        push(out, "validator_source_invalid", format!("{path}.source"));
+    }
+    if validator.criteria.is_empty() {
+        push(
+            out,
+            "validator_criteria_required",
+            format!("{path}.criteria"),
+        );
+    } else if validator.criteria.len() > MAX_WORKFLOW_GRAPH_CRITERIA {
+        push(out, "graph_size_exceeded", format!("{path}.criteria"));
+    }
+    let mut criteria = HashSet::new();
+    for (index, criterion) in validator.criteria.iter().enumerate() {
+        if criterion.len() > MAX_WORKFLOW_GRAPH_CRITERION_BYTES || criterion.trim().is_empty() {
+            push(
+                out,
+                "validator_criterion_invalid",
+                format!("{path}.criteria[{index}]"),
+            );
+        }
+        if !criteria.insert(criterion.trim()) {
+            push(
+                out,
+                "validator_criterion_duplicate",
+                format!("{path}.criteria[{index}]"),
+            );
+        }
     }
 }
 
@@ -1234,6 +1505,8 @@ pub fn ready_workflow_node_ids(
 pub fn workflow_graph_digest(graph: &WorkflowGraph) -> Result<String, serde_json::Error> {
     let domain = if graph.schema_version == 2 {
         "workflow_graph_v2"
+    } else if graph.schema_version == 4 {
+        "workflow_graph_v4"
     } else {
         "workflow_graph_v3"
     };
@@ -1289,7 +1562,7 @@ pub fn workflow_graph_schema() -> Value {
         "required": ["id", "capability", "instructions", "dependsOn", "inputs", "outputs", "timeoutSeconds", "maxAttempts"],
         "properties": v2_node_properties
     });
-    let mut v3_node_properties = common_node_properties;
+    let mut v3_node_properties = common_node_properties.clone();
     v3_node_properties["capability"] = json!({"enum": ["agent", "function", "agent_session"]});
     v3_node_properties["function"] = id.clone();
     v3_node_properties["inputSchema"] = json!({
@@ -1308,6 +1581,45 @@ pub fn workflow_graph_schema() -> Value {
             {"properties": {"capability": {"const": "agent"}, "instructions": {"type": "string", "minLength": 1}}, "not": {"required": ["function"]}}
         ]
     });
+    let validator_schema = json!({
+        "type": "object", "additionalProperties": false,
+        "required": ["source", "criteria"],
+        "properties": {
+            "source": {"type": "string", "minLength": 1, "maxLength": MAX_WORKFLOW_SCRIPT_SOURCE_BYTES},
+            "criteria": {
+                "type": "array", "minItems": 1,
+                "maxItems": MAX_WORKFLOW_GRAPH_CRITERIA,
+                "uniqueItems": true,
+                "items": {"type": "string", "minLength": 1, "maxLength": MAX_WORKFLOW_GRAPH_CRITERION_BYTES}
+            }
+        }
+    });
+    let mut v4_node_properties = common_node_properties;
+    v4_node_properties["capability"] = json!({"const": "script"});
+    v4_node_properties["script"] = json!({
+        "type": "object", "additionalProperties": false, "required": ["source"],
+        "properties": {
+            "source": {"type": "string", "minLength": 1, "maxLength": MAX_WORKFLOW_SCRIPT_SOURCE_BYTES}
+        }
+    });
+    v4_node_properties["validator"] = validator_schema.clone();
+    v4_node_properties["instructions"] =
+        json!({"type": "string", "maxLength": MAX_WORKFLOW_GRAPH_TEXT_BYTES});
+    v4_node_properties["inputSchema"] = json!({
+        "type": "object",
+        "description": "JSON Schema for an object input using the supported strict subset."
+    });
+    v4_node_properties["outputSchema"] = json!({
+        "type": "object",
+        "description": "JSON Schema for an object output using the supported strict subset."
+    });
+    v4_node_properties["arguments"] = json!({"type": "object"});
+    let v4_node = json!({
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "capability", "script", "validator", "instructions", "dependsOn", "inputs", "outputs", "inputSchema", "outputSchema", "timeoutSeconds", "maxAttempts"],
+        "properties": v4_node_properties,
+        "not": {"required": ["agentId"]}
+    });
     let mut v2_properties = common_properties.clone();
     v2_properties["schemaVersion"] = json!({"const": 2});
     v2_properties["nodes"] = json!({"type": "array", "minItems": 1, "maxItems": MAX_WORKFLOW_GRAPH_NODES, "items": v2_node});
@@ -1316,7 +1628,7 @@ pub fn workflow_graph_schema() -> Value {
         "required": ["schemaVersion", "objective", "criteria", "nodes", "maxConcurrency"],
         "properties": v2_properties
     });
-    let mut v3_properties = common_properties;
+    let mut v3_properties = common_properties.clone();
     v3_properties["schemaVersion"] = json!({"const": 3});
     v3_properties["input"] = json!({});
     v3_properties["inputSchema"] = json!({
@@ -1324,7 +1636,7 @@ pub fn workflow_graph_schema() -> Value {
         "description": "JSON Schema for the graph input using the supported strict subset."
     });
     v3_properties["nodes"] = json!({"type": "array", "minItems": 1, "maxItems": MAX_WORKFLOW_GRAPH_NODES, "items": v3_node});
-    v3_properties["edges"] = json!({
+    let edges_schema = json!({
         "type": "array", "maxItems": MAX_WORKFLOW_GRAPH_NODES * MAX_WORKFLOW_GRAPH_NODES,
         "items": {
             "type": "object", "additionalProperties": false, "required": ["from", "to", "mappings"],
@@ -1344,14 +1656,30 @@ pub fn workflow_graph_schema() -> Value {
             }
         }
     });
+    v3_properties["edges"] = edges_schema.clone();
     let v3 = json!({
         "type": "object", "additionalProperties": false,
         "required": ["schemaVersion", "objective", "criteria", "nodes", "maxConcurrency", "edges"],
         "properties": v3_properties
     });
+    let mut v4_properties = common_properties;
+    v4_properties["schemaVersion"] = json!({"const": 4});
+    v4_properties["validator"] = validator_schema;
+    v4_properties["input"] = json!({});
+    v4_properties["inputSchema"] = json!({
+        "type": "object",
+        "description": "JSON Schema for the graph input using the supported strict subset."
+    });
+    v4_properties["nodes"] = json!({"type": "array", "minItems": 1, "maxItems": MAX_WORKFLOW_GRAPH_NODES, "items": v4_node});
+    v4_properties["edges"] = edges_schema;
+    let v4 = json!({
+        "type": "object", "additionalProperties": false,
+        "required": ["schemaVersion", "objective", "criteria", "validator", "nodes", "maxConcurrency", "edges"],
+        "properties": v4_properties
+    });
     json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "oneOf": [v2, v3]
+        "oneOf": [v2, v3, v4]
     })
 }
 

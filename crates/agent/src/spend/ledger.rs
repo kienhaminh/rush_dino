@@ -227,10 +227,6 @@ impl SpendLedger {
                 .project_caps(usd)
                 .exceeded(metering, &totals(tx, Some(project)).await?);
         }
-        let decision = verdict(request.origin, exceeded);
-        if decision == Decision::Deny {
-            return Ok(decision);
-        }
         let estimate = match metering {
             Metering::Usd => self.cost_micro(
                 &request.provider,
@@ -240,6 +236,13 @@ impl SpendLedger {
             ),
             Metering::Tokens => 0,
         };
+        if metering == Metering::Usd {
+            exceeded |= source_budget_exceeded(tx, request, estimate).await?;
+        }
+        let decision = verdict(request.origin, exceeded);
+        if decision == Decision::Deny {
+            return Ok(decision);
+        }
         sqlx::query(
             "INSERT INTO spend_ledger (reservation_id, day, origin, source_id, project_id, metering, \
              provider, model, decision, estimated_tokens, estimated_cost_micro_usd, status, created_at) \
@@ -476,7 +479,8 @@ async fn project_of(
                 .await?
         }
         Origin::Task => {
-            sqlx::query_scalar("SELECT project_id FROM command_tasks WHERE id = ?")
+            sqlx::query_scalar("SELECT project_id FROM command_tasks WHERE id = ? UNION ALL SELECT project_id FROM tasks WHERE task_id = ? LIMIT 1")
+                .bind(source)
                 .bind(source)
                 .fetch_optional(&mut **tx)
                 .await?
@@ -514,6 +518,74 @@ async fn totals(tx: &mut Transaction<'_, Sqlite>, project: Option<&str>) -> Resu
         }
     };
     Totals::from_row(&row)
+}
+
+/// Spend and held estimates of priced calls matching `filter`, over all days.
+const LIFETIME_USED: &str = "SELECT COALESCE(SUM(CASE WHEN status='released' THEN 0 \
+     ELSE COALESCE(actual_cost_micro_usd, estimated_cost_micro_usd) END),0) FROM spend_ledger WHERE ";
+
+/// Whether `request` would take its Workflow or Task past the lifetime USD
+/// budget the operator set on it (ADR 0030).
+async fn source_budget_exceeded(
+    tx: &mut Transaction<'_, Sqlite>,
+    request: &SpendRequest,
+    estimate: i64,
+) -> Result<bool> {
+    let Some(source) = &request.source_id else {
+        return Ok(false);
+    };
+    let task: Option<String> = match request.origin {
+        Origin::WorkflowNode => {
+            let cap: Option<f64> = sqlx::query_scalar(
+                "SELECT json_extract(budget_limits_json,'$.max_cost_usd') FROM works WHERE work_id=?",
+            )
+            .bind(source)
+            .fetch_optional(&mut **tx)
+            .await?
+            .flatten();
+            if let Some(cap) = usd_cap(cap) {
+                let used: i64 = sqlx::query_scalar(&format!(
+                    "{LIFETIME_USED} origin='workflow_node' AND source_id=?"
+                ))
+                .bind(source)
+                .fetch_one(&mut **tx)
+                .await?;
+                if used.saturating_add(estimate) > cap {
+                    return Ok(true);
+                }
+            }
+            sqlx::query_scalar(
+                "SELECT task_id FROM task_phases WHERE workflow_id=? \
+                 UNION SELECT task_id FROM task_script_batches WHERE workflow_id=? LIMIT 1",
+            )
+            .bind(source)
+            .bind(source)
+            .fetch_optional(&mut **tx)
+            .await?
+        }
+        Origin::Task => Some(source.clone()),
+        _ => None,
+    };
+    let Some(task) = task else {
+        return Ok(false);
+    };
+    let cap: Option<f64> = sqlx::query_scalar("SELECT budget_usd FROM tasks WHERE task_id=?")
+        .bind(&task)
+        .fetch_optional(&mut **tx)
+        .await?
+        .flatten();
+    let Some(cap) = usd_cap(cap) else {
+        return Ok(false);
+    };
+    let used: i64 = sqlx::query_scalar(&format!(
+        "{LIFETIME_USED} (origin='task' AND source_id=?1) OR (origin='workflow_node' AND source_id IN ( \
+           SELECT workflow_id FROM task_phases WHERE task_id=?1 AND workflow_id IS NOT NULL \
+           UNION SELECT workflow_id FROM task_script_batches WHERE task_id=?1))"
+    ))
+    .bind(&task)
+    .fetch_one(&mut **tx)
+    .await?;
+    Ok(used.saturating_add(estimate) > cap)
 }
 
 async fn origin_totals(tx: &mut Transaction<'_, Sqlite>, origin: Origin) -> Result<Totals> {

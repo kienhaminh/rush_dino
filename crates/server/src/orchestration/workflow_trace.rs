@@ -57,6 +57,15 @@ pub(super) async fn open_attempt(
     launch: &GraphLaunch,
     identity: ModelIdentity,
 ) -> Arc<TraceContext> {
+    open_attempt_with_store(pool, engine.trace_store().clone(), launch, identity).await
+}
+
+pub(super) async fn open_attempt_with_store(
+    pool: &SqlitePool,
+    store: Arc<TraceStore>,
+    launch: &GraphLaunch,
+    identity: ModelIdentity,
+) -> Arc<TraceContext> {
     let cron = cron_source(pool, &launch.workflow_id).await;
     let mut attributes = json!({"workflowId": launch.workflow_id});
     let name = match &cron {
@@ -69,7 +78,7 @@ pub(super) async fn open_attempt(
         None => "workflow_run".to_owned(),
     };
     let workflow_run = TraceContext::root(
-        engine.trace_store().clone(),
+        store,
         trace_id(&launch.workflow_id),
         identity,
         SpanStart {

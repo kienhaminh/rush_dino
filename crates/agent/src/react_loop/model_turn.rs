@@ -34,88 +34,16 @@ pub(super) struct ModelTurns<'a> {
     pub total_usage: Option<Usage>,
     pub(super) reported_usage: Option<Usage>,
     pub(super) reported_usage_complete: bool,
-    pub(super) token_budget: Option<TokenBudget>,
-    /// The caller reserved the complete run's spend before entering ReAct.
-    pub(super) pre_reserved_spend: bool,
-}
-
-/// Enforces a total token ceiling across one ReAct run. Estimates are used to
-/// stop work safely; only complete provider-reported usage is returned to the
-/// caller for settlement.
-pub(super) struct TokenBudget {
-    limit: u64,
-    consumed: u64,
-}
-
-impl TokenBudget {
-    pub fn new(limit: u64) -> Self {
-        Self { limit, consumed: 0 }
-    }
-
-    fn prepare(&self, request: &mut ChatRequest) -> Result<u64> {
-        let prompt_tokens = estimate_request_tokens(request);
-        let remaining = self.limit.saturating_sub(self.consumed);
-        if prompt_tokens >= remaining {
-            return Err(token_limit_reached());
-        }
-        let available_completion = remaining - prompt_tokens;
-        let max_tokens = request
-            .max_tokens
-            .unwrap_or(8_192)
-            .min(available_completion.min(u64::from(u32::MAX)) as u32);
-        if max_tokens == 0 {
-            return Err(token_limit_reached());
-        }
-        request.max_tokens = Some(max_tokens);
-        Ok(prompt_tokens)
-    }
-
-    fn record(
-        &mut self,
-        prompt_estimate: u64,
-        estimated: &Usage,
-        reported: Option<&Usage>,
-    ) -> Result<()> {
-        let prompt_tokens = reported
-            .map(|usage| u64::from(usage.prompt_tokens).max(prompt_estimate))
-            .unwrap_or(prompt_estimate);
-        let completion_tokens = reported
-            .map(|usage| u64::from(usage.completion_tokens))
-            .unwrap_or_else(|| u64::from(estimated.completion_tokens));
-        self.consumed = self
-            .consumed
-            .saturating_add(prompt_tokens)
-            .saturating_add(completion_tokens);
-        if self.consumed > self.limit {
-            return Err(token_limit_reached());
-        }
-        Ok(())
-    }
-}
-
-fn token_limit_reached() -> AppError {
-    AppError::BudgetExceeded("workflow session token limit reached".to_owned())
-}
-
-fn estimate_request_tokens(request: &ChatRequest) -> u64 {
-    let messages = serde_json::to_string(&request.messages).unwrap_or_default();
-    let tools = serde_json::to_string(&request.tools).unwrap_or_default();
-    rushdino_providers::estimate_tokens(&messages)
-        .saturating_add(rushdino_providers::estimate_tokens(&tools)) as u64
 }
 
 impl ModelTurns<'_> {
     /// The reply's `usage` is the provider's report, or an estimate when it sent none.
     pub async fn call(
         &mut self,
-        mut request: ChatRequest,
+        request: ChatRequest,
         call: &LlmCall,
         messages: &[Message],
     ) -> Result<ChatResponse> {
-        let prompt_estimate = match self.token_budget.as_ref() {
-            Some(budget) => Some(budget.prepare(&mut request)?),
-            None => None,
-        };
         tracing::info!(
             trace_id = self.trace_id.unwrap_or("none"),
             context_tokens_estimate = messages
@@ -126,9 +54,6 @@ impl ModelTurns<'_> {
             "llm_call_context_size"
         );
         let result = match self.delivery {
-            Delivery::Blocking if self.pre_reserved_spend => {
-                crate::spend::pre_reserved_chat(self.provider, request).await
-            }
             Delivery::Blocking => crate::spend::chat(self.provider, request).await,
             Delivery::Streaming(events) => stream_reply(self.provider, request, events).await,
         };
@@ -141,13 +66,6 @@ impl ModelTurns<'_> {
         };
         let reported = response.usage.take();
         let estimated = estimate_turn_usage(messages, &response.content, &response.tool_calls);
-        if let Some(budget) = self.token_budget.as_mut() {
-            budget.record(
-                prompt_estimate.unwrap_or_default(),
-                &estimated,
-                reported.as_ref(),
-            )?;
-        }
         if let Some(reported) = &reported {
             accumulate_usage(&mut self.reported_usage, reported);
         } else {

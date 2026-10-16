@@ -390,7 +390,7 @@ impl SessionToolContext {
                 || (pm && name == "agent_team"))
                 && (!project
                     || !crate::tools::agent_team::PROJECT_TEAM_BLOCKED_TOOLS.contains(&name))
-                && (!project || pm || name != "workflow")
+                && (!project || pm || !matches!(name, "workflow" | "task"))
         });
         let mut allowed_with_skill_tools = allowed.to_vec();
         if !allowed.is_empty() && allowed.contains(&"read") {

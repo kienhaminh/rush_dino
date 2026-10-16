@@ -59,7 +59,7 @@ Components use React state for UI concerns and forms. TanStack Query owns server
 
 The gateway is a transport adapter. The Rust runtime continues to own admission, Project PM creation, execution policy, persistence, provider secrets and run cancellation. Do not run the app-managed backend and a second headless backend on the same home at the same time; select one running runtime for the gateway.
 
-The web surface includes Team Activity (`#/team-activity`) alongside Chat, Workflows, Projects, Agents and Settings. Team Activity shows persisted sender → recipient exchanges, processing status, failures and direct replies, with agent/status filters and older-message pagination. Its flow counts describe loaded exchanges. Read-only polling every five seconds stops off-route or in a hidden browser tab; viewing a message does not mark it read. Workflow session execution remains in traces and Background work. Chat uses durable HTTP Runs and polling rather than token streaming, and renders Markdown, code blocks and turn actions. Each project opens directly from the sidebar and includes overview, folders, workflows and recent activity; there is no standalone Projects list page. The sidebar + creates a project, and deleting one returns to Main chat; “Talk to Main” opens the shared Main chat. Settings supports creating/editing Ollama and API-key profiles and using already-configured OAuth profiles. New OAuth pairing, explicit API-key removal, Telegram, dictation and native process/window controls remain outside this first version.
+The web surface includes Team Activity (`#/team-activity`) alongside Chat, Tasks, Workflows, Projects, Agents and Settings. Team Activity shows persisted sender → recipient exchanges, processing status, failures and direct replies, with agent/status filters and older-message pagination. Its flow counts describe loaded exchanges. Read-only polling every five seconds stops off-route or in a hidden browser tab; viewing a message does not mark it read. Workflow session execution remains in traces and Background work. Chat uses durable HTTP Runs and polling rather than token streaming, and renders Markdown, code blocks and turn actions. Each project opens directly from the sidebar and includes overview, folders, executions and recent activity; there is no standalone Projects list page. The sidebar + creates a project, and deleting one returns to Main chat; “Talk to Dino” opens the shared Main chat. Settings supports creating/editing Ollama and API-key profiles and using already-configured OAuth profiles. New OAuth pairing, explicit API-key removal, Telegram, dictation and native process/window controls remain outside this first version.
 
 ## Verification
 
@@ -101,4 +101,30 @@ The chat inspector displays CPU usage, memory and swap usage in GiB, host uptime
 
 The inspector polls every two seconds while open and the browser tab is visible. A failed refresh retains the last sample, shows Offline, and offers Retry. Unsupported metrics display Unavailable. The endpoint uses the same operator authentication as the other system endpoints; the browser gateway signs its requests.
 
-Workflows (`#/workflows`, `#/workflows/:id`) shows persisted execution graphs, directed dependencies and attempt evidence in the mock’s dotted canvas and Workflows/Node/Criteria hub. Final verification is independent of individual node success. Controls use server-advertised actions and version checks; revisions edit objectives and criteria while preserving node contracts, with an advanced JSON editor for graph changes. Templates can be saved and run in their Project or operator scope. Project rows and Workflow links in chat open this view. Desktop Main creates Project-bound Workflows by supplying an explicit `projectId`; the create receipt confirms the persisted binding.
+Tasks (`#/tasks`, `#/tasks/:id`) stores the incoming request, original completion criteria and Project. Start selects a reusable Workflow for one phase; agents generate the nodes for that Task, then route from settled phase results until the original criteria have verified source evidence. Failed phases retain their execution audit and feed their outputs, errors and verifier reports into a separate repair phase, bounded by the original Task limits. A failed phase's outputs cannot complete the Task. The detail view shows phase history, generated nodes and actual results. Task cancellation prevents new phases and propagates to the current execution. Interrupted planning requires an explicit Resume; uncertain child effects must be reconciled through the execution audit before Resume can plan a repair. Executions already consumed by an outcome decision cannot be retried.
+
+Workflows (`#/workflows`) manages versioned phase guidance, instructions, completion criteria and node limits. It has no fixed node list or automation controls. An optional first Workflow can be selected when creating a Task. Existing phases retain their captured version when the catalog is edited.
+
+Execution history (`#/executions`, `#/workflows/:id`) shows persisted execution graphs, directed dependencies and attempt evidence in the mock’s dotted canvas and Workflows/Node/Criteria hub. Final verification is independent of individual node success. Controls use server-advertised actions and version checks; revisions edit objectives and criteria while preserving node contracts, with an advanced JSON editor for graph changes. Templates can be saved and run in their Project or operator scope. Project rows and Workflow links in chat open this view. Desktop Main creates Project-bound Workflows by supplying an explicit `projectId`; the create receipt confirms the persisted binding.
+
+Composer drafts persist text and selected skills together across route changes and reload. Copy to composer copies a previous message into the draft; Send again appends a new turn. Provider Check catalog reports catalog information without claiming credential or inference verification. Settings saved clears when the form is edited.
+
+The Task browser scenario uses the real server and a local mock provider:
+
+```sh
+cargo build -p rushdino-server
+python3 web/scripts/smoke.py --tasks
+```
+
+It checks request editing and reload, Workflow revision pinning, dynamic agent/node planning, completion evidence, cancellation, and scrollable dialogs with fixed action footers at a short mobile viewport.
+
+The script Workflow browser scenario also drives an adaptive Task through the PM planner and a real script execution:
+
+```sh
+# On qualified Apple silicon macOS 26+; run from the repository root.
+cargo build -p rushdino-server -p rushdino-supervisor
+codesign --force --sign - target/debug/rushdino-supervisor
+python3 web/scripts/smoke.py --script-workflows
+```
+
+This scenario requires a code-signed `target/debug/rushdino-supervisor` that passes the runtime's host and helper qualification checks. The smoke runner enables the Supervisor only in its disposable runtime home; the server still verifies the helper signature and uses its normal confined execution path. It does not fall back to unsandboxed process execution.

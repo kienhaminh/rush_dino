@@ -17,7 +17,7 @@
 }
 .team-network-canvas {
   position: relative;
-  height: 460px;
+  height: 300px;
   background-image: radial-gradient(var(--border) 0.7px, transparent 0.7px);
   background-size: 20px 20px;
 }
@@ -57,11 +57,11 @@
   position: absolute;
   transform: translate(-50%, -50%);
   width: 154px;
-  min-height: 86px;
+  min-height: 72px;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 12px;
+  padding: 8px 12px;
   border: 1px solid var(--border);
   border-radius: 14px;
   background: var(--card);

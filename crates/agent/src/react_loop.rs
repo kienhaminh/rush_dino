@@ -14,7 +14,7 @@ use tokio::sync::mpsc;
 
 mod model_turn;
 
-use model_turn::{Delivery, ModelTurns, TokenBudget};
+use model_turn::{Delivery, ModelTurns};
 
 pub use crate::tool_dispatch::ToolTimingRecord;
 use crate::{
@@ -108,8 +108,6 @@ pub async fn run_react_loop(
         total_usage: None,
         reported_usage: None,
         reported_usage_complete: true,
-        token_budget: None,
-        pre_reserved_spend: false,
     };
     let tool_events = event_tx.as_ref();
     let (response, messages, timing, _) = drive(
@@ -125,20 +123,15 @@ pub async fn run_react_loop(
     Ok((response, messages, timing))
 }
 
-/// Runs a regular ReAct session with an aggregate token ceiling.
+/// Runs a regular ReAct session whose provider calls are metered one by one.
 ///
-/// Estimates constrain work when the provider omits usage. The returned usage
-/// is `None` unless every provider call reported its usage. The caller must
-/// reserve the run's aggregate spend before calling this function; provider
-/// turns use that reservation instead of creating per-call ledger entries.
-#[allow(clippy::too_many_arguments)]
+/// The returned usage is `None` unless every provider call reported its usage.
 pub(crate) async fn run_react_loop_bounded(
     provider: Arc<Provider>,
     registry: Arc<ToolRegistry>,
     session_ctx: Arc<SessionToolContext>,
     messages: Vec<Message>,
     config: &AgentConfig,
-    token_limit: u64,
     trace_id: Option<&str>,
     trace: Option<&std::sync::Arc<crate::tracing::TraceContext>>,
 ) -> Result<(
@@ -155,8 +148,6 @@ pub(crate) async fn run_react_loop_bounded(
         total_usage: None,
         reported_usage: None,
         reported_usage_complete: true,
-        token_budget: Some(TokenBudget::new(token_limit)),
-        pre_reserved_spend: true,
     };
     drive(
         &provider,
@@ -189,8 +180,6 @@ pub async fn run_react_loop_streaming(
         total_usage: None,
         reported_usage: None,
         reported_usage_complete: true,
-        token_budget: None,
-        pre_reserved_spend: false,
     };
     let tool_events = Some(&event_tx);
     let (response, messages, timing, _) = drive(
@@ -238,11 +227,6 @@ async fn drive(
 
     for iteration in 0..config.max_iterations {
         if needs_compaction(&messages, config.max_context_tokens, &config.compaction) {
-            if turns.token_budget.is_some() {
-                return Err(AppError::BudgetExceeded(
-                    "workflow session context exceeded its token limit".to_owned(),
-                ));
-            }
             let compacted = crate::tracing::scope::within(
                 trace,
                 compact_messages(

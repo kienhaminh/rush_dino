@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { ChevronRight, FileText, Folder } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { ErrorNotice } from "../../components/AsyncContent";
 import { DocumentMarkdown } from "./DocumentMarkdown";
 import {
@@ -97,6 +97,8 @@ function DocumentBranch({
         }}
       >
         <summary
+          data-slot="button"
+          className={buttonVariants({ variant: "ghost" })}
           aria-label={`Project folder ${branch.name}`}
           onClick={(event) => {
             if (forceOpen) event.preventDefault();
@@ -135,7 +137,7 @@ function DocumentBranch({
                   aria-label={`Read project document ${document.path}`}
                   aria-pressed={selected === documentKey(document)}
                   title={document.path}
-                  className={`project-library-row is-compact${selected === documentKey(document) ? " is-selected" : ""}`}
+                  className={`project-library-row is-document${selected === documentKey(document) ? " is-selected" : ""}`}
                   onClick={() => onSelect(document)}
                 >
                   <FileText
@@ -158,12 +160,18 @@ function DocumentBranch({
 
 export function ProjectDocumentReader({
   document,
+  documents,
   query,
   pendingList,
+  onSelectDocument,
+  onUnsupportedLocalLink,
 }: {
   document: ProjectDocument | null;
+  documents: ProjectDocument[];
   query: UseQueryResult<ProjectDocumentContent>;
   pendingList: boolean;
+  onSelectDocument: (document: ProjectDocument) => void;
+  onUnsupportedLocalLink: (message: string) => void;
 }) {
   return (
     <article
@@ -186,7 +194,19 @@ export function ProjectDocumentReader({
             </Button>
           </>
         ) : query.data?.text ? (
-          <DocumentMarkdown content={query.data.text} />
+          <DocumentMarkdown
+            content={query.data.text}
+            projectLinkContext={
+              document
+                ? {
+                    document,
+                    documents,
+                    onSelectDocument,
+                    onUnsupportedLocalLink,
+                  }
+                : undefined
+            }
+          />
         ) : (
           <p className="text-muted-foreground">This document is empty.</p>
         )}

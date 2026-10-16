@@ -51,27 +51,48 @@ _Avoid_: Icon, profile picture
 Six shared Agents: Rex (PM), Triceratops (review), Stego (research), Bronto (planning), Parasaur (writing), Ankylo (code). Empty homes receive the team; older homes receive Rex once if absent. Later removals stay removed.
 _Avoid_: Default agents, preset herd
 
-### Workflows
+### Tasks and Workflows
+
+**Task**:
+A user's request, its completion criteria and its progress through one or more processing phases.
+_Avoid_: Node, agent assignment
 
 **Workflow**:
-A dependency graph of agent tasks, agent sessions and registered functions built by Main or a PM, or instantiated from a template. Revisions, JSON edge mappings and attempt inputs are immutable.
-_Avoid_: Plan, dynamic plan
+A reusable process for a Task phase, organizing work and defining its completion conditions. Fixed and adaptive execution with scripts and validators is planned.
+_Avoid_: Entire Task, individual node
+
+**Fixed workflow** (planned):
+A Workflow whose steps, dependencies and completion gates are defined before a run and remain stable during that run. Its reviewed versions can be reused.
+
+**Adaptive workflow** (planned):
+A Workflow whose steps are progressively discovered and revised from observed outcomes, while its objective and completion conditions remain explicit.
+
+**Phase**:
+One application of a Workflow to a Task. Its result informs which Workflow should run next or whether the Task meets its completion criteria.
+
+**Node**:
+A bounded unit of work planned by an agent for a particular Task phase, with its own dependencies and result.
+
+**Workflow script** (planned):
+An executable Workflow step that transforms inputs into results, optionally using coding-agent sessions.
+
+**Node validator** (planned):
+A check of a node's actual output against its acceptance criteria, producing a verdict and supporting evidence.
+
+**Workflow validator** (planned):
+A check of the Workflow's integrated deliverables against its overall completion criteria, producing a verdict and supporting evidence.
+
+**Coding-agent session**:
+A coding task carried out by an external coding agent, with its own execution context and result.
+
+**Execution graph**:
+The connected nodes planned for one execution. Existing execution records may still use the historical Workflow name.
 
 **Workflow template**:
-A named graph with an input schema and immutable versions. Each run validates its input and copies a fixed template version into a new Workflow.
+A legacy reusable execution graph with fixed nodes and configurable inputs.
 
 **Agent session**:
-An isolated conversation and tool execution context using a shared Agent definition. Project Main sessions persist; Workflow sessions belong to one node attempt.
-
-**Playbook**:
-A versioned reusable process of required Stages, Gates, criteria and input slots constraining a Workflow (planned; ADR 0002).
-_Avoid_: Fixed workflow, template
-
-**Stage**:
-A required ordered Playbook step inside which the PM determines the work freely (planned; ADR 0002).
-
-**Gate**:
-A quality check that must pass between Stages (planned; ADR 0002).
+An isolated conversation and tool execution context using a shared Agent definition. Project Main sessions persist; execution sessions belong to one node attempt.
 
 **Function**:
 A named server-registered Workflow step with validated JSON input and output. Current functions copy JSON or read/search the bound Project Library.
@@ -81,7 +102,7 @@ _Avoid_: Script, tool
 One tracked/traced execution: an agent request, delegation or Workflow run. This is the meaning used by runtime runs, `/api/runs` and Project Activity.
 
 **Workflow run**:
-One Workflow execution, with or without a Playbook. Scheduling admits a new Workflow copied from its source.
+One execution of a Workflow for a particular Task phase. Historical standalone graph runs remain execution records.
 
 **Activity**:
 Work visible on a Project: a Run.

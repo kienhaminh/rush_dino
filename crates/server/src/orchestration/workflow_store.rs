@@ -60,6 +60,23 @@ impl WorkflowStore {
             return Err(StoreError::conflict("version_conflict"));
         }
 
+        // Only batch 0 is recorded on its phase; later script batches are audit too.
+        let task_phase: bool = sqlx::query_scalar(
+            "SELECT EXISTS( \
+                 SELECT 1 FROM task_phases WHERE owner_id=? AND workflow_id=? \
+                 UNION ALL \
+                 SELECT 1 FROM task_script_batches WHERE owner_id=? AND workflow_id=?)",
+        )
+        .bind(owner)
+        .bind(workflow_id)
+        .bind(owner)
+        .bind(workflow_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if task_phase {
+            return Err(StoreError::conflict("task_phase_audit_required"));
+        }
+
         let has_active_work: bool = sqlx::query_scalar(
             "SELECT EXISTS( \
                  SELECT 1 FROM workflow_attempts \

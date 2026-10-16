@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertCircle, Check, Copy, Edit2, RotateCw } from "lucide-react";
+import { AlertCircle, Check, Copy, RotateCw } from "lucide-react";
 import { MessageTraceButton } from "./MessageTrace";
 import { CodeBlock, MarkdownContent } from "./MarkdownContent";
 import type { Message as ChatMessage } from "./api";
@@ -26,10 +26,10 @@ function formatTime(isoString?: string): string {
 
 export function UserTurn({
   message,
-  onEdit,
+  onCopyToComposer,
 }: {
   message: ChatMessage;
-  onEdit?: (content: string) => void;
+  onCopyToComposer?: (content: string) => void;
 }) {
   const time = formatTime(message.created_at);
 
@@ -49,15 +49,15 @@ export function UserTurn({
           {time && <span>{time}</span>}
           <CopyButton content={message.content} />
           <MessageTraceButton traceId={message.traceId} />
-          {onEdit && (
+          {onCopyToComposer && (
             <Button
               variant="ghost"
               size="icon-xs"
-              onClick={() => onEdit(message.content)}
-              aria-label="Edit"
-              title="Edit"
+              onClick={() => onCopyToComposer(message.content)}
+              aria-label="Copy to composer"
+              title="Copy to composer"
             >
-              <Edit2 />
+              <Copy />
             </Button>
           )}
         </MessageFooter>
@@ -103,10 +103,10 @@ function readableWorkflowNotice(message: ChatMessage): string | null {
 
 export function AgentTurn({
   message,
-  onRetry,
+  onSendAgain,
 }: {
   message: ChatMessage;
-  onRetry?: () => void;
+  onSendAgain?: () => void;
 }) {
   const time = formatTime(message.created_at);
   const workflowNotice = readableWorkflowNotice(message);
@@ -167,13 +167,13 @@ export function AgentTurn({
         <MessageFooter>
           <CopyButton content={workflowNotice ?? message.content} />
           <MessageTraceButton traceId={message.traceId} />
-          {onRetry && !message.id.startsWith("plan-result-") && (
+          {onSendAgain && !message.id.startsWith("plan-result-") && (
             <Button
               variant="ghost"
               size="icon-xs"
-              onClick={onRetry}
-              aria-label="Retry"
-              title="Retry"
+              onClick={onSendAgain}
+              aria-label="Send again"
+              title="Send again (adds a new turn)"
             >
               <RotateCw />
             </Button>
@@ -307,10 +307,10 @@ export function WorkingBubble({ since }: { since?: number }) {
 
 export function FailureBubble({
   error,
-  onRetry,
+  onSendAgain,
 }: {
   error?: string;
-  onRetry?: () => void;
+  onSendAgain?: () => void;
 }) {
   return (
     <Alert variant="destructive">
@@ -319,10 +319,16 @@ export function FailureBubble({
       <AlertDescription>
         {error ||
           "Nothing came back for this message, and RushDino will not retry on its own."}
-        {onRetry && (
-          <Button variant="outline" size="sm" onClick={onRetry}>
+        {onSendAgain && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={onSendAgain}
+            aria-label="Send again"
+            title="Send again (adds a new turn)"
+          >
             <RotateCw data-icon="inline-start" />
-            Retry
+            Send again (adds a new turn)
           </Button>
         )}
       </AlertDescription>

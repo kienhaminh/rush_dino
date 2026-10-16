@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -19,8 +20,18 @@ import type { Config } from "./api";
 
 export function SettingsForm({ config }: { config: Config }) {
   const client = useQueryClient();
+  const editRevisionRef = useRef(0);
+  const submissionRef = useRef(0);
+  const [editRevision, setEditRevision] = useState(0);
+  const [savedRevision, setSavedRevision] = useState<number | null>(null);
   const mutation = useMutation({
-    mutationFn: (form: FormData) => {
+    mutationFn: ({
+      form,
+    }: {
+      form: FormData;
+      revision: number;
+      submission: number;
+    }) => {
       const cap = (name: string) => {
         const value = String(form.get(name)).trim();
         return value === "" ? null : Number(value);
@@ -34,8 +45,14 @@ export function SettingsForm({ config }: { config: Config }) {
         },
       });
     },
-    onSuccess: (updated) => {
+    onSuccess: (updated, submission) => {
       client.setQueryData(settingsKeys.config, updated);
+      if (
+        submission.revision === editRevisionRef.current &&
+        submission.submission === submissionRef.current
+      ) {
+        setSavedRevision(submission.revision);
+      }
     },
   });
   return (
@@ -43,7 +60,18 @@ export function SettingsForm({ config }: { config: Config }) {
       className="flex flex-col gap-0"
       onSubmit={(event) => {
         event.preventDefault();
-        mutation.mutate(new FormData(event.currentTarget));
+        setSavedRevision(null);
+        mutation.mutate({
+          form: new FormData(event.currentTarget),
+          revision: editRevisionRef.current,
+          submission: ++submissionRef.current,
+        });
+      }}
+      onChange={() => {
+        const nextRevision = editRevisionRef.current + 1;
+        editRevisionRef.current = nextRevision;
+        setEditRevision(nextRevision);
+        setSavedRevision(null);
       }}
     >
       <FieldGroup className="gap-0 divide-y divide-border px-4">
@@ -122,7 +150,7 @@ export function SettingsForm({ config }: { config: Config }) {
         <Button size="sm" type="submit" disabled={mutation.isPending}>
           {mutation.isPending ? "Saving…" : "Save settings"}
         </Button>
-        {mutation.isSuccess ? (
+        {savedRevision === editRevision ? (
           <Badge variant="secondary" role="status">
             Settings saved.
           </Badge>

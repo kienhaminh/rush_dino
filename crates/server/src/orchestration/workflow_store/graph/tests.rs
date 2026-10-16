@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::HashSet;
 
 use crate::orchestration::workflow_store::WorkflowStore;
 use serde_json::json;
@@ -83,6 +84,7 @@ async fn selection_does_not_claim_and_stale_candidates_cannot_reserve() {
 fn graph() -> WorkflowGraph {
     use rushdino_common::orchestration::{WorkflowGraphCapability::Agent, WorkflowNode};
     WorkflowGraph {
+        validator: None,
         input: serde_json::json!({}),
         input_schema: None,
         edges: Vec::new(),
@@ -96,6 +98,8 @@ fn graph() -> WorkflowGraph {
         specs: Vec::new(),
         nodes: vec![
             WorkflowNode {
+                script: None,
+                validator: None,
                 function: None,
                 input_schema: None,
                 output_schema: None,
@@ -112,6 +116,8 @@ fn graph() -> WorkflowGraph {
                 covers: Vec::new(),
             },
             WorkflowNode {
+                script: None,
+                validator: None,
                 function: None,
                 input_schema: None,
                 output_schema: None,
@@ -128,6 +134,8 @@ fn graph() -> WorkflowGraph {
                 covers: Vec::new(),
             },
             WorkflowNode {
+                script: None,
+                validator: None,
                 function: None,
                 input_schema: None,
                 output_schema: None,
@@ -144,6 +152,8 @@ fn graph() -> WorkflowGraph {
                 covers: Vec::new(),
             },
             WorkflowNode {
+                script: None,
+                validator: None,
                 function: None,
                 input_schema: None,
                 output_schema: None,
@@ -169,6 +179,7 @@ fn command(
     graph: Option<WorkflowGraph>,
 ) -> GraphCommand {
     GraphCommand {
+        budget_usd: None,
         action,
         command_id: uuid::Uuid::new_v4().to_string(),
         expected_version,
@@ -179,6 +190,8 @@ fn command(
 
 fn admission() -> GraphAdmission<'static> {
     GraphAdmission {
+        project_id: None,
+        project_agent_id: None,
         conversation_id: "conversation-a",
         source_run_id: Some("run-a"),
         provider_profile_id: "provider-a",
@@ -451,6 +464,33 @@ async fn crash_recovery_keeps_unknown_attempt_and_its_budget_hold() {
     assert_eq!(budget["tokensUnknown"], true);
     assert_eq!(recovered["state"], "unknown");
     assert_eq!(recovered["reason"], "interrupted_node");
+}
+
+#[tokio::test]
+async fn kill_switch_recovery_keeps_interrupted_script_effects_unknown() {
+    let (_home, pool, store) = setup().await;
+    let work = start_graph(&store, script_graph()).await;
+    let launch = claim_script(&store).await;
+
+    assert_eq!(
+        store.graph_pause_for_kill_switch().await.unwrap(),
+        vec![work.clone()]
+    );
+    store.graph_recover().await.unwrap();
+
+    let attempt_status: String =
+        sqlx::query_scalar("SELECT status FROM workflow_attempts WHERE attempt_id=?")
+            .bind(&launch.attempt_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let recovered = store.graph_get("owner-a", &work).await.unwrap();
+    assert_eq!(attempt_status, "unknown");
+    assert_eq!(recovered["state"], "unknown");
+    assert!(recovered["availableActions"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("reconcile")));
 }
 
 #[tokio::test]
@@ -870,4 +910,738 @@ async fn workflow_delete_hides_terminal_work_and_preserves_accounting_and_chat_h
             .unwrap(),
         0
     );
+}
+
+fn script_graph() -> WorkflowGraph {
+    serde_json::from_value(json!({
+        "schemaVersion": 4,
+        "objective": "Run and validate a typed script workflow",
+        "criteria": ["The final result is ready."],
+        "validator": {
+            "source": "return await validateFinal();",
+            "criteria": ["The final result is ready."]
+        },
+        "maxConcurrency": 1,
+        "nodes": [
+            {
+                "id": "source",
+                "capability": "script",
+                "script": {"source": "return {value: 'candidate output'};"},
+                "validator": {
+                    "source": "return await validateSource();",
+                    "criteria": ["The source output is a typed object."]
+                },
+                "instructions": "Produce a typed source value for the consumer.",
+                "dependsOn": [],
+                "inputs": [],
+                "outputs": [],
+                "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
+                "outputSchema": {
+                    "type": "object",
+                    "properties": {"value": {"type": "string"}},
+                    "required": ["value"],
+                    "additionalProperties": false
+                },
+                "arguments": {},
+                "timeoutSeconds": 60,
+                "maxAttempts": 1
+            },
+            {
+                "id": "consumer",
+                "capability": "script",
+                "script": {"source": "return {result: input.value};"},
+                "validator": {
+                    "source": "return await validateConsumer();",
+                    "criteria": ["The consumer retained the value."]
+                },
+                "instructions": "Use the source value to produce a validated result.",
+                "dependsOn": ["source"],
+                "inputs": [],
+                "outputs": [],
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {"value": {"type": "string"}},
+                    "required": ["value"],
+                    "additionalProperties": false
+                },
+                "outputSchema": {
+                    "type": "object",
+                    "properties": {"result": {"type": "string"}},
+                    "required": ["result"],
+                    "additionalProperties": false
+                },
+                "arguments": {},
+                "timeoutSeconds": 60,
+                "maxAttempts": 1
+            }
+        ],
+        "edges": [
+            {
+                "from": "source",
+                "to": "consumer",
+                "mappings": [{"fromPointer": "/value", "toPointer": "/value"}]
+            }
+        ]
+    }))
+    .unwrap()
+}
+
+fn node_validation_report(criterion: &str, node_id: &str, quote: &str, passed: bool) -> String {
+    json!({
+        "passed": passed,
+        "criteria": [{
+            "criterion": criterion,
+            "passed": passed,
+            "evidence": [{"nodeId": node_id, "quote": quote}]
+        }],
+        "summary": if passed { "validated" } else { "validation failed" }
+    })
+    .to_string()
+}
+
+async fn start_graph(store: &WorkflowStore, graph: WorkflowGraph) -> String {
+    let (work, _, created) = create_graph(store, graph).await;
+    transition(
+        store,
+        "owner-a",
+        &work,
+        GraphAction::Start,
+        created["workflowVersion"].as_u64().unwrap(),
+    )
+    .await
+    .unwrap();
+    work
+}
+
+async fn claim_script(store: &WorkflowStore) -> GraphLaunch {
+    let candidate = store
+        .graph_ready_scripts(&HashSet::new())
+        .await
+        .unwrap()
+        .unwrap();
+    store.graph_claim(candidate, None).await.unwrap().unwrap()
+}
+
+#[tokio::test]
+async fn rejected_script_validation_is_durable_and_blocks_dependent_nodes() {
+    let (_home, _pool, store) = setup().await;
+    let work = start_graph(&store, script_graph()).await;
+    let launch = claim_script(&store).await;
+    assert_eq!(launch.node.id, "source");
+    let candidate = r#"{"value":"candidate output"}"#;
+    let report = node_validation_report(
+        "The source output is a typed object.",
+        "source",
+        "candidate output",
+        false,
+    );
+
+    assert!(!store
+        .graph_record_validation(&launch, candidate, &report)
+        .await
+        .unwrap());
+    assert_eq!(
+        store
+            .graph_finish(&launch, Ok((candidate.into(), Some((0, 0)))), false)
+            .await
+            .unwrap(),
+        Some("failed")
+    );
+
+    let detail = store.graph_get("owner-a", &work).await.unwrap();
+    assert_eq!(detail["state"], "failed");
+    assert_eq!(
+        detail["attempts"][0]["nodeValidation"],
+        serde_json::from_str::<Value>(&report).unwrap()
+    );
+    assert!(store
+        .graph_ready_scripts(&HashSet::new())
+        .await
+        .unwrap()
+        .is_none());
+}
+
+#[tokio::test]
+async fn script_success_requires_a_persisted_matching_validator_report_and_runs_workflow_script() {
+    let (_home, _pool, store) = setup().await;
+    let graph = script_graph();
+    let workflow_validator_source = graph.validator.as_ref().unwrap().source.clone();
+    let work = start_graph(&store, graph).await;
+
+    let source = claim_script(&store).await;
+    assert_eq!(source.node.id, "source");
+    assert_eq!(
+        store.budget_summary("owner-a", &work).await.unwrap()["tokensReserved"],
+        0
+    );
+    let candidate = r#"{"value":"candidate output"}"#;
+    let report = node_validation_report(
+        "The source output is a typed object.",
+        "source",
+        "candidate output",
+        true,
+    );
+    assert!(store
+        .graph_record_validation(&source, candidate, &report)
+        .await
+        .unwrap());
+    assert_eq!(
+        store
+            .graph_finish(&source, Ok((candidate.into(), Some((0, 0)))), false)
+            .await
+            .unwrap(),
+        Some("succeeded")
+    );
+
+    let consumer = claim_script(&store).await;
+    assert_eq!(consumer.node.id, "consumer");
+    let consumer_candidate = r#"{"result":"candidate output"}"#;
+    let consumer_report = node_validation_report(
+        "The consumer retained the value.",
+        "consumer",
+        "candidate output",
+        true,
+    );
+    assert!(store
+        .graph_record_validation(&consumer, consumer_candidate, &consumer_report)
+        .await
+        .unwrap());
+    store
+        .graph_finish(
+            &consumer,
+            Ok((consumer_candidate.into(), Some((0, 0)))),
+            false,
+        )
+        .await
+        .unwrap();
+
+    let verify = claim_script(&store).await;
+    assert_eq!(verify.node.id, "__verify");
+    assert_eq!(
+        verify.node.script.as_ref().unwrap().source,
+        workflow_validator_source
+    );
+    assert!(verify.node.validator.is_none());
+    assert_eq!(verify.criteria, ["The final result is ready."]);
+    let verdict = json!({
+        "passed": true,
+        "criteria": [{
+            "criterion": "The final result is ready.",
+            "passed": true,
+            "evidence": [{"nodeId": "consumer", "quote": "candidate output"}]
+        }],
+        "summary": "The final result is ready."
+    })
+    .to_string();
+    store
+        .graph_finish(&verify, Ok((verdict, Some((0, 0)))), false)
+        .await
+        .unwrap();
+
+    let detail = store.graph_get("owner-a", &work).await.unwrap();
+    assert_eq!(detail["state"], "completed");
+    assert_eq!(detail["attempts"][0]["nodeValidation"]["passed"], true);
+    assert_eq!(detail["attempts"][1]["nodeValidation"]["passed"], true);
+    assert!(detail["attempts"][2]["nodeValidation"].is_null());
+}
+
+#[tokio::test]
+async fn task_batch_verifier_receives_only_validated_prior_outputs_with_batch_namespaces() {
+    let (_home, pool, store) = setup().await;
+    let prior_graph = script_graph();
+    let prior_graph_json = serde_json::to_string(&prior_graph).unwrap();
+    let current_graph = script_graph();
+    let current_graph_json = serde_json::to_string(&current_graph).unwrap();
+    let prior_work = start_graph(&store, prior_graph).await;
+
+    let source = claim_script(&store).await;
+    let prior_source = r#"{"value":"candidate output"}"#;
+    assert!(store
+        .graph_record_validation(
+            &source,
+            prior_source,
+            &node_validation_report(
+                "The source output is a typed object.",
+                "source",
+                "candidate output",
+                true,
+            ),
+        )
+        .await
+        .unwrap());
+    store
+        .graph_finish(&source, Ok((prior_source.into(), Some((0, 0)))), false)
+        .await
+        .unwrap();
+    let consumer = claim_script(&store).await;
+    let prior_consumer = r#"{"result":"candidate output"}"#;
+    assert!(store
+        .graph_record_validation(
+            &consumer,
+            prior_consumer,
+            &node_validation_report(
+                "The consumer retained the value.",
+                "consumer",
+                "candidate output",
+                true,
+            ),
+        )
+        .await
+        .unwrap());
+    store
+        .graph_finish(&consumer, Ok((prior_consumer.into(), Some((0, 0)))), false)
+        .await
+        .unwrap();
+    let prior_verifier = claim_script(&store).await;
+    store
+        .graph_finish(
+            &prior_verifier,
+            Err("force a new adaptive batch".into()),
+            false,
+        )
+        .await
+        .unwrap();
+
+    // Retire the prior batch before creating a runnable next batch so the
+    // scheduler cannot select attempts from both graphs in unspecified order.
+    let current_work = start_graph(&store, current_graph).await;
+    let now = chrono::Utc::now().to_rfc3339();
+    sqlx::query("INSERT INTO tasks(task_id,owner_id,create_command_id,create_payload_digest,version,title,request,criteria_json,project_id,state,created_at,updated_at) VALUES('task-batches','owner-a','create-batches','digest',0,'Batch validation','Test prior outputs','[]','project-a','running',?,?)")
+        .bind(&now)
+        .bind(&now)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO task_phases(phase_id,owner_id,task_id,ordinal,graph_json,workflow_id,state,created_at,updated_at) VALUES('phase-batches','owner-a','task-batches',0,?,?,'running',?,?)")
+        .bind(&prior_graph_json)
+        .bind(&prior_work)
+        .bind(&now)
+        .bind(&now)
+        .execute(&pool)
+        .await
+        .unwrap();
+    for (ordinal, workflow_id, graph_json) in [
+        (0_i64, prior_work.as_str(), prior_graph_json.as_str()),
+        (1_i64, current_work.as_str(), current_graph_json.as_str()),
+    ] {
+        sqlx::query("INSERT INTO task_script_batches(phase_id,owner_id,task_id,ordinal,workflow_id,graph_json,created_at) VALUES('phase-batches','owner-a','task-batches',?,?,?,?)")
+            .bind(ordinal)
+            .bind(workflow_id)
+            .bind(graph_json)
+            .bind(&now)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+
+    for (node_id, candidate, criterion) in [
+        (
+            "source",
+            r#"{"value":"candidate output"}"#,
+            "The source output is a typed object.",
+        ),
+        (
+            "consumer",
+            r#"{"result":"candidate output"}"#,
+            "The consumer retained the value.",
+        ),
+    ] {
+        let launch = claim_script(&store).await;
+        assert_eq!(launch.node.id, node_id);
+        let quote = if node_id == "source" {
+            "candidate output"
+        } else {
+            "candidate output"
+        };
+        assert!(store
+            .graph_record_validation(
+                &launch,
+                candidate,
+                &node_validation_report(criterion, node_id, quote, true),
+            )
+            .await
+            .unwrap());
+        store
+            .graph_finish(&launch, Ok((candidate.into(), Some((0, 0)))), false)
+            .await
+            .unwrap();
+    }
+    let verifier = claim_script(&store).await;
+    assert_eq!(verifier.inputs["outputs"]["batch0_source"], prior_source);
+    assert_eq!(
+        verifier.inputs["outputs"]["batch0_consumer"],
+        prior_consumer
+    );
+    assert_eq!(
+        verifier.inputs["outputs"]["source"],
+        r#"{"value":"candidate output"}"#
+    );
+    let verdict = json!({
+        "passed": true,
+        "criteria": [{
+            "criterion": "The final result is ready.",
+            "passed": true,
+            "evidence": [{"nodeId": "batch0_consumer", "quote": "candidate output"}]
+        }],
+        "summary": "The final result is ready."
+    })
+    .to_string();
+    assert_eq!(
+        store
+            .graph_finish(&verifier, Ok((verdict, Some((0, 0)))), false)
+            .await
+            .unwrap(),
+        Some("succeeded")
+    );
+    assert_eq!(
+        store.graph_get("owner-a", &current_work).await.unwrap()["state"],
+        "completed"
+    );
+}
+
+#[tokio::test]
+async fn graph_finish_cannot_bypass_script_validation_or_change_its_candidate() {
+    let (_home, _pool, store) = setup().await;
+    let work = start_graph(&store, script_graph()).await;
+    let launch = claim_script(&store).await;
+    let candidate = r#"{"value":"candidate output"}"#;
+    let changed_candidate = r#"{"value":"different output"}"#;
+    let report = node_validation_report(
+        "The source output is a typed object.",
+        "source",
+        "candidate output",
+        true,
+    );
+    assert!(store
+        .graph_record_validation(&launch, candidate, &report)
+        .await
+        .unwrap());
+    assert_eq!(
+        store
+            .graph_finish(&launch, Ok((changed_candidate.into(), Some((0, 0)))), false)
+            .await
+            .unwrap(),
+        Some("failed")
+    );
+    assert_eq!(
+        store.graph_get("owner-a", &work).await.unwrap()["state"],
+        "failed"
+    );
+}
+
+#[tokio::test]
+async fn script_candidate_without_a_durable_validator_report_cannot_succeed() {
+    let (_home, _pool, store) = setup().await;
+    let work = start_graph(&store, script_graph()).await;
+    let launch = claim_script(&store).await;
+    let candidate = r#"{"value":"candidate output"}"#;
+
+    assert_eq!(
+        store
+            .graph_finish(&launch, Ok((candidate.into(), Some((0, 0)))), false)
+            .await
+            .unwrap(),
+        Some("failed")
+    );
+    let detail = store.graph_get("owner-a", &work).await.unwrap();
+    assert_eq!(detail["state"], "failed");
+    assert_eq!(detail["attempts"][0]["nodeValidation"], Value::Null);
+}
+
+#[tokio::test]
+async fn task_project_binding_is_atomic_and_part_of_create_identity() {
+    let (_home, pool, store) = setup().await;
+    let command = command(GraphAction::Create, 0, Some(graph()));
+    let mut bound = admission();
+    bound.project_id = Some("missing-project");
+    assert!(store
+        .graph_command("owner-a", "bound-task", &command, Some(bound), None)
+        .await
+        .is_err());
+    assert!(store.graph_get("owner-a", "bound-task").await.is_err());
+    sqlx::query("INSERT INTO projects(id,name,created_at,updated_at) VALUES('project-a','A','now','now'),('project-b','B','now','now')")
+        .execute(&pool).await.unwrap();
+    let binding = || {
+        let mut a = admission();
+        a.project_id = Some("project-a");
+        a
+    };
+    let created = store
+        .graph_command("owner-a", "bound-task", &command, Some(binding()), None)
+        .await
+        .unwrap();
+    assert_eq!(created["replayed"], false);
+    assert_eq!(
+        store.graph_get("owner-a", "bound-task").await.unwrap()["projectId"],
+        "project-a"
+    );
+    assert_eq!(
+        store
+            .graph_command("owner-a", "bound-task", &command, Some(binding()), None)
+            .await
+            .unwrap()["replayed"],
+        true
+    );
+    let mut changed = binding();
+    changed.project_id = Some("project-b");
+    assert!(store
+        .graph_command("owner-a", "bound-task", &command, Some(changed), None)
+        .await
+        .is_err());
+}
+
+#[tokio::test]
+async fn task_filters_precede_limit_and_use_current_revision_agents() {
+    let (_home, pool, store) = setup().await;
+    sqlx::query(
+        "INSERT INTO projects(id,name,created_at,updated_at) VALUES('project-a','A','now','now')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let mut assigned = graph();
+    assigned.nodes[0].agent_id = Some("old-agent".into());
+    let create = command(GraphAction::Create, 0, Some(assigned.clone()));
+    let mut a = admission();
+    a.project_id = Some("project-a");
+    store
+        .graph_command("owner-a", "old-task", &create, Some(a), None)
+        .await
+        .unwrap();
+    assigned.nodes[0].agent_id = Some("current-agent".into());
+    store
+        .graph_command(
+            "owner-a",
+            "old-task",
+            &command(GraphAction::Revise, 1, Some(assigned)),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    for _ in 0..205 {
+        create_graph(&store, graph()).await;
+    }
+    let all = store.graph_list("owner-a", None).await.unwrap();
+    assert_eq!(all["items"].as_array().unwrap().len(), 200);
+    let filtered = store
+        .graph_list_filtered("owner-a", None, Some("project-a"), Some("current-agent"))
+        .await
+        .unwrap();
+    assert_eq!(filtered["items"].as_array().unwrap().len(), 1);
+    assert_eq!(filtered["items"][0]["workflowId"], "old-task");
+    assert_eq!(filtered["items"][0]["nodeCount"], 4);
+    assert!(store
+        .graph_list_filtered("owner-a", None, None, Some("old-agent"))
+        .await
+        .unwrap()["items"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn task_legacy_receipt_replay_recovers_binding_without_accepting_changes() {
+    let (_home, pool, store) = setup().await;
+    sqlx::query("INSERT INTO projects(id,name,created_at,updated_at) VALUES('project-a','A','now','now'),('project-b','B','now','now')")
+        .execute(&pool).await.unwrap();
+    let create = command(GraphAction::Create, 0, Some(graph()));
+    store
+        .graph_command("owner-a", "legacy-task", &create, Some(admission()), None)
+        .await
+        .unwrap();
+    let mut bound = admission();
+    bound.project_id = Some("project-a");
+    let replay = store
+        .graph_command("owner-a", "legacy-task", &create, Some(bound), None)
+        .await
+        .unwrap();
+    assert_eq!(replay["replayed"], true);
+    assert_eq!(
+        store.graph_get("owner-a", "legacy-task").await.unwrap()["projectId"],
+        "project-a"
+    );
+    let mut changed = admission();
+    changed.project_id = Some("project-b");
+    assert!(store
+        .graph_command("owner-a", "legacy-task", &create, Some(changed), None)
+        .await
+        .is_err());
+    let mut altered = create.clone();
+    altered.graph.as_mut().unwrap().objective = "changed".into();
+    let mut bound = admission();
+    bound.project_id = Some("project-a");
+    assert!(store
+        .graph_command("owner-a", "legacy-task", &altered, Some(bound), None)
+        .await
+        .is_err());
+}
+
+#[tokio::test]
+async fn task_cancellation_fences_an_already_selected_script_candidate() {
+    let (_home, pool, store) = setup().await;
+    let graph = script_graph();
+    let encoded = serde_json::to_string(&graph).unwrap();
+    let work = start_graph(&store, graph).await;
+    let now = chrono::Utc::now().to_rfc3339();
+    sqlx::query("INSERT INTO tasks(task_id,owner_id,create_command_id,create_payload_digest,version,title,request,criteria_json,project_id,state,created_at,updated_at) VALUES('cancel-race','owner-a','cancel-race','digest',0,'Cancel','Cancel before claim','[]','project-a','running',?,?)").bind(&now).bind(&now).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO task_phases(phase_id,owner_id,task_id,ordinal,graph_json,workflow_id,state,created_at,updated_at) VALUES('cancel-race-phase','owner-a','cancel-race',0,?,?,'running',?,?)").bind(encoded).bind(&work).bind(&now).bind(&now).execute(&pool).await.unwrap();
+    let candidate = store
+        .graph_ready_scripts(&HashSet::new())
+        .await
+        .unwrap()
+        .unwrap();
+    sqlx::query("UPDATE tasks SET state='cancelling' WHERE task_id='cancel-race'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(store.graph_claim(candidate, None).await.unwrap().is_none());
+    assert!(
+        store.graph_get("owner-a", &work).await.unwrap()["attempts"]
+            .as_array()
+            .unwrap()
+            .is_empty(),
+        "cancellation must stop admission before any attempt or reservation is created"
+    );
+}
+
+fn per_token_price(_: &str, _: &str, prompt: u64, completion: u64) -> Option<f64> {
+    Some((prompt + completion) as f64 / 1_000_000.0)
+}
+
+async fn spend_ledger(pool: &sqlx::SqlitePool) -> rushdino_agent::spend::SpendLedger {
+    rushdino_agent::spend::SpendLedger::new(
+        pool.clone(),
+        rushdino_common::config::LimitsConfig::default(),
+        per_token_price,
+        std::sync::Arc::new(
+            rushdino_agent::safety::KillSwitch::load(pool.clone())
+                .await
+                .unwrap(),
+        ),
+    )
+}
+
+fn priced_call(
+    id: &str,
+    origin: rushdino_agent::spend::Origin,
+    source: &str,
+    tokens: u64,
+) -> rushdino_agent::spend::SpendRequest {
+    rushdino_agent::spend::SpendRequest {
+        reservation_id: id.into(),
+        origin,
+        source_id: Some(source.into()),
+        provider: "openai".into(),
+        model: "priced".into(),
+        subscription: false,
+        prompt_tokens: tokens,
+        completion_tokens: 0,
+    }
+}
+
+async fn settle_tokens(spend: &rushdino_agent::spend::SpendLedger, id: &str, tokens: u64) {
+    spend
+        .settle(
+            id,
+            rushdino_agent::spend::Settlement::Finished {
+                usage: Some((tokens, 0)),
+            },
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn workflow_reservations_are_not_capped_by_tokens() {
+    let (_home, pool, store) = setup().await;
+    let (work, _, created) = create_graph(&store, graph()).await;
+    transition(
+        &store,
+        "owner-a",
+        &work,
+        GraphAction::Start,
+        created["workflowVersion"].as_u64().unwrap(),
+    )
+    .await
+    .unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    for index in 0..8 {
+        let request = super::super::ReservationRequest {
+            reservation_id: format!("session-{index}"),
+            kind: "graph_node".into(),
+            tokens: 1_048_576,
+            estimated_cost_usd: None,
+            process_slots: 0,
+            planning: false,
+            deadline: chrono::Utc::now() + chrono::Duration::seconds(60),
+        };
+        super::super::ledger::reserve_tx(&mut tx, "owner-a", &work, &request)
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn workflow_usd_budget_denies_calls_that_would_exceed_it() {
+    use rushdino_agent::spend::{Decision, Origin};
+    let (_home, pool, store) = setup().await;
+    let work = format!("work_{}", uuid::Uuid::new_v4());
+    let mut create = command(GraphAction::Create, 0, Some(graph()));
+    create.budget_usd = Some(0.5);
+    let created = store
+        .graph_command("owner-a", &work, &create, Some(admission()), None)
+        .await
+        .unwrap();
+    let detail = store.graph_get("owner-a", &work).await.unwrap();
+    assert_eq!(detail["budgetUsd"], 0.5);
+    assert!(created["workflowVersion"].is_u64());
+    let (other, _, _) = create_graph(&store, graph()).await;
+    let spend = spend_ledger(&pool).await;
+
+    let first = priced_call("first", Origin::WorkflowNode, &work, 300_000);
+    assert_eq!(spend.reserve(&first).await.unwrap(), Decision::Allow);
+    settle_tokens(&spend, "first", 400_000).await;
+    let second = priced_call("second", Origin::WorkflowNode, &work, 200_000);
+    assert_eq!(spend.reserve(&second).await.unwrap(), Decision::Deny);
+    let small = priced_call("small", Origin::WorkflowNode, &work, 100_000);
+    assert_eq!(spend.reserve(&small).await.unwrap(), Decision::Allow);
+    let unbudgeted = priced_call("other", Origin::WorkflowNode, &other, 5_000_000);
+    assert_eq!(spend.reserve(&unbudgeted).await.unwrap(), Decision::Allow);
+}
+
+#[tokio::test]
+async fn task_usd_budget_counts_planner_and_phase_workflow_spend() {
+    use rushdino_agent::spend::{Decision, Origin};
+    let (_home, pool, store) = setup().await;
+    let (work, _, _) = create_graph(&store, graph()).await;
+    let at = now_rfc3339_millis();
+    sqlx::query("INSERT INTO tasks (task_id,owner_id,create_command_id,create_payload_digest,version,title,request,criteria_json,project_id,state,created_at,updated_at,budget_usd) VALUES ('task-a','owner-a','create-a','digest',1,'Title','Request','[]','project-a','running',?,?,1.0)")
+        .bind(&at).bind(&at).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO task_phases (phase_id,owner_id,task_id,ordinal,workflow_id,state,created_at,updated_at) VALUES ('phase-a','owner-a','task-a',0,?,'running',?,?)")
+        .bind(&work).bind(&at).bind(&at).execute(&pool).await.unwrap();
+    let spend = spend_ledger(&pool).await;
+
+    let planner = priced_call("planner", Origin::Task, "task-a", 600_000);
+    assert_eq!(spend.reserve(&planner).await.unwrap(), Decision::Allow);
+    settle_tokens(&spend, "planner", 600_000).await;
+    let node = priced_call("node", Origin::WorkflowNode, &work, 300_000);
+    assert_eq!(spend.reserve(&node).await.unwrap(), Decision::Allow);
+    settle_tokens(&spend, "node", 300_000).await;
+    let replan = priced_call("replan", Origin::Task, "task-a", 200_000);
+    assert_eq!(spend.reserve(&replan).await.unwrap(), Decision::Deny);
+    let next_node = priced_call("next-node", Origin::WorkflowNode, &work, 200_000);
+    assert_eq!(spend.reserve(&next_node).await.unwrap(), Decision::Deny);
+}
+
+#[test]
+fn stored_budget_snapshots_with_token_ceilings_still_decode() {
+    let stored = json!({
+        "id": "workflow_default", "max_attempts": 128, "max_tokens": 4_194_304,
+        "max_wall_time_seconds": 86_400, "max_planning_attempts": 1,
+        "max_active_processes": 4, "max_workflow_nodes": 32, "max_output_bytes": 65_536,
+        "max_artifact_bytes": 2_097_152, "max_cost_usd": null
+    });
+    let budget: rushdino_common::PilotBudget = serde_json::from_value(stored).unwrap();
+    assert_eq!(budget.max_cost_usd, None);
 }

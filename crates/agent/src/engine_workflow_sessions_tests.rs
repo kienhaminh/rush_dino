@@ -12,6 +12,7 @@ fn workflow_session_tool_policy_preserves_frozen_authority() {
         "write".to_owned(),
         "bash".to_owned(),
         "workflow".to_owned(),
+        "task".to_owned(),
         "agent_inbox".to_owned(),
         "request_user_input".to_owned(),
         "coding_agent".to_owned(),
@@ -28,6 +29,7 @@ fn workflow_session_tool_policy_preserves_frozen_authority() {
             vec![
                 "read",
                 "workflow",
+                "task",
                 "agent_inbox",
                 "request_user_input",
                 "coding_agent",

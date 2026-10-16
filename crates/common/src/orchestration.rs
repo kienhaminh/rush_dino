@@ -14,8 +14,9 @@ pub use graph::{
     validate_workflow_graph, validate_workflow_node_output, validate_workflow_template,
     workflow_graph_digest, workflow_graph_schema, WorkflowEdge, WorkflowEdgeMapping, WorkflowGraph,
     WorkflowGraphCapability, WorkflowGraphDiagnostic, WorkflowGraphNode, WorkflowNode,
-    MAX_WORKFLOW_GRAPH_BYTES, MAX_WORKFLOW_GRAPH_CONCURRENCY, MAX_WORKFLOW_GRAPH_NODES,
-    MAX_WORKFLOW_JSON_SCHEMA_DEPTH, WORKFLOW_GRAPH_INPUT_NODE_ID,
+    WorkflowScript, WorkflowValidator, MAX_WORKFLOW_GRAPH_BYTES, MAX_WORKFLOW_GRAPH_CONCURRENCY,
+    MAX_WORKFLOW_GRAPH_NODES, MAX_WORKFLOW_JSON_SCHEMA_DEPTH, MAX_WORKFLOW_SCRIPT_SOURCE_BYTES,
+    WORKFLOW_GRAPH_INPUT_NODE_ID,
 };
 
 /// Hash a typed, field-ordered command under an operation-specific domain.

@@ -13,6 +13,21 @@ const ProjectPage = lazy(() =>
     default: module.ProjectPage,
   })),
 );
+const TasksPage = lazy(() =>
+  import("../features/tasks/TasksPage").then((module) => ({
+    default: module.TasksPage,
+  })),
+);
+const TaskDetailPage = lazy(() =>
+  import("../features/tasks/TaskDetailPage").then((module) => ({
+    default: module.TaskDetailPage,
+  })),
+);
+const ProcessesPage = lazy(() =>
+  import("../features/processes/ProcessesPage").then((module) => ({
+    default: module.ProcessesPage,
+  })),
+);
 const WorkflowsPage = lazy(() =>
   import("../features/workflows/WorkflowsPage").then((module) => ({
     default: module.WorkflowsPage,
@@ -57,7 +72,10 @@ export function App() {
           <Route index element={<Navigate to="/chat" replace />} />
           <Route path="chat" element={<ChatPage />} />
           <Route path="projects/:id" element={<ProjectPage />} />
-          <Route path="workflows" element={<WorkflowsPage />} />
+          <Route path="tasks" element={<TasksPage />} />
+          <Route path="tasks/:id" element={<TaskDetailPage />} />
+          <Route path="workflows" element={<ProcessesPage />} />
+          <Route path="executions" element={<WorkflowsPage />} />
           <Route path="workflows/:id" element={<WorkflowsPage />} />
           <Route path="agents" element={<AgentsPage />} />
           <Route path="team-activity" element={<TeamActivityPage />} />

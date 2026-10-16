@@ -369,10 +369,37 @@ pub async fn build_app_with_state(
             get(orchestration::workflows_api::templates_list),
         )
         .route(
+            "/api/processes",
+            get(orchestration::process::list).post(orchestration::process::create),
+        )
+        .route(
+            "/api/processes/:id/approve",
+            post(orchestration::process::approve),
+        )
+        .route(
+            "/api/processes/:id",
+            axum::routing::put(orchestration::process::update),
+        )
+        .route(
+            "/api/tasks",
+            get(orchestration::task::list).post(orchestration::task::create),
+        )
+        .route(
+            "/api/tasks/:id",
+            get(orchestration::task::get).put(orchestration::task::update),
+        )
+        .route(
+            "/api/tasks/:id/commands",
+            post(orchestration::task::command),
+        )
+        .route(
             "/api/workflow-templates/commands",
             post(orchestration::workflows_api::template_command),
         )
-        .route("/api/workflows", get(orchestration::workflows_api::list))
+        .route(
+            "/api/workflows",
+            get(orchestration::workflows_api::list).post(orchestration::workflows_api::create),
+        )
         .route(
             "/api/workflows/:id",
             get(orchestration::workflows_api::get).delete(orchestration::workflows_api::delete),

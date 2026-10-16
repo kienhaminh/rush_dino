@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AsyncContent, EmptyState } from "../../components/AsyncContent";
 import { DetailRow, PageHeading } from "../../components/PageHeading";
@@ -14,6 +15,7 @@ import { ProviderEditor } from "./ProviderEditor";
 import { ProviderRow } from "./ProviderRow";
 import { SettingsForm } from "./SettingsForm";
 import { AppearanceControl } from "./AppearanceControl";
+import { IdentitySettings } from "./IdentitySettings";
 
 function SettingsGroup({
   title,
@@ -45,7 +47,14 @@ export function SettingsPage() {
   });
   const [editing, setEditing] = useState<ProviderProfile | "new" | null>(null);
   return (
-    <div className="page settings-page">
+    <ScrollArea
+      className="min-h-0 flex-1 overflow-hidden"
+      viewportProps={{
+        "aria-label": "Settings",
+        className: "page settings-page",
+        role: "region",
+      }}
+    >
       <div className="mx-auto w-full max-w-[680px]">
         <PageHeading
           title={providersView ? "Providers" : "General"}
@@ -155,6 +164,9 @@ export function SettingsPage() {
                     <AppearanceControl />
                   </div>
                 </SettingsGroup>
+                <SettingsGroup title="Identity">
+                  <IdentitySettings />
+                </SettingsGroup>
                 <SettingsGroup title="Spend and runtime">
                   <SettingsForm config={config.data} />
                 </SettingsGroup>
@@ -181,6 +193,6 @@ export function SettingsPage() {
           />
         ) : null}
       </div>
-    </div>
+    </ScrollArea>
   );
 }

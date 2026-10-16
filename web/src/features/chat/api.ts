@@ -89,6 +89,8 @@ export type Conversation = {
     totalTokens: number;
     limitTokens?: number | null;
     contextTokens?: number | null;
+    cacheReadTokens?: number | null;
+    measuredAt?: string;
   } | null;
 };
 export const chatKeys = {

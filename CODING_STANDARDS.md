@@ -21,6 +21,9 @@
 
 ## Runtime and product
 
+- In the web app, wrap long page content and independently scrolling panels in the shared shadcn `ScrollArea`. Constrain flex/grid height with `min-height: 0` and give each content region one vertical scroll owner; avoid nested native page scrollbars. Preserve chat's ScrollArea-backed MessageScroller anchoring. Verify wheel/keyboard scrolling, reachable bottom content, and no horizontal page overflow on desktop and mobile.
+- Keep dialog/sheet close controls and action footers outside their scrolling body, and verify them on short mobile viewports. Present readable labels, summaries and form controls in ordinary user flows; reserve raw JSON, internal identifiers and diagnostic payloads for tracing or logs.
+
 - Use a disposable `RUSHDINO_HOME=<tmpdir>` for manual runs and tests. Store secrets in `credentials.toml`, never `config.toml`; keep secrets out of logs, traces, errors, and evidence artifacts.
 - The desktop app manages Telegram connections and agent questions. The CLI handles bootstrap, service control, and hard repair.
 - Every UI change updates `docs/design/mock.html` in the same task, including affected screens, interactions, and states.

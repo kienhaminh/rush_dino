@@ -1,0 +1,53 @@
+.workflow-hub-header.workflow-popup-header {
+  gap: 2px;
+  padding-inline: 4px;
+}
+.workflow-popup-header > [data-slot="button"] {
+  width: 24px;
+  height: 26px;
+  padding: 0;
+  flex: none;
+}
+.workflow-popup-header .workflow-hub-tabs [data-slot="tabs-trigger"] {
+  padding-inline: 3px;
+  gap: 3px;
+  font-size: 12px;
+}
+.workflow-popup-move {
+  min-width: 0;
+  flex: 1;
+  justify-content: flex-start;
+  gap: 6px;
+  padding-inline: 8px;
+}
+
+.workflow-popup-toolbar .workflow-popup-reset {
+  width: 26px;
+}
+
+.workflow-popup-move {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.workflow-popup-move:active {
+  cursor: grabbing;
+  transform: none;
+}
+
+.workflow-popup-resize {
+  position: absolute;
+  z-index: 3;
+  right: 2px;
+  bottom: 2px;
+  width: 22px;
+  height: 22px;
+  cursor: nwse-resize;
+  touch-action: none;
+  user-select: none;
+}
+
+.workflow-popup-resize:active {
+  transform: none;
+}

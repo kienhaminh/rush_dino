@@ -78,37 +78,11 @@ pub(super) async fn reserve_tx(
         return Err(StoreError::budget("planning_attempt_limit_reached"));
     }
     if accounted
-        .tokens_conservatively_used
-        .checked_add(request.tokens)
-        .is_none_or(|total| total > budget.max_tokens)
-    {
-        return Err(StoreError::budget("token_limit_reached"));
-    }
-    if accounted
         .processes_active
         .checked_add(u64::from(request.process_slots))
         .is_none_or(|total| total > u64::from(budget.max_active_processes))
     {
         return Err(StoreError::budget("active_process_limit_reached"));
-    }
-
-    let budget_cost = budget
-        .max_cost_usd
-        .map(dollars_to_micros_floor)
-        .transpose()?;
-    if let Some(limit) = budget_cost {
-        if accounted.cost_cap_blocked_unknown {
-            return Err(StoreError::budget("cost_usage_unknown"));
-        }
-        let estimate =
-            request_cost.ok_or_else(|| StoreError::budget("cost_reservation_required"))?;
-        if accounted
-            .cost_conservatively_used_micro_usd
-            .checked_add(estimate)
-            .is_none_or(|total| total > limit)
-        {
-            return Err(StoreError::budget("cost_limit_reached"));
-        }
     }
 
     let created_at = now_rfc3339_millis();

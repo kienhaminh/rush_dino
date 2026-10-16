@@ -1,6 +1,10 @@
 import { request, segment } from "../../lib/http";
 
 export type WorkflowSummary = {
+  projectId?: string | null;
+  agentIds?: string[];
+  nodeCount?: number;
+  taskEditable?: boolean;
   workflowId: string;
   objective: string;
   state: string;
@@ -13,7 +17,7 @@ export type WorkflowSummary = {
 
 export type WorkflowNode = {
   id: string;
-  capability: "agent" | "agent_session" | "function";
+  capability: "agent" | "agent_session" | "function" | "script";
   agentId?: string | null;
   instructions: string;
   dependsOn: string[];
@@ -23,9 +27,30 @@ export type WorkflowNode = {
   maxAttempts: number;
   covers: string[];
   function?: string | null;
+  script?: WorkflowScript | null;
+  validator?: WorkflowValidator | null;
   inputSchema?: unknown;
   outputSchema?: unknown;
   arguments: unknown;
+};
+
+export type WorkflowScript = {
+  source: string;
+};
+
+export type WorkflowValidator = {
+  source: string;
+  criteria: string[];
+};
+
+export type NodeValidationReport = {
+  passed: boolean;
+  summary: string;
+  criteria: {
+    criterion: string;
+    passed: boolean;
+    evidence: { nodeId: string; quote: string }[];
+  }[];
 };
 
 export type WorkflowGraph = {
@@ -42,6 +67,7 @@ export type WorkflowGraph = {
     to: string;
     mappings: { fromPointer: string; toPointer: string }[];
   }[];
+  validator?: WorkflowValidator | null;
 };
 
 export type WorkflowAttempt = {
@@ -57,6 +83,14 @@ export type WorkflowAttempt = {
   startedAt: string;
   completedAt: string | null;
   traceId: string;
+  nodeValidation?: NodeValidationReport | null;
+  scriptExecutionId?: string | null;
+  scriptExecutions?: {
+    stage: string;
+    executionId: string;
+    commandTaskId?: string | null;
+    state?: string;
+  }[];
 };
 
 export type WorkflowDetail = WorkflowSummary & {
@@ -65,6 +99,7 @@ export type WorkflowDetail = WorkflowSummary & {
   conversationId: string | null;
   deadlineAt: string;
   pausedAt: string | null;
+  budgetUsd?: number | null;
   graph: WorkflowGraph;
   sourceGraph?: WorkflowGraph;
   verificationMethod: string;
@@ -80,6 +115,24 @@ export const workflowKeys = {
 };
 
 export const workflowsApi = {
+  tasks: (
+    filters: { projectId: string; agentId: string },
+    signal?: AbortSignal,
+  ) => {
+    const query = new URLSearchParams();
+    if (filters.projectId) query.set("projectId", filters.projectId);
+    if (filters.agentId) query.set("agentId", filters.agentId);
+    return request<{ items: WorkflowSummary[] }>(`/api/workflows?${query}`, {
+      signal,
+    });
+  },
+  create: (body: {
+    commandId: string;
+    expectedVersion: number;
+    projectId: string;
+    graph: WorkflowGraph;
+  }) =>
+    request<{ workflowId: string }>("/api/workflows", { method: "POST", body }),
   list: (signal?: AbortSignal) =>
     request<{ items: WorkflowSummary[] }>("/api/workflows", { signal }),
   get: (id: string, signal?: AbortSignal) =>

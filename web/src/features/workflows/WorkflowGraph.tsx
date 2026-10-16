@@ -5,8 +5,12 @@ import {
   CircleHelp,
   CircleX,
   LoaderCircle,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import type { WorkflowGraph as WorkflowGraphData } from "./api";
+import "./WorkflowGraph.css";
 
 export type NodeStatus =
   "succeeded" | "running" | "waiting" | "failed" | "pending";
@@ -15,13 +19,15 @@ type PositionedNode = {
   id: string;
   title: string;
   capability: string;
-  agentId?: string | null;
   status: NodeStatus;
   x: number;
   y: number;
 };
 
-const nodeSize = { width: 202, height: 84 };
+const nodeSize = { width: 202, height: 96 };
+const graphPadding = 24;
+const zoomControlsClearance = 60;
+const maximumZoom = 1.5;
 
 function layout(graph: WorkflowGraphData, statuses: Map<string, NodeStatus>) {
   const rank = new Map<string, number>();
@@ -53,27 +59,49 @@ function layout(graph: WorkflowGraphData, statuses: Map<string, NodeStatus>) {
       positioned.set(node.id, {
         id: node.id,
         title: node.id.replace(/[_-]/g, " "),
-        capability: node.capability,
-        agentId: node.agentId,
+        capability:
+          node.capability === "script"
+            ? "Script"
+            : node.capability === "function"
+              ? "Function"
+              : node.capability === "agent_session"
+                ? "Agent session"
+                : "Agent task",
         status: statuses.get(node.id) ?? "pending",
-        x: 48 + column * 270,
+        x: column * 270,
         y: (row - offset) * 142,
       });
     });
   }
   const values = [...positioned.values()];
-  const minY = Math.min(0, ...values.map((node) => node.y));
-  const shiftY = 64 - minY;
-  values.forEach((node) => (node.y += shiftY));
+  if (values.length === 0) {
+    return { nodes: values, byId: positioned, width: 320, height: 320 };
+  }
+
+  const minX = Math.min(...values.map((node) => node.x));
+  const minY = Math.min(...values.map((node) => node.y));
+  const maxX = Math.max(...values.map((node) => node.x + nodeSize.width));
+  const maxY = Math.max(...values.map((node) => node.y + nodeSize.height));
+  const width = maxX - minX;
+  const height = maxY - minY;
+  values.forEach((node) => {
+    node.x -= minX;
+    node.y -= minY;
+  });
   return {
     nodes: values,
     byId: positioned,
-    width: Math.max(320, ...values.map((node) => node.x + nodeSize.width + 48)),
-    height: Math.max(
-      320,
-      ...values.map((node) => node.y + nodeSize.height + 64),
-    ),
+    width,
+    height,
   };
+}
+
+function statusLabel(status: NodeStatus) {
+  if (status === "succeeded") return "Done";
+  if (status === "running") return "Running";
+  if (status === "waiting") return "Waiting";
+  if (status === "failed") return "Failed";
+  return "Pending";
 }
 
 function StatusIcon({ status }: { status: NodeStatus }) {
@@ -107,15 +135,34 @@ export function WorkflowGraph({
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
   const [zoom, setZoom] = useState<number | null>(null);
   const [pan, setPan] = useState({ x: 0, y: 0 });
+  const availableWidth = Math.max(1, viewport.width - graphPadding * 2);
+  const availableHeight = Math.max(
+    1,
+    viewport.height - graphPadding * 2 - zoomControlsClearance,
+  );
   const fit = useMemo(() => {
     if (!viewport.width || !viewport.height) return 1;
     return Math.min(
       1,
-      (viewport.width - 48) / world.width,
-      (viewport.height - 48) / world.height,
+      availableWidth / world.width,
+      availableHeight / world.height,
     );
-  }, [viewport, world.height, world.width]);
+  }, [
+    availableHeight,
+    availableWidth,
+    viewport.height,
+    viewport.width,
+    world.height,
+    world.width,
+  ]);
+  const minimumZoom = Math.min(0.45, fit);
   const scale = zoom ?? fit;
+  const worldLeft = viewport.width
+    ? graphPadding + (availableWidth - world.width * scale) / 2
+    : graphPadding;
+  const worldTop = viewport.height
+    ? graphPadding + (availableHeight - world.height * scale) / 2
+    : graphPadding;
 
   useEffect(() => {
     const element = canvasRef.current;
@@ -156,8 +203,11 @@ export function WorkflowGraph({
     event.preventDefault();
     setZoom((current) =>
       Math.max(
-        0.45,
-        Math.min(1.5, (current ?? fit) * (event.deltaY < 0 ? 1.08 : 0.92)),
+        minimumZoom,
+        Math.min(
+          maximumZoom,
+          (current ?? fit) * (event.deltaY < 0 ? 1.08 : 0.92),
+        ),
       ),
     );
   };
@@ -180,8 +230,8 @@ export function WorkflowGraph({
             width: world.width,
             height: world.height,
             transform: `translate(${pan.x}px, ${pan.y}px) scale(${scale})`,
-            left: 24,
-            top: 88,
+            left: worldLeft,
+            top: worldTop,
           }}
         >
           <svg
@@ -235,6 +285,7 @@ export function WorkflowGraph({
               key={node.id}
               type="button"
               className={`workflow-node workflow-node-${node.status}${selectedNodeId === node.id ? " selected" : ""}`}
+              title={node.title}
               style={{
                 left: node.x,
                 top: node.y,
@@ -242,20 +293,15 @@ export function WorkflowGraph({
                 height: nodeSize.height,
               }}
               aria-pressed={selectedNodeId === node.id}
+              aria-label={`${node.title}, ${node.capability}, ${statusLabel(node.status)}. Select to inspect details.`}
               onPointerDown={(event) => event.stopPropagation()}
               onClick={() => onSelectNode(node.id)}
             >
-              <span className="workflow-node-title">
-                <StatusIcon status={node.status} />
-                <span>{node.title}</span>
-              </span>
-              <span className="workflow-node-kind">
-                {node.capability === "function"
-                  ? `ƒ ${node.agentId || "Function"}`
-                  : node.agentId || "Agent task"}
-              </span>
+              <span className="workflow-node-title">{node.title}</span>
+              <span className="workflow-node-kind">{node.capability}</span>
               <span className="workflow-node-state">
-                {node.status.replace("succeeded", "Done")}
+                <StatusIcon status={node.status} />
+                <span>{statusLabel(node.status)}</span>
               </span>
             </button>
           ))}
@@ -263,32 +309,48 @@ export function WorkflowGraph({
       ) : (
         <div className="workflow-graph-empty">This revision has no steps.</div>
       )}
-      <div className="workflow-zoom-controls" aria-label="Graph zoom controls">
-        <button
+      <div
+        className="workflow-zoom-controls"
+        role="group"
+        aria-label="Graph zoom controls"
+      >
+        <Button
           type="button"
           aria-label="Zoom out"
-          onClick={() => setZoom(Math.max(0.45, scale * 0.85))}
+          variant="ghost"
+          size="icon-sm"
+          onClick={() => setZoom(Math.max(minimumZoom, scale * 0.85))}
         >
-          −
-        </button>
-        <span>{Math.round(scale * 100)}%</span>
-        <button
+          <ZoomOut aria-hidden="true" />
+        </Button>
+        <output
+          className="workflow-zoom-value"
+          aria-label="Graph zoom"
+          aria-live="polite"
+        >
+          {Math.round(scale * 100)}%
+        </output>
+        <Button
           type="button"
           aria-label="Zoom in"
-          onClick={() => setZoom(Math.min(1.5, scale * 1.15))}
+          variant="ghost"
+          size="icon-sm"
+          onClick={() => setZoom(Math.min(maximumZoom, scale * 1.15))}
         >
-          +
-        </button>
-        <button
+          <ZoomIn aria-hidden="true" />
+        </Button>
+        <Button
           type="button"
           aria-label="Fit graph"
+          variant="ghost"
+          size="sm"
           onClick={() => {
             setZoom(null);
             setPan({ x: 0, y: 0 });
           }}
         >
           Fit
-        </button>
+        </Button>
       </div>
     </div>
   );

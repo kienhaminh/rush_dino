@@ -209,7 +209,13 @@ mod tests {
         assert!(loaded.instructions.contains("Graph shape"));
         assert_eq!(
             loaded.tools.unwrap(),
-            vec!["workflow", "read", "conversation_history"]
+            vec![
+                "task",
+                "workflow",
+                "project",
+                "read",
+                "conversation_history"
+            ]
         );
     }
 }

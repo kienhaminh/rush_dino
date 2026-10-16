@@ -98,7 +98,7 @@ fn validate_capabilities_with(
         if (MAIN_ONLY_TOOLS.contains(&name) && !allowed_management_tools.contains(&name))
             || (project_scoped && PROJECT_TEAM_BLOCKED_TOOLS.contains(&name))
             || (project_scoped
-                && name == "workflow"
+                && matches!(name, "workflow" | "task")
                 && !allowed_management_tools.contains(&"agent_team"))
             || (name != "tool_search" && registry.get(name).is_none())
             || registry.is_disabled(name)

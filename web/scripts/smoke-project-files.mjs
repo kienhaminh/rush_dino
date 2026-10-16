@@ -31,6 +31,8 @@ Keep repository files as the source of truth. This has **bold**, *italic*, and ~
 - [ ] Review the source file
 - [x] Keep it read-only
 
+Local documents: [Project instructions](../../AGENTS.md), [Outside root](../../../outside.md), [Missing document](missing.md), [Non-Markdown](../ignored.txt).
+
 Unsafe link: [run this](javascript:alert(1))
 
 <img id="markdown-injected" src="x" onerror="window.__markdownInjected = true">
@@ -228,6 +230,42 @@ export async function smokeProjectFiles({
     "opening Metadata reveals the exact YAML frontmatter",
   );
   await screenshot("project-markdown-reader-desktop");
+  await input('[aria-label="Search the Library"]', "no-such-document-qa");
+  await wait(
+    `document.querySelector('[aria-label="Library documents"]')?.textContent.includes('No results for') && document.querySelector('.project-library-reader')?.textContent.includes('outside these results')`,
+    "empty search explains the retained reader",
+  );
+  await screenshot("project-library-no-results");
+  await input('[aria-label="Search the Library"]', "");
+  for (const label of ["Outside root", "Missing document", "Non-Markdown"]) {
+    await evaluate(
+      `[...document.querySelectorAll('.document-markdown a')].find(node=>node.textContent===${JSON.stringify(label)}).click()`,
+    );
+    await wait(
+      `!!document.querySelector('.project-library-link-notice[role="status"]') && document.querySelector('.project-file-reader')?.textContent.includes('Storage decision')`,
+      "unsupported local link stays in the reader",
+    );
+  }
+  await evaluate(
+    `[...document.querySelectorAll('.document-markdown a')].find(node=>node.textContent==='Project instructions').click()`,
+  );
+  await wait(
+    `document.querySelector('.project-file-reader')?.textContent.includes('Use the glossary vocabulary.')`,
+    "relative parent link opens a document within the registered root",
+  );
+  assert.ok(
+    (await evaluate("location.hash")).includes("tab=library"),
+    "relative document link keeps the Library route",
+  );
+  await click("Read project document docs/adr/0001-storage.markdown");
+  await wait(
+    `document.querySelector('.project-file-reader')?.textContent.includes('Storage decision')`,
+    "return to source document",
+  );
+  pass(
+    "Library explains empty searches and resolves relative Markdown links without navigating outside the registered root",
+  );
+
   await writeFile(
     join(root, "docs", "adr", "0001-storage.markdown"),
     storageMarkdown.replace(

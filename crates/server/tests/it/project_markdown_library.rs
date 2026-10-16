@@ -182,16 +182,18 @@ async fn linked_markdown_is_listed_read_and_refreshed_into_search() {
     assert!(!found.contains("Guide.MARKDOWN"), "{found}");
 
     let missing_path = home.path().join("missing-linked-folder");
+    std::fs::create_dir(&missing_path).unwrap();
     let (status, missing) = h
         .api
         .call(
             Method::POST,
             "/api/projects",
-            Some(json!({"name":"Missing path remains allowed", "path":missing_path})),
+            Some(json!({"name":"Folder disappears after registration", "path":missing_path})),
         )
         .await;
     assert_eq!(status, reqwest::StatusCode::CREATED, "{missing}");
     let missing_id = missing["id"].as_str().unwrap();
+    std::fs::remove_dir(&missing_path).unwrap();
     let listing = h
         .api
         .get(&format!("/api/projects/{missing_id}/library/documents"))

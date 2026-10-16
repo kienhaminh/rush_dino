@@ -1,0 +1,522 @@
+//! Script workflow batches remain in one phase and preserve the approved validator.
+use super::{
+    process::{ProcessDefinition, WorkflowMode},
+    workflow_store::{
+        graph::{GraphAction, GraphCommand},
+        StoreError,
+    },
+    OrchestrationService,
+};
+use rushdino_common::{
+    models::DESKTOP_CONVERSATION_ID,
+    orchestration::{validate_workflow_graph, WorkflowGraph},
+    AppError, Result,
+};
+use serde_json::{json, Value};
+use sqlx::Row;
+
+const MAX_BATCHES: i64 = 32;
+const PLANNER: &str = r#"SCRIPT_WORKFLOW_PLANNER. You are the Project Manager. Return only JSON {"processId":string|null,"graph":<schemaVersion 4 WorkflowGraph>,"reason":string}. Select an available fixed workflow without modifying its graph, or create an adaptive script batch from the task, prior validated outputs, and validator feedback. When selection is adaptive never select fixed. A v4 graph has objective,criteria,maxConcurrency,nodes,validator:{source,criteria}; each node has id,capability:"script",instructions,dependsOn,arguments,inputSchema,outputSchema,script:{source},validator:{source,criteria},timeoutSeconds,maxAttempts. Use typed object schemas and normal v3 argument/dependency rules. JavaScript source has input, rd.call(command,args), rd.emit and return JSON. coding_agent.run opens a coding session, exec.process executes code. Scripts may return continuation:{graph:<v4>,reason:string}. Validators return {passed,summary,criteria:[{criterion,passed,evidence:[{nodeId,quote}]}]} matching every supplied criterion and quoting literal nonempty substrings of inputs.outputs[nodeId] (serialized JSON strings). Node validator receives {criteria,inputs:{outputs:{nodeId:serializedCandidate}},value,input}; workflow validator receives {criteria,inputs:{outputs}}. Prior batches are namespaced batch0_nodeId. All scripts must join required children. Do not weaken the final validator. For a new adaptive workflow provide a final validator for ALL Task criteria; it runs after each batch and may reject partial progress. Failed or unvalidated executionOutcomes may guide repairs but cannot prove completion. Respect project scope and bounded execution. The final validator, not the planner, decides completion."#;
+
+impl OrchestrationService {
+    pub(super) async fn tick_script_task(
+        &self,
+        owner: &str,
+        task: &Value,
+        phase: &sqlx::sqlite::SqliteRow,
+    ) -> Result<bool> {
+        let phase_id: String = phase.get("phase_id");
+        let snapshot = phase.get::<Option<String>, _>("process_snapshot_json");
+        let mut process: Option<ProcessDefinition> = snapshot
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(encoding)?;
+        let catalog: Vec<ProcessDefinition> =
+            serde_json::from_str(&phase.get::<String, _>("catalog_snapshot_json"))
+                .map_err(encoding)?;
+        if process.as_ref().is_some_and(|p| p.mode.is_none()) {
+            return Ok(false);
+        }
+        if process.is_none() {
+            let legacy_call: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM task_planner_calls c JOIN task_phases p ON p.phase_id=c.phase_id WHERE p.owner_id=? AND p.task_id=?)",
+            )
+            .bind(owner)
+            .bind(task["id"].as_str())
+            .fetch_one(self.store.pool())
+            .await?;
+            if legacy_call {
+                return Ok(false);
+            }
+        }
+        let latest=sqlx::query("SELECT ordinal,workflow_id,graph_json FROM task_script_batches WHERE phase_id=? ORDER BY ordinal DESC LIMIT 1").bind(&phase_id).fetch_optional(self.store.pool()).await?;
+        let ordinal = latest.as_ref().map_or(0, |b| b.get::<i64, _>("ordinal"));
+        if !self
+            .commands
+            .get()
+            .is_some_and(|commands| commands.script_runtime_available())
+        {
+            // Without the runtime every batch would fail at admission; an
+            // unpinned Task keeps the model-planned path instead.
+            if process.is_none() && latest.is_none() && task["workflowSelection"] == "auto" {
+                return Ok(false);
+            }
+            return Err(AppError::Conflict(
+                crate::commands::SCRIPT_RUNTIME_UNAVAILABLE.into(),
+            ));
+        }
+        if let Some(batch) = latest {
+            let work: String = batch.get("workflow_id");
+            let graph: WorkflowGraph =
+                serde_json::from_str(&batch.get::<String, _>("graph_json")).map_err(encoding)?;
+            let child = self
+                .ensure_script_batch(owner, task, &phase_id, ordinal, &work, graph)
+                .await?;
+            if child["attempts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|a| matches!(a["status"].as_str(), Some("running" | "unknown")))
+            {
+                if child["state"] == "unknown" {
+                    return Err(AppError::Conflict(
+                        "Script effects need reconciliation before continuing.".into(),
+                    ));
+                }
+                return Ok(true);
+            }
+            match child["state"].as_str() {
+                Some("completed") => {
+                    let summary = child["attempts"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .find(|a| a["nodeId"] == "__verify" && a["status"] == "succeeded")
+                        .and_then(|a| a["output"].as_str())
+                        .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                        .and_then(|v| v["summary"].as_str().map(str::to_owned))
+                        .unwrap_or_else(|| "Workflow and Task criteria verified.".into());
+                    let mut tx = self.store.pool().begin_with("BEGIN IMMEDIATE").await?;
+                    let now = chrono::Utc::now().to_rfc3339();
+                    let changed=sqlx::query("UPDATE tasks SET state='completed',result=?,reason=NULL,version=version+1,updated_at=? WHERE owner_id=? AND task_id=? AND state IN ('planning','running')").bind(&summary).bind(&now).bind(owner).bind(task["id"].as_str()).execute(&mut *tx).await?.rows_affected();
+                    if changed > 0 {
+                        sqlx::query("UPDATE task_phases SET state='completed',summary=?,reason=NULL,updated_at=? WHERE phase_id=?").bind(summary).bind(now).bind(&phase_id).execute(&mut *tx).await?;
+                    }
+                    tx.commit().await?;
+                    return Ok(true);
+                }
+                Some("failed") => {
+                    // A script that never received an execution failed at
+                    // admission; another batch would only repeat the refusal.
+                    let unadmitted: bool = sqlx::query_scalar(
+                        "SELECT EXISTS(SELECT 1 FROM workflow_attempts a \
+                         WHERE a.owner_id=? AND a.work_id=? AND a.status='failed' \
+                         AND NOT EXISTS(SELECT 1 FROM workflow_script_bindings b \
+                         WHERE b.attempt_id=a.attempt_id AND b.execution_id IS NOT NULL))",
+                    )
+                    .bind(owner)
+                    .bind(&work)
+                    .fetch_one(self.store.pool())
+                    .await?;
+                    if unadmitted {
+                        return Err(AppError::Conflict(
+                            "A Workflow script could not be admitted. Review its error and explicitly retry; no further batch was planned.".into(),
+                        ));
+                    }
+                }
+                Some("executing" | "queued") => return Ok(true),
+                _ => {
+                    return Err(AppError::Conflict(
+                        "Workflow execution needs review before continuing.".into(),
+                    ))
+                }
+            }
+            let policy = process
+                .as_ref()
+                .ok_or_else(|| AppError::Agent("Missing script policy.".into()))?;
+            if policy.mode == Some(WorkflowMode::Fixed) {
+                return Err(AppError::Conflict("Fixed workflow failed validation. Review its evidence and explicitly retry or update the workflow.".into()));
+            }
+            if ordinal + 1 >= MAX_BATCHES {
+                return Err(AppError::Validation(
+                    "Adaptive workflow reached its batch limit. Review the evidence.".into(),
+                ));
+            }
+            let mut continuation = None;
+            for attempt in child["attempts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|a| {
+                    a["status"] == "succeeded"
+                        && a["nodeId"] != "__verify"
+                        && a["revisionId"] == child["revisionId"]
+                })
+            {
+                let value: Value = attempt["output"]
+                    .as_str()
+                    .and_then(|s| serde_json::from_str(s).ok())
+                    .unwrap_or(Value::Null);
+                if value["continuation"]["graph"].is_object() {
+                    if continuation.is_some() {
+                        return Err(AppError::Validation(
+                            "Multiple adaptive continuations conflict; review the plan.".into(),
+                        ));
+                    }
+                    continuation = Some(
+                        serde_json::from_value::<WorkflowGraph>(
+                            value["continuation"]["graph"].clone(),
+                        )
+                        .map_err(encoding)?,
+                    );
+                }
+            }
+            let graph = match continuation {
+                Some(graph) => graph,
+                None => {
+                    self.plan_script_batch(
+                        task,
+                        &phase_id,
+                        ordinal + 1,
+                        Some(policy),
+                        &catalog,
+                        Some(child),
+                    )
+                    .await?
+                    .1
+                }
+            };
+            self.admit_script_batch(owner, task, &phase_id, ordinal + 1, policy, graph)
+                .await?;
+            return Ok(true);
+        }
+        let graph = if let Some(policy) = &process {
+            match &policy.graph {
+                Some(graph) => graph.clone(),
+                None => {
+                    self.plan_script_batch(task, &phase_id, 0, Some(policy), &catalog, None)
+                        .await?
+                        .1
+                }
+            }
+        } else {
+            let (selected, graph) = self
+                .plan_script_batch(task, &phase_id, 0, None, &catalog, None)
+                .await?;
+            process = Some(selected);
+            graph
+        };
+        self.admit_script_batch(
+            owner,
+            task,
+            &phase_id,
+            0,
+            process
+                .as_ref()
+                .ok_or_else(|| AppError::Agent("Missing Workflow policy".into()))?,
+            graph,
+        )
+        .await?;
+        Ok(true)
+    }
+
+    async fn admit_script_batch(
+        &self,
+        owner: &str,
+        task: &Value,
+        phase: &str,
+        ordinal: i64,
+        process: &ProcessDefinition,
+        mut graph: WorkflowGraph,
+    ) -> Result<()> {
+        if graph.schema_version != 4
+            || graph.nodes.len() > process.max_nodes
+            || graph
+                .nodes
+                .iter()
+                .any(|n| n.max_attempts > 2 || n.timeout_seconds > 3600)
+        {
+            return Err(AppError::Validation(
+                "Script batch exceeds its policy limits.".into(),
+            ));
+        }
+        validate_workflow_graph(&graph)
+            .map_err(|_| AppError::Validation("Invalid adaptive script graph.".into()))?;
+        graph.validator = process.validator.clone();
+        graph.criteria = process.completion_criteria.clone();
+        for criterion in task["criteria"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            if !graph.criteria.iter().any(|c| c == criterion) {
+                graph.criteria.push(criterion.to_owned());
+            }
+        }
+        graph
+            .validator
+            .as_mut()
+            .ok_or_else(|| AppError::Validation("Workflow final validator is required.".into()))?
+            .criteria = graph.criteria.clone();
+        validate_workflow_graph(&graph).map_err(|_| {
+            AppError::Validation("Invalid final Workflow validator contract.".into())
+        })?;
+        let encoded = serde_json::to_string(&graph).map_err(encoding)?;
+        if encoded.len() > rushdino_common::orchestration::MAX_WORKFLOW_GRAPH_BYTES {
+            return Err(AppError::Validation(
+                "Script batch exceeds the graph size limit.".into(),
+            ));
+        }
+        let mut tx = self.store.pool().begin_with("BEGIN IMMEDIATE").await?;
+        let state: String =
+            sqlx::query_scalar("SELECT state FROM tasks WHERE owner_id=? AND task_id=?")
+                .bind(owner)
+                .bind(task["id"].as_str())
+                .fetch_one(&mut *tx)
+                .await?;
+        if !matches!(state.as_str(), "planning" | "running") {
+            return Ok(());
+        }
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM task_script_batches WHERE phase_id=? AND ordinal=?)",
+        )
+        .bind(phase)
+        .bind(ordinal)
+        .fetch_one(&mut *tx)
+        .await?;
+        if exists {
+            return Ok(());
+        }
+        // Admission follows only a settled prior batch; never replay uncertain effects.
+        super::task::ensure_settled_task_children(
+            &mut tx,
+            owner,
+            task["id"].as_str().unwrap_or_default(),
+        )
+        .await?;
+        let now = chrono::Utc::now().to_rfc3339();
+        let work = format!("work_{phase}_batch_{ordinal}");
+        sqlx::query("INSERT INTO task_script_batches(phase_id,owner_id,task_id,ordinal,workflow_id,graph_json,created_at) VALUES(?,?,?,?,?,?,?)").bind(phase).bind(owner).bind(task["id"].as_str()).bind(ordinal).bind(&work).bind(&encoded).bind(&now).execute(&mut *tx).await?;
+        if ordinal == 0 {
+            sqlx::query("UPDATE task_phases SET process_snapshot_json=?,graph_json=?,workflow_id=?,state='running',updated_at=? WHERE phase_id=? AND graph_json IS NULL").bind(serde_json::to_string(process).map_err(encoding)?).bind(&encoded).bind(&work).bind(&now).bind(phase).execute(&mut *tx).await?;
+        }
+        sqlx::query(
+            "UPDATE task_phases SET state='running',reason=NULL,updated_at=? WHERE phase_id=?",
+        )
+        .bind(&now)
+        .bind(phase)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("UPDATE tasks SET state='running',reason=NULL,version=version+1,updated_at=? WHERE task_id=?").bind(&now).bind(task["id"].as_str()).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn ensure_script_batch(
+        &self,
+        owner: &str,
+        task: &Value,
+        phase: &str,
+        ordinal: i64,
+        work: &str,
+        graph: WorkflowGraph,
+    ) -> Result<Value> {
+        let mut child = match self.store.graph_get(owner, work).await {
+            Ok(child) => child,
+            Err(StoreError::NotFound) => {
+                self.create_project_graph(
+                    work,
+                    &GraphCommand {
+                        budget_usd: None,
+                        action: GraphAction::Create,
+                        command_id: format!("{phase}_batch_{ordinal}_create"),
+                        expected_version: 0,
+                        graph: Some(graph),
+                        reason: None,
+                    },
+                    DESKTOP_CONVERSATION_ID,
+                    None,
+                    task["projectId"].as_str().unwrap_or_default(),
+                    None,
+                )
+                .await?;
+                self.store
+                    .graph_get(owner, work)
+                    .await
+                    .map_err(super::workflow_service::store_error)?
+            }
+            Err(e) => return Err(super::workflow_service::store_error(e)),
+        };
+        if child["state"] == "queued" && child["reason"] == "draft" {
+            self.execute_graph_command(
+                work,
+                &GraphCommand {
+                    budget_usd: None,
+                    action: GraphAction::Start,
+                    command_id: format!("{phase}_batch_{ordinal}_start"),
+                    expected_version: child["workflowVersion"].as_u64().unwrap_or_default(),
+                    graph: None,
+                    reason: None,
+                },
+                None,
+                None,
+            )
+            .await?;
+            child = self
+                .store
+                .graph_get(owner, work)
+                .await
+                .map_err(super::workflow_service::store_error)?;
+        }
+        Ok(child)
+    }
+
+    async fn plan_script_batch(
+        &self,
+        task: &Value,
+        phase: &str,
+        ordinal: i64,
+        policy: Option<&ProcessDefinition>,
+        catalog: &[ProcessDefinition],
+        history: Option<Value>,
+    ) -> Result<(ProcessDefinition, WorkflowGraph)> {
+        let call = format!("{phase}_script_{ordinal}_v{}", task["version"]);
+        let stored =
+            sqlx::query("SELECT state,response_text FROM task_script_plans WHERE call_id=?")
+                .bind(&call)
+                .fetch_optional(self.store.pool())
+                .await?;
+        let response = if let Some(stored) = stored {
+            if stored.get::<String, _>("state") != "completed" {
+                return Err(AppError::Conflict(
+                    "Script planning did not settle; review and resume.".into(),
+                ));
+            }
+            stored.get::<String, _>("response_text")
+        } else {
+            let available: Vec<_> = catalog
+                .iter()
+                .filter(|p| {
+                    p.available()
+                        && p.mode.is_some()
+                        && (task["workflowSelection"] != "adaptive"
+                            || p.mode == Some(WorkflowMode::Adaptive))
+                })
+                .collect();
+            let rows=sqlx::query("SELECT b.ordinal,s.attempt_id,s.stage,s.state,s.execution_id,s.outcome_json FROM task_script_batches b JOIN workflow_script_bindings s ON s.work_id=b.workflow_id AND s.owner_id=b.owner_id WHERE b.phase_id=? ORDER BY b.ordinal,s.created_at").bind(phase).fetch_all(self.store.pool()).await?;
+            let mut outcomes = Vec::new();
+            let mut size = 0usize;
+            let mut truncated = false;
+            for row in rows {
+                let outcome: Value = row
+                    .get::<Option<String>, _>("outcome_json")
+                    .and_then(|s| serde_json::from_str(&s).ok())
+                    .unwrap_or(Value::Null);
+                let item = json!({"batchOrdinal":row.get::<i64,_>("ordinal"),"attemptId":row.get::<String,_>("attempt_id"),"stage":row.get::<String,_>("stage"),"state":row.get::<String,_>("state"),"executionId":row.get::<Option<String>,_>("execution_id"),"outcome":outcome});
+                size += item.to_string().len();
+                if size > 65536 {
+                    truncated = true;
+                    break;
+                }
+                outcomes.push(item);
+            }
+            let request = json!({"task":task,"process":policy,"processes":available,"batchOrdinal":ordinal,"previous":history,"executionOutcomes":outcomes,"executionOutcomesTruncated":truncated});
+            let input = request.to_string();
+            if input.len() > 196608 {
+                return Err(AppError::Validation(
+                    "Script planning history exceeds the input limit.".into(),
+                ));
+            }
+            let tokens = (input.len() + PLANNER.len() + 8192) as i64;
+            let mut tx = self.store.pool().begin_with("BEGIN IMMEDIATE").await?;
+            let owner = self.graph_owner()?;
+            let state: String =
+                sqlx::query_scalar("SELECT state FROM tasks WHERE owner_id=? AND task_id=?")
+                    .bind(owner)
+                    .bind(task["id"].as_str())
+                    .fetch_one(&mut *tx)
+                    .await?;
+            if !matches!(state.as_str(), "planning" | "running") {
+                return Err(AppError::Conflict("Task is no longer active.".into()));
+            }
+            super::task::ensure_settled_task_children(
+                &mut tx,
+                owner,
+                task["id"].as_str().unwrap_or_default(),
+            )
+            .await?;
+            sqlx::query("INSERT INTO task_script_plans(call_id,phase_id,request_json,planned_tokens,state,created_at) VALUES(?,?,?,?,'planning',?)").bind(&call).bind(phase).bind(input.clone()).bind(tokens).bind(chrono::Utc::now().to_rfc3339()).execute(&mut *tx).await?;
+            tx.commit().await?;
+            match self
+                .call_task_router_prompt(task, &call, input, PLANNER)
+                .await
+            {
+                Ok(response) => {
+                    sqlx::query("UPDATE task_script_plans SET state='completed',response_text=? WHERE call_id=?").bind(&response).bind(&call).execute(self.store.pool()).await?;
+                    response
+                }
+                Err(e) => {
+                    sqlx::query(
+                        "UPDATE task_script_plans SET state='needs_attention' WHERE call_id=?",
+                    )
+                    .bind(&call)
+                    .execute(self.store.pool())
+                    .await?;
+                    return Err(e);
+                }
+            }
+        };
+        let decision: Value = serde_json::from_str(&response).map_err(encoding)?;
+        let graph: WorkflowGraph =
+            serde_json::from_value(decision["graph"].clone()).map_err(encoding)?;
+        let selected = if let Some(policy) = policy {
+            policy.clone()
+        } else if let Some(id) = decision["processId"].as_str() {
+            catalog
+                .iter()
+                .find(|p| {
+                    p.id == id
+                        && p.available()
+                        && p.mode.is_some()
+                        && (task["workflowSelection"] != "adaptive"
+                            || p.mode == Some(WorkflowMode::Adaptive))
+                })
+                .cloned()
+                .ok_or_else(|| {
+                    AppError::Validation("PM selected an unavailable Workflow.".into())
+                })?
+        } else {
+            ProcessDefinition {
+                id: format!("adaptive_{phase}"),
+                version: 1,
+                name: "Adaptive discovery".into(),
+                purpose: task["title"].as_str().unwrap_or_default().into(),
+                instructions: task["request"].as_str().unwrap_or_default().into(),
+                completion_criteria: serde_json::from_value(task["criteria"].clone())
+                    .map_err(encoding)?,
+                enabled: true,
+                max_nodes: 32,
+                mode: Some(WorkflowMode::Adaptive),
+                graph: None,
+                validator: graph.validator.clone(),
+                review_state: "task_local".into(),
+                created_at: chrono::Utc::now().to_rfc3339(),
+                updated_at: chrono::Utc::now().to_rfc3339(),
+            }
+        };
+        let graph = if selected.mode == Some(WorkflowMode::Fixed) {
+            selected
+                .graph
+                .clone()
+                .ok_or_else(|| AppError::Validation("Fixed Workflow graph is missing.".into()))?
+        } else {
+            graph
+        };
+        Ok((selected, graph))
+    }
+}
+fn encoding(_: serde_json::Error) -> AppError {
+    AppError::Validation("Invalid persisted script workflow or PM response.".into())
+}

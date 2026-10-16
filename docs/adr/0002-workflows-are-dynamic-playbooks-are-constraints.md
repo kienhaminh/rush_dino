@@ -1,6 +1,6 @@
 # Workflows are dynamic graphs; Playbooks constrain them instead of fixing them
 
-Status: accepted
+Status: Task/Workflow/Playbook terminology superseded by [ADR 0028](0028-task-process-phases.md). Execution recovery and immutable revision principles remain applicable.
 
 There is one execution engine: a **Workflow** is a dependency graph built and revised by the PM as it learns more (immutable revisions, as today). A **Playbook** is not a fixed DAG; it is an ordered set of required **Stages**, QC **Gates** between them, acceptance criteria, and input slots. Inside each Stage the PM plans freely; the server rejects any revision that violates the Playbook's stages or gates. A fully rigid process is the degenerate case of one fixed node per Stage.
 

@@ -5,6 +5,7 @@ mod agent_run_prompt;
 pub mod agent_task_memory;
 pub mod background_model;
 pub mod background_scope;
+pub mod coding_events;
 pub mod compaction;
 pub mod context;
 pub mod conversation;

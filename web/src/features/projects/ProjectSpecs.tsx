@@ -564,7 +564,7 @@ function RevisionContent({
           </TabsList>
           <TabsContent value="changes" className="mt-3">
             {diff.length ? (
-              <div className="max-h-[45dvh] overflow-auto rounded-lg border bg-muted/30 p-3">
+              <div className="rounded-lg border bg-muted/30 p-3">
                 <pre className="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed">
                   {diff.map((line, index) => (
                     <span
