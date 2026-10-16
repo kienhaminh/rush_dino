@@ -250,7 +250,7 @@ async fn send(
         }
     };
     let body = serde_json::to_vec(request).expect("request serializes");
-    match client.post_raw(route, body).await {
+    match client.send(reqwest::Method::POST, route, Some(body)).await {
         Err(error) => failure(CommandError::new(
             ErrorCode::TransportUnavailable,
             format!("outcome unknown: {error}"),

@@ -4,6 +4,7 @@
 #[path = "../support/mod.rs"]
 mod support;
 
+mod api_cli;
 mod artifacts;
 mod command_discovery;
 mod contained_process;
