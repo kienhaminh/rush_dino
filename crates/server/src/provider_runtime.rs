@@ -287,6 +287,21 @@ pub async fn resolve_selected_provider(
                 .await?
                 .models;
         }
+        if profile.provider_kind == Provider::OpenCode
+            && model != profile.default_model
+            && !catalog.iter().any(|entry| entry.id == model)
+        {
+            catalog = crate::opencode_catalog::OpenCodeCatalog::new(
+                config.data_dir.clone(),
+                config.opencode_metadata_url.clone(),
+            )
+            .models(&profile, false)
+            .await?
+            .models;
+            if let ProviderConfig::OpenCode { routes, .. } = &mut resolved.provider_config {
+                *routes = crate::opencode_catalog::cached_routes(&config.data_dir, &profile);
+            }
+        }
         if model != profile.default_model && !catalog.iter().any(|entry| entry.id == model) {
             return Err(AppError::Validation(format!(
                 "Model '{model}' is unavailable for this provider"
@@ -474,7 +489,7 @@ fn resolve_ollama(config: &AppConfig) -> ResolvedRuntimeProvider {
 }
 
 pub(crate) async fn provider_config_from_profile(
-    _config: &AppConfig,
+    config: &AppConfig,
     credentials: &mut CredentialsConfig,
     credentials_path: &Path,
     profile: &ProviderProfile,
@@ -509,6 +524,7 @@ pub(crate) async fn provider_config_from_profile(
                 api_key: require_api_key(credentials.profiles.get(&profile.id), &profile.id)?,
                 model: profile.default_model.clone(),
                 base_url: profile.base_url.clone(),
+                routes: crate::opencode_catalog::cached_routes(&config.data_dir, profile),
             })
         }
         Provider::Ollama => Ok(ProviderConfig::Ollama {

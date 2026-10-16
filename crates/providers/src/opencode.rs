@@ -2,6 +2,9 @@
 //! upstream speaks. Every request is routed by the model it names.
 mod models;
 
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
 use rushdino_common::{AppError, Result};
@@ -13,8 +16,9 @@ use crate::types::{AnthropicAuth, ChatChunk, ChatRequest, ChatResponse, ModelInf
 
 pub const DEFAULT_BASE_URL: &str = "https://opencode.ai/inference";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum OpenCodeApi {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OpenCodeApi {
     ChatCompletions,
     Responses,
     Messages,
@@ -35,7 +39,35 @@ pub enum OpenCodePlan {
     Go,
 }
 
+impl OpenCodeApi {
+    /// The wire API for a models.dev `provider.npm` package, if RushDino speaks it.
+    pub fn from_npm(package: &str) -> Option<Self> {
+        match package {
+            "@ai-sdk/openai-compatible" | "@ai-sdk/mistral" => Some(Self::ChatCompletions),
+            "@ai-sdk/openai" => Some(Self::Responses),
+            "@ai-sdk/anthropic" => Some(Self::Messages),
+            _ => None,
+        }
+    }
+}
+
 impl OpenCodePlan {
+    /// The models.dev provider id holding this plan's models.
+    pub fn models_dev_id(self) -> &'static str {
+        match self {
+            OpenCodePlan::Zen => "opencode",
+            OpenCodePlan::Go => "opencode-go",
+        }
+    }
+
+    /// The bundled wire API for `model`, when the snapshot lists it.
+    pub fn bundled_api(self, model: &str) -> Option<OpenCodeApi> {
+        self.models()
+            .iter()
+            .find(|entry| entry.id == model)
+            .map(|entry| entry.api)
+    }
+
     fn models(self) -> &'static [OpenCodeModel] {
         match self {
             OpenCodePlan::Zen => models::ZEN_MODELS,
@@ -84,6 +116,7 @@ pub fn catalog(base_url: Option<&str>) -> Vec<ModelInfo> {
             context_window: (model.context_window > 0).then_some(model.context_window),
             is_reasoning: Some(model.reasoning),
             openrouter: None,
+            is_free: None,
         })
         .collect()
 }
@@ -91,6 +124,7 @@ pub fn catalog(base_url: Option<&str>) -> Vec<ModelInfo> {
 #[derive(Clone)]
 pub struct OpenCodeProvider {
     plan: OpenCodePlan,
+    routes: BTreeMap<String, OpenCodeApi>,
     default_model: String,
     completions: CompletionsProvider,
     responses: ResponsesProvider,
@@ -98,10 +132,20 @@ pub struct OpenCodeProvider {
 }
 
 impl OpenCodeProvider {
-    pub fn new(base_url: Option<&str>, model: String, api_key: String) -> Result<Self> {
+    pub fn new(
+        base_url: Option<&str>,
+        model: String,
+        api_key: String,
+        routes: BTreeMap<String, OpenCodeApi>,
+    ) -> Result<Self> {
         let (base, plan) = resolve_base_url(base_url)?;
         let model = model.trim().to_owned();
-        let default = lookup(plan, &model)?;
+        lookup(plan, &routes, &model)?;
+        let reasoning = plan
+            .models()
+            .iter()
+            .find(|entry| entry.id == model)
+            .is_some_and(|entry| entry.reasoning);
         let api_key = api_key.trim().to_owned();
         let openai_base = format!("{base}/openai/v1");
         Ok(Self {
@@ -117,11 +161,12 @@ impl OpenCodeProvider {
                 model.clone(),
                 Some(api_key.clone()),
                 Some("opencode".to_owned()),
-                default.reasoning,
+                reasoning,
             ),
             messages: AnthropicProvider::new(model.clone(), AnthropicAuth::ApiKey { api_key })
                 .with_base_url(Some(format!("{base}/anthropic"))),
             default_model: model,
+            routes,
         })
     }
 
@@ -135,14 +180,14 @@ impl OpenCodeProvider {
 
     /// Whether `model` is served by this profile's plan over a supported API.
     pub fn check_model(&self, model: &str) -> std::result::Result<(), String> {
-        lookup(self.plan, model)
+        lookup(self.plan, &self.routes, model)
             .map(|_| ())
             .map_err(|error| error.to_string())
     }
 
     fn api_for(&self, request: &ChatRequest) -> Result<OpenCodeApi> {
         let model = request.model.as_deref().unwrap_or(&self.default_model);
-        Ok(lookup(self.plan, model)?.api)
+        lookup(self.plan, &self.routes, model)
     }
 
     pub async fn chat(&self, request: ChatRequest) -> Result<ChatResponse> {
@@ -181,10 +226,15 @@ impl OpenCodeProvider {
     }
 }
 
-fn lookup(plan: OpenCodePlan, model: &str) -> Result<&'static OpenCodeModel> {
-    plan.models()
-        .iter()
-        .find(|entry| entry.id == model)
+fn lookup(
+    plan: OpenCodePlan,
+    routes: &BTreeMap<String, OpenCodeApi>,
+    model: &str,
+) -> Result<OpenCodeApi> {
+    routes
+        .get(model)
+        .copied()
+        .or_else(|| plan.bundled_api(model))
         .ok_or_else(|| {
             let plan = match plan {
                 OpenCodePlan::Zen => "OpenCode Zen",

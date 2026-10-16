@@ -397,6 +397,9 @@ pub struct AppConfig {
     pub data_dir: PathBuf,
     pub db_path: PathBuf,
     pub brave_search_endpoint: String,
+    /// models.dev catalog that says which wire API each OpenCode model speaks.
+    #[serde(default = "default_opencode_metadata_url")]
+    pub opencode_metadata_url: String,
     pub ollama: OllamaConfig,
     pub openai: ProviderModelConfig,
     pub anthropic: ProviderModelConfig,
@@ -433,6 +436,10 @@ pub struct AppConfig {
     pub web: WebConfig,
 }
 
+fn default_opencode_metadata_url() -> String {
+    "https://models.dev/api.json".to_owned()
+}
+
 impl Default for AppConfig {
     fn default() -> Self {
         let home = init::default_home_dir();
@@ -446,6 +453,7 @@ impl Default for AppConfig {
             db_path: home.join("data.db"),
             data_dir: home,
             brave_search_endpoint: "https://api.search.brave.com/res/v1/web/search".to_owned(),
+            opencode_metadata_url: default_opencode_metadata_url(),
             ollama: OllamaConfig {
                 base_url: "http://localhost:11434/v1".to_owned(),
                 model: "llama3.2:latest".to_owned(),

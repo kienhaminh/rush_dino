@@ -222,6 +222,16 @@ pub(crate) fn sync_openrouter_profile(state: &AppState, profile: &ProviderProfil
             let _ = catalog.models(&profile, false).await;
         });
     }
+    if profile.provider_kind == Provider::OpenCode {
+        let state = state.clone();
+        let profile = profile.clone();
+        tokio::spawn(async move {
+            // The engine's route table is read from the cache, so rebuild it after a sync.
+            if state.opencode_catalog.models(&profile, true).await.is_ok() {
+                let _ = crate::refresh_engine_provider(&state).await;
+            }
+        });
+    }
 }
 
 fn get_oauth_profile(config: &AppConfig, profile_id: &str) -> Result<ProviderProfile> {
@@ -355,6 +365,10 @@ pub async fn list_provider_models(
         let result = state.openrouter_catalog.models(&profile, false).await?;
         return Ok(catalog_response(result.models, result.source));
     }
+    if profile.provider_kind == Provider::OpenCode {
+        let result = state.opencode_catalog.models(&profile, false).await?;
+        return Ok(catalog_response(result.models, result.source));
+    }
     Ok(catalog_response(models, "static_catalog"))
 }
 
@@ -367,6 +381,11 @@ pub async fn verify_provider_connection(
     let mut source = "static_catalog";
     if profile.provider_kind == Provider::OpenRouter {
         let result = state.openrouter_catalog.models(&profile, true).await?;
+        models = result.models;
+        source = result.source;
+    }
+    if profile.provider_kind == Provider::OpenCode {
+        let result = state.opencode_catalog.models(&profile, true).await?;
         models = result.models;
         source = result.source;
     }
@@ -447,7 +466,7 @@ pub(crate) fn load_profile_catalog(
     let defaults = if profile.provider_kind == Provider::OpenRouter {
         crate::openrouter_catalog::cached_models(&config.data_dir, &profile)
     } else if profile.provider_kind == Provider::OpenCode {
-        rushdino_providers::opencode::catalog(profile.base_url.as_deref())
+        crate::opencode_catalog::cached_models(&config.data_dir, &profile)
     } else {
         rushdino_providers::catalog::get_static_models_for_auth(
             profile.provider_kind.clone(),

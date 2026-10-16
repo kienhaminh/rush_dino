@@ -94,10 +94,12 @@ impl ProviderService {
                 model,
                 api_key,
                 base_url,
+                routes,
             } => Ok(Self::OpenCode(OpenCodeProvider::new(
                 base_url.as_deref(),
                 model.clone(),
                 api_key.clone(),
+                routes.clone(),
             )?)),
         }
     }

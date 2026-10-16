@@ -20,6 +20,7 @@ fn opencode(model: &str, base_url: Option<String>) -> rushdino_common::Result<Pr
         model: model.to_owned(),
         api_key: "opencode-secret".to_owned(),
         base_url,
+        routes: Default::default(),
     })
 }
 

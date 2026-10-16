@@ -605,6 +605,7 @@ export function ChatPage() {
                                     value={option.id}
                                   >
                                     {option.name || option.id}
+                                    {option.is_free ? " · Free" : ""}
                                   </NativeSelectOption>
                                 ))}
                               </NativeSelect>

@@ -208,3 +208,168 @@ async fn zen_and_go_profiles_route_each_model_to_its_wire_api() {
     )
     .unwrap();
 }
+
+type Upstream = std::sync::Arc<std::sync::Mutex<UpstreamState>>;
+
+struct UpstreamState {
+    live: axum::http::StatusCode,
+    metadata: axum::http::StatusCode,
+    live_requests: usize,
+}
+
+async fn live_models(axum::extract::State(state): axum::extract::State<Upstream>) -> Response {
+    let mut state = state.lock().unwrap();
+    state.live_requests += 1;
+    let ids = [
+        "glm-5.3",
+        "brand-new-free",
+        "gemini-3.1-pro",
+        "unknown-to-everyone",
+    ];
+    let body = json!({"object": "list", "data": ids.iter().map(|id| json!({"id": id, "object": "model"})).collect::<Vec<_>>()});
+    (state.live, Json(body)).into_response()
+}
+
+async fn metadata(axum::extract::State(state): axum::extract::State<Upstream>) -> Response {
+    let body = json!({"opencode": {"npm": "@ai-sdk/openai-compatible", "models": {
+        "glm-5.3": {"name": "GLM 5.3", "cost": {"input": 1.4, "output": 4.4}, "limit": {"context": 204800}, "reasoning": true},
+        "brand-new-free": {"name": "Brand New Free", "provider": {"npm": "@ai-sdk/anthropic"}, "cost": {"input": 0, "output": 0}},
+        "gemini-3.1-pro": {"name": "Gemini 3.1 Pro", "provider": {"npm": "@ai-sdk/google"}, "cost": {"input": 2, "output": 12}}
+    }}});
+    (state.lock().unwrap().metadata, Json(body)).into_response()
+}
+
+async fn listed(client: &reqwest::Client, url: &str) -> (String, Vec<Value>) {
+    let response = client
+        .get(url)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let source = response.headers()["x-rushdino-model-source"]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    (source, response.json::<Vec<Value>>().await.unwrap())
+}
+
+// Failure cases: a live-only model unusable or routed by name instead of metadata, free models
+// unmarked, Gemini or unroutable ids listed, an outage losing the last good list, a metadata
+// outage dropping models the bundled snapshot can still route, the cache lost on restart.
+#[tokio::test]
+async fn live_catalog_lists_routes_and_marks_free_models() {
+    let home = tempfile::tempdir().unwrap();
+    let state: Upstream = std::sync::Arc::new(std::sync::Mutex::new(UpstreamState {
+        live: axum::http::StatusCode::OK,
+        metadata: axum::http::StatusCode::OK,
+        live_requests: 0,
+    }));
+    let upstream = serve(
+        Router::new()
+            .route("/inference/v1/models", axum::routing::get(live_models))
+            .route("/api.json", axum::routing::get(metadata))
+            .route("/inference/openai/v1/chat/completions", post(completions))
+            .route("/inference/anthropic/v1/messages", post(messages))
+            .with_state(state.clone()),
+    )
+    .await;
+    let config = AppConfig {
+        opencode_metadata_url: format!("{upstream}/api.json"),
+        ..AppConfig::default()
+    };
+    let base =
+        serve(support::build_test_app(home.path(), config, CredentialsConfig::default()).await)
+            .await;
+    let client = reqwest::Client::new();
+    let zen: Value = create(
+        &client,
+        &base,
+        profile("Zen", "apikey", "glm-5.3", format!("{upstream}/inference")),
+    )
+    .await
+    .error_for_status()
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    let id = zen["id"].as_str().unwrap();
+    let verify_url = format!("{base}/api/providers/{id}/verify");
+    let models_url = format!("{base}/api/providers/{id}/models");
+
+    client
+        .get(&verify_url)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let (source, live) = listed(&client, &models_url).await;
+    assert_eq!(source, "opencode_api");
+    let ids: Vec<&str> = live.iter().map(|m| m["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["glm-5.3", "brand-new-free"]);
+    assert_eq!(live[0]["is_free"], false);
+    assert_eq!(live[0]["context_window"], 204800);
+    assert_eq!(live[1]["is_free"], true);
+    assert_eq!(live[1]["name"], "Brand New Free");
+
+    let reply = chat(&client, &base, id, "brand-new-free").await;
+    assert!(
+        reply.status().is_success(),
+        "{}",
+        reply.text().await.unwrap()
+    );
+    let reply: Value = reply.json().await.unwrap();
+    assert_eq!(reply["content"], "messages:brand-new-free");
+
+    state.lock().unwrap().live = axum::http::StatusCode::SERVICE_UNAVAILABLE;
+    client
+        .get(&verify_url)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let (source, kept) = listed(&client, &models_url).await;
+    assert_eq!(source, "cached_catalog");
+    assert_eq!(kept, live);
+
+    let config = AppConfig::load_from_path(&home.path().join("config.toml")).unwrap();
+    let credentials =
+        CredentialsConfig::load_from_path(&home.path().join("credentials.toml")).unwrap();
+    let restarted = serve(support::build_test_app(home.path(), config, credentials).await).await;
+    let (_, after_restart) =
+        listed(&client, &format!("{restarted}/api/providers/{id}/models")).await;
+    assert_eq!(after_restart, live);
+
+    {
+        let mut state = state.lock().unwrap();
+        state.live = axum::http::StatusCode::OK;
+        state.metadata = axum::http::StatusCode::SERVICE_UNAVAILABLE;
+    }
+    client
+        .get(&verify_url)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let (_, without_metadata) = listed(&client, &models_url).await;
+    let ids: Vec<&str> = without_metadata
+        .iter()
+        .map(|m| m["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["glm-5.3", "brand-new-free"]);
+    assert_eq!(without_metadata[1]["is_free"], true);
+
+    for entry in std::fs::read_dir(home.path().join("model-catalogs")).unwrap() {
+        let bytes = std::fs::read_to_string(entry.unwrap().path()).unwrap();
+        assert!(!bytes.contains(KEY));
+    }
+    let artifact = Path::new(env!("CARGO_TARGET_TMPDIR")).join("opencode-live-catalog.json");
+    std::fs::write(
+        artifact,
+        serde_json::to_vec_pretty(&json!({"live": live, "afterOutage": kept, "withoutMetadata": without_metadata, "liveRequests": state.lock().unwrap().live_requests})).unwrap(),
+    )
+    .unwrap();
+}

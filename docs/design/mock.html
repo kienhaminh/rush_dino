@@ -1225,7 +1225,8 @@ const CRX={chat:2,workflows:0,auto:-1,agents:6,skills:2,brain:3,machine:4,learn:
 const crumbFix=(on,h)=>h.replace('<div class="crumb"><svg class="i"',`<div class="crumb"><svg class="i" style="margin-right:${CRX[on]||0}px"`);
 const window_=(on,panel_,over='')=>{const panel=crumbFix(on,panel_);return `<div class="lights"><i></i><i></i><i></i></div>${tbar()}${sidebar(on)}<main class="panel">${['project','chat','exp'].includes(on)?ban(panel,on==='chat'&&S.st==='error'?CHATOFF:''):stApply(on,panel)}${on==='chat'?'':dock()}</main>${over}`};
 
-const MODELS=[['OpenAI',['gpt-5.6-terra','gpt-5']],['Anthropic',['claude-sonnet-5','claude-haiku-4-5']],['OpenCode',['glm-5.3','kimi-k2.7-code','claude-sonnet-5-5','gpt-5.5']]];
+const MODELS=[['OpenAI',['gpt-5.6-terra','gpt-5']],['Anthropic',['claude-sonnet-5','claude-haiku-4-5']],['OpenCode',['glm-5.3','big-pickle','glm-5.3-flash-free','kimi-k2.7-code','claude-sonnet-5-5','gpt-5.5']]];
+const OCFREE=[{id:'big-pickle',isFree:true},{id:'glm-5.3-flash-free',isFree:true}];
 const ORMODELS=['openrouter/auto','openai/gpt-5.1','anthropic/claude-sonnet-4.6','google/gemini-2.5-pro'];
 const ORFREE={
  new:[
@@ -1236,7 +1237,7 @@ const ORFREE={
   {id:'sample-lab/sample-model:free',name:'Sample free model',isFree:true,isStealth:false,isNew:false,detectedAt:Date.UTC(2026,8,20)/1000}
  ]
 };
-const modelProfiles=()=>MODELS.flatMap(([name,models])=>{const id=name.toLowerCase(),rows=[];if(S.set.keys[id])rows.push({id,name,models,auth:'API key'});if(S.set.oauth[id])rows.push({id:id+'-oauth',name:id==='openai'?'ChatGPT / Codex':'Claude',models,auth:'OAuth'});return rows}).concat(S.set.router.profiles.map(p=>{const freeModels=p.freeModels||[],models=[...new Set([p.model,...p.models,...freeModels.map(m=>m.id)])],promoted=freeModels.filter(m=>m.isNew&&m.isFree).sort((a,b)=>Number(b.isStealth)-Number(a.isStealth)||b.detectedAt-a.detectedAt),promotedIDs=new Set(promoted.map(m=>m.id));return{id:p.id,name:p.name,models:[...promoted.map(m=>m.id),...models.filter(id=>!promotedIDs.has(id))],freeModels,auth:'API key'}}));
+const modelProfiles=()=>MODELS.flatMap(([name,models])=>{const id=name.toLowerCase(),rows=[];if(S.set.keys[id])rows.push({id,name,models,auth:'API key',...(id==='opencode'?{freeModels:OCFREE}:{})});if(S.set.oauth[id])rows.push({id:id+'-oauth',name:id==='openai'?'ChatGPT / Codex':'Claude',models,auth:'OAuth'});return rows}).concat(S.set.router.profiles.map(p=>{const freeModels=p.freeModels||[],models=[...new Set([p.model,...p.models,...freeModels.map(m=>m.id)])],promoted=freeModels.filter(m=>m.isNew&&m.isFree).sort((a,b)=>Number(b.isStealth)-Number(a.isStealth)||b.detectedAt-a.detectedAt),promotedIDs=new Set(promoted.map(m=>m.id));return{id:p.id,name:p.name,models:[...promoted.map(m=>m.id),...models.filter(id=>!promotedIDs.has(id))],freeModels,auth:'API key'}}));
 const modelTags=(p,id)=>{const m=p.freeModels?.find(x=>x.id===id);if(!m)return '';return `${m.isNew?'<span class="tg or-new">New</span>':''}${m.isFree?'<span class="tg or-free">Free</span>':''}${m.isStealth?'<span class="tg or-stealth" title="Stealth is a heuristic based on the model namespace or description; it does not verify model identity.">Stealth</span>':''}`};
 const mmenu=()=>{const m=S.mm;if(!m)return '';if(m.from==='dkplus')return `<div class="mm" role="menu" aria-label="Attach" style="right:${m.r}px;bottom:${m.b}px"><button role="menuitem" data-mm="skill">${ic('sparkle')}Choose skill…</button></div>`;
  const choice={profileID:S.chatProfile,model:S.mdl},profiles=modelProfiles().filter(p=>!m.from.startsWith('openrouter:')||p.id===m.from.slice(11));

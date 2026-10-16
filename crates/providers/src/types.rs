@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 use rushdino_common::{
     models::{Message, ToolCall},
@@ -257,6 +258,9 @@ pub struct ModelInfo {
     pub is_reasoning: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub openrouter: Option<OpenRouterModelInfo>,
+    /// Set when the catalog knows the model costs nothing per token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_free: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -310,10 +314,13 @@ pub enum ProviderConfig {
         model: String,
         base_url: Option<String>,
     },
-    /// OpenCode Zen, or OpenCode Go when `base_url` ends in `/go`.
+    /// OpenCode Zen, or OpenCode Go when `base_url` ends in `/go`. `routes` is the synced
+    /// catalog's model → wire API map; models it lacks fall back to the bundled snapshot.
     OpenCode {
         model: String,
         api_key: String,
         base_url: Option<String>,
+        #[serde(default)]
+        routes: BTreeMap<String, crate::opencode::OpenCodeApi>,
     },
 }

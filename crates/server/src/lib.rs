@@ -19,6 +19,7 @@ pub mod input_request_gate;
 mod knowledge_graph_bridge;
 pub mod mcp_manager;
 pub mod middleware;
+mod opencode_catalog;
 mod openrouter_catalog;
 pub mod orchestration;
 mod project_store;
