@@ -81,3 +81,8 @@ routing below.
 - **Ordinary async inbox replies do not wake Main.** They remain durable inbox rows until Main checks its inbox. Main synthesizes results it has read; there is no automatic follow-up synthesis run for ordinary inbox replies. A follow-up must bind the originating request and serialize with Main, with durable delivery deduplication and restart recovery.
 
 - **Team Activity covers inbox exchanges.** Internal `project_main` coordinator jobs are excluded by provenance before pagination and detail lookup; they remain durable for execution and recovery. Teammate handoffs are still visible. Isolated Workflow agent sessions cannot send team messages; their execution is visible in traces and Background work rather than the communication feed. The web view maps the current team with looping Lottie avatars (including Dino), role tags and directed inbox connections; only processing exchanges animate. Nodes filter the inbox and exchange chips open the latest message in a directed pair. A unified view linking inbox handoffs to runs, Project sessions and Workflow attempts is still missing.
+
+## Server API
+
+- **Unknown run ids answer 500.** `GET /api/runs/:id` for an id that does not exist returns 500 instead of 404, so `rushdino runs get` reports an internal error. Map the store's missing-row error to `AppError::NotFound`.
+- **Reading a project needs a provider.** `GET /api/projects/:id` resolves the project's PM through the engine and answers 502 when no provider profile exists, though the project itself is in the database. Read the PM state without building the engine.

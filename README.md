@@ -55,6 +55,8 @@ rushdino start              # add --foreground to stay attached
 | `rushdino start` / `stop` / `restart` / `status` | Control the local server |
 | `rushdino health`, `rushdino doctor` | Check the running system |
 | `rushdino workflow` | List, inspect, pause, resume, cancel or retry workflows |
+| `rushdino projects` / `skills` / `runs` | Manage projects, install or remove skills, inspect and abort runs |
+| `rushdino config get` / `set <key> <value>` | Read or change one `config.toml` value on the running server |
 | `rushdino kill-switch engage` / `release` / `status` | Halt or resume all autonomous work, even while the server is down |
 | `rushdino upgrade [--beta \| --version <v>]` | Upgrade to the latest stable, beta or a pinned release |
 | `rushdino downgrade --version <v>` | Install an earlier release |

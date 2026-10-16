@@ -5,11 +5,11 @@
 mod support;
 
 mod agent_cli_skill;
-mod api_cli;
 mod artifacts;
 mod command_discovery;
 mod contained_process;
 mod desktop_traces;
+mod domain_cli;
 mod execution_recovery;
 mod headless_setup;
 mod kill_switch_cli;

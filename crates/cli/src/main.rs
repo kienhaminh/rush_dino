@@ -67,10 +67,16 @@ enum Command {
     Workflow(commands::workflow::WorkflowArgs),
     /// Schedule recurring work
     Cron(commands::cron::CronArgs),
+    /// List, create, change and delete projects
+    Projects(commands::projects::ProjectsArgs),
+    /// List, install and remove skills
+    Skills(commands::skills::SkillsArgs),
+    /// Read or change one config.toml value on the running server
+    Config(commands::config::ConfigArgs),
+    /// List, start, wait for and abort runs
+    Runs(commands::runs::RunsArgs),
     /// Halt or resume all autonomous work; works while the server is down
     KillSwitch(commands::kill_switch::KillSwitchArgs),
-    /// Call any server API route, signed with the local secret
-    Api(commands::api::ApiArgs),
 }
 
 #[tokio::main]
@@ -111,7 +117,10 @@ async fn run() -> Result<()> {
         Command::Agents(args) => commands::agents::run(args).await,
         Command::Workflow(args) => commands::workflow::run(args).await,
         Command::Cron(args) => commands::cron::run(args).await,
+        Command::Projects(args) => commands::projects::run(args).await,
+        Command::Skills(args) => commands::skills::run(args).await,
+        Command::Config(args) => commands::config::run(args).await,
+        Command::Runs(args) => commands::runs::run(args).await,
         Command::KillSwitch(args) => commands::kill_switch::run(args).await,
-        Command::Api(args) => commands::api::run(args).await,
     }
 }

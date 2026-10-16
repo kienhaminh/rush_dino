@@ -436,11 +436,10 @@ skills, memory/Knowledge, learning, experiments, Machine, Telegram, metrics
 and settings. The CLI owns headless bootstrap, service control and recovery;
 its kill switch works with the server down. Workflow/session/agent/cron commands
 support app-unavailable operation; `health`, `status` and `doctor` need a server.
-`rushdino api <METHOD> <PATH>` sends a signed request to any `/api/` route, and
-`rushdino api routes` lists them; the router and that catalog expand from one table
-(`crates/server/src/api_routes.rs`, also served at `GET /api/routes`). Calls that
-change credentials, delete data or release the kill switch need `--yes`, and the
-bash danger detector asks the user before an agent sends them.
+`projects`, `skills`, `config` and `runs` commands give agents the same reach
+over `bash` with signed requests. The bash danger detector asks the user before
+an agent deletes a project or skill, changes a `security` setting, releases the
+kill switch, or resets or uninstalls RushDino.
 
 Documented CLI, `/api/commands/v1/*` and agent `command` calls share one catalog,
 versioned envelope and admission path. Per-task Supervisors own Seatbelt

@@ -1,59 +1,13 @@
-//! Every route the server serves, declared once: the router and the route catalog both expand
-//! from this table, so the catalog cannot drift from what is served.
+//! Every route the server serves, one line per method with what it is for.
 use axum::{
     routing::{MethodFilter, MethodRouter},
-    Json, Router,
+    Router,
 };
-use rushdino_security::api_danger;
-use serde::Serialize;
 
 use crate::{commands, orchestration, routes, telegram, ws, AppState};
 
-#[derive(Debug, Clone, Copy, Serialize)]
-pub struct Route {
-    pub method: &'static str,
-    pub path: &'static str,
-    pub purpose: &'static str,
-}
-
-impl Route {
-    /// Why a call to this route can need an explicit OK, judged without its body.
-    pub fn danger(&self) -> Option<&'static str> {
-        api_danger::dangerous(self.method, self.path, None)
-    }
-}
-
-#[derive(Serialize)]
-pub struct CatalogEntry {
-    pub method: &'static str,
-    pub path: &'static str,
-    pub purpose: &'static str,
-    pub danger: Option<&'static str>,
-}
-
-/// The catalog as served by `GET /api/routes` and printed by `rushdino api routes`.
-pub fn catalog() -> Vec<CatalogEntry> {
-    ROUTES
-        .iter()
-        .map(|route| CatalogEntry {
-            method: route.method,
-            path: route.path,
-            purpose: route.purpose,
-            danger: route.danger(),
-        })
-        .collect()
-}
-
-async fn list() -> Json<Vec<CatalogEntry>> {
-    Json(catalog())
-}
-
 macro_rules! api_routes {
     ($($path:literal { $($method:ident $handler:path => $purpose:literal),+ $(,)? })*) => {
-        pub const ROUTES: &[Route] = &[
-            $($(Route { method: stringify!($method), path: $path, purpose: $purpose },)+)*
-        ];
-
         pub(crate) fn router() -> Router<AppState> {
             Router::new()
                 $(.route($path, MethodRouter::new()$(.on(MethodFilter::$method, $handler))+))*
@@ -64,9 +18,6 @@ macro_rules! api_routes {
 api_routes! {
     "/healthz" {
         GET routes::health::healthz => "Liveness probe",
-    }
-    "/api/routes" {
-        GET list => "This route catalog",
     }
     "/api/commands/v1/catalog" {
         GET commands::http::list => "List the documented commands",

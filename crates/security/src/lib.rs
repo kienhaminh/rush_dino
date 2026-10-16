@@ -1,4 +1,3 @@
-pub mod api_danger;
 pub mod audit;
 pub mod auth_hmac;
 pub mod confinement;

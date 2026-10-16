@@ -1,0 +1,254 @@
+//! `rushdino projects`, `skills`, `config` and `runs` drive the running server with signed
+//! requests. Writes the transcript to `$CARGO_TARGET_TMPDIR/domain_cli.json`.
+//!
+//! Failure modes this guards:
+//! - a command sends unsigned requests, so an HMAC server answers 401;
+//! - `--json` prints something other than the server's JSON;
+//! - a create, update or delete does not reach the server, or sends keys it ignores;
+//! - `skills install` drops instructions piped on stdin;
+//! - `config set` patches the wrong key or stores a JSON value as text;
+//! - a server error exits zero.
+use std::{
+    io::Write,
+    path::Path,
+    process::{Command, Stdio},
+    sync::Arc,
+};
+
+use rushdino_common::{db, init, AppConfig, CredentialsConfig};
+use serde_json::{json, Value};
+
+const SECRET: &str = "domain-cli-secret";
+
+struct Call {
+    code: i32,
+    stdout: String,
+    stderr: String,
+}
+
+impl Call {
+    fn json(&self) -> Value {
+        serde_json::from_str(&self.stdout).expect("JSON stdout")
+    }
+
+    fn record(&self, args: &[&str]) -> Value {
+        json!({ "args": args, "exit": self.code, "stdout": self.stdout, "stderr": self.stderr })
+    }
+}
+
+async fn rushdino(home: &Path, args: &[&str], stdin: Option<&str>) -> Call {
+    let home = home.to_path_buf();
+    let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+    let stdin = stdin.map(str::to_owned);
+    tokio::task::spawn_blocking(move || run(&home, &args, stdin))
+        .await
+        .expect("run rushdino")
+}
+
+fn run(home: &Path, args: &[String], stdin: Option<String>) -> Call {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rushdino"))
+        .env("RUSHDINO_HOME", home)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn rushdino");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(stdin.unwrap_or_default().as_bytes())
+        .expect("write stdin");
+    let output = child.wait_with_output().expect("wait rushdino");
+    Call {
+        code: output.status.code().unwrap_or(-1),
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    }
+}
+
+#[tokio::test]
+async fn domain_commands_drive_projects_skills_config_and_runs() {
+    let home = tempfile::tempdir().expect("temp home");
+    let home = home.path();
+    init::ensure_rushdino_dir_at(home).expect("create home");
+    let port = {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("free port");
+        listener.local_addr().expect("addr").port()
+    };
+    // Projects need a provider to name their PM; this one is never called.
+    let setup = run(
+        home,
+        &[
+            "configure",
+            "--provider",
+            "ollama",
+            "--model",
+            "unused",
+            "--base-url",
+            "http://127.0.0.1:9",
+        ]
+        .map(str::to_owned),
+        None,
+    );
+    assert_eq!(setup.code, 0, "{}", setup.stderr);
+    let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
+    config.host = "127.0.0.1".to_owned();
+    config.port = port;
+    config.data_dir = home.to_path_buf();
+    config.db_path = home.join("data.db");
+    config.security.hmac_auth_enabled = true;
+    config
+        .save_to_path(&home.join("config.toml"))
+        .expect("save config");
+    let credentials = CredentialsConfig {
+        api_secret: Some(SECRET.to_owned()),
+        ..Default::default()
+    };
+    credentials
+        .save_to_path(&home.join("credentials.toml"))
+        .expect("save credentials");
+    let pool = Arc::new(
+        db::open_and_migrate(&config.db_path)
+            .await
+            .expect("open db"),
+    );
+    let (app, _state) = rushdino_server::build_app_with_state(
+        Arc::new(config),
+        Arc::new(credentials),
+        home.join("config.toml"),
+        home.join("credentials.toml"),
+        pool,
+    )
+    .await
+    .expect("build server");
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
+        .await
+        .expect("bind server port");
+    tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
+    let base = format!("http://127.0.0.1:{port}");
+    let unsigned = reqwest::get(format!("{base}/api/config"))
+        .await
+        .expect("unsigned request")
+        .status();
+    assert_eq!(unsigned, 401, "the server must require a signature");
+
+    let mut transcript = Vec::new();
+    macro_rules! call {
+        ($args:expr) => {
+            call!($args, None)
+        };
+        ($args:expr, $stdin:expr) => {{
+            let args: &[&str] = $args;
+            let call = rushdino(home, args, $stdin).await;
+            transcript.push(call.record(args));
+            assert_eq!(call.code, 0, "{args:?}: {}", call.stderr);
+            call
+        }};
+    }
+
+    let folder = home.join("work");
+    std::fs::create_dir_all(&folder).expect("project folder");
+    let folder = folder.to_str().expect("utf-8 path");
+    let created = call!(&[
+        "projects",
+        "create",
+        "--name",
+        "Alpha",
+        "--description",
+        "first",
+        "--path",
+        folder,
+        "--daily-usd-cap",
+        "2.5",
+        "--json",
+    ])
+    .json();
+    let id = created["id"].as_str().expect("project id").to_owned();
+    assert_eq!(created["name"], "Alpha", "{created}");
+    call!(&[
+        "projects",
+        "update",
+        &id,
+        "--name",
+        "Beta",
+        "--no-daily-usd-cap"
+    ]);
+    let project = call!(&["projects", "get", &id, "--json"]).json()["project"].clone();
+    assert_eq!(project["name"], "Beta", "{project}");
+    assert_eq!(project["description"], "first", "{project}");
+    assert_eq!(project["dailyUsdCap"], Value::Null, "{project}");
+    let listed = call!(&["projects", "list", "--json"]).json();
+    assert!(
+        listed["items"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|p| p["id"] == id.as_str())),
+        "{listed}"
+    );
+    let human = call!(&["projects", "list"]);
+    assert!(human.stdout.contains("Beta"), "{}", human.stdout);
+    call!(&["projects", "delete", &id]);
+    let gone = rushdino(home, &["projects", "get", &id], None).await;
+    assert_ne!(
+        gone.code, 0,
+        "a deleted project still answers: {}",
+        gone.stdout
+    );
+
+    call!(
+        &[
+            "skills",
+            "install",
+            "--name",
+            "cli-check",
+            "--description",
+            "Checks the CLI",
+            "--tools",
+            "bash,read"
+        ],
+        Some("Run the check, then report.\n")
+    );
+    let skill = call!(&["skills", "get", "cli-check", "--json"]).json();
+    assert_eq!(skill["description"], "Checks the CLI", "{skill}");
+    assert!(
+        skill["instructions"]
+            .as_str()
+            .is_some_and(|text| text.contains("Run the check")),
+        "{skill}"
+    );
+    let shown = call!(&["skills", "get", "cli-check"]);
+    assert!(shown.stdout.contains("Run the check"), "{}", shown.stdout);
+    call!(&["skills", "remove", "cli-check"]);
+    let removed = rushdino(home, &["skills", "get", "cli-check"], None).await;
+    assert_ne!(removed.code, 0, "{}", removed.stdout);
+
+    let before = call!(&["config", "get", "agent.tool_evaluation"]).stdout;
+    let flipped = if before.trim() == "true" {
+        "false"
+    } else {
+        "true"
+    };
+    call!(&["config", "set", "agent.tool_evaluation", flipped]);
+    let after = call!(&["config", "get", "agent.tool_evaluation"]).stdout;
+    assert_eq!(after.trim(), flipped, "config set stored {after:?}");
+    let port_text = call!(&["config", "get", "port"]).stdout;
+    assert_eq!(port_text.trim(), port.to_string());
+    let unknown = rushdino(home, &["config", "get", "agent.no_such_key"], None).await;
+    assert_ne!(unknown.code, 0, "{}", unknown.stdout);
+
+    let runs = call!(&["runs", "list", "--state", "completed", "--json"]).json();
+    assert!(runs["items"].is_array(), "{runs}");
+    let missing = rushdino(home, &["runs", "get", "no-such-run"], None).await;
+    transcript.push(missing.record(&["runs", "get", "no-such-run"]));
+    assert_eq!(missing.code, 1, "{}", missing.stdout);
+    assert!(
+        missing.stderr.contains("Server error"),
+        "{}",
+        missing.stderr
+    );
+
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("domain_cli.json");
+    std::fs::write(&path, serde_json::to_string_pretty(&transcript).unwrap())
+        .expect("write artifact");
+}

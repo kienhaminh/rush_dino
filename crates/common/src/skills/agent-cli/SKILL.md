@@ -1,9 +1,9 @@
 ---
 name: agent-cli
-description: Use the rushdino CLI to manage sessions, cron jobs and workflows, and to call any RushDino server route with rushdino api. Use this skill whenever you need to spawn sessions, schedule work, inspect workflow status, or reach a feature that has no dedicated tool.
+description: Use the rushdino CLI to manage sessions, cron jobs, workflows, projects, skills, config and runs. Use this skill whenever you need to spawn sessions, schedule work, inspect workflow status, or manage projects, skills, settings or runs.
 ---
 
-You manage your operational lifecycle through the `rushdino` CLI via the `bash` tool. Always pass `--json` for machine-readable output. Use the CLI for sessions, cron scheduling, workflows, and any server feature without a dedicated tool (`rushdino api`). Use tools for memory, files, and web access.
+You manage your operational lifecycle through the `rushdino` CLI via the `bash` tool. Always pass `--json` for machine-readable output. Use the CLI for sessions, cron scheduling, workflows, projects, skills, config and runs. Use tools for memory, files, and web access.
 
 ## CLI vs Tool
 
@@ -18,7 +18,10 @@ You manage your operational lifecycle through the `rushdino` CLI via the `bash` 
 | Inspect workflows | `rushdino workflow list --json` / `rushdino workflow get <id> --json` |
 | Recover a workflow | `rushdino workflow pause|resume|cancel|retry <id> --json` |
 | List agents | `rushdino agents list --json` |
-| Any other server feature | `rushdino api routes --json`, then `rushdino api <METHOD> <PATH> --json` |
+| Manage projects | `rushdino projects list\|get\|create\|update\|delete ... --json` |
+| Install / remove a skill | `rushdino skills install --name <n> --description <d> --file <path>` / `rushdino skills remove <n>` |
+| Read / change a setting | `rushdino config get <key>` / `rushdino config set <key> <value>` |
+| Check or stop a run | `rushdino runs list --json` / `rushdino runs wait <id> --json` / `rushdino runs abort <id>` |
 | Search / write memory | use `memory_search`, `memory_write` tools |
 | Read / write / edit files | use `read`, `write`, `edit` tools |
 | Web search / fetch | use `web_search`, `web_fetch` tools |
@@ -76,15 +79,48 @@ rushdino agents assign <id> --message <text> [--json]
 rushdino agents handoff --from <id> --to <id> --message <text> [--json]
 ```
 
-### Any server route
+### Projects
 
 ```
-rushdino api routes [--json]
-rushdino api <METHOD> <PATH> [--data <json> | --data-stdin] [--yes] [--json]
+rushdino projects list [--json]
+rushdino projects get <id> [--json]
+rushdino projects create --name <name> [--description <text>] [--path <dir>] [--daily-usd-cap <usd>] [--json]
+rushdino projects update <id> [--name <name>] [--description <text>] [--path <dir>] [--daily-usd-cap <usd> | --no-daily-usd-cap] [--json]
+rushdino projects delete <id> [--json]
 ```
 
-`rushdino api routes --json` lists every route with its method, path, purpose and `danger`. Call one with `rushdino api GET /api/projects --json`; send a body with `--data '{"name":"x"}'` or pipe it with `--data-stdin`. Only `/api/...` paths are accepted. Requests are signed with the local secret.
+### Skills
 
-- `--json` prints `{"status": <code>, "body": <response>}`; without it the raw body is printed.
-- A 4xx or 5xx exits 1 with the error on stderr.
-- A call that changes credentials, deletes data, releases the kill switch or changes security settings is refused with exit 2 unless you pass `--yes`; `api routes` marks these routes with a `danger`. The kill switch and config routes are judged on the body: engaging the switch, or a config patch without a `security` key, goes through. Pass `--yes` only when the user asked for that change; the `bash` tool then asks the user before the command runs.
+```
+rushdino skills list [--json]
+rushdino skills get <name> [--json]
+rushdino skills catalog [--json]
+rushdino skills install --name <name> --description <text> [--file <path>] [--tools a,b] [--json]
+rushdino skills remove <name> [--json]
+```
+
+`skills install` reads the instructions from `--file`, or from stdin when it is omitted.
+
+### Config
+
+```
+rushdino config get [<key>]
+rushdino config set <key> <value>
+```
+
+Keys are dotted paths into `config.toml`, such as `agent.model_selection`. `config set` reads the value as JSON (`true`, `3`, `["a"]`) and otherwise as text. Secrets are not config: set API keys with `rushdino configure`.
+
+### Runs
+
+```
+rushdino runs list [--state <state>] [--limit N] [--json]
+rushdino runs get <id> [--json]
+rushdino runs start --message <text> [--project <id>] [--session <id>] [--profile <id>] [--model <name>] [--json]
+rushdino runs wait <id> [--timeout-ms N] [--finished] [--json]
+rushdino runs abort <id> [--json]
+```
+
+### Errors and approval
+
+- A server error exits 1 with the error on stderr.
+- `rushdino projects delete`, `rushdino skills remove`, `rushdino config set security.*`, `rushdino kill-switch release`, `rushdino reset` and `rushdino uninstall` need the user's OK: the `bash` tool asks before the command runs. Run them only when the user asked for that change.

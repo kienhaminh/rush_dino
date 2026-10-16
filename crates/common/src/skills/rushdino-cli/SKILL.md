@@ -1,9 +1,9 @@
 ---
 name: rushdino-cli
-description: Use the rushdino CLI to manage RushDino system operations. Covers session management, sending messages to agents, recovering workflows and calling any server route with rushdino api. Use when you need to interact with the RushDino system programmatically rather than through tool calls.
+description: Use the rushdino CLI to manage RushDino system operations. Covers session management, sending messages to agents, recovering workflows, and managing projects, skills, config and runs. Use when you need to interact with the RushDino system programmatically rather than through tool calls.
 metadata:
   category: system
-  tags: rushdino, cli, sessions, workflows, api
+  tags: rushdino, cli, sessions, workflows, projects, skills, config, runs
 ---
 
 # rushdino CLI Reference
@@ -51,20 +51,26 @@ Create and start durable Workflows through the `workflow` tool; the CLI is for i
 
 ---
 
-## Any server route
-
-Every feature the server exposes (projects, experiments, suites, promotions, skills, MCP, traces, logs, metrics, limits, runs, input requests and more) is reachable through one command:
+## Projects, skills, config and runs
 
 | Command | Purpose | Example |
 |---------|---------|---------|
-| `rushdino api routes [--json]` | List every route: method, path, purpose, `danger` | `rushdino api routes --json` |
-| `rushdino api <METHOD> <PATH> [--json]` | Call a route with a signed request | `rushdino api GET /api/projects --json` |
-| `... --data <json>` | Send a JSON body | `rushdino api POST /api/projects --data '{"name":"Docs"}' --json` |
-| `... --data-stdin` | Read the JSON body from stdin | `echo '{"name":"Docs"}' \| rushdino api POST /api/projects --data-stdin` |
+| `rushdino projects list\|get <id> [--json]` | List or show projects | `rushdino projects list --json` |
+| `rushdino projects create --name <n> [...]` | Create a project | `rushdino projects create --name Docs --path ~/docs --json` |
+| `rushdino projects update <id> [...]` | Change name, description, folder or daily cap | `rushdino projects update p1 --daily-usd-cap 5` |
+| `rushdino projects delete <id>` | Delete a project | `rushdino projects delete p1` |
+| `rushdino skills list\|catalog [--json]` | Installed or installable skills | `rushdino skills list --json` |
+| `rushdino skills get <name> [--json]` | A skill and its instructions | `rushdino skills get agent-cli` |
+| `rushdino skills install --name <n> --description <d> [--file <path>]` | Install or replace a skill; instructions from the file or stdin | `rushdino skills install --name notes --description "Take notes" --file SKILL.md` |
+| `rushdino skills remove <name>` | Remove a skill | `rushdino skills remove notes` |
+| `rushdino config get [<key>]` | All of `config.toml`, or one dotted key | `rushdino config get agent.model_selection` |
+| `rushdino config set <key> <value>` | Change one key; the value is JSON, else text | `rushdino config set agent.tool_evaluation true` |
+| `rushdino runs list [--state <s>] [--limit N] [--json]` | Recent runs | `rushdino runs list --state failed --json` |
+| `rushdino runs get\|wait\|abort <id> [--json]` | Inspect, wait for or abort a run | `rushdino runs wait r1 --finished --json` |
+| `rushdino runs start --message <text> [...]` | Start a run | `rushdino runs start --message "Summarize today" --json` |
 
-- Only `/api/...` paths; `--json` prints `{"status": <code>, "body": <response>}`, otherwise the raw body.
-- A 4xx or 5xx exits 1 with the error on stderr.
-- A call that changes credentials, deletes data, releases the kill switch or changes security settings is refused with exit 2 unless `--yes` is passed; `api routes` marks these routes with a `danger`. The kill switch and config routes are judged on the body: engaging the switch, or a config patch without a `security` key, goes through. Pass `--yes` only when the user asked for that change; the `bash` tool then asks the user before the command runs.
+- A server error exits 1 with the error on stderr.
+- `projects delete`, `skills remove` and `config set security.*` need the user's OK; the `bash` tool asks before they run.
 
 ---
 

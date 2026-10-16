@@ -52,7 +52,7 @@ fn init_refreshes_a_stale_agent_cli_skill_and_keeps_edits() {
     let refreshed = init(stale.path());
     assert_eq!(refreshed["skill"], CURRENT, "stale copy was not refreshed");
     assert_eq!(refreshed["tracked"], true, "refreshed copy is not tracked");
-    assert!(CURRENT.contains("rushdino api"));
+    assert!(CURRENT.contains("rushdino projects"));
     assert!(!CURRENT.contains("shell_exec"));
     transcript.push(json!({ "case": "stale shipped copy", "after": refreshed }));
 

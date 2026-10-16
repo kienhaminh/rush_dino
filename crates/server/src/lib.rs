@@ -1,5 +1,5 @@
 pub mod antigravity_images;
-pub mod api_routes;
+mod api_routes;
 mod background_choice;
 mod chat_broadcast;
 #[cfg(target_os = "macos")]

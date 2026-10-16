@@ -380,33 +380,9 @@ fn rushdino(args: &[String]) -> Option<&'static str> {
         ["reset", ..] => Some("deletes RushDino data"),
         ["uninstall", ..] => Some("removes RushDino"),
         ["kill-switch", "release", ..] => Some("releases the kill switch"),
-        ["api", ..] => rushdino_api(args),
-        _ => None,
-    }
-}
-
-/// `rushdino api <METHOD> <PATH>`: a write the API matcher flags, judged on the `--data` body
-/// when it is on the command line.
-fn rushdino_api(args: &[String]) -> Option<&'static str> {
-    let mut positional = Vec::new();
-    let mut body = Some("");
-    let mut at = 1;
-    while let Some(arg) = args.get(at).map(String::as_str) {
-        at += 1;
-        match arg {
-            "--data" => {
-                body = args.get(at).map(String::as_str);
-                at += 1;
-            }
-            "--data-stdin" => body = None,
-            _ if arg.starts_with("--data=") => body = Some(&arg["--data=".len()..]),
-            _ if arg.starts_with('-') => {}
-            _ => positional.push(arg),
-        }
-    }
-    match positional.as_slice() {
-        [method, path, ..] if !method.eq_ignore_ascii_case("GET") => {
-            crate::api_danger::dangerous(method, path, body)
+        ["projects", "delete", ..] | ["skills", "remove", ..] => Some("deletes data"),
+        ["config", "set", key, ..] if key.starts_with("security") => {
+            Some("changes security settings")
         }
         _ => None,
     }
