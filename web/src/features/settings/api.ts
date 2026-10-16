@@ -7,10 +7,29 @@ export type ProviderProfile = {
   default_model: string;
   base_url?: string | null;
 };
+export type CodingAgentStatus = {
+  id: string;
+  name: string;
+  status: "connected" | "signed_out" | "not_installed";
+  path: string | null;
+  version: string | null;
+};
 export type AvailableModel = {
   id: string;
   name?: string | null;
+  /** Set when the catalog knows the model costs nothing per token. */
   is_free?: boolean;
+  openrouter?: {
+    is_free: boolean;
+    is_stealth: boolean;
+    free_detected_at: number | null;
+  } | null;
+};
+export type OpenRouterSession = { session_id: string; auth_url: string };
+export type OpenRouterConnection = {
+  status: "waiting" | "connected" | "failed";
+  profile_id?: string;
+  message?: string;
 };
 export type ProviderInput = {
   name: string;
@@ -42,13 +61,30 @@ export type ProviderVerification = {
   message: string;
   remoteVerified: boolean;
   verification: string;
+  model?: string;
 };
+export type ProviderConnectionCheck = ProviderVerification & {
+  signature: string;
+  checkedAt: number;
+};
+export const providerConnectionSignature = (profile: ProviderProfile) =>
+  JSON.stringify([
+    profile.provider_kind,
+    profile.auth_method,
+    profile.default_model,
+    profile.base_url ?? null,
+  ]);
 export const settingsKeys = {
+  codingAgents: ["coding-agents"] as const,
   config: ["config"] as const,
   profiles: ["profiles"] as const,
   models: (profileId: string) => ["provider-models", profileId] as const,
+  connection: (profileId: string) =>
+    ["provider-connection", profileId] as const,
 };
 export const settingsApi = {
+  codingAgents: (signal?: AbortSignal) =>
+    request<CodingAgentStatus[]>("/api/coding-agents", { signal }),
   config: (signal?: AbortSignal) => request<Config>("/api/config", { signal }),
   saveConfig: (body: Pick<Config, "log_level" | "limits">) =>
     request<Config>("/api/config", { method: "PATCH", body }),
@@ -85,6 +121,26 @@ export const settingsApi = {
     request<AvailableModel[]>(`/api/providers/${segment(id)}/models`, {
       signal,
     }),
+  syncCatalog: (id: string) =>
+    request<{ source: string; modelCount: number }>(
+      `/api/providers/${segment(id)}/verify`,
+    ),
+  removeProfile: (id: string) =>
+    request(`/api/profiles/${segment(id)}`, { method: "DELETE" }),
+  startOpenRouter: () =>
+    request<OpenRouterSession>("/api/web/openrouter/connect/start", {
+      method: "POST",
+    }),
+  openRouterStatus: (sessionId: string, signal?: AbortSignal) =>
+    request<OpenRouterConnection>(
+      `/api/web/openrouter/connect/status?session_id=${segment(sessionId)}`,
+      { signal },
+    ),
+  cancelOpenRouter: (sessionId: string) =>
+    request("/api/web/openrouter/connect/cancel", {
+      method: "POST",
+      body: { session_id: sessionId },
+    }),
   createProfile: (body: ProviderInput) =>
     request<ProviderProfile>("/api/profiles", { method: "POST", body }),
   updateProfile: (id: string, body: Omit<ProviderInput, "provider_kind">) =>
@@ -92,6 +148,9 @@ export const settingsApi = {
       method: "PUT",
       body,
     }),
-  verifyProfile: (id: string) =>
-    request<ProviderVerification>(`/api/providers/${segment(id)}/verify`),
+  testConnection: (id: string) =>
+    request<ProviderVerification>(
+      `/api/providers/${segment(id)}/test-connection`,
+      { method: "POST" },
+    ),
 };

@@ -72,6 +72,13 @@ const icons = {
       <path d="M8 2v12M2 8h12" />
     </g>
   ),
+  metrics: (
+    <g>
+      <rect x="2.5" y="8" width="3" height="5.5" rx="1" />
+      <rect x="6.5" y="4" width="3" height="9.5" rx="1" />
+      <rect x="10.5" y="6.5" width="3" height="7" rx="1" />
+    </g>
+  ),
   settings: (
     <g>
       <path d="M2.5 4H5M8 4h5.5M2.5 8H5.5M8.5 8h5M2.5 12h1.2M6.5 12h7" />
@@ -85,6 +92,12 @@ const icons = {
       <rect x="3.5" y="3.5" width="9" height="9" rx="1.8" />
       <rect x="6.2" y="6.2" width="3.6" height="3.6" rx=".8" />
       <path d="M6.5 1.5v2M9.5 1.5v2M6.5 12.5v2M9.5 12.5v2M1.5 6.5h2M1.5 9.5h2M12.5 6.5h2M12.5 9.5h2" />
+    </g>
+  ),
+  term: (
+    <g>
+      <rect x="2" y="3" width="12" height="10" rx="2" />
+      <path d="m5.5 6.5 2 1.5-2 1.5M9 10h2.5" />
     </g>
   ),
   pen: (

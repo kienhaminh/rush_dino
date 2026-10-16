@@ -118,6 +118,73 @@ function expectedSignature(secret, method, path, body, timestamp, nonce) {
   return createHmac("sha256", key).update(canonical).digest("base64url");
 }
 
+function writeJson(response, status, value) {
+  response.writeHead(status, { "content-type": "application/json" });
+  response.end(JSON.stringify(value));
+}
+
+async function startOpenRouterSession(url) {
+  const response = await fetch(`${url}/api/web/openrouter/connect/start`, {
+    method: "POST",
+    headers: { origin: url, "content-type": "application/json" },
+    body: "{}",
+  });
+  return { response, payload: await response.json() };
+}
+
+async function openRouterCallback(gateway, target, headers = {}) {
+  const port = gateway.address().port;
+  return new Promise((resolve, reject) => {
+    const request = httpRequest(
+      {
+        hostname: "127.0.0.1",
+        port,
+        path: target,
+        method: "GET",
+        headers: {
+          host: `localhost:${port}`,
+          "sec-fetch-site": "cross-site",
+          "sec-fetch-mode": "navigate",
+          "sec-fetch-dest": "document",
+          ...headers,
+        },
+      },
+      (response) => {
+        const chunks = [];
+        response.on("data", (chunk) => chunks.push(chunk));
+        response.once("end", () =>
+          resolve({
+            status: response.statusCode,
+            headers: response.headers,
+            body: Buffer.concat(chunks).toString("utf8"),
+          }),
+        );
+      },
+    );
+    request.once("error", reject);
+    request.end();
+  });
+}
+
+function assertGatewaySignature(request, path, body, secret) {
+  const authorization =
+    /^HMAC-SHA256 (\d+)\.([a-f\d]{32})\.([A-Za-z\d_-]+)$/.exec(
+      request.headers.authorization ?? "",
+    );
+  assert.ok(authorization, `gateway should sign ${path}`);
+  assert.equal(
+    authorization[3],
+    expectedSignature(
+      secret,
+      "POST",
+      path,
+      body,
+      authorization[1],
+      authorization[2],
+    ),
+  );
+}
+
 test("serves static assets over HTTP with browser protections and keeps runtime credentials private", async (t) => {
   const secret = "this-secret-must-never-appear-in-a-response";
   const { url } = await fixture(t, { credentialSecret: secret });
@@ -470,6 +537,357 @@ test("rejects foreign hosts and origins, missing mutation Origin, cross-site fet
   assert.equal(forwardedRequests, 0);
 });
 
+test("bridges OpenRouter sign-in through the signed backend and consumes one strict callback", async (t) => {
+  const secret = "gateway-openrouter-secret";
+  let startBody;
+  let completeBody;
+  let completeCalls = 0;
+  const { url, gateway } = await fixture(t, {
+    credentialSecret: secret,
+    upstreamHandler: async (request, response) => {
+      const body = await readRequestBody(request);
+      if (request.url === "/api/providers/openrouter/connect/start") {
+        assertGatewaySignature(request, request.url, body, secret);
+        startBody = JSON.parse(body.toString("utf8"));
+        const authUrl = new URL("https://openrouter.ai/auth");
+        authUrl.searchParams.set("callback_url", startBody.callback_url);
+        authUrl.searchParams.set("state", startBody.state);
+        authUrl.searchParams.set("code_challenge", "fixture-challenge");
+        writeJson(response, 200, {
+          session_id: "session-123",
+          profile_id: "profile-123",
+          auth_url: authUrl.toString(),
+        });
+      } else if (request.url === "/api/providers/openrouter/connect/complete") {
+        assertGatewaySignature(request, request.url, body, secret);
+        completeCalls += 1;
+        completeBody = JSON.parse(body.toString("utf8"));
+        writeJson(response, 200, {
+          status: "connected",
+          profile_id: "profile-123",
+        });
+      } else {
+        response.writeHead(404);
+        response.end();
+      }
+    },
+  });
+
+  const started = await startOpenRouterSession(url);
+  assert.equal(started.response.status, 200);
+  assert.deepEqual(Object.keys(started.payload).sort(), [
+    "auth_url",
+    "session_id",
+  ]);
+  assert.equal(started.payload.session_id, "session-123");
+  assert.equal(
+    startBody.callback_url,
+    `http://localhost:${gateway.address().port}/openrouter/callback`,
+  );
+  assert.match(startBody.state, /^[A-Za-z0-9_-]{43}$/);
+  const authUrl = new URL(started.payload.auth_url);
+  assert.equal(authUrl.origin, "https://openrouter.ai");
+  assert.equal(authUrl.pathname, "/auth");
+  assert.equal(authUrl.searchParams.get("state"), startBody.state);
+
+  const code = "credential-code-must-not-reach-the-browser-response";
+  const callbackTarget = `/openrouter/callback?code=${encodeURIComponent(code)}&state=${startBody.state}`;
+  const callback = await openRouterCallback(gateway, callbackTarget, {
+    origin: "https://openrouter.ai",
+  });
+  assert.equal(callback.status, 303);
+  assert.equal(callback.headers.location, "/openrouter/connect/result");
+  assert.doesNotMatch(
+    JSON.stringify(callback),
+    /credential-code-must-not-reach-the-browser-response/,
+  );
+  const resultPage = await openRouterCallback(
+    gateway,
+    callback.headers.location,
+  );
+  assert.equal(resultPage.status, 200);
+  assert.match(resultPage.body, /You can return to RushDino/);
+  const resultFetch = await openRouterCallback(
+    gateway,
+    callback.headers.location,
+    { "sec-fetch-mode": "cors", "sec-fetch-dest": "empty" },
+  );
+  assert.equal(resultFetch.status, 403);
+  assert.equal(completeBody.session_id, started.payload.session_id);
+  assert.equal(
+    completeBody.redirect_url,
+    `http://localhost:${gateway.address().port}/openrouter/callback?code=${encodeURIComponent(code)}&state=${startBody.state}`,
+  );
+
+  const statusResponse = await fetch(
+    `${url}/api/web/openrouter/connect/status?session_id=${started.payload.session_id}`,
+  );
+  assert.equal(statusResponse.status, 200);
+  assert.deepEqual(await statusResponse.json(), {
+    status: "connected",
+    profile_id: "profile-123",
+  });
+
+  const replay = await openRouterCallback(gateway, callbackTarget);
+  assert.equal(replay.status, 303);
+  assert.equal(completeCalls, 1, "a callback state can complete only once");
+});
+
+test("keeps callback admission narrow and consumes malformed known states safely", async (t) => {
+  let completeCalls = 0;
+  let cancelCalls = 0;
+  let startCalls = 0;
+  const { url, gateway } = await fixture(t, {
+    upstreamHandler: async (request, response) => {
+      const body = await readRequestBody(request);
+      if (request.url === "/api/providers/openrouter/connect/start") {
+        startCalls += 1;
+        const start = JSON.parse(body.toString("utf8"));
+        const authUrl = new URL("https://openrouter.ai/auth");
+        authUrl.searchParams.set("callback_url", start.callback_url);
+        authUrl.searchParams.set("state", start.state);
+        writeJson(response, 200, {
+          session_id: "session-456",
+          profile_id: "profile-456",
+          auth_url: authUrl.toString(),
+        });
+      } else if (request.url === "/api/providers/openrouter/connect/complete") {
+        completeCalls += 1;
+        writeJson(response, 200, {
+          status: "connected",
+          profile_id: "profile-456",
+        });
+      } else if (request.url === "/api/providers/openrouter/connect/cancel") {
+        cancelCalls += 1;
+        writeJson(response, 200, { status: "cancelled" });
+      } else {
+        response.writeHead(404);
+        response.end();
+      }
+    },
+  });
+  const crossOriginStart = await fetch(
+    `${url}/api/web/openrouter/connect/start`,
+    {
+      method: "POST",
+      headers: {
+        origin: "http://evil.example",
+        "content-type": "application/json",
+      },
+      body: "{}",
+    },
+  );
+  assert.equal(crossOriginStart.status, 403);
+  assert.equal(
+    startCalls,
+    0,
+    "the bridge start stays behind the gateway Origin guard",
+  );
+
+  const started = await startOpenRouterSession(url);
+  assert.equal(startCalls, 1);
+  const state = new URL(started.payload.auth_url).searchParams.get("state");
+
+  const foreignHost = await openRouterCallback(
+    gateway,
+    `/openrouter/callback?code=valid-code&state=${state}`,
+    { host: `evil.example:${gateway.address().port}` },
+  );
+  assert.equal(foreignHost.status, 421);
+  const crossSiteFetch = await openRouterCallback(
+    gateway,
+    `/openrouter/callback?code=valid-code&state=${state}`,
+    { "sec-fetch-mode": "cors", "sec-fetch-dest": "empty" },
+  );
+  assert.equal(crossSiteFetch.status, 403);
+  assert.equal(completeCalls, 0);
+
+  const mismatchedState = await openRouterCallback(
+    gateway,
+    `/openrouter/callback?code=valid-code&state=${"A".repeat(43)}`,
+  );
+  assert.equal(mismatchedState.status, 303);
+  assert.equal(
+    cancelCalls,
+    0,
+    "an unknown state cannot cancel another session",
+  );
+  const waitingResponse = await fetch(
+    `${url}/api/web/openrouter/connect/status?session_id=${started.payload.session_id}`,
+  );
+  assert.deepEqual(await waitingResponse.json(), { status: "waiting" });
+
+  const malformed = await openRouterCallback(
+    gateway,
+    `/openrouter/callback?code=first&code=second&state=${state}`,
+  );
+  assert.equal(malformed.status, 303);
+  assert.equal(
+    cancelCalls,
+    1,
+    "malformed callback cancels its matching backend session",
+  );
+  const statusResponse = await fetch(
+    `${url}/api/web/openrouter/connect/status?session_id=${started.payload.session_id}`,
+  );
+  assert.deepEqual(await statusResponse.json(), {
+    status: "failed",
+    message: "OpenRouter sign-in could not be completed. Start again.",
+  });
+  assert.equal(completeCalls, 0);
+});
+
+test("rejects untrusted OpenRouter authorization URLs and cancels the backend session", async (t) => {
+  let cancelCalls = 0;
+  const { url } = await fixture(t, {
+    upstreamHandler: async (request, response) => {
+      const body = await readRequestBody(request);
+      if (request.url === "/api/providers/openrouter/connect/start") {
+        const start = JSON.parse(body.toString("utf8"));
+        const authUrl = new URL("https://evil.example/auth");
+        authUrl.searchParams.set("callback_url", start.callback_url);
+        authUrl.searchParams.set("state", start.state);
+        writeJson(response, 200, {
+          session_id: "session-untrusted",
+          profile_id: "profile-untrusted",
+          auth_url: authUrl.toString(),
+        });
+      } else if (request.url === "/api/providers/openrouter/connect/cancel") {
+        cancelCalls += 1;
+        writeJson(response, 200, { status: "cancelled" });
+      } else {
+        response.writeHead(404);
+        response.end();
+      }
+    },
+  });
+
+  const started = await startOpenRouterSession(url);
+  const responseBody = JSON.stringify(started.payload);
+  assert.equal(started.response.status, 502);
+  assert.deepEqual(started.payload, {
+    message: "OpenRouter sign-in could not be started.",
+  });
+  assert.doesNotMatch(responseBody, /evil\.example|session-untrusted/);
+  assert.equal(cancelCalls, 1);
+});
+
+test("cancels an in-flight OpenRouter completion and reports its safe terminal status", async (t) => {
+  let finishCompletion;
+  let signalCompletionStarted;
+  const completionStarted = new Promise((resolve) => {
+    signalCompletionStarted = resolve;
+  });
+  const cancellationRequested = new Promise((resolve) => {
+    finishCompletion = resolve;
+  });
+  const { url, gateway } = await fixture(t, {
+    upstreamHandler: async (request, response) => {
+      const body = await readRequestBody(request);
+      if (request.url === "/api/providers/openrouter/connect/start") {
+        const start = JSON.parse(body.toString("utf8"));
+        const authUrl = new URL("https://openrouter.ai/auth");
+        authUrl.searchParams.set("callback_url", start.callback_url);
+        authUrl.searchParams.set("state", start.state);
+        writeJson(response, 200, {
+          session_id: "session-race",
+          profile_id: "profile-race",
+          auth_url: authUrl.toString(),
+        });
+      } else if (request.url === "/api/providers/openrouter/connect/complete") {
+        signalCompletionStarted();
+        await cancellationRequested;
+        writeJson(response, 409, {
+          message: "private code and secret must not escape",
+        });
+      } else if (request.url === "/api/providers/openrouter/connect/cancel") {
+        finishCompletion();
+        writeJson(response, 200, { status: "cancelled" });
+      } else {
+        response.writeHead(404);
+        response.end();
+      }
+    },
+  });
+  const started = await startOpenRouterSession(url);
+  const state = new URL(started.payload.auth_url).searchParams.get("state");
+  const callbackPromise = openRouterCallback(
+    gateway,
+    `/openrouter/callback?code=private-code&state=${state}`,
+  );
+  await completionStarted;
+
+  const cancelResponse = await fetch(
+    `${url}/api/web/openrouter/connect/cancel`,
+    {
+      method: "POST",
+      headers: { origin: url, "content-type": "application/json" },
+      body: JSON.stringify({ session_id: started.payload.session_id }),
+    },
+  );
+  assert.equal(cancelResponse.status, 200);
+  assert.deepEqual(await cancelResponse.json(), { status: "cancelled" });
+  assert.equal((await callbackPromise).status, 303);
+
+  const statusResponse = await fetch(
+    `${url}/api/web/openrouter/connect/status?session_id=${started.payload.session_id}`,
+  );
+  const statusBody = await statusResponse.text();
+  assert.deepEqual(JSON.parse(statusBody), {
+    status: "failed",
+    message: "OpenRouter sign-in was cancelled.",
+  });
+  assert.doesNotMatch(statusBody, /private-code|private code|secret/);
+});
+
+test("sanitizes backend completion failures and never returns callback codes or credentials", async (t) => {
+  const code = "openrouter-code-private-sentinel";
+  const credential = "openrouter-key-private-sentinel";
+  const { url, gateway } = await fixture(t, {
+    upstreamHandler: async (request, response) => {
+      const body = await readRequestBody(request);
+      if (request.url === "/api/providers/openrouter/connect/start") {
+        const start = JSON.parse(body.toString("utf8"));
+        const authUrl = new URL("https://openrouter.ai/auth");
+        authUrl.searchParams.set("callback_url", start.callback_url);
+        authUrl.searchParams.set("state", start.state);
+        writeJson(response, 200, {
+          session_id: "session-error",
+          profile_id: "profile-error",
+          auth_url: authUrl.toString(),
+        });
+      } else if (request.url === "/api/providers/openrouter/connect/complete") {
+        writeJson(response, 500, { message: `${code} ${credential}` });
+      } else {
+        response.writeHead(404);
+        response.end();
+      }
+    },
+  });
+  const started = await startOpenRouterSession(url);
+  const state = new URL(started.payload.auth_url).searchParams.get("state");
+  const callback = await openRouterCallback(
+    gateway,
+    `/openrouter/callback?code=${code}&state=${state}`,
+  );
+  assert.equal(callback.status, 303);
+  assert.equal(callback.headers.location, "/openrouter/connect/result");
+  const callbackOutput = `${callback.body}${JSON.stringify(callback.headers)}`;
+  assert.doesNotMatch(callbackOutput, new RegExp(code));
+  assert.doesNotMatch(callbackOutput, new RegExp(credential));
+
+  const statusResponse = await fetch(
+    `${url}/api/web/openrouter/connect/status?session_id=${started.payload.session_id}`,
+  );
+  const statusBody = await statusResponse.text();
+  assert.deepEqual(JSON.parse(statusBody), {
+    status: "failed",
+    message: "OpenRouter sign-in failed. Start again.",
+  });
+  assert.doesNotMatch(statusBody, new RegExp(code));
+  assert.doesNotMatch(statusBody, new RegExp(credential));
+});
+
 test("refuses a non-loopback backend before binding the gateway", async () => {
   await assert.rejects(
     startGateway({
@@ -500,4 +918,108 @@ test("rejects request bodies over 2 MiB before proxying", async (t) => {
   });
   assert.equal(response.status, 413);
   assert.equal(forwardedRequests, 0);
+});
+
+function countingOpenRouterBackend(calls) {
+  return async (request, response) => {
+    const body = await readRequestBody(request);
+    if (request.url === "/api/providers/openrouter/connect/start") {
+      calls.start += 1;
+      const start = JSON.parse(body.toString("utf8"));
+      const authUrl = new URL("https://openrouter.ai/auth");
+      authUrl.searchParams.set("callback_url", start.callback_url);
+      authUrl.searchParams.set("state", start.state);
+      writeJson(response, 200, {
+        session_id: `session-${calls.start}`,
+        profile_id: `profile-${calls.start}`,
+        auth_url: authUrl.toString(),
+      });
+    } else if (request.url === "/api/providers/openrouter/connect/cancel") {
+      calls.cancel += 1;
+      writeJson(response, 200, { status: "cancelled" });
+    } else {
+      calls.other += 1;
+      response.writeHead(404);
+      response.end();
+    }
+  };
+}
+
+test("fails the waiting OpenRouter sign-in when the user denies access", async (t) => {
+  const calls = { start: 0, cancel: 0, other: 0 };
+  const { url, gateway } = await fixture(t, {
+    upstreamHandler: countingOpenRouterBackend(calls),
+  });
+  const started = await startOpenRouterSession(url);
+  assert.equal(started.response.status, 200);
+
+  const denied = await openRouterCallback(
+    gateway,
+    "/openrouter/callback?error=access_denied",
+  );
+  assert.equal(denied.status, 303);
+  assert.equal(calls.cancel, 1, "denial cancels the backend session");
+  const status = await fetch(
+    `${url}/api/web/openrouter/connect/status?session_id=${started.payload.session_id}`,
+  );
+  assert.deepEqual(await status.json(), {
+    status: "failed",
+    message: "OpenRouter sign-in was declined. Start again.",
+  });
+  assert.equal(calls.other, 0, "a denial never completes the sign-in");
+});
+
+test("leaves concurrent OpenRouter sign-ins waiting when a denial cannot name one", async (t) => {
+  const calls = { start: 0, cancel: 0, other: 0 };
+  const { url, gateway } = await fixture(t, {
+    upstreamHandler: countingOpenRouterBackend(calls),
+  });
+  const first = await startOpenRouterSession(url);
+  const second = await startOpenRouterSession(url);
+
+  await openRouterCallback(gateway, "/openrouter/callback?error=access_denied");
+  assert.equal(calls.cancel, 0);
+  for (const started of [first, second]) {
+    const status = await fetch(
+      `${url}/api/web/openrouter/connect/status?session_id=${started.payload.session_id}`,
+    );
+    assert.deepEqual(await status.json(), { status: "waiting" });
+  }
+});
+
+test("caps OpenRouter sign-in sessions and frees them when they expire", async (t) => {
+  const calls = { start: 0, cancel: 0, other: 0 };
+  const { url } = await fixture(t, {
+    upstreamHandler: countingOpenRouterBackend(calls),
+  });
+  const sessions = [];
+  for (let index = 0; index < 32; index += 1) {
+    const started = await startOpenRouterSession(url);
+    assert.equal(started.response.status, 200);
+    sessions.push(started.payload.session_id);
+  }
+
+  const capped = await startOpenRouterSession(url);
+  assert.equal(capped.response.status, 503);
+  assert.deepEqual(capped.payload, {
+    message: "Too many OpenRouter sign-in sessions. Try again shortly.",
+  });
+  assert.equal(calls.start, 32, "a capped start never reaches the backend");
+
+  const realNow = Date.now;
+  const later = realNow() + 5 * 60 * 1000;
+  Date.now = () => later;
+  t.after(() => {
+    Date.now = realNow;
+  });
+  const expired = await fetch(
+    `${url}/api/web/openrouter/connect/status?session_id=${sessions[0]}`,
+  );
+  assert.equal(expired.status, 404);
+  assert.deepEqual(await expired.json(), {
+    status: "failed",
+    message: "OpenRouter sign-in session expired. Start again.",
+  });
+  const restarted = await startOpenRouterSession(url);
+  assert.equal(restarted.response.status, 200, "expired sessions free slots");
 });
