@@ -120,7 +120,7 @@ async fn claim(store: &WorkflowStore) -> crate::orchestration::workflow_store::g
         .await
         .unwrap()
         .unwrap();
-    store.graph_claim(candidate, None).await.unwrap().unwrap()
+    store.graph_claim(candidate).await.unwrap().unwrap()
 }
 
 async fn finish_with_verdict(store: &WorkflowStore, work: &str, verdict: Value) {
@@ -129,7 +129,7 @@ async fn finish_with_verdict(store: &WorkflowStore, work: &str, verdict: Value) 
     store
         .graph_finish(
             &collect,
-            Ok(("The source provides useful notes.".into(), Some((10, 0)))),
+            Ok("The source provides useful notes.".into()),
             false,
         )
         .await
@@ -137,7 +137,7 @@ async fn finish_with_verdict(store: &WorkflowStore, work: &str, verdict: Value) 
     let verify = claim(store).await;
     assert_eq!(verify.node.id, "__verify");
     store
-        .graph_finish(&verify, Ok((verdict.to_string(), Some((10, 0)))), false)
+        .graph_finish(&verify, Ok(verdict.to_string()), false)
         .await
         .unwrap();
     assert_eq!(
@@ -165,7 +165,7 @@ async fn failed_verification_delivery_explains_the_summary_and_unmet_criterion()
     store
         .graph_finish(
             &collect,
-            Ok(("The source provides useful notes.".into(), Some((10, 0)))),
+            Ok("The source provides useful notes.".into()),
             false,
         )
         .await
@@ -183,7 +183,7 @@ async fn failed_verification_delivery_explains_the_summary_and_unmet_criterion()
         ]
     });
     store
-        .graph_finish(&verify, Ok((verdict.to_string(), Some((10, 0)))), false)
+        .graph_finish(&verify, Ok(verdict.to_string()), false)
         .await
         .unwrap();
     let status: String = sqlx::query_scalar(
@@ -216,11 +216,7 @@ async fn failed_verification_delivery_explains_the_summary_and_unmet_criterion()
         ]
     });
     store
-        .graph_finish(
-            &retry,
-            Ok((retry_verdict.to_string(), Some((10, 0)))),
-            false,
-        )
+        .graph_finish(&retry, Ok(retry_verdict.to_string()), false)
         .await
         .unwrap();
 
@@ -340,7 +336,7 @@ async fn missing_or_malformed_verifier_output_uses_a_safe_failure_explanation() 
     store
         .graph_finish(
             &collect,
-            Ok(("The source provides useful notes.".into(), Some((10, 0)))),
+            Ok("The source provides useful notes.".into()),
             false,
         )
         .await
@@ -349,7 +345,7 @@ async fn missing_or_malformed_verifier_output_uses_a_safe_failure_explanation() 
     store
         .graph_finish(
             &verify,
-            Ok(("PRIVATE_MALFORMED_VERIFIER_OUTPUT".into(), Some((10, 0)))),
+            Ok("PRIVATE_MALFORMED_VERIFIER_OUTPUT".into()),
             false,
         )
         .await

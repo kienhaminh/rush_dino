@@ -312,26 +312,11 @@ impl crate::engine::AgentEngine {
                 .await
                 .ok()
                 .is_some_and(|run| run.source.as_deref() == Some("project_synthesis"));
-            let spend = match &job.task_id {
-                Some(task_id) => crate::spend::SpendScope::new(
-                    self.spend.clone(),
-                    crate::spend::Origin::Task,
-                    Some(task_id.clone()),
-                ),
-                None => crate::spend::SpendScope::new(
-                    self.spend.clone(),
-                    if internal
-                        || conversation
-                            .as_ref()
-                            .is_some_and(|conversation| conversation.source == "background")
-                    {
-                        crate::spend::Origin::Background
-                    } else {
-                        crate::spend::Origin::Interactive
-                    },
-                    Some(conversation_id.clone()),
-                ),
-            };
+            let autonomous = job.task_id.is_some()
+                || internal
+                || conversation
+                    .as_ref()
+                    .is_some_and(|conversation| conversation.source == "background");
             let scope = if internal {
                 sqlx::query_scalar::<_, String>(
                     "SELECT project_id FROM runtime_run_projects WHERE run_id=?",
@@ -348,24 +333,26 @@ impl crate::engine::AgentEngine {
             };
             let result = async {
                 let scope = scope?;
-                crate::spend::scoped(
-                    spend.clone(),
-                    crate::project_scope::within(
-                        scope,
-                        Box::pin(self.execute_assistant_with_runtime(
-                            &run_id,
-                            &session_id,
-                            &conversation_id,
-                            &user_input,
-                            provider_override,
-                            &job.provider_name,
-                            &model,
-                            thinking_level_override,
-                            ws_event_tx.clone(),
-                        )),
-                    ),
-                )
-                .await
+                let run = crate::project_scope::within(
+                    scope,
+                    Box::pin(self.execute_assistant_with_runtime(
+                        &run_id,
+                        &session_id,
+                        &conversation_id,
+                        &user_input,
+                        provider_override,
+                        &job.provider_name,
+                        &model,
+                        thinking_level_override,
+                        ws_event_tx.clone(),
+                    )),
+                );
+                let kill = self.safety.kill_switch.clone();
+                if autonomous {
+                    crate::safety::guarded::killable(kill, run).await
+                } else {
+                    crate::safety::guarded::interactive(kill, run).await
+                }
             }
             .await;
             let completion_tx = job.completion_tx.take();
@@ -404,17 +391,13 @@ impl crate::engine::AgentEngine {
                                     conversation_id: conversation_id.clone(),
                                     content: response.content.clone(),
                                     rich_content: response.rich_content.clone(),
-                                    budget_exceeded: spend.warned(),
                                 })
                                 .await;
                         }
                     }
                     if let Some(tx) = completion_tx {
                         let _ = tx.send(if snapshot.state == crate::runtime::RunState::Completed {
-                            Ok(crate::engine::AssistantRunOutput {
-                                response,
-                                budget_exceeded: spend.warned(),
-                            })
+                            Ok(crate::engine::AssistantRunOutput { response })
                         } else {
                             Err(snapshot
                                 .policy

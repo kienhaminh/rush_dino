@@ -20,7 +20,7 @@ struct Join {
 
 /// `exec.task` inside a task: returns the current handle. Initial admission
 /// is the operator route; re-activation never replaces the controller or
-/// starts a fresh budget.
+/// starts fresh limits.
 pub struct Task;
 
 #[async_trait]

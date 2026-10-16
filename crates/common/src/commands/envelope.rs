@@ -78,7 +78,6 @@ pub enum ErrorCode {
     NotFound,
     Expired,
     LimitExceeded,
-    BudgetExceeded,
     ExecutionFailed,
     SandboxUnavailable,
     TransportUnavailable,
@@ -115,7 +114,6 @@ impl ErrorCode {
             | Self::TaskActive
             | Self::RequestConflict
             | Self::LimitExceeded
-            | Self::BudgetExceeded
             | Self::Halted => 409,
             Self::PayloadTooLarge => 413,
             Self::ExecutionFailed => 500,
@@ -152,7 +150,6 @@ impl ErrorCode {
             | Self::NotFound
             | Self::Expired
             | Self::LimitExceeded
-            | Self::BudgetExceeded
             | Self::Halted => 4,
             Self::ExecutionFailed => 5,
             Self::SandboxUnavailable | Self::TransportUnavailable => 7,
@@ -186,7 +183,7 @@ impl ErrorCode {
             | Self::Expired
             | Self::ExecutionFailed => Recovery::InspectState,
             Self::TaskActive => Recovery::ReturnToReasoning,
-            Self::TaskInactive | Self::LimitExceeded | Self::BudgetExceeded => Recovery::Stop,
+            Self::TaskInactive | Self::LimitExceeded => Recovery::Stop,
             Self::CommandUnavailable | Self::SandboxUnavailable => Recovery::ReturnToReasoning,
             Self::TransportUnavailable | Self::Halted => Recovery::Wait,
             Self::PathDenied => Recovery::RequestPermission,

@@ -27,7 +27,6 @@ import {
   type TaskWorkflowBatch,
 } from "./api";
 import { TaskEditor } from "./TaskEditor";
-import { formatUsd } from "../../lib/usd";
 import { readableError } from "../../lib/http";
 
 function taskStateLabel(state: TaskState) {
@@ -327,14 +326,6 @@ export function TaskDetailPage() {
                     Workflow selection ·{" "}
                     {humanize(detail.workflowSelection ?? "auto")}
                   </Badge>
-                  {detail.spentUsd !== undefined ? (
-                    <Badge
-                      variant="outline"
-                      title="Priced model calls, including amounts held for calls in progress"
-                    >
-                      Cost · {formatUsd(detail.spentUsd)}
-                    </Badge>
-                  ) : null}
                 </div>
                 <p className="whitespace-pre-wrap text-sm">{detail.request}</p>
                 <div className="space-y-2">

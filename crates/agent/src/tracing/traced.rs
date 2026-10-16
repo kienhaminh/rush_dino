@@ -14,7 +14,7 @@ use super::{
     types::SpanKind,
 };
 
-/// A metered provider call traced under the enclosing span, or under a new root
+/// A killable provider call traced under the enclosing span, or under a new root
 /// from `background` when no span encloses it.
 pub async fn chat(
     provider: &Provider,
@@ -34,7 +34,7 @@ pub async fn chat(
         ),
         (None, None) => (None, false),
     };
-    let result = crate::spend::chat(provider, request).await;
+    let result = crate::safety::guarded::chat(provider, request).await;
     note_llm_call(parent.as_ref(), &call, &result);
     if let (Some(root), true) = (parent, owned) {
         match &result {

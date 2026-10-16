@@ -61,7 +61,7 @@ export function SettingsPage() {
           subtitle={
             providersView
               ? "Manage the AI providers available to your workspace."
-              : "Appearance, spending and your local server connection."
+              : "Appearance, runtime and your local server connection."
           }
         />
         <AsyncContent
@@ -167,7 +167,7 @@ export function SettingsPage() {
                 <SettingsGroup title="Identity">
                   <IdentitySettings />
                 </SettingsGroup>
-                <SettingsGroup title="Spend and runtime">
+                <SettingsGroup title="Runtime">
                   <SettingsForm config={config.data} />
                 </SettingsGroup>
                 <SettingsGroup title="Local server">

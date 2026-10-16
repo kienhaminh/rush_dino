@@ -7,7 +7,6 @@ export type Project = {
   workflowCount: number;
   pmAgentId: string | null;
   pmState: string | null;
-  dailyUsdCap: number | null;
 };
 export type ProjectDetail = {
   project: Project & { folders: { id: string; name: string; path: string }[] };
@@ -39,7 +38,6 @@ export type ProjectInput = {
   name: string;
   description: string;
   path: string;
-  dailyUsdCap: number | null;
 };
 export const projectKeys = {
   all: ["projects"] as const,

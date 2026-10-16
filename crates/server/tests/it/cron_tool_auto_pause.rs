@@ -81,7 +81,7 @@ async fn mock_completions(State(mock): State<Arc<Mock>>, Json(body): Json<Value>
 }
 
 #[tokio::test]
-async fn cap_denied_tool_and_http_runs_are_blocked_before_allocating_conversation() {
+async fn killed_tool_and_http_runs_are_blocked_before_allocating_conversation() {
     let home = tempfile::tempdir().expect("temp home");
     let mock = Arc::new(Mock::default());
     let base = start_app_with(
@@ -107,12 +107,8 @@ async fn cap_denied_tool_and_http_runs_are_blocked_before_allocating_conversatio
         )
         .await;
     let id = created["id"].as_str().expect("cron id");
-    api.send(
-        reqwest::Method::PATCH,
-        "/api/config",
-        json!({"limits": {"daily_usd_global": 0.0}}),
-    )
-    .await;
+    api.post("/api/system/kill-switch", json!({"engaged": true}))
+        .await;
 
     let http = api.post(&format!("/api/cron/{id}/run"), json!({})).await;
     api.turn("desktop", &format!("run cron {id} now")).await;
@@ -131,7 +127,7 @@ async fn cap_denied_tool_and_http_runs_are_blocked_before_allocating_conversatio
     .await
     .expect("count cron conversations");
     write_artifact(
-        "cron_tool_cap_denial.json",
+        "cron_tool_kill_denial.json",
         &json!({"http": http, "cron": detail, "allocatedConversations": allocated}),
     );
 
@@ -143,7 +139,7 @@ async fn cap_denied_tool_and_http_runs_are_blocked_before_allocating_conversatio
         assert!(
             run["error"]
                 .as_str()
-                .is_some_and(|error| error.contains("budget_exceeded")),
+                .is_some_and(|error| error.contains("halted")),
             "{run}"
         );
     }

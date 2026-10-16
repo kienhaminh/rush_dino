@@ -73,7 +73,7 @@ async fn run_session_turn(
         ctx,
         conversation_id,
         input,
-        crate::spend::Origin::Delegation,
+        crate::tracing::Purpose::AgentTurn,
         span,
     )
     .await

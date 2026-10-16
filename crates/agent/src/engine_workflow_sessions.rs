@@ -15,7 +15,6 @@ use crate::{
     conversation_completion::{TranscriptPolicy, TurnCompletion},
     epoch::PromptVariant,
     project_scope::ProjectScope,
-    spend::{Origin, SpendScope},
     tool_registry::SessionToolContext,
     tools::bash::{with_tool_execution_context, ToolExecutionContext},
     tracing::{purpose::Purpose, TraceContext},
@@ -36,11 +35,9 @@ pub struct WorkflowSessionRequest<'a> {
     pub trace: Option<&'a Arc<TraceContext>>,
 }
 
-/// Final assistant output and provider-confirmed aggregate token usage.
+/// Final assistant output of a Workflow session.
 pub struct WorkflowSessionOutput {
     pub content: String,
-    /// Unknown if any provider call omitted usage.
-    pub usage: Option<(u64, u64)>,
 }
 
 const BLOCKED_TOOLS: &[&str] = &[
@@ -226,7 +223,6 @@ impl crate::AgentEngine {
         {
             return Ok(WorkflowSessionOutput {
                 content: final_message.content.clone(),
-                usage: None,
             });
         } else {
             return Err(AppError::Conflict(
@@ -279,12 +275,13 @@ impl crate::AgentEngine {
         // Keep both the loop and its scoped wrapper on the heap.
         let react_checkpoint = checkpoint.clone();
         let execute = Box::pin(async move {
-            let react = Box::pin(crate::react_loop::run_react_loop_bounded(
+            let react = Box::pin(crate::react_loop::run_react_loop(
                 request.provider.clone(),
                 self.tool_registry.clone(),
                 Arc::new(session_tools),
                 messages,
                 &config,
+                None,
                 Some(request.attempt_id),
                 request.trace,
             ));
@@ -295,12 +292,8 @@ impl crate::AgentEngine {
                 ));
             crate::project_scope::within(
                 Some(project_scope.0),
-                crate::spend::scoped(
-                    SpendScope::new(
-                        self.spend.clone(),
-                        Origin::WorkflowNode,
-                        Some(request.workflow_id.to_owned()),
-                    ),
+                crate::safety::guarded::killable(
+                    self.safety.kill_switch.clone(),
                     crate::tracing::scope::within(
                         request.trace,
                         crate::tracing::purpose::within(Purpose::WorkflowNode, execute),
@@ -309,14 +302,13 @@ impl crate::AgentEngine {
             )
             .await
         });
-        let (response, transcript, _timing, usage) = execute.await?;
+        let (response, transcript, _timing) = execute.await?;
         {
             let mut saved = checkpoint.saved.lock().await;
             persist_new_messages(&checkpoint, &mut saved, &transcript).await?;
         }
         Ok(WorkflowSessionOutput {
             content: response.content,
-            usage,
         })
     }
 

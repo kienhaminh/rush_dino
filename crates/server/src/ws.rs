@@ -480,14 +480,12 @@ fn serialize_ws_event(event: WsStreamEvent, source: &str) -> serde_json::Value {
             conversation_id,
             content,
             rich_content,
-            budget_exceeded,
         } => serde_json::json!({
             "type": "assistant_message",
             "run_id": run_id,
             "conversation_id": conversation_id,
             "content": content,
             "rich_content": rich_content,
-            "budgetExceeded": budget_exceeded,
         }),
         WsStreamEvent::Error {
             run_id,

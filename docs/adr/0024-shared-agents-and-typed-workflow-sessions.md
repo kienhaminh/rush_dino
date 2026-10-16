@@ -62,7 +62,7 @@ an exact billing ceiling when the provider counts more prompt tokens than estima
 
 Templates store immutable versions and a parameter schema. Saving a template
 does not execute it. Each run binds one version and its input, creates its own
-graph revision and uses the same scheduler, budgets, events and recovery as an
+graph revision and uses the same scheduler, limits, events and recovery as an
 ad-hoc graph. Editing a template cannot mutate an admitted run. A retry of the
 same command must recover the same run, and changed content under that command
 identity must be rejected.
@@ -75,5 +75,5 @@ identity must be rejected.
   identities. Each has its own optimistic concurrency or idempotency boundary.
 - Model-assessed acceptance remains advisory about semantic quality; schema
   validation only proves data shape, not software correctness.
-- Existing security, spend caps, tool fencing and kill-switch contracts remain
+- Existing security, tool fencing and kill-switch contracts remain
   applicable to every session.

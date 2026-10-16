@@ -143,8 +143,18 @@ async fn system_review_combines_main_and_project_tools_with_durable_evidence() {
     assert!(!request
         .to_string()
         .contains("learning-review-operator-secret"));
-    let attributed: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM spend_ledger WHERE origin='learning_review' AND project_id IS NOT NULL").fetch_one(&pool).await.unwrap();
-    assert_eq!(attributed, 0);
+    // Wait for the review call's span, then check it carries no Project.
+    let traced: Vec<Option<String>> = crate::support::eventually(
+        || {
+            sqlx::query_scalar("SELECT project_id FROM trace_spans WHERE kind='llm_call' AND json_extract(attributes_json,'$.purpose')='learning_review'")
+                .fetch_all(&pool)
+        },
+        |rows| rows.as_ref().is_ok_and(|rows| !rows.is_empty()),
+    )
+    .await
+    .unwrap();
+    assert!(!traced.is_empty(), "system review inference is traced");
+    assert!(traced.iter().all(Option::is_none), "{traced:?}");
     assert!(api
         .get(&format!("/api/projects/{project}/learning-reviews"))
         .await["items"]

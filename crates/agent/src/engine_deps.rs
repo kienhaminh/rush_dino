@@ -77,7 +77,6 @@ pub struct EngineBuildInput {
     pub broadcast_tx: tokio::sync::broadcast::Sender<serde_json::Value>,
     pub tracing_config: rushdino_common::config::TracingConfig,
     pub trace_secrets: Vec<String>,
-    pub spend: Arc<crate::spend::SpendLedger>,
     pub safety: Arc<crate::safety::Safety>,
     pub capabilities: rushdino_common::config::CapabilitiesConfig,
     pub background: Option<Arc<dyn crate::background_model::BackgroundProviderSource>>,
@@ -126,7 +125,6 @@ pub fn build_engine_deps(
         broadcast_tx,
         tracing_config,
         trace_secrets,
-        spend,
         safety,
         capabilities,
         background: _,
@@ -181,7 +179,7 @@ pub fn build_engine_deps(
         conversation: conversation.clone(),
         notify: message_notify.clone(),
         broadcast: broadcast_tx.clone(),
-        provider: crate::spend::provider_label(&provider).to_owned(),
+        provider: provider.label().to_owned(),
         model: provider.model().to_owned(),
         model_selection: config.model_selection,
         agents: agent_manager.clone(),
@@ -375,7 +373,6 @@ pub fn build_engine_deps(
         registry.register(cron_manage_tool(
             cron_manager.clone(),
             safety.clone(),
-            spend.clone(),
             turn_ctx,
             system_broker.clone(),
         ));

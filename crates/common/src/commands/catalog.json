@@ -242,7 +242,7 @@
     {
       "id": "agent",
       "purpose": "Discover specialists and delegate tasks.",
-      "resourceBoundary": "Parent task, permitted agent roles, delegated grants, and allocated budget.",
+      "resourceBoundary": "Parent task, permitted agent roles, delegated grants, and allocated limits.",
       "delivery": "expansion",
       "neighbors": [
         {
@@ -1697,7 +1697,7 @@
       ],
       "doesNotFit": [
         "You want to run a program or script now; use exec.process or exec.script inside the task.",
-        "You want a larger budget or another project; ask the operator, re-activation never widens a task."
+        "You want larger limits or another project; ask the operator, re-activation never widens a task."
       ],
       "effects": [
         "orchestration_mutation"
@@ -1719,7 +1719,6 @@
         "initial admission comes from the signed operator, never from a task credential",
         "the conversation is the unbound canonical desktop Main and projectId names an existing Project",
         "mode is reasoning; observe and auto need a validated JEV policy",
-        "the project and global spend caps are not exhausted",
         "check definitions are closed, name folders of the project, and every pinned path exists"
       ],
       "authority": "operator initial admission is itself the decision; joining needs no further authority",
@@ -1874,10 +1873,6 @@
         {
           "code": "task_active",
           "when": "re-activation requests new limits for an existing task"
-        },
-        {
-          "code": "budget_exceeded",
-          "when": "the project or global spend cap is exhausted"
         },
         {
           "code": "command_unavailable",
@@ -2603,7 +2598,7 @@
       "preconditions": [
         "the call runs under the task that launched the execution"
       ],
-      "authority": "none; stopping never needs an admission or budget and is allowed while the kill switch is engaged",
+      "authority": "none; stopping never needs an admission and is allowed while the kill switch is engaged",
       "idempotency": "repeatable; a stop already requested or finished is reported, not started again",
       "recovery": "The receipt is not the outcome. Wait until state is cancelled with cleanup confirmed_stopped; unknown with cleanup unconfirmed means members may still act, the process slot stays held and the task launches nothing more.",
       "completionSignals": [

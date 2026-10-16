@@ -569,18 +569,25 @@ async fn project_learning_review_validates_evidence_and_preserves_provenance() {
         "an unchanged rescan must not inflate durable Issue occurrences"
     );
 
-    let ledger: Vec<(String, Option<String>)> =
-        sqlx::query_as("SELECT origin,project_id FROM spend_ledger WHERE origin='learning_review'")
+    let calls: Vec<(String, Option<String>)> = support::eventually(
+        || {
+            sqlx::query_as(
+                "SELECT json_extract(attributes_json,'$.purpose'),project_id FROM trace_spans \
+                 WHERE kind='llm_call' AND json_extract(attributes_json,'$.purpose')='learning_review'",
+            )
             .fetch_all(&pool)
-            .await
-            .unwrap();
-    assert!(!ledger.is_empty(), "review inference is metered");
+        },
+        |rows| rows.as_ref().is_ok_and(|rows| !rows.is_empty()),
+    )
+    .await
+    .unwrap();
+    assert!(!calls.is_empty(), "review inference is traced");
     assert!(
-        ledger
+        calls
             .iter()
-            .all(|(origin, project_id)| origin == "learning_review"
+            .all(|(purpose, project_id)| purpose == "learning_review"
                 && project_id.as_deref() == Some(&project)),
-        "LearningReview spend must remain scoped to its project: {ledger:?}"
+        "LearningReview calls must remain scoped to its project: {calls:?}"
     );
 
     let listed = api.get(&endpoint).await;
@@ -857,55 +864,10 @@ async fn malformed_model_output_is_not_saved_as_a_clean_review() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn project_cap_and_kill_switch_block_learning_inference() {
+async fn kill_switch_blocks_learning_inference() {
     let mock = Mock::valid();
     let home = tempfile::tempdir().expect("home");
     let (api, pool) = setup(home.path(), mock.clone()).await;
-    let capped = api
-        .post(
-            "/api/projects",
-            json!({"name": "Capped Learning Project", "dailyUsdCap": 0}),
-        )
-        .await;
-    let capped_id = capped["id"].as_str().unwrap().to_owned();
-    let capped_conversation =
-        seed_project_conversation(&pool, &capped_id, "Capped Learning Project").await;
-    seed_run(
-        &pool,
-        &capped_id,
-        &capped_conversation,
-        "capped-a",
-        "release",
-        OUTPUT_A,
-    )
-    .await;
-    seed_run(
-        &pool,
-        &capped_id,
-        &capped_conversation,
-        "capped-b",
-        "release",
-        OUTPUT_B,
-    )
-    .await;
-    let capped_endpoint = format!("/api/projects/{capped_id}/learning-reviews");
-    let (cap_status, cap_body) = api
-        .call(Method::POST, &capped_endpoint, Some(json!({})))
-        .await;
-    assert_eq!(
-        cap_status,
-        StatusCode::TOO_MANY_REQUESTS,
-        "Project daily cap should block a paid review: {cap_body}"
-    );
-    assert!(api.get(&capped_endpoint).await["items"]
-        .as_array()
-        .unwrap()
-        .is_empty());
-    assert!(
-        mock.requests.lock().unwrap().is_empty(),
-        "cap rejection precedes provider call"
-    );
-
     let (project, conversation) =
         project_conversation(&api, &pool, "Kill Switch Learning Project").await;
     seed_run(

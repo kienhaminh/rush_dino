@@ -1,7 +1,5 @@
 use std::future::Future;
 
-use crate::spend::Origin;
-
 /// Why a provider call was made; recorded on every `llm_call` span.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Purpose {
@@ -55,19 +53,6 @@ impl Purpose {
                 | Self::LearningReview
         )
     }
-
-    fn of_origin(origin: Origin) -> Self {
-        match origin {
-            Origin::Delegation => Self::Delegation,
-            Origin::Cron => Self::Cron,
-            Origin::Inbox => Self::Inbox,
-            Origin::WorkflowNode => Self::WorkflowNode,
-            Origin::Interactive | Origin::Background | Origin::Experiment | Origin::Task => {
-                Self::Chat
-            }
-            Origin::LearningReview => Self::LearningReview,
-        }
-    }
 }
 
 tokio::task_local! {
@@ -85,9 +70,7 @@ pub fn current() -> Option<Purpose> {
 
 /// Purpose of a ReAct loop iteration: a chat's first call is `chat`, later ones `tool_loop`.
 pub fn of_iteration(iteration: usize) -> Purpose {
-    let purpose = current()
-        .or_else(|| crate::spend::current().map(|scope| Purpose::of_origin(scope.origin())))
-        .unwrap_or(Purpose::Chat);
+    let purpose = current().unwrap_or(Purpose::Chat);
     match purpose {
         Purpose::Chat if iteration > 0 => Purpose::ToolLoop,
         purpose => purpose,

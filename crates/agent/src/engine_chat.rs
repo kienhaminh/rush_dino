@@ -141,10 +141,8 @@ impl crate::engine::AgentEngine {
             )
         });
         trace.bind_epoch(&epoch.id);
-        let loop_result = crate::spend::ensure(
-            &self.spend,
-            crate::spend::Origin::Background,
-            Some(conversation_id.to_owned()),
+        let loop_result = crate::safety::guarded::ensure_killable(
+            &self.safety.kill_switch,
             crate::model_choice::with_provider(
                 Some(choice.provider.clone()),
                 with_tool_execution_context(

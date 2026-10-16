@@ -273,7 +273,7 @@ function workflowTargetState(
     const reasons: Record<string, string> = {
       paused: "This Workflow is paused.",
       budget_exhausted:
-        "Paused: a daily spend cap was reached. Resume after the cap resets or is raised.",
+        "Paused by a daily spend cap from an earlier version. Spend caps no longer apply; resume to continue.",
       kill_switch:
         "Paused by the master switch. Turning it on resumes this Workflow.",
       auto_paused_failures: "Paused after repeated failures.",
@@ -300,7 +300,7 @@ function workflowTargetState(
     )
   )
     return {
-      text: "A step stopped because a daily spend cap was reached before its next model call. Check its partial result before retrying.",
+      text: "A step stopped at a daily spend cap from an earlier version. Spend caps no longer apply; check its partial result before retrying.",
       tone: "danger",
     };
   if (detail.state === "unknown")

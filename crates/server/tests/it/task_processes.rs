@@ -1680,7 +1680,7 @@ async fn project_deletion_requires_terminal_tasks_and_keeps_task_history() {
 }
 
 #[tokio::test]
-async fn task_cost_is_counted_without_a_usd_budget() {
+async fn task_rejects_usd_budgets_and_carries_no_spend_field() {
     let home = tempfile::tempdir().expect("temporary runtime home");
     let mut harness = Harness::start(home.path()).await;
     let workspace = home.path().join("cost-workspace");
@@ -1736,23 +1736,7 @@ async fn task_cost_is_counted_without_a_usd_budget() {
     let attention = wait_for_task_settlement(&harness.api, &task_id).await;
     assert_eq!(attention["state"], "needs_attention", "{attention}");
     assert!(attention.get("budgetReached").is_none(), "{attention}");
-    let planner_spend = attention["spentUsd"].as_f64().expect("spentUsd");
-    assert!(
-        planner_spend > 0.0,
-        "priced planner calls count: {attention}"
-    );
-
-    sqlx::query("INSERT INTO spend_ledger(reservation_id,day,origin,source_id,provider,model,decision,estimated_tokens,estimated_cost_micro_usd,status,actual_cost_micro_usd,created_at) VALUES('cost-spend','2026-10-16','task',?,'openai','priced','allow',10,900000,'completed',750000,'2026-10-16T00:00:00Z')")
-        .bind(&task_id)
-        .execute(harness.state.as_ref().unwrap().pool().as_ref())
-        .await
-        .unwrap();
-    let spent = harness.api.get(&format!("/api/tasks/{task_id}")).await;
-    let spent_usd = spent["spentUsd"].as_f64().unwrap();
-    assert!(
-        (spent_usd - planner_spend - 0.75).abs() < 1e-9,
-        "settled cost replaces its estimate: {spent}"
-    );
+    assert!(attention.get("spentUsd").is_none(), "{attention}");
 
     harness.app_server.stop().await;
     harness.llm_server.stop().await;

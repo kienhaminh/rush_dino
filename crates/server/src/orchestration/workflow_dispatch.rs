@@ -64,7 +64,7 @@ enum Tick {
 enum Execution {
     Killed,
     Finished {
-        result: std::result::Result<(String, Option<(u64, u64)>), String>,
+        result: std::result::Result<String, String>,
         uncertain: bool,
         timed_out: bool,
     },
@@ -232,7 +232,7 @@ impl GraphDispatcher {
         ) {
             return Ok(self
                 .store
-                .graph_claim(candidate, None)
+                .graph_claim(candidate)
                 .await?
                 .map(|launch| (launch, None)));
         }
@@ -265,10 +265,9 @@ impl GraphDispatcher {
         if runtime.strong_count() == 0 {
             return Ok(None);
         }
-        let provider = choice.as_ref().map(|choice| choice.provider.as_ref());
         Ok(self
             .store
-            .graph_claim(candidate, provider)
+            .graph_claim(candidate)
             .await?
             .map(|launch| (launch, choice)))
     }
@@ -460,7 +459,7 @@ impl GraphDispatcher {
                     .await
                     .map_err(store_error)?;
             }
-            Ok((candidate, Some((0, 0))))
+            Ok(candidate)
         };
         let execution = self.execute_effectful(&launch, run).await;
         self.settle_effectful(&launch, &attempt, execution).await;
@@ -492,10 +491,7 @@ impl GraphDispatcher {
                 &launch.inputs,
             )
             .await?;
-            Ok((
-                serde_json::to_string(&value).map_err(|e| AppError::Validation(e.to_string()))?,
-                Some((0, 0)),
-            ))
+            serde_json::to_string(&value).map_err(|e| AppError::Validation(e.to_string()))
         };
         let execution = self.execute_effectful(launch, run).await;
         self.settle_effectful(launch, attempt, execution).await;
@@ -535,7 +531,7 @@ impl GraphDispatcher {
                 }),
             )
             .await?;
-            Ok((output.content, output.usage))
+            Ok(output.content)
         };
         let execution = self.execute_effectful(launch, run).await;
         self.settle_effectful(launch, attempt, execution).await;
@@ -543,7 +539,7 @@ impl GraphDispatcher {
 
     async fn execute_effectful<F>(&self, launch: &GraphLaunch, run: F) -> Execution
     where
-        F: std::future::Future<Output = Result<(String, Option<(u64, u64)>)>>,
+        F: std::future::Future<Output = Result<String>>,
     {
         let execution = tokio::time::timeout(Duration::from_secs(launch.node.timeout_seconds), run);
         tokio::pin!(execution);
@@ -711,7 +707,7 @@ impl GraphDispatcher {
         &self,
         launch: &GraphLaunch,
         agent: Option<&str>,
-        result: std::result::Result<(String, Option<(u64, u64)>), String>,
+        result: std::result::Result<String, String>,
         uncertain: bool,
     ) {
         match self.store.graph_finish(launch, result, uncertain).await {

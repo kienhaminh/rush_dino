@@ -320,8 +320,7 @@ enum TokenDelta {
     }
 }
 
-/// Runs an input against every active Variant, with live progress, spend
-/// against the experiment cap, and Stop.
+/// Runs an input against every active Variant, with live progress and Stop.
 private struct RunPanel: View {
     let store: AppStore
     @State private var input = ""
@@ -371,12 +370,7 @@ private struct RunPanel: View {
 
     private var caption: String {
         let trials = model.running.map { $0.trials.count } ?? variantCount * repeats
-        var text = "\(trials) \(trials == 1 ? "Trial" : "Trials")"
-        if let cap = model.experimentCap {
-            text += " · Experiment spend today \(MetricsFormat.cost(cap.usedUsd))"
-            if let limit = cap.capUsd { text += " of \(MetricsFormat.cost(limit))" }
-        }
-        return text
+        return "\(trials) \(trials == 1 ? "Trial" : "Trials")"
     }
 
     private var editor: some View {

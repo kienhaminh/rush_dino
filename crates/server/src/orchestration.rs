@@ -1,14 +1,5 @@
 //! Durable Workflow authority: operator identity, graph dispatch ownership and storage.
 
-/// Start of a query summing the USD, in micros, that the spend-ledger rows
-/// matched by the appended filter have used or still hold.
-macro_rules! spent_micros_sum {
-    () => {
-        "SELECT COALESCE(SUM(CASE WHEN status='released' THEN 0 \
-         ELSE COALESCE(actual_cost_micro_usd, estimated_cost_micro_usd) END),0) FROM spend_ledger WHERE "
-    };
-}
-
 #[path = "orchestration/activation.rs"]
 mod activation;
 pub(crate) mod process;
@@ -32,9 +23,6 @@ use rushdino_common::{AppConfig, AppError, Result};
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use std::sync::Arc;
-pub use workflow_store::{
-    BudgetReservation, NoLaunchProof, ReservationRequest, ReservationSettlement,
-};
 
 /// Constructed only after the request HMAC has been verified; never from actor fields.
 #[derive(Clone)]
@@ -45,7 +33,6 @@ pub struct AuthenticatedOperator {
 /// Operator identity, workflow dispatch ownership and the Workflow store.
 pub struct OrchestrationService {
     store: workflow_store::WorkflowStore,
-    pub(crate) spend: Arc<rushdino_agent::spend::SpendLedger>,
     pub(crate) safety: Arc<rushdino_agent::safety::Safety>,
     operator_id: Option<String>,
     graph_ownership: Option<Arc<activation::DispatchOwnership>>,
@@ -88,16 +75,8 @@ impl OrchestrationService {
             )
             .await?,
         );
-        let spend = Arc::new(rushdino_agent::spend::SpendLedger::new(
-            pool.clone(),
-            config.limits.clone(),
-            crate::usage_pricing::usage_cost_usd,
-            safety.kill_switch.clone(),
-        ));
-        spend.set_experiment_limits(&config.experiments);
         let service = Self {
-            store: workflow_store::WorkflowStore::new(pool.clone()).with_spend(spend.clone()),
-            spend,
+            store: workflow_store::WorkflowStore::new(pool.clone()),
             safety,
             operator_id,
             graph_ownership,

@@ -24,7 +24,7 @@ async fn claim(store: &WorkflowStore) -> Result<Option<GraphLaunch>, StoreError>
     let Some(candidate) = store.graph_ready(&std::collections::HashSet::new()).await? else {
         return Ok(None);
     };
-    store.graph_claim(candidate, None).await
+    store.graph_claim(candidate).await
 }
 
 #[tokio::test]
@@ -52,10 +52,10 @@ async fn selection_does_not_claim_and_stale_candidates_cannot_reserve() {
         .unwrap();
     let selected = store.graph_get("owner-a", &work).await.unwrap();
     assert!(selected["attempts"].as_array().unwrap().is_empty());
-    let launch = store.graph_claim(first, None).await.unwrap().unwrap();
-    assert!(store.graph_claim(duplicate, None).await.unwrap().is_none());
+    let launch = store.graph_claim(first).await.unwrap().unwrap();
+    assert!(store.graph_claim(duplicate).await.unwrap().is_none());
     store
-        .graph_finish(&launch, Ok(("evidence".into(), Some((10, 2)))), false)
+        .graph_finish(&launch, Ok("evidence".into()), false)
         .await
         .unwrap();
     let ready = store
@@ -73,12 +73,9 @@ async fn selection_does_not_claim_and_stale_candidates_cannot_reserve() {
     )
     .await
     .unwrap();
-    assert!(store.graph_claim(ready, None).await.unwrap().is_none());
+    assert!(store.graph_claim(ready).await.unwrap().is_none());
     let paused = store.graph_get("owner-a", &work).await.unwrap();
     assert_eq!(paused["attempts"].as_array().unwrap().len(), 1);
-    let budget = store.budget_summary("owner-a", &work).await.unwrap();
-    assert_eq!(budget["attemptsConsumed"], 1, "{budget}");
-    assert_eq!(budget["activeProcesses"], 0, "{budget}");
 }
 
 fn graph() -> WorkflowGraph {
@@ -305,7 +302,7 @@ async fn fork_join_dispatch_waits_for_all_inputs_and_finishes_with_verification(
     assert_eq!(collect.node.id, "collect");
     assert_eq!(collect.inputs["outputs"], json!({}));
     store
-        .graph_finish(&collect, Ok(("source notes".into(), Some((10, 0)))), false)
+        .graph_finish(&collect, Ok("source notes".into()), false)
         .await
         .unwrap();
 
@@ -318,12 +315,12 @@ async fn fork_join_dispatch_waits_for_all_inputs_and_finishes_with_verification(
     assert_eq!(left.inputs["outputs"]["source-notes"], "source notes");
     assert_eq!(right.inputs["outputs"]["source-notes"], "source notes");
     store
-        .graph_finish(&left, Ok(("left details".into(), Some((12, 0)))), false)
+        .graph_finish(&left, Ok("left details".into()), false)
         .await
         .unwrap();
     assert!(claim(&store).await.unwrap().is_none());
     store
-        .graph_finish(&right, Ok(("right details".into(), Some((12, 0)))), false)
+        .graph_finish(&right, Ok("right details".into()), false)
         .await
         .unwrap();
 
@@ -335,11 +332,7 @@ async fn fork_join_dispatch_waits_for_all_inputs_and_finishes_with_verification(
         "right details"
     );
     store
-        .graph_finish(
-            &synthesize,
-            Ok(("combined evidence".into(), Some((15, 0)))),
-            false,
-        )
+        .graph_finish(&synthesize, Ok("combined evidence".into()), false)
         .await
         .unwrap();
 
@@ -355,7 +348,7 @@ async fn fork_join_dispatch_waits_for_all_inputs_and_finishes_with_verification(
     })
     .to_string();
     store
-        .graph_finish(&verify, Ok((result, Some((5, 0)))), false)
+        .graph_finish(&verify, Ok(result), false)
         .await
         .unwrap();
     let finished = store.graph_get("owner-a", &work).await.unwrap();
@@ -417,7 +410,7 @@ async fn pause_stops_dispatch_and_cancel_waits_for_the_running_attempt() {
     assert!(claim(&store).await.unwrap().is_none());
 
     store
-        .graph_finish(&launch, Ok(("source notes".into(), Some((10, 0)))), false)
+        .graph_finish(&launch, Ok("source notes".into()), false)
         .await
         .unwrap();
     let cancelled = store.graph_get("owner-a", &work).await.unwrap();
@@ -426,7 +419,7 @@ async fn pause_stops_dispatch_and_cancel_waits_for_the_running_attempt() {
 }
 
 #[tokio::test]
-async fn crash_recovery_keeps_unknown_attempt_and_its_budget_hold() {
+async fn crash_recovery_keeps_the_unknown_attempt() {
     let (_home, pool, store) = setup().await;
     let (work, _, created) = create_graph(&store, graph()).await;
     transition(
@@ -447,20 +440,8 @@ async fn crash_recovery_keeps_unknown_attempt_and_its_budget_hold() {
             .fetch_one(&pool)
             .await
             .unwrap();
-    let reservation_status: String = sqlx::query_scalar(
-        "SELECT status FROM work_budget_ledger WHERE work_id=? AND reservation_id=?",
-    )
-    .bind(&work)
-    .bind(&launch.attempt_id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
     let recovered = store.graph_get("owner-a", &work).await.unwrap();
-    let budget = store.budget_summary("owner-a", &work).await.unwrap();
     assert_eq!(attempt_status, "unknown");
-    assert_eq!(reservation_status, "unknown");
-    assert_eq!(budget["tokensReserved"], NODE_TOKEN_LIMIT);
-    assert_eq!(budget["tokensUnknown"], true);
     assert_eq!(recovered["state"], "unknown");
     assert_eq!(recovered["reason"], "interrupted_node");
 }
@@ -518,8 +499,8 @@ async fn graph_get_is_owner_scoped_and_list_does_not_leak_other_owners() {
 }
 
 #[tokio::test]
-async fn cancellation_preflight_releases_budget_and_preserves_cancel() {
-    let (_home, pool, store) = setup().await;
+async fn cancellation_preflight_preserves_cancel() {
+    let (_home, _pool, store) = setup().await;
     let (work, _, created) = create_graph(&store, graph()).await;
     transition(
         &store,
@@ -549,13 +530,6 @@ async fn cancellation_preflight_releases_budget_and_preserves_cancel() {
         store.graph_get("owner-a", &work).await.unwrap()["state"],
         "cancelled"
     );
-    let status: String =
-        sqlx::query_scalar("SELECT status FROM work_budget_ledger WHERE reservation_id=?")
-            .bind(&launch.attempt_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert_eq!(status, "released");
 }
 
 #[tokio::test]
@@ -575,16 +549,12 @@ async fn failed_verifier_retry_is_bounded_and_deadline_cannot_be_revived() {
     .unwrap();
     let first = claim(&store).await.unwrap().unwrap();
     store
-        .graph_finish(&first, Ok(("evidence".into(), Some((10, 0)))), false)
+        .graph_finish(&first, Ok("evidence".into()), false)
         .await
         .unwrap();
     let verifier = claim(&store).await.unwrap().unwrap();
     store
-        .graph_finish(
-            &verifier,
-            Ok(("not valid evidence".into(), Some((10, 0)))),
-            false,
-        )
+        .graph_finish(&verifier, Ok("not valid evidence".into()), false)
         .await
         .unwrap();
     let failed = store.graph_get("owner-a", &work).await.unwrap();
@@ -607,10 +577,7 @@ async fn failed_verifier_retry_is_bounded_and_deadline_cannot_be_revived() {
         .unwrap();
     assert!(claim(&store).await.unwrap().is_none());
     let output=json!({"passed":true,"criteria":[{"criterion":"Cover the supplied evidence","passed":true,"evidence":[{"nodeId":"collect","quote":"evidence"}]},{"criterion":"State a supported conclusion","passed":true,"evidence":[{"nodeId":"collect","quote":"evidence"}]}],"summary":"summary"}).to_string();
-    store
-        .graph_finish(&retry, Ok((output, Some((10, 0)))), false)
-        .await
-        .unwrap();
+    store.graph_finish(&retry, Ok(output), false).await.unwrap();
     let ended = store.graph_get("owner-a", &work).await.unwrap();
     assert_eq!(ended["state"], "failed");
     assert_eq!(ended["reason"], "deadline_expired");
@@ -724,10 +691,6 @@ async fn operator_can_discard_unknown_content_result_without_erasing_usage() {
         .as_array()
         .unwrap()
         .contains(&json!("retry")));
-    let budget = store.budget_summary("owner-a", &work).await.unwrap();
-    assert_eq!(budget["tokensReserved"], NODE_TOKEN_LIMIT);
-    assert_eq!(budget["tokensUnknown"], true);
-    assert_eq!(budget["activeProcesses"], 0);
 }
 
 #[tokio::test]
@@ -866,15 +829,13 @@ async fn workflow_delete_hides_terminal_work_and_preserves_accounting_and_chat_h
         .unwrap()
         .contains(&json!("delete")));
 
-    let history_before: (i64, i64, i64, i64, i64) = sqlx::query_as(
+    let history_before: (i64, i64, i64, i64) = sqlx::query_as(
         "SELECT \
             (SELECT COUNT(*) FROM work_command_receipts WHERE work_id=?), \
             (SELECT COUNT(*) FROM workflow_revisions WHERE work_id=?), \
             (SELECT COUNT(*) FROM workflow_attempts WHERE work_id=?), \
-            (SELECT COUNT(*) FROM work_budget_ledger WHERE work_id=?), \
             (SELECT COUNT(*) FROM work_events WHERE work_id=?)",
     )
-    .bind(&work)
     .bind(&work)
     .bind(&work)
     .bind(&work)
@@ -882,7 +843,7 @@ async fn workflow_delete_hides_terminal_work_and_preserves_accounting_and_chat_h
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert!(history_before.2 > 0 && history_before.3 > 0);
+    assert!(history_before.2 > 0);
 
     store
         .graph_delete(
@@ -909,15 +870,13 @@ async fn workflow_delete_hides_terminal_work_and_preserves_accounting_and_chat_h
             .code(),
         "not_found"
     );
-    let history_after: (i64, i64, i64, i64, i64) = sqlx::query_as(
+    let history_after: (i64, i64, i64, i64) = sqlx::query_as(
         "SELECT \
             (SELECT COUNT(*) FROM work_command_receipts WHERE work_id=?), \
             (SELECT COUNT(*) FROM workflow_revisions WHERE work_id=?), \
             (SELECT COUNT(*) FROM workflow_attempts WHERE work_id=?), \
-            (SELECT COUNT(*) FROM work_budget_ledger WHERE work_id=?), \
             (SELECT COUNT(*) FROM work_events WHERE work_id=?)",
     )
-    .bind(&work)
     .bind(&work)
     .bind(&work)
     .bind(&work)
@@ -928,8 +887,7 @@ async fn workflow_delete_hides_terminal_work_and_preserves_accounting_and_chat_h
     assert_eq!(history_after.0, history_before.0);
     assert_eq!(history_after.1, history_before.1);
     assert_eq!(history_after.2, history_before.2);
-    assert_eq!(history_after.3, history_before.3);
-    assert_eq!(history_after.4, history_before.4 + 1);
+    assert_eq!(history_after.3, history_before.3 + 1);
     assert_eq!(
         sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM messages WHERE id='message-a'")
             .fetch_one(&pool)
@@ -1062,7 +1020,7 @@ async fn claim_script(store: &WorkflowStore) -> GraphLaunch {
         .await
         .unwrap()
         .unwrap();
-    store.graph_claim(candidate, None).await.unwrap().unwrap()
+    store.graph_claim(candidate).await.unwrap().unwrap()
 }
 
 #[tokio::test]
@@ -1085,7 +1043,7 @@ async fn rejected_script_validation_is_durable_and_blocks_dependent_nodes() {
         .unwrap());
     assert_eq!(
         store
-            .graph_finish(&launch, Ok((candidate.into(), Some((0, 0)))), false)
+            .graph_finish(&launch, Ok(candidate.into()), false)
             .await
             .unwrap(),
         Some("failed")
@@ -1113,10 +1071,6 @@ async fn script_success_requires_a_persisted_matching_validator_report_and_runs_
 
     let source = claim_script(&store).await;
     assert_eq!(source.node.id, "source");
-    assert_eq!(
-        store.budget_summary("owner-a", &work).await.unwrap()["tokensReserved"],
-        0
-    );
     let candidate = r#"{"value":"candidate output"}"#;
     let report = node_validation_report(
         "The source output is a typed object.",
@@ -1130,7 +1084,7 @@ async fn script_success_requires_a_persisted_matching_validator_report_and_runs_
         .unwrap());
     assert_eq!(
         store
-            .graph_finish(&source, Ok((candidate.into(), Some((0, 0)))), false)
+            .graph_finish(&source, Ok(candidate.into()), false)
             .await
             .unwrap(),
         Some("succeeded")
@@ -1150,11 +1104,7 @@ async fn script_success_requires_a_persisted_matching_validator_report_and_runs_
         .await
         .unwrap());
     store
-        .graph_finish(
-            &consumer,
-            Ok((consumer_candidate.into(), Some((0, 0)))),
-            false,
-        )
+        .graph_finish(&consumer, Ok(consumer_candidate.into()), false)
         .await
         .unwrap();
 
@@ -1177,7 +1127,7 @@ async fn script_success_requires_a_persisted_matching_validator_report_and_runs_
     })
     .to_string();
     store
-        .graph_finish(&verify, Ok((verdict, Some((0, 0)))), false)
+        .graph_finish(&verify, Ok(verdict), false)
         .await
         .unwrap();
 
@@ -1213,7 +1163,7 @@ async fn task_batch_verifier_receives_only_validated_prior_outputs_with_batch_na
         .await
         .unwrap());
     store
-        .graph_finish(&source, Ok((prior_source.into(), Some((0, 0)))), false)
+        .graph_finish(&source, Ok(prior_source.into()), false)
         .await
         .unwrap();
     let consumer = claim_script(&store).await;
@@ -1232,7 +1182,7 @@ async fn task_batch_verifier_receives_only_validated_prior_outputs_with_batch_na
         .await
         .unwrap());
     store
-        .graph_finish(&consumer, Ok((prior_consumer.into(), Some((0, 0)))), false)
+        .graph_finish(&consumer, Ok(prior_consumer.into()), false)
         .await
         .unwrap();
     let prior_verifier = claim_script(&store).await;
@@ -1305,7 +1255,7 @@ async fn task_batch_verifier_receives_only_validated_prior_outputs_with_batch_na
             .await
             .unwrap());
         store
-            .graph_finish(&launch, Ok((candidate.into(), Some((0, 0)))), false)
+            .graph_finish(&launch, Ok(candidate.into()), false)
             .await
             .unwrap();
     }
@@ -1331,7 +1281,7 @@ async fn task_batch_verifier_receives_only_validated_prior_outputs_with_batch_na
     .to_string();
     assert_eq!(
         store
-            .graph_finish(&verifier, Ok((verdict, Some((0, 0)))), false)
+            .graph_finish(&verifier, Ok(verdict), false)
             .await
             .unwrap(),
         Some("succeeded")
@@ -1361,7 +1311,7 @@ async fn graph_finish_cannot_bypass_script_validation_or_change_its_candidate() 
         .unwrap());
     assert_eq!(
         store
-            .graph_finish(&launch, Ok((changed_candidate.into(), Some((0, 0)))), false)
+            .graph_finish(&launch, Ok(changed_candidate.into()), false)
             .await
             .unwrap(),
         Some("failed")
@@ -1381,7 +1331,7 @@ async fn script_candidate_without_a_durable_validator_report_cannot_succeed() {
 
     assert_eq!(
         store
-            .graph_finish(&launch, Ok((candidate.into(), Some((0, 0)))), false)
+            .graph_finish(&launch, Ok(candidate.into()), false)
             .await
             .unwrap(),
         Some("failed")
@@ -1538,67 +1488,32 @@ async fn task_cancellation_fences_an_already_selected_script_candidate() {
         .execute(&pool)
         .await
         .unwrap();
-    assert!(store.graph_claim(candidate, None).await.unwrap().is_none());
+    assert!(store.graph_claim(candidate).await.unwrap().is_none());
     assert!(
         store.graph_get("owner-a", &work).await.unwrap()["attempts"]
             .as_array()
             .unwrap()
             .is_empty(),
-        "cancellation must stop admission before any attempt or reservation is created"
+        "cancellation must stop admission before any attempt is created"
     );
 }
 
-fn per_token_price(_: &str, _: &str, prompt: u64, completion: u64) -> Option<f64> {
-    Some((prompt + completion) as f64 / 1_000_000.0)
-}
-
-async fn spend_ledger(pool: &sqlx::SqlitePool) -> rushdino_agent::spend::SpendLedger {
-    rushdino_agent::spend::SpendLedger::new(
-        pool.clone(),
-        rushdino_common::config::LimitsConfig::default(),
-        per_token_price,
-        std::sync::Arc::new(
-            rushdino_agent::safety::KillSwitch::load(pool.clone())
-                .await
-                .unwrap(),
-        ),
-    )
-}
-
-fn priced_call(
-    id: &str,
-    origin: rushdino_agent::spend::Origin,
-    source: &str,
-    tokens: u64,
-) -> rushdino_agent::spend::SpendRequest {
-    rushdino_agent::spend::SpendRequest {
-        reservation_id: id.into(),
-        origin,
-        source_id: Some(source.into()),
-        provider: "openai".into(),
-        model: "priced".into(),
-        subscription: false,
-        prompt_tokens: tokens,
-        completion_tokens: 0,
-    }
-}
-
-async fn settle_tokens(spend: &rushdino_agent::spend::SpendLedger, id: &str, tokens: u64) {
-    spend
-        .settle(
-            id,
-            rushdino_agent::spend::Settlement::Finished {
-                usage: Some((tokens, 0)),
-            },
-        )
-        .await
-        .unwrap();
-}
-
 #[tokio::test]
-async fn workflow_reservations_are_not_capped_by_tokens() {
+async fn workflow_attempt_limit_counts_recorded_attempts() {
     let (_home, pool, store) = setup().await;
     let (work, _, created) = create_graph(&store, graph()).await;
+    sqlx::raw_sql("DROP TRIGGER works_admission_immutable")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE works SET budget_limits_json=json_set(budget_limits_json,'$.max_attempts',1) \
+         WHERE work_id=?",
+    )
+    .bind(&work)
+    .execute(&pool)
+    .await
+    .unwrap();
     transition(
         &store,
         "owner-a",
@@ -1608,65 +1523,59 @@ async fn workflow_reservations_are_not_capped_by_tokens() {
     )
     .await
     .unwrap();
-    let mut tx = pool.begin().await.unwrap();
-    for index in 0..8 {
-        let request = super::super::ReservationRequest {
-            reservation_id: format!("session-{index}"),
-            kind: "graph_node".into(),
-            tokens: 1_048_576,
-            estimated_cost_usd: None,
-            process_slots: 0,
-            planning: false,
-            deadline: chrono::Utc::now() + chrono::Duration::seconds(60),
-        };
-        super::super::ledger::reserve_tx(&mut tx, "owner-a", &work, &request)
-            .await
-            .unwrap();
-    }
+    let first = claim(&store).await.unwrap().unwrap();
+    store
+        .graph_finish(&first, Err("provider failed".into()), false)
+        .await
+        .unwrap();
+    let failed = store.graph_get("owner-a", &work).await.unwrap();
+    assert_eq!(failed["reason"], "node_failed", "{failed}");
+    transition(
+        &store,
+        "owner-a",
+        &work,
+        GraphAction::Retry,
+        failed["workflowVersion"].as_u64().unwrap(),
+    )
+    .await
+    .unwrap();
+    assert!(claim(&store).await.unwrap().is_none());
+    let detail = store.graph_get("owner-a", &work).await.unwrap();
+    assert_eq!(detail["state"], "failed", "{detail}");
+    assert_eq!(detail["reason"], "attempt_limit_reached", "{detail}");
+    assert_eq!(detail["attempts"].as_array().unwrap().len(), 1);
 }
 
 #[tokio::test]
-async fn priced_task_and_workflow_calls_are_metered_without_a_usd_budget() {
-    use rushdino_agent::spend::{Decision, Origin};
+async fn workflow_spent_usd_sums_its_trace_span_costs() {
     let (_home, pool, store) = setup().await;
     let (work, _, _) = create_graph(&store, graph()).await;
-    let at = now_rfc3339_millis();
-    sqlx::query("INSERT INTO tasks (task_id,owner_id,create_command_id,create_payload_digest,version,title,request,criteria_json,project_id,state,created_at,updated_at) VALUES ('task-a','owner-a','create-a','digest',1,'Title','Request','[]','project-a','running',?,?)")
-        .bind(&at).bind(&at).execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO task_phases (phase_id,owner_id,task_id,ordinal,workflow_id,state,created_at,updated_at) VALUES ('phase-a','owner-a','task-a',0,?,'running',?,?)")
-        .bind(&work).bind(&at).bind(&at).execute(&pool).await.unwrap();
-    let spend = spend_ledger(&pool).await;
-
-    for (id, origin, source, tokens) in [
-        ("planner", Origin::Task, "task-a", 600_000),
-        ("node", Origin::WorkflowNode, work.as_str(), 300_000),
-        ("replan", Origin::Task, "task-a", 200_000),
-        ("next-node", Origin::WorkflowNode, work.as_str(), 200_000),
-    ] {
-        let call = priced_call(id, origin, source, tokens);
-        assert_eq!(spend.reserve(&call).await.unwrap(), Decision::Allow, "{id}");
-        settle_tokens(&spend, id, tokens).await;
+    for (span, cost) in [("call-a", 300_000), ("call-b", 200_000)] {
+        sqlx::query(
+            "INSERT INTO trace_spans (span_id,trace_id,kind,name,status,workflow_id,cost_micro_usd, \
+             started_at,created_at) VALUES (?,'trace','llm_call','llm_call','ok',?,?,'t','t')",
+        )
+        .bind(span)
+        .bind(&work)
+        .bind(cost)
+        .execute(&pool)
+        .await
+        .unwrap();
     }
     let detail = store.graph_get("owner-a", &work).await.unwrap();
     assert_eq!(detail["spentUsd"], 0.5, "{detail}");
     assert!(detail.get("budgetUsd").is_none(), "{detail}");
-    let settled: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM spend_ledger WHERE status='completed' AND actual_cost_micro_usd > 0",
-    )
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(settled, 4);
 }
 
 #[test]
-fn stored_budget_snapshots_with_token_ceilings_still_decode() {
+fn stored_limit_snapshots_with_removed_budget_fields_still_decode() {
     let stored = json!({
         "id": "workflow_default", "max_attempts": 128, "max_tokens": 4_194_304,
         "max_wall_time_seconds": 86_400, "max_planning_attempts": 1,
         "max_active_processes": 4, "max_workflow_nodes": 32, "max_output_bytes": 65_536,
-        "max_artifact_bytes": 2_097_152
+        "max_artifact_bytes": 2_097_152, "max_cost_usd": 5.0
     });
-    let budget: rushdino_common::PilotBudget = serde_json::from_value(stored).unwrap();
-    assert_eq!(budget.max_tokens, 4_194_304);
+    let limits: rushdino_common::WorkflowLimits = serde_json::from_value(stored).unwrap();
+    assert_eq!(limits.max_attempts, 128);
+    assert_eq!(limits.max_workflow_nodes, 32);
 }

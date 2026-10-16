@@ -22,8 +22,6 @@ export type TaskSummary = {
   projectId: string;
   preferredProcessId: string | null;
   workflowSelection: WorkflowSelection;
-  /** USD its priced model calls have used, or still hold while in flight. */
-  spentUsd?: number;
   state: TaskState;
   reason: string | null;
   result: string | null;

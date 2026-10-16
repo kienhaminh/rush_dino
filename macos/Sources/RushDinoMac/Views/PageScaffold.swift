@@ -101,14 +101,12 @@ struct Breadcrumb: View {
     }
 }
 
-/// Right side of a page header: today's spend, the master switch, and on the chat pages the Dino settings
-/// toggle (the panel shows the spend there).
+/// Right side of a page header: the master switch, and on the chat pages the Dino settings toggle.
 struct HeaderStatus: View {
     @Bindable var store: AppStore
 
     var body: some View {
         HStack(spacing: 4) {
-            if !store.showsChat, store.limitsToday?.global != nil { SpendIndicator(store: store) }
             MasterSwitchButton(store: store)
             BackgroundWorkToggle(store: store)
             if store.showsChat { DinoPanelToggle(store: store) }

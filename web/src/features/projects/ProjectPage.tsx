@@ -410,31 +410,6 @@ export function ProjectPage() {
                     <aside className="project-rail">
                       <section className="project-rail-section">
                         <div className="project-section-heading">
-                          <h2>Daily cap</h2>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            className="project-section-action"
-                            onClick={() => setEditing(true)}
-                          >
-                            Edit
-                          </Button>
-                        </div>
-                        <div className="project-cap-value">
-                          {project.dailyUsdCap == null
-                            ? "No project override"
-                            : `$${project.dailyUsdCap.toFixed(2)} per day`}
-                        </div>
-                        <p className="project-rail-note">
-                          {project.dailyUsdCap == null
-                            ? "Uses the global project limit."
-                            : "Project spend limit."}
-                        </p>
-                      </section>
-
-                      <section className="project-rail-section">
-                        <div className="project-section-heading">
                           <h2>Folders</h2>
                           {project.folders.length ? (
                             <span className="project-section-count">

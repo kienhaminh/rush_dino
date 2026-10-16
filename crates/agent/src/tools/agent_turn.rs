@@ -45,11 +45,11 @@ pub(crate) async fn run_agent_turn(
     ctx: &AgentTurnCtx,
     conversation_id: &str,
     input: &str,
-    origin: crate::spend::Origin,
+    purpose: Purpose,
     span: SpanStart<'_>,
 ) -> Result<ChatResponse> {
     let trace = ctx.spans.nested(span);
-    let result = run_agent_turn_traced(ctx, conversation_id, input, origin, trace.clone()).await;
+    let result = run_agent_turn_traced(ctx, conversation_id, input, purpose, trace.clone()).await;
     match &result {
         Ok(response) => trace.finish_ok(Some(&response.content)),
         Err(error) => trace.finish_error(Some(&error.to_string())),
@@ -61,7 +61,7 @@ pub(crate) async fn run_agent_turn_traced(
     ctx: &AgentTurnCtx,
     conversation_id: &str,
     input: &str,
-    origin: crate::spend::Origin,
+    purpose: Purpose,
     trace: Arc<crate::tracing::TraceContext>,
 ) -> Result<ChatResponse> {
     let ctx = AgentTurnCtx {
@@ -73,7 +73,7 @@ pub(crate) async fn run_agent_turn_traced(
         Some(crate::project_scope::of_conversation(
             conversation.project_id,
         )),
-        run_scoped_agent_turn(&ctx, conversation_id, input, origin, trace),
+        run_scoped_agent_turn(&ctx, conversation_id, input, purpose, trace),
     )
     .await
 }
@@ -82,7 +82,7 @@ async fn run_scoped_agent_turn(
     ctx: &AgentTurnCtx,
     conversation_id: &str,
     input: &str,
-    origin: crate::spend::Origin,
+    purpose: Purpose,
     trace: Arc<crate::tracing::TraceContext>,
 ) -> Result<ChatResponse> {
     let registry = ctx
@@ -132,31 +132,22 @@ async fn run_scoped_agent_turn(
         ..parent_ctx
     };
     trace.bind_epoch(&epoch.id);
-    let purpose = match origin {
-        crate::spend::Origin::Cron => Purpose::Cron,
-        crate::spend::Origin::Inbox => Purpose::Inbox,
-        _ => Purpose::AgentTurn,
-    };
-    let result = crate::spend::rescope(
-        origin,
-        Some(conversation_id.to_owned()),
-        with_tool_execution_context(
-            tool_ctx,
-            crate::tracing::purpose::within(
-                purpose,
-                Box::pin(run_react_loop(
-                    ctx.provider.clone(),
-                    registry,
-                    session_ctx.clone(),
-                    messages,
-                    &ctx.config,
-                    None,
-                    None,
-                    Some(&trace),
-                )),
-            ),
+    let result = crate::safety::guarded::nested_killable(with_tool_execution_context(
+        tool_ctx,
+        crate::tracing::purpose::within(
+            purpose,
+            Box::pin(run_react_loop(
+                ctx.provider.clone(),
+                registry,
+                session_ctx.clone(),
+                messages,
+                &ctx.config,
+                None,
+                None,
+                Some(&trace),
+            )),
         ),
-    )
+    ))
     .await;
     let (response, all_messages, _timing) = result?;
     ctx.conversation

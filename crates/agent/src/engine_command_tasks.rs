@@ -7,7 +7,6 @@ use crate::{
     engine::AssistantRunJob,
     engine_bootstrap::title_from,
     runtime::{AgentRuntime, AssistantRunParams, RunOriginMetadata, RunSnapshot},
-    spend::{self, Decision, Origin},
 };
 
 impl crate::engine::AgentEngine {
@@ -79,17 +78,5 @@ impl crate::engine::AgentEngine {
     /// The conversation's current Epoch, bound now if it has none.
     pub async fn pin_conversation_epoch(&self, conversation_id: &str) -> Result<String> {
         Ok(self.conversation_epoch(conversation_id).await?.id)
-    }
-
-    /// Whether a task in `project` may start under the global and Project caps.
-    pub async fn task_spend_decision(&self, project: &str) -> Result<Decision> {
-        let metering = self.spend.metering(
-            spend::provider_label(&self.provider),
-            self.provider.model(),
-            self.provider.subscription_auth(),
-        );
-        self.spend
-            .check_project(Origin::Task, metering, project)
-            .await
     }
 }

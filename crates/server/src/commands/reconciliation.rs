@@ -310,22 +310,7 @@ impl CommandHandler for Reconcile {
             "stopReason": row.get::<Option<String>, _>("stop_reason"),
             "stopEvidence": parse("stop_evidence"),
         });
-        let held = sqlx::query(
-            "SELECT COUNT(*) AS n, COALESCE(SUM(estimated_cost_micro_usd), 0) AS cost, \
-             COALESCE(SUM(estimated_tokens), 0) AS tokens FROM spend_ledger \
-             WHERE origin = 'task' AND source_id = ? AND status IN ('reserved', 'unknown')",
-        )
-        .bind(&task_id)
-        .fetch_one(pool)
-        .await
-        .map_err(store_error)?;
-        let cost = json!({
-            "processUsage": "not metered",
-            "heldReservations": held.get::<i64, _>("n"),
-            "heldEstimatedCostMicroUsd": held.get::<i64, _>("cost"),
-            "heldEstimatedTokens": held.get::<i64, _>("tokens"),
-            "treatment": "task spend without settled usage stays held at its reserved estimate",
-        });
+        let cost = json!({"processUsage": "not metered"});
         let resulting = if args.disposition == Disposition::ConfirmedSuccess {
             "succeeded"
         } else {

@@ -90,16 +90,16 @@ impl WorkflowStore {
             }
             _ => {}
         }
-        let active_reservation: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM work_budget_ledger \
-             WHERE owner_id=? AND work_id=? AND status IN ('reserved','unknown'))",
+        let active_attempt: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM workflow_attempts \
+             WHERE owner_id=? AND work_id=? AND status IN ('running','unknown'))",
         )
         .bind(owner)
         .bind(work)
         .fetch_one(&mut *tx)
         .await?;
         if !pending
-            && !active_reservation
+            && !active_attempt
             && ((state == "queued" && reason == "draft")
                 || matches!(state.as_str(), "completed" | "failed" | "cancelled"))
         {
@@ -191,10 +191,10 @@ impl WorkflowStore {
                 .bind(work)
                 .fetch_optional(&mut *tx)
                 .await?;
-        let spent_micros: i64 = sqlx::query_scalar(concat!(
-            spent_micros_sum!(),
-            "origin='workflow_node' AND source_id=?"
-        ))
+        // Estimated cost of the Workflow's retained llm_call spans.
+        let spent_micros: i64 = sqlx::query_scalar(
+            "SELECT COALESCE(SUM(cost_micro_usd),0) FROM trace_spans WHERE workflow_id=?",
+        )
         .bind(work)
         .fetch_one(&mut *tx)
         .await?;

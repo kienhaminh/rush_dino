@@ -77,7 +77,6 @@ struct ProjectOverviewTab: View {
 
     private var rail: some View {
         VStack(alignment: .leading, spacing: 26) {
-            ProjectCapsSection(store: store, project: project)
             ProjectFoldersSection(store: store, project: project)
         }
     }

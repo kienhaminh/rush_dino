@@ -106,11 +106,9 @@ pub async fn run_react_loop(
         trace_id,
         trace,
         total_usage: None,
-        reported_usage: None,
-        reported_usage_complete: true,
     };
     let tool_events = event_tx.as_ref();
-    let (response, messages, timing, _) = drive(
+    let (response, messages, timing) = drive(
         &provider,
         registry,
         session_ctx,
@@ -121,44 +119,6 @@ pub async fn run_react_loop(
     )
     .await?;
     Ok((response, messages, timing))
-}
-
-/// Runs a regular ReAct session whose provider calls are metered one by one.
-///
-/// The returned usage is `None` unless every provider call reported its usage.
-pub(crate) async fn run_react_loop_bounded(
-    provider: Arc<Provider>,
-    registry: Arc<ToolRegistry>,
-    session_ctx: Arc<SessionToolContext>,
-    messages: Vec<Message>,
-    config: &AgentConfig,
-    trace_id: Option<&str>,
-    trace: Option<&std::sync::Arc<crate::tracing::TraceContext>>,
-) -> Result<(
-    ChatResponse,
-    Vec<Message>,
-    Vec<ToolTimingRecord>,
-    Option<(u64, u64)>,
-)> {
-    let turns = ModelTurns {
-        provider: &provider,
-        delivery: Delivery::Blocking,
-        trace_id,
-        trace,
-        total_usage: None,
-        reported_usage: None,
-        reported_usage_complete: true,
-    };
-    drive(
-        &provider,
-        registry,
-        session_ctx,
-        messages,
-        config,
-        None,
-        turns,
-    )
-    .await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -178,11 +138,9 @@ pub async fn run_react_loop_streaming(
         trace_id,
         trace,
         total_usage: None,
-        reported_usage: None,
-        reported_usage_complete: true,
     };
     let tool_events = Some(&event_tx);
-    let (response, messages, timing, _) = drive(
+    let (response, messages, timing) = drive(
         &provider,
         registry,
         session_ctx,
@@ -203,12 +161,7 @@ async fn drive(
     config: &AgentConfig,
     tool_events: Option<&mpsc::Sender<StreamingEvent>>,
     mut turns: ModelTurns<'_>,
-) -> Result<(
-    ChatResponse,
-    Vec<Message>,
-    Vec<ToolTimingRecord>,
-    Option<(u64, u64)>,
-)> {
+) -> Result<(ChatResponse, Vec<Message>, Vec<ToolTimingRecord>)> {
     let trace = turns.trace;
     let (registry, session_ctx) = session_ctx.for_turn(&registry);
     if config.tool_selection == rushdino_common::config::ToolSelection::Jev {
@@ -276,7 +229,6 @@ async fn drive(
                 response,
                 completion_transcript(messages, archived),
                 all_timing,
-                turns.reported_usage(),
             ));
         }
 
@@ -346,7 +298,6 @@ async fn drive(
         response,
         completion_transcript(messages, archived),
         all_timing,
-        turns.reported_usage(),
     ))
 }
 
@@ -400,7 +351,3 @@ fn build_chat_request(
     crate::runtime_context::add_current_time(&mut req);
     req
 }
-
-#[cfg(test)]
-#[path = "react_loop_tests.rs"]
-mod tests;

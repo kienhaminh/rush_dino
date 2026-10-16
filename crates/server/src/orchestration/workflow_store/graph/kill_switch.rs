@@ -1,7 +1,6 @@
-use super::super::{budget_settlement, ReservationSettlement, WorkflowStore};
-use super::dispatch::{system_pause, uses_model_tokens, KILLED};
+use super::super::WorkflowStore;
+use super::dispatch::{system_pause, KILLED};
 use super::*;
-use rushdino_agent::spend::{Settlement, SpendLedger};
 use serde_json::json;
 
 impl WorkflowStore {
@@ -49,17 +48,15 @@ impl WorkflowStore {
             .collect())
     }
 
-    /// Closes an attempt the kill switch aborted; spend stays held and the Workflow state is unchanged.
+    /// Closes an attempt the kill switch aborted; the Workflow state is unchanged.
     pub(crate) async fn graph_killed(&self, launch: &GraphLaunch) -> Result<(), StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         close_killed_tx(
             &mut tx,
-            self.spend.as_deref(),
             &launch.owner,
             &launch.workflow_id,
             &launch.attempt_id,
             &launch.node.id,
-            uses_model_tokens(&launch.node),
         )
         .await?;
         tx.commit().await?;
@@ -69,12 +66,10 @@ impl WorkflowStore {
 
 pub(super) async fn close_killed_tx(
     tx: &mut Transaction<'_, Sqlite>,
-    spend: Option<&SpendLedger>,
     owner: &str,
     workflow: &str,
     attempt: &str,
     node: &str,
-    settle_spend: bool,
 ) -> Result<(), StoreError> {
     let at = now_rfc3339_millis();
     let changed = sqlx::query("UPDATE workflow_attempts SET status='failed',error=?,completed_at=? WHERE attempt_id=? AND owner_id=? AND status='running'")
@@ -86,13 +81,6 @@ pub(super) async fn close_killed_tx(
         .await?;
     if changed.rows_affected() == 0 {
         return Ok(());
-    }
-    budget_settlement::settle_tx(tx, owner, workflow, attempt, ReservationSettlement::Unknown)
-        .await?;
-    if settle_spend {
-        if let Some(spend) = spend {
-            spend.settle_tx(tx, attempt, Settlement::Unknown).await?;
-        }
     }
     events::bump_workflow(
         tx,

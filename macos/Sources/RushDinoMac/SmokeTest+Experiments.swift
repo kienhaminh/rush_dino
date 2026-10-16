@@ -66,9 +66,8 @@ func experimentsRoundTrip(_ api: APIClient) async throws {
     await model.run(input: "Edit the project", projectID: project.id, repeats: 1, api: api)
     try check(await MainActor.run { model.running != nil }, "run not queued: \(await MainActor.run { model.error ?? "" })")
     try check(await model.waitForRun(timeout: .seconds(60)), "Trials did not finish")
-    let (running, cap) = await MainActor.run { (model.running, model.experimentCap) }
+    let running = await MainActor.run { model.running }
     try check(running?.trials.allSatisfy { $0.status == .completed } == true, "Trials: \(running?.trials.map(\.status.label) ?? [])")
-    try check(cap?.scope == "experiment", "no experiment cap entry")
     await model.loadSelected(api: api)
 
     guard let input = await MainActor.run(body: { model.results?.inputs.first }) else {
@@ -117,7 +116,6 @@ func experimentsRoundTrip(_ api: APIClient) async throws {
                 "conflicts": .array(report.conflicts.map(JSONValue.string)),
                 "notesAfterApply": .string(notes ?? ""),
             ]),
-            "experimentCap": .object(["usedUsd": .number(cap?.usedUsd ?? 0), "capUsd": cap?.capUsd.map(JSONValue.number) ?? .null]),
             "providerRequests": .number(Double(mock.requests)),
         ])
         let encoder = JSONEncoder()

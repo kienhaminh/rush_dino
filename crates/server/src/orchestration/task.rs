@@ -269,10 +269,6 @@ impl OrchestrationService {
                 "updatedAt": phase.get::<String,_>("updated_at"),
             }));
         }
-        let spent_micros: i64 = sqlx::query_scalar(TASK_SPENT_MICROS)
-            .bind(id)
-            .fetch_one(self.store.pool())
-            .await?;
         let criteria: Value = serde_json::from_str(&row.get::<String, _>("criteria_json"))
             .map_err(|_| AppError::Agent("Stored Task criteria are invalid.".into()))?;
         Ok(json!({
@@ -284,7 +280,6 @@ impl OrchestrationService {
             "projectId": row.get::<String,_>("project_id"),
             "preferredProcessId": row.get::<Option<String>,_>("preferred_process_id"),
             "workflowSelection":row.get::<String,_>("workflow_selection"),
-            "spentUsd": spent_micros as f64 / 1_000_000.0,
             "state": row.get::<String,_>("state"),
             "reason": row.get::<Option<String>,_>("reason"),
             "result": row.get::<Option<String>,_>("result"),
@@ -897,15 +892,6 @@ fn check_version_state(
     }
     Ok(())
 }
-
-/// USD the Task's planner calls and the Workflows of its phases and batches
-/// have used, or still hold while a call is in flight.
-const TASK_SPENT_MICROS: &str = concat!(
-    spent_micros_sum!(),
-    "(origin='task' AND source_id=?1) OR (origin='workflow_node' AND source_id IN ( \
-       SELECT workflow_id FROM task_phases WHERE task_id=?1 AND workflow_id IS NOT NULL \
-       UNION SELECT workflow_id FROM task_script_batches WHERE task_id=?1))"
-);
 
 async fn receipt(
     tx: &mut Transaction<'_, Sqlite>,

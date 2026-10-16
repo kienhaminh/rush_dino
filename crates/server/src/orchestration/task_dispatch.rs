@@ -8,7 +8,6 @@ use std::{
 use rushdino_agent::{
     project_scope::{self, ProjectScope},
     safety::ItemKind,
-    spend::{self, Origin, SpendScope},
 };
 use rushdino_common::{
     models::{Message, Role},
@@ -26,9 +25,7 @@ use tokio::task::JoinSet;
 
 use super::{
     process::ProcessDefinition,
-    workflow_store::graph::{
-        node_token_limit, quote_found, GraphAction, GraphCommand, NODE_TOKEN_LIMIT,
-    },
+    workflow_store::graph::{quote_found, GraphAction, GraphCommand},
     OrchestrationService,
 };
 
@@ -388,12 +385,6 @@ impl OrchestrationService {
                         "Generated phase exceeds graph size, retry, or duration limits.".into(),
                     ));
                 }
-                let cost = graph
-                    .nodes
-                    .iter()
-                    .map(|node| node_token_limit(node) * u64::from(node.max_attempts))
-                    .sum::<u64>()
-                    + 2 * NODE_TOKEN_LIMIT;
                 let mut tx = self.store.pool().begin_with("BEGIN IMMEDIATE").await?;
                 let state: String =
                     sqlx::query_scalar("SELECT state FROM tasks WHERE owner_id=? AND task_id=?")
@@ -428,11 +419,11 @@ impl OrchestrationService {
                 let now = chrono::Utc::now().to_rfc3339();
                 let work = format!("work_{next_id}");
                 if stage == "outcome" {
-                    sqlx::query("INSERT INTO task_phases(phase_id,owner_id,task_id,ordinal,process_snapshot_json,catalog_snapshot_json,planning_input_json,graph_json,workflow_id,estimated_tokens,state,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,'planned',?,?)")
-                        .bind(&next_id).bind(owner).bind(task_id).bind(ordinal).bind(serde_json::to_string(&process).map_err(json_error)?).bind(request["processes"].to_string()).bind(request.to_string()).bind(graph_json).bind(work).bind(cost as i64).bind(&now).bind(&now).execute(&mut *tx).await?;
+                    sqlx::query("INSERT INTO task_phases(phase_id,owner_id,task_id,ordinal,process_snapshot_json,catalog_snapshot_json,planning_input_json,graph_json,workflow_id,state,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,'planned',?,?)")
+                        .bind(&next_id).bind(owner).bind(task_id).bind(ordinal).bind(serde_json::to_string(&process).map_err(json_error)?).bind(request["processes"].to_string()).bind(request.to_string()).bind(graph_json).bind(work).bind(&now).bind(&now).execute(&mut *tx).await?;
                 } else {
-                    sqlx::query("UPDATE task_phases SET process_snapshot_json=?,planning_input_json=?,graph_json=?,workflow_id=?,estimated_tokens=?,state='planned',reason=NULL,updated_at=? WHERE phase_id=? AND state='planning'")
-                        .bind(serde_json::to_string(&process).map_err(json_error)?).bind(request.to_string()).bind(graph_json).bind(work).bind(cost as i64).bind(&now).bind(phase_id).execute(&mut *tx).await?;
+                    sqlx::query("UPDATE task_phases SET process_snapshot_json=?,planning_input_json=?,graph_json=?,workflow_id=?,state='planned',reason=NULL,updated_at=? WHERE phase_id=? AND state='planning'")
+                        .bind(serde_json::to_string(&process).map_err(json_error)?).bind(request.to_string()).bind(graph_json).bind(work).bind(&now).bind(phase_id).execute(&mut *tx).await?;
                 }
                 sqlx::query("UPDATE tasks SET state='running',reason=NULL,version=version+1,updated_at=? WHERE task_id=?").bind(&now).bind(task_id).execute(&mut *tx).await?;
                 tx.commit().await?;
@@ -520,18 +511,16 @@ impl OrchestrationService {
             prompt_cache_key: None,
             system_layers: None,
         };
-        let scope = SpendScope::new(
-            self.spend.clone(),
-            Origin::Task,
-            task["id"].as_str().map(str::to_owned),
-        );
         let response = tokio::time::timeout(
             Duration::from_secs(120),
             project_scope::within(
                 Some(ProjectScope::Project(
                     task["projectId"].as_str().unwrap_or_default().to_owned(),
                 )),
-                spend::scoped(scope, spend::chat(&resolved.provider, request)),
+                rushdino_agent::safety::guarded::killable(
+                    self.safety.kill_switch.clone(),
+                    rushdino_agent::safety::guarded::chat(&resolved.provider, request),
+                ),
             ),
         )
         .await
@@ -711,9 +700,7 @@ impl OrchestrationService {
 /// so only the failure class and HTTP status reach UI records.
 fn attention_message(error: &AppError) -> String {
     match error {
-        AppError::Validation(message)
-        | AppError::Conflict(message)
-        | AppError::BudgetExceeded(message) => message.clone(),
+        AppError::Validation(message) | AppError::Conflict(message) => message.clone(),
         AppError::ProviderFailed(failure) => {
             let cause = match failure.kind {
                 ProviderErrorKind::Rejected => "rejected the request",

@@ -1,10 +1,10 @@
-//! A Workflow paused by the daily spend cap or the kill switch keeps its wall time.
-//! Each test backdates the paused Workflow's pause and deadline so that the original
+//! A Workflow paused by the kill switch keeps its wall time.
+//! The test backdates the paused Workflow's pause and deadline so that the original
 //! deadline has passed with one hour of wall time left at pause, waits until the
 //! deadline sweep fails a queued control Workflow, and checks the paused Workflow is
 //! untouched. Resume must push the deadline to resume time plus that hour, and a
 //! Workflow still executing past its deadline must fail with `deadline_expired`.
-//! Writes `$CARGO_TARGET_TMPDIR/pause_deadline_{budget,kill_switch}.json`.
+//! Writes `$CARGO_TARGET_TMPDIR/pause_deadline_kill_switch.json`.
 //!
 //! Failure modes this guards:
 //! - the deadline sweep fails paused Workflows;
@@ -27,7 +27,7 @@ use std::{
 use axum::{extract::State, routing::post, Json, Router};
 use chrono::{DateTime, Utc};
 use rushdino_common::{
-    config::{AuthMethod, LimitsConfig, ProfileSecrets, Provider, ProviderProfile},
+    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
 };
 use serde_json::{json, Value};
@@ -96,7 +96,7 @@ struct Harness {
     mock: Arc<Mock>,
 }
 
-async fn start(home: &Path, limits: LimitsConfig) -> Harness {
+async fn start(home: &Path) -> Harness {
     let mock = Arc::new(Mock::default());
     let base = serve(
         Router::new()
@@ -115,7 +115,6 @@ async fn start(home: &Path, limits: LimitsConfig) -> Harness {
         base_url: Some(format!("{base}/v1")),
     }];
     config.security.hmac_auth_enabled = true;
-    config.limits = limits;
     let mut credentials = CredentialsConfig {
         api_secret: Some(SECRET.to_owned()),
         ..Default::default()
@@ -259,83 +258,9 @@ fn assert_left_after(workflow: &Value, resumed_at: DateTime<Utc>, slack_ms: i64)
 }
 
 #[tokio::test]
-async fn budget_paused_plan_keeps_its_wall_time_until_resume() {
-    let home = tempfile::tempdir().expect("temp home");
-    let h = start(
-        home.path(),
-        LimitsConfig {
-            daily_usd_global: Some(0.5),
-            ..Default::default()
-        },
-    )
-    .await;
-
-    let control = h.draft("control").await;
-    let workflow = h.draft("desktop").await;
-    let created = h.workflow(&workflow).await;
-    h.command(&workflow, "start").await;
-    let paused = h
-        .wait_state(&workflow, "waiting_for_input", "budget_exhausted")
-        .await;
-    assert!(paused["pausedAt"].is_string(), "{paused}");
-    assert_eq!(paused["deadlineAt"], created["deadlineAt"], "{paused}");
-
-    let control = h.pass_deadline_while_paused(&workflow, &control).await;
-    let still_paused = h.workflow(&workflow).await;
-    assert_eq!(still_paused["state"], "waiting_for_input", "{still_paused}");
-    assert_eq!(still_paused["reason"], "budget_exhausted", "{still_paused}");
-    assert!(
-        date(&still_paused["deadlineAt"]) < Utc::now(),
-        "{still_paused}"
-    );
-
-    h.api
-        .send(
-            reqwest::Method::PATCH,
-            "/api/config",
-            json!({"limits": {"daily_usd_global": 100.0}}),
-        )
-        .await;
-    let resume = h.command(&workflow, "resume").await;
-    assert_eq!(resume["state"], "executing", "{resume}");
-    let resumed = h.workflow(&workflow).await;
-    assert_left_after(&resumed, date(&resume["receipt"]["committedAt"]), 50);
-    let completed = h
-        .wait_state(&workflow, "completed", "criteria_verified")
-        .await;
-    assert_eq!(
-        completed["deadlineAt"], resumed["deadlineAt"],
-        "{completed}"
-    );
-
-    h.mock.hang_node_a.store(true, Ordering::SeqCst);
-    let late = h.draft("late").await;
-    h.command(&late, "start").await;
-    h.wait_running_attempt(&late).await;
-    h.set_times(&late, Utc::now() - chrono::Duration::seconds(1), None)
-        .await;
-    let expired = h.wait_state(&late, "failed", "deadline_expired").await;
-
-    write_artifact(
-        "pause_deadline_budget.json",
-        &json!({
-            "createdDeadlineAt": created["deadlineAt"],
-            "paused": {"state": paused["state"], "reason": paused["reason"], "pausedAt": paused["pausedAt"], "deadlineAt": paused["deadlineAt"]},
-            "control": {"state": control["state"], "reason": control["reason"]},
-            "pastOriginalDeadline": {"state": still_paused["state"], "reason": still_paused["reason"], "pausedAt": still_paused["pausedAt"], "deadlineAt": still_paused["deadlineAt"]},
-            "resumedAt": resume["receipt"]["committedAt"],
-            "resumedDeadlineAt": resumed["deadlineAt"],
-            "leftAtPauseSeconds": LEFT_AT_PAUSE,
-            "completed": {"state": completed["state"], "reason": completed["reason"]},
-            "executingPastDeadline": {"state": expired["state"], "reason": expired["reason"]},
-        }),
-    );
-}
-
-#[tokio::test]
 async fn kill_switch_paused_plan_keeps_its_wall_time_until_release() {
     let home = tempfile::tempdir().expect("temp home");
-    let h = start(home.path(), LimitsConfig::default()).await;
+    let h = start(home.path()).await;
 
     let control = h.draft("control").await;
     let workflow = h.draft("desktop").await;

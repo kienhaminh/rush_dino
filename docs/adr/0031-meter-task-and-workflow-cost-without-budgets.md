@@ -1,6 +1,7 @@
 # Meter Task and Workflow cost without USD budgets
 
-Status: accepted. Supersedes ADR 0030.
+Status: superseded by ADR 0033, which removes the daily caps and the spend
+ledger. Supersedes ADR 0030.
 
 Tasks and Workflows no longer carry an operator-set USD budget. In real runs the
 budget stopped ordinary work rather than runaway work. Each call reserves its

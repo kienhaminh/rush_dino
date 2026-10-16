@@ -90,20 +90,6 @@ impl crate::engine::AgentEngine {
                     .project_overrides(self.config.model_selection)
                     .await?
             };
-            if crate::spend::precheck_with_model(
-                &self.spend,
-                crate::spend::Origin::Background,
-                choice.provider.as_deref().unwrap_or(&self.provider),
-                choice
-                    .model
-                    .as_deref()
-                    .unwrap_or_else(|| self.provider.model()),
-            )
-            .await?
-                == crate::spend::Decision::Deny
-            {
-                continue;
-            }
             let run = existing.unwrap_or_else(|| Uuid::new_v4().to_string());
             let model = choice
                 .model

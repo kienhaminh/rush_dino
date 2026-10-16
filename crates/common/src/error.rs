@@ -24,8 +24,6 @@ pub enum AppError {
     Validation(String),
     #[error("conflict: {0}")]
     Conflict(String),
-    #[error("budget_exceeded: {0}")]
-    BudgetExceeded(String),
     /// Autonomous work refused or aborted by the kill switch or an auto-pause.
     #[error("{}: {1}", .0.as_str())]
     Halted(HaltReason, String),
@@ -92,7 +90,6 @@ impl IntoResponse for AppError {
             Self::NotFound(_) => StatusCode::NOT_FOUND,
             Self::Validation(_) => StatusCode::BAD_REQUEST,
             Self::Conflict(_) => StatusCode::CONFLICT,
-            Self::BudgetExceeded(_) => StatusCode::TOO_MANY_REQUESTS,
             Self::Halted(..) => StatusCode::LOCKED,
             Self::Refused {
                 kind: RefusalKind::Invalid,

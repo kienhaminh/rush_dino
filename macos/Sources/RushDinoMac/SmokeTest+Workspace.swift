@@ -27,15 +27,10 @@ func renderWorkspaceScenes(_ output: URL) throws {
     automations.agents = try WorkspaceFixtures.team()
     automations.workflows = try WorkspaceFixtures.workflowDetails().map(\.summary)
     automations.cronJobs = jobs
-    automations.limitsToday = try WorkspaceFixtures.limits(spent: 4.28)
     let gated = try workspaceStore(.workspace(.automations))
     gated.agents = automations.agents
     gated.cronJobs = jobs
     gated.killSwitch = KillSwitchState(engaged: true, changedBy: "operator:desktop", changedAt: nil)
-    let capped = try workspaceStore(.workspace(.automations))
-    capped.agents = automations.agents
-    capped.cronJobs = jobs
-    capped.limitsToday = try WorkspaceFixtures.limits(spent: 20)
 
     let scenes: [(String, AnyView)] = [
         ("agents-grid", AnyView(RootView(store: team).defaultAppStorage(grid))),
@@ -48,7 +43,6 @@ func renderWorkspaceScenes(_ output: URL) throws {
         ("automations-attention", AnyView(RootView(store: automations).environment(\.automationsPreview, AutomationsPreview(runs: runs, selectedID: "au-deps")))),
         ("automations-workflow", AnyView(RootView(store: automations).environment(\.automationsPreview, AutomationsPreview(runs: runs, selectedID: "au-audit")))),
         ("automations-agent-paused", AnyView(RootView(store: automations).environment(\.automationsPreview, AutomationsPreview(runs: runs, selectedID: "au-change")))),
-        ("automations-cap", AnyView(RootView(store: capped).environment(\.automationsPreview, AutomationsPreview(runs: runs, selectedID: "au-digest")))),
         ("automations-master-off", AnyView(RootView(store: gated).environment(\.automationsPreview, AutomationsPreview(runs: runs, selectedID: "au-digest")))),
     ]
     for scheme in WorkspaceScheme.all {
@@ -186,13 +180,6 @@ enum WorkspaceFixtures {
         return [release, finished, waiting]
     }
 
-    static func limits(spent: Double) throws -> LimitsToday {
-        try decode("""
-        {"day": "2026-10-03", "spentUsd": \(spent), "heldUsd": 0, "usedUsd": \(spent),
-         "caps": [{"scope": "global", "usedUsd": \(spent), "capUsd": 20, "usdExceeded": \(spent >= 20), "exceeded": \(spent >= 20)}]}
-        """)
-    }
-
     static func automations() throws -> ([CronJob], [String: [CronRun]]) {
         func at(_ offset: TimeInterval) -> String {
             ServerDate.string(from: Date().addingTimeInterval(offset))
@@ -264,7 +251,7 @@ enum WorkspaceFixtures {
             "au-digest": try runs([
                 run("au-digest", 4, "ok", ago: day, took: 72, summary: "Posted the digest: 3 open decisions, 1 release blocker."),
                 run("au-digest", 3, "ok", ago: 2 * day, took: 65, summary: "Posted the digest: 2 open decisions, no blockers."),
-                run("au-digest", 2, "blocked", ago: 3 * day, took: 0, summary: "Skipped: the global daily cap was reached.", conversation: false),
+                run("au-digest", 2, "blocked", ago: 3 * day, took: 0, summary: "Skipped: the master switch was off.", conversation: false),
                 run("au-digest", 1, "ok", ago: 4 * day, took: 62, summary: "Posted the digest: 2 open decisions."),
             ]),
             "au-audit": try runs([

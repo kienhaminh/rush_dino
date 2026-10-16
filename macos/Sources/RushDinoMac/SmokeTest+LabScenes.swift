@@ -95,7 +95,6 @@ private func experimentsStore() throws -> AppStore {
     model.view = try LabFixtures.notesExperiment()
     model.results = try LabFixtures.notesResults()
     model.options = LabFixtures.options()
-    model.experimentCap = try LabFixtures.experimentCap()
     model.verdicts["input-2"] = VerdictState(verdict: model.results?.inputs.last?.verdict)
     model.promotions["var-impact"] = try LabFixtures.pendingPromotion()
     return store
@@ -120,12 +119,6 @@ private enum LabFixtures {
         options.agentPrompt = "# Main prompt"
         options.userPreferences = "# Preferences"
         return options
-    }
-
-    static func experimentCap() throws -> CapEntry {
-        try decode("""
-        {"scope": "experiment", "usedUsd": 0.12, "capUsd": 5.0, "usdExceeded": false, "exceeded": false}
-        """)
     }
 
     private static func variant(_ id: String, _ name: String, skills: [String], tools: [String], total: Int, used: Bool) -> String {

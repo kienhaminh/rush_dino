@@ -26,8 +26,7 @@
 //! - concurrent invocations exceed the task's admission limit, or the limit,
 //!   deadline or consumption reset on restart or re-activation;
 //! - a pinned Epoch/catalog outranks deadline expiry or run abort;
-//! - task spend is not attributed to its project, is charged twice, escapes
-//!   the project cap, or a project-cap overrun still admits a task;
+//! - project calls are not traced under their project;
 //! - credentials appear in evidence.
 use crate::support;
 
@@ -42,7 +41,7 @@ use std::{
 
 use axum::{extract::State, routing::post, Json, Router};
 use serde_json::{json, Value};
-use sqlx::{Row, SqlitePool};
+use sqlx::SqlitePool;
 use support::{
     assert_error, cli, cli_env, free_port, head_commit, serve, start_server, write_home, Evidence,
     Http, PROVIDER_KEY, TASK_HEADER,
@@ -200,7 +199,6 @@ async fn db_counts(db: &SqlitePool, phase: &str) -> Value {
         ("tasks", "command_tasks"),
         ("admissions", "command_task_admissions"),
         ("invocations", "command_invocations"),
-        ("ledgerRows", "spend_ledger"),
     ] {
         counts[key] =
             json!(count(db, &format!("SELECT COUNT(*) FROM {table} WHERE ? = ?"), "").await);
@@ -940,60 +938,6 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     assert_error(&cancelled, "task_inactive");
     assert_eq!(cancelled["error"]["details"]["state"], "cancelled");
 
-    // Project caps (#85) and the ledger (#81): one row per billable call.
-    let p3 = create_project(&http, "gamma").await;
-    let (status, capped) = http
-        .send(
-            "PATCH",
-            &format!("/api/projects/{p3}"),
-            Some(json!({"dailyUsdCap": 0.000001}).to_string().into_bytes()),
-        )
-        .await;
-    assert_eq!(status, 200, "{capped}");
-    let greedy =
-        json!([{"commandId": "system.health", "contractVersion": 1, "arguments": {}}]).to_string();
-    let (_, t5) = http
-        .post(
-            "/api/commands/v1/tasks",
-            &admission(
-                &uuid::Uuid::new_v4().to_string(),
-                json!({"projectId": p3, "conversationId": "desktop", "objective": greedy, "mode": "reasoning"}),
-            ),
-        )
-        .await;
-    let t5_id = t5["data"]["taskId"].as_str().unwrap().to_owned();
-    let t5_run = wait_run(&http, t5["data"]["runId"].as_str().unwrap()).await;
-    ev.record("A28.project-cap", "http", t5_run.clone());
-    assert_eq!(
-        t5_run["state"], "failed",
-        "second call is over the project cap: {t5_run}"
-    );
-    assert_eq!(
-        count(
-            &db,
-            "SELECT COUNT(*) FROM spend_ledger WHERE origin = 'task' AND source_id = ?",
-            &t5_id
-        )
-        .await,
-        1
-    );
-    let (status, over) = http
-        .post(
-            "/api/commands/v1/tasks",
-            &admission(
-                &uuid::Uuid::new_v4().to_string(),
-                json!({"projectId": p3, "conversationId": "desktop", "objective": "idle", "mode": "reasoning"}),
-            ),
-        )
-        .await;
-    ev.record(
-        "A28.project-cap",
-        "http",
-        json!({"status": status, "body": over}),
-    );
-    assert_eq!(status, 409, "{over}");
-    assert_error(&over, "budget_exceeded");
-
     // Plain project Activity (no Workflow, no task) is attributed too.
     let (status, plain) = http
         .post(
@@ -1003,60 +947,22 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
         .await;
     assert_eq!(status, 200, "{plain}");
     wait_run(&http, plain["id"].as_str().unwrap()).await;
-    let rows = sqlx::query(
-        "SELECT l.origin, l.source_id, l.project_id, t.project_id AS task_project \
-         FROM spend_ledger l LEFT JOIN command_tasks t ON t.id = l.source_id",
-    )
-    .fetch_all(&db)
-    .await
-    .unwrap();
-    let mut ledger = Vec::new();
-    for row in &rows {
-        let origin: String = row.get("origin");
-        let project: Option<String> = row.get("project_id");
-        ledger.push(json!({"origin": origin, "source": row.get::<Option<String>, _>("source_id"), "project": project}));
-        match origin.as_str() {
-            "task" => assert_eq!(project, row.get::<Option<String>, _>("task_project")),
-            "inbox" => {
-                assert_eq!(project.as_deref(), Some(p1.as_str()));
-                assert_eq!(
-                    row.get::<Option<String>, _>("source_id").as_deref(),
-                    plain["id"].as_str()
-                );
-            }
-            other => panic!("unexpected origin {other}"),
-        }
-    }
-    assert_eq!(
-        count(
+    // Spans are flushed by the trace writer after the run ends.
+    let mut attributed = 0;
+    for _ in 0..100 {
+        attributed = count(
             &db,
-            "SELECT COUNT(*) FROM spend_ledger WHERE origin = 'task' AND source_id = ?",
-            &t1
+            "SELECT COUNT(*) FROM trace_spans WHERE kind = 'llm_call' AND project_id = ?",
+            &p1,
         )
-        .await,
-        7,
-        "six tool turns and one answer, each charged once"
-    );
-    let (_, today) = http.get("/api/limits/today").await;
-    let global: i64 = ["settled", "held", "released"]
-        .iter()
-        .map(|state| today["calls"][state].as_i64().unwrap())
-        .sum();
-    let projects: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM spend_ledger WHERE project_id IS NOT NULL")
-            .fetch_one(&db)
-            .await
-            .unwrap();
-    ev.record(
-        "A28.ledger",
-        "db",
-        json!({"rows": ledger, "globalCalls": global, "projectCalls": projects}),
-    );
-    assert_eq!(
-        global, projects,
-        "every call belongs to one project, counted once"
-    );
-    assert!(global > 0);
+        .await;
+        if attributed > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    ev.record("A28.attribution", "db", json!({"projectCalls": attributed}));
+    assert!(attributed > 0, "project calls are traced under the project");
 
     // Restart on the same database: pre-restart credentials stop working
     // and the operator renews live tasks through their admission receipts.

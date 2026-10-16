@@ -10,6 +10,23 @@ pub mod spec_flow;
 pub mod tool_llm;
 pub mod two_part_workflow;
 
+/// Polls `probe` until `ready` holds or 5 s pass, returning the last value.
+/// Trace spans are written asynchronously, so span queries need this.
+pub async fn eventually<T, Fut>(mut probe: impl FnMut() -> Fut, ready: impl Fn(&T) -> bool) -> T
+where
+    Fut: std::future::Future<Output = T>,
+{
+    let mut value = probe().await;
+    for _ in 0..100 {
+        if ready(&value) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        value = probe().await;
+    }
+    value
+}
+
 pub fn is_runtime_context(message: &serde_json::Value) -> bool {
     let content = &message["content"];
     let text = content.as_str().or_else(|| {
