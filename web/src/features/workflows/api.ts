@@ -99,7 +99,8 @@ export type WorkflowDetail = WorkflowSummary & {
   conversationId: string | null;
   deadlineAt: string;
   pausedAt: string | null;
-  budgetUsd?: number | null;
+  /** USD its priced model calls have used, or still hold while in flight. */
+  spentUsd?: number;
   graph: WorkflowGraph;
   sourceGraph?: WorkflowGraph;
   verificationMethod: string;

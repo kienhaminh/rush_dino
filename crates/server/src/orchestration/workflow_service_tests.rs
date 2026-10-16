@@ -53,7 +53,6 @@ async fn create(service: &OrchestrationService, id: &str, objective: &str) {
         .execute_graph_command(
             id,
             &GraphCommand {
-                budget_usd: None,
                 action: GraphAction::Create,
                 command_id: format!("create-{id}"),
                 expected_version: 0,

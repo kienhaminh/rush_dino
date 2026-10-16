@@ -34,7 +34,6 @@ impl WorkflowStore {
         .await?;
         for (owner, workflow, version) in &workflows {
             let command = GraphCommand {
-                budget_usd: None,
                 action: GraphAction::Resume,
                 command_id: format!("system:kill_switch_release:{workflow}:{version}"),
                 expected_version: *version as u64,

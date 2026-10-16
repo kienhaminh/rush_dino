@@ -880,7 +880,6 @@ pub(super) async fn system_pause(
             .fetch_one(&mut **tx)
             .await?;
     let command = GraphCommand {
-        budget_usd: None,
         action: GraphAction::Pause,
         command_id: format!("system:{}:{workflow}:{version}", reason.as_str()),
         expected_version: version as u64,

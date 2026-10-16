@@ -97,8 +97,8 @@ catalog approvals and attempt/stage command bindings preserve recovery evidence.
 The confined Supervisor must be qualified and enabled. Local coding-session
 adapters currently support Claude Code and Pi; other CLIs require an adapter.
 
-- **USD budgets do not see local coding-agent sessions (ADR 0030).** Claude Code and Pi sessions launched by Script nodes bill their own accounts outside the spend ledger, so a Task or Workflow budget cannot stop them. Meter their reported cost into `spend_ledger` under the Workflow, or refuse scripted coding sessions when a budget is set.
-- **A Task's budget does not stop Main's own turns about it.** Only planner calls and child Workflow node calls count. Attribute `task` tool turns to the Task if operators expect the budget to cover them.
+- **Task and Workflow cost omits local coding-agent sessions (ADR 0031).** Claude Code and Pi sessions launched by Script nodes bill their own accounts outside the spend ledger, so `spentUsd` and the daily caps do not see them. Meter their reported cost into `spend_ledger` under the Workflow.
+- **A Task's cost omits Main's own turns about it.** Only planner calls and child Workflow node calls count. Attribute `task` tool turns to the Task if operators expect its cost to cover them.
 - **Long runtime homes can exceed macOS's Unix socket path limit.** A script browser smoke under the default long temporary directory failed before launch with `sandbox_unavailable`; its disposable home now uses `/private/tmp`. Backend qualification should detect this path limit before accepting work or use a shorter private control-socket location.
 - **CLI version probes can time out under concurrent browser load.** `coding_agents::coding_agents_reports_install_and_sign_in_state` returned a null version once during a full workspace run with simultaneous Chrome smoke runs. Keep the three-second production probe bound; isolate browser load when verifying the exact fixture version.
 

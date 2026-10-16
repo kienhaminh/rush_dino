@@ -96,7 +96,7 @@ pub enum Settlement {
 pub const BUDGET_EXCEEDED: &str = "budget_exceeded";
 
 pub fn budget_exceeded() -> rushdino_common::AppError {
-    rushdino_common::AppError::BudgetExceeded("spend cap or budget reached".into())
+    rushdino_common::AppError::BudgetExceeded("daily spend cap reached".into())
 }
 
 #[derive(Clone)]

@@ -67,7 +67,6 @@ fn graph(objective: impl Into<String>) -> WorkflowGraph {
 async fn create_and_start(store: &WorkflowStore, objective: impl Into<String>) -> String {
     let work = format!("work_{}", uuid::Uuid::new_v4());
     let create = GraphCommand {
-        budget_usd: None,
         action: GraphAction::Create,
         command_id: uuid::Uuid::new_v4().to_string(),
         expected_version: 0,
@@ -103,7 +102,6 @@ async fn create_and_start(store: &WorkflowStore, objective: impl Into<String>) -
 
 async fn transition(store: &WorkflowStore, work: &str, action: GraphAction, version: Value) {
     let command = GraphCommand {
-        budget_usd: None,
         action,
         command_id: uuid::Uuid::new_v4().to_string(),
         expected_version: version.as_u64().unwrap(),

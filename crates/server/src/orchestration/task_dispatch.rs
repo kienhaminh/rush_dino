@@ -518,7 +518,6 @@ impl OrchestrationService {
                 self.create_project_graph(
                     &work,
                     &GraphCommand {
-                        budget_usd: None,
                         action: GraphAction::Create,
                         command_id: format!("{phase_id}_create"),
                         expected_version: 0,
@@ -542,7 +541,6 @@ impl OrchestrationService {
             self.execute_graph_command(
                 &work,
                 &GraphCommand {
-                    budget_usd: None,
                     action: GraphAction::Start,
                     command_id: format!("{phase_id}_start"),
                     expected_version: child["workflowVersion"].as_u64().unwrap_or_default(),
@@ -599,7 +597,6 @@ impl OrchestrationService {
                         self.execute_graph_command(
                             &work,
                             &GraphCommand {
-                                budget_usd: None,
                                 action: GraphAction::Cancel,
                                 command_id: format!("task_cancel_{version}"),
                                 expected_version: version,

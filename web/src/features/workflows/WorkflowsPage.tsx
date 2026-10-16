@@ -40,14 +40,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  Field,
-  FieldDescription,
-  FieldGroup,
-  FieldLabel,
-} from "@/components/ui/field";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { messageOf } from "../../lib/http";
+import { messageOf, readableError } from "../../lib/http";
 import type {
   WorkflowAttempt,
   WorkflowDetail,
@@ -69,7 +64,7 @@ import type { NodeStatus } from "./WorkflowGraph";
 import { NodeKindMark, NodeStatusIcon, WorkflowGraph } from "./WorkflowGraph";
 import { nodeTitle, statusLabel } from "./workflow-node-model";
 import { WorkflowPopup } from "./WorkflowPopup";
-import { formatUsd, parseBudgetUsd } from "../../lib/budget";
+import { formatUsd } from "../../lib/usd";
 import "./workflows.css";
 
 type HubTab = "workflows" | "node" | "criteria";
@@ -278,7 +273,7 @@ function workflowTargetState(
     const reasons: Record<string, string> = {
       paused: "This Workflow is paused.",
       budget_exhausted:
-        "Paused: a daily spend cap or this Workflow's budget was reached. Resume after the cap resets or is raised.",
+        "Paused: a daily spend cap was reached. Resume after the cap resets or is raised.",
       kill_switch:
         "Paused by the master switch. Turning it on resumes this Workflow.",
       auto_paused_failures: "Paused after repeated failures.",
@@ -293,6 +288,19 @@ function workflowTargetState(
   if (detail.state === "failed")
     return {
       text: "This Workflow failed. Review the failed step and its latest attempt.",
+      tone: "danger",
+    };
+  if (
+    detail.state === "unknown" &&
+    detail.attempts.some(
+      (attempt) =>
+        attempt.status === "unknown" &&
+        attempt.revisionId === detail.revisionId &&
+        attempt.error?.startsWith("budget_exceeded:"),
+    )
+  )
+    return {
+      text: "A step stopped because a daily spend cap was reached before its next model call. Check its partial result before retrying.",
       tone: "danger",
     };
   if (detail.state === "unknown")
@@ -628,7 +636,7 @@ function NodePanel({
                 {item.error ? (
                   <p className="workflow-attempt-card-error">
                     <AlertCircle aria-hidden="true" />
-                    <span>{item.error}</span>
+                    <span>{readableError(item.error)}</span>
                   </p>
                 ) : null}
                 <details>
@@ -960,7 +968,6 @@ export function WorkflowsPage() {
   const [templateInput, setTemplateInput] = useState<Record<string, unknown>>(
     {},
   );
-  const [templateBudget, setTemplateBudget] = useState("");
   const [templateError, setTemplateError] = useState<string | null>(null);
   const [templateInvalidControlId, setTemplateInvalidControlId] = useState<
     string | null
@@ -1192,19 +1199,12 @@ export function WorkflowsPage() {
       }
       return;
     }
-    const budgetUsd = parseBudgetUsd(templateBudget);
-    if (budgetUsd === undefined) {
-      setTemplateError("Budget must be a positive USD amount.");
-      setTemplateInvalidControlId("workflow-template-budget");
-      return;
-    }
     setTemplateInvalidControlId(null);
     templateCommand.mutate({
       action: "template_run",
       templateId: templateDetail.templateId,
       version: templateDetail.version,
       input: collected.input ?? {},
-      ...(budgetUsd === null ? {} : { budgetUsd }),
     });
   };
 
@@ -1360,10 +1360,10 @@ export function WorkflowsPage() {
                   {prettyStatus(detail.data.state)}
                   <span className="workflow-toolbar-sep">·</span>
                   Version {detail.data.workflowVersion}
-                  {detail.data.budgetUsd ? (
+                  {detail.data.spentUsd !== undefined ? (
                     <>
                       <span className="workflow-toolbar-sep">·</span>
-                      Budget {formatUsd(detail.data.budgetUsd)}
+                      Cost {formatUsd(detail.data.spentUsd)}
                     </>
                   ) : null}
                 </span>
@@ -1842,35 +1842,6 @@ export function WorkflowsPage() {
                           }}
                         />
                       ) : null}
-                      <Field
-                        data-invalid={
-                          templateInvalidControlId ===
-                            "workflow-template-budget" || undefined
-                        }
-                      >
-                        <FieldLabel htmlFor="workflow-template-budget">
-                          Budget (USD, optional)
-                        </FieldLabel>
-                        <Input
-                          id="workflow-template-budget"
-                          inputMode="decimal"
-                          placeholder="No budget"
-                          value={templateBudget}
-                          aria-invalid={
-                            templateInvalidControlId ===
-                              "workflow-template-budget" || undefined
-                          }
-                          onChange={(event) => {
-                            setTemplateError(null);
-                            setTemplateInvalidControlId(null);
-                            setTemplateBudget(event.target.value);
-                          }}
-                        />
-                        <FieldDescription>
-                          Stops priced model calls once this run has spent the
-                          amount. Daily spend caps still apply.
-                        </FieldDescription>
-                      </Field>
                     </FieldGroup>
                   ) : null}
                   {detail.data.graph.schemaVersion === 3 ? (

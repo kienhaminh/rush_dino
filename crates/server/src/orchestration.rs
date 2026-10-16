@@ -1,4 +1,14 @@
 //! Durable Workflow authority: operator identity, graph dispatch ownership and storage.
+
+/// Start of a query summing the USD, in micros, that the spend-ledger rows
+/// matched by the appended filter have used or still hold.
+macro_rules! spent_micros_sum {
+    () => {
+        "SELECT COALESCE(SUM(CASE WHEN status='released' THEN 0 \
+         ELSE COALESCE(actual_cost_micro_usd, estimated_cost_micro_usd) END),0) FROM spend_ledger WHERE "
+    };
+}
+
 #[path = "orchestration/activation.rs"]
 mod activation;
 pub(crate) mod process;

@@ -55,5 +55,4 @@ pub struct PilotBudget {
     pub max_output_bytes: u64,
     #[serde(default)]
     pub max_artifact_bytes: u64,
-    pub max_cost_usd: Option<f64>,
 }

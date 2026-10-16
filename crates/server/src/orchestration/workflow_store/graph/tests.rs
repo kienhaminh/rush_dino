@@ -179,7 +179,6 @@ fn command(
     graph: Option<WorkflowGraph>,
 ) -> GraphCommand {
     GraphCommand {
-        budget_usd: None,
         action,
         command_id: uuid::Uuid::new_v4().to_string(),
         expected_version,
@@ -1583,55 +1582,37 @@ async fn workflow_reservations_are_not_capped_by_tokens() {
 }
 
 #[tokio::test]
-async fn workflow_usd_budget_denies_calls_that_would_exceed_it() {
-    use rushdino_agent::spend::{Decision, Origin};
-    let (_home, pool, store) = setup().await;
-    let work = format!("work_{}", uuid::Uuid::new_v4());
-    let mut create = command(GraphAction::Create, 0, Some(graph()));
-    create.budget_usd = Some(0.5);
-    let created = store
-        .graph_command("owner-a", &work, &create, Some(admission()), None)
-        .await
-        .unwrap();
-    let detail = store.graph_get("owner-a", &work).await.unwrap();
-    assert_eq!(detail["budgetUsd"], 0.5);
-    assert!(created["workflowVersion"].is_u64());
-    let (other, _, _) = create_graph(&store, graph()).await;
-    let spend = spend_ledger(&pool).await;
-
-    let first = priced_call("first", Origin::WorkflowNode, &work, 300_000);
-    assert_eq!(spend.reserve(&first).await.unwrap(), Decision::Allow);
-    settle_tokens(&spend, "first", 400_000).await;
-    let second = priced_call("second", Origin::WorkflowNode, &work, 200_000);
-    assert_eq!(spend.reserve(&second).await.unwrap(), Decision::Deny);
-    let small = priced_call("small", Origin::WorkflowNode, &work, 100_000);
-    assert_eq!(spend.reserve(&small).await.unwrap(), Decision::Allow);
-    let unbudgeted = priced_call("other", Origin::WorkflowNode, &other, 5_000_000);
-    assert_eq!(spend.reserve(&unbudgeted).await.unwrap(), Decision::Allow);
-}
-
-#[tokio::test]
-async fn task_usd_budget_counts_planner_and_phase_workflow_spend() {
+async fn priced_task_and_workflow_calls_are_metered_without_a_usd_budget() {
     use rushdino_agent::spend::{Decision, Origin};
     let (_home, pool, store) = setup().await;
     let (work, _, _) = create_graph(&store, graph()).await;
     let at = now_rfc3339_millis();
-    sqlx::query("INSERT INTO tasks (task_id,owner_id,create_command_id,create_payload_digest,version,title,request,criteria_json,project_id,state,created_at,updated_at,budget_usd) VALUES ('task-a','owner-a','create-a','digest',1,'Title','Request','[]','project-a','running',?,?,1.0)")
+    sqlx::query("INSERT INTO tasks (task_id,owner_id,create_command_id,create_payload_digest,version,title,request,criteria_json,project_id,state,created_at,updated_at) VALUES ('task-a','owner-a','create-a','digest',1,'Title','Request','[]','project-a','running',?,?)")
         .bind(&at).bind(&at).execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO task_phases (phase_id,owner_id,task_id,ordinal,workflow_id,state,created_at,updated_at) VALUES ('phase-a','owner-a','task-a',0,?,'running',?,?)")
         .bind(&work).bind(&at).bind(&at).execute(&pool).await.unwrap();
     let spend = spend_ledger(&pool).await;
 
-    let planner = priced_call("planner", Origin::Task, "task-a", 600_000);
-    assert_eq!(spend.reserve(&planner).await.unwrap(), Decision::Allow);
-    settle_tokens(&spend, "planner", 600_000).await;
-    let node = priced_call("node", Origin::WorkflowNode, &work, 300_000);
-    assert_eq!(spend.reserve(&node).await.unwrap(), Decision::Allow);
-    settle_tokens(&spend, "node", 300_000).await;
-    let replan = priced_call("replan", Origin::Task, "task-a", 200_000);
-    assert_eq!(spend.reserve(&replan).await.unwrap(), Decision::Deny);
-    let next_node = priced_call("next-node", Origin::WorkflowNode, &work, 200_000);
-    assert_eq!(spend.reserve(&next_node).await.unwrap(), Decision::Deny);
+    for (id, origin, source, tokens) in [
+        ("planner", Origin::Task, "task-a", 600_000),
+        ("node", Origin::WorkflowNode, work.as_str(), 300_000),
+        ("replan", Origin::Task, "task-a", 200_000),
+        ("next-node", Origin::WorkflowNode, work.as_str(), 200_000),
+    ] {
+        let call = priced_call(id, origin, source, tokens);
+        assert_eq!(spend.reserve(&call).await.unwrap(), Decision::Allow, "{id}");
+        settle_tokens(&spend, id, tokens).await;
+    }
+    let detail = store.graph_get("owner-a", &work).await.unwrap();
+    assert_eq!(detail["spentUsd"], 0.5, "{detail}");
+    assert!(detail.get("budgetUsd").is_none(), "{detail}");
+    let settled: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM spend_ledger WHERE status='completed' AND actual_cost_micro_usd > 0",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(settled, 4);
 }
 
 #[test]
@@ -1640,8 +1621,8 @@ fn stored_budget_snapshots_with_token_ceilings_still_decode() {
         "id": "workflow_default", "max_attempts": 128, "max_tokens": 4_194_304,
         "max_wall_time_seconds": 86_400, "max_planning_attempts": 1,
         "max_active_processes": 4, "max_workflow_nodes": 32, "max_output_bytes": 65_536,
-        "max_artifact_bytes": 2_097_152, "max_cost_usd": null
+        "max_artifact_bytes": 2_097_152
     });
     let budget: rushdino_common::PilotBudget = serde_json::from_value(stored).unwrap();
-    assert_eq!(budget.max_cost_usd, None);
+    assert_eq!(budget.max_tokens, 4_194_304);
 }

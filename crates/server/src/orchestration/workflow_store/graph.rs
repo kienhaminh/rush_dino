@@ -23,9 +23,6 @@ pub(crate) struct GraphCommand {
     /// System pause reason; operator pauses leave it unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<PauseReason>,
-    /// Lifetime USD budget for a created Workflow's priced calls (ADR 0030).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub budget_usd: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -111,7 +108,7 @@ pub(crate) fn validator_passed(raw: &str, criteria: &[String], inputs: &Value) -
     dispatch::verification_passed(raw, criteria, inputs)
 }
 
-pub(super) fn budget(max_cost_usd: Option<f64>) -> rushdino_common::PilotBudget {
+pub(super) fn budget() -> rushdino_common::PilotBudget {
     rushdino_common::PilotBudget {
         id: "workflow_default".into(),
         max_attempts: 128,
@@ -122,7 +119,6 @@ pub(super) fn budget(max_cost_usd: Option<f64>) -> rushdino_common::PilotBudget 
         max_workflow_nodes: 32,
         max_output_bytes: 65_536,
         max_artifact_bytes: 2_097_152,
-        max_cost_usd,
     }
 }
 

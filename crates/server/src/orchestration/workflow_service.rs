@@ -62,7 +62,6 @@ impl OrchestrationService {
                     .execute_graph_command(
                         &work,
                         &GraphCommand {
-                            budget_usd: None,
                             action: GraphAction::Start,
                             command_id: format!("cron-{cron_run}-start"),
                             expected_version: 1,
@@ -112,7 +111,6 @@ impl OrchestrationService {
             .execute_graph_command(
                 &work,
                 &GraphCommand {
-                    budget_usd: None,
                     action: GraphAction::Create,
                     command_id: format!("cron-{cron_run}-create"),
                     expected_version: 0,
@@ -128,7 +126,6 @@ impl OrchestrationService {
         self.execute_graph_command(
             &work,
             &GraphCommand {
-                budget_usd: None,
                 action: GraphAction::Start,
                 command_id: format!("cron-{cron_run}-start"),
                 expected_version: created["workflowVersion"]

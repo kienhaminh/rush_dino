@@ -53,8 +53,6 @@ pub(crate) struct CreateWorkflowRequest {
     expected_version: u64,
     project_id: String,
     graph: rushdino_common::orchestration::WorkflowGraph,
-    #[serde(default)]
-    budget_usd: Option<f64>,
 }
 
 pub(crate) async fn create(
@@ -91,7 +89,6 @@ pub(crate) async fn create(
     let work = format!("work_{}", &digest[..32]);
     let conversation = desktop_conversation(&state).await?;
     let command = GraphCommand {
-        budget_usd: request.budget_usd,
         action: GraphAction::Create,
         command_id: request.command_id,
         expected_version: request.expected_version,

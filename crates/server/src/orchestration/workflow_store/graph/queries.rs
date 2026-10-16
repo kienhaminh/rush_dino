@@ -191,7 +191,14 @@ impl WorkflowStore {
                 .bind(work)
                 .fetch_optional(&mut *tx)
                 .await?;
-        let result = json!({"projectId":project,"workflowId":work,"objective":graph.objective,"state":state,"reason":reason,"workflowVersion":row.get::<i64,_>("work_version"),"eventCursor":row.get::<i64,_>("event_cursor"),"revisionId":revision,"conversationId":row.get::<Option<String>,_>("conversation_id"),"createdAt":row.get::<String,_>("created_at"),"updatedAt":row.get::<String,_>("updated_at"),"deadlineAt":row.get::<String,_>("deadline_at"),"budgetUsd":serde_json::from_str::<rushdino_common::PilotBudget>(&row.get::<String,_>("budget_limits_json")).ok().and_then(|budget| budget.max_cost_usd),"pausedAt":row.get::<Option<String>,_>("paused_at"),"graph":graph,"verificationMethod":if graph.schema_version==4 {"script_validated_with_source_quotes"} else {"model_assessed_with_source_quotes"},"attempts":attempts,"traceId":(!rows.is_empty()).then_some(&trace_id),"availableActions":actions,"uiTarget":format!("rushdino://workflows/{work}")});
+        let spent_micros: i64 = sqlx::query_scalar(concat!(
+            spent_micros_sum!(),
+            "origin='workflow_node' AND source_id=?"
+        ))
+        .bind(work)
+        .fetch_one(&mut *tx)
+        .await?;
+        let result = json!({"projectId":project,"workflowId":work,"objective":graph.objective,"state":state,"reason":reason,"workflowVersion":row.get::<i64,_>("work_version"),"eventCursor":row.get::<i64,_>("event_cursor"),"revisionId":revision,"conversationId":row.get::<Option<String>,_>("conversation_id"),"createdAt":row.get::<String,_>("created_at"),"updatedAt":row.get::<String,_>("updated_at"),"deadlineAt":row.get::<String,_>("deadline_at"),"spentUsd":spent_micros as f64 / 1_000_000.0,"pausedAt":row.get::<Option<String>,_>("paused_at"),"graph":graph,"verificationMethod":if graph.schema_version==4 {"script_validated_with_source_quotes"} else {"model_assessed_with_source_quotes"},"attempts":attempts,"traceId":(!rows.is_empty()).then_some(&trace_id),"availableActions":actions,"uiTarget":format!("rushdino://workflows/{work}")});
         tx.commit().await?;
         Ok(result)
     }

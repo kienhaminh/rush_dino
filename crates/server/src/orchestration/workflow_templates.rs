@@ -335,17 +335,6 @@ impl OrchestrationService {
     ) -> Result<Value> {
         let requested_template = required_string(args, "templateId")?.to_owned();
         let requested_version = args["version"].as_u64().unwrap_or_default();
-        let budget_usd = match args.get("budgetUsd") {
-            None | Some(Value::Null) => None,
-            Some(value) => Some(
-                value
-                    .as_f64()
-                    .filter(|usd| usd.is_finite() && *usd > 0.0)
-                    .ok_or_else(|| {
-                        AppError::Validation("budgetUsd must be a positive amount".into())
-                    })?,
-            ),
-        };
         let (scope_kind, scope_id) = scope.key(owner);
         let run_digest = command_digest(
             "workflow_template_run_identity_v1",
@@ -358,12 +347,10 @@ impl OrchestrationService {
             ),
         )
         .map_err(|error| AppError::Validation(format!("invalid template run identity: {error}")))?;
-        // Unbudgeted runs keep their original digest so earlier bindings replay.
-        let request = (&requested_template, requested_version, args.get("input"));
-        let request_digest = match budget_usd {
-            None => command_digest("workflow_template_run_request_v1", &request),
-            Some(usd) => command_digest("workflow_template_run_request_v1", &(request, usd)),
-        }
+        let request_digest = command_digest(
+            "workflow_template_run_request_v1",
+            &(&requested_template, requested_version, args.get("input")),
+        )
         .map_err(|error| AppError::Validation(format!("invalid template run request: {error}")))?;
         let work = format!(
             "work_{}",
@@ -435,7 +422,6 @@ impl OrchestrationService {
                         .execute_graph_command(
                             &work,
                             &GraphCommand {
-                                budget_usd: None,
                                 action: GraphAction::Start,
                                 command_id: format!("template-run-{run_digest}-start"),
                                 expected_version: 1,
@@ -512,7 +498,6 @@ impl OrchestrationService {
             .execute_graph_command(
                 &work,
                 &GraphCommand {
-                    budget_usd,
                     action: GraphAction::Create,
                     command_id: format!("template-run-{run_digest}-create"),
                     expected_version: 0,
@@ -531,7 +516,6 @@ impl OrchestrationService {
             .execute_graph_command(
                 &work,
                 &GraphCommand {
-                    budget_usd: None,
                     action: GraphAction::Start,
                     command_id: format!("template-run-{run_digest}-start"),
                     expected_version: workflow_version,
@@ -679,7 +663,7 @@ fn validate_template_arguments(args: &Value, action: &str) -> Result<()> {
         "template_save" => &["action", "name", "expectedVersion", "graph", "inputSchema"][..],
         "template_list" => &["action", "limit"],
         "template_get" => &["action", "templateId", "version"],
-        "template_run" => &["action", "templateId", "version", "input", "budgetUsd"],
+        "template_run" => &["action", "templateId", "version", "input"],
         _ => {
             return Err(AppError::Validation(
                 "unsupported workflow template action".into(),

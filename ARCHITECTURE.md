@@ -197,7 +197,7 @@ Version 2 `agent` nodes retain provider-only execution. Version 3 adds `function
 nodes from a trusted registry and `agent_session` nodes with isolated transcripts
 and bounded ReAct tool execution. Sessions use a shared agent definition and the
 Workflow's prompt epoch and Project scope, and meter each provider call against
-the spend caps and any USD budget (ADR 0030). They cannot
+the daily spend caps, logging each settled cost (ADR 0031). They cannot
 manage teams, send messages, delegate or control Workflows. Tool effects interrupted
 by cancellation or restart remain unknown and require reconciliation before retry.
 

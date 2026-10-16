@@ -1509,48 +1509,80 @@ async fn project_deletion_requires_terminal_tasks_and_keeps_task_history() {
 }
 
 #[tokio::test]
-async fn task_usd_budget_is_optional_validated_and_returned() {
+async fn task_cost_is_counted_without_a_usd_budget() {
     let home = tempfile::tempdir().expect("temporary runtime home");
     let mut harness = Harness::start(home.path()).await;
-    let workspace = home.path().join("budget-workspace");
+    let workspace = home.path().join("cost-workspace");
     std::fs::create_dir_all(&workspace).expect("create Project workspace");
     let project = harness
         .api
         .post(
             "/api/projects",
-            json!({"name":"Task budget Project","path":workspace.to_string_lossy()}),
+            json!({"name":"Task cost Project","path":workspace.to_string_lossy()}),
         )
         .await;
-    let task = |command: &str, budget: Value| {
-        json!({
-            "commandId": command,
-            "expectedVersion": 0,
-            "title": "budgeted task",
-            "request": "Stay within the operator budget.",
-            "criteria": ["The work stays within budget."],
-            "projectId": project["id"],
-            "budgetUsd": budget,
-        })
-    };
-    let budgeted = harness
+    let input = json!({
+        "commandId": "cost-create",
+        "expectedVersion": 0,
+        "title": "repair planner stays invalid",
+        "request": "Stop for attention after priced planner calls.",
+        "criteria": ["The Task reports what it cost."],
+        "projectId": project["id"],
+    });
+    let mut budgeted = input.clone();
+    budgeted["commandId"] = json!("cost-budgeted");
+    budgeted["budgetUsd"] = json!(2.5);
+    let (status, error) = harness
         .api
-        .post("/api/tasks", task("budget-create", json!(2.5)))
+        .call(reqwest::Method::POST, "/api/tasks", Some(budgeted))
         .await;
-    assert_eq!(budgeted["budgetUsd"], 2.5, "{budgeted}");
-    let open = harness
-        .api
-        .post("/api/tasks", task("budget-none", Value::Null))
-        .await;
-    assert_eq!(open["budgetUsd"], Value::Null, "{open}");
+    assert!(
+        status.is_client_error(),
+        "budgets are gone: {status} {error}"
+    );
+
+    let task = harness.api.post("/api/tasks", input).await;
+    assert!(task.get("budgetUsd").is_none(), "{task}");
+    let task_id = task["id"].as_str().expect("Task ID").to_owned();
+    let commands = format!("/api/tasks/{task_id}/commands");
     let (status, error) = harness
         .api
         .call(
             reqwest::Method::POST,
-            "/api/tasks",
-            Some(task("budget-zero", json!(0))),
+            &commands,
+            Some(json!({"commandId":"cost-set-budget","expectedVersion":task["version"],"action":"set_budget"})),
         )
         .await;
     assert_eq!(status, reqwest::StatusCode::UNPROCESSABLE_ENTITY, "{error}");
     harness.app_server.stop().await;
     harness.llm_server.stop().await;
 }
+
+    harness
+        .api
+        .post(
+            &commands,
+            json!({"commandId":"cost-start","expectedVersion":task["version"],"action":"start"}),
+        )
+        .await;
+    let attention = wait_for_task_settlement(&harness.api, &task_id).await;
+    assert_eq!(attention["state"], "needs_attention", "{attention}");
+    assert!(attention.get("budgetReached").is_none(), "{attention}");
+    let planner_spend = attention["spentUsd"].as_f64().expect("spentUsd");
+    assert!(
+        planner_spend > 0.0,
+        "priced planner calls count: {attention}"
+    );
+
+    sqlx::query("INSERT INTO spend_ledger(reservation_id,day,origin,source_id,provider,model,decision,estimated_tokens,estimated_cost_micro_usd,status,actual_cost_micro_usd,created_at) VALUES('cost-spend','2026-10-16','task',?,'openai','priced','allow',10,900000,'completed',750000,'2026-10-16T00:00:00Z')")
+        .bind(&task_id)
+        .execute(harness.state.as_ref().unwrap().pool().as_ref())
+        .await
+        .unwrap();
+    let spent = harness.api.get(&format!("/api/tasks/{task_id}")).await;
+    let spent_usd = spent["spentUsd"].as_f64().unwrap();
+    assert!(
+        (spent_usd - planner_spend - 0.75).abs() < 1e-9,
+        "settled cost replaces its estimate: {spent}"
+    );
+

@@ -47,11 +47,6 @@ pub(super) async fn command_tx(
         if command.command_id.is_empty() || command.command_id.len() > 256 {
             return Err(StoreError::invalid("invalid_command_id"));
         }
-        if command.budget_usd.is_some_and(|usd| {
-            command.action != GraphAction::Create || !usd.is_finite() || usd <= 0.0
-        }) {
-            return Err(StoreError::invalid("invalid_budget_usd"));
-        }
         if let Some(graph) = &command.graph {
             validate_workflow_graph(graph)
                 .map_err(|_| StoreError::invalid("invalid_workflow_graph"))?;
@@ -168,11 +163,11 @@ pub(super) async fn command_tx(
             let revision = uuid::Uuid::new_v4().to_string();
             let deadline = stamp(
                 chrono::Utc::now()
-                    + chrono::Duration::seconds(budget(None).max_wall_time_seconds as i64),
+                    + chrono::Duration::seconds(budget().max_wall_time_seconds as i64),
             );
             sqlx::query("INSERT INTO works (work_id,owner_id,command_id,request,objective,criteria_json,conversation_id,admission_json,budget_limits_json,deadline_at,state,reason,work_version,event_cursor,revision_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,'queued','draft',1,1,?,?,?)")
                 .bind(work).bind(owner).bind(&command.command_id).bind(&graph.objective).bind(&graph.objective).bind(encode(&graph.criteria)?)
-                .bind(admission.conversation_id).bind(encode(&json!({"kind":"workflow_graph","providerProfileId":admission.provider_profile_id,"model":admission.model,"sourceRunId":admission.source_run_id,"capabilities":graph.nodes.iter().map(|node| node.capability).collect::<std::collections::HashSet<_>>()}))?).bind(encode(&budget(command.budget_usd))?).bind(deadline).bind(&revision).bind(&at).bind(&at).execute(&mut **tx).await?;
+                .bind(admission.conversation_id).bind(encode(&json!({"kind":"workflow_graph","providerProfileId":admission.provider_profile_id,"model":admission.model,"sourceRunId":admission.source_run_id,"capabilities":graph.nodes.iter().map(|node| node.capability).collect::<std::collections::HashSet<_>>()}))?).bind(encode(&budget())?).bind(deadline).bind(&revision).bind(&at).bind(&at).execute(&mut **tx).await?;
             bind_project(tx, work, &admission, &at).await?;
             insert_revision(tx, owner, work, &revision, graph).await?;
             events::append_tx(
