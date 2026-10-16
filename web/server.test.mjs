@@ -919,3 +919,107 @@ test("rejects request bodies over 2 MiB before proxying", async (t) => {
   assert.equal(response.status, 413);
   assert.equal(forwardedRequests, 0);
 });
+
+function countingOpenRouterBackend(calls) {
+  return async (request, response) => {
+    const body = await readRequestBody(request);
+    if (request.url === "/api/providers/openrouter/connect/start") {
+      calls.start += 1;
+      const start = JSON.parse(body.toString("utf8"));
+      const authUrl = new URL("https://openrouter.ai/auth");
+      authUrl.searchParams.set("callback_url", start.callback_url);
+      authUrl.searchParams.set("state", start.state);
+      writeJson(response, 200, {
+        session_id: `session-${calls.start}`,
+        profile_id: `profile-${calls.start}`,
+        auth_url: authUrl.toString(),
+      });
+    } else if (request.url === "/api/providers/openrouter/connect/cancel") {
+      calls.cancel += 1;
+      writeJson(response, 200, { status: "cancelled" });
+    } else {
+      calls.other += 1;
+      response.writeHead(404);
+      response.end();
+    }
+  };
+}
+
+test("fails the waiting OpenRouter sign-in when the user denies access", async (t) => {
+  const calls = { start: 0, cancel: 0, other: 0 };
+  const { url, gateway } = await fixture(t, {
+    upstreamHandler: countingOpenRouterBackend(calls),
+  });
+  const started = await startOpenRouterSession(url);
+  assert.equal(started.response.status, 200);
+
+  const denied = await openRouterCallback(
+    gateway,
+    "/openrouter/callback?error=access_denied",
+  );
+  assert.equal(denied.status, 303);
+  assert.equal(calls.cancel, 1, "denial cancels the backend session");
+  const status = await fetch(
+    `${url}/api/web/openrouter/connect/status?session_id=${started.payload.session_id}`,
+  );
+  assert.deepEqual(await status.json(), {
+    status: "failed",
+    message: "OpenRouter sign-in was declined. Start again.",
+  });
+  assert.equal(calls.other, 0, "a denial never completes the sign-in");
+});
+
+test("leaves concurrent OpenRouter sign-ins waiting when a denial cannot name one", async (t) => {
+  const calls = { start: 0, cancel: 0, other: 0 };
+  const { url, gateway } = await fixture(t, {
+    upstreamHandler: countingOpenRouterBackend(calls),
+  });
+  const first = await startOpenRouterSession(url);
+  const second = await startOpenRouterSession(url);
+
+  await openRouterCallback(gateway, "/openrouter/callback?error=access_denied");
+  assert.equal(calls.cancel, 0);
+  for (const started of [first, second]) {
+    const status = await fetch(
+      `${url}/api/web/openrouter/connect/status?session_id=${started.payload.session_id}`,
+    );
+    assert.deepEqual(await status.json(), { status: "waiting" });
+  }
+});
+
+test("caps OpenRouter sign-in sessions and frees them when they expire", async (t) => {
+  const calls = { start: 0, cancel: 0, other: 0 };
+  const { url } = await fixture(t, {
+    upstreamHandler: countingOpenRouterBackend(calls),
+  });
+  const sessions = [];
+  for (let index = 0; index < 32; index += 1) {
+    const started = await startOpenRouterSession(url);
+    assert.equal(started.response.status, 200);
+    sessions.push(started.payload.session_id);
+  }
+
+  const capped = await startOpenRouterSession(url);
+  assert.equal(capped.response.status, 503);
+  assert.deepEqual(capped.payload, {
+    message: "Too many OpenRouter sign-in sessions. Try again shortly.",
+  });
+  assert.equal(calls.start, 32, "a capped start never reaches the backend");
+
+  const realNow = Date.now;
+  const later = realNow() + 5 * 60 * 1000;
+  Date.now = () => later;
+  t.after(() => {
+    Date.now = realNow;
+  });
+  const expired = await fetch(
+    `${url}/api/web/openrouter/connect/status?session_id=${sessions[0]}`,
+  );
+  assert.equal(expired.status, 404);
+  assert.deepEqual(await expired.json(), {
+    status: "failed",
+    message: "OpenRouter sign-in session expired. Start again.",
+  });
+  const restarted = await startOpenRouterSession(url);
+  assert.equal(restarted.response.status, 200, "expired sessions free slots");
+});

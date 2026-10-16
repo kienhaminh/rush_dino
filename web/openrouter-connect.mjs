@@ -57,13 +57,19 @@ export function createOpenRouterConnectBridge({ serverUrl, signRequest }) {
       }
 
       const parsed = parseCallbackTarget(target);
-      const record = parsed.state ? sessionsByState.get(parsed.state) : null;
+      const denied = parsed.state ? false : isDenial(target);
+      const record = parsed.state
+        ? sessionsByState.get(parsed.state)
+        : denied
+          ? onlyWaitingOn(port)
+          : null;
       if (!parsed.ok) {
-        if (record?.status === "waiting") {
+        if (record?.status === "waiting" && !isExpired(record)) {
           consumeState(record);
           record.status = "failed";
-          record.message =
-            "OpenRouter sign-in could not be completed. Start again.";
+          record.message = denied
+            ? "OpenRouter sign-in was declined. Start again."
+            : "OpenRouter sign-in could not be completed. Start again.";
           await cancelBackend(record.sessionId);
         }
         return redirectToResult(response);
@@ -271,6 +277,20 @@ export function createOpenRouterConnectBridge({ serverUrl, signRequest }) {
     }
   }
 
+  // OpenRouter drops the state when the user denies access, so a denial can
+  // only be matched when exactly one sign-in waits on this callback.
+  function onlyWaitingOn(port) {
+    const callbackUrl = `http://localhost:${port}${CALLBACK_PATH}`;
+    const waiting = [...sessionsByState.values()].filter(
+      (record) =>
+        record.status === "waiting" &&
+        !record.completing &&
+        record.callbackUrl === callbackUrl &&
+        !isExpired(record),
+    );
+    return waiting.length === 1 ? waiting[0] : null;
+  }
+
   function consumeState(record) {
     sessionsByState.delete(record.state);
   }
@@ -419,6 +439,13 @@ function validateResultNavigation(request, port) {
     return { ok: false, status: 403, message: "Forbidden" };
   }
   return { ok: true };
+}
+
+function isDenial(target) {
+  const queryAt = target.indexOf("?");
+  if (queryAt < 0) return false;
+  const params = new URLSearchParams(target.slice(queryAt + 1));
+  return params.has("error") && !params.has("code") && !params.has("state");
 }
 
 function parseCallbackTarget(target) {
