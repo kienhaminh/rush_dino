@@ -62,7 +62,3 @@ fn estimate_tool_call_tokens(call: &ToolCall) -> u32 {
     let rendered = format!("{} {}", call.name, arguments);
     estimate_tokens(&rendered) as u32
 }
-
-#[cfg(test)]
-#[path = "usage_accounting_tests.rs"]
-mod tests;

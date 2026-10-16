@@ -4,7 +4,7 @@ description: Generate first Spec drafts for an existing Project from its linked 
 metadata:
   author: RushDino
   version: "1"
-  audience: pm
+  audience: main
 allowed-tools: library_search read glob grep spec request_user_input conversation_history
 ---
 
@@ -18,7 +18,7 @@ Run `library-research` with broad terms, then map the linked folders with `glob`
 
 ## 2. Propose the split
 
-One Spec per feature or area an operator would ask about by name: "login", "exports", "billing". Show the proposed slugs with one line each and ask the operator with `request_user_input` to confirm, merge, split or drop them. A delegated agent returns the proposal to the PM instead.
+One Spec per feature or area an operator would ask about by name: "login", "exports", "billing". Show the proposed slugs with one line each and ask the operator with `request_user_input` to confirm, merge, split or drop them. A delegated agent returns the proposal to Main instead.
 
 ## 3. Draft each Spec
 

@@ -131,12 +131,12 @@ async fn each_kind_offers_only_its_tools_and_refuses_the_rest() {
     }
 
     let refused = [
-        ("plan", json!({"action": "list"})),
+        ("workflow", json!({"action": "list"})),
         ("bash", json!({"command": "echo outside"})),
         ("agent_team", json!({"action": "list"})),
         ("write", json!({"path": "outside.txt", "content": "x"})),
         ("coding_agent", json!({"prompt": "x"})),
-        ("tool_search", json!({"query": "plan"})),
+        ("tool_search", json!({"query": "workflow"})),
     ];
     let mut calls: Vec<Value> = refused
         .iter()

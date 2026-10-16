@@ -242,7 +242,7 @@ struct DinoFileSheet: View {
                 .scrollIndicators(.never)
             }
             Rectangle().fill(Theme.border).frame(height: 1)
-            Text(editing ? "Changes apply at the next boundary." : "Read-only view. Edit to change how \(Mascot.name) behaves.")
+            Text(editing ? "Changes apply after conversation compaction or a context reset." : "Read-only view. Edit to change how \(Mascot.name) behaves.")
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.textSubtle)
                 .frame(maxWidth: .infinity, alignment: .leading)

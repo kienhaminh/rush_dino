@@ -44,6 +44,25 @@ final class ChatSocketParseTests: XCTestCase {
         XCTAssertEqual(request.spec.fields[1].options.first?.value, "prod")
     }
 
+    func testVersionedFormDecodesNewControlsAndConditions() throws {
+        let json = #"""
+        {"id":"main","messages":[],"pendingInputRequests":[{"requestId":"form-v1","payload":{"spec":{
+          "kind":"form","version":1,"columns":2,"title":"Project setup",
+          "sections":[{"id":"scope","title":"Scope"}],
+          "fields":[{"name":"mode","label":"Mode","type":"radio","section":"scope","options":[{"label":"Module","value":"module"}]},
+                    {"name":"due","label":"Due","type":"date","required":true,"visibleWhen":{"field":"mode","equals":"module"}},
+                    {"name":"confirm","label":"Confirm","type":"checkbox"}]}}}]}
+        """#
+        let detail = try JSONDecoder().decode(ConversationDetail.self, from: Data(json.utf8))
+        let spec = try XCTUnwrap(detail.pendingInputRequests?.first?.spec)
+        XCTAssertEqual(spec.version, 1)
+        XCTAssertEqual(spec.columns, 2)
+        XCTAssertEqual(spec.sections.first?.title, "Scope")
+        XCTAssertEqual(spec.fields.map(\.type), [.radio, .date, .checkbox])
+        XCTAssertEqual(spec.fields[1].visibleWhen?.field, "mode")
+        XCTAssertEqual(spec.fields[1].visibleWhen?.equals, .string("module"))
+    }
+
     func testConversationActivityContainsMetadataOnlyAndOtherConversationFramesAreDropped() {
         let activity = #"{"type":"conversation_activity","conversation_id":"desktop-2","source":"desktop","activity":"user_message"}"#
         XCTAssertEqual(

@@ -16,7 +16,7 @@ final class TraceModelsTests: XCTestCase {
         let failureJSON = failureClass.map { "\"\($0)\"" } ?? "null"
         return """
         {"spanId":"\(id)","traceId":"trace_work_1","parentSpanId":\(parentJSON),"kind":"\(kind)",
-         "name":"\(id)","status":"\(status)","conversationId":null,"planId":"work_1",
+         "name":"\(id)","status":"\(status)","conversationId":null,"workflowId":"work_1",
          "nodeAttemptId":null,"cronJobId":null,"projectId":null,"agentId":null,"epochId":null,
          "failureClass":\(failureJSON),"attributes":\(attributes),"retentionPin":false,
          "provider":null,"model":null,"authMethod":null,"promptTokens":null,"completionTokens":null,
@@ -28,12 +28,12 @@ final class TraceModelsTests: XCTestCase {
     func testListDecodesRootsAndTotals() throws {
         let json = #"""
         {"items":[{"traceId":"t1","rootSpanId":"s1","kind":"request","name":"request","status":"error",
-          "failureClass":"provider_error","cronJobId":null,"conversationId":"desktop","planId":null,
+          "failureClass":"provider_error","cronJobId":null,"conversationId":"desktop","workflowId":null,
           "agentId":null,"provider":"ollama","model":"gpt-5.4","promptTokens":2000,"completionTokens":50,
           "cacheReadTokens":1536,"cacheWriteTokens":0,"costMicroUsd":2294,"durationMs":612,
           "startedAt":"2026-09-26T10:00:00Z","endedAt":"2026-09-26T10:00:01Z","spanCount":4},
-         {"traceId":"t2","rootSpanId":"s2","kind":"plan_run","name":"cron: nightly","status":"running",
-          "cronJobId":"job_1","planId":"work_1","promptTokens":0,"completionTokens":0,"cacheReadTokens":0,
+         {"traceId":"t2","rootSpanId":"s2","kind":"workflow_run","name":"cron: nightly","status":"running",
+          "cronJobId":"job_1","workflowId":"work_1","promptTokens":0,"completionTokens":0,"cacheReadTokens":0,
           "cacheWriteTokens":0,"costMicroUsd":0,"startedAt":"2026-09-26T10:00:00Z","spanCount":1}],
          "total":2,"limit":50,"offset":0}
         """#
@@ -43,7 +43,7 @@ final class TraceModelsTests: XCTestCase {
         XCTAssertEqual(list.items[0].status, .error)
         XCTAssertEqual(list.items[0].failureClass, .providerError)
         XCTAssertEqual(list.items[0].costMicroUsd, 2294)
-        XCTAssertEqual(list.items[1].kind, .planRun)
+        XCTAssertEqual(list.items[1].kind, .workflowRun)
         XCTAssertEqual(list.items[1].cronJobId, "job_1")
         XCTAssertNil(list.items[1].durationMs)
         XCTAssertNil(list.items[1].failureClass)
@@ -51,7 +51,7 @@ final class TraceModelsTests: XCTestCase {
 
     func testEverySpanKindDecodes() throws {
         let expected: [String: TraceSpanKind] = [
-            "request": .request, "plan_run": .planRun, "node_attempt": .nodeAttempt,
+            "request": .request, "workflow_run": .workflowRun, "node_attempt": .nodeAttempt,
             "delegation": .delegation, "coding_agent_run": .codingAgentRun, "llm_call": .llmCall,
             "tool_call": .toolCall, "control": .control, "verifier": .unknown("verifier"),
         ]
@@ -96,8 +96,8 @@ final class TraceModelsTests: XCTestCase {
 
     func testRootCauseFollowsCausedBySpanIdAcrossLevels() throws {
         let detail = try decodeDetail(root: """
-        {"span":\(span("run", parent: nil, kind: "plan_run", status: "error", failureClass: "retries_exhausted",
-                       attributes: #"{"planId":"work_1","causedBySpanId":"a2"}"#)),
+        {"span":\(span("run", parent: nil, kind: "workflow_run", status: "error", failureClass: "retries_exhausted",
+                       attributes: #"{"workflowId":"work_1","causedBySpanId":"a2"}"#)),
          "children":[
            {"span":\(span("a1", parent: "run", kind: "node_attempt", status: "error", failureClass: "tool_error",
                           startedAt: "2026-09-26T10:00:01Z")),"children":[]},
@@ -153,13 +153,13 @@ final class TraceModelsTests: XCTestCase {
 
     func testQueryPathEncodesOnlySetFilters() {
         XCTAssertEqual(TraceQuery().path, "/api/traces?limit=50")
-        var query = TraceQuery(status: .error, conversationId: "a b&c", planId: "work_1", limit: 20, offset: 40)
+        var query = TraceQuery(status: .error, conversationId: "a b&c", workflowId: "work_1", limit: 20, offset: 40)
         query.agentId = "coder"
         query.cronJobId = "job_1"
         query.from = Date(timeIntervalSince1970: 0)
         XCTAssertEqual(
             query.path,
-            "/api/traces?status=error&conversationId=a%20b%26c&planId=work_1&agentId=coder&cronJobId=job_1"
+            "/api/traces?status=error&conversationId=a%20b%26c&workflowId=work_1&agentId=coder&cronJobId=job_1"
                 + "&from=1970-01-01T00%3A00%3A00Z&limit=20&offset=40"
         )
     }
@@ -181,32 +181,32 @@ final class TraceModelsTests: XCTestCase {
         XCTAssertEqual(turns.map(\.traceId), ["t1", nil])
     }
 
-    func testPlanAttemptsCarryTheirTraceId() throws {
+    func testWorkflowAttemptsCarryTheirTraceId() throws {
         let json = #"""
         {"attemptId":"a1","revisionId":"rev_1","nodeId":"build","status":"failed","traceId":"trace_work_1"}
         """#
-        let attempt = try JSONDecoder().decode(PlanAttempt.self, from: Data(json.utf8))
+        let attempt = try JSONDecoder().decode(WorkflowAttempt.self, from: Data(json.utf8))
         XCTAssertEqual(attempt.traceId, "trace_work_1")
     }
 
-    /// `Fixtures/trace_plan_run.json` is the artifact of the server E2E
-    /// `trace_autonomous::plan_run_trace_classifies_timed_out_attempt_and_points_parent_at_it`.
-    func testServerPlanRunArtifactOpensOnTheFailingAttempt() throws {
-        let url = try XCTUnwrap(Bundle.module.url(forResource: "trace_plan_run", withExtension: "json", subdirectory: "Fixtures"))
+    /// `Fixtures/trace_workflow_run.json` is the artifact of the server E2E
+    /// `trace_autonomous::workflow_run_trace_classifies_timed_out_attempt_and_points_parent_at_it`.
+    func testServerWorkflowRunArtifactOpensOnTheFailingAttempt() throws {
+        let url = try XCTUnwrap(Bundle.module.url(forResource: "trace_workflow_run", withExtension: "json", subdirectory: "Fixtures"))
         let artifact = try JSONValue.parse(Data(contentsOf: url))
         func decode<T: Decodable>(_ key: String) throws -> T {
             try JSONDecoder().decode(T.self, from: JSONEncoder().encode(XCTUnwrap(artifact[key])))
         }
-        let plan: PlanDetail = try decode("plan")
+        let workflow: WorkflowDetail = try decode("workflow")
         let trace: TraceDetail = try decode("trace")
         let root = try XCTUnwrap(trace.root)
 
-        XCTAssertEqual(root.span.kind, .planRun)
+        XCTAssertEqual(root.span.kind, .workflowRun)
         XCTAssertEqual(root.span.status, .error)
         XCTAssertEqual(trace.spans.count, 5)
-        XCTAssertEqual(Set(plan.attempts.compactMap(\.traceId)), [trace.traceId])
+        XCTAssertEqual(Set(workflow.attempts.compactMap(\.traceId)), [trace.traceId])
 
-        let failed = try XCTUnwrap(plan.attempts.first { $0.nodeId == "b" })
+        let failed = try XCTUnwrap(workflow.attempts.first { $0.nodeId == "b" })
         let attemptNode = try XCTUnwrap(trace.node(id: failed.attemptId))
         XCTAssertEqual(attemptNode.span.kind, .nodeAttempt)
         XCTAssertEqual(attemptNode.span.failureClass, .timeout)
@@ -216,7 +216,7 @@ final class TraceModelsTests: XCTestCase {
         XCTAssertEqual(trace.failurePath, [root.id, failed.attemptId, llm.id])
         XCTAssertEqual(trace.rootCauseSpanID, llm.id)
 
-        let succeeded = try XCTUnwrap(plan.attempts.first { $0.nodeId == "a" })
+        let succeeded = try XCTUnwrap(workflow.attempts.first { $0.nodeId == "a" })
         XCTAssertFalse(trace.failurePath.contains(succeeded.attemptId))
         XCTAssertNotNil(trace.node(id: succeeded.attemptId))
     }

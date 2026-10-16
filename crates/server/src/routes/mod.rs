@@ -42,6 +42,7 @@ pub mod soul_memory;
 pub mod specs;
 pub mod suites;
 pub mod system;
+pub mod team_activity;
 pub mod traces;
 pub mod trial_results;
 pub mod trials;

@@ -46,6 +46,14 @@ impl Tool for AgentDeleteTool {
     }
     async fn execute(&self, args: Value) -> Result<String> {
         require_main_agent()?;
+        if matches!(
+            crate::project_scope::current(),
+            Some(crate::project_scope::ProjectScope::Project(_))
+        ) {
+            return Err(AppError::Validation(
+                "Project work cannot delete shared agent definitions".into(),
+            ));
+        }
         let object = args.as_object().ok_or_else(|| {
             AppError::Validation("agent_delete requires an object with only name".into())
         })?;
@@ -71,8 +79,10 @@ impl Tool for AgentDeleteTool {
                 "cannot delete assigned Project PM {name} without reassignment"
             )));
         }
-        if self.project_team.owner_of(&name).await?.is_some() {
-            self.project_team.remove_specialist(&name).await?;
+        if !self.project_team.owners_of(&name).await?.is_empty() {
+            return Err(AppError::Conflict(format!(
+                "cannot delete global agent {name} while it is assigned to a Project"
+            )));
         }
         self.manager.delete(&name)?;
         self.safety.auto_pause.reset(ItemKind::Agent, &name).await?;

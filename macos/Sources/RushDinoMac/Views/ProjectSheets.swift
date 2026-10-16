@@ -233,7 +233,7 @@ struct EditProjectSheet: View {
                         Text("Delete Project")
                             .font(.system(size: Theme.secondary, weight: .semibold))
                             .foregroundStyle(Theme.danger)
-                        Text("Removes project and plan links. Plans themselves are preserved.")
+                        Text("Removes project and workflow links. Workflows themselves are preserved.")
                             .font(.system(size: Theme.micro))
                             .foregroundStyle(Theme.textMuted)
                     }
@@ -289,7 +289,7 @@ struct EditProjectSheet: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This removes the project workspace and plan associations. Plans will not be deleted.")
+            Text("This removes the project workspace and workflow associations. Workflows will not be deleted.")
         }
     }
 
@@ -341,31 +341,31 @@ struct EditProjectSheet: View {
     }
 }
 
-/// Sheet to link existing plans into this project.
-struct LinkPlanSheet: View {
+/// Sheet to link existing workflows into this project.
+struct LinkWorkflowSheet: View {
     @Bindable var store: AppStore
     let projectID: String
     @Binding var isPresented: Bool
 
     @State private var query = ""
-    @State private var linkingPlanID: String?
+    @State private var linkingWorkflowID: String?
 
-    private var availablePlans: [PlanSummary] {
-        let linkedIDs = Set(store.projectPlans.map(\.planId))
-        let candidates = store.plans.filter { !linkedIDs.contains($0.planId) }
+    private var availableWorkflows: [WorkflowSummary] {
+        let linkedIDs = Set(store.projectWorkflows.map(\.workflowId))
+        let candidates = store.workflows.filter { !linkedIDs.contains($0.workflowId) }
         guard !query.trimmingCharacters(in: .whitespaces).isEmpty else {
             return candidates
         }
         let lower = query.lowercased()
         return candidates.filter {
-            $0.objective.lowercased().contains(lower) || $0.planId.lowercased().contains(lower)
+            $0.objective.lowercased().contains(lower) || $0.workflowId.lowercased().contains(lower)
         }
     }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("Link Existing Plans")
+                Text("Link Existing Workflows")
                     .font(.system(size: 16, weight: .semibold))
                 Spacer()
                 Button {
@@ -386,7 +386,7 @@ struct LinkPlanSheet: View {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(Theme.textMuted)
-                TextField("Search plans…", text: $query)
+                TextField("Search workflows…", text: $query)
                     .textFieldStyle(.plain)
                 if !query.isEmpty {
                     Button { query = "" } label: {
@@ -404,12 +404,12 @@ struct LinkPlanSheet: View {
             .padding(.top, 14)
             .padding(.bottom, 8)
 
-            if availablePlans.isEmpty {
+            if availableWorkflows.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "arrow.triangle.branch")
                         .font(.system(size: 24))
                         .foregroundStyle(Theme.textMuted)
-                    Text("No plans available to link")
+                    Text("No workflows available to link")
                         .font(.system(size: Theme.secondary))
                         .foregroundStyle(Theme.textMuted)
                 }
@@ -417,15 +417,15 @@ struct LinkPlanSheet: View {
             } else {
                 ScrollView {
                     LazyVStack(spacing: 8) {
-                        ForEach(availablePlans) { plan in
+                        ForEach(availableWorkflows) { workflow in
                             HStack(spacing: 12) {
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text(plan.objective)
+                                    Text(workflow.objective)
                                         .font(.system(size: Theme.secondary, weight: .medium))
                                         .lineLimit(2)
                                     HStack(spacing: 6) {
-                                        PlanStatus(state: plan.state)
-                                        if let createdAt = plan.createdAt {
+                                        WorkflowStatus(state: workflow.state)
+                                        if let createdAt = workflow.createdAt {
                                             Text(createdAt.prefix(10))
                                                 .font(.system(size: Theme.micro))
                                                 .foregroundStyle(Theme.textMuted)
@@ -435,21 +435,21 @@ struct LinkPlanSheet: View {
                                 Spacer()
                                 Button {
                                     Task {
-                                        linkingPlanID = plan.planId
-                                        _ = await store.linkPlanToProject(
+                                        linkingWorkflowID = workflow.workflowId
+                                        _ = await store.linkWorkflowToProject(
                                             projectID: projectID,
-                                            planID: plan.planId
+                                            workflowID: workflow.workflowId
                                         )
-                                        linkingPlanID = nil
+                                        linkingWorkflowID = nil
                                     }
                                 } label: {
-                                    if linkingPlanID == plan.planId {
+                                    if linkingWorkflowID == workflow.workflowId {
                                         ProgressView().controlSize(.small)
                                     } else {
                                         Text("Link")
                                     }
                                 }
-                                .disabled(linkingPlanID != nil)
+                                .disabled(linkingWorkflowID != nil)
                             }
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
@@ -476,7 +476,7 @@ struct LinkPlanSheet: View {
         .frame(width: 520, height: 480)
         .background(Theme.surface)
         .task {
-            await store.loadPlans()
+            await store.loadWorkflows()
         }
     }
 }

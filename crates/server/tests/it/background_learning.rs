@@ -3,7 +3,7 @@
 //!
 //! Failure modes this guards:
 //! - a general session run (source `ui_action`, origin = the session) never enters the corpus;
-//! - a failed Project PM run with a background origin is dropped, or its failed root trace has no Epoch;
+//! - a failed Project Main run with a background origin is dropped, or its failed root trace has no Epoch;
 //! - the background marker is missing from the episode the analyzer reads or from the saved evidence;
 //! - a typed Main run is marked as background work;
 //! - a Project run whose background origin belongs to another Project is admitted;

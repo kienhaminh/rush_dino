@@ -38,7 +38,7 @@ pub struct ShellExecResult {
 /// These values come from the persisted chat/run and provider tool call, never
 /// from model supplied tool arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PlanToolContext {
+pub struct WorkflowToolContext {
     pub conversation_id: String,
     pub run_id: String,
     pub tool_call_id: String,
@@ -68,9 +68,12 @@ pub enum InputFieldType {
     Text,
     Textarea,
     Select,
+    Radio,
     Multiselect,
     Boolean,
+    Checkbox,
     Number,
+    Date,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -78,6 +81,22 @@ pub enum InputFieldType {
 pub struct InputFieldOption {
     pub label: String,
     pub value: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct InputFieldCondition {
+    pub field: String,
+    pub equals: Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct InputFormSection {
+    pub id: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -105,11 +124,19 @@ pub struct InputFieldSpec {
     pub max_length: Option<usize>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<InputFieldOption>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visible_when: Option<InputFieldCondition>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct InputRequestSpec {
+    #[serde(default = "default_input_schema_version")]
+    pub version: u32,
+    #[serde(default = "default_input_columns")]
+    pub columns: u8,
     pub kind: InputRequestKind,
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -119,6 +146,16 @@ pub struct InputRequestSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cancel_label: Option<String>,
     pub fields: Vec<InputFieldSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sections: Vec<InputFormSection>,
+}
+
+fn default_input_schema_version() -> u32 {
+    1
+}
+
+fn default_input_columns() -> u8 {
+    1
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -217,28 +254,28 @@ pub trait SystemBroker: Send + Sync {
     async fn discard_run_decisions(&self, _run_id: &str) -> Result<()> {
         Ok(())
     }
-    /// Execute a Plan command through the orchestration authority.
+    /// Execute a Workflow command through the orchestration authority.
     ///
     /// The default keeps broker mocks and non-server embeddings source
     /// compatible while ensuring an unwired broker fails explicitly.
-    async fn plan(&self, _context: PlanToolContext, _args: Value) -> Result<Value> {
+    async fn workflow(&self, _context: WorkflowToolContext, _args: Value) -> Result<Value> {
         Err(rushdino_common::AppError::Agent(
             "work commands are unavailable through this broker".to_owned(),
         ))
     }
-    /// Read a durable Plan record through the orchestration authority.
+    /// Read a durable Workflow record through the orchestration authority.
     ///
-    /// Cron jobs use this to inspect their referenced Plan without depending
-    /// on the retired plan runner.
-    async fn inspect_plan(&self, _plan_id: &str) -> Result<Value> {
+    /// Cron jobs use this to inspect their referenced Workflow without depending
+    /// on the retired workflow runner.
+    async fn inspect_workflow(&self, _workflow_id: &str) -> Result<Value> {
         Err(rushdino_common::AppError::Agent(
             "work inspection is unavailable through this broker".to_owned(),
         ))
     }
-    /// Start a scheduled Plan run through the orchestration authority.
-    async fn start_scheduled_plan(
+    /// Start a scheduled Workflow run through the orchestration authority.
+    async fn start_scheduled_workflow(
         &self,
-        _plan_id: &str,
+        _workflow_id: &str,
         _cron_run_id: &str,
         _input: Option<&str>,
     ) -> Result<Value> {

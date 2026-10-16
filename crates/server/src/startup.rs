@@ -75,6 +75,11 @@ impl ServerServices {
                     .machine_scan_root
                     .clone()
                     .unwrap_or_else(default_scan_root),
+                machine_snapshot_path: config
+                    .commands
+                    .machine_snapshot_path
+                    .clone()
+                    .or_else(|| Some(config.data_dir.join("machine-disk-snapshot.json"))),
             },
             pool.clone(),
             crate::commands::ArtifactStore::new(
@@ -96,7 +101,7 @@ impl ServerServices {
                 runtime.clone(),
                 orchestration.safety.clone(),
             )
-            .with_plan(orchestration.clone())
+            .with_workflow(orchestration.clone())
             .with_commands(commands.clone())
             .with_codex_images(config_path.clone(), credentials_path.clone())
             .with_coding_agents(crate::coding_agents::CodingAgentProbe::from_config(
@@ -165,17 +170,6 @@ impl ServerServices {
         .await
         {
             tracing::warn!(%error, "skill suites not seeded");
-        }
-        if let Err(error) = rushdino_agent::project_team::ProjectTeam::new(
-            runtime_state.pool(),
-            Arc::new(rushdino_agent::AgentManager::new(
-                config.data_dir.join("agents"),
-            )),
-        )
-        .restore_pms()
-        .await
-        {
-            tracing::warn!(%error, "Project PMs not restored");
         }
         // Reconcile stale runs in the background so it doesn't block server startup.
         let runtime_bg = runtime_state.agent_runtime();

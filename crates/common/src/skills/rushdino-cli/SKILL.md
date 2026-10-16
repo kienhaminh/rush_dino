@@ -1,9 +1,9 @@
 ---
 name: rushdino-cli
-description: Use the rushdino CLI to manage RushDino system operations. Covers session management, sending messages to agents and triggering plans. Use when you need to interact with the RushDino system programmatically rather than through tool calls.
+description: Use the rushdino CLI to manage RushDino system operations. Covers session management, sending messages to agents, recovering workflows, and managing projects, skills, config and runs. Use when you need to interact with the RushDino system programmatically rather than through tool calls.
 metadata:
   category: system
-  tags: rushdino, cli, sessions, plans
+  tags: rushdino, cli, sessions, workflows, projects, skills, config, runs
 ---
 
 # rushdino CLI Reference
@@ -36,41 +36,68 @@ If the server is not running, commands exit non-zero with a clear error on stder
 
 ---
 
-## Plan recovery
+## Workflow recovery
 
 | Command | Purpose | Example |
 |---------|---------|---------|
-| `rushdino plan list [--json]` | List durable plans | `rushdino plan list --json` |
-| `rushdino plan get <id> [--json]` | Inspect a plan and its attempts | `rushdino plan get plan-id --json` |
-| `rushdino plan pause <id> [--json]` | Pause a running plan | `rushdino plan pause plan-id --json` |
-| `rushdino plan resume <id> [--json]` | Resume a paused plan | `rushdino plan resume plan-id --json` |
-| `rushdino plan cancel <id> [--json]` | Cancel a plan | `rushdino plan cancel plan-id --json` |
-| `rushdino plan retry <id> [--json]` | Retry a failed plan within saved limits | `rushdino plan retry plan-id --json` |
+| `rushdino workflow list [--json]` | List durable Workflows | `rushdino workflow list --json` |
+| `rushdino workflow get <id> [--json]` | Inspect a Workflow and its attempts | `rushdino workflow get workflow-id --json` |
+| `rushdino workflow pause <id> [--json]` | Pause a running Workflow | `rushdino workflow pause workflow-id --json` |
+| `rushdino workflow resume <id> [--json]` | Resume a paused Workflow | `rushdino workflow resume workflow-id --json` |
+| `rushdino workflow cancel <id> [--json]` | Cancel a Workflow | `rushdino workflow cancel workflow-id --json` |
+| `rushdino workflow retry <id> [--json]` | Retry a failed Workflow within saved limits | `rushdino workflow retry workflow-id --json` |
 
-Create and start durable Plans through the `plan` tool; the CLI is for inspection and recovery.
+Create and start durable Workflows through the `workflow` tool; the CLI is for inspection and recovery.
 
 ---
+
+## Projects, skills, config and runs
+
+| Command | Purpose | Example |
+|---------|---------|---------|
+| `rushdino projects list\|get <id> [--json]` | List or show projects | `rushdino projects list --json` |
+| `rushdino projects create --name <n> [...]` | Create a project | `rushdino projects create --name Docs --path ~/docs --json` |
+| `rushdino projects update <id> [...]` | Change name, description, folder or daily cap | `rushdino projects update p1 --daily-usd-cap 5` |
+| `rushdino projects delete <id>` | Delete a project | `rushdino projects delete p1` |
+| `rushdino skills list\|catalog [--json]` | Installed or installable skills | `rushdino skills list --json` |
+| `rushdino skills get <name> [--json]` | A skill and its instructions | `rushdino skills get agent-cli` |
+| `rushdino skills install --name <n> --description <d> [--file <path>]` | Install or replace a skill; instructions from the file or stdin | `rushdino skills install --name notes --description "Take notes" --file SKILL.md` |
+| `rushdino skills remove <name>` | Remove a skill | `rushdino skills remove notes` |
+| `rushdino config get [<key>]` | All of `config.toml`, or one dotted key | `rushdino config get agent.model_selection` |
+| `rushdino config set <key> <value>` | Change one key; the value is JSON, else text | `rushdino config set agent.tool_evaluation true` |
+| `rushdino runs list [--state <s>] [--limit N] [--json]` | Recent runs | `rushdino runs list --state failed --json` |
+| `rushdino runs get\|wait\|abort <id> [--json]` | Inspect, wait for or abort a run | `rushdino runs wait r1 --finished --json` |
+| `rushdino runs start --message <text> [...]` | Start a run | `rushdino runs start --message "Summarize today" --json` |
+
+- A server error exits 1 with the error on stderr.
+- `projects delete`, `skills remove` and `config set security.*` need the user's OK; the `bash` tool asks before they run.
 
 ---
 
 ## Configure (credential flags)
 
-Set API keys and tokens non-interactively. Multiple flags can be combined in one command.
+Set API keys and add provider profiles non-interactively. Multiple key flags can be combined in one command.
 
-| Flag | Credential set |
-|------|----------------|
+| Flag | Effect |
+|------|--------|
 | `--openai-key <key>` | OpenAI API key |
 | `--anthropic-key <key>` | Anthropic API key |
 | `--brave-api-key <key>` | Brave Search API key |
 | `--gemini-key <key>` | Google Gemini API key |
+| `--typesafe-key <key>` | TypeSafe API key for Jev |
+| `--model-selection <auto\|manual>` | `auto`: Jev picks each message's model and effort (needs a TypeSafe key); `manual`: runs use the model picked in Main chat |
+| `--provider <ollama\|openai\|anthropic\|openrouter>` | Add a provider profile; with `--model`, `--base-url`, `--name` and `--api-key-stdin` |
+
+The first profile added becomes the chat choice. Restart the server (`rushdino restart`) for changes to take effect.
 
 Configure Telegram connections and the bot token in the native app's Telegram settings.
 
 Example:
 ```bash
 rushdino configure --openai-key sk-... --anthropic-key ant-...
+rushdino configure --provider ollama --model qwen3:8b
 ```
-Output: `✔ Credentials saved.`
+Output: `✔ Credentials saved.` / `✔ Added provider profile ...`
 
 > **Security policy:** Agents cannot read credential files directly (`credentials.toml`, `.env`).
 > All credential management must go through `rushdino configure`. The CLI writes to the

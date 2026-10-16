@@ -19,10 +19,12 @@ use crate::{
     agent_manager::AgentManager,
     agent_task_memory::AgentTaskMemory,
     conversation::ConversationManager,
+    conversation_completion::{TranscriptPolicy, TurnCompletion},
     engine::{AgentConfig, WsStreamEvent},
     engine_bootstrap::title_from,
     epoch::EpochStore,
     react_loop::{run_react_loop, StreamingEvent},
+    session_hook::ChildRunStartParams,
     tool_registry::{SessionToolContext, Tool, ToolRegistry},
     tools::bash::{
         current_tool_execution_context, with_tool_execution_context, RootChat, ToolExecutionContext,
@@ -75,12 +77,14 @@ pub struct DelegateToAgentTool {
     /// Weak reference prevents a retain-cycle with SessionToolContext that indirectly
     /// owns this tool via the tool pool.
     pub session_ctx: Weak<SessionToolContext>,
+    pub skill_manager: Arc<crate::skill_manager::SkillManager>,
     pub task_memory: Arc<AgentTaskMemory>,
     pub conversation: Arc<ConversationManager>,
     /// Home directory (~/.rushdino) used to create per-agent workspace dirs.
     pub home_dir: PathBuf,
     pub safety: Arc<crate::safety::Safety>,
     pub epochs: Arc<EpochStore>,
+    pub session_hook: Option<Arc<dyn crate::session_hook::ToolSessionHook>>,
 }
 
 #[async_trait]
@@ -151,24 +155,6 @@ impl Tool for DelegateToAgentTool {
             .ok_or_else(|| AppError::Agent(format!("unknown agent: {agent_name}")))?;
         let project =
             crate::project_scope::current().and_then(|scope| scope.project_id().map(str::to_owned));
-        let member = self.project_team.owner_of(agent_name).await?;
-        if let Some(member) = &member {
-            if member.role == "pm" {
-                return Err(AppError::Validation(
-                    "Use project dispatch to send work to a Project PM".into(),
-                ));
-            }
-            if project.as_deref() != Some(member.project_id.as_str()) {
-                return Err(AppError::Validation(
-                    "Project specialist is outside the current Project".into(),
-                ));
-            }
-        } else if project.is_some() {
-            return Err(AppError::Validation(
-                "Create a specialist in this Project before delegating to it".into(),
-            ));
-        }
-
         if self.safety.kill_switch.engaged() {
             return Err(crate::safety::halted());
         }
@@ -181,6 +167,69 @@ impl Tool for DelegateToAgentTool {
             return Err(crate::safety::agent_paused(agent_name));
         }
 
+        let project_actor = if let Some(project_id) = project.as_deref() {
+            let run_id = parent_ctx.run_id.as_deref().ok_or_else(|| {
+                AppError::Validation("Project delegation requires an active Project run".into())
+            })?;
+            if parent_ctx.delegation_depth != 0 {
+                return Err(AppError::Validation(
+                    "Only Main or an active legacy Project PM may delegate Project work".into(),
+                ));
+            }
+            if parent_ctx.actor_id == "main" {
+                let expected_session = crate::project_requests::project_main_session_id(project_id);
+                if parent_ctx.session_id.as_deref() != Some(expected_session.as_str())
+                    || parent_ctx.conversation_id.as_deref() != Some(expected_session.as_str())
+                {
+                    return Err(AppError::Validation(
+                        "Project delegation requires Main's active Project coordinator".into(),
+                    ));
+                }
+                Some((
+                    None,
+                    project_id.to_owned(),
+                    run_id.to_owned(),
+                    expected_session,
+                ))
+            } else {
+                let pm = self
+                    .project_team
+                    .pm(project_id)
+                    .await?
+                    .filter(|pm| pm.agent_id == parent_ctx.actor_id && pm.state == "ready")
+                    .ok_or_else(|| {
+                        AppError::Validation(
+                            "Project delegation requires Main or its active legacy PM".into(),
+                        )
+                    })?;
+                if self
+                    .project_team
+                    .pm_for_run(project_id, &pm.agent_id, run_id)
+                    .await?
+                    .is_none()
+                {
+                    return Err(AppError::Validation(
+                        "Legacy PM delegation requires its active Project run".into(),
+                    ));
+                }
+                let parent_session = self
+                    .project_team
+                    .session_for_agent(project_id, &parent_ctx.actor_id)
+                    .await?
+                    .ok_or_else(|| {
+                        AppError::Validation("legacy PM is outside this Project".into())
+                    })?;
+                Some((
+                    Some(pm),
+                    project_id.to_owned(),
+                    run_id.to_owned(),
+                    parent_session,
+                ))
+            }
+        } else {
+            None
+        };
+
         // Upgrade the Weak<ToolRegistry> — the registry must still be alive.
         let registry = self
             .registry
@@ -191,33 +240,102 @@ impl Tool for DelegateToAgentTool {
             .upgrade()
             .ok_or_else(|| AppError::Agent("session context unavailable".to_owned()))?;
 
+        if project.is_some() {
+            crate::tools::agent_team::validate_project_specialist_capabilities(
+                &registry,
+                &self.skill_manager,
+                template.tools.as_deref(),
+                template.skills.as_deref(),
+            )?;
+        }
+
         let caller = parent_ctx.conversation_id.as_deref().ok_or_else(|| {
             AppError::Validation("delegation needs a calling conversation".to_owned())
         })?;
+        let project_parent_session = project_actor
+            .as_ref()
+            .map(|(_, _, _, session_id)| session_id.as_str());
         let binding = self
             .epochs
-            .conversation_binding(if project.is_some() {
-                &parent_ctx.actor_id
-            } else {
-                caller
-            })
+            .conversation_binding(project_parent_session.unwrap_or(caller))
             .await?
             .ok_or_else(|| {
                 AppError::Validation(format!("conversation {caller} has no bound epoch"))
             })?;
         let (mut epoch, variant) = (binding.epoch, binding.variant);
-        let conv_id_str = agent_name.to_lowercase().replace(' ', "-");
+        let project_member =
+            if let (Some(project_id), Some((legacy_pm, _, run_id, parent_session_id))) =
+                (project.as_deref(), project_actor.as_ref())
+            {
+                Some(
+                    self.project_team
+                        .register_specialist(crate::project_team::ProjectAgentRegistration {
+                            project_id,
+                            legacy_pm: legacy_pm.as_ref(),
+                            run_id,
+                            actor_agent_id: &parent_ctx.actor_id,
+                            actor_session_id: parent_session_id,
+                            agent_id: agent_name,
+                        })
+                        .await?,
+                )
+            } else {
+                None
+            };
+        let conv_id_str = project_member
+            .as_ref()
+            .map(|member| member.session_id.clone())
+            .unwrap_or_else(|| agent_name.to_lowercase().replace(' ', "-"));
         self.conversation
             .create_agent_conversation_with_id(
                 &conv_id_str,
                 &format!("{agent_name}: {}", title_from(task)),
             )
             .await?;
+        if let Some(project_id) = project.as_deref() {
+            let bound = sqlx::query(
+                "UPDATE conversations SET project_id=? WHERE id=? AND owner_id='local' AND kind='agent' AND source='agent' AND (project_id IS NULL OR project_id=?)",
+            )
+            .bind(project_id)
+            .bind(&conv_id_str)
+            .bind(project_id)
+            .execute(self.conversation.pool().as_ref())
+            .await?;
+            if bound.rows_affected() != 1 {
+                return Err(AppError::Conflict(
+                    "Could not bind specialist conversation to Project".into(),
+                ));
+            }
+        }
+        let parent_session = project_parent_session
+            .or(parent_ctx.session_id.as_deref())
+            .or(parent_ctx.conversation_id.as_deref());
+        let parent_run = parent_ctx.run_id.as_deref();
+        if let Some(hook) = &self.session_hook {
+            let _ = hook.on_session_created(&conv_id_str, parent_session).await;
+        }
+
+        let child_run_id = Uuid::new_v4().to_string();
+        if let Some(hook) = &self.session_hook {
+            let child_title = format!("{agent_name}: {}", title_from(task));
+            let _ = hook
+                .on_child_run_started(ChildRunStartParams {
+                    run_id: &child_run_id,
+                    child_session_id: &conv_id_str,
+                    title: &child_title,
+                    input_text: task,
+                    parent_session_id: parent_session,
+                    parent_run_id: parent_run,
+                    source: "tool:delegate",
+                })
+                .await;
+        }
         if project.is_some() && epoch.agent_prompt(agent_name).is_none() {
             let mut snapshot = epoch.snapshot.clone();
             snapshot.agents.push(crate::epoch::EpochAgent {
                 name: template.name.clone(),
                 system_prompt: template.system_prompt.clone(),
+                tools: Some(parse_tool_list(&template.tools)),
             });
             snapshot.agents.sort_by(|a, b| a.name.cmp(&b.name));
             epoch = self
@@ -248,11 +366,20 @@ impl Tool for DelegateToAgentTool {
         };
 
         // --- Per-agent workspace isolation ---
-        let agent_workspace = self
-            .home_dir
-            .join("agents")
-            .join(agent_name)
-            .join("workspace");
+        let agent_workspace = match project.as_deref() {
+            Some(project_id) => self
+                .home_dir
+                .join("agents")
+                .join(agent_name)
+                .join("projects")
+                .join(project_id)
+                .join("workspace"),
+            None => self
+                .home_dir
+                .join("agents")
+                .join(agent_name)
+                .join("workspace"),
+        };
         std::fs::create_dir_all(&agent_workspace)
             .map_err(|e| AppError::Agent(format!("failed to create agent workspace: {e}")))?;
 
@@ -268,14 +395,14 @@ impl Tool for DelegateToAgentTool {
             &[
                 (
                     "Your Task History",
-                    self.task_memory.load_task_log(agent_name),
+                    self.task_memory.load_task_log(&conv_id_str),
                 ),
                 ("Parent Context", parent_ctx.parent_context.clone()),
                 (
-                    "Pinned Project Documents",
+                    "Project context",
                     project
                         .as_ref()
-                        .map(|_| epoch.snapshot.layers.pinned.clone()),
+                        .map(|_| epoch.snapshot.layers.project_context.clone()),
                 ),
             ],
         );
@@ -285,7 +412,7 @@ impl Tool for DelegateToAgentTool {
             if task.len() > 500 { &task[..500] } else { task }
         ));
 
-        // Use agent name as the stable session ID so each team agent gets one persistent session.
+        // Keep global agent sessions stable and isolate each Project assignment by session.
         self.epochs
             .bind_conversation(&conv_id_str, &epoch.id, variant)
             .await?;
@@ -326,7 +453,7 @@ impl Tool for DelegateToAgentTool {
             run_id: if project.is_some() {
                 parent_ctx.run_id.clone()
             } else {
-                None
+                Some(child_run_id.clone())
             },
             delegation_depth: current_depth + 1,
             workspace_override: Some(agent_workspace),
@@ -451,9 +578,15 @@ impl Tool for DelegateToAgentTool {
             .record_agent_outcome(agent_name, &conv_id_str, &result)
             .await;
         if let Some(trace) = &trace {
-            match &result {
-                Ok((response, _, _)) => trace.finish_ok(Some(&response.content)),
-                Err(err) => trace.finish_error(Some(&err.to_string())),
+            if let Err(error) = &result {
+                trace.finish_error(Some(&error.to_string()));
+            }
+        }
+        if let Err(error) = &result {
+            if let Some(hook) = &self.session_hook {
+                let _ = hook
+                    .on_child_run_completed(&child_run_id, None, Some(&error.to_string()))
+                    .await;
             }
         }
         let (response, all_messages, _timing) = result.map_err(|err| match err {
@@ -466,24 +599,45 @@ impl Tool for DelegateToAgentTool {
             err => err,
         })?;
 
-        for message in all_messages
-            .iter()
-            .filter(|m| m.is_ephemeral != Some(true) && !persisted.contains(&m.id))
-        {
-            if let Err(e) = self.conversation.save_message(&conv_id_str, message).await {
-                tracing::warn!(
-                    agent = agent_name,
-                    conv_id = %conv_id_str,
-                    error = %e,
-                    "failed to persist delegation message"
-                );
+        let opening_ids = persisted.into_iter().collect::<Vec<_>>();
+        let complete_res = self
+            .conversation
+            .complete_turn(
+                &conv_id_str,
+                TurnCompletion {
+                    opening_ids: &opening_ids,
+                    messages: &all_messages,
+                    transcript: TranscriptPolicy::Append,
+                },
+                std::future::ready(Ok(None)),
+            )
+            .await;
+
+        if let Err(error) = &complete_res {
+            if let Some(trace) = &trace {
+                trace.finish_error(Some(&error.to_string()));
             }
+            if let Some(hook) = &self.session_hook {
+                let _ = hook
+                    .on_child_run_completed(&child_run_id, None, Some(&error.to_string()))
+                    .await;
+            }
+            return Err(complete_res.unwrap_err());
+        }
+
+        if let Some(hook) = &self.session_hook {
+            let _ = hook
+                .on_child_run_completed(&child_run_id, Some(&response.content), None)
+                .await;
+        }
+        if let Some(trace) = &trace {
+            trace.finish_ok(Some(&response.content));
         }
 
         // Persist the task + outcome to the agent's memory log. Best-effort only.
         if let Err(e) = self
             .task_memory
-            .append_task(agent_name, task, &response.content)
+            .append_task(&conv_id_str, task, &response.content)
         {
             tracing::warn!(agent = agent_name, error = %e, "failed to write agent task log");
         }
@@ -553,11 +707,13 @@ mod tests {
             // Dead weak references — tests do not reach run_react_loop.
             registry: Weak::new(),
             session_ctx: Weak::new(),
+            skill_manager: Arc::new(crate::skill_manager::SkillManager::new(dir.join("skills"))),
             task_memory: Arc::new(AgentTaskMemory::new(dir.to_owned())),
             conversation: Arc::new(ConversationManager::new(pool.clone())),
             home_dir: dir.to_owned(),
             safety: crate::safety::test_safety().await,
             epochs: Arc::new(EpochStore::new(pool)),
+            session_hook: None,
         }
     }
 
@@ -616,11 +772,13 @@ mod tests {
             // Dead weak references — tests do not reach run_react_loop.
             registry: Weak::new(),
             session_ctx: Weak::new(),
+            skill_manager: Arc::new(crate::skill_manager::SkillManager::new(dir.join("skills"))),
             task_memory: Arc::new(crate::agent_task_memory::AgentTaskMemory::new(dir.clone())),
             conversation: Arc::new(ConversationManager::new(pool.clone())),
             home_dir: dir.clone(),
             safety: crate::safety::test_safety().await,
             epochs: Arc::new(EpochStore::new(pool)),
+            session_hook: None,
         };
 
         // Set the context to the maximum depth already reached.

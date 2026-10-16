@@ -128,6 +128,8 @@ async fn start(home: &Path, usage: Usage) -> Signed {
     .await;
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("home");
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("config");
+    // Exercise static-index accounting for sessions without skill discovery.
+    config.capabilities.disabled_tools = vec!["skill_search".into(), "skill_load".into()];
     config.profiles = vec![profile("alpha", ALPHA, &mock), profile("beta", BETA, &mock)];
     let mut credentials = CredentialsConfig::default();
     for id in ["alpha", "beta"] {
@@ -381,6 +383,7 @@ async fn two_epochs_of_one_conversation_show_the_breakdown_delta() {
         }),
     )
     .await;
+    api.post("/api/sessions/desktop/reset", json!({})).await;
     api.turn("desktop", "Say hello.").await;
     let spans = wait_for_turn_calls(&pool, 2).await;
     let (first, second) = (&spans[0], &spans[1]);

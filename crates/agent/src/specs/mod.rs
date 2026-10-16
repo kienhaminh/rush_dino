@@ -2,6 +2,7 @@
 //! operator approves. The DB owns every revision; the managed folder holds
 //! `specs/<slug>.md` (the approved revision), `specs/<slug>.draft.md`, and
 //! `specs/retired/<slug>.md` once the operator retires the Spec.
+mod context;
 pub mod format;
 
 use std::path::{Path, PathBuf};
@@ -455,39 +456,6 @@ impl SpecStore {
         self.revision(&id).await
     }
 
-    /// Refuses an approval that would take the Pinned Documents past the cap.
-    async fn check_pinned_cap(
-        &self,
-        project: &str,
-        slug: &str,
-        title: &str,
-        revision_id: &str,
-    ) -> Result<()> {
-        let content: Option<String> =
-            sqlx::query_scalar("SELECT content FROM spec_revisions WHERE id = ?")
-                .bind(revision_id)
-                .fetch_optional(&self.pool)
-                .await?;
-        let Some(content) = content else {
-            return Ok(());
-        };
-        let pins = library::pins::Pins::new(self.pool.clone(), self.home.clone());
-        let mut inputs = pins.inputs(project).await?;
-        let previous = inputs
-            .specs
-            .iter()
-            .position(|spec| spec.slug == slug)
-            .map(|index| inputs.specs.remove(index));
-        let spec = library::pins::PinnedSpec {
-            slug: slug.to_owned(),
-            title: title.to_owned(),
-            number: previous.as_ref().map_or(1, |spec| spec.number + 1),
-            previous: previous.map(|spec| spec.content),
-            content,
-        };
-        check_with(inputs, spec)
-    }
-
     pub async fn decide(
         &self,
         project: &str,
@@ -497,11 +465,7 @@ impl SpecStore {
         note: Option<&str>,
         operator: &str,
     ) -> Result<Revision> {
-        let (spec_id, title) = self.require_live(project, slug).await?;
-        if decision == Decision::Approve {
-            self.check_pinned_cap(project, slug, &title, revision_id)
-                .await?;
-        }
+        let (spec_id, _) = self.require_live(project, slug).await?;
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let row = sqlx::query(
             "SELECT state, base_number, content FROM spec_revisions WHERE id = ? AND spec_id = ?",
@@ -590,7 +554,7 @@ impl SpecStore {
 
     /// Retires a Spec whose area is gone: an open draft is rejected with it,
     /// its approved file moves under `specs/retired/`, and it stops being
-    /// pinned or bindable. A revision awaiting approval is decided first.
+    /// included in new context or bindable. A revision awaiting approval is decided first.
     pub async fn retire(&self, project: &str, slug: &str, operator: &str) -> Result<SpecDetail> {
         let (spec_id, _) = self.require_live(project, slug).await?;
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
@@ -635,39 +599,24 @@ impl SpecStore {
         self.detail(project, slug).await
     }
 
-    /// Returns a retired Spec to binding, refusing when its pinned criteria
-    /// would take the Pinned Documents past the cap.
+    /// Returns a retired Spec to binding and future Project context.
     pub async fn reinstate(&self, project: &str, slug: &str) -> Result<SpecDetail> {
-        let (spec_id, title, retired_at) = self.require_spec(project, slug).await?;
+        let (spec_id, _, retired_at) = self.require_spec(project, slug).await?;
         if retired_at.is_none() {
             return Err(AppError::Conflict(format!("spec {slug} is not retired")));
         }
-        let current = sqlx::query_as::<_, (i64, String, Option<String>)>(
-            "SELECT r.number, r.content, \
-                    (SELECT p.content FROM spec_revisions p WHERE p.spec_id = r.spec_id \
-                       AND p.number = r.number - 1) \
-             FROM spec_revisions r WHERE r.spec_id = ? AND r.state = 'approved'",
+        let current: Option<String> = sqlx::query_scalar(
+            "SELECT content FROM spec_revisions WHERE spec_id = ? AND state = 'approved'",
         )
         .bind(&spec_id)
         .fetch_optional(&self.pool)
         .await?;
-        if let Some((number, content, previous)) = &current {
-            let pins = library::pins::Pins::new(self.pool.clone(), self.home.clone());
-            let spec = library::pins::PinnedSpec {
-                slug: slug.to_owned(),
-                title: title.clone(),
-                number: *number,
-                content: content.clone(),
-                previous: previous.clone(),
-            };
-            check_with(pins.inputs(project).await?, spec)?;
-        }
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         sqlx::query("UPDATE specs SET retired_at = NULL WHERE id = ?")
             .bind(&spec_id)
             .execute(&mut *tx)
             .await?;
-        if let Some((_, content, _)) = &current {
+        if let Some(content) = &current {
             write_file(&self.approved_path(project, slug), content).await?;
         }
         remove_file(&self.retired_path(project, slug)).await?;
@@ -677,17 +626,6 @@ impl SpecStore {
 }
 
 type SpecRow = (String, String, Option<String>);
-
-/// Refuses `spec` joining the Pinned Documents in `inputs` past the cap.
-fn check_with(
-    mut inputs: library::pins::PinnedInputs,
-    spec: library::pins::PinnedSpec,
-) -> Result<()> {
-    inputs.specs.retain(|pinned| pinned.slug != spec.slug);
-    inputs.specs.push(spec);
-    inputs.specs.sort_by(|a, b| a.slug.cmp(&b.slug));
-    library::pins::check_cap(&library::pins::render(&inputs))
-}
 
 async fn write_file(path: &Path, content: &str) -> Result<()> {
     if let Some(parent) = path.parent() {

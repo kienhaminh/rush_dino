@@ -56,14 +56,16 @@ impl ProviderBarrier {
 #[derive(Clone, Default)]
 pub struct Llm {
     pub requests: Requests,
-    /// Plan node and Verifier requests, in order.
-    pub plan_requests: Requests,
+    /// Workflow node and Verifier requests, in order.
+    pub workflow_requests: Requests,
     /// The Verifier fails every criterion containing this text.
     pub fail_criteria_with: Arc<Mutex<Option<String>>>,
     /// When set, every tool call carries this id (empty: none) instead of a fresh one.
     pub call_id: Arc<Mutex<Option<String>>>,
     /// Requests whose system prompt contains this text get HTTP 429.
     pub rate_limit_system_with: Arc<Mutex<Option<String>>>,
+    pub no_tools_reply: Arc<Mutex<Option<String>>>,
+    pub final_replies: Arc<Mutex<std::collections::BTreeMap<String, String>>>,
     pause_request: PausedRequest,
 }
 
@@ -92,8 +94,8 @@ fn text(content: &str) -> String {
     format!("data: {chunk}\n\ndata: {usage}\n\ndata: [DONE]\n\n")
 }
 
-/// A Plan node answers with its instructions; the Verifier cites them.
-fn plan_reply(llm: &Llm, request: &Value) -> String {
+/// A Workflow node answers with its instructions; the Verifier cites them.
+fn workflow_reply(llm: &Llm, request: &Value) -> String {
     let instructions = request["instructions"].as_str().unwrap_or_default();
     if !instructions.starts_with("Evaluate every success criterion") {
         return format!("Done: {instructions}");
@@ -120,34 +122,28 @@ fn plan_reply(llm: &Llm, request: &Value) -> String {
     json!({"passed": passed, "criteria": criteria, "summary": "checked"}).to_string()
 }
 
-/// Requests without tools are Plan nodes or Knowledge extraction (no facts).
+/// Requests without tools are Workflow nodes or Knowledge extraction (no facts).
 async fn recorded_llm(State(llm): State<Llm>, Json(body): Json<Value>) -> Response {
     let limited = llm.rate_limit_system_with.lock().unwrap().clone();
-    let system = body["messages"][0]["content"].as_str().unwrap_or_default();
-    if limited.is_some_and(|marker| system.contains(&marker)) {
+    if limited.is_some_and(|marker| {
+        body["messages"].as_array().is_some_and(|messages| {
+            messages.iter().any(|message| {
+                matches!(message["role"].as_str(), Some("system" | "developer"))
+                    && message["content"]
+                        .as_str()
+                        .is_some_and(|content| content.contains(&marker))
+            })
+        })
+    }) {
         return (StatusCode::TOO_MANY_REQUESTS, "slow down").into_response();
     }
     recorded_reply(llm, body).await.into_response()
 }
 
 async fn recorded_reply(llm: Llm, body: Value) -> String {
-    if body["tools"].as_array().is_none_or(Vec::is_empty) {
-        let user = body["messages"]
-            .as_array()
-            .and_then(|all| all.iter().rev().find(|m| m["role"] == "user"))
-            .and_then(|m| m["content"].as_str())
-            .and_then(|content| serde_json::from_str::<Value>(content).ok());
-        return match user.filter(|request| request.get("criteria").is_some()) {
-            Some(request) => {
-                llm.plan_requests.lock().unwrap().push(request.clone());
-                text(&plan_reply(&llm, &request))
-            }
-            None => text("[]"),
-        };
-    }
-    let requests = llm.requests.clone();
+    llm.requests.lock().unwrap().push(body.clone());
     let messages = body["messages"].as_array().cloned().unwrap_or_default();
-    requests.lock().unwrap().push(body);
+
     let barrier = llm
         .pause_request
         .lock()
@@ -163,6 +159,26 @@ async fn recorded_reply(llm: Llm, body: Value) -> String {
     if let Some(barrier) = barrier {
         barrier.started.notify_one();
         barrier.wait_until_released().await;
+    }
+    if body["tools"].as_array().is_none_or(Vec::is_empty) {
+        let user = body["messages"]
+            .as_array()
+            .and_then(|all| all.iter().rev().find(|m| m["role"] == "user"))
+            .and_then(|m| m["content"].as_str())
+            .and_then(|content| serde_json::from_str::<Value>(content).ok());
+        return match user.filter(|request| request.get("criteria").is_some()) {
+            Some(request) => {
+                llm.workflow_requests.lock().unwrap().push(request.clone());
+                text(&workflow_reply(&llm, &request))
+            }
+            None => text(
+                llm.no_tools_reply
+                    .lock()
+                    .unwrap()
+                    .as_deref()
+                    .unwrap_or("[]"),
+            ),
+        };
     }
     let last = messages.last().cloned().unwrap_or_default();
     let content = last["content"].as_str().unwrap_or_default();
@@ -203,7 +219,20 @@ async fn recorded_reply(llm: Llm, body: Value) -> String {
                                 "finish_reason": "tool_calls"}]})
         }
         None => {
-            json!({"choices": [{"index": 0, "delta": {"content": "done"}, "finish_reason": "stop"}]})
+            let user = messages
+                .iter()
+                .rev()
+                .find(|message| message["role"] == "user")
+                .and_then(|message| message["content"].as_str())
+                .unwrap_or_default();
+            let reply = llm
+                .final_replies
+                .lock()
+                .unwrap()
+                .get(user)
+                .cloned()
+                .unwrap_or_else(|| "done".into());
+            json!({"choices": [{"index": 0, "delta": {"content": reply}, "finish_reason": "stop"}]})
         }
     };
     let usage = json!({"choices": [], "usage": {
@@ -310,13 +339,18 @@ impl ToolHarness {
         self.llm_server.stop().await;
     }
 
-    pub async fn tool(&self, project_pm: &str, tool: &str, args: Value) -> String {
-        self.tool_request(project_pm, tool, args).await.0
+    pub async fn tool(&self, project_session: &str, tool: &str, args: Value) -> String {
+        self.tool_request(project_session, tool, args).await.0
     }
 
-    pub async fn tool_request(&self, project_pm: &str, tool: &str, args: Value) -> (String, Value) {
+    pub async fn tool_request(
+        &self,
+        project_session: &str,
+        tool: &str,
+        args: Value,
+    ) -> (String, Value) {
         let request = self
-            .turn(project_pm, json!({"tool": tool, "args": args}))
+            .turn(project_session, json!({"tool": tool, "args": args}))
             .await;
         let result = request["messages"]
             .as_array()
@@ -390,20 +424,26 @@ impl ToolHarness {
             .collect()
     }
 
-    async fn turn(&self, project_pm: &str, message: Value) -> Value {
+    async fn turn(&self, project_session: &str, message: Value) -> Value {
         let message = message.to_string();
-        let project_id: Option<String> = if project_pm == "desktop" {
+        let project_id: Option<String> = if project_session == "desktop" {
             None
-        } else {
-            sqlx::query_scalar("SELECT project_id FROM project_pm WHERE agent_id = ?")
-                .bind(project_pm)
+        } else if let Some(project_id) = project_session.strip_prefix("project-main-") {
+            sqlx::query_scalar("SELECT id FROM projects WHERE id = ?")
+                .bind(project_id)
                 .fetch_optional(self.state.pool().as_ref())
                 .await
-                .expect("resolve Project PM owner")
+                .expect("resolve Project coordinator owner")
+        } else {
+            sqlx::query_scalar("SELECT project_id FROM conversations WHERE id = ?")
+                .bind(project_session)
+                .fetch_optional(self.state.pool().as_ref())
+                .await
+                .expect("resolve Project conversation owner")
         };
         assert!(
-            project_pm == "desktop" || project_id.is_some(),
-            "unknown Project PM {project_pm}"
+            project_session == "desktop" || project_id.is_some(),
+            "unknown Project conversation {project_session}"
         );
         let request_start = self.requests.lock().unwrap().len();
         let mut payload = json!({"message": message, "conversationId": "desktop"});
@@ -441,13 +481,11 @@ impl ToolHarness {
         request
     }
 
+    /// Returns the Project ID and its isolated Main coordinator session ID.
     pub async fn create_project(&self, name: &str) -> (String, String) {
         let project = self.api.post("/api/projects", json!({"name": name})).await;
         let project_id = project["id"].as_str().expect("project id").to_owned();
-        let pm_agent_id = project["pmAgentId"]
-            .as_str()
-            .expect("Project PM id")
-            .to_owned();
-        (project_id, pm_agent_id)
+        let main_session_id = format!("project-main-{project_id}");
+        (project_id, main_session_id)
     }
 }

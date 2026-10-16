@@ -59,13 +59,21 @@ extension AppStore {
             hasTypeSafeKey = !(loadedCredentials[CredentialKey.typesafeAPIKey.rawValue]?.stringValue ?? "").isEmpty
         }
         let agentConfig = loadedConfig?["agent"]
-        modelSelection = agentConfig?["model_selection"]?.stringValue ?? "manual"
+        modelSelection = agentConfig?["effective_model_selection"]?.stringValue
+            ?? agentConfig?["model_selection"]?.stringValue ?? "manual"
         currentThinkingLevel = agentConfig?["thinking_level"]?.stringValue ?? "medium"
         let choiceToKeep = chatModelChoice ?? previousChoice
-        if chatModelChoiceWasPicked,
+        if (chatPreferencePending || loadedConfig == nil), chatModelChoiceWasPicked,
            let choiceToKeep,
            profiles.contains(where: { $0.id == choiceToKeep.profileID }) {
             chatModelChoice = choiceToKeep
+        } else if let profileID = loadedConfig?["chat_model_choice"]?["profile_id"]?.stringValue,
+                  let profile = profiles.first(where: { $0.id == profileID }) {
+            chatModelChoice = ProviderModelChoice(
+                profileID: profileID,
+                model: loadedConfig?["chat_model_choice"]?["model"]?.stringValue ?? profile.defaultModel
+            )
+            chatModelChoiceWasPicked = false
         } else if let profile = Self.initialChatProfile(profiles, credentials: loadedCredentials, chatReady: chatReady) {
             chatModelChoice = ProviderModelChoice(
                 profileID: profile.id,

@@ -136,7 +136,10 @@ async fn build_session_summary(state: AppState, conversation_id: &str) -> Result
         .as_ref()
         .map(|usage| usage.provider.clone())
         .or_else(|| latest_run.map(|run| run.provider.clone()));
-    let limit_tokens = model.as_deref().and_then(context_window_for_model);
+    let limit_tokens = model
+        .as_deref()
+        .and_then(context_window_for_model)
+        .map(|window| (window as usize).min(engine.config().max_context_tokens) as u32);
     let prompt_tokens = latest_usage.as_ref().map(|usage| usage.prompt_tokens);
     let completion_tokens = latest_usage.as_ref().map(|usage| usage.completion_tokens);
     let total_tokens = latest_usage.as_ref().map(|usage| usage.total_tokens);

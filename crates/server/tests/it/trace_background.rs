@@ -320,11 +320,19 @@ async fn cron_run_now_from_a_turn_is_a_child_span_of_that_turn() {
     assert_eq!(calls[0]["span"]["kind"], "llm_call");
     assert_eq!(calls[0]["span"]["cronJobId"], cron_id);
 
+    let receipts = get(&client, format!("{base}/api/cron/{cron_id}/runs")).await;
+    let runs = receipts["items"].as_array().expect("cron receipts");
+    assert_eq!(runs.len(), 1, "{receipts}");
+    assert_eq!(runs[0]["id"], span["attributes"]["cronRunId"], "{receipts}");
+    assert_eq!(runs[0]["status"], "ok", "{receipts}");
+    assert_eq!(runs[0]["sessionId"], span["conversationId"], "{receipts}");
+    assert!(runs[0]["completedAt"].is_string(), "{receipts}");
+
     let cron_roots = get(&client, format!("{base}/api/traces?cronJobId={cron_id}")).await;
     assert_eq!(cron_roots["total"], 0, "no second root: {cron_roots}");
 
     write_artifact(
         "trace_cron_tool.json",
-        &json!({"cronJobId": cron_id, "roots": list, "trace": tree}),
+        &json!({"cronJobId": cron_id, "roots": list, "trace": tree, "receipts": receipts}),
     );
 }

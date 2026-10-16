@@ -8,8 +8,8 @@ The signed production HTTP router E2E uses a local mock provider and disposable 
 
 1. Project review selects eligible private Project work and rejects fabricated/foreign evidence. System review combines Main and Project roots while retaining tool/span/agent/Project provenance. Multiple tool citations never inflate root-run recurrence.
 2. Provider calls have no tools, redact fixture credentials, use the spend ledger, respect kill/cap gates, and reuse unchanged reports. A changed tool excerpt invalidates the system cache. Saved evidence survives source deletion and server/database reopen.
-3. A real Main run has no unapproved lesson. After approving shared and Main-only lessons, the next real Main run uses a new Epoch. Its provider request includes both lessons, while captured worker prompts include only shared guidance.
-4. Revocation removes guidance from the next real Main request and worker snapshot, without changing the historical Epoch. Those real Main runs subsequently enter the global analysis corpus.
+3. A real Main run has no unapproved lesson. After approving shared and Main-only lessons, resetting the context lets the next real Main run use a new Epoch. Its provider request includes both lessons, while captured worker prompts include only shared guidance.
+4. After a context reset, revocation removes guidance from the next real Main request and worker snapshot, without changing the historical Epoch. Those real Main runs subsequently enter the global analysis corpus.
 5. Project-scoped, singleton and runtime-target findings cannot become shared lessons. Empty/oversized instructions, unknown records and duplicate active approvals are rejected.
 6. With 3,002 active instruction characters, two concurrent 1,501-character approvals produce exactly one success and one conflict. The stored total remains 4,503, under the 6,000-character bound.
 

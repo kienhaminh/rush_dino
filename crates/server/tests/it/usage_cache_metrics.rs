@@ -75,6 +75,18 @@ async fn run(home: &Path) -> Value {
     .await;
     let base = serve(app).await;
 
+    let updated: Value = reqwest::Client::new()
+        .patch(format!("{base}/api/config"))
+        .json(&json!({"agent": {"max_context_tokens": 262_000}}))
+        .send()
+        .await
+        .expect("set context cap")
+        .error_for_status()
+        .expect("context cap accepted")
+        .json()
+        .await
+        .expect("saved config");
+    assert_eq!(updated["agent"]["max_context_tokens"], 262_000);
     chat_over_socket(&base, "desktop").await;
 
     let detail: Value = reqwest::get(format!("{base}/api/conversations/desktop"))
@@ -87,9 +99,16 @@ async fn run(home: &Path) -> Value {
     assert_eq!(metrics["promptTokens"], 1200, "{metrics}");
     assert_eq!(metrics["cacheReadTokens"], 1024, "{metrics}");
     assert_eq!(metrics["contextTokens"], 1230, "{metrics}");
-    assert!(
-        metrics["limitTokens"].as_i64().unwrap_or(0) > 0,
-        "{metrics}"
+    assert_eq!(metrics["limitTokens"], 262_000, "{metrics}");
+    let session: Value = reqwest::get(format!("{base}/api/sessions/desktop"))
+        .await
+        .expect("get session")
+        .json()
+        .await
+        .expect("session json");
+    assert_eq!(
+        session["session"]["contextWindow"]["limitTokens"], 262_000,
+        "{session}"
     );
     metrics
 }

@@ -212,7 +212,7 @@ fn group_key(dimension: &str) -> Result<fn(&RollupRow) -> &str> {
         other => {
             return Err(AppError::Validation(format!(
                 "groupBy must be model, provider, agent, epoch, purpose, project, conversation or day, got {other}"
-            )))
+            )));
         }
     })
 }

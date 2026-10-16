@@ -4,11 +4,14 @@
 #[path = "../support/mod.rs"]
 mod support;
 
+mod agent_cli_skill;
 mod artifacts;
 mod command_discovery;
 mod contained_process;
 mod desktop_traces;
+mod domain_cli;
 mod execution_recovery;
+mod headless_setup;
 mod kill_switch_cli;
 mod legacy_config;
 mod machine_health;

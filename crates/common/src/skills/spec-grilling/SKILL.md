@@ -5,7 +5,7 @@ license: MIT; adapted from Matt Pocock's skills, see NOTICE.md
 metadata:
   author: RushDino
   version: "1"
-  audience: pm
+  audience: main
   source: mattpocock/skills grilling, domain-modeling
 allowed-tools: request_user_input library_search read spec write edit
 ---
@@ -31,7 +31,7 @@ Ask when the request:
 
 Stress-test each answer with a concrete scenario at the edge of the concept: "a session idle for exactly 30 minutes: expired or not?"
 
-A delegated agent cannot reach the operator. It returns its numbered questions to the PM as its result, and the PM asks them.
+A delegated agent cannot reach the operator. It returns its numbered questions to Main as its result, and Main asks them.
 
 ## Capture as you go
 

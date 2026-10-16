@@ -28,4 +28,4 @@ These statements of ADR 0010 no longer hold: Project buttons keep the current sc
 ## Consequences
 
 - A new kind of general action needs its own declared tool list.
-- `CONTEXT.md` gains **Background session**, and `docs/learning-reviews.md` describes the wider evidence.
+- `GLOSSARY.md` gains **Background session**, and `docs/learning-reviews.md` describes the wider evidence.

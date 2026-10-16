@@ -1,8 +1,7 @@
 //! MCP tool-set changes are picked up without a config change or restart.
 //! A mock MCP server (SSE + JSON-RPC) keeps its sessions open and can send
 //! `notifications/tools/list_changed` or go down; a mock provider records turns:
-//! - an added tool reaches the next turn with a new `epochId`, in both the
-//!   system prompt and `tools`;
+//! - added tools reach `tools` live while the prompt index waits for reset;
 //! - a notification with an unchanged set keeps `epochId` and `tools` bytes;
 //! - a removed tool leaves `tools` and `/api/system/tools`;
 //! - a server that goes down reports an error and keeps its last set and Epoch.
@@ -11,7 +10,7 @@
 //!
 //! Failure modes this guards:
 //! - discovery runs only at startup and on config changes;
-//! - an unchanged rediscovery rebinds the Epoch;
+//! - rediscovery rebinds the Epoch before a context boundary;
 //! - removed tools stay advertised;
 //! - an unreachable server drops its tools and changes the Epoch.
 use crate::support;
@@ -353,9 +352,17 @@ async fn mcp_tool_set_changes_are_picked_up_live() {
     mcp.notify_list_changed();
     h.wait_for_status("connected", 2).await;
     let (added, epoch_added) = h.turn("after add").await;
-    assert_ne!(epoch_added, epoch_one, "an added tool did not rebind");
+    assert_eq!(
+        epoch_added, epoch_one,
+        "rediscovery changed the bound prompt"
+    );
     assert!(tool_names(&added).contains(&"probe__search".to_owned()));
-    assert!(system_of(&added).contains("probe__search"));
+    assert_eq!(system_of(&added), system_of(&first));
+    h.request(reqwest::Method::POST, "/api/sessions/desktop/reset")
+        .await;
+    let (refreshed, epoch_refreshed) = h.turn("after reset").await;
+    assert_ne!(epoch_refreshed, epoch_added);
+    assert!(system_of(&refreshed).contains("probe__search"));
 
     let lists = mcp.lists.load(Ordering::SeqCst);
     mcp.notify_list_changed();
@@ -371,16 +378,19 @@ async fn mcp_tool_set_changes_are_picked_up_live() {
     );
     tokio::time::sleep(Duration::from_millis(200)).await;
     let (unchanged, epoch_unchanged) = h.turn("after unchanged").await;
-    assert_eq!(epoch_unchanged, epoch_added, "unchanged set rebound");
-    assert_eq!(unchanged["tools"], added["tools"], "tools bytes changed");
+    assert_eq!(epoch_unchanged, epoch_refreshed, "unchanged set rebound");
+    assert_eq!(
+        unchanged["tools"], refreshed["tools"],
+        "tools bytes changed"
+    );
 
     mcp.set_tools(&["search"]);
     mcp.notify_list_changed();
     h.wait_for_status("connected", 1).await;
     let (removed, epoch_removed) = h.turn("after remove").await;
-    assert_ne!(
+    assert_eq!(
         epoch_removed, epoch_unchanged,
-        "a removed tool did not rebind"
+        "tool removal changed the bound prompt"
     );
     assert!(!tool_names(&removed).contains(&"probe__lookup".to_owned()));
     let registered = h.registered_tools().await;
@@ -400,6 +410,7 @@ async fn mcp_tool_set_changes_are_picked_up_live() {
         "epochs": {
             "initial": epoch_one,
             "added": epoch_added,
+            "reset": epoch_refreshed,
             "unchanged": epoch_unchanged,
             "removed": epoch_removed,
             "down": epoch_down,

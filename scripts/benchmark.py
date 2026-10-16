@@ -265,12 +265,14 @@ class Server:
     def rss_kb(self):
         return int(self.ps("rss"))
 
-    def footprint_kb(self):
+    def footprint_bytes(self):
         if sys.platform != "darwin":
             return None
-        out = run(["footprint", str(self.proc.pid)])
-        match = re.search(r"Footprint: ([\d.]+) (B|KB|MB|GB)", out)
-        return round(float(match.group(1)) * {"B": 1 / 1024, "KB": 1, "MB": 1024, "GB": 1024**2}[match.group(2)])
+        out = run(["footprint", "-f", "bytes", str(self.proc.pid)])
+        match = re.search(r"Footprint:\s+([\d,]+)\s+B(?:\s|$)", out)
+        if match is None:
+            raise SystemExit("footprint returned no byte total for server %d" % self.proc.pid)
+        return int(match.group(1).replace(",", ""))
 
     def cpu_seconds(self):
         value = self.ps("time")
@@ -398,7 +400,7 @@ def steady_state(binary, parent, llm, log, params):
         "cpu_percent": round((server.cpu_seconds() - cpu0) / params.idle * 100, 3),
         "rss_kb_start": rss0,
         "rss_kb_end": server.rss_kb(),
-        "footprint_kb": server.footprint_kb(),
+        "footprint_bytes": server.footprint_bytes(),
     }
 
     result["latency"] = {}
@@ -412,29 +414,6 @@ def steady_state(binary, parent, llm, log, params):
         if len(samples) != params.requests:
             raise SystemExit("GET %s returned %s" % (path, histogram(codes)))
         result["latency"][name] = {"ms": stats(samples), "status": histogram(codes), "samples_ms": samples}
-
-    sampler = RssSampler(server)
-    sampler.start()
-    result["throughput"] = []
-    with multiprocessing.Pool(max(params.concurrency)) as pool:
-        for clients in params.concurrency:
-            rounds, latencies, codes = [], [], []
-            for _ in range(params.load_rounds):
-                chunks = pool.map(load_worker, [(port, "/healthz", params.load_seconds)] * clients)
-                done = [ms for chunk, _ in chunks for ms in chunk]
-                rounds.append(round(len(done) / params.load_seconds, 1))
-                latencies += done
-                codes += [code for _, chunk in chunks for code in chunk]
-            result["throughput"].append(
-                {
-                    "clients": clients,
-                    "seconds_per_round": params.load_seconds,
-                    "rounds_requests_per_second": rounds,
-                    "requests_per_second": percentile(rounds, 50),
-                    "ms": stats(latencies),
-                    "status": histogram(codes),
-                }
-            )
 
     calls_before = llm.calls
     samples, statuses = [], []
@@ -452,17 +431,47 @@ def steady_state(binary, parent, llm, log, params):
         "status": histogram(statuses),
         "samples_ms": samples,
     }
+    time.sleep(params.settle)
     result["memory"] = {
-        "peak_rss_kb_under_load": sampler.finish(),
         "rss_kb_after_chat": server.rss_kb(),
-        "footprint_kb_after_chat": server.footprint_kb(),
+        "footprint_bytes_after_chat": server.footprint_bytes(),
     }
+
+    result["throughput"] = []
+    with multiprocessing.Pool(max(params.concurrency)) as pool:
+        sampler = RssSampler(server)
+        sampler.start()
+        try:
+            for clients in params.concurrency:
+                rounds, latencies, codes = [], [], []
+                for _ in range(params.load_rounds):
+                    chunks = pool.map(load_worker, [(port, "/healthz", params.load_seconds)] * clients)
+                    done = [ms for chunk, _ in chunks for ms in chunk]
+                    rounds.append(round(len(done) / params.load_seconds, 1))
+                    latencies += done
+                    codes += [code for _, chunk in chunks for code in chunk]
+                result["throughput"].append(
+                    {
+                        "clients": clients,
+                        "seconds_per_round": params.load_seconds,
+                        "rounds_requests_per_second": rounds,
+                        "requests_per_second": percentile(rounds, 50),
+                        "ms": stats(latencies),
+                        "status": histogram(codes),
+                    }
+                )
+        finally:
+            result["memory"]["peak_rss_kb_under_load"] = sampler.finish()
+
+    time.sleep(params.settle)
+    result["memory"]["rss_kb_after_load"] = server.rss_kb()
+    result["memory"]["footprint_bytes_after_load"] = server.footprint_bytes()
     result["stop_ms"] = round(server.stop(), 3)
     return result
 
 
-def kb_to_mb(kb):
-    return None if kb is None else round(kb / 1024, 1)
+def bytes_to_mb(size):
+    return None if size is None else size / 2**20
 
 
 def summarize(results):
@@ -472,8 +481,11 @@ def summarize(results):
         "cold_boot_p50_ms": results["boot"]["cold"]["ready_ms"]["p50"],
         "warm_boot_p50_ms": results["boot"]["warm"]["ready_ms"]["p50"],
         "idle_rss_mb": round(results["steady"]["idle"]["rss_kb_end"] / 1024, 1),
-        "idle_footprint_mb": kb_to_mb(results["steady"]["idle"]["footprint_kb"]),
-        "footprint_after_chat_mb": kb_to_mb(results["steady"]["memory"]["footprint_kb_after_chat"]),
+        "idle_footprint_mb": bytes_to_mb(results["steady"]["idle"]["footprint_bytes"]),
+        "rss_after_chat_mb": results["steady"]["memory"]["rss_kb_after_chat"] / 1024,
+        "footprint_after_chat_mb": bytes_to_mb(results["steady"]["memory"]["footprint_bytes_after_chat"]),
+        "rss_after_load_mb": results["steady"]["memory"]["rss_kb_after_load"] / 1024,
+        "footprint_after_load_mb": bytes_to_mb(results["steady"]["memory"]["footprint_bytes_after_load"]),
         "idle_cpu_percent": results["steady"]["idle"]["cpu_percent"],
         "healthz_p50_ms": results["steady"]["latency"]["healthz"]["ms"]["p50"],
         "sessions_p50_ms": results["steady"]["latency"]["sessions"]["ms"]["p50"],
@@ -489,6 +501,11 @@ def summarize(results):
 
 def report(results, compare):
     e, s, st = results["environment"], results["summary"], results["steady"]
+    legacy_compare = compare is not None and compare.get("schema", 1) < 2
+    changed_measurements = {
+        "rss_after_chat_mb", "footprint_after_chat_mb", "rss_after_load_mb",
+        "footprint_after_load_mb", "peak_rss_mb",
+    }
     lines = [
         "# RushDino performance snapshot",
         "",
@@ -522,12 +539,27 @@ def report(results, compare):
         "| --- | ---: |" + (" ---: | ---: |" if compare else ""),
     ]
     for key, value in s.items():
-        row = "| %s | %s |" % (key, value)
+        display = round(value, 3) if isinstance(value, float) and key.endswith("_mb") else value
+        row = "| %s | %s |" % (key, display)
         if compare:
-            old = compare.get(key)
-            delta = "%+.1f%%" % ((value - old) / old * 100) if isinstance(old, (int, float)) and old and isinstance(value, (int, float)) else "—"
-            row += " %s | %s |" % ("—" if old is None else old, delta)
+            old = compare["summary"].get(key)
+            incompatible = legacy_compare and key in changed_measurements
+            if incompatible and old is not None:
+                delta = "not comparable"
+            else:
+                delta = "%+.1f%%" % ((value - old) / old * 100) if isinstance(old, (int, float)) and old and isinstance(value, (int, float)) else "—"
+            old_display = round(old, 3) if isinstance(old, float) and key.endswith("_mb") else old
+            row += " %s | %s |" % ("—" if old is None else old_display, delta)
         lines.append(row)
+    if legacy_compare:
+        lines += [
+            "",
+            "Schema-1 baselines sampled post-chat memory immediately after timed load and chat, "
+            "and their load peak RSS sampler also included chat. Schema 2 samples chat memory "
+            "after settling and before timed load, then measures load separately. Post-chat memory "
+            "and peak RSS have no percentage comparison across these schemas. Chat now precedes "
+            "timed load; the other stages retain their workloads.",
+        ]
     lines += ["", "## Load (`GET /healthz`)", "", "| Clients | req/s | p50 ms | p99 ms | Status |", "| ---: | ---: | ---: | ---: | --- |"]
     for row in st["throughput"]:
         lines.append(
@@ -544,12 +576,16 @@ def report(results, compare):
         "## Definitions",
         "",
         "- **Binary size**: stripped release `rushdino-server` and `rushdino-supervisor` (LTO, `codegen-units = 1`).",
+        "- **Binary identity**: SHA256 of each executable used by this run, recorded alongside byte sizes in `results.json`.",
         "- **Cold boot**: spawn to first `GET /healthz` 200 on an empty home, so it includes creating the home and running every migration. Bundled-asset sync continues in the background after this point.",
         "- **Warm boot**: the same, on a home whose database is already migrated.",
-        "- **Footprint**: macOS physical footprint (dirty memory, the Memory column in Activity Monitor). RSS also counts clean, shared code pages and moves with system memory pressure, so compare footprints.",
+        "- **Steady-state order**: three warm-up chat turns, asset sync, settle, idle, latency, measured chat batch, settle, post-chat memory, timed load, settle, post-load memory.",
+        "- **Footprint**: macOS physical footprint (dirty memory, the Memory column in Activity Monitor), collected with `footprint -f bytes` and stored as exact bytes. Summary memory units are MiB. RSS also counts clean, shared code pages and moves with system memory pressure, so compare footprints.",
         "- **Idle**: RSS, footprint and CPU over %s s with no requests, after three chat turns, the bundled-asset sync finishing and a %s s settle." % (st["idle"]["seconds"], results["run"]["params"]["settle"]),
         "- **Latency**: client-observed round trip on one keep-alive connection; `/api/sessions` is HMAC-signed like the desktop app.",
+        "- **Post-chat memory**: RSS and footprint after %s measured chat turns and a %s s quiet settle, before timed load." % (st["chat"]["turns"], results["run"]["params"]["settle"]),
         "- **Load**: one Python process per client, each looping `GET /healthz` on its own keep-alive connection for %s rounds of %s s; req/s is the median round. At high client counts the Python clients may limit throughput before the server does." % (results["run"]["params"]["load_rounds"], results["run"]["params"]["load_seconds"]),
+        "- **Load memory**: peak RSS sampled every 0.1 s only during the timed-load stage; post-load RSS and footprint are sampled after a %s s quiet settle." % results["run"]["params"]["settle"],
         "- **Chat turn**: signed `POST /api/chat` into the main conversation until a completed reply, against a mock LLM that answers at once. It measures the server's own work per turn: prompt assembly, persistence, tracing and the provider round trip over loopback. Turns start %.2f s apart to stay under the endpoint's 2 requests/s limit." % CHAT_INTERVAL,
         "",
     ]
@@ -586,7 +622,15 @@ def main():
         subprocess.run(["cargo", "build", "--release", "-p", "rushdino-server", "-p", "rushdino-supervisor"], check=True, cwd=ROOT)
     target = Path(json.loads(run(["cargo", "metadata", "--no-deps", "--format-version", "1"]))["target_directory"])
     binary = target / "release" / "rushdino-server"
-    binaries = {name: (target / "release" / name).stat().st_size for name in ("rushdino-server", "rushdino-supervisor")}
+    binary_paths = {name: target / "release" / name for name in ("rushdino-server", "rushdino-supervisor")}
+    binaries = {name: path.stat().st_size for name, path in binary_paths.items()}
+    binary_sha256 = {}
+    for name, path in binary_paths.items():
+        digest = hashlib.sha256()
+        with path.open("rb") as executable:
+            for chunk in iter(lambda: executable.read(1024 * 1024), b""):
+                digest.update(chunk)
+        binary_sha256[name] = digest.hexdigest()
 
     parent = Path(tempfile.mkdtemp(prefix="rushdino-bench-"))
     llm = MockUpstream(out / "upstream.log")
@@ -597,7 +641,7 @@ def main():
             cold = boot_series(binary, parent, llm, log, params.boots, warm=False)
             print("warm boots ...", flush=True)
             warm = boot_series(binary, parent, llm, log, params.boots, warm=True)
-            print("steady state: idle, latency, load, chat ...", flush=True)
+            print("steady state: idle, latency, chat, settle, memory, load, settle, memory ...", flush=True)
             steady = steady_state(binary, parent, llm, log, params)
     finally:
         cleanup()
@@ -610,7 +654,7 @@ def main():
         raise SystemExit("server processes still running: %s" % leaked)
 
     results = {
-        "schema": 1,
+        "schema": 2,
         "run": {
             "id": run_id,
             "started_utc": started.isoformat() + "Z",
@@ -619,13 +663,14 @@ def main():
         },
         "environment": env,
         "binaries": binaries,
+        "binary_sha256": binary_sha256,
         "boot": {"cold": cold, "warm": warm},
         "steady": steady,
         "upstream": {"llm_calls": llm.calls, "asset_requests": llm.assets, "unhandled": sorted(set(llm.unhandled))},
     }
     results["summary"] = summarize(results)
     (out / "results.json").write_text(json.dumps(results, indent=2) + "\n")
-    baseline = json.loads(params.compare.read_text())["summary"] if params.compare else None
+    baseline = json.loads(params.compare.read_text()) if params.compare else None
     text = report(results, baseline)
     (out / "REPORT.md").write_text(text)
     print(text)

@@ -8,6 +8,7 @@ use std::{
 };
 
 use tokio::io::AsyncReadExt;
+use tokio::process::Command;
 
 use rushdino_common::{AppError, Result};
 use rushdino_security::confinement::{sandbox_command, sbpl_string, SANDBOX_EXEC};
@@ -226,6 +227,14 @@ pub async fn run_fenced(
     run_profile(fence_profile(fence), command, cwd, &[], timeout).await
 }
 
+/// Runs a shell command without a Seatbelt profile, while still ensuring that
+/// cancellation or timeout kills the process group on Unix.
+pub async fn run_unconfined(command: &str, cwd: &Path, timeout: Duration) -> Result<Output> {
+    let mut child = Command::new("sh");
+    child.args(["-c", command]).current_dir(cwd);
+    run_process_group(child, timeout, "shell_exec failed").await
+}
+
 async fn run_profile(
     profile: std::result::Result<String, String>,
     command: &str,
@@ -235,25 +244,36 @@ async fn run_profile(
 ) -> Result<Output> {
     let profile =
         profile.map_err(|error| AppError::Agent(format!("shell confinement failed: {error}")))?;
-    let mut child = tokio::process::Command::from(sandbox_command(&profile, Path::new("/bin/sh")))
+    let mut child = Command::from(sandbox_command(&profile, Path::new("/bin/sh")));
+    child
         .args(["-c", command])
         .current_dir(cwd)
-        .envs(env.iter().map(|(k, v)| (*k, v.as_os_str())))
+        .envs(env.iter().map(|(k, v)| (*k, v.as_os_str())));
+    run_process_group(child, timeout, "sandbox-exec failed").await
+}
+
+async fn run_process_group(
+    mut command: Command,
+    timeout: Duration,
+    spawn_error: &str,
+) -> Result<Output> {
+    command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .process_group(0)
-        .kill_on_drop(true)
+        .kill_on_drop(true);
+    #[cfg(unix)]
+    command.process_group(0);
+    let mut child = command
         .spawn()
-        .map_err(|e| AppError::Agent(format!("sandbox-exec failed: {e}")))?;
-    let pgid = child.id().map(|id| id as libc::pid_t);
+        .map_err(|error| AppError::Agent(format!("{spawn_error}: {error}")))?;
+    #[cfg(unix)]
+    let process_group = ProcessGroup(child.id());
     let stdout = drain(child.stdout.take());
     let stderr = drain(child.stderr.take());
     let status = tokio::time::timeout(timeout, child.wait()).await;
-    if let Some(pgid) = pgid {
-        // SAFETY: signals only the process group created for this command.
-        unsafe { libc::killpg(pgid, libc::SIGKILL) };
-    }
+    #[cfg(unix)]
+    drop(process_group);
     let status = match status {
         Ok(status) => status?.to_string(),
         Err(_) => {
@@ -268,6 +288,23 @@ async fn run_profile(
         stdout: stdout.finish().await,
         stderr: stderr.finish().await,
     })
+}
+
+/// Kills the shell and descendants, including when the awaiting future is
+/// dropped. `kill_on_drop` on the child remains the fallback on non-Unix hosts.
+#[cfg(unix)]
+struct ProcessGroup(Option<u32>);
+
+#[cfg(unix)]
+impl Drop for ProcessGroup {
+    fn drop(&mut self) {
+        if let Some(pgid) = self.0.and_then(|id| libc::pid_t::try_from(id).ok()) {
+            // SAFETY: process_group(0) made the spawned command the leader of this group.
+            unsafe {
+                libc::killpg(pgid, libc::SIGKILL);
+            }
+        }
+    }
 }
 
 struct Drain {
@@ -307,3 +344,7 @@ impl Drain {
         String::from_utf8_lossy(&bytes).into_owned()
     }
 }
+
+#[cfg(test)]
+#[path = "seatbelt_tests.rs"]
+mod tests;

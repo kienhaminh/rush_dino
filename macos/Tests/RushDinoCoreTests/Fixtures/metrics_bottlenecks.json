@@ -158,7 +158,7 @@
     "indexTokens": 198,
     "meanTurnTokensWithRead": null,
     "meanTurnTokensWithoutRead": 24990.5,
-    "name": "plan-orchestration",
+    "name": "workflow-orchestration",
     "readTokens": 0,
     "reads": 0,
     "traceIds": [

@@ -14,6 +14,7 @@ func chatHandoffsRoundTrip(_ store: AppStore, api: APIClient) async throws -> JS
     guard let profileID = profile["id"]?.stringValue else { throw APIError(message: "main chat: missing profile") }
     await store.loadProfiles()
     store.switchChatModel(profileID: profileID, model: "gpt-4.1-mini")
+    try await waitForHandoff(store) { !store.chatPreferencePending }
     let main = AppStore.defaultDesktopConversationID
     guard store.selectedConversationID == main else { throw APIError(message: "main chat: launch selected another session") }
     store.selectConversation(id: "background-smoke-profile-switch", navigate: false)
@@ -35,7 +36,7 @@ func chatHandoffsRoundTrip(_ store: AppStore, api: APIClient) async throws -> JS
     }
     guard let mainSocket = store.socket else { throw APIError(message: "main chat: socket missing before background work") }
     store.composerText = "Keep this Main draft"
-    store.selection = .workspace(.plans)
+    store.selection = .workspace(.workflows)
     store.agentChatVisible = false
     let generalPrompt = "Review the local workspace in a background session."
     guard let generalRun = await store.startBackgroundAction(prompt: generalPrompt, title: "Machine review", kind: .machineReview) else {
@@ -52,7 +53,7 @@ func chatHandoffsRoundTrip(_ store: AppStore, api: APIClient) async throws -> JS
     let mainAfterGeneral = try await api.getConversation(main)
     guard generalFinished["state"]?.stringValue == "completed",
           generalRun.conversationId == generalSession,
-          store.selection == .workspace(.plans), store.selectedConversationID == main,
+          store.selection == .workspace(.workflows), store.selectedConversationID == main,
           store.messages == originalMessages, store.composerText == "Keep this Main draft",
           store.socket === mainSocket, !store.isSending,
           mainAfterGeneral.messages == originalMain.messages else {
@@ -69,7 +70,9 @@ func chatHandoffsRoundTrip(_ store: AppStore, api: APIClient) async throws -> JS
     }
 
     let project = try await api.createProject(CreateProjectRequest(name: "Background Project"))
-    guard let pmID = project.pmAgentId else { throw APIError(message: "main chat: missing Project PM") }
+    guard project.pmAgentId == nil, project.pmSessionId == nil else {
+        throw APIError(message: "main chat: Project has a permanent PM assignment")
+    }
     await store.loadProjects()
     await store.reloadConversations()
     store.openProject(project.id)
@@ -77,19 +80,19 @@ func chatHandoffsRoundTrip(_ store: AppStore, api: APIClient) async throws -> JS
     store.agentChatVisible = false
     let projectPrompt = "Generate Specs with the spec-bootstrap skill."
     guard let projectRun = await store.startProjectAction(project, prompt: projectPrompt, title: "Generate Project Specs"),
-          let projectSession = projectRun.sessionId else {
+          let projectSession = projectRun.sourceConversationID else {
         throw APIError(message: "main chat: Project background action was not accepted")
     }
     let projectFinished = try await api.getJSON("/api/runs/\(APIClient.pathSegment(projectRun.id))/wait?timeoutMs=30000&requireTerminal=true")
     guard let projectOutput = projectFinished["outputText"]?.stringValue else {
-        throw APIError(message: "main chat: Project background action has no output")
+        throw APIError(message: "main chat: Project background action has no output: \(projectFinished)")
     }
     let projectHistory = try await waitForBackgroundOutput(api, conversationID: projectSession, output: projectOutput)
     let specs = try await api.getSpecs(projectID: project.id)
     let mainAfterProject = try await api.getConversation(main)
     let projectSessionSummary = try await api.getConversations().items.first { $0.id == projectSession }
     guard projectFinished["state"]?.stringValue == "completed",
-          projectRun.conversationId == pmID,
+          projectRun.conversationId != main,
           specs.contains(where: { $0.slug == "main-handoff" }),
           let projectSessionSummary, projectSessionSummary.source == "background",
           projectSessionSummary.projectID == project.id,
@@ -98,7 +101,7 @@ func chatHandoffsRoundTrip(_ store: AppStore, api: APIClient) async throws -> JS
           store.messages == originalMessages, store.composerText == "Keep this Main draft",
           store.socket === mainSocket, !store.isSending,
           mainAfterProject.messages == originalMain.messages else {
-        throw APIError(message: "main chat: Project action leaked into Main or failed (run=\(projectFinished), PM=\(pmID), specs=\(specs.count), error=\(store.error ?? "none"))")
+        throw APIError(message: "main chat: Project action leaked into Main or failed (run=\(projectFinished), specs=\(specs.count), error=\(store.error ?? "none"))")
     }
     try captureHandoff(store, name: "background-project-action")
     await store.refreshBackgroundRuns()
@@ -112,7 +115,7 @@ func chatHandoffsRoundTrip(_ store: AppStore, api: APIClient) async throws -> JS
     store.selectedBackgroundRunID = nil
 
     store.composerText = "Keep this Main draft"
-    for page in [Destination.plans, .machine, .agents] {
+    for page in [Destination.workflows, .machine, .agents] {
       store.loadDestination(page)
       store.openMainChat()
       guard store.selectedConversationID == main, store.composerText == "Keep this Main draft",
@@ -120,11 +123,11 @@ func chatHandoffsRoundTrip(_ store: AppStore, api: APIClient) async throws -> JS
         throw APIError(message: "main chat: navigation lost Main history or its draft")
       }
     }
-    store.loadDestination(.plans)
+    store.loadDestination(.workflows)
     let mainMessages = store.messages
     store.openSourceConversation(main)
     guard store.sourceConversation?.id == main, store.selectedConversationID == main,
-          store.selection == .workspace(.plans), store.messages == mainMessages,
+          store.selection == .workspace(.workflows), store.messages == mainMessages,
           store.composerText == "Keep this Main draft", store.socket === mainSocket else {
         throw APIError(message: "main chat: inspecting a source replaced Main's session, draft or socket")
     }
@@ -134,7 +137,7 @@ func chatHandoffsRoundTrip(_ store: AppStore, api: APIClient) async throws -> JS
     try await waitForHandoff(store) { !store.isSending }
     let typedProjectHistory = try await api.getConversation(main)
     guard typedProjectHistory.messages.contains(where: { $0.role == .user && $0.content == "MANUAL_TYPED_PROJECT_CHAT_SMOKE" && $0.projectId == project.id }),
-          try await api.getProject(project.id).project.pmAgentId == pmID else {
+          try await api.getProject(project.id).project.pmAgentId == nil else {
         throw APIError(message: "main chat: manually typed Project request lost Main routing")
     }
     store.composerText = ""

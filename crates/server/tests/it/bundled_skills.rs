@@ -34,7 +34,8 @@ const SPEC_SKILLS: [&str; 6] = [
     "project-glossary",
     "spec-verification",
 ];
-const GENERAL_SKILLS: [&str; 13] = [
+const GENERAL_SKILLS: [&str; 14] = [
+    "setup-project-docs",
     "implement",
     "testing",
     "diagnosing-bugs",
@@ -94,7 +95,7 @@ fn turn_context(request: &Value) -> String {
                 || message["role"] == "developer"
                 || (message["role"] == "user"
                     && message["content"].as_str().is_some_and(|content| {
-                        content.contains("## Project\n") || content.contains("# Project Workflow")
+                        content.contains("## Project\n") || content.contains("# Project context")
                     }))
         })
         .filter_map(|message| message["content"].as_str())
@@ -325,7 +326,7 @@ async fn bundled_skills_install_with_suites_and_guide_the_pm() {
     let (project, pm_agent_id) = h.create_project("Alpha").await;
     let prompt = system_prompt(&h, &pm_agent_id).await;
     evidence.record("prompt.project", json!(prompt));
-    assert!(prompt.contains("# Project Workflow"), "{prompt}");
+    assert!(prompt.contains("# Project context"), "{prompt}");
     let managed = home.path().join("projects").join(&project).join("library");
     assert!(prompt.contains(&format!("`{}`", managed.display())));
     for skill in SPEC_SKILLS {
@@ -334,15 +335,17 @@ async fn bundled_skills_install_with_suites_and_guide_the_pm() {
             "workflow misses {skill}"
         );
     }
-    for skill in SPEC_SKILLS.iter().chain(&GENERAL_SKILLS) {
-        assert!(
-            prompt.contains(&format!("\n- {skill}: ")),
-            "index misses {skill}: {prompt}"
-        );
-    }
+    assert!(
+        prompt.contains("skill_search") && prompt.contains("skill_load"),
+        "Project can discover bundled skills: {prompt}"
+    );
+    assert!(
+        !prompt.contains("\n- setup-project-docs: "),
+        "installed skills are discovered live rather than frozen into the prompt"
+    );
     assert!(prompt.contains("`specs`") && prompt.contains("`covers`"));
     let main = system_prompt(&h, rushdino_common::models::DESKTOP_CONVERSATION_ID).await;
-    assert!(!main.contains("# Project Workflow"));
+    assert!(!main.contains("# Project context"));
 
     // A restart keeps edits, restores deletions, and versions only changed Suites.
     let edited = std::fs::read_to_string(skills_dir.join("testing/SKILL.md"))

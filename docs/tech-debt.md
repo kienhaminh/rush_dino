@@ -17,16 +17,14 @@ Gaps we shipped with on purpose. Each entry says what is missing, why it matters
 
 ## Model selection (ADR 0019)
 
-- **Spend estimates for some background work use the engine's provider, not the derived one (ADR 0021).** `graph_claim(engine.plan_provider(), engine.plan_subscription())` in `plan_dispatch.rs` reserves a Plan node's budget under the engine's provider kind even when the Plan is pinned to another profile, and `run_cron_job` prechecks spend against `self.provider`. Pass the pinned or derived provider into both.
-- **The last chat pick lives only as long as desktop run history.** It is read from `runtime_runs`; if those rows are pruned, background work falls back to the first profile that resolves. Project-scoped chat requests do not record a pick.
+- **Inbox polling checks the engine's provider before choosing a provider for each message (ADR 0021).** `InboxDispatcher::pending_agents` can hold subscription work behind the engine's API-key cap. Resolve admission for the selected message before claiming it, and carry that provider/model into execution; preserve pending messages on admission refusal without replaying messages that already ran tools.
+- **The last chat pick lives only as long as desktop run history.** It is read from `runtime_runs`; if those rows are pruned, background work falls back to the first profile that resolves. Project requests retain their admitted profile, model and thinking policy separately.
 - **Auto adds up to two seconds to each Main chat message.** Jev's tier choice was checked on four messages with the real API (greetings to `fast`/`low`, hard tasks to `deep`/`high`); how it splits the middle between `balanced` and the ends is unmeasured. Add cases to `jev_calibration::jev_routes_easy_and_hard_messages_to_different_tiers` and read `jev_routing.json`.
-- **Auto covers Main's chat turns only**, not Project PM inbox turns, Plan nodes or Agents with a pinned model or tier.
 - **The missing-key warning is untested in the app.** `hasTypeSafeKey` is compiled but no test or smoke step asserts the picker or the panel text.
 
 ## Agent runs
 
 - **A streamed turn drops the text the model writes before a tool call.** `stream_reply` in `crates/agent/src/react_loop/model_turn.rs` clears that text when the first tool call arrives (sending `AssistantReset` so the app retracts it) and ignores text after it, so the saved assistant message carrying the tool calls has no content. The blocking path keeps the provider's text. The retraction dates from the first streamed loop (`a436c9f5`); no test or ADR says history should lose the text. Keep it in `response.content` and retract only the display.
-- **`cron_manage` `run_now` skips the scheduler's gates.** In `crates/agent/src/tools/cron_tools.rs` it checks neither the kill switch nor the spend precheck, and its turn is a span under the calling run instead of a cron trace root. Only settling the run (`cron_runs::settle`, which counts toward auto-pause) is shared with `AgentEngine::run_cron_job`. Route `run_now` through `run_cron_job`.
 
 ## Providers and auth
 
@@ -34,7 +32,7 @@ Gaps we shipped with on purpose. Each entry says what is missing, why it matters
 
 ## Tests and tooling
 
-- **Flaky under a full parallel run.** `spend_cap::global_daily_cap_pauses_plans_skips_cron_and_warns_interactive_turns`, `telegram_feedback::telegram_feedback_tracks_accepted_runs_without_blocking_replies` and the CLI tests `desktop_traces::desktop_inspects_nested_executions_and_their_evidence` and `execution_recovery::interrupted_executions_recover_and_reconcile_without_replay` each failed once on a loaded machine and pass alone.
+- **Flaky under a full parallel run.** `spend_cap::global_daily_cap_pauses_workflows_skips_cron_and_warns_interactive_turns`, `telegram_feedback::telegram_feedback_tracks_accepted_runs_without_blocking_replies` and the CLI tests `desktop_traces::desktop_inspects_nested_executions_and_their_evidence` and `execution_recovery::interrupted_executions_recover_and_reconcile_without_replay` each failed once on a loaded machine and pass alone.
 - **`jev_memory` sets `TYPESAFE_ENDPOINT` on the test process**, against the [test isolation rule](../CODING_STANDARDS.md#testing). Move it to `start_server_with_env`, as `jev_shell` and `model_routing` do.
 - **Untested paths.** The streamed ReAct loop's Project checkpoint flush, auto-pause inside a Trial home, and the shell fence's deny-all profile when a path cannot be written into Seatbelt (`seatbelt::fenced_command`) have no test.
 - **The window-chrome smoke is outside the gate.** `RUSHDINO_WINDOW_CHROME_ARTIFACT_DIR` runs `windowChromeRoundTrip`, which opens a real window and takes focus, so `./scripts/build-and-run.sh smoke` does not run it.
@@ -46,7 +44,45 @@ Commit `b983841f`, in the history of `dev`, holds uncommitted work from before t
 - **Chat run lifecycle.** `ChatRunSummary` and `chatRunsByTrace` (from `/api/sessions/:id/runs`), a `ChatFailure` that keeps the partial reply, `stopRun` waiting for the run to end with a "Stopping…" status, accessibility announcements and per-day separators (`ChatView`, `ChatRunStatus`, `AppStore+Chat`). Dev shows an unanswered-turn card with Retry and stops fire-and-forget.
 - **Narrow layouts and accessibility labels.** `PagePanel` with `workspaceContentWidth` for Telegram, Machine, token and tool-quality views, and labels on refresh, upload, collapse and dismiss buttons. Dev uses `ViewThatFits` and `Columns`.
 - **Settings server connection.** A check, retry and restart of an owned server, and an `AppPreferences` store with a hardened notifier.
-- **Smaller.** The Plans source filter and the Agents member search (dev dropped both), a "Reconnect this profile" hint when quota returns 401, a "Project Chat" button that opens the Project's own conversation in the dock.
+- **Smaller.** The Workflows source filter and the Agents member search (dev dropped both), a "Reconnect this profile" hint when quota returns 401, a "Project Chat" button that opens the Project's own conversation in the dock.
 
 Not worth porting: the approval and Decisions screens, `AppIcon`, the 3D knowledge graph and the snapshot's brand tokens, all redone or removed in dev.
 
+## Web workspace
+
+- **Web supports Main, Workflows, Projects, Agents, Team Activity and Settings.** The broader native mock also contains Automations, Brain, Learning, Experiments, Machine and Channels; those screens and the full native Settings sections have not been ported. Chat now uses live identity and spend data with responsive panels. The Dino settings inspector omits the capabilities list and includes host CPU, memory, swap and uptime metrics; sampling is demand-driven and browser polling stops when the panel is closed or the tab is hidden. Messages with persisted trace links expose the three-column trace browser with paginated recent-trace filters, totals, collapsible span timeline, failure ancestry and per-span model/attribution/input/output details; active traces refresh while the viewer is open. The desktop web inspector opens and closes with a 200 ms width transition shared with the chat layout, honors reduced motion, and is inert while hidden. Web and desktop share the server model catalog and persisted Main chat profile/model preference; web model selection saves immediately through production and development gateways, including localhost and 127.0.0.1. Context metrics honor the configured runtime token cap and model window; changing the cap reloads the engine. Sending a message explicitly resumes bottom following. Chat follows the bottom only while the reader is there; incoming exchanges preserve a scrolled-up position, and Thinking is replaced when the reply arrives. Its composer matches native spacing and control proportions; the add button and `/` picker select run-scoped skills, while file attachments and dictation remain pending browser integrations. Workflow deletion is available to Main through the version-checked `workflow` delete action and from the detail toolbar for idle drafts and settled terminal runs; a confirmation dialog removes it from lists and Project links while preserving audit, cost, files and chat. Active or unresolved work must be settled first. Workflow lifecycle receipts now use readable outcomes with bounded verifier summaries and unmet criteria; web presents historical technical receipts with short link labels. Workflow Criteria now reads the final verifier report per criterion, shows its summary and exact source quotes, opens the source node, and retains raw output for missing or unreadable results. The web shell includes search, sidebar collapse, a vertically centered live autonomy switch and a frosted chat header with a fading scroll overlay; Agents uses one shared team grid and Settings separates General from Providers. Background work exposes status filters, request/result details, timestamps and parent/child relationships from runtime snapshots. Keep unsupported screens out of navigation until their workflows and API integrations are implemented and verified.
+
+## Typed Workflows
+
+- **JSON contracts use a bounded subset of JSON Schema.** Unsupported keywords are rejected at admission; references and combinators require a deliberate validator extension and compatibility tests.
+- **Registered functions are read-only.** `json.identity`, `library.read` and `library.search` are available. Managed-document writes and arbitrary custom function registration need their own effect/recovery contract before admission.
+
+## Project document visibility
+
+**Project documentation instructions still disagree.** The legacy Library research skill and Project tasks prescribe managed Library paths, while `setup-project-docs` prescribes in-place repository documentation. A live Project Main trace asked for Library-write permission without attempting a write, after reading the generic workspace-only `write` description. The Project Library guard already permits writes to that Project's managed folder, excluding approved Specs and uploads; tool descriptions now expose that exception. Question answers only supply data and cannot grant permissions. Align the remaining task and skill instructions with the intended in-place workflow.
+
+The bundled `setup-project-docs` skill now guides explicit in-place documentation setup, existing instruction routing and lazy Glossary/ADR conventions. Linked Markdown discovery and browsing now track registered Project roots; root Project `AGENTS.md` now loads automatically into frozen Project context for coordinators, delegates and newly admitted Workflow agent nodes. Generic context no longer calls every agent PM or prescribes managed folders for repository documentation. Automatic runtime delivery of nested `AGENTS.md` for the exact file/task scope remains pending; agents currently read those on demand. Older document skills still prescribe managed paths; align those remaining instructions with in-place setup.
+
+The web Project now follows Overview, Workflows, Library and Activity, with the native header (Link Workflow and Project Chat actions) and compact two-column Overview (work on the left, cap and folders on the right). Overview
+exposes live Specs and links to Library, where operators read draft/current
+revisions and decide submitted revisions through the existing Spec lifecycle. Revision state appears once rather than repeating Draft in the summary, history tab and metadata.
+Library uses a shared Documents toolbar (All, Project files, Specs, Needs review, Uploads), one name/title search and a persistent collapsible folder tree rooted at library/ (specs/, uploads/, and retired/ where needed). File leaves show names, titles and states; selecting a Spec or upload opens an inline reader beside the tree. Search reveals matching branches; on mobile the tree stacks above the reader. Approval, revision history, retry and stale-data states remain available in place.
+Uploaded documents open their bounded extracted text through the authenticated
+Project upload reader. Draft editing/submission stays agent-owned; rich-file
+extraction/upload stays native. Linked Markdown documents now appear in their real folder tree and can be read in place through scoped endpoints. Generic non-Markdown Library browsing and Knowledge views remain unported; Parts and document ordering remain proposed in ADR 0011.
+
+## Team visibility
+
+Project completions now wake a durable Main synthesis turn in the originating
+chat lane. Raw coordinator reports remain in their Project sessions and traces;
+the chat receives Main's answer. This does not change ordinary async inbox
+routing below.
+
+- **Ordinary async inbox replies do not wake Main.** They remain durable inbox rows until Main checks its inbox. Main synthesizes results it has read; there is no automatic follow-up synthesis run for ordinary inbox replies. A follow-up must bind the originating request and serialize with Main, with durable delivery deduplication and restart recovery.
+
+- **Team Activity covers inbox exchanges.** Internal `project_main` coordinator jobs are excluded by provenance before pagination and detail lookup; they remain durable for execution and recovery. Teammate handoffs are still visible. Isolated Workflow agent sessions cannot send team messages; their execution is visible in traces and Background work rather than the communication feed. The web view maps the current team with looping Lottie avatars (including Dino), role tags and directed inbox connections; only processing exchanges animate. Nodes filter the inbox and exchange chips open the latest message in a directed pair. A unified view linking inbox handoffs to runs, Project sessions and Workflow attempts is still missing.
+
+## Server API
+
+- **Unknown run ids answer 500.** `GET /api/runs/:id` for an id that does not exist returns 500 instead of 404, so `rushdino runs get` reports an internal error. Map the store's missing-row error to `AppError::NotFound`.
+- **Reading a project needs a provider.** `GET /api/projects/:id` resolves the project's PM through the engine and answers 502 when no provider profile exists, though the project itself is in the database. Read the PM state without building the engine.

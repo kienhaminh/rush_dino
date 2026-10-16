@@ -61,17 +61,17 @@ function footer(p: number, decision: Decision | null) {
 export function Workflows() {
   const active = useActiveSlide() === "workflows";
   return (
-    <Slide id="workflows" label="Plans">
+    <Slide id="workflows" label="Workflows">
       <SlideHeader title="The team plans as it goes.">
         Give RushDino a goal and it starts with a first step. As the team learns more, it adds the next steps, and it
-        asks you when a choice is yours. You can pause a Plan any time.
+        asks you when a choice is yours. You can pause a Workflow any time.
       </SlideHeader>
-      <PlanCanvas running={active} />
+      <WorkflowCanvas running={active} />
     </Slide>
   );
 }
 
-function PlanCanvas({ running }: { running: boolean }) {
+function WorkflowCanvas({ running }: { running: boolean }) {
   const reduced = useReducedMotion();
   const [phase, setPhase] = useState(0);
   const [typed, setTyped] = useState(0);
@@ -153,7 +153,7 @@ function PlanCanvas({ running }: { running: boolean }) {
                       exit={{ opacity: 0, y: -4 }}
                       className={`inline-block ${version > 1 ? "text-accent-text" : "text-fg-subtle"}`}
                     >
-                      Plan version {version}
+                      Workflow version {version}
                     </motion.span>
                   </AnimatePresence>
                 </>
@@ -290,7 +290,7 @@ function PlanCanvas({ running }: { running: boolean }) {
           </AnimatePresence>
         </div>
       </div>
-      <p className="mt-2 text-[13px] text-fg-subtle">Sample Plan with 4 agents</p>
+      <p className="mt-2 text-[13px] text-fg-subtle">Sample Workflow with 4 agents</p>
     </div>
   );
 }

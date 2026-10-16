@@ -17,7 +17,7 @@ Codex and Claude Code both split the question in two. A technical boundary (a sa
 ## Open Questions
 
 - The technical boundary: whether `bash` gains a Seatbelt sandbox so sandboxed commands need no approval, as in both reference tools.
-- Unattended work (cron, Plans): which modes apply when no operator is present, and whether Manual fails closed there.
+- Unattended work (cron, Workflows): which modes apply when no operator is present, and whether Manual fails closed there.
 - The reviewer: which model or tier, how its calls are metered against ADR 0015, and what always reaches a human in Auto (deleting outside the workspace, secrets, a new network host).
 - The unwired guardrail module in `crates/security` (trust levels, policy rules, an approval broker): reuse it for these modes or delete it.
 - Telegram groups and other surfaces: whether Danger is allowed there.
@@ -26,4 +26,4 @@ Codex and Claude Code both split the question in two. A technical boundary (a sa
 ## Consequences
 
 - Nothing here is built. The gate, the approval card and Decisions gain the originating run and session, and Settings gains the mode.
-- `CONTEXT.md` gains **Permission mode** when the work starts.
+- `GLOSSARY.md` gains **Permission mode** when the work starts.

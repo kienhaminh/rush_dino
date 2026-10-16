@@ -48,7 +48,7 @@ final class AppStore {
                 if selectedProjectID != id {
                     selectedProjectID = id
                     projectDetail = nil
-                    projectPlans = []
+                    projectWorkflows = []
                 }
             } else if oldValue != selection {
                 selectedProjectID = nil
@@ -145,7 +145,7 @@ final class AppStore {
     /// Available models per profile id, for the chat picker menu.
     var availableModels: [String: [AvailableModel]] = [:]
     var profilesLoading = false
-    /// A chat-wide preference update is in flight; model picks remain local and immediate.
+    /// A chat-wide preference update is being saved to the server.
     var chatPreferencePending = false
     var modelSelection: String = "manual"
     var chatModelModeOverride: String?
@@ -155,7 +155,7 @@ final class AppStore {
         chatReady == false || (!profilesLoading && profiles.isEmpty)
     }
     var canSendChat: Bool {
-        booted && !profilesLoading && !needsProviderConnection
+        booted && !profilesLoading && !chatPreferencePending && !needsProviderConnection
             && chatReady != false && chatModelChoice != nil
     }
     /// Whether shell commands run in the Seatbelt sandbox; nil until the server has answered.
@@ -166,13 +166,13 @@ final class AppStore {
     var autoModelUnavailable: Bool { isAutoModel && hasTypeSafeKey == false }
     var currentThinkingLevel: String = "medium"
 
-    var plans: [PlanSummary] = []
-    var selectedPlanID: String?
-    var planDetail: PlanDetail?
-    var planListLoading = false
-    var planDetailLoading = false
-    var planCommandPending = false
-    var planError: String?
+    var workflows: [WorkflowSummary] = []
+    var selectedWorkflowID: String?
+    var workflowDetail: WorkflowDetail?
+    var workflowListLoading = false
+    var workflowDetailLoading = false
+    var workflowCommandPending = false
+    var workflowError: String?
 
     var agents: [AgentSummary] = []
     /// Lottie avatar file of each agent that has one, by agent id.
@@ -238,15 +238,15 @@ final class AppStore {
     /// Paths trashed since the last scan; hidden until the next one.
     var trashedPaths: Set<String> = []
     @ObservationIgnored var diskScanPollingTask: Task<Void, Never>?
+    @ObservationIgnored var needsDiskRescan = false
     let tokenAnalytics = TokenAnalytics()
     let experiments = Experiments()
 
     var projects: [ProjectSummary] = []
     var selectedProjectID: String?
     var projectDetail: ProjectDetail?
-    var projectPlans: [PlanSummary] = []
+    var projectWorkflows: [WorkflowSummary] = []
     var projectSpecs: [String: [SpecSummary]] = [:]
-    var projectPins: [String: PinnedDocuments] = [:]
     var projectUploads: [String: [LibraryUpload]] = [:]
     var projectLoading = false
     var projectDetailLoading = false
@@ -272,8 +272,8 @@ final class AppStore {
     @ObservationIgnored var autonomyPollingTask: Task<Void, Never>?
     @ObservationIgnored let notifier = AutonomyNotifier()
 
-    @ObservationIgnored var planListRequestID = UUID()
-    @ObservationIgnored var planDetailRequestID = UUID()
+    @ObservationIgnored var workflowListRequestID = UUID()
+    @ObservationIgnored var workflowDetailRequestID = UUID()
     @ObservationIgnored var agentListRequestID = UUID()
     @ObservationIgnored var agentDetailRequestID = UUID()
     @ObservationIgnored var metricsRequestID = UUID()
@@ -367,8 +367,8 @@ final class AppStore {
         questionPollingTask?.cancel()
         autonomyPollingTask?.cancel()
         conversationSocketRequestID = UUID()
-        planListRequestID = UUID()
-        planDetailRequestID = UUID()
+        workflowListRequestID = UUID()
+        workflowDetailRequestID = UUID()
         agentListRequestID = UUID()
         agentDetailRequestID = UUID()
         metricsRequestID = UUID()
@@ -441,8 +441,8 @@ final class AppStore {
             return
         }
         selection = .workspace(destination)
-        if destination == .plans {
-            Task { await loadPlans() }
+        if destination == .workflows {
+            Task { await loadWorkflows() }
             return
         }
         if destination == .agents {

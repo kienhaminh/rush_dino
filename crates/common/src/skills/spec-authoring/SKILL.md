@@ -5,14 +5,14 @@ license: MIT; adapted from Matt Pocock's skills, see NOTICE.md
 metadata:
   author: RushDino
   version: "1"
-  audience: pm
+  audience: main
   source: mattpocock/skills to-spec
 allowed-tools: spec read edit library_search
 ---
 
 # Spec authoring
 
-A Spec says **what** a feature or area must do; a Playbook or Plan says how. Only its approved revision binds work, and the operator approves every revision.
+A Spec says **what** a feature or area must do; a Playbook or Workflow says how. Only its approved revision binds work, and the operator approves every revision.
 
 ## When a revision is needed
 
@@ -51,7 +51,7 @@ Constraints, linked Decisions and research notes by path.
 Criteria rules:
 
 - Each criterion is observable by a Verifier reading the output: a behaviour, a value, a file, a message. Replace "fast" or "user-friendly" with the measurable condition the operator gave.
-- Criterion ids are stable. Keep every existing `AC-n` that still holds, give a new criterion the next unused number, and never reuse a removed number: Plans and Spec drift refer to these ids.
+- Criterion ids are stable. Keep every existing `AC-n` that still holds, give a new criterion the next unused number, and never reuse a removed number: Workflows and Spec drift refer to these ids.
 - Use Glossary terms exactly.
 
 ## Submit

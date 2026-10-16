@@ -21,4 +21,4 @@ Include:
 - **Open questions** still waiting on the operator.
 - **Suggested skills** the next agent should read first.
 
-Reference Specs, Decisions, research notes, Plans, commits and diffs by path or id instead of copying them. Redact secrets, credentials and personal data. If told what the next session will focus on, shape the document around that.
+Reference Specs, Decisions, research notes, Workflows, commits and diffs by path or id instead of copying them. Redact secrets, credentials and personal data. If told what the next session will focus on, shape the document around that.

@@ -24,6 +24,8 @@ pub struct RuntimeFacts {
     pub machine_home: std::path::PathBuf,
     /// The folder `machine.scan` walks: the data volume on macOS.
     pub machine_scan_root: std::path::PathBuf,
+    /// Persistent snapshot file for the last whole-disk scan.
+    pub machine_snapshot_path: Option<std::path::PathBuf>,
 }
 
 pub struct CommandService {
@@ -43,7 +45,10 @@ impl CommandService {
         artifacts: ArtifactStore,
         processes: process::ProcessService,
     ) -> rushdino_common::Result<Self> {
-        let scanner = machine::DiskScanner::new(runtime.machine_scan_root.clone());
+        let scanner = machine::DiskScanner::new(
+            runtime.machine_scan_root.clone(),
+            runtime.machine_snapshot_path.clone(),
+        );
         let handlers: Vec<Arc<dyn CommandHandler>> = vec![
             Arc::new(catalog_commands::List),
             Arc::new(catalog_commands::Describe),
@@ -184,9 +189,13 @@ impl CommandService {
                     }
                     Some(project)
                 }
-                None if row.get::<Option<String>, _>("source").as_deref() == Some("project_pm") => {
+                None if matches!(
+                    row.get::<Option<String>, _>("source").as_deref(),
+                    Some("project_pm" | "project_main")
+                ) =>
+                {
                     return Err(rushdino_common::AppError::Validation(
-                        "Project PM run has no persisted Project binding".into(),
+                        "Project run has no persisted Project binding".into(),
                     ));
                 }
                 None => match &context.conversation_id {

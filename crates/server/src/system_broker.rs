@@ -2,7 +2,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use tokio::process::Command;
 
 use rushdino_agent::{
     seatbelt, AgentRuntime, CodingAgentOutcome, CodingAgentTask, InputRequest, InputRequestResult,
@@ -58,7 +57,7 @@ impl LocalSystemBroker {
         self
     }
 
-    pub(crate) fn with_plan(
+    pub(crate) fn with_workflow(
         mut self,
         work: Arc<crate::orchestration::OrchestrationService>,
     ) -> Self {
@@ -97,34 +96,34 @@ impl SystemBroker for LocalSystemBroker {
         }
         Ok(())
     }
-    async fn inspect_plan(&self, plan_id: &str) -> Result<serde_json::Value> {
+    async fn inspect_workflow(&self, workflow_id: &str) -> Result<serde_json::Value> {
         self.work
             .as_ref()
-            .ok_or_else(|| AppError::Agent("plan service unavailable".into()))?
-            .inspect_scheduled_plan(plan_id)
+            .ok_or_else(|| AppError::Agent("workflow service unavailable".into()))?
+            .inspect_scheduled_workflow(workflow_id)
             .await
     }
 
-    async fn start_scheduled_plan(
+    async fn start_scheduled_workflow(
         &self,
-        plan_id: &str,
+        workflow_id: &str,
         cron_run_id: &str,
         input: Option<&str>,
     ) -> Result<serde_json::Value> {
         self.work
             .as_ref()
-            .ok_or_else(|| AppError::Agent("plan service unavailable".into()))?
-            .start_scheduled_plan(plan_id, cron_run_id, input)
+            .ok_or_else(|| AppError::Agent("workflow service unavailable".into()))?
+            .start_scheduled_workflow(workflow_id, cron_run_id, input)
             .await
     }
-    async fn plan(
+    async fn workflow(
         &self,
-        context: rushdino_agent::PlanToolContext,
+        context: rushdino_agent::WorkflowToolContext,
         args: serde_json::Value,
     ) -> Result<serde_json::Value> {
         self.work
             .as_ref()
-            .ok_or_else(|| AppError::Agent("plan service unavailable".into()))?
+            .ok_or_else(|| AppError::Agent("workflow service unavailable".into()))?
             .graph_tool(context, args)
             .await
     }
@@ -191,17 +190,15 @@ impl SystemBroker for LocalSystemBroker {
             });
         }
 
-        let mut cmd = Command::new("sh");
-        cmd.args(["-c", &request.command]).current_dir(&cwd);
-        let output = tokio::time::timeout(timeout, cmd.output())
-            .await
-            .map_err(|_| AppError::Agent("shell_exec timed out".to_owned()))?
-            .map_err(|err| AppError::Agent(format!("shell_exec failed: {err}")))?;
+        let output = seatbelt::run_unconfined(&request.command, &cwd, timeout).await?;
+        if output.status == "timed out" {
+            return Err(AppError::Agent("shell_exec timed out".to_owned()));
+        }
 
         Ok(ShellExecResult {
-            exit_status: output.status.to_string(),
-            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+            exit_status: output.status,
+            stdout: output.stdout,
+            stderr: output.stderr,
             cwd,
             source_tag: rushdino_security::guardrail::types::SourceTag::LocalFile,
         })

@@ -104,8 +104,8 @@ struct RootView: View {
         .tint(Theme.accent)
         .foregroundStyle(Theme.text)
         .environment(\.openURL, OpenURLAction { url in
-            if let link = PlanLink(url: url) {
-                store.openPlan(link.planId)
+            if let link = WorkflowLink(url: url) {
+                store.openWorkflow(link.workflowId)
                 return .handled
             }
             if url.scheme == "rushdino", url.host == "projects", !url.lastPathComponent.isEmpty {
@@ -210,8 +210,8 @@ struct RootView: View {
             page("folder", "Projects", subtitle: store.projects.first { $0.id == id }?.name, isName: true) {
                 ProjectWorkspaceView(store: store, projectID: id)
             }
-        case .workspace(.plans):
-            PlansView(store: store)
+        case .workspace(.workflows):
+            WorkflowsView(store: store)
         case .workspace(.agents):
             AgentsView(store: store)
         case .workspace(.skills):

@@ -119,7 +119,7 @@ struct MetricsView: View {
                     label: "Conversations", value: MetricsFormat.compact(totals.conversations),
                     note: "\(MetricsFormat.compact(totals.messages)) messages"
                 )
-                MinorStat(label: "Plans", value: MetricsFormat.compact(totals.plans), note: "\(totals.cronRuns) automation runs")
+                MinorStat(label: "Workflows", value: MetricsFormat.compact(totals.workflows), note: "\(totals.cronRuns) automation runs")
                 MinorStat(
                     label: "Log errors", value: MetricsFormat.compact(totals.logErrors), note: "server log",
                     tone: totals.logErrors > 0 ? .danger : nil
@@ -138,7 +138,7 @@ struct MetricsView: View {
                 TokensByModelList(models: report.models)
                 StateCountsColumn(blocks: [
                     ("Runs by state", report.runStates),
-                    ("Plans by state", report.planStates),
+                    ("Workflows by state", report.workflowStates),
                     ("Automation runs", report.cronStatuses),
                     ("Server log levels", report.logLevels),
                 ])

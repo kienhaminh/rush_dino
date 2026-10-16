@@ -175,6 +175,7 @@ impl PendingOAuthStore {
 
 #[derive(Clone)]
 pub struct AppState {
+    pub(crate) host_metrics: Arc<crate::host_metrics::HostMetricsCollector>,
     pub(crate) openrouter_catalog: Arc<crate::openrouter_catalog::OpenRouterCatalog>,
     pub(crate) dictation_slots: Arc<tokio::sync::Semaphore>,
     pub runtime: Arc<RuntimeState>,
@@ -219,6 +220,7 @@ pub struct AppStateConfig {
 impl AppState {
     pub fn new(cfg: AppStateConfig) -> Self {
         Self {
+            host_metrics: Arc::new(crate::host_metrics::HostMetricsCollector::default()),
             openrouter_catalog: Arc::new(crate::openrouter_catalog::OpenRouterCatalog::new(
                 cfg.runtime.config().data_dir.clone(),
             )),

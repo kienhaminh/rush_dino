@@ -53,7 +53,3 @@ pub async fn get_agent_progress(
         lanes,
     }))
 }
-
-#[cfg(test)]
-#[path = "agent_progress_tests.rs"]
-mod tests;

@@ -12,7 +12,7 @@ func renderPages() throws {
     try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
     let pages: [(String, Selection, Bool, SettingsSection)] = Destination.sections.map { ($0.rawValue, .workspace($0), false, .general) }
         + SettingsSection.allCases.map { ("settings-\($0.rawValue)", .settings, false, $0) }
-        + [("telegram", .telegramChannel, false, .general), ("master-switch-off", .workspace(.plans), true, .general)]
+        + [("telegram", .telegramChannel, false, .general), ("master-switch-off", .workspace(.workflows), true, .general)]
     for scheme in PageScheme.all {
         for (name, selection, masterOff, section) in pages {
             let store = AppStore()
@@ -125,11 +125,11 @@ private func renderSeededScenes(_ output: URL) throws {
     dock.messages = try SeedFixtures.messages()
     dock.agentChatVisible = true
 
-    let plans = try seededStore()
-    plans.selection = .workspace(.plans)
-    plans.plans = try SeedFixtures.plans()
-    plans.selectedPlanID = SeedFixtures.runningPlanID
-    plans.planDetail = try SeedFixtures.planDetail()
+    let workflows = try seededStore()
+    workflows.selection = .workspace(.workflows)
+    workflows.workflows = try SeedFixtures.workflows()
+    workflows.selectedWorkflowID = SeedFixtures.runningWorkflowID
+    workflows.workflowDetail = try SeedFixtures.workflowDetail()
 
     let herd = try seededStore()
     herd.selection = .workspace(.agents)
@@ -179,7 +179,7 @@ private func renderSeededScenes(_ output: URL) throws {
     }
 
     let scenes: [(String, PageScheme, AnyView, NSSize)] = projectScenes + [
-        ("plans-running", .light, AnyView(RootView(store: plans)), pageSize),
+        ("workflows-running", .light, AnyView(RootView(store: workflows)), pageSize),
         ("herd-docked-chat", .dark, AnyView(RootView(store: herd).defaultAppStorage(defaults)), pageSize),
         ("agent-editor", .light, AnyView(editorView), NSSize(width: 940, height: 1080)),
         ("chat-master-switch-off", .dark, AnyView(RootView(store: masterOff)), pageSize),

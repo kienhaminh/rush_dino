@@ -1,6 +1,6 @@
 ---
 name: agent-generator
-description: Create persistent dinosaur teammates for The Herd when the user requests a new agent or Main needs a capability no current member provides. Tailor identity, instructions, tools and installed skills to the work, then verify the saved member before delegating.
+description: Create persistent dinosaur teammates for The Herd only when the user explicitly requests a new agent definition. Tailor identity, instructions, tools and installed skills to the work, then verify the saved member before delegating.
 metadata:
   category: system
   tags: agents, dinosaurs, herd
@@ -9,11 +9,13 @@ allowed-tools: read glob agent_team agent_delete spawn_agents delegate
 
 # Generate a dinosaur teammate
 
-Main is the outward identity and coordinates The Herd. Start with the current agent index: reuse a suitable member instead of creating a duplicate. A new workspace starts with six members, Rex (coordination), Triceratops (review), Stego (research), Bronto (planning), Parasaur (writing) and Ankylo (code); older workspaces and members the user removed may have none, and an empty herd is valid. Generate only the members needed for the user's request.
+Main is the outward identity and coordinates the shared team. Agent definitions are global; Project and task sessions provide isolation. A new workspace starts with six members: Rex (Project management), Triceratops (review), Stego (research), Bronto (planning), Parasaur (writing), and Ankylo (code). Read the live team before choosing an agent; older workspaces can differ.
+
+Creating a Project or receiving a task must not create another agent definition. Dispatch Project work to its assigned PM; use existing agents for execution. Create a definition only when the user explicitly requests a lasting team change. PMs may inspect and reuse the team, but cannot create, update or delete shared definitions.
 
 ## Shape the member
 
-Infer reasonable defaults from the user's objective. Ask only when missing information materially changes scope or behavior. Honor a requested dinosaur name, personality or specialty. Otherwise choose a short memorable dinosaur name, such as Pocket Rex or Pip the Triceratops, rather than naming the member after a job title.
+Infer reasonable defaults from the user's objective. Ask only when missing information materially changes scope or behavior. Honor a requested dinosaur name, personality or specialty. For an authorized new definition, choose a short memorable dinosaur name, such as Pocket Rex or Pip the Triceratops, rather than naming the member after a job title.
 
 ## Assign a temperament
 
@@ -44,7 +46,7 @@ Write a one-sentence description of the member's useful capability. Write a focu
 - Expected output and the evidence or checks it should report.
 - How it reports blockers and returns results to Main.
 
-Use `agent_team` with `action: "list"` to inspect current members and available tools and skills. Main can inspect a member with `get`, update its instructions and capabilities with `update`, and clear an auto-pause with `resume`. Use `agent_delete` with only `name` to remove a member and its entire local workspace. `list` accepts only `action`; `get`/`resume` require `name`; `update` requires `name` and at least one changed field. Updates preserve omitted fields. Only Main may create or manage members; do not assign `spawn_agents`, `agent_team`, or `agent_delete` to teammates.
+Use `agent_team` with `action: "list"` to inspect current members and available tools and skills. Main can inspect a member with `get`, update its instructions and capabilities with `update`, and clear an auto-pause with `resume`. Use `agent_delete` with only `name` to remove a member and its entire local workspace. `list` accepts only `action`; `get`/`resume` require `name`; `update` requires `name` and at least one changed field. Updates preserve omitted fields. Only Main may create or change shared definitions for an explicit user team-management request. PMs may use `agent_team` to list and inspect shared agents. Do not grant `spawn_agents` or `agent_delete` to teammates.
 
 Assign only registered tools needed for the work. Tool names are comma-separated; include `agent_inbox` for inbox work and `read` when attaching file-based skills. A code-inspection member might use `read, glob, grep, agent_inbox`; a member asked to edit local files may also need `write, edit, bash`. Tool availability still applies. Do not give every tool by default or invent tool names.
 

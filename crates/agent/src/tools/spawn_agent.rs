@@ -7,14 +7,11 @@ use rushdino_common::{AppError, Result};
 
 use crate::{
     agent_manager::AgentManager,
-    project_team::{pm_agent_id, ProjectTeam},
+    project_team::ProjectTeam,
     skill_manager::SkillManager,
     team_ops::{persist_teammate, validate_temperament, PersistTeammateInput},
     tool_registry::{Tool, ToolRegistry},
-    tools::agent_team::{
-        authorize_team_actor, validate_capabilities, validate_project_specialist_capabilities,
-        TeamActor,
-    },
+    tools::agent_team::{authorize_team_actor, validate_capabilities, TeamActor},
 };
 
 pub struct SpawnAgentTool {
@@ -47,7 +44,7 @@ impl Tool for SpawnAgentTool {
     }
 
     fn description(&self) -> &str {
-        "Main creates global teammates. A ready assigned Project PM can create specialists for its Project by supplying a role; they are saved as Markdown templates and become available for delegation. Use this when no existing agent fits the specialized need."
+        "Main creates global teammates when the user requests team changes. Project work reuses the shared agent definitions. Use this when Main needs a reusable agent definition."
     }
 
     fn parameters(&self) -> Value {
@@ -68,7 +65,7 @@ impl Tool for SpawnAgentTool {
                 },
                 "role": {
                     "type": "string",
-                    "description": "Specialist role; required when a Project PM creates a Project specialist"
+                    "description": "Legacy Project specialist role; global definitions cannot be Project-scoped"
                 },
                 "tools": {
                     "type": "string",
@@ -102,6 +99,16 @@ impl Tool for SpawnAgentTool {
 
     async fn execute(&self, args: Value) -> Result<String> {
         let actor = authorize_team_actor(&self.project_team).await?;
+        if matches!(&actor, TeamActor::ProjectPm(_))
+            || matches!(
+                crate::project_scope::current(),
+                Some(crate::project_scope::ProjectScope::Project(_))
+            )
+        {
+            return Err(AppError::Validation(
+                "Project work reuses global agents and cannot create agent definitions".into(),
+            ));
+        }
         let name = args
             .get("name")
             .and_then(Value::as_str)
@@ -152,64 +159,20 @@ impl Tool for SpawnAgentTool {
                 "description must not be empty".to_owned(),
             ));
         }
-        let (name, description, system_prompt, role) = match actor {
+        let (name, description, system_prompt) = match actor {
             TeamActor::Main => {
                 if requested_role.is_some() {
                     return Err(AppError::Validation(
-                        "role is only used when creating a Project specialist".into(),
+                        "role is only used for Project specialists, which Main cannot create as global definitions".into(),
                     ));
-                }
-                let normalized = crate::team_ops::normalize_agent_name(name);
-                if self.project_team.owner_of(&normalized).await?.is_some()
-                    || self
-                        .project_team
-                        .project_of_pm(&normalized)
-                        .await?
-                        .is_some()
-                {
-                    return Err(AppError::Conflict(format!(
-                        "agent identity {normalized} is assigned to a Project team"
-                    )));
                 }
                 (
                     name.to_owned(),
                     description.to_owned(),
                     system_prompt.to_owned(),
-                    None,
                 )
             }
-            TeamActor::ProjectPm(pm) => {
-                let role = requested_role
-                    .as_deref()
-                    .filter(|role| !role.trim().is_empty())
-                    .ok_or_else(|| {
-                        AppError::Validation("role is required for Project specialists".into())
-                    })?;
-                let project_name = self.project_team.project_name(&pm.project_id).await?;
-                let short_id = pm_agent_id(&pm.project_id)?
-                    .strip_prefix("pm-")
-                    .unwrap_or(&pm.agent_id)
-                    .to_owned();
-                let requested_name = crate::team_ops::normalize_agent_name(name);
-                if requested_name.is_empty() {
-                    return Err(AppError::Validation("agent name is required".into()));
-                }
-                let project_agent_name = format!("proj-{short_id}-{requested_name}");
-                let scoped_description =
-                    format!("{} (Project specialist: {role})", description.trim());
-                let scoped_prompt = format!(
-                    "Project role: {role}\nProject: {project_name} ({})\nManager: {}\n\n{}",
-                    pm.project_id,
-                    pm.agent_id,
-                    system_prompt.trim()
-                );
-                (
-                    project_agent_name,
-                    scoped_description,
-                    scoped_prompt,
-                    Some(pm),
-                )
-            }
+            TeamActor::ProjectPm(_) => unreachable!("Project PM creation is rejected above"),
         };
         let temperament = validate_temperament(&requested_temperament.ok_or_else(|| {
             AppError::Validation(
@@ -225,59 +188,7 @@ impl Tool for SpawnAgentTool {
             .as_deref()
             .filter(|tools| !tools.trim().is_empty())
             .or(Some(crate::team_ops::DEFAULT_TEAM_TOOLS));
-        match role.as_ref() {
-            Some(_) => validate_project_specialist_capabilities(
-                &registry,
-                &self.skills,
-                resolved_tools,
-                skills.as_deref(),
-            )?,
-            None => {
-                validate_capabilities(&registry, &self.skills, resolved_tools, skills.as_deref())?
-            }
-        }
-        let (create, display_name, membership) = if let Some(pm) = role.as_ref() {
-            let existing_owner = self.project_team.owner_of(&name).await?;
-            let recover = match existing_owner {
-                Some(owner)
-                    if owner.project_id == pm.project_id
-                        && owner.role == "specialist"
-                        && owner.manager_agent_id.as_deref() == Some(pm.agent_id.as_str())
-                        && self.agent_manager.get(&name).is_none() =>
-                {
-                    true
-                }
-                Some(_) => {
-                    return Err(AppError::Conflict(format!(
-                        "agent identity {name} is owned by another team"
-                    )));
-                }
-                None if self.agent_manager.get(&name).is_some() => {
-                    return Err(AppError::Conflict(format!(
-                        "an agent with id {name:?} already exists"
-                    )));
-                }
-                None => false,
-            };
-            if !recover {
-                self.project_team
-                    .register_specialist(&pm.project_id, &pm.agent_id, &name)
-                    .await?;
-            }
-            let display_name = args["name"].as_str().unwrap_or(&name).trim().to_owned();
-            (
-                !recover,
-                Some(display_name),
-                Some(json!({
-                    "role": "specialist",
-                    "specialty": requested_role,
-                    "projectId": pm.project_id,
-                    "managerAgentId": pm.agent_id
-                })),
-            )
-        } else {
-            (true, None, None)
-        };
+        validate_capabilities(&registry, &self.skills, resolved_tools, skills.as_deref())?;
         let template = persist_teammate(
             &self.agent_manager,
             PersistTeammateInput {
@@ -288,12 +199,12 @@ impl Tool for SpawnAgentTool {
                 tools,
                 skills,
                 inbox_enabled,
-                create,
+                create: true,
                 temperament: Some(temperament),
                 model_tier,
                 ..Default::default()
             },
         )?;
-        Ok(json!({"status": "created", "agent": template, "displayName": display_name, "membership": membership}).to_string())
+        Ok(json!({"status": "created", "agent": template, "displayName": null, "membership": null}).to_string())
     }
 }

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use chrono::Utc;
-use sqlx::{Row, SqlitePool};
+use sqlx::{Row, SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
 use crate::conversation_mapper::{map_conversation, map_message, role_to_str};
@@ -200,7 +200,12 @@ impl ConversationManager {
         let mut messages = self.get_messages(id).await?;
 
         if previous_model.as_deref() != Some(model) {
+            let mut tx = self.pool.begin().await?;
             if previous_model.is_some() {
+                sqlx::query("DELETE FROM conversation_epochs WHERE conversation_id = ?")
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await?;
                 start_id = messages
                     .iter()
                     .filter(|m| m.role == Role::User)
@@ -216,8 +221,9 @@ impl ConversationManager {
             .bind(&start_id)
             .bind(&summary)
             .bind(id)
-            .execute(self.pool.as_ref())
+            .execute(&mut *tx)
             .await?;
+            tx.commit().await?;
         }
 
         if let Some(start) =
@@ -234,20 +240,6 @@ impl ConversationManager {
             messages = crate::context::completed_tool_history(&messages);
         }
         Ok(messages)
-    }
-
-    /// Records compaction: later turns send `summary`, then the history from
-    /// `start_id` on.
-    pub async fn compact_context(&self, id: &str, summary: &str, start_id: &str) -> Result<()> {
-        sqlx::query(
-            "UPDATE conversations SET context_start_id = ?1, context_summary = ?2 WHERE id = ?3",
-        )
-        .bind(start_id)
-        .bind(summary)
-        .bind(id)
-        .execute(self.pool.as_ref())
-        .await?;
-        Ok(())
     }
 
     pub async fn list_conversations(&self) -> Result<Vec<Conversation>> {
@@ -328,14 +320,14 @@ impl ConversationManager {
 
     pub async fn delete_conversation(&self, id: &str) -> Result<()> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let has_durable_plan: bool =
+        let has_durable_workflow: bool =
             sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM works WHERE conversation_id = ?1)")
                 .bind(id)
                 .fetch_one(&mut *tx)
                 .await?;
-        if has_durable_plan {
+        if has_durable_workflow {
             return Err(AppError::Validation(
-                "conversation cannot be deleted because durable Plan references it".to_owned(),
+                "conversation cannot be deleted because durable Workflow references it".to_owned(),
             ));
         }
 
@@ -350,31 +342,14 @@ impl ConversationManager {
         Ok(())
     }
 
-    /// Delete specific messages by ID from a conversation. Used to persist compaction: when the
-    /// react loop compacts old messages into a summary, the original rows are removed here.
-    pub async fn delete_messages_by_ids(
-        &self,
-        conversation_id: &str,
-        ids: &[String],
-    ) -> Result<()> {
-        if ids.is_empty() {
-            return Ok(());
-        }
-        let placeholders = ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
-        let sql =
-            format!("DELETE FROM messages WHERE conversation_id = ? AND id IN ({placeholders})");
-        let mut q = sqlx::query(&sql).bind(conversation_id);
-        for id in ids {
-            q = q.bind(id.as_str());
-        }
-        q.execute(self.pool.as_ref()).await?;
-        Ok(())
-    }
-
     pub async fn reset_conversation(&self, id: &str) -> Result<()> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let updated = Utc::now().to_rfc3339();
         sqlx::query("DELETE FROM messages WHERE conversation_id = ?1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM conversation_epochs WHERE conversation_id = ?")
             .bind(id)
             .execute(&mut *tx)
             .await?;
@@ -407,6 +382,26 @@ impl ConversationManager {
     }
 
     pub async fn save_message(&self, conversation_id: &str, message: &Message) -> Result<()> {
+        // FTS preparation may read shadow tables before the first message write.
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        self.insert_message(&mut tx, conversation_id, message, false)
+            .await?;
+        sqlx::query("UPDATE conversations SET updated_at = ?1 WHERE id = ?2")
+            .bind(Utc::now().to_rfc3339())
+            .bind(conversation_id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub(crate) async fn insert_message(
+        &self,
+        connection: &mut SqliteConnection,
+        conversation_id: &str,
+        message: &Message,
+        skip_existing: bool,
+    ) -> Result<bool> {
         let tool_calls = message
             .tool_calls
             .as_ref()
@@ -418,31 +413,25 @@ impl ConversationManager {
                 &message.content,
                 message.rich_content.as_ref(),
             )?;
-        // FTS preparation may read shadow tables before the first message write.
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        sqlx::query(
-            "INSERT INTO messages (id, conversation_id, role, content, tool_calls, rich_content, thinking, created_at, rich_content_encoding) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-        )
-        .bind(&message.id)
-        .bind(conversation_id)
-        .bind(role_to_str(&message.role))
-        .bind(&message.content)
-        .bind(tool_calls)
-        .bind(rich_content)
-        .bind(&message.thinking)
-        .bind(message.created_at.to_rfc3339())
-        .bind(rich_content_encoding)
-        .execute(&mut *tx)
-        .await?;
 
-        sqlx::query("UPDATE conversations SET updated_at = ?1 WHERE id = ?2")
-            .bind(Utc::now().to_rfc3339())
+        let sql = if skip_existing {
+            "INSERT INTO messages (id, conversation_id, role, content, tool_calls, rich_content, thinking, created_at, rich_content_encoding) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9 WHERE NOT EXISTS (SELECT 1 FROM messages WHERE id=?1 AND conversation_id=?2)"
+        } else {
+            "INSERT INTO messages (id, conversation_id, role, content, tool_calls, rich_content, thinking, created_at, rich_content_encoding) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"
+        };
+        let result = sqlx::query(sql)
+            .bind(&message.id)
             .bind(conversation_id)
-            .execute(&mut *tx)
+            .bind(role_to_str(&message.role))
+            .bind(&message.content)
+            .bind(tool_calls)
+            .bind(rich_content)
+            .bind(&message.thinking)
+            .bind(message.created_at.to_rfc3339())
+            .bind(rich_content_encoding)
+            .execute(connection)
             .await?;
-        tx.commit().await?;
-
-        Ok(())
+        Ok(result.rows_affected() != 0)
     }
 
     pub async fn get_messages(&self, conversation_id: &str) -> Result<Vec<Message>> {
@@ -574,10 +563,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn delete_conversation_preserves_provenance_referenced_by_durable_plans() {
+    async fn delete_conversation_preserves_provenance_referenced_by_durable_workflows() {
         let manager = setup_manager().await;
         let conversation = manager
-            .create_user_conversation_with_id("work-source", "Plan source", "local", "desktop")
+            .create_user_conversation_with_id("work-source", "Workflow source", "local", "desktop")
             .await
             .expect("create source conversation");
         sqlx::query(

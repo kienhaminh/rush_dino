@@ -29,6 +29,7 @@ pub fn map_conversation(row: sqlx::sqlite::SqliteRow) -> Result<Conversation> {
         source: row.try_get("source")?,
         kind,
         project_id: row.try_get("project_id")?,
+        parent_id: row.try_get("parent_id").ok().flatten(),
     })
 }
 

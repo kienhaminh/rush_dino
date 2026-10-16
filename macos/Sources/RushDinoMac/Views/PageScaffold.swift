@@ -14,7 +14,7 @@ struct PageScaffold<Leading: View, Content: View>: View {
     let title: String
     var showsTelegramLogo = false
     var subtitle: String?
-    /// The subtitle names the thing on the page (a plan, an experiment) rather than describing it.
+    /// The subtitle names the thing on the page (a workflow, an experiment) rather than describing it.
     var subtitleIsName = false
     var showsStatus = true
     var showsBreadcrumb = true

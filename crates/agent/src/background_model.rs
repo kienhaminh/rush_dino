@@ -23,6 +23,16 @@ pub struct BackgroundProvider {
 #[async_trait::async_trait]
 pub trait BackgroundProviderSource: Send + Sync {
     async fn resolve(&self) -> Result<BackgroundProvider>;
+
+    async fn resolve_pinned(&self, _profile_id: &str, model: &str) -> Result<BackgroundChoice> {
+        let resolved = self.resolve().await?;
+        Ok(BackgroundChoice {
+            provider: resolved.provider,
+            provider_name: resolved.provider_name,
+            model: model.to_owned(),
+            effort: None,
+        })
+    }
 }
 
 pub struct BackgroundChoice {
@@ -32,12 +42,30 @@ pub struct BackgroundChoice {
     pub effort: Option<ThinkingLevel>,
 }
 
+impl BackgroundChoice {
+    pub fn trace_identity(&self) -> crate::tracing::ModelIdentity {
+        use rushdino_common::config::AuthMethod;
+        crate::tracing::ModelIdentity {
+            provider: self.provider_name.clone(),
+            model: self.model.clone(),
+            auth_method: match self.provider.kind_and_auth().1 {
+                AuthMethod::ApiKey => "apikey",
+                AuthMethod::OAuth => "oauth",
+                AuthMethod::None => "none",
+            }
+            .to_owned(),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct BackgroundModels {
     source: Option<Arc<dyn BackgroundProviderSource>>,
     fallback: Arc<Provider>,
     fallback_name: String,
     jev: Option<Arc<JevClient>>,
+    /// Whether runs that name no model ask Jev; in manual mode they keep the chat model.
+    auto: bool,
     routes: Arc<Mutex<HashMap<u64, (ModelTier, ThinkingLevel)>>>,
 }
 
@@ -47,12 +75,14 @@ impl BackgroundModels {
         fallback: Arc<Provider>,
         fallback_name: String,
         jev: Option<Arc<JevClient>>,
+        auto: bool,
     ) -> Self {
         Self {
             source,
             fallback,
             fallback_name,
             jev,
+            auto,
             routes: Arc::default(),
         }
     }
@@ -86,7 +116,12 @@ impl BackgroundModels {
                 effort: None,
             };
         }
-        let (model, effort) = match self.route(input).await {
+        let routed = if self.auto {
+            self.route(input).await
+        } else {
+            None
+        };
+        let (model, effort) = match routed {
             Some((tier, effort)) => (provider.resolve_tier(tier).model, Some(effort)),
             None => (provider.model().to_owned(), None),
         };
@@ -96,6 +131,49 @@ impl BackgroundModels {
             model,
             effort,
         }
+    }
+
+    pub(crate) async fn project_overrides(
+        &self,
+        selection: rushdino_common::config::ModelSelection,
+    ) -> Result<crate::engine::AssistantRunOverrides> {
+        let resolved = match &self.source {
+            Some(source) => Some(source.resolve().await?),
+            None => None,
+        };
+        let provider = resolved
+            .as_ref()
+            .map(|choice| choice.provider.clone())
+            .unwrap_or_else(|| self.fallback.clone());
+        Ok(crate::engine::AssistantRunOverrides {
+            model_selection: Some(selection),
+            model: Some(provider.model().to_owned()),
+            provider: Some(provider),
+            provider_name: Some(
+                resolved
+                    .as_ref()
+                    .map(|choice| choice.provider_name.clone())
+                    .unwrap_or_else(|| self.fallback_name.clone()),
+            ),
+            profile_id: resolved.map(|choice| choice.profile_id),
+            ..Default::default()
+        })
+    }
+
+    pub(crate) async fn choose_pinned(
+        &self,
+        profile_id: &str,
+        model: &str,
+    ) -> Result<BackgroundChoice> {
+        if let Some(source) = &self.source {
+            return source.resolve_pinned(profile_id, model).await;
+        }
+        Ok(BackgroundChoice {
+            provider: self.fallback.clone(),
+            provider_name: self.fallback_name.clone(),
+            model: model.to_owned(),
+            effort: None,
+        })
     }
 
     /// Jev's tier and effort for `input`; a text it already answered is not asked again.

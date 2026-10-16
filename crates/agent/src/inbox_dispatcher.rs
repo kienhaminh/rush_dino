@@ -7,6 +7,7 @@ use std::{
     time::Duration,
 };
 
+use sqlx::Row;
 use tokio::time;
 use uuid::Uuid;
 
@@ -14,8 +15,9 @@ use crate::{
     agent_message_store::{AgentMessage, AgentMessageState, AgentMessageStore},
     agent_run_prompt::agent_run_messages,
     agent_task_memory::AgentTaskMemory,
+    conversation_completion::{TranscriptPolicy, TurnCompletion},
     engine::AgentConfig,
-    epoch::{history_compacted, history_ids, PromptVariant},
+    epoch::{history_ids, PromptVariant},
     react_loop::run_react_loop,
     tools::{
         agent_turn::{agent_turn_snapshot, AgentTurnCtx},
@@ -117,7 +119,10 @@ impl InboxDispatcher {
         self
     }
 
-    pub(crate) fn start(self: Arc<Self>) -> InboxTask {
+    pub(crate) fn start(
+        self: Arc<Self>,
+        engine: std::sync::Weak<crate::engine::AgentEngine>,
+    ) -> InboxTask {
         let (stop, mut stopped) = tokio::sync::watch::channel(false);
         let task = tokio::spawn(async move {
             if let Some(projects) = &self.projects {
@@ -160,43 +165,48 @@ impl InboxDispatcher {
                         }
                     }
                 }
-                let names = match self.pending_agents().await {
-                    Ok(names) => names,
+                let queue_keys = match self.pending_agents().await {
+                    Ok(queue_keys) => queue_keys,
                     Err(error) => {
                         tracing::warn!(%error, "inbox dispatcher poll error");
                         continue;
                     }
                 };
-                for name in names {
-                    if !active.insert(name.clone()) {
+                if let Some(engine) = engine.upgrade() {
+                    if let Err(error) = engine.dispatch_project_results().await {
+                        tracing::warn!(%error, "Project result synthesis dispatch failed");
+                    }
+                }
+                for queue_key in queue_keys {
+                    if !active.insert(queue_key.clone()) {
                         continue;
                     }
                     let dispatcher = self.clone();
                     let limit = limit.clone();
-                    let worker_name = name.clone();
+                    let worker_key = queue_key.clone();
                     let handle = workers.spawn(async move {
                         let result = async {
                             let _permit = limit
                                 .acquire_owned()
                                 .await
                                 .map_err(|error| AppError::Agent(error.to_string()))?;
-                            dispatcher.process_agent(&name).await
+                            dispatcher.process_agent(&queue_key).await
                         }
                         .await;
-                        (name, result)
+                        (queue_key, result)
                     });
-                    worker_names.insert(handle.id(), worker_name);
+                    worker_names.insert(handle.id(), worker_key);
                 }
             }
         });
         InboxTask { task, stop }
     }
 
-    async fn fail_claimed_messages(&self, name: &str, error: &str) -> Result<()> {
+    async fn fail_claimed_messages(&self, queue_key: &str, error: &str) -> Result<()> {
         let messages: Vec<String> = sqlx::query_scalar(
-            "SELECT id FROM agent_messages WHERE to_agent=? AND state='processing'",
+            "SELECT id FROM agent_messages WHERE queue_key=? AND state='processing'",
         )
-        .bind(name)
+        .bind(queue_key)
         .fetch_all(self.turn.conversation.pool().as_ref())
         .await?;
         for message in messages {
@@ -239,57 +249,87 @@ impl InboxDispatcher {
                 return Ok(Vec::new());
             }
         }
-        let pending: HashSet<String> = sqlx::query_scalar(
-            "SELECT DISTINCT to_agent FROM agent_messages WHERE state='pending'",
+        let pending = sqlx::query(
+            "SELECT DISTINCT queue_key, to_agent FROM agent_messages WHERE state='pending'",
         )
         .fetch_all(self.turn.conversation.pool().as_ref())
-        .await?
-        .into_iter()
-        .collect();
-        Ok(self
+        .await?;
+        let enabled: HashSet<String> = self
             .turn
             .agent_manager
             .list()
             .into_iter()
-            .filter(|agent| agent.inbox_enabled && pending.contains(&agent.name))
+            .filter(|agent| agent.inbox_enabled)
             .map(|agent| agent.name)
-            .collect())
+            .collect();
+        let mut queue_keys = pending
+            .into_iter()
+            .filter_map(|row| {
+                let agent_id: String = row.get("to_agent");
+                enabled
+                    .contains(&agent_id)
+                    .then(|| row.get::<String, _>("queue_key"))
+            })
+            .collect::<Vec<_>>();
+        if self.projects.is_some() {
+            let project_main_queues: Vec<String> = sqlx::query_scalar(
+                "SELECT DISTINCT m.queue_key FROM agent_messages m \
+                 JOIN project_requests q ON q.message_id=m.id \
+                 JOIN runtime_run_projects rp ON rp.run_id=q.run_id \
+                 JOIN runtime_runs r ON r.id=rp.run_id \
+                 WHERE m.state='pending' AND m.to_agent='main' \
+                   AND rp.agent_id='main' AND r.source='project_main' \
+                   AND r.state NOT IN ('completed','failed','aborted')",
+            )
+            .fetch_all(self.turn.conversation.pool().as_ref())
+            .await?;
+            queue_keys.extend(project_main_queues);
+        }
+        queue_keys.sort();
+        queue_keys.dedup();
+        Ok(queue_keys)
     }
 
     #[cfg(test)]
     async fn poll_once(&self) -> Result<()> {
-        for name in self.pending_agents().await? {
-            self.process_agent(&name).await?;
+        for queue_key in self.pending_agents().await? {
+            self.process_agent(&queue_key).await?;
         }
         Ok(())
     }
 
-    async fn process_agent(&self, name: &str) -> Result<()> {
+    async fn process_agent(&self, queue_key: &str) -> Result<()> {
         loop {
-            if self.safety.kill_switch.engaged()
-                || self
-                    .safety
-                    .auto_pause
-                    .is_paused(crate::safety::ItemKind::Agent, name)
-                    .await?
-            {
+            if self.safety.kill_switch.engaged() {
                 break;
             }
-            let Some(message) = self.store.claim_next_pending(name).await? else {
+            let Some(message) = self.store.claim_next_pending(queue_key).await? else {
                 break;
             };
+            let agent_id = message.to_agent.clone();
+            if agent_id != "main"
+                && self
+                    .safety
+                    .auto_pause
+                    .is_paused(crate::safety::ItemKind::Agent, &agent_id)
+                    .await?
+            {
+                self.store.requeue(&message.id).await?;
+                break;
+            }
             let processed = self
                 .safety
                 .kill_switch
-                .guard(Box::pin(self.process_message(name, message.clone())))
+                .guard(Box::pin(self.process_message(&agent_id, message.clone())))
                 .await;
             self.safety
-                .record_agent_outcome(name, &message.id, &processed)
+                .record_agent_outcome(&agent_id, &message.id, &processed)
                 .await;
             if let Err(err) = processed {
                 self.fail_message(&message.id, &err.to_string()).await?;
                 tracing::warn!(
-                    agent = name,
+                    agent = %agent_id,
+                    queue_key,
                     message_id = %message.id,
                     error = %err,
                     "inbox message processing failed"
@@ -379,13 +419,11 @@ impl InboxDispatcher {
             user_content.clone(),
         ));
         let opening = history_ids(&messages);
-        let mut saved = Vec::new();
         for opened in messages.iter().filter(|m| m.is_ephemeral != Some(true)) {
             self.turn
                 .conversation
                 .save_message(&conv_id, opened)
                 .await?;
-            saved.push(opened.id.clone());
         }
 
         let child_ctx = ToolExecutionContext {
@@ -450,37 +488,30 @@ impl InboxDispatcher {
             }
             None => run.await,
         };
-        match &result {
-            Ok((response, _, _)) => trace.finish_ok(Some(&response.content)),
-            Err(err) => trace.finish_error(Some(&err.to_string())),
+        if let Err(error) = &result {
+            trace.finish_error(Some(&error.to_string()));
         }
         let (response, all_messages, _timing) = result?;
 
-        if history_compacted(&opening, &all_messages) {
-            let fresh = agent_turn_snapshot(&self.turn, &session_ctx).await;
-            self.turn
-                .epochs
-                .rebind_conversation(&conv_id, PromptVariant::AgentTurn, fresh)
-                .await?;
-        }
-        for conversation_message in all_messages
-            .iter()
-            .filter(|m| m.is_ephemeral != Some(true) && !saved.contains(&m.id))
-        {
-            if let Err(e) = self
-                .turn
-                .conversation
-                .save_message(&conv_id, conversation_message)
-                .await
-            {
-                tracing::warn!(
-                    agent = agent_name,
-                    conv_id = %conv_id,
-                    error = %e,
-                    "failed to persist inbox conversation message"
-                );
-            }
-        }
+        self.turn
+            .conversation
+            .complete_turn(
+                &conv_id,
+                TurnCompletion {
+                    opening_ids: &opening,
+                    messages: &all_messages,
+                    transcript: TranscriptPolicy::Append,
+                },
+                async {
+                    Ok(Some((
+                        PromptVariant::AgentTurn,
+                        agent_turn_snapshot(&self.turn, &session_ctx).await,
+                    )))
+                },
+            )
+            .await
+            .inspect_err(|error| trace.finish_error(Some(&error.to_string())))?;
+        trace.finish_ok(Some(&response.content));
 
         self.store.mark_processed(&message.id).await?;
         self.store

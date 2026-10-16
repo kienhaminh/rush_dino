@@ -54,7 +54,7 @@ use serde_json::{json, Value};
 use support::{
     server::{open_db, wait_until, write_artifact},
     signed::serve,
-    two_part_plan::text_of,
+    two_part_workflow::text_of,
 };
 use walkdir::WalkDir;
 

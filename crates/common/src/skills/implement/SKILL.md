@@ -1,6 +1,6 @@
 ---
 name: implement
-description: Implement a piece of work in a repository against its approved Spec revision or brief. Use when asked to build, change or fix code, and when a Plan node or delegation hands you implementation work.
+description: Implement a piece of work in a repository against its approved Spec revision or brief. Use when asked to build, change or fix code, and when a Workflow node or delegation hands you implementation work.
 license: MIT; adapted from Matt Pocock's skills, see NOTICE.md
 metadata:
   author: RushDino

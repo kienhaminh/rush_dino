@@ -61,9 +61,18 @@ pub async fn precheck(
     origin: Origin,
     provider: &Provider,
 ) -> Result<Decision> {
+    precheck_with_model(ledger, origin, provider, provider.model()).await
+}
+
+pub(crate) async fn precheck_with_model(
+    ledger: &SpendLedger,
+    origin: Origin,
+    provider: &Provider,
+    model: &str,
+) -> Result<Decision> {
     let metering = ledger.metering(
         provider_label(provider),
-        provider.model(),
+        model,
         provider.subscription_auth(),
     );
     ledger.check(origin, metering).await
@@ -126,8 +135,8 @@ async fn record_cap_hit(ledger: &SpendLedger, spend: &SpendRequest, decision: De
             cron_job_id: source,
             ..Default::default()
         },
-        Origin::PlanNode => crate::tracing::Attribution {
-            plan_id: source,
+        Origin::WorkflowNode => crate::tracing::Attribution {
+            workflow_id: source,
             ..Default::default()
         },
         Origin::LearningReview => crate::tracing::Attribution {
@@ -192,6 +201,29 @@ pub async fn chat(provider: &Provider, request: ChatRequest) -> Result<ChatRespo
             .await;
     }
     result
+}
+
+/// Runs a provider call whose spend is already covered by an enclosing
+/// reservation, such as a Workflow node's aggregate token reservation.
+///
+/// The call still observes the current non-interactive kill switch, but does
+/// not create or settle a per-call ledger reservation.
+pub(crate) async fn pre_reserved_chat(
+    provider: &Provider,
+    request: ChatRequest,
+) -> Result<ChatResponse> {
+    let kill = super::current().and_then(|scope| {
+        (scope.origin != Origin::Interactive).then(|| scope.ledger.kill_switch().clone())
+    });
+    match kill {
+        Some(kill) => {
+            if kill.engaged() {
+                return Err(crate::safety::halted());
+            }
+            kill.guard(provider.chat(request)).await
+        }
+        None => provider.chat(request).await,
+    }
 }
 
 /// Settles before forwarding the final chunk, so the caller never observes a

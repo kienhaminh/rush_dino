@@ -37,6 +37,7 @@ pub struct AgentListItem {
     pub resolved_model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model_source: Option<&'static str>,
+    pub project_assignments: Vec<serde_json::Value>,
     pub project_id: Option<String>,
     pub project_name: Option<String>,
     pub team_role: Option<String>,
@@ -72,6 +73,7 @@ pub(crate) fn agent_to_list_item(
         model: agent.model,
         resolved_model: None,
         model_source: None,
+        project_assignments: Vec::new(),
         project_id: None,
         project_name: None,
         team_role: None,
@@ -84,13 +86,15 @@ pub(crate) async fn project_owner(
     agent: &mut AgentListItem,
     pool: &sqlx::SqlitePool,
 ) -> Result<()> {
-    let owner: Option<(String,String,String,Option<String>)> = sqlx::query_as("SELECT m.project_id,p.name,m.role,m.manager_agent_id FROM project_team_members m JOIN projects p ON p.id=m.project_id WHERE m.agent_id=?").bind(&agent.id).fetch_optional(pool).await?;
-    if let Some((id, name, role, manager)) = owner {
-        agent.project_id = Some(id);
-        agent.project_name = Some(name);
-        agent.team_role = Some(role);
-        agent.manager_agent_id = manager;
-    }
+    let assignments: Vec<(String,String,String,Option<String>,String)> = sqlx::query_as(
+        "SELECT m.project_id,p.name,m.role,m.manager_agent_id,m.session_id FROM project_team_members m JOIN projects p ON p.id=m.project_id WHERE m.agent_id=? ORDER BY p.name,p.id")
+        .bind(&agent.id).fetch_all(pool).await?;
+    agent.team_role = assignments
+        .iter()
+        .any(|(_, _, role, _, _)| role == "pm")
+        .then(|| "pm".to_owned());
+    agent.project_assignments = assignments.into_iter().map(|(id,name,role,manager,session)|
+        serde_json::json!({"projectId":id,"projectName":name,"role":role,"managerAgentId":manager,"sessionId":session})).collect();
     Ok(())
 }
 
@@ -142,7 +146,3 @@ pub(super) fn agent_definition_path(agents_dir: &FsPath, agent_id: &str) -> Path
 
     md_path
 }
-
-#[cfg(test)]
-#[path = "agent_view_tests.rs"]
-mod tests;

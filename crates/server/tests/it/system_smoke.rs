@@ -192,14 +192,14 @@ async fn startup_reconciles_stale_runs_and_provider_reload_preserves_history() {
     .await
     .expect("seed current run after startup recovery");
 
-    // Switching model selection and back rebuilds the engine. Durable
+    // Switching tool evaluation off and back rebuilds the engine. Durable
     // history must still come from the same database/shared runtime services.
-    for selection in ["auto", "manual"] {
+    for enabled in [false, true] {
         let (status, _) = send_json(
             &app,
             Method::PATCH,
             "/api/config",
-            json!({ "agent": { "model_selection": selection } }),
+            json!({ "agent": { "tool_evaluation": enabled } }),
         )
         .await;
         assert_eq!(status, StatusCode::OK);
@@ -232,15 +232,15 @@ async fn plans_route_lists_graph_work_and_rejects_legacy_definition_posts() {
     let home = tempfile::tempdir().expect("create operator test home");
     let app = create_operator_test_app(home.path()).await;
 
-    let (status, body) = send_operator_json(&app, Method::GET, "/api/plans", Value::Null).await;
+    let (status, body) = send_operator_json(&app, Method::GET, "/api/workflows", Value::Null).await;
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
-    let body: Value = serde_json::from_slice(&body).expect("plan list JSON");
-    assert_eq!(body["items"].as_array().expect("plan items").len(), 0);
+    let body: Value = serde_json::from_slice(&body).expect("workflow list JSON");
+    assert_eq!(body["items"].as_array().expect("workflow items").len(), 0);
 
     let (status, body) = send_operator_json(
         &app,
         Method::POST,
-        "/api/plans",
+        "/api/workflows",
         json!({
             "name": "Legacy workflow",
             "steps": [{"name": "old", "agentId": "software-engineer"}]

@@ -12,7 +12,7 @@ use rushdino_common::{
 use crate::{
     system_broker::{CommandCallContext, SharedSystemBroker},
     tool_registry::Tool,
-    tools::{bash::current_tool_execution_context, plan::current_tool_call_id},
+    tools::{bash::current_tool_execution_context, workflow::current_tool_call_id},
 };
 
 const FIELDS: [&str; 4] = ["commandId", "contractVersion", "arguments", "requestId"];
@@ -145,14 +145,16 @@ impl Tool for CommandTaskGate {
     }
 
     async fn execute(&self, args: Value) -> Result<String> {
-        let run = current_tool_execution_context().and_then(|ctx| ctx.run_id.or(ctx.root_run_id));
-        if let Some(run) = run {
-            if self.broker.runs_command_task(&run).await.unwrap_or(true) {
-                return Err(AppError::Validation(format!(
-                    "{} is unavailable to a command task; use the command tool with \
-                     files.find, files.search, files.read, files.write or files.patch",
-                    self.inner.name()
-                )));
+        if let Some(ctx) = current_tool_execution_context() {
+            let runs = [ctx.run_id.as_deref(), ctx.root_run_id.as_deref()];
+            for run in runs.into_iter().flatten() {
+                if self.broker.runs_command_task(run).await.unwrap_or(true) {
+                    return Err(AppError::Validation(format!(
+                        "{} is unavailable to a command task; use the command tool with \
+                         files.find, files.search, files.read, files.write or files.patch",
+                        self.inner.name()
+                    )));
+                }
             }
         }
         self.inner.execute(args).await

@@ -33,6 +33,9 @@ extension AppStore {
             machineError = "Cleanup failed: \(error.localizedDescription)"
         }
         await loadMachineStatus()
+        if diskUsage?.scan.finishedAt != nil {
+            await startDiskScan()
+        }
     }
 
     static func folderReviewPrompt(_ path: String) -> String {
@@ -77,6 +80,10 @@ extension AppStore {
                 self.diskUsage = listing
                 if !listing.scan.scanning {
                     self.trashedPaths = []
+                    if self.needsDiskRescan {
+                        self.needsDiskRescan = false
+                        await self.startDiskScan()
+                    }
                     return
                 }
             }
@@ -97,6 +104,11 @@ extension AppStore {
         do {
             try FileManager.default.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: nil)
             trashedPaths.insert(path)
+            if diskScanPollingTask != nil {
+                needsDiskRescan = true
+            } else {
+                Task { await startDiskScan() }
+            }
         } catch {
             diskUsageError = "Could not move \(path) to the Trash: \(error.localizedDescription)"
         }

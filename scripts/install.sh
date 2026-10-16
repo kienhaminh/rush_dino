@@ -82,6 +82,11 @@ case "$arch" in
   *) error "Unsupported architecture: $arch. Only x86_64 and aarch64 are supported." ;;
 esac
 
+# Releases publish only rushdino-linux-x86_64; elsewhere build from a source checkout.
+if [[ "${os_name}-${arch_name}" != "linux-x86_64" ]] && [[ ! -f "$(dirname "${BASH_SOURCE[0]:-.}")/../Cargo.toml" ]]; then
+  error "No pre-built binary for ${os_name}-${arch_name}. Clone the repository and run ./scripts/install.sh to build from source."
+fi
+
 success "Detected OS: ${os} (${arch})"
 
 # ---------------------------------------------------------------------------
@@ -346,8 +351,17 @@ workdir="$(mktemp -d)"
 trap 'rm -rf "$workdir"' EXIT
 
 if [[ "$build_from_source" == "true" ]]; then
-  # --- 4a: Build Rust binary ---
-  step "Step 4a: Building Rust Binary..."
+  # --- 4a: Build the browser workspace the server embeds ---
+  step "Step 4a: Building Browser Workspace..."
+  if command -v bun >/dev/null 2>&1; then
+    ( cd "${REPO_ROOT}/web" && bun install --frozen-lockfile && bun run build )
+    success "Browser workspace built."
+  else
+    warn "Bun not found; the binary will not include the web UI (rushdino init --web needs it)."
+  fi
+
+  # --- 4b: Build Rust binary ---
+  step "Step 4b: Building Rust Binary..."
   # Evaluate memory-aware flags before invoking cargo
   # shellcheck disable=SC2046
   extra_flags="$(cargo_build_flags)"
@@ -464,4 +478,4 @@ echo -e "\n${DIM}========================================${NC}"
 echo -e "🚀 ${GREEN}${BOLD}RushDino successfully installed!${NC}"
 echo -e "📂 Location: ${BLUE}${install_dir}/rushdino${NC}"
 echo -e "\n${BOLD}Next steps:${NC}"
-echo -e "  Run ${YELLOW}rushdino init${NC} to configure your setup."
+echo -e "  Run ${YELLOW}rushdino init${NC} to configure your setup (add ${YELLOW}--web${NC} to reach the web UI over your tailnet; needs Tailscale)."

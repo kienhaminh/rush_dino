@@ -1,10 +1,10 @@
-//! Epoch boundaries for conversations and Plan runs.
-use std::collections::HashSet;
-
+//! Epoch boundaries for conversations and Workflow runs.
+use rushdino_common::models::Message;
 use rushdino_common::Result;
 
 use crate::{
     agent_manager::AgentTemplate,
+    conversation_completion::TurnCompletion,
     epoch::{prompt_snapshot, Epoch, EpochSnapshot, EpochStatus, PromptVariant},
     tool_registry::SessionToolContext,
 };
@@ -19,27 +19,10 @@ impl crate::engine::AgentEngine {
         .await
     }
 
-    /// The agents a conversation's prompt of this variant lists. Main's leaves out the PMs and
-    /// specialists of Projects, so creating a Project or a specialist is not a pending change of
-    /// Main; a Plan run's Epoch lists them all, since its nodes may use them.
+    /// Global agent definitions are reusable from every Project and appear in Main's prompt too.
     async fn listed_agents(&self, variant: PromptVariant) -> Vec<AgentTemplate> {
-        let mut agents = self.agent_manager.list();
-        if variant != PromptVariant::Operator {
-            return agents;
-        }
-        match sqlx::query_scalar::<_, String>(
-            "SELECT agent_id FROM project_team_members UNION SELECT agent_id FROM project_pm",
-        )
-        .fetch_all(self.pool.as_ref())
-        .await
-        {
-            Ok(ids) => {
-                let project_agents: HashSet<String> = ids.into_iter().collect();
-                agents.retain(|agent| !project_agents.contains(&agent.name));
-            }
-            Err(error) => tracing::warn!("Project agents are not hidden from Main: {error}"),
-        }
-        agents
+        let _ = variant;
+        self.agent_manager.list()
     }
 
     async fn epoch_snapshot_with(
@@ -64,7 +47,7 @@ impl crate::engine::AgentEngine {
     }
 
     /// The prompt a conversation's next Epoch would freeze, with its Project's
-    /// Pinned Documents and, for a general background session, the tools of
+    /// approved Specs and, for a general background session, the tools of
     /// its kind of action.
     async fn conversation_snapshot(
         &self,
@@ -96,9 +79,9 @@ impl crate::engine::AgentEngine {
             .as_ref()
             .and_then(|conversation| conversation.project_id.as_ref())
         {
-            match self.pins.layer(project).await {
-                Ok(pinned) => snapshot.layers.pinned = pinned,
-                Err(error) => tracing::warn!(project, "pinned documents: {error}"),
+            match crate::project_context::snapshot(&self.pool, self.memory.root(), project).await {
+                Ok(context) => snapshot.layers.project_context = context,
+                Err(error) => tracing::warn!(project, "Project context: {error}"),
             }
         }
         if conversation.is_some_and(|conversation| conversation.source == "background") {
@@ -109,23 +92,59 @@ impl crate::engine::AgentEngine {
 
     pub(crate) async fn conversation_epoch(&self, conversation_id: &str) -> Result<Epoch> {
         let variant = PromptVariant::Operator;
+        if let Some(binding) = self.epochs.conversation_binding(conversation_id).await? {
+            if binding.variant == variant {
+                // Upgrade changed prompt contracts once without clearing history.
+                if crate::project_context::needs_instruction_upgrade(
+                    &binding.epoch.snapshot.layers.project_context,
+                ) || crate::system_prompt::needs_main_response_upgrade(
+                    &binding.epoch.snapshot.layers,
+                ) || (self.background_kind(conversation_id).await?.is_none()
+                    && self
+                        .session_ctx
+                        .active_definitions()
+                        .iter()
+                        .any(|tool| tool.name == "skill_search")
+                    && !binding
+                        .epoch
+                        .snapshot
+                        .layers
+                        .l2_slow
+                        .contains("## Skill discovery"))
+                {
+                    let fresh = self.conversation_snapshot(conversation_id, variant).await;
+                    return self
+                        .epochs
+                        .rebind_conversation(conversation_id, variant, fresh)
+                        .await;
+                }
+                return Ok(binding.epoch);
+            }
+        }
         let fresh = self.conversation_snapshot(conversation_id, variant).await;
         self.epochs
             .conversation_epoch(conversation_id, variant, fresh)
             .await
     }
 
-    /// Records the prompt a turn of the conversation ended with; after compaction the next
-    /// message takes up any change, since the cached history is gone anyway.
-    pub(crate) async fn settle_conversation_epoch(&self, conversation_id: &str, compacted: bool) {
-        if compacted {
-            self.epochs.forget_settled(conversation_id);
-            return;
-        }
-        let fresh = self
-            .conversation_snapshot(conversation_id, PromptVariant::Operator)
-            .await;
-        self.epochs.settle(conversation_id, fresh.digest());
+    pub(crate) async fn complete_conversation_turn(
+        &self,
+        conversation_id: &str,
+        turn: TurnCompletion<'_>,
+        refresh_prompt: bool,
+    ) -> Result<Vec<Message>> {
+        self.conversation
+            .complete_turn(conversation_id, turn, async {
+                if !refresh_prompt {
+                    return Ok(None);
+                }
+                Ok(Some((
+                    PromptVariant::Operator,
+                    self.conversation_snapshot(conversation_id, PromptVariant::Operator)
+                        .await,
+                )))
+            })
+            .await
     }
 
     pub async fn conversation_epoch_status(&self, conversation_id: &str) -> Result<EpochStatus> {
@@ -139,33 +158,44 @@ impl crate::engine::AgentEngine {
             .conversation_snapshot(conversation_id, binding.variant)
             .await;
         Ok(EpochStatus {
-            pending_changes: !self
-                .epochs
-                .keeps(conversation_id, &binding, binding.variant, &fresh),
+            pending_changes: binding.epoch.digest != fresh.digest(),
             epoch_id: Some(binding.epoch.id),
         })
     }
 
-    /// The Plan run's Epoch, kept until the run ends. Runs admitted without
+    /// The Workflow run's Epoch, kept until the run ends. Runs admitted without
     /// one bind it here, on first use.
-    pub async fn plan_run_epoch(&self, plan_id: &str) -> Result<Epoch> {
-        if let Some(epoch) = self.epochs.plan_run_epoch(plan_id).await? {
+    pub async fn workflow_run_epoch(&self, workflow_id: &str) -> Result<Epoch> {
+        if let Some(epoch) = self.epochs.workflow_run_epoch(workflow_id).await? {
             return Ok(epoch);
         }
-        let fresh = self
-            .epochs
-            .capture(self.current_epoch_snapshot(PromptVariant::Operator).await)
-            .await?;
-        self.epochs.bind_plan_run_once(plan_id, &fresh.id).await
+        let project: Option<String> =
+            sqlx::query_scalar("SELECT project_id FROM work_project_context WHERE work_id=?")
+                .bind(workflow_id)
+                .fetch_optional(self.pool.as_ref())
+                .await?;
+        let id = self.capture_project_run_epoch(project.as_deref()).await?;
+        let fresh = self.epochs.epoch(&id).await?;
+        self.epochs
+            .bind_workflow_run_once(workflow_id, &fresh.id)
+            .await
     }
 
     /// Captures the current prompts as an Epoch for a Run being admitted.
     pub async fn capture_run_epoch(&self) -> Result<String> {
-        let snapshot = self.current_epoch_snapshot(PromptVariant::Operator).await;
+        self.capture_project_run_epoch(None).await
+    }
+
+    pub async fn capture_project_run_epoch(&self, project: Option<&str>) -> Result<String> {
+        let mut snapshot = self.current_epoch_snapshot(PromptVariant::Operator).await;
+        if let Some(project) = project {
+            snapshot.layers.project_context =
+                crate::project_context::snapshot(&self.pool, self.memory.root(), project).await?;
+        }
         Ok(self.epochs.capture(snapshot).await?.id)
     }
 
-    pub async fn plan_run_epoch_id(&self, plan_id: &str) -> Result<Option<String>> {
-        self.epochs.plan_run_epoch_id(plan_id).await
+    pub async fn workflow_run_epoch_id(&self, workflow_id: &str) -> Result<Option<String>> {
+        self.epochs.workflow_run_epoch_id(workflow_id).await
     }
 }

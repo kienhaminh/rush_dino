@@ -392,7 +392,7 @@ private struct TraceSpanDetail: View {
                 }
                 let attribution: [(String, String)] = [
                     ("Conversation", span.conversationId),
-                    ("Plan", span.planId),
+                    ("Workflow", span.workflowId),
                     ("Node attempt", span.nodeAttemptId),
                     ("Cron job", span.cronJobId),
                     ("Project", span.projectId),
@@ -462,7 +462,7 @@ struct TraceStatusBadge: View {
 private func kindSymbol(_ kind: TraceSpanKind) -> String {
     switch kind {
     case .request: "person.crop.circle"
-    case .planRun: "point.3.connected.trianglepath.dotted"
+    case .workflowRun: "point.3.connected.trianglepath.dotted"
     case .nodeAttempt: "circle.hexagongrid"
     case .delegation: "arrow.triangle.branch"
     case .codingAgentRun: "chevron.left.forwardslash.chevron.right"

@@ -16,6 +16,7 @@ func questionRoundTrip(_ store: AppStore, api: APIClient) async throws {
     guard let profileID = profile["id"]?.stringValue else { throw APIError(message: "question: missing profile") }
     await store.loadProfiles()
     store.switchChatModel(profileID: profileID, model: "gpt-4.1-mini")
+    try await waitForHandoff(store) { !store.chatPreferencePending }
     store.selection = .workspace(.chat)
     store.agentChatVisible = false
     store.selectConversation(id: ConversationSelection.desktopDefaultID, navigate: false)

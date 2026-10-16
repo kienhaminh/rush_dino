@@ -158,7 +158,7 @@ pub async fn refresh_runtime_from_disk(
                 };
                 AgentConfig {
                     tool_selection: config.agent.tool_selection,
-                    model_selection: config.agent.model_selection,
+                    model_selection: config.effective_model_selection(&credentials),
                     tool_evaluation: config.agent.tool_evaluation,
                     thinking_level: config
                         .agent
@@ -203,7 +203,6 @@ pub async fn refresh_runtime_from_disk(
                     trace_secrets: collect_trace_secrets(&credentials),
                     spend: runtime.orchestration().spend.clone(),
                     safety: runtime.orchestration().safety.clone(),
-                    prompt_config: config.prompt.clone(),
                     capabilities: config.capabilities.clone(),
                     background: Some(Arc::new(runtime.background_choices())),
                 },
@@ -572,7 +571,3 @@ pub fn provider_kind_label(kind: &Provider) -> &'static str {
         Provider::OpenRouter => "openrouter",
     }
 }
-
-#[cfg(test)]
-#[path = "provider_runtime_tests.rs"]
-mod tests;

@@ -29,6 +29,10 @@ enum SmokeTest {
         var backend: BackendProcess?
         defer { backend?.stop() }
         do {
+            if let path = ProcessInfo.processInfo.environment["RUSHDINO_MODEL_CHOICE_ARTIFACT"] {
+                try await renderModelChoiceArtifact(path)
+                return 0
+            }
             if ProcessInfo.processInfo.environment["RUSHDINO_SCROLLER_ARTIFACT_DIR"] != nil {
                 try await scrollerRoundTrip()
                 return 0
@@ -152,21 +156,20 @@ private func chatControlsRoundTrip(_ api: APIClient) async throws {
         }
     }
     print("smoke: metrics report ok")
-    try await projectPmRoundTrip(api)
+    try await projectCoordinationRoundTrip(api)
     try await learningRoundTrip(api)
     try await commandTaskRoundTrip(api)
     try await api.deleteProfile(id: profileID)
 }
 
 @MainActor
-private func projectPmRoundTrip(_ api: APIClient) async throws {
+private func projectCoordinationRoundTrip(_ api: APIClient) async throws {
     let alpha = try await api.createProject(CreateProjectRequest(name: "Smoke Alpha"))
     let beta = try await api.createProject(CreateProjectRequest(name: "Smoke Beta"))
-    guard let pm = alpha.pmAgentId, pm != beta.pmAgentId else {
-        throw APIError(message: "project PM: missing independent assignment")
+    guard alpha.pmAgentId == nil, beta.pmAgentId == nil,
+          alpha.pmSessionId == nil, beta.pmSessionId == nil else {
+        throw APIError(message: "project coordination: creation assigned a permanent PM")
     }
-    let ensured = try await api.ensureProjectPM(projectID: alpha.id)
-    guard ensured.agentId == pm else { throw APIError(message: "project PM: duplicate assignment") }
     let main = AppStore.defaultDesktopConversationID
     let socket = try ChatSocket(api: api, conversationID: main)
     try await socket.connect(conversationID: main)
@@ -177,14 +180,14 @@ private func projectPmRoundTrip(_ api: APIClient) async throws {
         if case .failure = $0 { return true }
         return false
     }
-    guard case .failure = refused else { throw APIError(message: "project PM: unknown Project accepted") }
+    guard case .failure = refused else { throw APIError(message: "project coordination: unknown Project accepted") }
     try await socket.sendChat("right project", projectID: alpha.id)
     let accepted = try await firstEvent(socket.events, timeout: .seconds(10)) {
         if case .runAccepted = $0 { return true }
         if case .failure = $0 { return true }
         return false
     }
-    guard case .runAccepted(let runID) = accepted else { throw APIError(message: "project PM: expected run_accepted") }
+    guard case .runAccepted(let runID) = accepted else { throw APIError(message: "project coordination: expected run_accepted") }
     let runPath = "/api/runs/\(APIClient.pathSegment(runID))"
     let controls = AppStore()
     controls.api = api
@@ -194,12 +197,12 @@ private func projectPmRoundTrip(_ api: APIClient) async throws {
     _ = try await api.getJSON("\(runPath)/wait?timeout_ms=10000&require_terminal=true")
     let detail = try await api.getProject(alpha.id)
     guard detail.conversations.isEmpty, detail.activity.map(\.id) == [runID],
-          detail.activity.allSatisfy({ $0.conversationId == main }), detail.plans.isEmpty else {
-        throw APIError(message: "project PM: incorrect Activity or extra user chat")
+          detail.activity.allSatisfy({ $0.conversationId == main }), detail.workflows.isEmpty else {
+        throw APIError(message: "project coordination: incorrect Activity or extra user chat")
     }
     try await api.deleteProject(alpha.id)
     try await api.deleteProject(beta.id)
-    print("smoke: Project PM assignment and Main routing ok")
+    print("smoke: Project creation without PM assignment and Main routing ok")
 }
 
 /// Command tasks: a task writes a file in its workspace without waiting, and the task's activity

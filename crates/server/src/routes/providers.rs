@@ -9,7 +9,7 @@ use axum::{
     Json,
 };
 use rushdino_common::{
-    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
+    config::{AuthMethod, Provider, ProviderProfile},
     AppConfig, AppError, CredentialsConfig, Result,
 };
 use rushdino_providers::types::ModelInfo;
@@ -17,15 +17,7 @@ use serde::{Deserialize, Serialize};
 
 const OAUTH_PENDING_TTL: Duration = Duration::from_secs(300);
 
-#[derive(Debug, Deserialize)]
-pub struct CreateProfileRequest {
-    pub name: String,
-    pub provider_kind: Provider,
-    pub auth_method: AuthMethod,
-    pub default_model: String,
-    pub base_url: Option<String>,
-    pub api_key: Option<String>,
-}
+pub use rushdino_common::config::NewProfile as CreateProfileRequest;
 
 #[derive(Debug, Deserialize)]
 pub struct UpdateProfileRequest {
@@ -72,6 +64,13 @@ fn profile_supports_oauth_connect(profile: &ProviderProfile) -> bool {
 pub async fn list_profiles(State(state): State<AppState>) -> Result<Json<Vec<ProviderProfile>>> {
     let config = AppConfig::load_from_path(&state.config_path)?;
     let credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
+    Ok(Json(available_profiles(&config, &credentials)))
+}
+
+pub(crate) fn available_profiles(
+    config: &AppConfig,
+    credentials: &CredentialsConfig,
+) -> Vec<ProviderProfile> {
     let mut profiles = config.profiles.clone();
 
     if !profiles
@@ -108,7 +107,7 @@ pub async fn list_profiles(State(state): State<AppState>) -> Result<Json<Vec<Pro
         });
     }
 
-    Ok(Json(profiles))
+    profiles
 }
 
 pub async fn create_profile(
@@ -120,29 +119,14 @@ pub async fn create_profile(
     let mut config = AppConfig::load_from_path(&state.config_path)?;
     let mut credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
 
-    let id = uuid::Uuid::new_v4().to_string();
-
-    let profile = ProviderProfile {
-        id: id.clone(),
-        name: payload.name,
-        provider_kind: payload.provider_kind,
-        auth_method: payload.auth_method,
-        default_model: payload.default_model,
-        base_url: payload.base_url,
-    };
+    let profile = payload.add_to(
+        uuid::Uuid::new_v4().to_string(),
+        &mut config,
+        &mut credentials,
+    );
 
     if profile.provider_kind == Provider::OpenRouter {
         crate::openrouter_catalog::base_url(&profile)?;
-    }
-
-    config.profiles.push(profile.clone());
-
-    if let Some(api_key) = payload.api_key {
-        let secrets = ProfileSecrets {
-            api_key: Some(api_key),
-            ..Default::default()
-        };
-        credentials.profiles.insert(id.clone(), secrets);
     }
 
     config.save_to_path(&state.config_path)?;
@@ -157,51 +141,7 @@ pub async fn create_profile(
 }
 
 fn validate_create_profile_request(payload: &CreateProfileRequest) -> Result<()> {
-    if payload.default_model.trim().is_empty() {
-        return Err(AppError::Validation("default_model is required".to_owned()));
-    }
-
-    match payload.provider_kind {
-        Provider::OpenRouter => {
-            if payload.auth_method != AuthMethod::ApiKey
-                || payload
-                    .api_key
-                    .as_deref()
-                    .map(str::trim)
-                    .unwrap_or("")
-                    .is_empty()
-            {
-                return Err(AppError::Validation(
-                    "OpenRouter requires an API key".into(),
-                ));
-            }
-        }
-        Provider::Ollama => {
-            if payload.auth_method == AuthMethod::OAuth {
-                return Err(AppError::Validation(
-                    "ollama profiles do not support OAuth".to_owned(),
-                ));
-            }
-        }
-        Provider::OpenAI | Provider::Anthropic => match payload.auth_method {
-            AuthMethod::ApiKey => {
-                let api_key = payload.api_key.as_deref().map(str::trim).unwrap_or("");
-                if api_key.is_empty() {
-                    return Err(AppError::Validation(
-                        "API key is required for API-key profiles".to_owned(),
-                    ));
-                }
-            }
-            AuthMethod::OAuth => {}
-            AuthMethod::None => {
-                return Err(AppError::Validation(
-                    "provider profiles must use API key or OAuth authentication".to_owned(),
-                ));
-            }
-        },
-    }
-
-    Ok(())
+    payload.validate()
 }
 
 pub async fn update_profile(
@@ -372,6 +312,13 @@ pub async fn delete_profile(
 
     config.fallback_profile_ids.retain(|fid| fid != &id);
     config.profiles.retain(|p| p.id != id);
+    if config
+        .chat_model_choice
+        .as_ref()
+        .is_some_and(|choice| choice.profile_id == id)
+    {
+        config.chat_model_choice = None;
+    }
     credentials.profiles.remove(&id);
 
     config.save_to_path(&state.config_path)?;

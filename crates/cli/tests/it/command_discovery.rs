@@ -48,7 +48,7 @@ const ADR_SCOPES: [&str; 19] = [
     "execution",
     "artifact",
     "project",
-    "plan",
+    "workflow",
     "playbook",
     "agent",
     "conversation",

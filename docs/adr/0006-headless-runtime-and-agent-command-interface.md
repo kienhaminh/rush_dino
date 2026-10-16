@@ -5,13 +5,13 @@ Status: accepted; amended by ADR 0016, which removes command approvals: no `appr
 ## Context
 
 RushDino is operated through the native macOS app. Its server already exposes
-HTTP APIs, but its lifecycle currently follows the app. Existing Plan tools and
-repair commands share orchestration logic. The Plan tool currently accepts a
-complete graph for creation and revision; the Plan CLI supports inspection and
+HTTP APIs, but its lifecycle currently follows the app. Existing Workflow tools and
+repair commands share orchestration logic. The Workflow tool currently accepts a
+complete graph for creation and revision; the Workflow CLI supports inspection and
 selected state transitions.
 
 ADR 0001 assigns project coordination to the project's PM. ADR 0002 defines
-Plans as dynamic graphs with immutable revisions and Playbooks as versioned
+Workflows as dynamic graphs with immutable revisions and Playbooks as versioned
 Stage/Gate constraints. Their accepted direction includes patching pending nodes;
 that direction is distinct from the current full-graph tool interface.
 
@@ -33,11 +33,11 @@ task completion quality. RushDino's own agent writes scripts to compose operatio
 JEV selects bounded next steps from documented commands and task-specific
 candidates supplied by that agent.
 
-Deliver coding execution first, then Plan and Playbook authoring and coordination,
+Deliver coding execution first, then Workflow and Playbook authoring and coordination,
 then expand to other capabilities. Independent background operation is a later
 lifecycle change and is not a prerequisite for the command interface.
 
-The desktop remains the operator surface for conversations, Plans,
+The desktop remains the operator surface for conversations, Workflows,
 traces, and administration. The CLI gains an automation interface alongside its
 bootstrap, service control, and repair functions.
 
@@ -46,7 +46,7 @@ bootstrap, service control, and repair functions.
 - Expose commands through a small structured execution tool and a CLI adapter.
   Structured execution passes an operation and typed arguments directly to the
   runtime; it does not construct a shell command to invoke RushDino.
-- Keep validation, authorization, Plan transitions, and receipts in shared domain
+- Keep validation, authorization, Workflow transitions, and receipts in shared domain
   operations. HTTP, tools, and CLI adapters must not implement separate rules.
 - Provide a stable capability index and on-demand `describe`/`help` output with
   schemas and examples. Discovery is scoped to the caller's permissions and must
@@ -56,10 +56,10 @@ bootstrap, service control, and repair functions.
   Bound collection sizes and support pagination and field selection. Large
   outputs become scoped artifacts with a summary and retrieval handle.
 - Give long-running operations a durable execution ID, status, bounded wait, and
-  cancellation. Distinguish execution IDs from Plan, conversation, and provider
+  cancellation. Distinguish execution IDs from Workflow, conversation, and provider
   session IDs.
 - Support both composable low-level operations and domain commands that perform a
-  complete operation, such as creating a Plan from a Playbook. A caller chooses
+  complete operation, such as creating a Workflow from a Playbook. A caller chooses
   the level appropriate to its task without reimplementing domain invariants.
 - Keep mutations to RushDino state individually receipted. Composition defines
   ordering, retry, and partial completion explicitly; a script is not
@@ -85,23 +85,23 @@ labels identify when a scope is introduced; they do not grant agent access.
 | `exec` | Launch a program or agent-authored script: `process`, `script` | Task grants, working directory, environment, network scope, and execution limits | Coding |
 | `execution` | Observe and control an existing execution: `get`, `wait`, `input`, `cancel` | Execution/process session IDs owned by or explicitly shared with the caller | Coding |
 | `artifact` | Store and retrieve bounded outputs: `put`, `get`, `list` | Task/project artifacts, visibility, size limits, and retention | Coding |
-| `project` | Read project context and manage project metadata or bindings: `get`, `list`, `update`, `bind-playbook` | Authorized project IDs; folder and membership changes require separate authority | Plan/Playbook |
-| `plan` | Create and coordinate dynamic Plans: `create`, `get`, `list`, `patch`, `start`, `pause`, `resume`, `cancel`, `retry` | Authorized project/conversation, Plan ID, expected version, pinned constraints, and PM role | Plan/Playbook |
-| `playbook` | Author and version reusable constraints: `list`, `get`, `draft`, `patch`, `diff`, `publish` | Global library visibility, draft ownership, version, and distinct publish authority | Plan/Playbook |
+| `project` | Read project context and manage project metadata or bindings: `get`, `list`, `update`, `bind-playbook` | Authorized project IDs; folder and membership changes require separate authority | Workflow/Playbook |
+| `workflow` | Create and coordinate dynamic Workflows: `create`, `get`, `list`, `patch`, `start`, `pause`, `resume`, `cancel`, `retry` | Authorized project/conversation, Workflow ID, expected version, bound constraints, and PM role | Workflow/Playbook |
+| `playbook` | Author and version reusable constraints: `list`, `get`, `draft`, `patch`, `diff`, `publish` | Global library visibility, draft ownership, version, and distinct publish authority | Workflow/Playbook |
 | `agent` | Discover specialists and delegate tasks: `list`, `describe`, `delegate` | Parent task, permitted agent roles, delegated grants, and allocated budget | Expansion |
 | `conversation` | Recall and route messages: `history`, `search`, `send` | Authorized conversation IDs and separately granted send targets | Expansion |
 | `memory` | Recall and update durable facts and their graph: `search`, `write`, `graph.query` | Project memory or explicitly granted shared memory and provenance | Expansion |
 | `web` | Retrieve external information: `search`, `fetch` | Network grants, allowed destinations, and bounded responses | Expansion |
 | `browser` | Observe and operate browser sessions: `observe`, `navigate`, `act` | Granted browser session, origins, and action permissions | Expansion |
 | `media` | Produce or inspect media: `image.generate`, `image.inspect` | Granted inputs, output artifacts, provider access, and cost limits | Expansion |
-| `cron` | Inspect and manage scheduled invocations: `list`, `create`, `update`, `pause` | Schedule owner, target project/Plan, and explicit scheduled-run authority | Expansion |
+| `cron` | Inspect and manage scheduled invocations: `list`, `create`, `update`, `pause` | Schedule owner, target project/Workflow, and explicit scheduled-run authority | Expansion |
 | `skill` | Discover execution guidance: `list`, `get` | Visible skill versions and the run's prompt snapshot | Expansion |
 | `system` | Inspect runtime health and perform administration: `health`, `status`, `configure`, `stop` | Redacted diagnostics; configuration and lifecycle mutations require operator authority | Diagnostics as needed; administration with background lifecycle |
 | `machine` | Inspect the host and its disk usage, and clear regenerable caches: `status`, `usage`, `scan`, `cleanup` | Host-wide load, memory, disk, processes and folder sizes; starting a scan and cleanup require operator authority | Expansion |
 
 Keep launch and lifecycle operations distinct: `exec` creates an execution,
-`execution` controls that execution, and `plan` controls durable orchestration.
-Cancelling a process does not itself cancel or complete its parent Plan. Agent
+`execution` controls that execution, and `workflow` controls durable orchestration.
+Cancelling a process does not itself cancel or complete its parent Workflow. Agent
 delegation returns execution handles managed through `execution`. Project grants
 cannot be widened by calling `project.update` or registering another folder.
 
@@ -135,31 +135,31 @@ Every selectable command has a versioned contract describing:
 
 Each scope also has an index describing its purpose, resource boundary, available
 commands, and nearby scopes with different responsibilities. For example,
-`files.patch` edits source files, `plan.patch` revises a task graph, and
+`files.patch` edits source files, `workflow.patch` revises a task graph, and
 `playbook.patch` revises an unpublished constraint draft. These distinctions are
 part of the material used by JEV to route a request.
 
 An illustrative contract fragment makes the two meanings of scope explicit:
 
 ```yaml
-id: plan.patch
-scope: plan
+id: workflow.patch
+scope: workflow
 contractVersion: 1
-purpose: Revise pending Plan nodes while preserving pinned Playbook constraints
+purpose: Revise pending Workflow nodes while preserving bound Playbook constraints
 effects: [orchestration_mutation]
-requiredCapabilities: [plan.revise]
+requiredCapabilities: [workflow.revise]
 resources:
   project: authenticated_context.project_id
-  plan: arguments.planId
+  workflow: arguments.workflowId
 preconditions:
-  - plan belongs to the authorized project and conversation
-  - expectedVersion matches the current Plan version
-  - patch satisfies pinned Stage and Gate constraints
+  - workflow belongs to the authorized project and conversation
+  - expectedVersion matches the current Workflow version
+  - patch satisfies bound Stage and Gate constraints
 authority: domain_rules
 ```
 
 Resource expressions above are descriptive placeholders. The runtime derives the
-project context and checks the requested Plan; model-supplied IDs do not establish
+project context and checks the requested Workflow; model-supplied IDs do not establish
 ownership. Complete command contracts also include input/output schemas, examples,
 errors, receipt behavior, and completion signals.
 
@@ -253,7 +253,7 @@ agent with bounded evidence. Exhausted task limits stop execution; fallback does
 not reset budgets. A missing permission is refused; the agent can ask the user in the chat.
 
 JEV selects known commands or proposed scripts and bounded argument values. The
-reasoning agent supplies new code, free-form content, and novel Plan structures.
+reasoning agent supplies new code, free-form content, and novel Workflow structures.
 Confidence thresholds are calibrated on representative tasks; confidence alone
 never grants permission or establishes that a task is complete. Preserve the
 independent verification and Gate requirements from ADRs 0002 and 0003.
@@ -265,16 +265,16 @@ to an iterative coding task is a design hypothesis requiring RushDino evaluation
 Illustrative command shapes, subject to interface design:
 
 ```text
-rushdino plan list --state failed --json
-rushdino plan get <plan-id> --fields state,attempts --json
-rushdino plan patch <plan-id> --patch @changes.json --expected-version <version> --request-id <id>
+rushdino workflow list --state failed --json
+rushdino workflow get <workflow-id> --fields state,attempts --json
+rushdino workflow patch <workflow-id> --patch @changes.json --expected-version <version> --request-id <id>
 rushdino playbook draft --spec @playbook.json --json
 rushdino execution wait <execution-id> --timeout 30s --json
 ```
 
 These examples describe proposed capabilities, not commands available today.
 
-### Authority and Plan semantics
+### Authority and Workflow semantics
 
 The runtime derives caller identity, project, conversation, run, delegation,
 capabilities, and budget from authenticated execution context. Model arguments
@@ -294,24 +294,24 @@ Runtime and toolchain dependencies may have explicit read-only access. Select an
 verify the platform enforcement mechanism before enabling arbitrary scripts.
 
 Main routes requests and allocates project budgets. A project PM may coordinate
-its Plans within its assigned authority. Specialists receive only the operations
-needed for their tasks; the command interface does not automatically grant Plan
+its Workflows within its assigned authority. Specialists receive only the operations
+needed for their tasks; the command interface does not automatically grant Workflow
 control to delegated agents. Enabling the PM model requires an explicit runtime
-role policy, since the current Plan tool rejects delegated callers.
+role policy, since the current Workflow tool rejects delegated callers.
 
-Plan changes follow ADR 0002: patches to pending nodes compile into a new
-immutable revision, checked against the pinned Playbook and `expectedVersion`.
+Workflow changes follow ADR 0002: patches to pending nodes compile into a new
+immutable revision, checked against the bound Playbook and `expectedVersion`.
 Changes to objectives or criteria, or removal of started nodes, require operator
 approval. Publishing Playbook changes remains a distinct operator decision.
 
 The interface supports drafting and revising Playbooks as well as creating and
-controlling Plans. Playbook changes produce a diff and require Publish to become
-effective; running and pinned Plans retain their selected version. Creating a
+controlling Workflows. Playbook changes produce a diff and require Publish to become
+effective; running Workflows retain their selected version. Creating a
 draft through a command does not publish it.
 
 The scheduler owns node dispatch, Gate checks, attempt intent, and budget
 reservations. An action command cannot bypass these through a direct execution
-path. Adding shell, browser, or coding execution to Plan nodes is a separate
+path. Adding shell, browser, or coding execution to Workflow nodes is a separate
 capability change; current nodes support provider-based content work.
 
 Mutations to RushDino state carry stable request identities. Retrying the same
@@ -338,7 +338,7 @@ Desktop-managed operation remains available during migration.
 
 Retain exclusive dispatcher ownership for each runtime home and database. Define
 startup attachment and ownership transfer so desktop and service processes cannot
-both dispatch Plans. Commands connect to the owning runtime rather than starting
+both dispatch Workflows. Commands connect to the owning runtime rather than starting
 an execution engine of their own.
 
 Persist attempt intent, receipts, and recoverable execution
@@ -379,8 +379,8 @@ operation state does not imply that every external process can be resumed.
 2. Add JEV selection over catalog and agent-proposed candidates with explicit state,
    progress tracking, limits, and fallback. Compare existing tools, script
    composition alone, and script composition with JEV on the same coding tasks.
-3. Add `project`, `plan`, and `playbook` authoring and control as the PM role policy
-   and Plan patch semantics become available. Preserve versions, Gates, receipts,
+3. Add `project`, `workflow`, and `playbook` authoring and control as the PM role policy
+   and Workflow patch semantics become available. Preserve versions, Gates, receipts,
    and approvals.
 4. Expand the command catalog to remaining capabilities based on demonstrated
    benefit. Deliver background lifecycle ownership and
@@ -401,7 +401,7 @@ scope routing and no-match handling, resource checks on every target, and preven
 of privilege escalation through project bindings, scripts, or delegated execution.
 Exercise missing or misleading candidate documentation, stale state, uncertain
 JEV choices, JEV failure, no-progress loops, and exhausted budgets. Verify draft
-Playbooks stay unpublished and Plan mutations preserve pinned constraints.
+Playbooks stay unpublished and Workflow mutations preserve bound constraints.
 Background verification must cover restart after
 committed intent, and one dispatcher when app and service startup overlap.
 Save redacted decision state, command-contract versions, scripts, traces, receipts,

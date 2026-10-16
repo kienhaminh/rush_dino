@@ -1,7 +1,8 @@
 //! Epoch history and diffs through `/api/epochs`.
 //!
 //! Against a mock OpenAI-compatible endpoint, a conversation runs a turn,
-//! the operator lengthens a skill's description and applies changes, and a
+//! with discovery tools disabled (the static-index fallback), the operator
+//! lengthens a skill's description and applies changes, and a
 //! second turn runs:
 //! - the conversation's Epoch list returns both Epochs in bound order;
 //! - their diff names the edited skill with a positive token delta, shows the
@@ -54,6 +55,7 @@ async fn start(home: &Path) -> Signed {
     let mock = serve(Router::new().route("/v1/chat/completions", post(mock_completions))).await;
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("home");
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("config");
+    config.capabilities.disabled_tools = vec!["skill_search".into(), "skill_load".into()];
     config.profiles = vec![ProviderProfile {
         id: "mock".to_owned(),
         name: "mock".to_owned(),
@@ -96,7 +98,7 @@ async fn upsert_skill(api: &Signed, description: &str) {
 }
 
 #[tokio::test]
-async fn editing_a_skill_and_sending_a_message_diffs_that_skill_with_its_token_delta() {
+async fn editing_a_skill_and_resetting_context_diffs_that_skill_with_its_token_delta() {
     let home = tempfile::tempdir().expect("temp home");
     let api = start(home.path()).await;
     let pool = open_db(home.path()).await;
@@ -112,6 +114,10 @@ async fn editing_a_skill_and_sending_a_message_diffs_that_skill_with_its_token_d
     assert_eq!(unchanged["epochId"], first.as_str(), "{unchanged}");
 
     upsert_skill(&api, LONG).await;
+    let pending = api.get("/api/conversations/desktop").await;
+    assert_eq!(pending["epochId"], first.as_str());
+    assert_eq!(pending["pendingChanges"], true);
+    api.post("/api/sessions/desktop/reset", json!({})).await;
     api.turn("desktop", "Say hello again.").await;
     let second = api.get("/api/conversations/desktop").await["epochId"]
         .as_str()

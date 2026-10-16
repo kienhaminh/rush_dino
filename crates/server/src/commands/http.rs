@@ -184,7 +184,7 @@ pub async fn tasks(
                     ErrorCode::CapabilityDenied,
                     "task credentials cannot admit tasks",
                 ),
-            ))
+            ));
         }
         Err(response) => return response,
     }
@@ -210,7 +210,7 @@ async fn admit(
                 Some(1),
                 None,
                 CommandError::new(ErrorCode::ExecutionFailed, error.to_string()),
-            ))
+            ));
         }
     };
     respond(

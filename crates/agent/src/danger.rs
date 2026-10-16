@@ -166,6 +166,8 @@ impl Guard {
                 run_id: chat.run_id.clone(),
                 payload: InputRequestPayload {
                     spec: InputRequestSpec {
+                        version: 1,
+                        columns: 1,
                         kind: InputRequestKind::Question,
                         title: format!("{name} wants to run a risky command"),
                         description: Some(format!(
@@ -187,7 +189,10 @@ impl Guard {
                             min_length: None,
                             max_length: None,
                             options: vec![option("Allow", "allow"), option("Deny", "deny")],
+                            section: None,
+                            visible_when: None,
                         }],
+                        sections: Vec::new(),
                     },
                 },
                 created_at: Utc::now().to_rfc3339(),

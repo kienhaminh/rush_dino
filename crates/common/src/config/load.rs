@@ -16,11 +16,22 @@ impl AppConfig {
     }
 
     pub fn load_from_path(path: &Path) -> Result<Self> {
-        Ok(Figment::from(Serialized::defaults(Self::default()))
+        let mut config: Self = Figment::from(Serialized::defaults(Self::default()))
             .merge(Toml::file(path))
             .merge(Env::prefixed("RUSHDINO_").split("__"))
             .extract()
-            .map_err(|error| with_recovery_hint(error, path))?)
+            .map_err(|error| with_recovery_hint(error, path))?;
+        for tool in &mut config.capabilities.disabled_tools {
+            if tool == "plan" {
+                *tool = "workflow".to_owned();
+            }
+        }
+        for skill in &mut config.capabilities.disabled_skills {
+            if skill == "plan-orchestration" {
+                *skill = "workflow-orchestration".to_owned();
+            }
+        }
+        Ok(config)
     }
 
     pub fn save_to_path(&self, path: &Path) -> Result<()> {
@@ -35,6 +46,10 @@ impl AppConfig {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "load_tests.rs"]
+mod tests;
 
 fn with_recovery_hint(error: figment::Error, path: &Path) -> figment::Error {
     let from_file = matches!(

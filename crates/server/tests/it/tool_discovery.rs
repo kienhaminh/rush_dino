@@ -183,6 +183,7 @@ async fn http_and_websocket_turns_load_deferred_schemas_then_reset() {
         "message".to_owned(),
         "project".to_owned(),
         "request_user_input".to_owned(),
+        "skill_search".to_owned(),
         "tool_search".to_owned(),
     ];
     assert_eq!(tool_names(&requests[0]), core_and_search);
@@ -205,7 +206,7 @@ async fn http_and_websocket_turns_load_deferred_schemas_then_reset() {
             "the scoped tool name index should include the deferred tool: {system}"
         );
         assert!(
-            system.contains("Main coordinates Projects through their assigned PM agents."),
+            system.contains("Main coordinates Project work directly."),
             "Main's Project dispatch guidance is missing: {system}"
         );
         assert!(

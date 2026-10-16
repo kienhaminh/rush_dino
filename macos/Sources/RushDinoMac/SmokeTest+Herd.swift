@@ -3,8 +3,8 @@ import Lottie
 import RushDinoCore
 import SwiftUI
 
-/// The teammates a new workspace starts with, in the order the server lists them; Rex manages Projects.
-private let starterTeam = ["ankylo", "bronto", "parasaur", "stego", "triceratops"]
+/// The agents a new workspace starts with, in the order the server lists them; Rex advises Main on coordination.
+private let starterTeam = ["ankylo", "bronto", "parasaur", "rex", "stego", "triceratops"]
 
 func herdRoundTrip(_ api: APIClient) async throws {
     let profile = try await api.createProfile(ProfileDraft(
@@ -15,7 +15,7 @@ func herdRoundTrip(_ api: APIClient) async throws {
     }
     let initial = try await api.getAgents()
     guard initial.items.map(\.id).sorted() == starterTeam else {
-        throw APIError(message: "herd: a fresh runtime lists \(initial.items.map(\.id)), not the five starter teammates")
+        throw APIError(message: "herd: a fresh runtime lists \(initial.items.map(\.id)), not the six starter agents")
     }
     guard (try? LottieAnimation.from(data: Data(MascotLottie.json.utf8))) != nil else {
         throw APIError(message: "herd: the bundled Pocket Rex mascot is not playable Lottie")

@@ -192,6 +192,8 @@ async fn variants_are_content_addressed_validated_and_frozen_once_used() {
             "variant_tool_blocked",
         ),
         (json!({"tools": ["image"]}), "variant_tool_blocked"),
+        (json!({"tools": ["skill_search"]}), "variant_tool_blocked"),
+        (json!({"tools": ["skill_load"]}), "variant_tool_blocked"),
         (
             json!({"tools": ["request_user_input"]}),
             "variant_tool_blocked",

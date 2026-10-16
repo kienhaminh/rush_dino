@@ -1,6 +1,6 @@
-//! Project discovery and PM dispatch keep Main's conversation prompt stable.
+//! Project discovery and Main dispatch keep Main's conversation prompt stable.
 use crate::support::{
-    project_evidence::{assert_pm_state, nonempty_string, wait_for_project_results, Evidence},
+    project_evidence::{nonempty_string, wait_for_project_results, Evidence},
     tool_llm::ToolHarness,
 };
 use reqwest::{Method, StatusCode};
@@ -12,6 +12,30 @@ async fn main_discovers_projects_without_rebinding_its_prompt_epoch() {
     let home = tempfile::tempdir().expect("disposable home");
     let h = ToolHarness::start(home.path(), |_| {}).await;
 
+    let specialist_request = h
+        .tool(
+            "desktop",
+            "spawn_agents",
+            json!({
+                "name": "billing-reviewer",
+                "description": "Reviews billing migrations",
+                "system_prompt": "Updated Project billing reviewer instructions.",
+                "tools": "read, agent_inbox",
+                "inbox_enabled": true,
+                "temperament": "diligent"
+            }),
+        )
+        .await;
+    let created_specialist: Value = serde_json::from_str(&specialist_request)
+        .unwrap_or_else(|_| panic!("specialist creation was not JSON: {specialist_request}"));
+    evidence.record("project.specialist.created", created_specialist.clone());
+    assert_eq!(
+        created_specialist["status"], "created",
+        "{created_specialist}"
+    );
+    let specialist_id = nonempty_string(&created_specialist["agent"], "name");
+    let updated_prompt = "Updated Project billing reviewer instructions.";
+    h.api.post("/api/sessions/desktop/reset", json!({})).await;
     h.api
         .turn("desktop", "Bind Main before Project creation")
         .await;
@@ -37,8 +61,7 @@ async fn main_discovers_projects_without_rebinding_its_prompt_epoch() {
     );
     assert_eq!(status, StatusCode::CREATED, "{alpha}");
     let alpha_id = nonempty_string(&alpha, "id");
-    let alpha_pm = nonempty_string(&alpha, "pmAgentId");
-    assert_pm_state(&alpha, "pmState");
+    assert!(alpha["pmAgentId"].is_null(), "{alpha}");
 
     let (status, beta) = h
         .api
@@ -53,7 +76,7 @@ async fn main_discovers_projects_without_rebinding_its_prompt_epoch() {
         .await;
     assert_eq!(status, StatusCode::CREATED, "{beta}");
     let beta_id = nonempty_string(&beta, "id");
-    let beta_pm = nonempty_string(&beta, "pmAgentId");
+    assert!(beta["pmAgentId"].is_null(), "{beta}");
 
     let after_creation = h.api.get("/api/conversations/desktop").await;
     evidence.record("main.after_project_creation", after_creation.clone());
@@ -104,8 +127,7 @@ async fn main_discovers_projects_without_rebinding_its_prompt_epoch() {
     evidence.record("project.search.name", name_search.clone());
     assert_eq!(name_matches.len(), 1, "{name_search}");
     assert_eq!(name_matches[0]["id"], alpha_id, "{name_search}");
-    assert_eq!(name_matches[0]["pmAgentId"], alpha_pm, "{name_search}");
-    assert_pm_state(&name_matches[0], "pmState");
+    assert!(name_matches[0].get("pmAgentId").is_none());
 
     let (unicode_search_text, _) = h
         .tool_request(
@@ -193,75 +215,13 @@ async fn main_discovers_projects_without_rebinding_its_prompt_epoch() {
         .unwrap_or_else(|_| panic!("project list was not JSON: {list_text}"));
     evidence.record("project.list.compatible", listing.clone());
     let projects = listing["projects"].as_array().expect("listed projects");
-    for (project_id, pm_id) in [(&alpha_id, &alpha_pm), (&beta_id, &beta_pm)] {
+    for project_id in [&alpha_id, &beta_id] {
         let item = projects
             .iter()
             .find(|item| item["id"] == project_id.as_str())
             .unwrap_or_else(|| panic!("Project {project_id} missing from {listing}"));
-        assert_eq!(item["pmAgentId"], pm_id.as_str(), "{item}");
-        assert_pm_state(item, "pmState");
+        assert!(item.get("pmAgentId").is_none(), "{item}");
     }
-
-    let specialist_request = h
-        .tool(
-            &alpha_pm,
-            "spawn_agents",
-            json!({
-                "name": "billing-reviewer",
-                "description": "Reviews billing migrations",
-                "system_prompt": "Review staged billing migrations.",
-                "role": "reviewer",
-                "tools": "read, agent_inbox",
-                "inbox_enabled": true,
-                "temperament": "diligent"
-            }),
-        )
-        .await;
-    let created_specialist: Value = serde_json::from_str(&specialist_request)
-        .unwrap_or_else(|_| panic!("specialist creation was not JSON: {specialist_request}"));
-    evidence.record("project.specialist.created", created_specialist.clone());
-    assert_eq!(
-        created_specialist["status"], "created",
-        "{created_specialist}"
-    );
-    let specialist_id = nonempty_string(&created_specialist["agent"], "name");
-    let after_specialist = h.api.get("/api/conversations/desktop").await;
-    evidence.record("main.after_specialist_creation", after_specialist.clone());
-    assert_eq!(
-        after_specialist["epochId"], main_epoch,
-        "{after_specialist}"
-    );
-    assert_eq!(
-        after_specialist["pendingChanges"], false,
-        "{after_specialist}"
-    );
-
-    let updated_prompt = "Updated Project billing reviewer instructions.";
-    let edit_text = h
-        .tool(
-            &alpha_pm,
-            "agent_team",
-            json!({
-                "action": "update",
-                "name": specialist_id,
-                "system_prompt": updated_prompt
-            }),
-        )
-        .await;
-    let edit: Value = serde_json::from_str(&edit_text)
-        .unwrap_or_else(|_| panic!("Project specialist edit was not JSON: {edit_text}"));
-    evidence.record("project.specialist.edited", edit.clone());
-    assert_eq!(edit["status"], "updated", "{edit}");
-    let after_specialist_edit = h.api.get("/api/conversations/desktop").await;
-    evidence.record("main.after_specialist_edit", after_specialist_edit.clone());
-    assert_eq!(
-        after_specialist_edit["epochId"], main_epoch,
-        "{after_specialist_edit}"
-    );
-    assert_eq!(
-        after_specialist_edit["pendingChanges"], false,
-        "{after_specialist_edit}"
-    );
 
     let task = "Question for the Quito billing project: recommend the next migration step and report back to desktop.";
     let (dispatch_text, _) = h
@@ -314,7 +274,7 @@ async fn main_discovers_projects_without_rebinding_its_prompt_epoch() {
         "Project result missing or duplicated: {delivered}"
     );
 
-    let pm_request = h
+    let coordinator_request = h
         .requests
         .lock()
         .unwrap()
@@ -325,18 +285,71 @@ async fn main_discovers_projects_without_rebinding_its_prompt_epoch() {
                 messages.iter().any(|message| {
                     matches!(message["role"].as_str(), Some("system" | "developer"))
                         && message["content"].as_str().is_some_and(|system| {
-                            system.contains("You are the project manager for this Project.")
+                            system.contains(&alpha_id)
+                                && system.contains("Choose teammates by the task")
                         })
                 })
             })
         })
         .cloned()
-        .expect("recorded Project PM provider request for dispatched task");
-    evidence.record("project.pm.execution_context", pm_request.clone());
-    assert!(pm_request.to_string().contains(&alpha_id), "{pm_request}");
+        .expect("recorded Project Main provider request for dispatched task");
+    evidence.record(
+        "project.main.execution_context",
+        coordinator_request.clone(),
+    );
     assert!(
-        pm_request.to_string().contains(&specialist_id),
-        "{pm_request}"
+        coordinator_request.to_string().contains(&alpha_id),
+        "{coordinator_request}"
+    );
+    assert!(
+        coordinator_request.to_string().contains(&specialist_id),
+        "{coordinator_request}"
+    );
+    let coordinator_tools = coordinator_request["tools"]
+        .as_array()
+        .expect("Project Main tool definitions");
+    for name in [
+        "spawn_agents",
+        "agent_delete",
+        "project",
+        "session_send",
+        "session_manage",
+        "cron_manage",
+    ] {
+        assert!(
+            coordinator_tools
+                .iter()
+                .all(|tool| tool["function"]["name"] != name),
+            "Project Main exposed global tool {name}"
+        );
+    }
+
+    let alpha_session = rushdino_agent::project_requests::project_main_session_id(&alpha_id);
+    let inspected = h
+        .tool(
+            &alpha_session,
+            "agent_team",
+            json!({"action":"get", "name":specialist_id}),
+        )
+        .await;
+    assert!(
+        !inspected.starts_with("[tool_error:"),
+        "Project Main could not inspect the team: {inspected}"
+    );
+    let edit_text = h
+        .tool(
+            &alpha_session,
+            "agent_team",
+            json!({"action":"update", "name":specialist_id, "system_prompt":"unapproved edit"}),
+        )
+        .await;
+    assert!(
+        edit_text.starts_with("[tool_error:agent_team]"),
+        "Project work changed the global team: {edit_text}"
+    );
+    evidence.record(
+        "project.team_read_only",
+        json!({"inspection":inspected,"rejectedUpdate":edit_text}),
     );
 
     let graph = json!({
@@ -357,46 +370,46 @@ async fn main_discovers_projects_without_rebinding_its_prompt_epoch() {
             "maxAttempts": 1
         }]
     });
-    let plan_text = h
+    let workflow_text = h
         .tool(
-            &alpha_pm,
-            "plan",
+            &alpha_session,
+            "workflow",
             json!({"action": "create", "graph": graph}),
         )
         .await;
-    let plan: Value = serde_json::from_str(&plan_text)
-        .unwrap_or_else(|_| panic!("Project Plan creation was not JSON: {plan_text}"));
-    evidence.record("project.plan.created", plan.clone());
-    let plan_id = nonempty_string(&plan, "planId");
-    crate::support::spec_flow::start(&h, &plan_id).await;
-    let plan_run = crate::support::spec_flow::wait_terminal(&h, &plan_id).await;
-    evidence.record("project.plan.completed", plan_run.clone());
-    assert_eq!(plan_run["state"], "completed", "{plan_run}");
-    let plan_epoch: String =
-        sqlx::query_scalar("SELECT epoch_id FROM plan_run_epochs WHERE plan_id = ?")
-            .bind(&plan_id)
+    let workflow: Value = serde_json::from_str(&workflow_text)
+        .unwrap_or_else(|_| panic!("Project Workflow creation was not JSON: {workflow_text}"));
+    evidence.record("project.workflow.created", workflow.clone());
+    let workflow_id = nonempty_string(&workflow, "workflowId");
+    crate::support::spec_flow::start(&h, &workflow_id).await;
+    let workflow_run = crate::support::spec_flow::wait_terminal(&h, &workflow_id).await;
+    evidence.record("project.workflow.completed", workflow_run.clone());
+    assert_eq!(workflow_run["state"], "completed", "{workflow_run}");
+    let workflow_epoch: String =
+        sqlx::query_scalar("SELECT epoch_id FROM workflow_run_epochs WHERE workflow_id = ?")
+            .bind(&workflow_id)
             .fetch_one(h.state.pool().as_ref())
             .await
-            .expect("Plan run Epoch");
+            .expect("Workflow run Epoch");
     let agents_json: String =
         sqlx::query_scalar("SELECT agents_json FROM prompt_epochs WHERE id = ?")
-            .bind(&plan_epoch)
+            .bind(&workflow_epoch)
             .fetch_one(h.state.pool().as_ref())
             .await
-            .expect("Plan agent snapshot");
-    let plan_agents: Value = serde_json::from_str(&agents_json).expect("Plan Epoch agents JSON");
-    evidence.record("project.plan.agent_snapshot", plan_agents.clone());
+            .expect("Workflow agent snapshot");
+    let workflow_agents: Value =
+        serde_json::from_str(&agents_json).expect("Workflow Epoch agents JSON");
+    evidence.record("project.workflow.agent_snapshot", workflow_agents.clone());
     assert!(
-        plan_agents.as_array().is_some_and(|agents| agents
-            .iter()
-            .any(|agent| agent["name"] == alpha_pm)
-            && agents.iter().any(|agent| {
+        workflow_agents
+            .as_array()
+            .is_some_and(|agents| agents.iter().any(|agent| {
                 agent["name"] == specialist_id
                     && agent["system_prompt"]
                         .as_str()
                         .is_some_and(|prompt| prompt.contains(updated_prompt))
             })),
-        "Plan run dropped Project agents or their current instructions: {plan_agents}"
+        "Workflow run dropped Project agents or their current instructions: {workflow_agents}"
     );
 
     let before_turn = h.api.get("/api/conversations/desktop").await;
@@ -427,8 +440,11 @@ async fn main_discovers_projects_without_rebinding_its_prompt_epoch() {
         "main.next_turn_prompt",
         json!({"epochId": main_epoch, "systemPrompt": main_system}),
     );
-    assert!(!main_system.contains(&alpha_pm), "{main_system}");
-    assert!(!main_system.contains(&specialist_id), "{main_system}");
+    assert!(!main_system.contains(&alpha_id), "{main_system}");
+    assert!(
+        main_system.contains(&specialist_id),
+        "shared agents are indexed in Main: {main_system}"
+    );
     let after_turn = h.api.get("/api/conversations/desktop").await;
     assert_eq!(after_turn["epochId"], main_epoch, "{after_turn}");
     assert_eq!(after_turn["pendingChanges"], false, "{after_turn}");

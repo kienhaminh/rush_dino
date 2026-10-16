@@ -68,7 +68,7 @@ async fn recall_is_read_only_attributed_and_external_sources_are_scoped() {
     let pool = test_pool().await;
     sqlx::query("INSERT INTO conversations (id,title,created_at,updated_at,kind,owner_id,source) VALUES ('telegram-chat','Telegram','2026-09-25T00:00:00Z','2026-09-25T00:00:00Z','user','local','telegram')").execute(pool.as_ref()).await.unwrap();
     sqlx::query("INSERT INTO telegram_group_bindings (bot_id,chat_id,conversation_id,title,created_at) VALUES (1,2,'telegram-chat','Telegram group','2026-09-25T00:00:00Z')").execute(pool.as_ref()).await.unwrap();
-    sqlx::query("INSERT INTO conversations (id,title,created_at,updated_at,kind,owner_id,source) VALUES ('agent-session','Agent Session','2026-09-25T00:00:00Z','2026-09-25T00:00:00Z','agent','local','agent')").execute(pool.as_ref()).await.unwrap();
+    sqlx::query("INSERT INTO conversations (id,title,created_at,updated_at,kind,owner_id,source,parent_id) VALUES ('agent-session','Agent Session','2026-09-25T00:00:00Z','2026-09-25T00:00:00Z','agent','local','agent','desktop')").execute(pool.as_ref()).await.unwrap();
     for (id, conversation, content) in [
         ("m1", "desktop", "Research result desktop"),
         ("m2", "telegram-chat", "Research result Telegram"),

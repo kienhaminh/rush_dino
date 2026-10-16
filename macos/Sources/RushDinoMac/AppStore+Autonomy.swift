@@ -50,8 +50,8 @@ extension AppStore {
             // The operator's own toggle is not news; only CLI or API changes notify.
             autonomySnapshot = AutonomySnapshot(killSwitch: state, limits: nil, cronJobs: nil, agents: nil)
                 .merging(fallback: autonomySnapshot)
-            await loadPlans()
-            if selection == .workspace(.plans), let selectedPlanID { await loadPlan(selectedPlanID) }
+            await loadWorkflows()
+            if selection == .workspace(.workflows), let selectedWorkflowID { await loadWorkflow(selectedWorkflowID) }
         } catch {
             self.error = "The master switch could not be changed: \(error.localizedDescription)"
         }
@@ -82,23 +82,23 @@ extension AppStore {
         await refreshAutonomy()
     }
 
-    /// One-click resume from the Plans list, without loading the detail first.
-    func resumePlan(_ plan: PlanSummary) async {
-        guard let api, !planCommandPending else { return }
-        planCommandPending = true
-        defer { planCommandPending = false }
+    /// One-click resume from the Workflows list, without loading the detail first.
+    func resumeWorkflow(_ workflow: WorkflowSummary) async {
+        guard let api, !workflowCommandPending else { return }
+        workflowCommandPending = true
+        defer { workflowCommandPending = false }
         do {
-            try await api.sendPlanCommand(
-                plan.planId,
-                command: PlanCommandRequest(action: "resume", expectedVersion: plan.planVersion)
+            try await api.sendWorkflowCommand(
+                workflow.workflowId,
+                command: WorkflowCommandRequest(action: "resume", expectedVersion: workflow.workflowVersion)
             )
         } catch let error as APIError where error.code == "kill_switch_engaged" {
-            planError = "The master switch is off. Turn it on before resuming plans."
+            workflowError = "The master switch is off. Turn it on before resuming workflows."
         } catch {
-            planError = "The plan could not be resumed. Refresh and try again."
+            workflowError = "The workflow could not be resumed. Refresh and try again."
         }
-        await loadPlans()
-        if selectedPlanID == plan.planId { await loadPlan(plan.planId) }
+        await loadWorkflows()
+        if selectedWorkflowID == workflow.workflowId { await loadWorkflow(workflow.workflowId) }
     }
 
     /// Returns true when the cap was saved.

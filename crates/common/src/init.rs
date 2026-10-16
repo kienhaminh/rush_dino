@@ -30,13 +30,14 @@ pub fn ensure_rushdino_dir() -> Result<PathBuf> {
 }
 
 /// Prepares `home` as [`ensure_rushdino_dir_at`] does, and gives a home with no teammates the
-/// starter team. A home with any teammate keeps its team as it is, so a teammate removed later
-/// stays removed.
+/// starter team. Existing homes receive the shared PM once; later individual
+/// removals stay removed while the home has other teammates.
 pub fn ensure_app_home(home: &Path) -> Result<()> {
     ensure_rushdino_dir_at(home)?;
     if !has_teammates(&home.join("agents"))? {
         crate::starter_team::seed(home)?;
     }
+    crate::starter_team::ensure_shared_pm(home)?;
     Ok(())
 }
 

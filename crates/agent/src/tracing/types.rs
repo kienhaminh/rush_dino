@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub enum SpanKind {
     Request,
-    PlanRun,
+    WorkflowRun,
     NodeAttempt,
     Delegation,
     CodingAgentRun,
@@ -21,7 +21,7 @@ impl SpanKind {
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Request => "request",
-            Self::PlanRun => "plan_run",
+            Self::WorkflowRun => "workflow_run",
             Self::NodeAttempt => "node_attempt",
             Self::Delegation => "delegation",
             Self::CodingAgentRun => "coding_agent_run",
@@ -102,7 +102,7 @@ pub struct SpanRecord {
     pub name: String,
     pub status: SpanStatus,
     pub conversation_id: Option<String>,
-    pub plan_id: Option<String>,
+    pub workflow_id: Option<String>,
     pub node_attempt_id: Option<String>,
     pub cron_job_id: Option<String>,
     pub project_id: Option<String>,

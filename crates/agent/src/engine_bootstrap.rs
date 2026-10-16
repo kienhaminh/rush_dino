@@ -97,10 +97,18 @@ pub fn system_prompt_params(
     tool_defs: Vec<ToolDefinition>,
     agents: &[crate::agent_manager::AgentTemplate],
 ) -> SystemPromptParams {
-    let agent_prompt = memory
+    let mut agent_prompt = memory
         .read_named("BOOTSTRAP.md")
         .or_else(|_| memory.read_named("AGENTS.md"))
         .unwrap_or_else(|_| config.system_prompt.clone());
+
+    for name in ["SOUL.md", "IDENTITY.md"] {
+        if let Ok(content) = memory.read_named(name) {
+            if !content.trim().is_empty() {
+                agent_prompt.push_str(&format!("\n\n## {name}\n\n{}", content.trim()));
+            }
+        }
+    }
 
     use crate::system_prompt::AgentEntry;
     let agent_entries: Vec<AgentEntry> = agents
@@ -109,6 +117,7 @@ pub fn system_prompt_params(
             name: a.name.clone(),
             description: a.description.clone(),
             icon: a.icon.clone(),
+            claim_tags: a.claim_tags.clone(),
         })
         .collect();
 
@@ -187,20 +196,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn freshly_initialized_home_discovers_embedded_plan_skill() {
+    async fn freshly_initialized_home_discovers_embedded_workflow_skill() {
         let home = tempfile::tempdir().unwrap();
         rushdino_common::init::ensure_rushdino_dir_at(home.path()).unwrap();
         let skill_manager = SkillManager::new(home.path().join("skills"));
 
         let listed = resolve_skills_for_prompt(&skill_manager).await;
         assert!(listed.iter().any(|skill| {
-            skill.name == "plan-orchestration" && skill.description.contains("durable")
+            skill.name == "workflow-orchestration" && skill.description.contains("durable")
         }));
-        let loaded = skill_manager.load("plan-orchestration").unwrap();
+        let loaded = skill_manager.load("workflow-orchestration").unwrap();
         assert!(loaded.instructions.contains("Graph shape"));
         assert_eq!(
             loaded.tools.unwrap(),
-            vec!["plan", "read", "conversation_history"]
+            vec!["workflow", "read", "conversation_history"]
         );
     }
 }

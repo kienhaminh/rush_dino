@@ -124,8 +124,13 @@ pub(super) async fn generate(
         }
     }
     if python_launcher {
-        for path in ["/Library/Developer/CommandLineTools/usr/bin/python3", "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/Current/Resources/Python.app/Contents/MacOS/Python"] {
-            if let Ok(path) = Path::new(path).canonicalize() { executables.push(path); }
+        for path in [
+            "/Library/Developer/CommandLineTools/usr/bin/python3",
+            "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/Current/Resources/Python.app/Contents/MacOS/Python",
+        ] {
+            if let Ok(path) = Path::new(path).canonicalize() {
+                executables.push(path);
+            }
         }
     }
     let allow = Allowances {
@@ -141,7 +146,12 @@ pub(super) async fn generate(
     let profile = compile_with(&grant, &allow)
         .map_err(|_| error("could not confine its worker"))?
         .profile;
-    let prompt = format!("Generate exactly one image. Requested resolution: {}. Requested aspect ratio: {}. The following JSON string is the visual description: {}", request.resolution, request.aspect_ratio.as_deref().unwrap_or("model default"), json!(request.prompt));
+    let prompt = format!(
+        "Generate exactly one image. Requested resolution: {}. Requested aspect ratio: {}. The following JSON string is the visual description: {}",
+        request.resolution,
+        request.aspect_ratio.as_deref().unwrap_or("model default"),
+        json!(request.prompt)
+    );
     let mut child = Command::from(sandbox_command(&profile, &binary))
         .args([
             "--agent",
@@ -211,7 +221,7 @@ pub(super) async fn generate(
     let image = match result {
         Ok(value) => value,
         Err(err) if !stderr.trim().is_empty() && err.to_string().contains("ended without") => {
-            return Err(remote_error(&stderr))
+            return Err(remote_error(&stderr));
         }
         Err(err) => return Err(err),
     };

@@ -89,7 +89,7 @@ async fn test_project_lifecycle_and_plan_management_e2e() {
     assert_eq!(created["name"], "RushDino Mobile");
     assert_eq!(created["description"], "Native iOS/macOS client");
     assert_eq!(created["path"], "/workspace/mobile");
-    assert_eq!(created["planCount"], 0);
+    assert_eq!(created["workflowCount"], 0);
 
     // 4. List projects shows the newly created project
     let (status, list) = send_json(&app, Method::GET, "/api/projects", Value::Null).await;
@@ -109,7 +109,7 @@ async fn test_project_lifecycle_and_plan_management_e2e() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(detail["project"]["id"], project_id);
-    assert_eq!(detail["plans"].as_array().map(|a| a.len()), Some(0));
+    assert_eq!(detail["workflows"].as_array().map(|a| a.len()), Some(0));
 
     // 6. Update project
     let (status, updated) = send_json(
@@ -127,23 +127,23 @@ async fn test_project_lifecycle_and_plan_management_e2e() {
     assert_eq!(updated["description"], "Cross-platform clients");
     assert_eq!(updated["path"], "/workspace/mobile");
 
-    // 7. Test linking a plan
-    // First, link nonexistent plan fails with 404
+    // 7. Test linking a workflow
+    // First, link nonexistent workflow fails with 404
     let (status, _) = send_json(
         &app,
         Method::POST,
-        &format!("/api/projects/{project_id}/plans"),
-        json!({ "planId": "nonexistent_work_id" }),
+        &format!("/api/projects/{project_id}/workflows"),
+        json!({ "workflowId": "nonexistent_work_id" }),
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    // Insert a dummy plan directly into DB to test linking
+    // Insert a dummy workflow directly into DB to test linking
     let db_path = dir.path().join("data.db");
     let pool = rushdino_common::db::init_pool(&db_path)
         .await
         .expect("pool");
-    let plan_id = "work_test_12345";
+    let workflow_id = "work_test_12345";
     let rev_id = "rev_test_12345";
     sqlx::query(
         "INSERT INTO works (
@@ -157,7 +157,7 @@ async fn test_project_lifecycle_and_plan_management_e2e() {
             '2026-09-26T00:00:00Z', '2026-09-26T00:00:00Z'
         )",
     )
-    .bind(plan_id)
+    .bind(workflow_id)
     .bind(rev_id)
     .execute(&pool)
     .await
@@ -168,7 +168,7 @@ async fn test_project_lifecycle_and_plan_management_e2e() {
          VALUES (?, 'operator', ?, 1, ?, 'digest_1', '2026-09-26T00:00:00Z')",
     )
     .bind(rev_id)
-    .bind(plan_id)
+    .bind(workflow_id)
     .bind(
         json!({
             "schemaVersion": 1,
@@ -183,12 +183,12 @@ async fn test_project_lifecycle_and_plan_management_e2e() {
     .await
     .expect("insert revision");
 
-    // Now link this plan to project
+    // Now link this workflow to project
     let (status, link_res) = send_json(
         &app,
         Method::POST,
-        &format!("/api/projects/{project_id}/plans"),
-        json!({ "planId": plan_id }),
+        &format!("/api/projects/{project_id}/workflows"),
+        json!({ "workflowId": workflow_id }),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -198,60 +198,66 @@ async fn test_project_lifecycle_and_plan_management_e2e() {
     let (status, _) = send_json(
         &app,
         Method::POST,
-        &format!("/api/projects/{project_id}/plans"),
-        json!({ "planId": plan_id }),
+        &format!("/api/projects/{project_id}/workflows"),
+        json!({ "workflowId": workflow_id }),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    // List project plans
-    let (status, project_plans) = send_json(
+    // List project workflows
+    let (status, project_workflows) = send_json(
         &app,
         Method::GET,
-        &format!("/api/projects/{project_id}/plans"),
+        &format!("/api/projects/{project_id}/workflows"),
         Value::Null,
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let pw_items = project_plans["items"].as_array().expect("items array");
+    let pw_items = project_workflows["items"].as_array().expect("items array");
     assert_eq!(pw_items.len(), 1);
-    assert_eq!(pw_items[0]["planId"], plan_id);
+    assert_eq!(pw_items[0]["workflowId"], workflow_id);
     assert_eq!(pw_items[0]["objective"], "Build release candidate");
 
-    // Project summary shows updated planCount = 1
+    // Project summary shows updated workflowCount = 1
     let (status, list) = send_json(&app, Method::GET, "/api/projects", Value::Null).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(list["items"][0]["planCount"], 1);
+    assert_eq!(list["items"][0]["workflowCount"], 1);
 
-    // 8. Unlink plan
+    // 8. Unlink workflow
     let (status, unlink_res) = send_json(
         &app,
         Method::DELETE,
-        &format!("/api/projects/{project_id}/plans/{plan_id}"),
+        &format!("/api/projects/{project_id}/workflows/{workflow_id}"),
         Value::Null,
     )
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(unlink_res["ok"], true);
 
-    // Project plans list is now empty
-    let (status, project_plans) = send_json(
+    // Project workflows list is now empty
+    let (status, project_workflows) = send_json(
         &app,
         Method::GET,
-        &format!("/api/projects/{project_id}/plans"),
+        &format!("/api/projects/{project_id}/workflows"),
         Value::Null,
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(project_plans["items"].as_array().map(|a| a.len()), Some(0));
+    assert_eq!(
+        project_workflows["items"].as_array().map(|a| a.len()),
+        Some(0)
+    );
 
-    // But the plan itself still exists in works
+    // But the workflow itself still exists in works
     let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM works WHERE work_id=?)")
-        .bind(plan_id)
+        .bind(workflow_id)
         .fetch_one(&pool)
         .await
         .expect("query scalar");
-    assert!(exists, "underlying plan must not be deleted when unlinking");
+    assert!(
+        exists,
+        "underlying workflow must not be deleted when unlinking"
+    );
 
     // 9. Folder management for project
     // 9a. Reject empty folder path

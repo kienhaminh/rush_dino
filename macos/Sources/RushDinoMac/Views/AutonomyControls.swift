@@ -59,8 +59,8 @@ struct MasterSwitchButton: View {
         .accessibilityLabel("Master switch")
         .accessibilityValue(store.killSwitchEngaged ? "Off" : "On")
         .help(store.killSwitchEngaged
-            ? "Turn autonomous work back on. Plans the switch paused resume."
-            : "Turn off all autonomous work: Plans, automations, delegations, and background calls. Chat keeps working.")
+            ? "Turn autonomous work back on. Workflows the switch paused resume."
+            : "Turn off all autonomous work: Workflows, automations, delegations, and background calls. Chat keeps working.")
     }
 }
 
@@ -137,7 +137,7 @@ struct SpendPanel: View {
                     CapRow(entry: entry)
                 }
                 if limits.projects.isEmpty {
-                    Meta(text: "No Projects. Only Plan work in a Project counts toward a Project cap.")
+                    Meta(text: "No Projects. Only Workflow runs in a Project count toward its Project cap.")
                 }
             } else {
                 ProgressView().controlSize(.small)

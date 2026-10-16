@@ -77,7 +77,7 @@ public final class ChatSocket: @unchecked Sendable {
         ))
     }
 
-    /// Project context routes this Main chat request to the assigned Project Manager.
+    /// Project context runs this Main chat request with scoped Project context.
     static func chatFrame(
         _ message: String,
         thinkingMode: String,

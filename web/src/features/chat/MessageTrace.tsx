@@ -1,0 +1,636 @@
+import { useEffect, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { QuietIcon } from "@/components/QuietIcon";
+import { AsyncContent } from "@/components/AsyncContent";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from "@/components/ui/dialog";
+import { request, segment } from "@/lib/http";
+
+type Span = {
+  spanId: string;
+  parentSpanId: string | null;
+  kind: string;
+  name: string;
+  status: string;
+  provider: string | null;
+  model: string | null;
+  agentId: string | null;
+  failureClass: string | null;
+  conversationId: string | null;
+  workflowId: string | null;
+  nodeAttemptId: string | null;
+  cronJobId: string | null;
+  projectId: string | null;
+  epochId: string | null;
+  authMethod: string | null;
+  retentionPin: boolean;
+  durationMs: number | null;
+  promptTokens: number | null;
+  completionTokens: number | null;
+  cacheReadTokens: number | null;
+  cacheWriteTokens: number | null;
+  costMicroUsd: number | null;
+  startedAt: string;
+  endedAt: string | null;
+  inputExcerpt: string | null;
+  outputExcerpt: string | null;
+  attributes: Record<string, unknown> | null;
+};
+type TraceNode = { span: Span; children: TraceNode[] };
+type Trace = { traceId: string; root: TraceNode | null; spans: Span[] };
+
+export function MessageTraceButton({ traceId }: { traceId?: string | null }) {
+  const [open, setOpen] = useState(false);
+  if (!traceId) return null;
+  return (
+    <>
+      <Button
+        variant="ghost"
+        size="icon-xs"
+        aria-label="View message trace"
+        title="View message trace"
+        onClick={() => setOpen(true)}
+      >
+        <QuietIcon name="trace" />
+      </Button>
+      {open && (
+        <MessageTrace traceId={traceId} onClose={() => setOpen(false)} />
+      )}
+    </>
+  );
+}
+
+type TraceRoot = Pick<
+  Span,
+  | "status"
+  | "name"
+  | "kind"
+  | "failureClass"
+  | "durationMs"
+  | "startedAt"
+  | "promptTokens"
+  | "completionTokens"
+  | "costMicroUsd"
+> & { traceId: string; spanCount: number };
+type SpanFilter = "all" | "failures" | "llm" | "tools";
+const filters: [SpanFilter, string][] = [
+  ["all", "All spans"],
+  ["failures", "Failures"],
+  ["llm", "LLM calls"],
+  ["tools", "Tool calls"],
+];
+
+function MessageTrace({
+  traceId,
+  onClose,
+}: {
+  traceId: string;
+  onClose: () => void;
+}) {
+  const [currentTraceId, setTraceId] = useState(traceId);
+  const [selectedId, select] = useState<string | null>(null);
+  const [filter, setFilter] = useState<SpanFilter>("all");
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [scope, setScope] = useState("conversation");
+  const [status, setStatus] = useState("");
+  const [time, setTime] = useState("");
+  const [offset, setOffset] = useState(0);
+  const [openedAt] = useState(() => Date.now());
+  const query = useQuery({
+    queryKey: ["message-trace", currentTraceId],
+    queryFn: ({ signal }) =>
+      request<Trace>(`/api/traces/${segment(currentTraceId)}`, { signal }),
+    refetchInterval: (query) =>
+      query.state.data?.spans.some(
+        (span) => span.status === "running" || !span.endedAt,
+      )
+        ? 2000
+        : false,
+  });
+  const recent = useQuery({
+    queryKey: ["recent-traces", scope, status, time, offset, openedAt],
+    queryFn: ({ signal }) => {
+      const params = new URLSearchParams({
+        limit: "50",
+        offset: String(offset),
+      });
+      if (scope === "conversation") params.set("conversationId", "desktop");
+      if (status) params.set("status", status);
+      if (time)
+        params.set(
+          "from",
+          new Date(openedAt - Number(time) * 86400000).toISOString(),
+        );
+      return request<{ items: TraceRoot[]; total: number }>(
+        `/api/traces?${params}`,
+        { signal },
+      );
+    },
+    refetchInterval: 5000,
+  });
+  const trace = query.data;
+  let failedNode =
+    trace?.root?.span.status === "error" ? trace.root : undefined;
+  const visited = new Set<string>();
+  while (failedNode && !visited.has(failedNode.span.spanId)) {
+    visited.add(failedNode.span.spanId);
+    const cause = failedNode.span.attributes?.causedBySpanId;
+    const child: TraceNode | undefined =
+      failedNode.children.find((node) => node.span.spanId === cause) ??
+      failedNode.children.find((node) => node.span.status === "error");
+    if (!child) break;
+    failedNode = child;
+  }
+  const failure = failedNode?.span;
+  const selected =
+    trace?.spans.find((span) => span.spanId === selectedId) ??
+    failure ??
+    trace?.root?.span ??
+    trace?.spans[0];
+  const selectedRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    selectedRef.current?.scrollIntoView({ block: "nearest" });
+  }, [selected?.spanId, filter, collapsed]);
+  const llm = trace?.spans.filter((span) => span.kind === "llm_call") ?? [];
+  const root = trace?.root?.span;
+  const sum = (key: "promptTokens" | "completionTokens" | "costMicroUsd") =>
+    llm.some((span) => span[key] != null)
+      ? llm.reduce((total, span) => total + (span[key] ?? 0), 0)
+      : null;
+  const failurePath = new Set<string>();
+  let ancestor = failure;
+  while (ancestor && !failurePath.has(ancestor.spanId)) {
+    failurePath.add(ancestor.spanId);
+    ancestor = trace?.spans.find(
+      (span) => span.spanId === ancestor?.parentSpanId,
+    );
+  }
+  const rows: { span: Span; depth: number; children: boolean }[] = [];
+  const walk = (node: TraceNode, depth: number) => {
+    rows.push({ span: node.span, depth, children: node.children.length > 0 });
+    if (!collapsed.has(node.span.spanId))
+      node.children.forEach((child) => walk(child, depth + 1));
+  };
+  if (filter === "all" && trace?.root) walk(trace.root, 0);
+  else
+    trace?.spans
+      .filter(
+        (span) =>
+          filter === "all" ||
+          (filter === "failures"
+            ? span.status === "error" || span.failureClass
+            : span.kind === (filter === "llm" ? "llm_call" : "tool_call")),
+      )
+      .forEach((span) => rows.push({ span, depth: 0, children: false }));
+  const started = root ? Date.parse(root.startedAt) : 0;
+  const extent = Math.max(
+    1,
+    root?.durationMs ?? 0,
+    ...(trace?.spans.map(
+      (span) => Date.parse(span.startedAt) - started + (span.durationMs ?? 0),
+    ) ?? []),
+  );
+  const changeTrace = (id: string) => {
+    setTraceId(id);
+    select(null);
+    setCollapsed(new Set());
+  };
+  const jumpToFailure = () => {
+    if (failure) {
+      select(failure.spanId);
+      setFilter("all");
+      setCollapsed(new Set());
+    }
+  };
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogContent showCloseButton={false} className="message-trace-dialog">
+        <DialogHeader className="trace-toolbar">
+          <DialogTitle>Trace</DialogTitle>
+          <DialogDescription className="trace-id">
+            {currentTraceId}
+          </DialogDescription>
+          <div className="trace-toolbar-actions">
+            <div
+              className="trace-segments"
+              role="group"
+              aria-label="Filter spans"
+            >
+              {filters.map(([value, label]) => (
+                <button
+                  type="button"
+                  key={value}
+                  aria-pressed={filter === value}
+                  onClick={() => setFilter(value)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Refresh traces"
+              disabled={query.isFetching || recent.isFetching}
+              onClick={() => {
+                void query.refetch();
+                void recent.refetch();
+              }}
+            >
+              <QuietIcon name="refresh" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-label="Close message trace"
+              onClick={onClose}
+            >
+              Done
+            </Button>
+          </div>
+        </DialogHeader>
+        <div className="trace-browser">
+          <aside className="trace-recent" aria-label="Recent traces">
+            <div className="trace-list-filters">
+              <h3>
+                Recent traces <span>{recent.data?.total ?? ""}</span>
+              </h3>
+              <label className="sr-only" htmlFor="trace-scope">
+                Trace scope
+              </label>
+              <select
+                id="trace-scope"
+                value={scope}
+                onChange={(event) => {
+                  setScope(event.target.value);
+                  setOffset(0);
+                }}
+              >
+                <option value="conversation">
+                  This conversation (desktop)
+                </option>
+                <option value="all">All traces</option>
+              </select>
+              <div className="trace-filter-pair">
+                <select
+                  aria-label="Trace status"
+                  value={status}
+                  onChange={(event) => {
+                    setStatus(event.target.value);
+                    setOffset(0);
+                  }}
+                >
+                  <option value="">Any status</option>
+                  <option value="error">Errors</option>
+                  <option value="running">Running</option>
+                  <option value="ok">OK</option>
+                </select>
+                <select
+                  aria-label="Trace time"
+                  value={time}
+                  onChange={(event) => {
+                    setTime(event.target.value);
+                    setOffset(0);
+                  }}
+                >
+                  <option value="">Any time</option>
+                  <option value="1">24 hours</option>
+                  <option value="7">7 days</option>
+                </select>
+              </div>
+            </div>
+            <div className="trace-history-list">
+              <AsyncContent
+                pending={recent.isPending}
+                error={recent.error}
+                retry={recent.refetch}
+              >
+                {recent.data?.items.map((item) => (
+                  <button
+                    type="button"
+                    className="trace-history-row"
+                    key={item.traceId}
+                    aria-pressed={currentTraceId === item.traceId}
+                    onClick={() => changeTrace(item.traceId)}
+                  >
+                    <span className="trace-history-title">
+                      <Status status={item.status} />
+                      <b>{item.name}</b>
+                    </span>
+                    {item.failureClass && (
+                      <span className="trace-failure">{item.failureClass}</span>
+                    )}
+                    <small>
+                      {new Date(item.startedAt).toLocaleString()} ·{" "}
+                      {item.durationMs == null
+                        ? "—"
+                        : duration(item.durationMs)}{" "}
+                      · {item.spanCount} spans
+                      {item.costMicroUsd != null
+                        ? ` · ${cost(item.costMicroUsd)}`
+                        : ""}
+                    </small>
+                  </button>
+                ))}
+                {recent.data?.items.length === 0 && (
+                  <p className="trace-empty">No traces match</p>
+                )}
+              </AsyncContent>
+            </div>
+            {recent.data && recent.data.total > 50 && (
+              <div className="trace-pagination">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={offset === 0}
+                  onClick={() => setOffset(Math.max(0, offset - 50))}
+                >
+                  Previous
+                </Button>
+                <span>
+                  {offset + 1}–{Math.min(offset + 50, recent.data.total)}
+                </span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={offset + 50 >= recent.data.total}
+                  onClick={() => setOffset(offset + 50)}
+                >
+                  Next
+                </Button>
+              </div>
+            )}
+          </aside>
+          <AsyncContent
+            pending={query.isPending}
+            error={query.error}
+            retry={query.refetch}
+          >
+            <div className="trace-main">
+              {root && (
+                <div className="trace-summary">
+                  <div>
+                    <Status status={root.status} />
+                    <h3>{root.name}</h3>
+                    <span>{root.kind}</span>
+                  </div>
+                  <p>
+                    {new Date(root.startedAt).toLocaleString()} ·{" "}
+                    {root.durationMs == null ? "—" : duration(root.durationMs)}{" "}
+                    · {trace?.spans.length} spans · {llm.length} LLM calls
+                    {sum("promptTokens") != null
+                      ? ` · ${sum("promptTokens")?.toLocaleString()} in / ${sum("completionTokens")?.toLocaleString() ?? "—"} out`
+                      : ""}
+                    {sum("costMicroUsd") != null
+                      ? ` · ${cost(sum("costMicroUsd")!)}`
+                      : ""}
+                  </p>
+                  {failure && (
+                    <button
+                      type="button"
+                      className="trace-failure-link"
+                      onClick={jumpToFailure}
+                    >
+                      Failed at {failure.kind} “{failure.name}” ·{" "}
+                      {failure.failureClass ?? failure.status}
+                    </button>
+                  )}
+                </div>
+              )}
+              <nav className="trace-tree" aria-label="Trace spans">
+                {rows.map(({ span, depth, children }) => {
+                  const left = Math.max(
+                    0,
+                    Math.min(
+                      100,
+                      ((Date.parse(span.startedAt) - started) / extent) * 100,
+                    ),
+                  );
+                  const width = Math.max(
+                    0.8,
+                    Math.min(
+                      100 - left,
+                      span.durationMs == null
+                        ? 100 - left
+                        : (span.durationMs / extent) * 100,
+                    ),
+                  );
+                  return (
+                    <div
+                      className={`trace-span-row ${failurePath.has(span.spanId) ? "failure-path" : ""}`}
+                      key={span.spanId}
+                      style={{
+                        paddingLeft: `${Math.min(depth, 12) * 16 + 6}px`,
+                      }}
+                    >
+                      <span className="trace-collapse">
+                        {children && (
+                          <button
+                            type="button"
+                            aria-label={`${collapsed.has(span.spanId) ? "Expand" : "Collapse"} ${span.name}`}
+                            aria-expanded={!collapsed.has(span.spanId)}
+                            onClick={() =>
+                              setCollapsed((previous) => {
+                                const next = new Set(previous);
+                                if (next.has(span.spanId))
+                                  next.delete(span.spanId);
+                                else next.add(span.spanId);
+                                return next;
+                              })
+                            }
+                          >
+                            <QuietIcon
+                              name="chevD"
+                              style={{
+                                transform: collapsed.has(span.spanId)
+                                  ? "rotate(-90deg)"
+                                  : undefined,
+                              }}
+                            />
+                          </button>
+                        )}
+                      </span>
+                      <button
+                        type="button"
+                        ref={
+                          selected?.spanId === span.spanId
+                            ? selectedRef
+                            : undefined
+                        }
+                        className="trace-span-select"
+                        aria-pressed={selected?.spanId === span.spanId}
+                        onClick={() => select(span.spanId)}
+                        title={span.name}
+                      >
+                        <QuietIcon
+                          name={
+                            span.kind === "llm_call"
+                              ? "chip"
+                              : span.kind === "tool_call"
+                                ? "settings"
+                                : "trace"
+                          }
+                        />
+                        <span className="trace-span-name">{span.name}</span>
+                        {failure?.spanId === span.spanId && (
+                          <span className="trace-root-cause">root cause</span>
+                        )}
+                        {span.failureClass ? (
+                          <Status status="error" label={span.failureClass} />
+                        ) : span.status === "running" ? (
+                          <Status status={span.status} />
+                        ) : null}
+                        <span className="trace-span-tokens">
+                          {span.promptTokens != null
+                            ? `${span.promptTokens.toLocaleString()} / ${span.completionTokens?.toLocaleString() ?? "—"}`
+                            : ""}
+                        </span>
+                        <span
+                          className="trace-waterfall"
+                          aria-label={`Timing: ${span.durationMs == null ? (span.status === "running" ? "running" : "unavailable") : duration(span.durationMs)}`}
+                        >
+                          <i style={{ left: `${left}%`, width: `${width}%` }} />
+                        </span>
+                        <span className="trace-duration">
+                          {span.durationMs == null
+                            ? "—"
+                            : duration(span.durationMs)}
+                        </span>
+                      </button>
+                    </div>
+                  );
+                })}
+                {rows.length === 0 && (
+                  <p className="trace-empty">
+                    No spans match. Try another span filter.
+                  </p>
+                )}
+              </nav>
+            </div>
+            {selected && (
+              <SpanDetails
+                span={selected}
+                rootCause={selected.spanId === failure?.spanId}
+              />
+            )}
+          </AsyncContent>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function Status({ status, label }: { status: string; label?: string }) {
+  return (
+    <span className={`trace-status trace-status-${status}`}>
+      {label ?? status}
+    </span>
+  );
+}
+function cost(microUsd: number) {
+  return `$${(microUsd / 1_000_000).toFixed(6)}`;
+}
+
+function duration(ms: number) {
+  return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(2)} s`;
+}
+function SpanDetails({ span, rootCause }: { span: Span; rootCause: boolean }) {
+  const sections: [string, [string, string | number | null | undefined][]][] = [
+    [
+      "Timing",
+      [
+        ["Started", span.startedAt],
+        ["Ended", span.endedAt ?? "—"],
+        ["Duration", span.durationMs == null ? "—" : duration(span.durationMs)],
+      ],
+    ],
+    [
+      "Model",
+      [
+        ["Provider", span.provider],
+        ["Model", span.model],
+        ["Auth", span.authMethod],
+        ["Prompt tokens", span.promptTokens],
+        ["Completion tokens", span.completionTokens],
+        ["Cache read", span.cacheReadTokens],
+        ["Cache write", span.cacheWriteTokens],
+        ["Cost", span.costMicroUsd == null ? null : cost(span.costMicroUsd)],
+      ],
+    ],
+    [
+      "Attribution",
+      [
+        ["Conversation", span.conversationId],
+        ["Workflow", span.workflowId],
+        ["Node attempt", span.nodeAttemptId],
+        ["Cron job", span.cronJobId],
+        ["Project", span.projectId],
+        ["Agent", span.agentId],
+        ["Epoch", span.epochId],
+        ["Span", span.spanId],
+        ["Retention", span.retentionPin ? "Pinned" : null],
+      ],
+    ],
+  ];
+  return (
+    <section aria-label="Span details" className="trace-details">
+      <div className={rootCause ? "trace-failure" : "trace-detail-kind"}>
+        {span.kind}
+        {rootCause ? " · root cause" : ""}
+      </div>
+      <h3>{span.name}</h3>
+      <div className="trace-detail-status">
+        <Status status={span.status} />
+        {span.failureClass && (
+          <span className="trace-failure">{span.failureClass}</span>
+        )}
+      </div>
+      {sections.map(([title, fields]) => {
+        const values = fields.filter(
+          ([, value]) => value != null && value !== "",
+        );
+        return values.length > 0 ? (
+          <div className="trace-detail-section" key={title}>
+            <h4>{title}</h4>
+            <dl>
+              {values.map(([label, value]) => (
+                <div key={label}>
+                  <dt>{label}</dt>
+                  <dd title={String(value)}>{value}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        ) : null;
+      })}
+      {[
+        ["Input", span.inputExcerpt],
+        ["Output", span.outputExcerpt],
+        [
+          "Attributes",
+          span.attributes && Object.keys(span.attributes).length
+            ? JSON.stringify(span.attributes, null, 2)
+            : null,
+        ],
+      ].map(([label, value]) =>
+        value ? (
+          <div className="trace-detail-section" key={label}>
+            <h4>{label}</h4>
+            <pre>{value}</pre>
+          </div>
+        ) : null,
+      )}
+    </section>
+  );
+}

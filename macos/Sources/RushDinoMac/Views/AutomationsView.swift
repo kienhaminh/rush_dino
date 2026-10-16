@@ -215,7 +215,7 @@ struct AutomationsView: View {
                 runs: model.runs[job.id] ?? [],
                 gate: gate,
                 agentName: agentName,
-                planTitle: { id in store.plans.first { $0.planId == id }?.objective ?? "Plan \(id.prefix(8))" },
+                workflowTitle: { id in store.workflows.first { $0.workflowId == id }?.objective ?? "Workflow \(id.prefix(8))" },
                 agentPaused: agentIsPaused(job),
                 busy: model.busy.contains(job.id) || store.resumingItemID == job.id,
                 running: job.state == "running" || model.runs[job.id]?.first?.outcome == .running,
@@ -234,7 +234,7 @@ struct AutomationsView: View {
                 change: { draftAutomationRequest("Change the automation “\(job.name)”: ") },
                 delete: { model.confirmingDelete = job },
                 openAgents: { store.loadDestination(.agents) },
-                openPlan: { store.openPlan($0) },
+                openWorkflow: { store.openWorkflow($0) },
                 openConversation: { store.openSourceConversation($0) }
             )
             .id(job.id)

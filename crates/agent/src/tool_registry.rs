@@ -360,8 +360,23 @@ impl SessionToolContext {
         self.for_agent(allowed, true, true)
     }
 
+    /// Main's Project coordinator uses ordinary tools plus delegation, while
+    /// project scope removes global management and cross-conversation tools.
+    pub fn for_project_main(&self) -> Self {
+        self.for_agent(&[], true, true)
+    }
+
     pub fn for_project_specialist(&self, allowed: &[&str]) -> Self {
-        self.for_agent(allowed, false, true)
+        let mut allowed = allowed
+            .iter()
+            .copied()
+            .filter(|name| *name != "delegate")
+            .collect::<Vec<_>>();
+        if allowed.is_empty() {
+            // An empty allowlist means unrestricted for ordinary teammates.
+            allowed.push("__project_specialist_no_tools__");
+        }
+        self.for_agent(&allowed, false, true)
     }
 
     fn for_agent(&self, allowed: &[&str], pm: bool, project: bool) -> Self {
@@ -372,11 +387,16 @@ impl SessionToolContext {
         pool.retain(|tool| {
             let name = tool.name();
             (!crate::tools::agent_team::MAIN_ONLY_TOOLS.contains(&name)
-                || (pm && matches!(name, "spawn_agents" | "agent_team")))
+                || (pm && name == "agent_team"))
                 && (!project
                     || !crate::tools::agent_team::PROJECT_TEAM_BLOCKED_TOOLS.contains(&name))
+                && (!project || pm || name != "workflow")
         });
-        let mut scoped = Self::scoped(&pool, allowed).with_jev(self.jev.clone());
+        let mut allowed_with_skill_tools = allowed.to_vec();
+        if !allowed.is_empty() && allowed.contains(&"read") {
+            allowed_with_skill_tools.extend(["skill_search", "skill_load"]);
+        }
+        let mut scoped = Self::scoped(&pool, &allowed_with_skill_tools).with_jev(self.jev.clone());
         scoped.tool_metrics = self.tool_metrics.clone();
         scoped
     }
@@ -542,3 +562,7 @@ mod session_ctx_tests {
         assert_eq!(names, sorted);
     }
 }
+
+#[cfg(test)]
+#[path = "tool_registry_skill_tests.rs"]
+mod skill_tests;

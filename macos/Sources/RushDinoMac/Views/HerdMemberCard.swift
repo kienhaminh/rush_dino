@@ -8,37 +8,32 @@ struct HerdMemberCard: View {
     let resume: () -> Void
     @State private var hovering = false
 
-    private var isPM: Bool { agent.teamRole == "pm" }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Button(action: open) {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack(alignment: .center, spacing: 12) {
-                        AgentAvatar(id: agent.id, size: 44, mascot: isPM)
+                        AgentAvatar(id: agent.id, size: 44)
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(isPM ? "PM · \(agent.projectName ?? "Project")" : agent.name)
+                            Text(agent.name)
                                 .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(Theme.text)
                                 .lineLimit(1)
-                            if isPM {
-                                Text("Project Manager")
-                                    .font(.system(size: 12.5))
-                                    .foregroundStyle(Theme.textSubtle)
-                                    .lineLimit(1)
-                            }
                         }
                         Spacer(minLength: 8)
                         HerdMemberStatus(paused: agent.health.autoPaused)
                             .frame(maxHeight: .infinity, alignment: .top)
                             .padding(.top, 2)
                     }
-                    Text(agent.description.isEmpty ? "No description yet" : agent.description)
-                        .font(.system(size: Theme.secondary))
-                        .lineSpacing(3)
-                        .foregroundStyle(Theme.textMuted)
-                        .lineLimit(2, reservesSpace: true)
-                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(agent.description.isEmpty ? "No description yet" : agent.description)
+                            .font(.system(size: Theme.secondary))
+                            .lineSpacing(3)
+                            .foregroundStyle(Theme.textMuted)
+                            .lineLimit(2, reservesSpace: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
                 .multilineTextAlignment(.leading)
                 .contentShape(Rectangle())
@@ -68,20 +63,16 @@ struct HerdMemberCard: View {
     }
 }
 
-/// Footer tags of a member: PM and project, or the tool count.
+/// Shared mission tags and available tool count.
 struct HerdMemberTags: View {
     let agent: AgentSummary
 
     var body: some View {
-        if agent.teamRole == "pm" {
-            HerdTag(text: "PM", emphasized: true)
-            if let project = agent.projectName {
-                HerdTag(text: project, symbol: "folder")
-            }
-        } else {
-            let count = commaList(agent.tools).count
-            HerdTag(text: "\(count) \(count == 1 ? "tool" : "tools")")
+        ForEach(commaList(agent.claimTags ?? ""), id: \.self) { tag in
+            HerdTag(text: tag, emphasized: true)
         }
+        let count = commaList(agent.tools).count
+        HerdTag(text: "\(count) \(count == 1 ? "tool" : "tools")")
     }
 }
 

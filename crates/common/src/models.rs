@@ -115,4 +115,6 @@ pub struct Conversation {
     pub kind: ConversationKind,
     #[serde(default)]
     pub project_id: Option<String>,
+    #[serde(default)]
+    pub parent_id: Option<String>,
 }

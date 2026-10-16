@@ -1,145 +1,231 @@
 # RushDino Architecture
 
-This document describes RushDino's architecture at a high level. The code is the
-reference; what is not built is marked `(planned; ADR n)`, as in `CONTEXT.md`.
+RushDino is a local AI workspace: Main presents one outward identity while
+shared teammates selected by role carry out the user's work.
+[GLOSSARY.md](GLOSSARY.md) defines the vocabulary and marks planned concepts.
+The code is the implementation reference; accepted ADRs may describe work that
+is still planned.
 
 ## Architectural Model
 
-RushDino is not built around a single stateless chatbot.
-It is built around a persistent agent team with one outward identity.
+The native macOS app operates a local Rust runtime. SQLite owns durable run,
+policy, approval and delivery state; workspace files own instructions and
+Documents. Derived indexes, Knowledge and trace projections do not replace
+those sources of truth.
 
-At a high level, the system has six layers:
+| Boundary | Owns |
+| --- | --- |
+| macOS app | Operator interaction, server launch, authenticated transport |
+| Local web app | React operator interaction; the server's web listener or the loopback dev gateway admits same-origin requests as the operator without exposing HMAC credentials to browser code |
+| Server | HTTP/WebSocket adapters, provider resolution, Workflow dispatch/store, Telegram gateway |
+| Agent runtime | Turns, conversation completion, queues, cron lifecycle, Epochs, spend, tools, Library, Specs, learning and Trials |
+| Providers | LLM transports, model catalog/tiers and subscription quotas |
+| Security | Authentication, policy, path confinement and task grants |
+| Supervisor | Confined process execution, journaling and recovery |
+| Common | Shared contracts/configuration, schema migrations, Jev and bundled assets |
 
-1. Desktop surface
-2. Runtime and orchestration
-3. Shared soul, identity and memory
-4. Specialist agents
-5. Action and tool surfaces
-6. Operator control plane and safety
+See [schema ownership](docs/schema.md) for persisted state and production owners.
+Use the [logical module and test ownership map](docs/testing.md#logical-modules)
+when deepening an operation or consolidating its tests across these layers.
 
 ## 1. Desktop Surface
 
-The native macOS app is where the user experiences RushDino. It launches the
-local server and talks to it over HTTP and a chat WebSocket. A floating chat
-reaches Main from any page, and the Dino settings panel shows Main's model,
-identity files, skills and spend. The agent's questions are cards in the chat. Telegram is an additional text conversation surface for paired or
-manually allowed identities of the local owner, in a private chat and in allowed
-groups. The desktop app configures the connection, displays channel history
-separately and relays the agent's questions. The gateway follows the local server's
-lifecycle. Other historical external transcripts remain readable.
+The macOS app launches the server and uses HTTP plus a chat WebSocket. Its
+floating chat reaches Main from every page; the Dino panel exposes Main's
+model, identity files, skills and spend. Agent questions appear as chat cards. Versioned agent forms use the same input
+broker and request lifecycle. The agent owns the typed schema and answer
+validation; web maps admitted fields to shadcn controls. See
+[agent forms](docs/agent-forms.md).
+
+Telegram supplies additional owner/private and explicitly allowed group
+conversations. The app manages its connection, separate history and questions;
+the gateway follows the server's lifecycle. Historical external transcripts
+remain readable. See [Telegram](docs/telegram.md).
+
+### Local Web Surface
+
+`web/` provides Main chat, Projects, Agents and Settings through React and
+TypeScript. Vite builds the browser bundle; a Node gateway serves it on loopback
+and signs requests to an explicitly selected local Rust server. Browser requests
+must pass Host and Origin checks before receiving operator authority. The gateway
+reads credentials only from an explicitly selected runtime home or environment;
+it does not launch another runtime or manage the desktop process.
+
+For headless installs the server embeds the built bundle and serves it on its own
+listener (`web.enabled`, default `127.0.0.1:28848`) with the same Host/Origin
+checks, admitting `/api/*` calls as the operator. It binds only loopback or
+Tailscale addresses; `tailscale serve` publishes it to the tailnet and Funnel
+requests are refused ([ADR 0031](docs/adr/0031-server-hosts-the-browser-workspace.md)).
+
+The web Project follows the native Overview, Workflows, Library and Activity
+sections. Specs use the existing revision lifecycle: agents draft and submit,
+operators review and decide, and the database owns approval. Library uploads
+expose bounded extracted text through a Project-scoped reader; rich-file extraction
+and upload remain native. No raw browser filesystem access or document pins are
+introduced. Linked Project folders also expose a bounded Markdown document tree
+and read-only reader. Creation and folder changes refresh the existing Library
+search index; Library refresh rescans originals in place. See
+[project documents](docs/project-documents.md).
+
+Team Activity reads the durable agent inbox through authenticated, read-only `/api/team-activity` endpoints. It displays directed communication flows, paginated messages, processing states and direct replies. Polling runs only while the screen is visible; it neither acknowledges messages nor changes dispatcher state. Workflow session execution remains available through traces and Background work.
+
+The web chat inspector polls authenticated host CPU, memory, swap and uptime metrics while visible. A server-owned collector refreshes OS counters on demand in a blocking worker and keeps the CPU baseline between requests; it does not start an idle sampling loop.
+
+Web and desktop persist the Main chat model picker in server configuration (ADR 0025); it is the default for runs that name no model (ADR 0032).
+
+Workflow lifecycle receipts preserve event-level deduplication in the source conversation. Reports use a short linked name and readable outcome; verification summaries and unmet criteria accompany failed verification as well as successful completion. Historical technical receipts are formatted for readability by web without rewriting stored messages. Raw node outputs remain in Workflow details.
+
+Chat submits durable HTTP Runs and polls the shared `desktop` conversation for
+results, active Runs and pending questions. This first surface does not stream
+WebSocket tokens or provide the desktop's native dictation, window or lifecycle
+controls. See [web setup](web/README.md).
 
 ## 2. Runtime and Orchestration
 
-The runtime is the coordination layer that turns user intent into team behavior.
+The runtime owns run lifecycle, policy, traceability, streaming and final
+delivery. Conversations are source-scoped: Main, background sessions, Telegram
+chats and historical transcripts keep separate messages and queues. Assistant
+runs execute serially within a conversation.
 
-Its responsibilities are:
+### Main and shared teammates
 
-- run lifecycle management
-- source-scoped conversations: desktop (Main), background sessions, Telegram chats and historical transcripts keep their own messages and run queue
-- queueing and concurrency control: assistant runs execute one at a time per conversation
-- policy state
-- execution traceability
-- streaming and final response delivery
+`desktop` is the single writable Main conversation for deliberate operator
+messages. UI actions use dedicated conversations through `/api/background-runs`,
+preserving Main's draft, selection, transcript and queue. Their state, result or
+failure appears in Background work; Project-bound runs also appear in Activity.
+A background session takes no follow-up message. Project sessions run through
+Main with scoped Project context; general sessions use the Operator prompt and a tool scope fixed by
+their action kind ([ADR 0013](docs/adr/0013-ui-actions-run-in-background-sessions.md)).
 
-The runtime should be the source of truth for what is happening now and what happened before.
+New workspaces start with six named, inbox-enabled definitions: Rex (PM), Ankylo (Code), Bronto (Planning), Parasaur (Writing), Stego (Research) and Triceratops (Review). These mission tags are persisted in each definition; creating a Project or task reuses this team.
 
-### Main and Project PMs
+Creating a Project stores its context without assigning a permanent PM. Main
+selects existing teammates by mission and capability for each request: Rex for
+coordination, Ankylo for code, Bronto for planning, Parasaur for writing, Stego
+for research and Triceratops for review. Main discovers Projects through
+`project` search/list and dispatches durable work into a scoped Main coordinator
+session. Teammates use isolated Project sessions; tasks never create definitions.
+Main treats delegate results and read inbox replies as internal evidence. It combines relevant findings, resolves disagreement and produces one answer in the operator’s language; complete teammate reports remain in task sessions, inbox history and traces. Project receipts deliver the Main coordinator’s final answer, rather than publishing each child result.
+Legacy PM runs and transcripts remain readable and recoverable
+([ADR 0026](docs/adr/0026-main-selects-teammates-by-role.md)).
 
-The desktop has one writable Main conversation, `desktop`, for messages the
-operator deliberately sends. UI actions, including Project initialization,
-Spec generation and machine reviews, create dedicated background sessions through
-`/api/background-runs` (ADR 0013, amending ADR 0010). They preserve Main's draft,
-selection, transcript and execution queue. The Background work sheet lists each
-session's state, result or failure, and Project work also appears in Project
-Activity. A background session takes no follow-up message. A Project's session
-runs through its PM; a general session, such as a machine review, runs the
-Operator prompt with the short tool list of its `kind`. Learning reviews count
-completed and failed background sessions as evidence.
+Project requests are durable inbox jobs, serial per Project and concurrent
+across Projects. Each run stores its Project, coordinator identity, execution session, origin conversation and parent
+run independently of transcript ownership. Workflows, command tasks, Activity and
+spend use that stored Project binding. Operator command tasks have independent
+queues and transcripts in Main.
 
-Creating a Project assigns a persistent PM immediately and leaves Main's
-transcript and draft intact. Main discovers Projects and their PMs through the
-`project` tool's search or list actions, then dispatches questions or work to the
-assigned PM. A conversation's prompt for Main leaves out the PMs and specialists
-of Projects, so creating one is not a pending change; a Plan run's Epoch lists
-them, since its nodes may use them. Main can ensure the PM assignment again
-without creating another agent. The PM uses common baseline instructions and
-keeps its own private execution transcript. Its first request initializes the
-Project Library before managing specialists. Persisted team ownership grants a
-ready PM authority over its own specialists; delegated specialists cannot manage
-the team or control Plans.
-
-Project requests are durable inbox jobs. Each run stores its Project, PM, origin
-conversation and parent run independently of transcript ownership. PMs process
-requests serially within their Project and can run concurrently across Projects.
-Operator command tasks have independent execution queues with transcripts in
-Main. Run state and events commit together to preserve pending decisions when
-tools finish concurrently.
-Their transcript checkpoints preserve completed steps across restart; a missing
-tool result is recorded as an unknown outcome requiring inspection before retry.
-A persisted delivery receipt inserts each terminal result into its originating
-conversation once. Manually sent Project requests originate in Main; UI actions
-originate in a Project-bound background session while PM execution uses its
-private transcript. Requested user input appears as cards in the chat,
-labelled with their conversation; a background session runs its tools without
-asking, and a question it raises waits as awaiting input. Plans, command tasks, Activity and spend use the
-stored Project binding. Background sessions and historical Project conversations
-remain readable.
+Run state and events commit together, including concurrent tool decisions.
+Transcript checkpoints preserve completed steps after restart; missing tool
+results become unknown outcomes requiring inspection before retry. A persisted
+receipt delivers each terminal result once to Main for manual requests or to
+the background session for UI actions. Questions are conversation-labelled
+cards. Background tools run without asking; an explicit question leaves the
+session awaiting input. Background and historical Project sessions stay readable.
 
 ### Project Library and Specs
 
-Each Project has a Library: a RushDino-managed folder its agents write to, plus
-linked Project folders they only read. A per-Project SQLite FTS5 index (BM25,
-re-ranked by Jev, refreshed when a search runs) covers the text files of both
-(ADR 0009). A task sees its own Project's Library and Knowledge plus global
-Knowledge, never another Project's. Uploads (PDF, Word and similar) come from the
-desktop app only.
+A Library combines a managed folder agents write with linked folders they read.
+Per-Project FTS5/BM25 search refreshes its text index at query time and Jev
+re-ranks results. A task sees its own Project's Library and Knowledge plus
+global Knowledge, never another Project's. Uploads enter through the desktop
+([ADR 0009](docs/adr/0009-project-library-search-with-fts5.md)).
 
-A Spec describes one feature or area of a Project and changes only through
-revisions (ADR 0008): a draft is edited in place, the operator's approval makes it
-an immutable revision, and a later change is a new revision that needs approval
-again. The Markdown lives in the managed folder; status, revision number, approver
-and content hash live in the database, which refuses writes to an approved file. A
-Plan declares the revisions it implements and is admitted only if every acceptance
-criterion is covered by a node or marked out of scope. The criteria and changed
-sections of approved revisions are pinned into the Project's Epoch.
+Specs change through revisions: drafts are editable; operator approval makes a
+revision immutable. Markdown lives in the managed folder, while SQLite owns
+status, revision, approver and hash and refuses writes to approved files. A
+Workflow binds approved revisions and admission requires every criterion to
+be covered by a node or explicitly out of scope. A Project Epoch captures
+root `AGENTS.md` instructions from its workspace and linked folders, and approved Spec criteria plus changed sections as
+rendered by `SpecStore::context`. The snapshot is created on first use and
+refreshed after successful compaction or a context reset; a running turn keeps
+its original snapshot. Root instruction sources are bounded, labelled by folder and inherited by Project delegates. New Project Workflow runs capture them at admission and both agent node capabilities receive the frozen Project context. Ordinary Markdown and nested instruction files are not globally injected. The Glossary remains a normal searchable Library
+Document and is not specially injected. An already-bound historical Epoch
+retains its original blob and digest, including any former pin text it
+captured. See [ADR 0008](docs/adr/0008-living-specs-with-approved-revisions.md)
+for approval, retirement and scheduled-run rebinding, and [ADR 0023](docs/adr/0023-project-context-snapshots-replace-document-pins.md)
+for Project context refresh and historical snapshots.
 
-### Plans
+### Workflows
 
-Main and Project PMs use the system `plan` tool and built-in
-`plan-orchestration` skill to create and control durable Plan graphs.
-The skill is embedded and loaded into the main prompt when `plan` is available.
-The native Plans screen and repair CLI use the same control service.
-Plans are stored in the `works`, `work_*` and `workflow_*` tables; Plan state,
-command receipts, events and budget ledger remain authoritative.
-Graph revisions and node-attempt inputs are immutable. Commands use a stable
-identity and expected version, so retries do not create duplicate work.
+Main and authorized coordinators create and control durable graphs through `workflow` and the embedded
+`workflow-orchestration` skill, loaded when that tool is available. The Workflows screen
+and repair CLI share the control service. SQLite Workflow state, command receipts,
+events and budget ledger are authoritative. Graph revisions and attempt inputs
+are immutable; stable command identity and expected versions make retries
+idempotent.
 
-A server-owned dispatcher selects ready DAG nodes, reserves budget and persists
-attempt intent before invoking a provider. Node contexts contain the objective,
-criteria and declared upstream outputs; they do not inherit the foreground
-transcript or tool authority. Current graph nodes support provider-based content
-work only. They do not edit repositories, execute shell commands or browse.
-A separate verification attempt records per-criterion source quotes before completion.
-The server checks quote provenance against immutable node outputs; content quality
-and satisfaction of natural-language criteria remain model-assessed.
-Provider usage is preserved when available; unknown usage stays conservative.
+Desktop Main may select an existing Project with explicit `create.projectId`.
+Trusted Project-run and conversation scope take precedence; mismatches and unbound
+remote assignment are rejected. The create receipt confirms `projectId` after
+canonical and display links persist. Names in prose do not establish scope, and
+manual display links do not change the canonical Project. Revisions through tools
+and HTTP validate Specs against that canonical binding.
 
-Foreground chat remains available while graph attempts run. Pause stops new
-claims; cancel waits for committed attempts to settle. Revision and retry obey
-version, state and attempt limits. Interrupted requests retain unknown outcomes
-and budget holds. A server the app launches follows the app's lifecycle, so
-quitting the app stops it; a graph is recoverable after restart. `rushdino start`
-runs the server as a launchd or systemd service that outlives the app.
+The [server dispatcher](crates/server/src/orchestration/workflow_dispatch.rs)
+selects ready DAG nodes and resolves the Workflow's bound profile and node model before
+claiming an attempt. It revalidates the candidate and commits spend reservation,
+Workflow budget and attempt intent together. Execution and tracing use that same
+resolved choice. Node context contains objectives, criteria and declared
+upstream outputs; it inherits neither foreground history nor tool authority.
+Version 2 `agent` nodes retain provider-only execution. Version 3 adds `function`
+nodes from a trusted registry and `agent_session` nodes with isolated transcripts
+and bounded ReAct tool execution. Sessions use a shared agent definition and the
+Workflow's prompt epoch, Project scope and remaining token budget. They cannot
+manage teams, send messages, delegate or control Workflows. Tool effects interrupted
+by cancellation or restart remain unknown and require reconciliation before retry.
 
-Terminal and paused Plan events produce one deduplicated message in the
-source conversation, pushed to the open desktop chat. Plan links open the native
-control screen.
+Version 3 edges map producer JSON values into consumer inputs with JSON Pointers.
+Admission validates the DAG and declared schemas; dispatch validates assembled
+inputs and completed outputs before scheduling consumers. The supported schema
+subset is explicit and rejects unsupported keywords. Built-in functions are
+`json.identity`, `library.read` and `library.search`; Library reads stay inside the
+bound Project and do not execute arbitrary scripts.
 
-Cron targets reference a canonical Plan template and admit a new immutable Plan
-for each cron receipt. Recovery uses that receipt's deterministic Plan identity,
-so changing a template cannot change an already admitted run. Non-reentrant jobs
-remain occupied until their Plan and provider attempts settle; dispatch alone is
-not recorded as successful completion.
+Named Workflow templates have immutable versions and declared input schemas.
+`template_save`, `template_list`, `template_get` and `template_run` share the
+Workflow tool and native controls. A run validates its supplied input, copies a
+fixed version into a new Workflow, and retains that binding across retries.
+
+A separate verification attempt records per-criterion quotes. The server checks
+their provenance against immutable outputs; content quality and natural-language
+criterion satisfaction remain model-assessed. Known provider usage is retained;
+unknown usage keeps conservative holds.
+
+Foreground chat stays available. Pause stops new claims; cancel waits for
+committed attempts to settle. Revision/retry obey version, state and attempt
+limits. Interrupted requests retain unknown outcomes and budget holds; graphs
+recover after restart. Terminal and paused events deliver one deduplicated
+message to the source conversation, with links to native Workflow controls.
+
+Cron targets admit a new immutable Workflow from a canonical template for each
+receipt. Recovery uses the receipt's deterministic Workflow identity, so template
+changes cannot alter admitted work. Non-reentrant jobs stay occupied until
+their Workflow and provider attempts settle; dispatch is not completion.
+
+Scheduler, HTTP and tool-triggered cron Runs share admission, receipt creation,
+kill-switch handling, spend checks and settlement in
+[`cron_runs.rs`](crates/agent/src/cron_runs.rs). Agent turns use one resolved
+provider/model for admission and execution; Workflow targets use node admission.
+Blocked Runs do not count toward auto-pause. Tool-triggered Runs retain the
+parent trace; unattended Runs open a root.
+
+Playbooks, Stages and Gates are planned
+([ADR 0002](docs/adr/0002-workflows-are-dynamic-playbooks-are-constraints.md));
+typed nodes and templates follow [ADR 0024](docs/adr/0024-shared-agents-and-typed-workflow-sessions.md).
+
+### Conversation completion
+
+[`conversation_completion.rs`](crates/agent/src/conversation_completion.rs)
+owns transcript persistence and prompt refresh after successful compaction.
+Transcript, context cursor and next Epoch binding commit together; failed
+compaction keeps the existing binding. User and internal agent conversations keep
+original messages behind a separate context summary and cursor. ReAct keeps
+original exchanges removed by in-turn compaction for completion persistence;
+only the compacted context reaches subsequent model requests. Evidence-only
+callers append their records. The current turn keeps its original Epoch; Workflow
+runs keep their bound Epoch. Interrupted Project turns keep their checkpoint without
+refreshing the prompt.
 
 ### History storage
 
@@ -177,352 +263,277 @@ without carrying history; unknown newer migration versions are refused
 
 ### Telegram gateway
 
-The server owns Telegram long polling and persistent bot/chat bindings,
-update receipts and an outbound delivery queue. Private text messages
-from paired accounts or manually allowed Telegram user IDs are admitted as the
-local owner's input. The native app creates a single-use pairing link; a private
-Telegram message proves possession of its code and supplies the sender's user ID.
-Pairing codes expire after ten minutes, are stored as hashes and are bound to the
-bot connection. Paired identities survive restarts and can be unpaired from
-Channels > Telegram.
-Explicitly allowed groups admit participant text with speaker and reply
-metadata, with a separate conversation per topic. Group turns use a restricted
-prompt and registry with access to their own topic history and the main agent's
-shared memory and knowledge graph. Group messages contribute to shared knowledge
-extraction; group turns can read and write shared memory notes without receiving
-general local file, execution or action tools. Raw transcripts remain separate. Selective
-participation permits silence and limits unsolicited replies with a persistent
-cooldown. Each bot/chat binding creates a separate user conversation. Incoming turns
-use the normal queued main agent runtime and its input gate;
-responses are delivered to their source chat. Configuration and credentials
-are managed from the native app. See [Telegram](docs/telegram.md).
+The server owns long polling, bot/chat bindings, update receipts and outbound
+delivery. Paired or manually allowed private users act as the local owner.
+Pairing uses a bot-bound, hashed, single-use code expiring after ten minutes;
+paired identities survive restart and can be unpaired in the app.
+
+Allowed groups have separate topic conversations with speaker/reply metadata
+and restricted prompts/tools. They can access topic history and shared memory
+and Knowledge, including extraction and memory writes, but receive no general
+file, execution or action tools. Selective participation permits silence and
+uses a persistent cooldown. All admitted turns use the queued main-agent runtime
+and input gate and deliver responses to their source chat. See
+[Telegram](docs/telegram.md) for configuration and delivery contracts.
 
 ### Token analytics
 
-Every provider call is traced as a Span with its purpose, model, Epoch and an
-estimated prompt breakdown (prompt layers, skill and agent indexes, tool
-definitions, history, tool results) scaled to the provider-reported total.
-A daily rollup keeps Epoch and purpose after detailed Spans expire. The metrics
-API compares two cohorts (model, provider, Agent, Project, conversation, Epoch,
-purpose, Suite, time range), ranks bottlenecks and diffs Epochs with their token
-delta. Prompt-cache effectiveness, tool-call quality, subscription quota and tool
-API usage have their own views.
+Provider calls are Spans with purpose, model, Epoch and estimated prompt-layer
+breakdowns scaled to reported totals. Daily rollups preserve Epoch/purpose
+after detailed Spans expire. Metrics compares cohorts, ranks bottlenecks and
+diffs Epoch token use; cache effectiveness, tool quality, subscription quotas
+and service usage have separate views. See
+[prompt-cache metrics](docs/prompt-cache-metrics.md) and
+[cost metrics](docs/metrics-costs.md).
 
 ### System and Project learning
 
-Learning reviews analyze bounded, redacted Main/Project run and tool evidence against
-recorded Epochs. Findings retain exact source snapshots and attribution; recurrence
-counts independent root runs. The analyzer has no tools and uses the spend gate.
-The operator can turn eligible system findings into reviewed, revocable shared lessons.
-Fresh Epochs capture that guidance for Main and Agents; a conversation takes up a
-change to its prompt, guidance included, with its next message (ADR 0005). Main-specific lessons stay with Main.
-Learning does not mutate skill files, knowledge records, runtime code or permissions.
-See [Learning reviews](docs/learning-reviews.md).
+Learning reviews analyze bounded, redacted run/tool evidence against recorded
+Epochs, including completed and failed background sessions. Findings preserve
+source snapshots and attribution; recurrence counts independent root runs.
+The analyzer has no tools and passes the spend gate.
+Operators can adopt eligible system findings as reviewed, revocable shared
+lessons; Main-specific lessons stay with Main. Fresh Epochs capture guidance
+after successful compaction or context reset. Learning does not mutate skills,
+Knowledge, code or permissions. See [Learning reviews](docs/learning-reviews.md).
 
-Epoch retention is configured in desktop Settings (`prompt.epoch_retention_days`;
-0 keeps forever). A daily sweep prunes expired, unreferenced conversation history
-and snapshots by last use. Current bindings, Plan/task/Variant references, retained
-traces and saved Learning evidence protect their Epochs. Cleanup selection and
-deletion are atomic; preview and explicit cleanup share the same rules. Desktop
-Settings exposes current retention counts and manual cleanup. Cleanup results
-persist atomically with deletion; the response includes the updated state.
+`prompt.epoch_retention_days` controls daily pruning by last use (`0` keeps
+forever). Current bindings, Workflow/task/Variant references, retained traces and
+saved Learning evidence protect Epochs. Preview and cleanup use the same rules;
+selection, deletion and persisted results are atomic. Settings exposes counts,
+retention and manual cleanup; cleanup returns updated state.
 
 ### Experiments
 
-Past Spans cannot show that a configuration is better, so the operator runs
-the same input against two or more Variants (model, prompt layer overrides,
-skill and tool subsets, compaction settings) as Trials (ADR 0007). Each Trial
-runs through the normal ReAct loop on its own copy-on-write copy of the Project
-and its own RushDino home; file writes are confined to them. Only allow-listed
-tools run: `coding_agent`, `image` and `request_user_input` are blocked, and `bash`
-runs Seatbelt-confined with the network denied, or not at all without Seatbelt.
-Trials are metered under their own `experiment` spend origin, and the operator can
-stop them. Saved Suites rerun versioned inputs, optionally on a
-schedule, to watch for drift.
+Operators compare identical inputs across immutable Variants through Trials
+in the normal ReAct loop. Each Trial has its own copy-on-write workspace and
+RushDino home, confined writes and allow-listed tools. `coding_agent`, `image`
+and `request_user_input` are blocked; `bash` requires Seatbelt with network
+denied. Trials use the `experiment` spend origin and can be stopped. Versioned
+Suites rerun inputs and recorded web fixtures, optionally on a drift schedule.
 
-A Trial changes nothing live. The operator records the verdict; a blind model
-judge is advisory only. From a winning Trial, two separate actions follow:
-applying its file diff to the real Project with a three-way merge that reports
-conflicts, or promoting its Variant to the live configuration through ADR 0004's
-risk tiers. Skill switches and `USER.md` apply at once with a changelog entry and
-revert; Main's prompt, tools, compaction and a profile's default model wait for approval.
-Promotions take effect for new turns at their next Epoch boundary (ADR 0005).
+Trials change no live state. The operator records a verdict; a blind model
+judge is advisory. Applying the file diff uses a three-way merge with conflict
+reporting. Promoting a Variant is separate: skill switches and `USER.md` apply
+with changelog/revert; Main's prompt, tools, compaction and profile default
+model need approval. Promotions reach turns at their next Epoch boundary.
+See [ADR 0007](docs/adr/0007-operator-side-by-side-trials.md),
+[risk tiers](docs/adr/0004-risk-tiered-self-improvement.md) and
+[Epoch refresh](docs/adr/0005-cache-stable-prompts-and-epoch-updates.md).
 
 ### Skills
 
-Skills use the Agent Skills format (`SKILL.md` with `name`, `description` and
-optional `license`, `compatibility`, `metadata`, `allowed-tools`). The core
-skills, including the software-development and Spec skills, are embedded in the
-binary and installed into `~/.rushdino/skills/` at startup; an operator's edit to
-an installed copy is kept. An embedded skill that ships `evals/suite.json` has it
-seeded as that skill's Suite. A Project's pinned layer names the Spec skills; other
-agents reach every skill through the skill index.
+Skills use Agent Skills `SKILL.md` metadata. Embedded core skills install into
+`~/.rushdino/skills/` at startup while preserving operator edits; bundled
+`evals/suite.json` files seed their Suites. Project bindings identify Spec skills;
+Main's composer can select installed skills with `/` or the add button. Run
+admission validates the selected names and captures each `SKILL.md` body, path
+and SHA-256 hash. SQLite retains these snapshots with the run; editing a skill
+does not rewrite an admitted run's instructions. Selection applies to that run,
+not permanently to its conversation. Referenced resource files remain ordinary,
+scoped file reads rather than part of the captured `SKILL.md` snapshot.
+
+Sessions with skill discovery tools use `skill_search` to query the live catalog
+and `skill_load` to load a specific skill's instructions and hash. New or edited
+installed skills are visible on the next search/load without refreshing the
+conversation Epoch. Restricted sessions retain their tool scope; neither
+selection nor a skill's `allowed-tools` metadata expands permission. The web
+picker refreshes its catalog when opened and omits disabled skills. Sources and metadata live in
+[`crates/common/src/skills`](crates/common/src/skills).
 
 ### Agent models and temperaments
 
-An Agent's front-matter carries a `temperament` (given once, never changed) and
-optionally a `model_tier` (`fast`, `balanced` or `deep`) or a pinned `model`.
-When an Agent's delegated or inbox turn starts, `model_choice` resolves the model
-against the provider selected for that run: the pinned name (checked against
-the catalog when it is written), else the tier's model from `crates/providers/src/tier.rs`, else the
-run's model. Synchronous delegates inherit their parent run's provider. A tier never crosses providers, and a local profile uses its own
-model for every tier. A Project PM's inbox turns use its pinned model, else the
-request's model, and ignore the tier. Plan nodes run on the engine's model and do
-not read the Agent's tier.
+Temperament is assigned once. Model choice stays within the run's provider:
 
-Main's chat turns choose their model another way. `agent.model_selection = "manual"` (the
-default) uses the model and reasoning effort picked in the chat picker. With `"auto"` and a
-TypeSafe key, Jev answers two choice questions about the message (tier: `fast`, `balanced`
-or `deep`; effort: `low`, `medium` or `high`) within two seconds, the tier resolves to a model
-of the provider chosen in the chat picker, and the effort applies to that turn only. No key, an
-error, a timeout or an answer outside those values uses that provider's seed model and effort
-(ADR 0019). The app shows Auto, and a warning when the key is missing.
+| Turn | Model precedence |
+| --- | --- |
+| Delegated/inbox Agent | Catalog-validated pinned model, then `model_tier`, then run model; synchronous delegates inherit the parent provider |
+| Project Main | Request's persisted profile/model/effort; Auto routes within that profile |
+| Legacy Project PM inbox | Pinned model, then request model; ignores tier |
+| Workflow node | Workflow's bound profile/model, with Jev routing within that profile before reservation |
 
-Each chat request carries its provider profile and optional model; the picker never writes
-to shared configuration. Background work (inbox, cron, Plans, Telegram and background sessions)
-runs on the Background provider: the profile of the last Main chat request that named one, read
-from the run history, else the first profile that resolves. It is derived when each run starts
-(`crates/server/src/background_choice.rs`); an Agent's pinned model or tier wins, otherwise Jev
-picks the tier and effort within that profile, falling back to its seed model (ADR 0021). A Plan
-pins the profile and model when it is created. A fresh installation has no synthetic local model: the server stays healthy
-and the app asks the operator to connect a provider (ADR 0020).
+Tiers are `fast`, `balanced` and `deep`; local profiles use their own model for
+all tiers. See [`model_choice`](crates/agent/src/model_choice.rs).
+
+Main's `agent.model_selection = "manual"` uses the chat picker's model/effort.
+`"auto"` lets Jev choose tier and `low`/`medium`/`high` effort within the selected
+provider in two seconds; it only takes effect with a TypeSafe key, and runs use
+`manual` without one. An error, timeout or invalid answer falls back to Main
+chat's picked model
+([ADR 0019](docs/adr/0019-jev-picks-the-model-per-message.md),
+[ADR 0032](docs/adr/0032-runs-default-to-the-main-chat-model.md)). Installations
+without a provider stay healthy and ask the operator to connect one
+([ADR 0020](docs/adr/0020-chat-models-are-selected-per-run.md)).
+
+A run that names no model, background work included, uses Main chat's picked
+profile and model (`chat_model_choice`), then the last Main request that named a
+profile, then the first resolving profile. An Agent's pinned model/tier wins;
+otherwise, in `auto`, Jev selects tier/effort within that profile. Workflows bind
+profile/model at creation; an unavailable bound provider fails with
+`pinned_provider_unavailable`. See
+[ADR 0021](docs/adr/0021-background-runs-derive-their-model.md),
+[ADR 0032](docs/adr/0032-runs-default-to-the-main-chat-model.md) and
+[`background_choice`](crates/server/src/background_choice.rs).
 
 ## 3. Shared Soul, Identity, and Memory
 
-Main carries RushDino's outward identity. Its prompt comes from `BOOTSTRAP.md`
-(the first conversation) or `AGENTS.md`, plus the `USER.md` summary. `SOUL.md`,
-`IDENTITY.md` and `MEMORY.md` are files Main reads through tools: `memory_search`
-covers `MEMORY.md` and the daily notes, and `memory_write` updates them.
+Main loads `BOOTSTRAP.md` initially or `AGENTS.md`, plus `SOUL.md`, `IDENTITY.md`
+and `USER.md`. Its prompt persists across turns/restarts and refreshes for the
+next turn after successful compaction or context reset
+([ADR 0005](docs/adr/0005-cache-stable-prompts-and-epoch-updates.md)). Memory
+tools read current `MEMORY.md` and daily notes independently and write those files.
 
-Specialists and Project PMs do not receive these files. Each keeps its own prompt,
-workspace and task log, and reports through Main or its PM, so the user hears one
-voice and the identity is not fragmented.
+PMs and specialists receive their own prompt, workspace and task log rather
+than Main's identity files, and report through Main or their PM.
 
 ## 4. Specialist Agents
 
-Specialists are focused workers inside the team. A new workspace starts with five:
-review, research, planning, writing and code. Rex is the template of every
-Project's PM.
-
-Specialists should:
-
-- have clear responsibilities
-- be composable by the orchestrator
-- be attributable in runtime traces
-- report through Main or their PM, which carry the identity
-
-Parallel execution is allowed, but the outward result must still feel coherent.
+A home without teammates starts with Rex (PM), review, research, planning, writing
+and code Agents. A one-time upgrade adds the shared Rex definition when absent;
+subsequent removals remain respected. Specialists have bounded responsibilities and tool scopes, remain
+attributable in traces and can execute in parallel while reporting through
+Main or their PM.
 
 ## 5. Action and Tool Surfaces
 
-Tools and action surfaces are how RushDino actually does things.
+Main, delegated and inbox turns start with scoped core tools and `tool_search`.
+Default `agent.tool_selection = "jev"` uses the TypeSafe key to rank permitted
+names/descriptions and preloads at most ten schemas within two seconds.
+Missing credentials, errors
+and timeouts leave discovery to the Agent; `"agent"` skips Jev. Selections reset
+each turn, discovery can continue during the turn and neither widens scope.
 
-Each Main, delegated and inbox turn starts with the scoped core tools and `tool_search`. The default
-`agent.tool_selection = "jev"` uses the existing TypeSafe key to rank permitted
-tool names and descriptions against the current user task, preloading at most
-ten relevant schemas before the provider request. Selection has a two-second
-time budget. Missing credentials, request errors and timeouts leave discovery
-to the agent; `tool_search` can add schemas throughout the turn. The desktop
-Settings screen also offers `agent.tool_selection = "agent"` to skip Jev.
-Selections reset each turn and cannot widen the agent's tool scope.
+The shared loop records invocation lifecycle, failure category, latency,
+retries and selection source without double-counting legacy logs. Optional
+`agent.tool_evaluation` uses the TypeSafe key and Jev on redacted context,
+arguments and results, with a two-second deadline and bounded concurrency.
+Relevance, alignment and
+usefulness are estimates; missing, failed, skipped and pending assessments stay
+unscored. Metrics shows coverage, categories and trace-linked calls.
 
-The shared tool execution loop records individual invocation lifecycle, technical
-failure categories, latency, repeat attempts and selection source. Metrics retain
-legacy tool counts without counting the same call twice. With
-`agent.tool_evaluation` enabled and a TypeSafe key, Jev assesses redacted task,
-recent conversation context, arguments and result excerpts in the background with a two-second deadline and
-bounded concurrency. Relevance, argument alignment and usefulness are estimates;
-missing, failed, skipped and pending assessments remain explicitly unscored.
-Desktop Metrics exposes coverage, category breakdowns and recent calls linked
-to traces, rather than claiming an overall correctness rate.
+The single `image` capability defaults to Codex OAuth, then Antigravity sign-in,
+then Gemini API key. Missing connections and typed auth/quota failures advance
+once per backend; explicit selection stays on that backend. Timeout, invalid
+output, post-completion failure, guard/policy refusal and cancellation stop
+without fallback. Results name the backend and fallback reasons; the embedded
+`image-generator` skill supplies arguments and an offline evaluation suite.
 
-This includes:
-
-- web search and fetch, and image generation
-- file and workspace operations, and shell commands
-- memory and knowledge operations
-- scheduling and Plans
-- the Project Library and Specs
-- tools from MCP servers
-
-The architecture should separate:
-
-- core runtime coordination
-- safe first-class operations
-- optional or domain-specific extensions
-
-Core should stay lean.
-Optional capability should prefer specialists, skills, workspace-local assets, or extensions over core sprawl.
-
-The single `image` tool uses `provider: auto` by default: OpenAI OAuth through
-Codex, then Antigravity Google sign-in, then a Gemini API key. Missing connections
-and typed authentication or quota failures advance to the next backend; each is
-attempted at most once, and the first success stops the chain. Explicit `codex`,
-`antigravity` and `gemini` values keep the selected backend. Timeouts, invalid
-outputs, failures after image completion, guard failures, policy refusals and
-cancellation stop without fallback.
-The result identifies the actual backend and any fallback reasons. Jev discovers
-this one capability; the agent chooses its arguments using the embedded
-`image-generator` skill, which is available offline with its evaluation suite.
-
-Codex image generation uses the installed Codex CLI's
-App Server with external tokens over stdin, a fresh ephemeral conversation and
-an isolated, Seatbelt-confined temporary runtime. OAuth credentials refresh
-before each call when expired. The worker cannot read the operator's workspace
-or runtime credentials, and cancellation stops its process group. A completed
-image must pass PNG structure and size checks before it is saved under `documents/images`;
-text responses and failed turns never become images. This path consumes Codex
-subscription limits. Gemini uses its API-key path with API dimension parameters.
-Antigravity uses the installed `agy` CLI with a private
-snapshot of its cached sign-in. A custom image agent and mandatory tool hook allow
-one `generate_image` call and deny other operations. The worker runs in Seatbelt
-with a temporary HOME and workspace; settings, hooks and sign-in state in the
-operator's home are not changed. Only an image in the completed conversation's
-artifact directory is accepted, decoded with resource limits and saved as PNG.
-Cancellation stops the worker's process group. Antigravity uses its Google account
-quota; CLI backends treat requested resolution and aspect ratio as prompt constraints.
+CLI image workers use ephemeral Seatbelt-confined runtimes, isolated homes and
+workspaces; cancellation stops their process groups. Codex receives refreshed
+external tokens over stdin and cannot read workspace/runtime credentials.
+Antigravity uses a private sign-in snapshot and a hook allowing only one image
+generation. Only completed, validated images become PNGs in `documents/images`;
+operator settings and sign-in state stay unchanged. Codex/Antigravity consume
+account quotas and treat dimensions as prompt constraints; Gemini uses API
+dimension parameters. See [routing](crates/agent/src/tools/image_routing.rs),
+[Codex](crates/server/src/codex_images) and
+[Antigravity](crates/server/src/antigravity_images).
 
 ## 6. Operator Control Plane and Safety
 
-RushDino is UI-first for operators.
+The desktop owns routine administration: Projects/Workflows, Agents, automations,
+skills, memory/Knowledge, learning, experiments, Machine, Telegram, metrics
+and settings. The CLI owns headless bootstrap, service control and recovery;
+its kill switch works with the server down. Workflow/session/agent/cron commands
+support app-unavailable operation; `health`, `status` and `doctor` need a server.
+`projects`, `skills`, `config` and `runs` commands give agents the same reach
+over `bash` with signed requests. The bash danger detector asks the user before
+an agent deletes a project or skill, changes a `security` setting, releases the
+kill switch, or resets or uninstalls RushDino.
 
-The desktop app exposes:
+Documented CLI, `/api/commands/v1/*` and agent `command` calls share one catalog,
+versioned envelope and admission path. Per-task Supervisors own Seatbelt
+`exec.process`/`exec.script` domains; unqualified backends return
+`sandbox_unavailable`. Domains reach only their task's commands through fd 3,
+without credentials in environment/arguments. See
+[ADR 0006](docs/adr/0006-headless-runtime-and-agent-command-interface.md).
 
-- Chat with the Dino settings panel, and Plans with node attempts
-- Automations, Agents, Skills, Brain (memory and the knowledge graph) and Learning
-- Experiments, Machine, Channels (Telegram) and Metrics with token analytics
-- Settings, the master switch and the daily spend caps
-
-The `rushdino` CLI is the headless and recovery surface: bootstrap and service
-control (`init`, `configure`, `start`, `stop`, `upgrade`, `downgrade`, `reset`,
-`uninstall`), the kill switch, which works while the server is down, and, when
-the app is unavailable, Plan, session, agent and cron commands. `health`,
-`status` and `doctor` need the running server.
-
-Documented commands (ADR 0006) share one contract catalog in
-`crates/common/src/commands/catalog.json`: `rushdino <scope> <action>`,
-`/api/commands/v1/*` and the agent `command` tool return the same versioned
-envelope through one admission path. `exec.process` and `exec.script` run in
-Seatbelt domains owned by a per-task Supervisor and report `sandbox_unavailable`
-when that backend is not qualified. A domain reaches its own task's commands
-only through the task channel it inherits at fd 3; no task credential is placed
-in its environment or arguments.
-
-Every invocation, execution, script call, artifact,
-reconciliation, task lifecycle and verification change appends a
-cursor-ordered `command_events` row in the same transaction, and projects
-`command`, `script`, `process` and `verification` Spans under the run's
-trace; a check's process Span sits under its verification. Span loss or
-retention never removes these events. The desktop Activity inspector reads
-them after its last cursor. Task credentials cannot read the event feed.
-
-`machine.status` and `machine.usage` back the desktop Machine page and agent
-health reviews; `machine.scan` (a whole-disk walk) and `machine.cleanup` are
-visible to the operator only.
-
-Operators should not need terminal-only knowledge for normal administration.
+Command lifecycle changes append cursor-ordered `command_events` in the same
+transaction and project command/script/process/verification Spans; check
+processes sit under verification. Trace loss/retention cannot erase the journal.
+Activity reads by cursor; task credentials cannot read the feed. `machine.status`
+and `machine.usage` serve app/Agent reviews; disk-wide `machine.scan` and
+`machine.cleanup` are operator-only.
 
 ### Safety
 
-- The master switch (kill switch) is durable, stops autonomous work and the
-  confined execution domains, and can be set from the CLI with the server down.
-- Tool calls and command tasks run without asking. When a TypeSafe key is set, Jev rates every
-  shell command: a risky one waits for the user in a card in Main's chat and the rest run. When
-  Jev cannot answer, a command the rule-based detector flags waits instead (ADR 0017). Agents
-  otherwise ask the user only through `request_user_input` (ADR 0016).
-- The `bash` tool runs under Seatbelt where it is available: it can write only in the agent's
-  workspace, its Project's linked folders, the temp directories and package caches, and cannot touch the
-  runtime's credentials or database; reads and the network stay open. Claude Code runs under the same
-  fence. Where the fence cannot be applied, `/healthz` says so, Settings shows it Off, and every
-  command that is not plainly read-only waits for the user (ADR 0018).
-- Each agent has a tool scope; Main-only tools and tools blocked for Project teams
-  are not delegated.
-- Daily USD caps, global and per Project, apply to priced API-key calls (ADR 0015).
-  Failing automations and Agents are paused automatically.
-- The app starts the server on a loopback port with HMAC authentication and a secret
-  made for that launch; a server without a config file binds to loopback.
-- The security crate holds the HMAC authentication, endpoint rate limits, taint
-  tracking, input validation, the audit log, workspace path confinement and task
-  grants; known secrets are redacted from traces and command output.
+- The durable master switch stops autonomous work and confined domains.
+- Tools and command tasks run directly. Shell commands wait in Main for approval
+  when Jev rates them risky; when Jev cannot answer, the rule-based detector
+  decides. Other questions use
+  `request_user_input` ([ADR 0017](docs/adr/0017-jev-rates-shell-commands.md),
+  [ADR 0016](docs/adr/0016-agents-decide-when-to-ask.md)).
+- `bash` and Claude Code use Seatbelt: writes are confined to the Agent workspace,
+  linked Project folders, temp directories and package caches, excluding runtime
+  credentials/database; reads and network stay open. Without a qualified fence,
+  health/Settings report Off and commands beyond plainly read-only wait for
+  approval ([ADR 0018](docs/adr/0018-shell-commands-run-in-a-seatbelt-fence.md)).
+- Tool scope excludes Main-only and Project-blocked tools from delegation.
+- Global/Project daily USD caps cover priced API-key calls; failing automations
+  and Agents auto-pause ([ADR 0015](docs/adr/0015-api-key-spend-caps-and-budget-awareness.md)).
+- Security owns HMAC auth, rate limits, taint tracking, validation, audit,
+  path confinement and task grants; traces/output redact known secrets.
 
 ### Processes and local state
 
-The app launches `rushdino-server` and `rushdino-supervisor` from its bundle. The
-server listens on a loopback port the app picks, with HMAC authentication and a
-secret made for that launch. `rushdino start` runs the same server headless, on
-port `28847` by default, as a launchd or systemd service. State lives in
-`~/.rushdino` (or `RUSHDINO_HOME`): `config.toml`, `credentials.toml`, the SQLite
-database, the workspace files (`SOUL.md`, `IDENTITY.md`, `USER.md`, `TOOLS.md`,
-`AGENTS.md`, `MEMORY.md`, and daily notes under `memory/daily/`), `agents/`,
-`skills/`, `documents/`, `workspaces/`, `logs/` and `projects/<id>/library/`, the
-managed Library of each Project.
+The app bundles `rushdino-server` and `rushdino-supervisor`, selects a loopback
+port and creates a per-launch HMAC secret. Its server stops with the app.
+`rushdino start` runs the server as a launchd/systemd service, default port
+`28847`, outliving the app. Without config, the server binds loopback. On Linux
+it is a systemd user unit; `start` enables lingering so it survives logout and
+boots without a session.
 
-Provider sign-in starts a short-lived PKCE session on the local server. For
-ChatGPT/Codex, the app binds loopback port `1455` before opening the browser,
-validates the callback state, and sends the accepted callback to the server
-over its authenticated API for token exchange and credential storage. The
-listener closes on completion, cancellation, or timeout. OpenRouter uses the
-same callback receiver on a free loopback port. Claude's hosted callback
-supplies a code the operator pastes into the sign-in sheet.
+State lives in `~/.rushdino` or `RUSHDINO_HOME`: config, separate credentials,
+SQLite, instruction/memory files, Agents, skills, Documents, workspaces, logs
+and each Project's managed `projects/<id>/library/`.
+
+Provider sign-in uses short-lived local PKCE sessions. Codex binds callback
+port `1455` before opening the browser; OpenRouter uses a free loopback port.
+The app validates state, sends accepted callbacks through authenticated API
+for token exchange/storage and closes listeners on completion, cancellation
+or timeout. Claude uses a pasted code. See [OpenRouter](docs/openrouter.md).
 
 ## Reference Architecture
 
 ```text
-Users
-  |
-  +--> Native macOS app      Telegram      rushdino CLI
-          \                    |             /
-           v                   v            v
-            Local server (HTTP + chat WebSocket)
-                       |
-                       v
-            Runtime / Orchestrator ----> Providers (LLM, web, image)
-              |        |        \
-              |        |         +--> Supervisor --> confined exec domains
-              |        |
-              |        +--> Main + Project PMs + Specialist team
-              |
-              +--> Tools / Files / Knowledge / MCP
-              |
-              v
-   SQLite + ~/.rushdino files (audit, policy, state)
+macOS app / Telegram / rushdino CLI
+                |
+       Local HTTP + WebSocket server
+                |
+       Runtime + Workflow dispatcher ---> Providers
+          |        |        |
+          |        |        +--> Supervisor --> confined execution
+          |        +--> Main / shared role specialists
+          +--> Tools / Library / Memory / Knowledge / MCP
+                |
+       SQLite + RUSHDINO_HOME files
 ```
 
 ## Architectural Rules
 
 ### Coherence Over Fragmentation
 
-If a new component makes the system feel like many unrelated bots, it is working against the product.
+Route team results through Main or the PM so the operator receives one coherent voice.
 
 ### Runtime First
 
-Important behavior should be visible as runtime state, not hidden in adapter glue or one-off code paths.
+Make important behavior visible in durable runtime state and events.
 
 ### Memory Is Product State
 
-Shared memory and identity are not secondary storage concerns.
-They are central system architecture.
+Treat identity and shared memory as product state with explicit ownership and refresh rules.
 
 ### Safety Is a Structural Concern
 
-Approvals, policy decisions, and execution scope should be part of the architecture, not bolted on after features are built.
+Put approvals, policy and execution scope in admission and execution contracts.
 
 ### Lean Core
 
-Core should carry the minimum required for:
-
-- continuity
-- orchestration
-- safety
-- operability
-
-Everything else should justify why it belongs in core.
+Core owns continuity, orchestration, safety and operability. Prefer specialists,
+skills, workspace assets or extensions for optional capability.
 
 ## Current Direction
 
-RushDino is a local AI workspace: one outward identity, Main, fronts persistent
-Project PMs and specialist Agents who carry out the user's work across Projects on
-the user's machine. The native macOS app is the operator surface; Telegram and the
-`rushdino` CLI are secondary.
-
-Future runtime, UI, memory and action-surface work should keep that shape.
+Keep runtime, UI, memory and tool changes aligned with persistent Project teams,
+one outward identity and a local desktop operator surface. Library Parts and
+Plugins remain planned; see the [glossary](GLOSSARY.md).

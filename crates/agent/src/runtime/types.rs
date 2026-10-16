@@ -127,6 +127,22 @@ pub struct RunSnapshot {
     pub started_at: Option<String>,
     pub completed_at: Option<String>,
     pub updated_at: String,
+    #[serde(default)]
+    pub parent_session_id: Option<String>,
+    #[serde(default)]
+    pub parent_run_id: Option<String>,
+    #[serde(default)]
+    pub parent_title: Option<String>,
+    #[serde(default)]
+    pub selected_skills: Vec<SelectedSkillProvenance>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SelectedSkillProvenance {
+    pub name: String,
+    pub path: String,
+    pub hash: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

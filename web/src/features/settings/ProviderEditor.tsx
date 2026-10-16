@@ -1,0 +1,165 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import {
+  Field,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from "@/components/ui/native-select";
+import { Modal } from "../../components/Modal";
+import { ErrorNotice } from "../../components/AsyncContent";
+import { settingsApi, settingsKeys } from "./api";
+import type { ProviderProfile } from "./api";
+
+export function ProviderEditor({
+  profile,
+  onClose,
+}: {
+  profile?: ProviderProfile;
+  onClose: () => void;
+}) {
+  const client = useQueryClient();
+  const [kind, setKind] = useState(profile?.provider_kind ?? "ollama");
+  const mutation = useMutation({
+    mutationFn: (form: FormData) => {
+      const baseUrl = String(form.get("base_url")).trim();
+      const apiKey = String(form.get("api_key") ?? "").trim();
+      const input = {
+        name: String(form.get("name")).trim(),
+        auth_method:
+          profile?.auth_method === "oauth"
+            ? "oauth"
+            : kind === "ollama"
+              ? "none"
+              : "apikey",
+        default_model: String(form.get("default_model")).trim(),
+        ...(baseUrl ? { base_url: baseUrl } : {}),
+        ...(apiKey ? { api_key: apiKey } : {}),
+      };
+      return profile
+        ? settingsApi.updateProfile(profile.id, input)
+        : settingsApi.createProfile({ ...input, provider_kind: kind });
+    },
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: settingsKeys.profiles });
+      onClose();
+    },
+  });
+  return (
+    <Modal
+      title={profile ? "Edit provider" : "Add provider"}
+      busy={mutation.isPending}
+      onClose={onClose}
+    >
+      <form
+        className="flex flex-col gap-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          mutation.mutate(new FormData(event.currentTarget));
+        }}
+      >
+        <FieldGroup>
+          <Field>
+            <FieldLabel htmlFor="provider-name">Name</FieldLabel>
+            <Input
+              id="provider-name"
+              name="name"
+              defaultValue={profile?.name}
+              required
+              autoFocus
+            />
+          </Field>
+          <Field data-disabled={!!profile || undefined}>
+            <FieldLabel htmlFor="provider-kind">Provider</FieldLabel>
+            <NativeSelect
+              id="provider-kind"
+              value={kind}
+              onChange={(event) => setKind(event.target.value)}
+              disabled={!!profile}
+            >
+              <NativeSelectOption value="ollama">Ollama</NativeSelectOption>
+              <NativeSelectOption value="openai">OpenAI</NativeSelectOption>
+              <NativeSelectOption value="openrouter">
+                OpenRouter
+              </NativeSelectOption>
+              <NativeSelectOption value="anthropic">
+                Anthropic
+              </NativeSelectOption>
+            </NativeSelect>
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="provider-default-model">
+              Default model
+            </FieldLabel>
+            <Input
+              id="provider-default-model"
+              name="default_model"
+              defaultValue={profile?.default_model}
+              required
+              placeholder={kind === "ollama" ? "llama3.2" : "Model ID"}
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="provider-base-url">Base URL</FieldLabel>
+            <Input
+              id="provider-base-url"
+              name="base_url"
+              type="url"
+              defaultValue={profile?.base_url ?? ""}
+              placeholder={
+                kind === "ollama"
+                  ? "http://localhost:11434"
+                  : "Provider default"
+              }
+            />
+          </Field>
+          {kind !== "ollama" && profile?.auth_method !== "oauth" ? (
+            <Field>
+              <FieldLabel htmlFor="provider-api-key">API key</FieldLabel>
+              <Input
+                id="provider-api-key"
+                name="api_key"
+                type="password"
+                autoComplete="new-password"
+                required={!profile}
+                placeholder={
+                  profile
+                    ? "Leave blank to keep the existing key"
+                    : "Provider API key"
+                }
+              />
+              <FieldDescription>
+                Stored in credentials.toml on the local server.
+              </FieldDescription>
+            </Field>
+          ) : null}
+          {profile?.auth_method === "oauth" ? (
+            <FieldDescription>
+              This profile uses its existing OAuth connection.
+            </FieldDescription>
+          ) : null}
+        </FieldGroup>
+        <ErrorNotice error={mutation.error} />
+        <div className="flex justify-end gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            disabled={mutation.isPending}
+            onClick={onClose}
+          >
+            Cancel
+          </Button>
+          <Button type="submit" disabled={mutation.isPending}>
+            {mutation.isPending ? "Saving…" : "Save provider"}
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}

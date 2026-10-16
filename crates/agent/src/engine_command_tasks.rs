@@ -25,6 +25,7 @@ impl crate::engine::AgentEngine {
             conn,
             run_id,
             AssistantRunParams {
+                selected_skills: &[],
                 session_id: &format!("task-{task_id}"),
                 conversation_id,
                 title: title_from(input),
@@ -35,6 +36,8 @@ impl crate::engine::AgentEngine {
                 origin: RunOriginMetadata {
                     source: Some("command_task".to_owned()),
                 },
+                parent_session_id: None,
+                parent_run_id: None,
             },
         )
         .await

@@ -8,7 +8,7 @@ extension AppStore {
         if selectedProjectID != id {
             selectedProjectID = id
             projectDetail = nil
-            projectPlans = []
+            projectWorkflows = []
         }
         Task {
             await loadProjectDetail(id)
@@ -32,7 +32,7 @@ extension AppStore {
                     selection = .workspace(.chat)
                     selectedProjectID = nil
                     projectDetail = nil
-                    projectPlans = []
+                    projectWorkflows = []
                 }
             }
         } catch {
@@ -56,23 +56,17 @@ extension AppStore {
                   case .project(let currentID) = selection,
                   currentID == id else { return }
             projectDetail = detail
-            projectPlans = detail.plans
+            projectWorkflows = detail.workflows
             projectDetailLoading = false
             projectError = nil
             let current = { !Task.isCancelled && requestID == self.projectDetailRequestID && self.selection == .project(id) }
             if let specs = try? await api.getSpecs(projectID: id), current() { projectSpecs[id] = specs }
-            if let pins = try? await api.getPins(projectID: id), current() { projectPins[id] = pins }
             if let uploads = try? await api.getUploads(projectID: id), current() { projectUploads[id] = uploads }
         } catch {
             guard !Task.isCancelled, requestID == projectDetailRequestID else { return }
             projectDetailLoading = false
             projectError = "Could not load project details."
         }
-    }
-
-    func refreshProjectPins(_ id: String) async throws {
-        guard let api else { return }
-        projectPins[id] = try await api.getPins(projectID: id)
     }
 
     func refreshProjectUploads(_ id: String) async throws {
@@ -95,11 +89,6 @@ extension AppStore {
             projectCommandPending = false
             await loadProjects()
             openProject(created.id)
-            await startProjectAction(
-                created,
-                prompt: "Initialize the assigned Project Manager for this Project. Read the Project instructions, folders, and Library, then report when you are ready.",
-                title: "Initialize \(created.name) PM"
-            )
             return created
         } catch {
             projectCommandPending = false
@@ -138,11 +127,10 @@ extension AppStore {
             if selectedProjectID == id {
                 selectedProjectID = nil
                 projectDetail = nil
-                projectPlans = []
+                projectWorkflows = []
                 selection = .workspace(.chat)
             }
             projectSpecs[id] = nil
-            projectPins[id] = nil
             projectUploads[id] = nil
             await loadProjects()
             return true
@@ -154,35 +142,35 @@ extension AppStore {
     }
 
     @discardableResult
-    func linkPlanToProject(projectID: String, planID: String) async -> Bool {
+    func linkWorkflowToProject(projectID: String, workflowID: String) async -> Bool {
         guard let api else { return false }
         projectCommandPending = true
         do {
-            try await api.linkProjectPlan(projectID: projectID, planID: planID)
+            try await api.linkProjectWorkflow(projectID: projectID, workflowID: workflowID)
             projectCommandPending = false
             await loadProjectDetail(projectID)
             await loadProjects()
             return true
         } catch {
             projectCommandPending = false
-            projectError = "Failed to link plan: \(error.localizedDescription)"
+            projectError = "Failed to link workflow: \(error.localizedDescription)"
             return false
         }
     }
 
     @discardableResult
-    func unlinkPlanFromProject(projectID: String, planID: String) async -> Bool {
+    func unlinkWorkflowFromProject(projectID: String, workflowID: String) async -> Bool {
         guard let api else { return false }
         projectCommandPending = true
         do {
-            try await api.unlinkProjectPlan(projectID: projectID, planID: planID)
+            try await api.unlinkProjectWorkflow(projectID: projectID, workflowID: workflowID)
             projectCommandPending = false
             await loadProjectDetail(projectID)
             await loadProjects()
             return true
         } catch {
             projectCommandPending = false
-            projectError = "Failed to unlink plan: \(error.localizedDescription)"
+            projectError = "Failed to unlink workflow: \(error.localizedDescription)"
             return false
         }
     }
@@ -223,5 +211,21 @@ extension AppStore {
 
     func dismissProjectError() {
         projectError = nil
+    }
+
+    func isGeneratingSpecs(for project: ProjectSummary) -> Bool {
+        isGeneratingSpecs(projectID: project.id, projectName: project.name)
+    }
+
+    func isGeneratingSpecs(projectID: String, projectName: String? = nil) -> Bool {
+        let inBackgroundRuns = backgroundRuns.contains { run in
+            run.isGeneratingSpecs && run.targetsProject(id: projectID, name: projectName)
+        }
+        if inBackgroundRuns { return true }
+
+        if let activity = projectDetail?.activity, selectedProjectID == projectID {
+            return activity.contains { $0.isGeneratingSpecs }
+        }
+        return false
     }
 }

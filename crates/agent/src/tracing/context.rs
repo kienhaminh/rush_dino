@@ -17,7 +17,7 @@ use super::{
 #[derive(Debug, Clone, Default)]
 pub struct Attribution {
     pub conversation_id: Option<String>,
-    pub plan_id: Option<String>,
+    pub workflow_id: Option<String>,
     pub node_attempt_id: Option<String>,
     pub cron_job_id: Option<String>,
     pub project_id: Option<String>,
@@ -53,7 +53,7 @@ impl Attribution {
     fn overlay(&self, other: Attribution) -> Attribution {
         Attribution {
             conversation_id: other.conversation_id.or(self.conversation_id.clone()),
-            plan_id: other.plan_id.or(self.plan_id.clone()),
+            workflow_id: other.workflow_id.or(self.workflow_id.clone()),
             node_attempt_id: other.node_attempt_id.or(self.node_attempt_id.clone()),
             cron_job_id: other.cron_job_id.or(self.cron_job_id.clone()),
             project_id: other.project_id.or(self.project_id.clone()),
@@ -155,7 +155,7 @@ impl TraceContext {
         )
     }
 
-    /// Handle to a span recorded earlier, e.g. a Plan run that outlives one dispatch.
+    /// Handle to a span recorded earlier, e.g. a Workflow run that outlives one dispatch.
     pub fn attach(
         store: Arc<TraceStore>,
         trace_id: impl Into<String>,
@@ -238,7 +238,7 @@ impl TraceContext {
             name: start.name.to_owned(),
             status: SpanStatus::Running,
             conversation_id: attribution.conversation_id.clone(),
-            plan_id: attribution.plan_id.clone(),
+            workflow_id: attribution.workflow_id.clone(),
             node_attempt_id: attribution.node_attempt_id.clone(),
             cron_job_id: attribution.cron_job_id.clone(),
             project_id: attribution.project_id.clone(),
@@ -293,7 +293,7 @@ impl TraceContext {
             name: name.to_owned(),
             status,
             conversation_id: attribution.conversation_id,
-            plan_id: attribution.plan_id,
+            workflow_id: attribution.workflow_id,
             node_attempt_id: attribution.node_attempt_id,
             cron_job_id: attribution.cron_job_id,
             project_id: attribution.project_id,

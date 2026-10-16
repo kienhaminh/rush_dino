@@ -72,11 +72,11 @@ pub async fn run_cron_job(
     State(state): State<AppState>,
 ) -> Result<Json<serde_json::Value>> {
     let engine = state.engine()?;
-    let (job, session_id, plan_id) = engine.run_cron_job(&id, "manual").await?;
+    let (job, session_id, workflow_id) = engine.run_cron_job(&id, "manual").await?;
     Ok(Json(serde_json::json!({
         "job": job,
         "sessionId": session_id,
-        "planId": plan_id,
+        "workflowId": workflow_id,
     })))
 }
 

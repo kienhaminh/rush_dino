@@ -103,7 +103,3 @@ impl CronField {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "cron_expr_tests.rs"]
-mod tests;

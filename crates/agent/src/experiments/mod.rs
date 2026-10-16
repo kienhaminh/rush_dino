@@ -11,6 +11,10 @@ pub mod trial_tools;
 mod trials;
 mod verdicts;
 
+#[cfg(test)]
+#[path = "mod_tests.rs"]
+mod tests;
+
 use rushdino_common::digest::sha256_hex;
 use serde::{Deserialize, Serialize};
 
@@ -29,8 +33,14 @@ pub(crate) use trial_home::TrialHome;
 pub use trials::{Trial, TrialInput, TrialStore};
 pub use verdicts::{Judgement, Verdict, VerdictRequest};
 
-/// Tools ADR 0007 blocks in Trials.
-pub const TRIAL_BLOCKED_TOOLS: [&str; 3] = ["coding_agent", "image", "request_user_input"];
+/// Trials cannot invoke external operators or read skills outside their frozen subset.
+pub const TRIAL_BLOCKED_TOOLS: [&str; 5] = [
+    "coding_agent",
+    "image",
+    "request_user_input",
+    "skill_search",
+    "skill_load",
+];
 
 pub const CODE_TOOL_BLOCKED: &str = "variant_tool_blocked";
 pub const CODE_UNKNOWN_REFERENCE: &str = "variant_unknown_reference";
@@ -115,10 +125,50 @@ pub struct VariantSpec {
     pub model: VariantModel,
     pub prompt: PromptOverrides,
     /// Sorted, deduplicated.
+    #[serde(deserialize_with = "normalize_legacy_skill_names")]
     pub skills: Vec<String>,
+    #[serde(deserialize_with = "normalize_legacy_tool_names")]
     pub tools: Vec<String>,
     pub agents: Vec<String>,
     pub compaction: CompactionSettings,
+}
+
+fn normalize_legacy_tool_names<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let tools = Vec::<String>::deserialize(deserializer)?;
+    Ok(tools
+        .into_iter()
+        .map(|tool| {
+            if tool == "plan" {
+                "workflow".to_owned()
+            } else {
+                tool
+            }
+        })
+        .collect())
+}
+
+fn normalize_legacy_skill_names<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let skills = Vec::<String>::deserialize(deserializer)?;
+    Ok(skills
+        .into_iter()
+        .map(|skill| {
+            if skill == "plan-orchestration" {
+                "workflow-orchestration".to_owned()
+            } else {
+                skill
+            }
+        })
+        .collect())
 }
 
 impl VariantSpec {

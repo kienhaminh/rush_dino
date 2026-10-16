@@ -1,4 +1,4 @@
-//! Epochs: prompt snapshots a conversation or Plan run keeps until a boundary.
+//! Epochs: prompt snapshots a conversation or Workflow run keeps until a boundary.
 pub mod diff;
 mod learning;
 pub mod retention;
@@ -58,18 +58,17 @@ pub(crate) async fn prompt_snapshot(
     agents: Vec<AgentTemplate>,
     variant: PromptVariant,
 ) -> EpochSnapshot {
-    let skills = resolve_skills_for_prompt(skill_manager).await;
+    let tool_defs = session_ctx.active_definitions();
+    let skills = if tool_defs.iter().any(|tool| tool.name == "skill_search") {
+        Vec::new()
+    } else {
+        resolve_skills_for_prompt(skill_manager).await
+    };
     let index = match variant {
         PromptVariant::Operator => agents.as_slice(),
         PromptVariant::AgentTurn => &[],
     };
-    let params = system_prompt_params(
-        config,
-        memory,
-        skills,
-        session_ctx.active_definitions(),
-        index,
-    );
+    let params = system_prompt_params(config, memory, skills, tool_defs, index);
     EpochSnapshot::build(params, agents)
 }
 
@@ -77,6 +76,12 @@ pub(crate) async fn prompt_snapshot(
 pub struct EpochAgent {
     pub name: String,
     pub system_prompt: String,
+    /// Frozen tool allowlist. For an unrestricted global agent this is the
+    /// complete tool set available when the Epoch was captured. `None` marks
+    /// an older snapshot that did not record capabilities and is unsafe for
+    /// Workflow sessions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,11 +95,34 @@ pub struct EpochSnapshot {
 impl EpochSnapshot {
     pub(crate) fn build(params: SystemPromptParams, agents: Vec<AgentTemplate>) -> Self {
         let tool_digest = tool_digest(&params.tool_defs);
+        let mut available_tools = params
+            .tool_defs
+            .iter()
+            .map(|definition| definition.name.clone())
+            .collect::<Vec<_>>();
+        available_tools.sort();
+        available_tools.dedup();
         let mut agents: Vec<EpochAgent> = agents
             .into_iter()
-            .map(|agent| EpochAgent {
-                name: agent.name,
-                system_prompt: agent.system_prompt,
+            .map(|agent| {
+                let mut configured_tools = agent
+                    .tools
+                    .unwrap_or_default()
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|tool| !tool.is_empty())
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>();
+                if configured_tools.is_empty() {
+                    configured_tools.clone_from(&available_tools);
+                }
+                configured_tools.sort();
+                configured_tools.dedup();
+                EpochAgent {
+                    name: agent.name,
+                    system_prompt: agent.system_prompt,
+                    tools: Some(configured_tools),
+                }
             })
             .collect();
         agents.sort_by(|a, b| a.name.cmp(&b.name));
@@ -143,6 +171,19 @@ impl Epoch {
         self.agent_prompt(name)
             .ok_or_else(|| AppError::Validation(format!("agent_not_in_epoch: {name}")))
     }
+
+    /// Return the frozen agent tool allowlist. Legacy Epochs did not store
+    /// capabilities, so callers that execute tools must fail closed there.
+    pub fn require_agent_tools(&self, name: &str) -> Result<&[String]> {
+        self.snapshot
+            .agents
+            .iter()
+            .find(|agent| agent.name == name)
+            .ok_or_else(|| AppError::Validation(format!("agent_not_in_epoch: {name}")))?
+            .tools
+            .as_deref()
+            .ok_or_else(|| AppError::Validation(format!("agent_tools_not_in_epoch: {name}")))
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -170,11 +211,4 @@ pub fn history_ids(messages: &[Message]) -> Vec<String> {
         .filter(|m| m.role != Role::System && m.is_ephemeral != Some(true))
         .map(|m| m.id.clone())
         .collect()
-}
-
-/// Compaction replaced part of the history the request started with.
-pub fn history_compacted(history_ids: &[String], after: &[Message]) -> bool {
-    history_ids
-        .iter()
-        .any(|id| !after.iter().any(|m| &m.id == id))
 }

@@ -59,7 +59,7 @@ fn group_indices(messages: &[Message]) -> Vec<(usize, usize)> {
 
 /// Compact the oldest message groups into a summary exchange.
 ///
-/// - The system prompt group (index 0) is always kept verbatim.
+/// - The system prompt and leading ephemeral context are kept verbatim.
 /// - The most-recent groups that fit within `keep_recent * max_tokens` are kept verbatim,
 ///   and always the latest group.
 /// - Groups in between are summarised into a synthetic `[User] Compacted history` /
@@ -72,16 +72,20 @@ pub async fn compact_messages(
     ratios: &CompactionConfig,
 ) -> Vec<Message> {
     let groups = group_indices(&messages);
+    let prefix_groups = groups
+        .iter()
+        .take_while(|(start, _)| *start == 0 || messages[*start].is_ephemeral == Some(true))
+        .count();
 
-    if groups.len() <= 2 {
-        return messages; // system + at most one other group — nothing to compact
+    if groups.len() <= prefix_groups + 1 {
+        return messages;
     }
 
     let keep_budget = (max_tokens as f64 * ratios.keep_recent) as usize;
     let mut used = 0usize;
     let mut keep_count = 0usize;
 
-    for &(start, end) in groups[1..].iter().rev() {
+    for &(start, end) in groups[prefix_groups..].iter().rev() {
         let cost: usize = messages[start..end]
             .iter()
             .map(|m| estimate_tokens(&m.content))
@@ -94,12 +98,12 @@ pub async fn compact_messages(
     }
 
     let compact_end_group = groups.len().saturating_sub(keep_count);
-    if compact_end_group <= 1 {
+    if compact_end_group <= prefix_groups {
         return messages; // Everything fits in the keep budget
     }
 
-    let sys_end = groups[0].1;
-    let compact_start = groups[1].0;
+    let prefix_end = groups[prefix_groups - 1].1;
+    let compact_start = groups[prefix_groups].0;
     let keep_start = groups[compact_end_group].0;
 
     let to_compact = &messages[compact_start..keep_start];
@@ -121,7 +125,7 @@ pub async fn compact_messages(
         "conversation history compacted"
     );
 
-    let mut result = messages[..sys_end].to_vec();
+    let mut result = messages[..prefix_end].to_vec();
     result.extend(summary_pair(&summary));
     result.extend_from_slice(&messages[keep_start..]);
     result

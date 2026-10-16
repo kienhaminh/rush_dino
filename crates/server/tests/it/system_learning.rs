@@ -204,6 +204,13 @@ async fn reviewed_lessons_reach_next_main_epoch_and_workers_then_revoke() {
         lessons.push(lesson);
     }
     tokio::time::sleep(std::time::Duration::from_millis(550)).await;
+    let pending = api.get("/api/conversations/desktop").await;
+    assert_eq!(pending["epochId"], before_id);
+    assert_eq!(pending["pendingChanges"], true);
+    rushdino_agent::conversation::ConversationManager::new(std::sync::Arc::new(pool.clone()))
+        .reset_conversation("desktop")
+        .await
+        .unwrap();
     let (approved_id, approved, agents) = turn(&api, &pool).await;
     assert_ne!(approved_id, before_id);
     assert!(approved["learning"].as_str().unwrap().contains(TOOL_LESSON));
@@ -234,6 +241,13 @@ async fn reviewed_lessons_reach_next_main_epoch_and_workers_then_revoke() {
         assert!(revoked["revokedAt"].is_string());
     }
     tokio::time::sleep(std::time::Duration::from_millis(550)).await;
+    let pending = api.get("/api/conversations/desktop").await;
+    assert_eq!(pending["epochId"], approved_id);
+    assert_eq!(pending["pendingChanges"], true);
+    rushdino_agent::conversation::ConversationManager::new(std::sync::Arc::new(pool.clone()))
+        .reset_conversation("desktop")
+        .await
+        .unwrap();
     let (revoked_id, revoked, revoked_agents) = turn(&api, &pool).await;
     assert_ne!(revoked_id, approved_id);
     assert!(!revoked.to_string().contains(TOOL_LESSON));

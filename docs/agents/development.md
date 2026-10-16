@@ -28,5 +28,6 @@
 
 ## Focused development tools
 
+- Use Bun for the `web/` and `landing/` TypeScript projects: install with `bun install --frozen-lockfile` inside the project, and run package scripts with `bun run <script>`. Run a standalone TypeScript source with `bun run path/to/file.ts`.
 - For changes affecting boot time, memory, or turn latency, run `python3 scripts/benchmark.py` before and after, then compare with `--compare <earlier results.json>`. It uses a disposable home and mock LLM.
 - For macOS live development, `./scripts/dev-watch.sh` rebuilds and reloads when `macos/Sources` changes.

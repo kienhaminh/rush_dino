@@ -391,12 +391,16 @@ impl crate::engine::AgentEngine {
             Arc::new(cron_list_tool(home.cron.clone())),
             Arc::new(cron_manage_tool(
                 home.cron.clone(),
-                Arc::new(crate::safety::AutoPause::new(
-                    (*home.pool).clone(),
-                    self.safety.auto_pause.threshold(),
-                )),
+                Arc::new(crate::safety::Safety {
+                    kill_switch: self.safety.kill_switch.clone(),
+                    auto_pause: Arc::new(crate::safety::AutoPause::new(
+                        (*home.pool).clone(),
+                        self.safety.auto_pause.threshold(),
+                    )),
+                }),
+                self.spend.clone(),
                 turn,
-                self.plan_broker.clone(),
+                self.workflow_broker.clone(),
             )),
             Arc::new(SessionManageTool::new(home.conversation.clone())),
         ];

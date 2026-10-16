@@ -1,0 +1,424 @@
+use crate::orchestration::workflow_store::WorkflowStore;
+use rushdino_common::orchestration::{WorkflowGraph, WorkflowGraphCapability, WorkflowNode};
+use serde_json::{json, Value};
+use sqlx::SqlitePool;
+use tempfile::TempDir;
+
+use super::super::{GraphAction, GraphAdmission, GraphCommand};
+
+const CONVERSATION: &str = "conversation-a";
+const OWNER: &str = "owner-a";
+
+async fn setup() -> (TempDir, SqlitePool, WorkflowStore) {
+    let home = tempfile::tempdir().unwrap();
+    let pool = rushdino_common::db::init_pool(&home.path().join("delivery.db"))
+        .await
+        .unwrap();
+    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let at = crate::orchestration::workflow_store::now_rfc3339_millis();
+    sqlx::query("INSERT INTO conversations (id,title,kind,owner_id,source,created_at,updated_at) VALUES (?,?,'user',?,'desktop',?,?)")
+        .bind(CONVERSATION)
+        .bind("Workflow delivery test")
+        .bind(OWNER)
+        .bind(&at)
+        .bind(&at)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let store = WorkflowStore::new(pool.clone());
+    (home, pool, store)
+}
+
+fn graph(objective: impl Into<String>) -> WorkflowGraph {
+    WorkflowGraph {
+        input: json!({}),
+        input_schema: None,
+        edges: Vec::new(),
+        schema_version: 2,
+        objective: objective.into(),
+        criteria: vec![
+            "Mention the provided source".into(),
+            "Reach a supported conclusion".into(),
+        ],
+        max_concurrency: 1,
+        specs: Vec::new(),
+        nodes: vec![WorkflowNode {
+            function: None,
+            input_schema: None,
+            output_schema: None,
+            arguments: json!({}),
+            id: "collect".into(),
+            capability: WorkflowGraphCapability::Agent,
+            agent_id: None,
+            instructions: "Collect the supplied source details.".into(),
+            depends_on: Vec::new(),
+            inputs: Vec::new(),
+            outputs: vec!["source-notes".into()],
+            timeout_seconds: 120,
+            max_attempts: 2,
+            covers: Vec::new(),
+        }],
+    }
+}
+
+async fn create_and_start(store: &WorkflowStore, objective: impl Into<String>) -> String {
+    let work = format!("work_{}", uuid::Uuid::new_v4());
+    let create = GraphCommand {
+        action: GraphAction::Create,
+        command_id: uuid::Uuid::new_v4().to_string(),
+        expected_version: 0,
+        graph: Some(graph(objective)),
+        reason: None,
+    };
+    let created = store
+        .graph_command(
+            OWNER,
+            &work,
+            &create,
+            Some(GraphAdmission {
+                conversation_id: CONVERSATION,
+                source_run_id: Some("source-run"),
+                provider_profile_id: "provider-a",
+                model: "model-a",
+            }),
+            None,
+        )
+        .await
+        .unwrap();
+    transition(
+        store,
+        &work,
+        GraphAction::Start,
+        created["workflowVersion"].clone(),
+    )
+    .await;
+    work
+}
+
+async fn transition(store: &WorkflowStore, work: &str, action: GraphAction, version: Value) {
+    let command = GraphCommand {
+        action,
+        command_id: uuid::Uuid::new_v4().to_string(),
+        expected_version: version.as_u64().unwrap(),
+        graph: None,
+        reason: None,
+    };
+    store
+        .graph_command(OWNER, work, &command, None, None)
+        .await
+        .unwrap();
+}
+
+async fn claim(store: &WorkflowStore) -> crate::orchestration::workflow_store::graph::GraphLaunch {
+    let candidate = store
+        .graph_ready(&std::collections::HashSet::new())
+        .await
+        .unwrap()
+        .unwrap();
+    store.graph_claim(candidate, None).await.unwrap().unwrap()
+}
+
+async fn finish_with_verdict(store: &WorkflowStore, work: &str, verdict: Value) {
+    let collect = claim(store).await;
+    assert_eq!(collect.node.id, "collect");
+    store
+        .graph_finish(
+            &collect,
+            Ok(("The source provides useful notes.".into(), Some((10, 0)))),
+            false,
+        )
+        .await
+        .unwrap();
+    let verify = claim(store).await;
+    assert_eq!(verify.node.id, "__verify");
+    store
+        .graph_finish(&verify, Ok((verdict.to_string(), Some((10, 0)))), false)
+        .await
+        .unwrap();
+    assert_eq!(
+        store.graph_get(OWNER, work).await.unwrap()["state"],
+        "completed"
+    );
+}
+
+async fn content_for(frames: &[Value], work: &str) -> String {
+    frames
+        .iter()
+        .find(|frame| frame["workflow_id"] == work)
+        .unwrap()["content"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[tokio::test]
+async fn failed_verification_delivery_explains_the_summary_and_unmet_criterion() {
+    let (_home, pool, store) = setup().await;
+    let work = create_and_start(&store, "Prepare a source summary").await;
+    assert!(store.graph_publish().await.unwrap().is_empty());
+    let collect = claim(&store).await;
+    store
+        .graph_finish(
+            &collect,
+            Ok(("The source provides useful notes.".into(), Some((10, 0)))),
+            false,
+        )
+        .await
+        .unwrap();
+    let verify = claim(&store).await;
+    let mut summary =
+        "The evidence supports the source description but not the conclusion.".to_owned();
+    summary.push_str(&" Additional review detail.".repeat(100));
+    let verdict = json!({
+        "passed": false,
+        "summary": summary,
+        "criteria": [
+            {"criterion": "Mention the provided source", "passed": true, "evidence": [{"nodeId":"collect","quote":"useful notes"}]},
+            {"criterion": "Reach a supported conclusion", "passed": false, "evidence": []}
+        ]
+    });
+    store
+        .graph_finish(&verify, Ok((verdict.to_string(), Some((10, 0)))), false)
+        .await
+        .unwrap();
+    let status: String = sqlx::query_scalar(
+        "SELECT status FROM workflow_attempts WHERE work_id=? AND node_id='__verify' ORDER BY ordinal ASC LIMIT 1",
+    )
+    .bind(&work)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(status, "failed");
+
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let failed = store.graph_get(OWNER, &work).await.unwrap();
+    transition(
+        &store,
+        &work,
+        GraphAction::Retry,
+        failed["workflowVersion"].clone(),
+    )
+    .await;
+    let retry = claim(&store).await;
+    assert_eq!(retry.node.id, "__verify");
+    let retry_summary = "The retry confirmed both criteria.";
+    let retry_verdict = json!({
+        "passed": true,
+        "summary": retry_summary,
+        "criteria": [
+            {"criterion": "Mention the provided source", "passed": true, "evidence": [{"nodeId":"collect","quote":"useful notes"}]},
+            {"criterion": "Reach a supported conclusion", "passed": true, "evidence": [{"nodeId":"collect","quote":"useful notes"}]}
+        ]
+    });
+    store
+        .graph_finish(
+            &retry,
+            Ok((retry_verdict.to_string(), Some((10, 0)))),
+            false,
+        )
+        .await
+        .unwrap();
+
+    let frames = store.graph_publish().await.unwrap();
+    assert_eq!(frames.len(), 2);
+    let content = content_for(&frames, &work).await;
+    assert!(content.contains("[Prepare a source summary](rushdino://workflows/"));
+    assert!(
+        content.contains("The evidence supports the source description"),
+        "{content}"
+    );
+    assert!(content.contains("Reach a supported conclusion"));
+    assert!(content.contains("could not confirm success"));
+    assert!(!content.contains("Status:"));
+    assert!(!content.contains("node_failed"));
+    assert!(!content.contains("verification_failed"));
+    assert!(content.chars().count() < 1_200, "{content}");
+    let completed_content = frames
+        .iter()
+        .map(|frame| frame["content"].as_str().unwrap())
+        .find(|content| content.contains("completed successfully"))
+        .unwrap();
+    assert!(completed_content.contains(retry_summary));
+}
+
+#[tokio::test]
+async fn completed_verification_summary_is_delivered_once_without_mutating_events() {
+    let (_home, pool, store) = setup().await;
+    let work = create_and_start(&store, "Prepare a verified summary").await;
+    let verdict = json!({
+        "passed": true,
+        "summary": "Both criteria are supported by cited source notes.",
+        "criteria": [
+            {"criterion": "Mention the provided source", "passed": true, "evidence": [{"nodeId":"collect","quote":"useful notes"}]},
+            {"criterion": "Reach a supported conclusion", "passed": true, "evidence": [{"nodeId":"collect","quote":"useful notes"}]}
+        ]
+    });
+    finish_with_verdict(&store, &work, verdict).await;
+    let event_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM work_events WHERE work_id=?")
+        .bind(&work)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+
+    let frames = store.graph_publish().await.unwrap();
+    let content = content_for(&frames, &work).await;
+    assert!(content.contains("completed successfully"));
+    assert!(content.contains("Both criteria are supported by cited source notes."));
+    assert!(store.graph_publish().await.unwrap().is_empty());
+
+    let after_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM work_events WHERE work_id=?")
+        .bind(&work)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let receipts: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM workflow_result_messages WHERE work_id=?")
+            .bind(&work)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let transcript_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM messages WHERE conversation_id=? AND id LIKE 'plan-result-%'",
+    )
+    .bind(CONVERSATION)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(event_count, after_count);
+    assert_eq!(receipts, 1);
+    assert_eq!(transcript_count, 1);
+}
+
+#[tokio::test]
+async fn long_legacy_objective_is_a_short_safe_markdown_link_label() {
+    let (_home, _pool, store) = setup().await;
+    let objective = format!("[legacy] \\\n{}", "word ".repeat(40));
+    let work = create_and_start(&store, objective).await;
+    let failed_node = claim(&store).await;
+    store
+        .graph_finish(&failed_node, Err("private provider detail".into()), false)
+        .await
+        .unwrap();
+    let frames = store.graph_publish().await.unwrap();
+    let content = content_for(&frames, &work).await;
+    let link_end = content.find("](rushdino://workflows/").unwrap();
+    let label = &content[1..link_end];
+    assert!(label.chars().count() <= 60, "{label}");
+    assert!(!label.contains('\n'));
+    assert!(
+        !label
+            .chars()
+            .any(|character| matches!(character, '[' | ']' | '\\' | '*' | '_' | '`' | '~')),
+        "{label}"
+    );
+    assert!(label.starts_with("legacy word"), "{label}");
+    assert!(
+        label.ends_with("word…"),
+        "truncation should stop at a word boundary: {label}"
+    );
+    assert!(!content.contains("private provider detail"));
+}
+
+#[tokio::test]
+async fn missing_or_malformed_verifier_output_uses_a_safe_failure_explanation() {
+    let (_home, _pool, store) = setup().await;
+
+    let missing_work = create_and_start(&store, "Workflow without verifier output").await;
+    let collect = claim(&store).await;
+    store
+        .graph_finish(&collect, Err("PRIVATE_PROVIDER_ERROR".into()), false)
+        .await
+        .unwrap();
+
+    let malformed_work = create_and_start(&store, "Workflow with malformed verifier output").await;
+    let collect = claim(&store).await;
+    store
+        .graph_finish(
+            &collect,
+            Ok(("The source provides useful notes.".into(), Some((10, 0)))),
+            false,
+        )
+        .await
+        .unwrap();
+    let verify = claim(&store).await;
+    store
+        .graph_finish(
+            &verify,
+            Ok(("PRIVATE_MALFORMED_VERIFIER_OUTPUT".into(), Some((10, 0)))),
+            false,
+        )
+        .await
+        .unwrap();
+
+    let frames = store.graph_publish().await.unwrap();
+    for work in [&missing_work, &malformed_work] {
+        let content = content_for(&frames, work).await;
+        assert!(content.contains("did not complete successfully"));
+        assert!(content.contains("Open the workflow to review what happened"));
+        assert!(content.contains(&format!("rushdino://workflows/{work}")));
+        assert!(!content.contains("PRIVATE_"));
+        assert!(!content.contains("node_failed"));
+        assert!(!content.contains("verification_failed"));
+    }
+}
+
+#[tokio::test]
+async fn delete_before_delivery_skips_workflow_receipt_and_keeps_existing_chat() {
+    let (_home, pool, store) = setup().await;
+    let work = create_and_start(&store, "Keep the source conversation").await;
+    let verdict = json!({
+        "passed": true,
+        "summary": "The source supports the conclusion.",
+        "criteria": [
+            {"criterion": "Mention the provided source", "passed": true, "evidence": [{"nodeId":"collect","quote":"useful notes"}]},
+            {"criterion": "Reach a supported conclusion", "passed": true, "evidence": [{"nodeId":"collect","quote":"useful notes"}]}
+        ]
+    });
+    finish_with_verdict(&store, &work, verdict).await;
+
+    sqlx::query(
+        "INSERT INTO messages (id,conversation_id,role,content,created_at) \
+         VALUES ('existing-chat',?,'user','Retain this conversation message','now')",
+    )
+    .bind(CONVERSATION)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let pending_terminal_event: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM work_events e \
+         WHERE e.work_id=? AND e.event_type='workflow_state' \
+           AND json_extract(e.payload_json,'$.state')='completed' \
+           AND NOT EXISTS (SELECT 1 FROM workflow_result_messages r \
+                           WHERE r.work_id=e.work_id AND r.event_cursor=e.cursor)",
+    )
+    .bind(&work)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(pending_terminal_event, 1);
+
+    let detail = store.graph_get(OWNER, &work).await.unwrap();
+    store
+        .graph_delete(OWNER, &work, detail["workflowVersion"].as_u64().unwrap())
+        .await
+        .unwrap();
+
+    assert!(store.graph_publish().await.unwrap().is_empty());
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM messages WHERE id='existing-chat'")
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM messages WHERE id LIKE 'plan-result-%' AND conversation_id=?",
+        )
+        .bind(CONVERSATION)
+        .fetch_one(&pool)
+        .await
+        .unwrap(),
+        0
+    );
+}

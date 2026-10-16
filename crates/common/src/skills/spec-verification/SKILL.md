@@ -1,24 +1,24 @@
 ---
 name: spec-verification
-description: Bind a Plan to the approved Spec revisions it implements and check the result against their acceptance criteria. Use when building a Plan in a Project with approved Specs, and when a Run fails a Spec criterion or raises Spec drift.
+description: Bind a Workflow to the approved Spec revisions it implements and check the result against their acceptance criteria. Use when building a Workflow in a Project with approved Specs, and when a Run fails a Spec criterion or raises Spec drift.
 metadata:
   author: RushDino
   version: "1"
-  audience: pm
-allowed-tools: spec plan read library_search
+  audience: main
+allowed-tools: spec workflow read library_search
 ---
 
 # Spec verification
 
-A Plan that implements a Spec declares it, covers its criteria, and is verified against them. Admission enforces the shape; this skill is how to pass it on the first try.
+A Workflow that implements a Spec declares it, covers its criteria, and is verified against them. Admission enforces the shape; this skill is how to pass it on the first try.
 
-## Bind the Plan
+## Bind the Workflow
 
 1. `spec` `get` each Spec the request touches and note its approved revision number and criteria ids.
-2. In the Plan graph, list each one under `specs`: `{"slug": "login", "revision": 2, "outOfScope": ["AC-3"]}`. `outOfScope` names the criteria this Plan deliberately leaves alone.
+2. In the Workflow graph, list each one under `specs`: `{"slug": "login", "revision": 2, "outOfScope": ["AC-3"]}`. `outOfScope` names the criteria this Workflow deliberately leaves alone.
 3. Give each node the criteria it delivers in `covers`: `["login#AC-1"]`. Every criterion of a bound revision is covered by a node or listed out of scope.
 
-The Verifier then scores each covered criterion, word for word, next to the Plan's own `criteria`.
+The Verifier then scores each covered criterion, word for word, next to the Workflow's own `criteria`.
 
 ## When admission refuses
 

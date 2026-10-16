@@ -55,7 +55,14 @@ impl Tool for LibraryGuard {
     }
 
     fn description(&self) -> &str {
-        self.inner.description()
+        if self.inner.name() == "write" {
+            "Create or overwrite a file. Relative paths resolve from the execution workspace. \
+             In a Project run, absolute paths inside that Project's managed Library are also \
+             allowed without an extra permission request. Approved Spec files and Library \
+             uploads are read-only; use the spec tool for Spec revisions."
+        } else {
+            self.inner.description()
+        }
     }
 
     fn parameters(&self) -> Value {

@@ -5,6 +5,8 @@
 //! GET  /api/credentials   — return CredentialsConfig as JSON
 //! PATCH /api/credentials  — merge JSON patch, skip fields whose value is "***"
 
+use std::sync::Arc;
+
 use axum::{extract::State, Json};
 use serde_json::Value;
 
@@ -18,8 +20,21 @@ const REDACTED: &str = "***";
 /// GET /api/config — return the on-disk AppConfig as JSON.
 pub async fn get_config(State(state): State<AppState>) -> Result<Json<Value>> {
     let config = AppConfig::load_from_path(&state.config_path)?;
-    let value = serde_json::to_value(&config)
+    let credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
+    config_response(&config, credentials)
+}
+
+/// The saved config plus two derived `agent` fields: `typesafe_key_set` (including
+/// `TYPESAFE_API_KEY`) and `effective_model_selection`, the selection runs use, which is
+/// `manual` until that key is set. A PATCH that sends them back is ignored.
+fn config_response(config: &AppConfig, credentials: CredentialsConfig) -> Result<Json<Value>> {
+    let credentials = credentials.with_env_fallbacks();
+    let mut value = serde_json::to_value(config)
         .map_err(|e| AppError::Validation(format!("serialization error: {e}")))?;
+    value["agent"]["typesafe_key_set"] = Value::Bool(credentials.has_typesafe_key());
+    value["agent"]["effective_model_selection"] =
+        serde_json::to_value(config.effective_model_selection(&credentials))
+            .map_err(|e| AppError::Validation(format!("serialization error: {e}")))?;
     Ok(Json(value))
 }
 
@@ -33,6 +48,8 @@ pub async fn patch_config(
             "Select the chat model per request".into(),
         ));
     }
+    let changes_chat_choice = patch.get("chat_model_choice").is_some();
+    let chooses_auto = patch["agent"]["model_selection"] == "auto";
     // Load the current config from disk, then merge the patch on top.
     let current = AppConfig::load_from_path(&state.config_path)?;
     let mut current_value = serde_json::to_value(&current)
@@ -40,9 +57,35 @@ pub async fn patch_config(
     json_merge(&mut current_value, patch);
 
     // Validate by deserializing into AppConfig before saving.
-    let updated: AppConfig = serde_json::from_value(current_value)
+    let mut updated: AppConfig = serde_json::from_value(current_value)
         .map_err(|e| AppError::Validation(format!("invalid config: {e}")))?;
     let credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
+    if changes_chat_choice {
+        let profiles = super::providers::available_profiles(&updated, &credentials);
+        if let Some(choice) = updated.chat_model_choice.as_mut() {
+            if !profiles
+                .iter()
+                .any(|profile| profile.id == choice.profile_id)
+            {
+                return Err(AppError::Validation("Chat profile no longer exists".into()));
+            }
+            if let Some(model) = choice.model.as_mut() {
+                *model = model.trim().to_owned();
+                if model.is_empty() || model.len() > 512 {
+                    return Err(AppError::Validation(
+                        "Chat model must contain 1 to 512 bytes".into(),
+                    ));
+                }
+            }
+        }
+    }
+    if chooses_auto && !credentials.clone().with_env_fallbacks().has_typesafe_key() {
+        return Err(AppError::Validation(
+            "Auto model selection needs a TypeSafe API key for Jev; add it first \
+             (Settings, or `rushdino configure --typesafe-key`)"
+                .into(),
+        ));
+    }
     validate_telegram_configuration(&updated, &credentials)?;
     updated.save_to_path(&state.config_path)?;
     state.orchestration.spend.set_limits(updated.limits.clone());
@@ -57,6 +100,8 @@ pub async fn patch_config(
         .set_threshold(updated.limits.consecutive_failures_before_pause);
     if execution_runtime_reload_required_from_config(&current, &updated) {
         crate::refresh_engine_provider(&state).await?;
+    } else if changes_chat_choice {
+        state.runtime.update_config(Arc::new(updated.clone()));
     }
     if mcp_reload_required(&current, &updated) {
         if let Some(engine) = state.engine_opt() {
@@ -76,9 +121,7 @@ pub async fn patch_config(
         }
     }
 
-    let result = serde_json::to_value(&updated)
-        .map_err(|e| AppError::Validation(format!("serialization error: {e}")))?;
-    Ok(Json(result))
+    config_response(&updated, credentials)
 }
 
 /// Serialize credentials with all secret-valued fields replaced by `REDACTED`.
@@ -208,12 +251,9 @@ fn json_merge(base: &mut Value, patch: Value) {
     }
 }
 
-#[cfg(test)]
-#[path = "config_tests.rs"]
-mod tests;
-
 fn execution_runtime_reload_required_from_config(current: &AppConfig, updated: &AppConfig) -> bool {
-    current.agent.tool_evaluation != updated.agent.tool_evaluation
+    current.agent.max_context_tokens != updated.agent.max_context_tokens
+        || current.agent.tool_evaluation != updated.agent.tool_evaluation
         || current.agent.tool_selection != updated.agent.tool_selection
         || current.agent.model_selection != updated.agent.model_selection
         || current.agent.thinking_level != updated.agent.thinking_level

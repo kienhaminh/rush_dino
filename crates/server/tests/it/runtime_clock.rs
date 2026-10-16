@@ -14,7 +14,7 @@ use chrono::{DateTime, Local, SecondsFormat, TimeZone, Utc};
 use futures::{SinkExt, StreamExt};
 use rushdino_common::{
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
-    orchestration::{PlanGraphCapability, PlanNode},
+    orchestration::{WorkflowGraphCapability, WorkflowNode},
     AppConfig, CredentialsConfig,
 };
 use serde_json::{json, Value};
@@ -332,11 +332,15 @@ async fn run_provider(provider: Provider, id: &str) -> Value {
         "runtime clock context must not persist into conversation history"
     );
 
-    let plan_context_verified = if provider == Provider::Anthropic {
+    let workflow_context_verified = if provider == Provider::Anthropic {
         let engine = state.engine().expect("runtime engine is available");
-        let node = PlanNode {
+        let node = WorkflowNode {
+            function: None,
+            input_schema: None,
+            output_schema: None,
+            arguments: serde_json::json!({}),
             id: "clock-node".to_owned(),
-            capability: PlanGraphCapability::Agent,
+            capability: WorkflowGraphCapability::Agent,
             agent_id: None,
             instructions: "Return a short evidence-based result".to_owned(),
             depends_on: vec![],
@@ -347,26 +351,26 @@ async fn run_provider(provider: Provider, id: &str) -> Value {
             covers: vec![],
         };
         let epoch = engine
-            .plan_run_epoch("runtime-clock-plan")
+            .workflow_run_epoch("runtime-clock-workflow")
             .await
-            .expect("plan run epoch");
+            .expect("workflow run epoch");
         let prepared = engine
-            .prepare_plan_node(&epoch, &node, "Check current time", &[], &json!({}))
-            .expect("prepare plan node");
+            .prepare_workflow_node(&epoch, &node, "Check current time", &[], &json!({}))
+            .expect("prepare workflow node");
         let provider = engine
             .background_overrides("Check current time")
             .await
             .provider
             .expect("background provider");
         engine
-            .execute_prepared_plan_node(prepared, &provider, None)
+            .execute_prepared_workflow_node(prepared, &provider, None)
             .await
-            .expect("execute plan node");
+            .expect("execute workflow node");
         let requests = log.0.lock().unwrap().clone();
         assert_eq!(
             requests.len(),
             3,
-            "plan execution makes one provider request"
+            "workflow execution makes one provider request"
         );
         let body = &requests[2].0;
         let units = text_units(body);
@@ -376,7 +380,7 @@ async fn run_provider(provider: Provider, id: &str) -> Value {
             .find(|unit| {
                 unit.role == "user" && !unit.text.starts_with("[runtime context — ephemeral]")
             })
-            .expect("plan request has user input")
+            .expect("workflow request has user input")
             .text;
         validate_clock_context(body, requests[2].1, last_user_text);
         true
@@ -392,7 +396,7 @@ async fn run_provider(provider: Provider, id: &str) -> Value {
         "local_and_utc_timestamps_agree": true,
         "system_prefix_stable": true,
         "context_not_persisted": true,
-        "plan_execution_context_verified": plan_context_verified,
+        "workflow_execution_context_verified": workflow_context_verified,
         "first_runtime_context": runtime_context(&requests[0].0),
         "second_runtime_context": runtime_context(&requests[1].0),
         "first_utc": first_time.to_rfc3339_opts(SecondsFormat::Secs, true),

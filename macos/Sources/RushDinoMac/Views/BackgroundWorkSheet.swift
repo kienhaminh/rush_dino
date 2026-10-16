@@ -72,20 +72,28 @@ struct BackgroundWorkSheet: View {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(store.backgroundRuns) { run in
+                            let childRuns = store.backgroundRuns.filter {
+                                $0.id != run.id && (($0.parentSessionId != nil && $0.parentSessionId == run.sessionId) || ($0.parentRunId != nil && $0.parentRunId == run.id))
+                            }
                             BackgroundRunCard(
                                 run: run,
                                 expanded: expandedRunID == run.id,
                                 stopping: store.stoppingBackgroundRunIDs.contains(run.id),
+                                childRuns: childRuns,
                                 stop: { Task { await store.stopBackgroundRun(run) } },
                                 inspectSession: {
                                     sourceTitle = "\(run.displayTitle) · Source session"
-                                    sourceTarget = run.sessionId.map { SourceConversationTarget(id: $0) }
+                                    sourceTarget = run.sourceConversationID.map { SourceConversationTarget(id: $0) }
                                 },
                                 inspectTrace: run.traceId == nil ? nil : {
                                     traceTarget = TraceTarget(
                                         traceID: run.traceId,
-                                        scope: TraceQuery(conversationId: run.sessionId ?? run.conversationId)
+                                        scope: TraceQuery(conversationId: run.sourceConversationID)
                                     )
+                                },
+                                openChildSession: { child in
+                                    sourceTitle = "\(child.displayTitle) · Child session"
+                                    sourceTarget = child.sourceConversationID.map { SourceConversationTarget(id: $0) }
                                 },
                                 toggle: { expandedRunID = expandedRunID == run.id ? nil : run.id }
                             )
@@ -169,9 +177,11 @@ private struct BackgroundRunCard: View {
     let run: BackgroundRun
     let expanded: Bool
     let stopping: Bool
+    let childRuns: [BackgroundRun]
     let stop: () -> Void
     let inspectSession: () -> Void
     var inspectTrace: (() -> Void)?
+    let openChildSession: (BackgroundRun) -> Void
     let toggle: () -> Void
 
     private var result: String? {
@@ -181,7 +191,7 @@ private struct BackgroundRunCard: View {
 
     private var sourceLabel: String? {
         switch run.source {
-        case .some("project_pm"): "Project action"
+        case .some("project_pm"), .some("project_main"): "Project action"
         case .some("ui_action"): "Workspace action"
         default: nil
         }
@@ -192,13 +202,31 @@ private struct BackgroundRunCard: View {
             HStack(spacing: 10) {
                 StateMark(kind: ProjectState.kind(run: run.state))
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(run.displayTitle)
-                        .font(.system(size: 13.5, weight: .medium))
-                        .lineLimit(1)
+                    HStack(spacing: 6) {
+                        Text(run.displayTitle)
+                            .font(.system(size: 13.5, weight: .medium))
+                            .lineLimit(1)
+                        if let parent = run.parentTitle ?? run.parentSessionId {
+                            HStack(spacing: 3) {
+                                Image(systemName: "arrow.turn.down.right")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                Text("Child of \(parent)")
+                            }
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(Theme.accent)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(Theme.accentSurface, in: Capsule())
+                        }
+                    }
                     HStack(spacing: 7) {
                         Text(ProjectState.label(run.state))
                         if let sourceLabel {
                             Text("· \(sourceLabel)")
+                        }
+                        if !childRuns.isEmpty {
+                            Text("· \(childRuns.count) \(childRuns.count == 1 ? "child session" : "child sessions")")
+                                .foregroundStyle(Theme.accent)
                         }
                     }
                     .font(.system(size: 11.5))
@@ -244,6 +272,40 @@ private struct BackgroundRunCard: View {
                         Text("Waiting for the result…")
                             .font(.system(size: 12.5))
                             .foregroundStyle(Theme.textSubtle)
+                    }
+                }
+                if !childRuns.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Child sessions (\(childRuns.count))")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Theme.textSubtle)
+                        VStack(spacing: 4) {
+                            ForEach(childRuns) { child in
+                                HStack(spacing: 8) {
+                                    StateMark(kind: ProjectState.kind(run: child.state))
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(child.displayTitle)
+                                            .font(.system(size: 12, weight: .medium))
+                                            .lineLimit(1)
+                                        Text(ProjectState.label(child.state))
+                                            .font(.system(size: 10.5))
+                                            .foregroundStyle(Theme.textSubtle)
+                                    }
+                                    Spacer()
+                                    if child.sessionId != nil {
+                                        Button("Open session") {
+                                            openChildSession(child)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundStyle(Theme.accent)
+                                    }
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 6)
+                                .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.Radius.sm))
+                            }
+                        }
                     }
                 }
                 HStack(spacing: 12) {

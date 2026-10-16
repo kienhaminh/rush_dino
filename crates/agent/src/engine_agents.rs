@@ -6,6 +6,35 @@ use crate::{
 };
 
 impl crate::engine::AgentEngine {
+    pub async fn list_team_activity_messages(
+        &self,
+        limit: i64,
+        before: Option<(&str, &str)>,
+        agent: Option<&str>,
+        state: Option<crate::agent_message_store::AgentMessageState>,
+    ) -> Result<Vec<crate::agent_message_store::AgentMessage>> {
+        self.message_store
+            .list_page(limit, before, agent, state)
+            .await
+    }
+
+    pub async fn get_team_activity_message(
+        &self,
+        message_id: &str,
+    ) -> Result<
+        Option<(
+            crate::agent_message_store::AgentMessage,
+            Vec<crate::agent_message_store::AgentMessage>,
+            bool,
+        )>,
+    > {
+        let Some(message) = self.message_store.get_exchange(message_id).await? else {
+            return Ok(None);
+        };
+        let (replies, replies_truncated) = self.message_store.replies(message_id).await?;
+        Ok(Some((message, replies, replies_truncated)))
+    }
+
     pub fn list_agent_templates(&self) -> Vec<AgentTemplate> {
         crate::team_ops::list_teammates(&self.agent_manager)
     }
@@ -44,16 +73,12 @@ impl crate::engine::AgentEngine {
             .skills
             .as_deref()
             .or_else(|| existing.as_ref().and_then(|agent| agent.skills.as_deref()));
-        let member = self
-            .project_team
-            .owner_of(&crate::team_ops::normalize_agent_name(&input.name))
-            .await?;
-        let validate = match member.as_ref().map(|member| member.role.as_str()) {
-            Some("pm") => crate::tools::agent_team::validate_project_pm_capabilities,
-            Some(_) => crate::tools::agent_team::validate_project_specialist_capabilities,
-            None => crate::tools::agent_team::validate_capabilities,
-        };
-        validate(&self.tool_registry, &self.skill_manager, tools, skills)?;
+        crate::tools::agent_team::validate_capabilities(
+            &self.tool_registry,
+            &self.skill_manager,
+            tools,
+            skills,
+        )?;
         crate::team_ops::persist_teammate(&self.agent_manager, input)
     }
 
@@ -61,30 +86,6 @@ impl crate::engine::AgentEngine {
         &self,
         input: crate::team_ops::AssignWorkInput,
     ) -> Result<crate::team_ops::AssignmentRecord> {
-        if let Some(member) = self.project_team.owner_of(&input.agent_id).await? {
-            let run = self
-                .project_requests
-                .enqueue_background(&member.project_id, &input.message, Some(&input.message))
-                .await?;
-            let pm = self
-                .project_team
-                .pm(&member.project_id)
-                .await?
-                .ok_or_else(|| rushdino_common::AppError::Validation("Project has no PM".into()))?;
-            return Ok(crate::team_ops::AssignmentRecord {
-                assignment_id: run.id,
-                agent_id: pm.agent_id.clone(),
-                agent_name: pm.agent_id,
-                conversation_id: run.session_id.ok_or_else(|| {
-                    rushdino_common::AppError::Validation(
-                        "Project background run has no session".into(),
-                    )
-                })?,
-                from: "operator".into(),
-                to: input.agent_id,
-                message: input.message,
-            });
-        }
         crate::team_ops::assign_work(
             &self.agent_manager,
             &self.message_store,
@@ -112,7 +113,17 @@ impl crate::engine::AgentEngine {
                 "Reassign the Project before deleting its PM".into(),
             ));
         }
-        self.project_team.remove_specialist(name).await?;
+        let project_member: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM project_team_members WHERE agent_id=?)",
+        )
+        .bind(name)
+        .fetch_one(self.pool.as_ref())
+        .await?;
+        if project_member {
+            return Err(rushdino_common::AppError::Conflict(
+                "remove the global agent from every Project before deleting its definition".into(),
+            ));
+        }
         self.agent_manager.delete(name)
     }
 

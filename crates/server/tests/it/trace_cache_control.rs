@@ -8,7 +8,7 @@
 //! - an interactive turn over the daily cap and a kill-switch engage and
 //!   release each produce a `control` Span with its reason;
 //! - `/api/metrics` returns the cache hit rate per Agent and per model from the
-//!   mock usage: the main conversation at 80%, the Plan's agent at 25%.
+//!   mock usage: the main conversation at 80%, the Workflow's agent at 25%.
 //!
 //! Writes the evidence to `$CARGO_TARGET_TMPDIR/trace_cache_control.json`.
 //!
@@ -36,14 +36,14 @@ use rushdino_common::{
 use serde_json::{json, Value};
 use support::{
     signed::{serve, Signed},
-    two_part_plan::{text_of, verification},
+    two_part_workflow::{text_of, verification},
 };
 
 const MODEL: &str = "gpt-6-astra";
 const SECRET: &str = "trace-cache-control-secret";
 const AGENT: &str = "software-engineer";
 
-fn plan_graph() -> Value {
+fn workflow_graph() -> Value {
     json!({
         "schemaVersion": 2,
         "objective": "Write a two-part note",
@@ -67,7 +67,7 @@ async fn mock_completions(Json(body): Json<Value>) -> String {
         .map(text_of)
         .unwrap_or_default();
 
-    let (content, tool, cached) = if system.contains("isolated plan node") {
+    let (content, tool, cached) = if system.contains("isolated workflow node") {
         if last_user.contains("Evaluate every success criterion") {
             (verification(&last_user), None, 800)
         } else if last_user.contains("Write part A.") {
@@ -76,11 +76,11 @@ async fn mock_completions(Json(body): Json<Value>) -> String {
             ("Part B: the closing.".to_owned(), None, 250)
         }
     } else if last["role"] == "tool" {
-        ("Plan drafted.".to_owned(), None, 800)
-    } else if last_user.contains("draft plan") {
+        ("Workflow drafted.".to_owned(), None, 800)
+    } else if last_user.contains("draft workflow") {
         (
             String::new(),
-            Some(json!({"action": "create", "graph": plan_graph()})),
+            Some(json!({"action": "create", "graph": workflow_graph()})),
             800,
         )
     } else {
@@ -95,7 +95,7 @@ async fn mock_completions(Json(body): Json<Value>) -> String {
             "id": "x", "object": "chat.completion.chunk",
             "choices": [{"index": 0, "delta": {"tool_calls": [{
                 "index": 0, "id": format!("call_{}", uuid::Uuid::new_v4().simple()), "type": "function",
-                "function": {"name": "plan", "arguments": arguments.to_string()},
+                "function": {"name": "workflow", "arguments": arguments.to_string()},
             }]}, "finish_reason": "tool_calls"}],
         }),
     };
@@ -204,7 +204,7 @@ async fn force_prefix_change(home: &Path, epoch: &str) {
 async fn run(home: &Path) -> Value {
     let api = start(home).await;
 
-    api.turn("desktop", "draft plan").await;
+    api.turn("desktop", "draft workflow").await;
     api.turn("desktop", "hello").await;
     let epoch = api.get("/api/conversations/desktop").await["epochId"]
         .as_str()
@@ -254,28 +254,28 @@ async fn run(home: &Path) -> Value {
         "{forced}"
     );
 
-    let plans = api.get("/api/plans").await;
-    let plan = plans["items"][0]["planId"]
+    let workflows = api.get("/api/workflows").await;
+    let workflow = workflows["items"][0]["workflowId"]
         .as_str()
-        .expect("plan id")
+        .expect("workflow id")
         .to_owned();
     api.send(
         reqwest::Method::POST,
-        &format!("/api/plans/{plan}/commands"),
-        json!({"action": "start", "commandId": "cache-start", "expectedVersion": plans["items"][0]["planVersion"]}),
+        &format!("/api/workflows/{workflow}/commands"),
+        json!({"action": "start", "commandId": "cache-start", "expectedVersion": workflows["items"][0]["workflowVersion"]}),
     )
     .await;
-    let completed = api.wait_for_plan(&plan, "completed").await;
-    let plan_epoch = completed["epochId"]
+    let completed = api.wait_for_workflow(&workflow, "completed").await;
+    let workflow_epoch = completed["epochId"]
         .as_str()
-        .expect("plan epoch")
+        .expect("workflow epoch")
         .to_owned();
     let node_calls = wait_for(&api, 3, |s| {
-        s["kind"] == "llm_call" && s["planId"] == plan.as_str()
+        s["kind"] == "llm_call" && s["workflowId"] == workflow.as_str()
     })
     .await;
     for span in &node_calls {
-        assert_eq!(span["epochId"], plan_epoch.as_str(), "{span}");
+        assert_eq!(span["epochId"], workflow_epoch.as_str(), "{span}");
         assert!(
             span["attributes"].get("cache_prefix_changed").is_none(),
             "{span}"
@@ -361,7 +361,7 @@ async fn run(home: &Path) -> Value {
         "epochId": epoch,
         "stablePrefix": {"digest": digest, "calls": stable.len()},
         "forcedChange": forced["attributes"],
-        "planEpochId": plan_epoch,
+        "planEpochId": workflow_epoch,
         "cacheMetrics": cache,
         "capHit": cap_hit,
         "killSwitch": {"engaged": engaged[0], "released": released[0]},

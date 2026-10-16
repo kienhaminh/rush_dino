@@ -286,7 +286,7 @@ async fn bash_writes_only_in_its_workspace() {
         .await;
     let prober = h
         .tool(
-            &pm,
+            "desktop",
             "spawn_agents",
             json!({
                 "name": "prober",
@@ -295,7 +295,6 @@ async fn bash_writes_only_in_its_workspace() {
                 "tools": "read, bash, agent_inbox",
                 "inbox_enabled": true,
                 "temperament": "diligent",
-                "role": "builder",
             }),
         )
         .await;

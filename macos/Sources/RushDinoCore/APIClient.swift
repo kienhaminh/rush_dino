@@ -70,17 +70,35 @@ public final class APIClient: Sendable {
         try await get("/api/conversations/\(Self.pathSegment(conversationID))")
     }
 
-    public func getPlans() async throws -> PlanListResponse {
-        try await get("/api/plans")
+    public func getWorkflows() async throws -> WorkflowListResponse {
+        try await get("/api/workflows")
     }
 
-    public func getPlan(_ planID: String) async throws -> PlanDetail {
-        try await get("/api/plans/\(Self.pathSegment(planID))")
+    public func getWorkflow(_ workflowID: String) async throws -> WorkflowDetail {
+        try await get("/api/workflows/\(Self.pathSegment(workflowID))")
     }
 
-    public func sendPlanCommand(_ planID: String, command: PlanCommandRequest) async throws {
+    public func getWorkflowTemplates(projectID: String) async throws -> WorkflowTemplateListResponse {
+        try await get("/api/workflow-templates?projectId=\(Self.pathSegment(projectID))")
+    }
+
+    /// Sends one immutable template command in the context of a Project.
+    @discardableResult
+    public func sendWorkflowTemplateCommand(
+        projectID: String,
+        action: String,
+        arguments: [String: JSONValue]
+    ) async throws -> JSONValue {
+        var body = arguments
+        body["action"] = .string(action)
+        body["commandId"] = .string(UUID().uuidString)
+        body["projectId"] = .string(projectID)
+        return try await postJSON("/api/workflow-templates/commands", body: .object(body))
+    }
+
+    public func sendWorkflowCommand(_ workflowID: String, command: WorkflowCommandRequest) async throws {
         let body = try JSONEncoder().encode(command)
-        _ = try await request("POST", "/api/plans/\(Self.pathSegment(planID))/commands", body: body)
+        _ = try await request("POST", "/api/workflows/\(Self.pathSegment(workflowID))/commands", body: body)
     }
 
     public func getMetrics(range: MetricsRange, tzOffsetMinutes: Int) async throws -> MetricsResponse {
@@ -141,11 +159,6 @@ public final class APIClient: Sendable {
         try await get("/api/projects/\(Self.pathSegment(id))")
     }
 
-    public func ensureProjectPM(projectID: String) async throws -> ProjectPMStatus {
-        let value = try await send("POST", "/api/projects/\(Self.pathSegment(projectID))/pm")
-        return try JSONDecoder().decode(ProjectPMStatus.self, from: JSONEncoder().encode(value))
-    }
-
     public func createProject(_ request: CreateProjectRequest) async throws -> ProjectSummary {
         let body = try JSONEncoder().encode(request)
         let data = try await self.request("POST", "/api/projects", body: body)
@@ -162,16 +175,16 @@ public final class APIClient: Sendable {
         _ = try await request("DELETE", "/api/projects/\(Self.pathSegment(id))", body: nil)
     }
 
-    public func linkProjectPlan(projectID: String, planID: String) async throws {
-        let req = LinkPlanRequest(planId: planID)
+    public func linkProjectWorkflow(projectID: String, workflowID: String) async throws {
+        let req = LinkWorkflowRequest(workflowId: workflowID)
         let body = try JSONEncoder().encode(req)
-        _ = try await request("POST", "/api/projects/\(Self.pathSegment(projectID))/plans", body: body)
+        _ = try await request("POST", "/api/projects/\(Self.pathSegment(projectID))/workflows", body: body)
     }
 
-    public func unlinkProjectPlan(projectID: String, planID: String) async throws {
+    public func unlinkProjectWorkflow(projectID: String, workflowID: String) async throws {
         _ = try await request(
             "DELETE",
-            "/api/projects/\(Self.pathSegment(projectID))/plans/\(Self.pathSegment(planID))",
+            "/api/projects/\(Self.pathSegment(projectID))/workflows/\(Self.pathSegment(workflowID))",
             body: nil
         )
     }

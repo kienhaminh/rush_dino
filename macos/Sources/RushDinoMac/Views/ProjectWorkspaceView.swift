@@ -2,7 +2,7 @@ import AppKit
 import RushDinoCore
 import SwiftUI
 
-/// Project page: header, tabs, and the Overview, Plans, Library and Activity of one Project.
+/// Project page: header, tabs, and the Overview, Workflows, Library and Activity of one Project.
 @MainActor
 struct ProjectWorkspaceView: View {
     @Bindable var store: AppStore
@@ -12,14 +12,14 @@ struct ProjectWorkspaceView: View {
     @State private var tab: ProjectTab = .overview
     @State private var showingEditSheet = false
     @State private var showingLinkSheet = false
-    @State private var pendingUnlink: PlanSummary?
+    @State private var pendingUnlink: WorkflowSummary?
 
     private var project: ProjectSummary? {
         store.projectDetail?.project ?? store.projects.first { $0.id == projectID }
     }
 
-    private var plans: [PlanSummary] {
-        store.projectDetail?.plans ?? store.projectPlans
+    private var workflows: [WorkflowSummary] {
+        store.projectDetail?.workflows ?? store.projectWorkflows
     }
 
     var body: some View {
@@ -57,23 +57,23 @@ struct ProjectWorkspaceView: View {
             }
         }
         .sheet(isPresented: $showingLinkSheet) {
-            LinkPlanSheet(store: store, projectID: projectID, isPresented: $showingLinkSheet)
+            LinkWorkflowSheet(store: store, projectID: projectID, isPresented: $showingLinkSheet)
                 .hintHost()
         }
         .confirmationDialog(
-            "Unlink this plan?",
+            "Unlink this workflow?",
             isPresented: Binding(
                 get: { pendingUnlink != nil },
                 set: { if !$0 { pendingUnlink = nil } }
             ),
             titleVisibility: .visible,
             presenting: pendingUnlink
-        ) { plan in
+        ) { workflow in
             Button("Unlink", role: .destructive) {
-                Task { await store.unlinkPlanFromProject(projectID: projectID, planID: plan.planId) }
+                Task { await store.unlinkWorkflowFromProject(projectID: projectID, workflowID: workflow.workflowId) }
             }
         } message: { _ in
-            Text("The plan keeps running; it just leaves this project.")
+            Text("The workflow keeps running; it just leaves this project.")
         }
     }
 
@@ -98,7 +98,6 @@ struct ProjectWorkspaceView: View {
     // MARK: Header
 
     private func header(_ project: ProjectSummary) -> some View {
-        let pm = ProjectManagerState(project: project, store: store)
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 14) {
                 Text(monogram(project.name))
@@ -113,7 +112,7 @@ struct ProjectWorkspaceView: View {
                         .font(.system(size: 22, weight: .semibold))
                         .tracking(-0.3)
                         .lineLimit(1)
-                    pathLine(project, pm: pm)
+                    pathLine(project)
                 }
                 Spacer(minLength: 12)
                 HStack(spacing: 6) {
@@ -121,20 +120,8 @@ struct ProjectWorkspaceView: View {
                         Task { await store.loadProjectDetail(projectID) }
                     }
                     iconButton("slider.horizontal.3", help: "Project settings") { showingEditSheet = true }
-                    if pm.needsSetup {
-                        Button(pm.action) {
-                            Task {
-                                await store.startProjectAction(
-                                    project,
-                                    prompt: "Initialize the assigned Project Manager for this Project. Read the Project instructions, folders, and Library, then report when you are ready.",
-                                    title: "Initialize \(project.name) PM"
-                                )
-                            }
-                        }
-                        .disabled(store.projectCommandPending)
-                    }
-                    Button("Link Plan") { showingLinkSheet = true }
-                        .help("Link a plan")
+                    Button("Link Workflow") { showingLinkSheet = true }
+                        .help("Link a workflow")
                     Button {
                         store.revealMainChat()
                     } label: {
@@ -159,7 +146,7 @@ struct ProjectWorkspaceView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func pathLine(_ project: ProjectSummary, pm: ProjectManagerState) -> some View {
+    private func pathLine(_ project: ProjectSummary) -> some View {
         HStack(spacing: 6) {
             if !project.path.isEmpty {
                 Button {
@@ -178,10 +165,7 @@ struct ProjectWorkspaceView: View {
                 Text("·").opacity(0.6)
             }
             DinoAvatar(size: 16)
-            Text("\(project.name) PM")
-            if let state = pm.stateLabel {
-                Text("· \(state)").foregroundStyle(pm.tone.text)
-            }
+            Text("Main · team selected by role")
         }
         .font(.system(size: 12))
         .foregroundStyle(Theme.textSubtle)
@@ -189,7 +173,7 @@ struct ProjectWorkspaceView: View {
 
     private var tabs: some View {
         VStack(spacing: 0) {
-            ProjectTabBar(selection: $tab, counts: [.plans: plans.count])
+            ProjectTabBar(selection: $tab, counts: [.workflows: workflows.count])
                 .padding(.horizontal, 24)
                 .padding(.top, 14)
                 .padding(.bottom, 10)
@@ -201,9 +185,9 @@ struct ProjectWorkspaceView: View {
     @ViewBuilder private func content(_ project: ProjectSummary) -> some View {
         switch tab {
         case .overview:
-            ProjectOverviewTab(store: store, project: project, plans: plans, select: { tab = $0 }, unlink: { pendingUnlink = $0 })
-        case .plans:
-            ProjectPlansTab(store: store, project: project, plans: plans, unlink: { pendingUnlink = $0 })
+            ProjectOverviewTab(store: store, project: project, workflows: workflows, select: { tab = $0 }, unlink: { pendingUnlink = $0 })
+        case .workflows:
+            ProjectWorkflowsTab(store: store, project: project, workflows: workflows, unlink: { pendingUnlink = $0 })
         case .library:
             ProjectLibraryTab(store: store, project: project)
         case .activity:
@@ -219,41 +203,6 @@ struct ProjectWorkspaceView: View {
 
     private func monogram(_ name: String) -> String {
         name.first(where: { $0.isLetter || $0.isNumber }).map { String($0).uppercased() } ?? "#"
-    }
-}
-
-/// What the Project Manager row needs: its state, whether it can be set up, and the action's label.
-@MainActor
-private struct ProjectManagerState {
-    let state: String
-    let needsSetup: Bool
-
-    init(project: ProjectSummary, store: AppStore) {
-        state = project.pmState?.lowercased() ?? (project.pmAgentId == nil ? "missing" : "assigned")
-        let hasActivePMRun = store.projectDetail?.activity.contains {
-            $0.kind == "assistant" && $0.taskId == nil
-                && ["queued", "running", "awaiting_input", "awaiting_approval"].contains($0.state)
-        } == true
-        needsSetup = project.pmAgentId == nil || state == "failed" || (state == "initializing" && !hasActivePMRun)
-    }
-
-    var action: String { state == "failed" ? "Retry PM" : "Set Up PM" }
-
-    var stateLabel: String? {
-        switch state {
-        case "ready", "assigned": nil
-        case "missing": "not assigned"
-        default: state
-        }
-    }
-
-    var tone: Tone {
-        switch state {
-        case "failed": .danger
-        case "initializing": .live
-        case "pending": .attention
-        default: .neutral
-        }
     }
 }
 

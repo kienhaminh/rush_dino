@@ -289,12 +289,12 @@ impl CommandHandler for Reconcile {
             Disposition::ConfirmedSuccess if !proof.clean_exit => {
                 return Err(insufficient(
                     "an authenticated Supervisor record of a clean root exit with a confirmed stop",
-                ))
+                ));
             }
             Disposition::ConfirmedFailure if !proof.stopped => {
                 return Err(insufficient(
                     "evidence that every member is confirmed stopped",
-                ))
+                ));
             }
             _ => {}
         }
@@ -463,7 +463,7 @@ async fn validate(
             let (status, hello) = match reply {
                 Ok(reply) => reply,
                 Err(error) => {
-                    return Ok(json!({"kind": "supervisor", "reachable": false, "error": error}))
+                    return Ok(json!({"kind": "supervisor", "reachable": false, "error": error}));
                 }
             };
             if status.get("error").is_some() {

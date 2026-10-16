@@ -3,7 +3,7 @@
 //! - a Variant no verdict names as winner is refused;
 //! - a Variant that only switches skills and `USER.md` applies at once, links
 //!   the Experiment, its results and the verdict, and changes the live prompt
-//!   digest; a bound conversation keeps its Epoch until its next message,
+//!   digest; a bound conversation keeps its Epoch until compaction or context reset,
 //!   while a new one binds the promoted prompt;
 //! - revert restores `config.toml` and `USER.md` byte for byte and the live
 //!   digest; a revert over a file edited since is refused and writes nothing;
@@ -241,7 +241,7 @@ async fn variant_promotion_through_risk_tiers() {
         .map(|s| s.as_str().unwrap().to_owned())
         .collect();
     assert!(
-        disabled.contains(&"plan-orchestration".to_owned()),
+        disabled.contains(&"workflow-orchestration".to_owned()),
         "{skills}"
     );
     assert_eq!(applied["experimentId"], exp.as_str());

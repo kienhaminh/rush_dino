@@ -13,6 +13,8 @@ use std::{
 };
 
 pub use ledger::{Pricer, SpendLedger};
+pub(crate) use metered::pre_reserved_chat;
+pub(crate) use metered::precheck_with_model;
 pub use metered::{chat, precheck, provider_label, stream_chat};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,7 +23,7 @@ pub enum Origin {
     Delegation,
     Cron,
     Inbox,
-    PlanNode,
+    WorkflowNode,
     Background,
     Experiment,
     Task,
@@ -35,7 +37,7 @@ impl Origin {
             Self::Delegation => "delegation",
             Self::Cron => "cron",
             Self::Inbox => "inbox",
-            Self::PlanNode => "plan_node",
+            Self::WorkflowNode => "workflow_node",
             Self::Background => "background",
             Self::Experiment => "experiment",
             Self::Task => "task",

@@ -28,22 +28,23 @@ struct HerdMemberRow: View {
     let resume: () -> Void
     @State private var hovering = false
 
-    private var isPM: Bool { agent.teamRole == "pm" }
 
     var body: some View {
         HStack(spacing: 14) {
             Button(action: open) {
                 HStack(spacing: 14) {
-                    AgentAvatar(id: agent.id, size: 36, mascot: isPM)
+                    AgentAvatar(id: agent.id, size: 36)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(isPM ? "PM · \(agent.projectName ?? "Project")" : agent.name)
+                        Text(agent.name)
                             .font(.system(size: 13.5, weight: .semibold))
                             .foregroundStyle(Theme.text)
                             .lineLimit(1)
-                        Text(agent.description.isEmpty ? "No description yet" : agent.description)
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(Theme.textMuted)
-                            .lineLimit(1)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(agent.description.isEmpty ? "No description yet" : agent.description)
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(Theme.textMuted)
+                                .lineLimit(1)
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     HStack(spacing: 6) { HerdMemberTags(agent: agent) }

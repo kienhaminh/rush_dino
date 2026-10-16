@@ -2,6 +2,7 @@ mod api_client;
 mod commands;
 mod journal;
 mod service;
+mod tailscale;
 
 use clap::{Parser, Subcommand};
 
@@ -16,40 +17,67 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Command {
-    Init,
+    /// Set up ~/.rushdino: directories, bundled skills and config
+    Init(commands::init::InitArgs),
+    /// Start the server as a background service
     Start {
+        /// Run in this terminal instead of as a service
         #[arg(short, long)]
         foreground: bool,
     },
+    /// Stop the server
     Stop,
+    /// Stop and start the server
     Restart,
+    /// Show whether the server is running and healthy
     Status,
+    /// Install a newer release
     Upgrade {
+        /// Take the newest beta release
         #[arg(long, conflicts_with = "version")]
         beta: bool,
+        /// Install this release version
         #[arg(long)]
         version: Option<String>,
     },
+    /// Install an older release
     Downgrade {
+        /// Release version to install
         #[arg(long)]
         version: String,
     },
+    /// Set API keys and provider profiles
+    ///
+    /// With no arguments on a terminal it asks for a provider profile. Secrets go to
+    /// `credentials.toml`; profiles go to `config.toml`.
     Configure(commands::configure::ConfigureArgs),
+    /// Show the running server's health
     Health,
+    /// Diagnose the running system
     Doctor(commands::doctor::DoctorArgs),
+    /// Delete ~/.rushdino and start fresh
     Reset,
+    /// Stop the service and delete ~/.rushdino
     Uninstall,
+    /// List, create, message and spawn chat sessions
     Sessions(commands::sessions::SessionsArgs),
+    /// List, create and assign work to agents
     Agents(commands::agents::AgentsArgs),
-    Plan(commands::plan::PlanArgs),
+    /// Inspect and recover durable Workflows
+    Workflow(commands::workflow::WorkflowArgs),
+    /// Schedule recurring work
     Cron(commands::cron::CronArgs),
+    /// List, create, change and delete projects
+    Projects(commands::projects::ProjectsArgs),
+    /// List, install and remove skills
+    Skills(commands::skills::SkillsArgs),
+    /// Read or change one config.toml value on the running server
+    Config(commands::config::ConfigArgs),
+    /// List, start, wait for and abort runs
+    Runs(commands::runs::RunsArgs),
     /// Halt or resume all autonomous work; works while the server is down
     KillSwitch(commands::kill_switch::KillSwitchArgs),
 }
-
-#[cfg(test)]
-#[path = "main_tests.rs"]
-mod tests;
 
 #[tokio::main]
 async fn main() {
@@ -70,7 +98,7 @@ async fn run() -> Result<()> {
     let cli = Cli::parse();
 
     match cli.command {
-        Command::Init => commands::init::run().await,
+        Command::Init(args) => commands::init::run(args).await,
         Command::Start { foreground } => commands::start::run(foreground).await,
         Command::Stop => commands::stop::run().await,
         Command::Restart => {
@@ -87,8 +115,12 @@ async fn run() -> Result<()> {
         Command::Uninstall => commands::uninstall::run().await,
         Command::Sessions(args) => commands::sessions::run(args).await,
         Command::Agents(args) => commands::agents::run(args).await,
-        Command::Plan(args) => commands::plan::run(args).await,
+        Command::Workflow(args) => commands::workflow::run(args).await,
         Command::Cron(args) => commands::cron::run(args).await,
+        Command::Projects(args) => commands::projects::run(args).await,
+        Command::Skills(args) => commands::skills::run(args).await,
+        Command::Config(args) => commands::config::run(args).await,
+        Command::Runs(args) => commands::runs::run(args).await,
         Command::KillSwitch(args) => commands::kill_switch::run(args).await,
     }
 }

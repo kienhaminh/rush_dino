@@ -2,7 +2,9 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use super::{OllamaConfig, Provider, ProviderModelConfig, ProviderProfile, TelegramConfig};
+use super::{
+    CredentialsConfig, OllamaConfig, ProviderModelConfig, ProviderProfile, TelegramConfig,
+};
 use crate::init;
 
 // ---------------------------------------------------------------------------
@@ -96,8 +98,8 @@ pub enum ToolSelection {
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum ModelSelection {
-    #[default]
     Manual,
+    #[default]
     Auto,
 }
 
@@ -182,6 +184,8 @@ pub struct CommandsConfig {
     pub machine_home: Option<PathBuf>,
     /// Folder `machine.scan` walks; defaults to the data volume.
     pub machine_scan_root: Option<PathBuf>,
+    /// Persistent snapshot file for `machine.scan`; defaults to `<data_dir>/machine-disk-snapshot.json`.
+    pub machine_snapshot_path: Option<PathBuf>,
 }
 
 impl Default for CommandsConfig {
@@ -193,6 +197,7 @@ impl Default for CommandsConfig {
             process: ProcessConfig::default(),
             machine_home: None,
             machine_scan_root: None,
+            machine_snapshot_path: None,
         }
     }
 }
@@ -324,27 +329,10 @@ impl Default for CompactionConfig {
 }
 
 /// Prompt Epoch settings.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PromptConfig {
     #[serde(default, deserialize_with = "deserialize_epoch_retention_days")]
     pub epoch_retention_days: u32,
-    /// How long a provider keeps a prompt cached after its last request. While it is warm, a
-    /// conversation does not take up changes its own agent made (`USER.md`, skills).
-    #[serde(default = "default_cache_ttl_secs")]
-    pub cache_ttl_secs: u64,
-}
-
-impl Default for PromptConfig {
-    fn default() -> Self {
-        Self {
-            epoch_retention_days: 0,
-            cache_ttl_secs: default_cache_ttl_secs(),
-        }
-    }
-}
-
-fn default_cache_ttl_secs() -> u64 {
-    300
 }
 
 fn deserialize_epoch_retention_days<'de, D: serde::Deserializer<'de>>(
@@ -389,13 +377,22 @@ impl Default for KnowledgeGraphConfig {
     }
 }
 
+/// Main chat's saved picker choice; execution still receives explicit run overrides.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ChatModelChoice {
+    pub profile_id: String,
+    pub model: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     pub host: String,
     pub port: u16,
     pub log_level: String,
-    pub active_provider: Provider,
     pub profiles: Vec<ProviderProfile>,
+    #[serde(default)]
+    pub chat_model_choice: Option<ChatModelChoice>,
     pub fallback_profile_ids: Vec<String>,
     pub data_dir: PathBuf,
     pub db_path: PathBuf,
@@ -432,6 +429,8 @@ pub struct AppConfig {
     pub commands: CommandsConfig,
     #[serde(default)]
     pub telegram: TelegramConfig,
+    #[serde(default)]
+    pub web: WebConfig,
 }
 
 impl Default for AppConfig {
@@ -441,8 +440,8 @@ impl Default for AppConfig {
             host: "127.0.0.1".to_owned(),
             port: 28847,
             log_level: "info".to_owned(),
-            active_provider: Provider::Ollama,
             profiles: Vec::new(),
+            chat_model_choice: None,
             fallback_profile_ids: Vec::new(),
             db_path: home.join("data.db"),
             data_dir: home,
@@ -471,7 +470,55 @@ impl Default for AppConfig {
             capabilities: CapabilitiesConfig::default(),
             compaction: CompactionConfig::default(),
             commands: CommandsConfig::default(),
+            web: WebConfig::default(),
             telegram: TelegramConfig::default(),
+        }
+    }
+}
+
+impl AppConfig {
+    /// The selection runs actually use: `auto` needs a TypeSafe key for Jev and is `manual`
+    /// without one. Pass credentials with env fallbacks so `TYPESAFE_API_KEY` counts.
+    pub fn effective_model_selection(&self, credentials: &CredentialsConfig) -> ModelSelection {
+        match self.agent.model_selection {
+            ModelSelection::Auto if credentials.has_typesafe_key() => ModelSelection::Auto,
+            _ => ModelSelection::Manual,
+        }
+    }
+
+    /// The model Main chat's picker saved for `profile_id`, used when a run names no model.
+    pub fn chat_model_for(&self, profile_id: &str) -> Option<&str> {
+        self.chat_model_choice
+            .as_ref()
+            .filter(|choice| choice.profile_id == profile_id)
+            .and_then(|choice| choice.model.as_deref())
+            .map(str::trim)
+            .filter(|model| !model.is_empty())
+    }
+}
+
+/// The browser workspace served by the server on its own listener.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct WebConfig {
+    pub enabled: bool,
+    pub host: String,
+    pub port: u16,
+    /// `Host` header values accepted besides `localhost:<port>` and `127.0.0.1:<port>`,
+    /// such as a Tailscale Serve name (`box.tailnet.ts.net`).
+    pub allowed_hosts: Vec<String>,
+    /// Serves the frontend from this directory instead of the build embedded in the binary.
+    pub assets_dir: Option<PathBuf>,
+}
+
+impl Default for WebConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            host: "127.0.0.1".to_owned(),
+            port: 28848,
+            allowed_hosts: Vec::new(),
+            assets_dir: None,
         }
     }
 }

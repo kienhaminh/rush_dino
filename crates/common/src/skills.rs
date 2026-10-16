@@ -32,7 +32,8 @@ macro_rules! embedded {
 /// they are available on the first turn and offline. `(relative path, content)`.
 pub const EMBEDDED_SKILL_FILES: &[(&str, &str)] = embedded![
     "NOTICE.md",
-    "plan-orchestration/SKILL.md",
+    "workflow-orchestration/SKILL.md",
+    "agent-cli/SKILL.md",
     "agent-generator/SKILL.md",
     "image-generator/SKILL.md",
     "image-generator/evals/suite.json",
@@ -62,6 +63,9 @@ pub const EMBEDDED_SKILL_FILES: &[(&str, &str)] = embedded![
     "resolving-merge-conflicts/evals/suite.json",
     "retro/SKILL.md",
     "retro/evals/suite.json",
+    "setup-project-docs/SKILL.md",
+    "setup-project-docs/domain.md",
+    "setup-project-docs/evals/suite.json",
     "spec-authoring/SKILL.md",
     "spec-authoring/evals/suite.json",
     "spec-bootstrap/SKILL.md",
@@ -92,6 +96,7 @@ pub const SUITE_SKILLS: &[&str] = &[
     "prototype",
     "resolving-merge-conflicts",
     "retro",
+    "setup-project-docs",
     "spec-authoring",
     "spec-bootstrap",
     "spec-grilling",
@@ -101,7 +106,8 @@ pub const SUITE_SKILLS: &[&str] = &[
     "writing",
 ];
 
-pub const PLAN_ORCHESTRATION_SKILL: &str = include_str!("skills/plan-orchestration/SKILL.md");
+pub const WORKFLOW_ORCHESTRATION_SKILL: &str =
+    include_str!("skills/workflow-orchestration/SKILL.md");
 
 /// The embedded Suite of skill `name`, as `{description, inputs}` JSON.
 pub fn embedded_suite(name: &str) -> Option<&'static str> {

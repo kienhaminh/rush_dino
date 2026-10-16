@@ -33,10 +33,7 @@ use std::{
     process::Command,
 };
 
-use rushdino_common::{
-    skills::EMBEDDED_SKILL_FILES,
-    starter_team::{PROJECT_MANAGER, STARTER_TEAM},
-};
+use rushdino_common::{skills::EMBEDDED_SKILL_FILES, starter_team::STARTER_TEAM};
 use serde_json::{json, Value};
 
 const SPECIES: [(&str, &str, Option<&str>); 6] = [
@@ -842,10 +839,7 @@ fn starter_teammates_are_animated_for_their_temperament() {
         "parasaur",
         "ankylo",
     ];
-    for (starter, species) in std::iter::once(&PROJECT_MANAGER)
-        .chain(&STARTER_TEAM)
-        .zip(species)
-    {
+    for (starter, species) in STARTER_TEAM.iter().zip(species) {
         let lottie = files.path().join(format!("{}.lottie.json", starter.name));
         let svg = files.path().join(format!("{}.svg", starter.name));
         fs::write(&lottie, starter.lottie).unwrap();

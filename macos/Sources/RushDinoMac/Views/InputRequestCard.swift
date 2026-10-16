@@ -25,8 +25,16 @@ struct InputRequestCard: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             VStack(alignment: .leading, spacing: 12) {
-                ForEach(request.spec.fields) { field in
+                ForEach(visibleFields.filter { $0.section == nil }) { field in
                     fieldView(field)
+                }
+                ForEach(request.spec.sections) { section in
+                    let fields = visibleFields.filter { $0.section == section.id }
+                    if !fields.isEmpty {
+                        Text(section.title).font(.system(size: 13, weight: .semibold))
+                        if let description = section.description { Meta(text: description) }
+                        ForEach(fields) { field in fieldView(field) }
+                    }
                 }
             }
             .padding(.top, 12)
@@ -43,18 +51,18 @@ struct InputRequestCard: View {
 
     @ViewBuilder private func fieldView(_ field: InputFieldSpec) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            if field.type != .boolean {
+            if field.type != .boolean && field.type != .checkbox {
                 Text(field.label + (field.required ? " *" : ""))
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(Theme.textMuted)
             }
             switch field.type {
-            case .text, .number:
-                TextField(field.placeholder ?? "", text: textBinding(field.name))
+            case .text, .number, .date:
+                TextField(field.placeholder ?? (field.type == .date ? "YYYY-MM-DD" : ""), text: textBinding(field.name))
             case .textarea:
                 TextField(field.placeholder ?? "", text: textBinding(field.name), axis: .vertical)
                     .lineLimit(3...8)
-            case .select:
+            case .select, .radio:
                 MenuPicker(field.label, selection: textBinding(field.name), options: [""] + field.options.map(\.value)) { value in
                     value.isEmpty ? "Choose…" : field.options.first { $0.value == value }?.label ?? value
                 }
@@ -64,7 +72,7 @@ struct InputRequestCard: View {
                     Toggle(option.label, isOn: choiceBinding(field.name, option.value))
                         .toggleStyle(.tickBox)
                 }
-            case .boolean:
+            case .boolean, .checkbox:
                 Toggle(field.label, isOn: Binding(
                     get: { flags[field.name] ?? false },
                     set: { flags[field.name] = $0 }
@@ -95,7 +103,7 @@ struct InputRequestCard: View {
     private func seedDefaults() {
         for field in request.spec.fields {
             switch (field.type, field.defaultValue) {
-            case (.boolean, .bool(let value)?): flags[field.name] = value
+            case (.boolean, .bool(let value)?), (.checkbox, .bool(let value)?): flags[field.name] = value
             case (.multiselect, .array(let values)?):
                 choices[field.name] = Set(values.compactMap(\.stringValue))
             case (_, .string(let value)?): text[field.name] = value
@@ -106,27 +114,60 @@ struct InputRequestCard: View {
     }
 
     private var isComplete: Bool {
-        request.spec.fields.allSatisfy { field in
-            guard field.required else { return true }
+        guard request.spec.version == 1 else { return false }
+        return visibleFields.allSatisfy { field in
+            let value = rawValues[field.name]
+            if field.required && (value == nil || (field.type == .checkbox && value == .bool(false)) || value == .array([])) { return false }
+            guard let value else { return true }
             switch field.type {
-            case .boolean: return true
-            case .multiselect: return !(choices[field.name]?.isEmpty ?? true)
-            case .number: return Double(text[field.name] ?? "") != nil
-            default: return !(text[field.name] ?? "").trimmingCharacters(in: .whitespaces).isEmpty
+            case .number:
+                guard let number = value.doubleValue, number.isFinite, number.rounded() == number else { return false }
+                return (field.min.map { number >= Double($0) } ?? true) && (field.max.map { number <= Double($0) } ?? true)
+            case .date:
+                guard let text = value.stringValue else { return false }
+                let formatter = DateFormatter()
+                formatter.locale = Locale(identifier: "en_US_POSIX")
+                formatter.timeZone = TimeZone(secondsFromGMT: 0)
+                formatter.dateFormat = "yyyy-MM-dd"
+                formatter.isLenient = false
+                guard let date = formatter.date(from: text) else { return false }
+                return formatter.string(from: date) == text
+            case .text, .textarea:
+                let length = value.stringValue?.count ?? 0
+                return (field.minLength.map { length >= $0 } ?? true) && (field.maxLength.map { length <= $0 } ?? true)
+            default: return true
             }
         }
     }
 
+    private var visibleFields: [InputFieldSpec] {
+        var active: [String: JSONValue] = [:]
+        var fields: [InputFieldSpec] = []
+        for field in request.spec.fields {
+            if let condition = field.visibleWhen, active[condition.field] != condition.equals { continue }
+            fields.append(field)
+            if let value = rawValues[field.name] { active[field.name] = value }
+        }
+        return fields
+    }
+
     private var values: [String: JSONValue] {
+        let names = Set(visibleFields.map(\.name))
+        return rawValues.filter { names.contains($0.key) }
+    }
+
+    private var rawValues: [String: JSONValue] {
         var values: [String: JSONValue] = [:]
         for field in request.spec.fields {
             switch field.type {
-            case .boolean:
+            case .boolean, .checkbox:
                 values[field.name] = .bool(flags[field.name] ?? false)
             case .multiselect:
                 values[field.name] = .array((choices[field.name] ?? []).sorted().map(JSONValue.string))
             case .number:
-                if let number = Double(text[field.name] ?? "") { values[field.name] = .number(number) }
+                if let input = text[field.name], !input.isEmpty {
+                    values[field.name] = Double(input).map(JSONValue.number) ?? .string(input)
+                }
             default:
                 if let value = text[field.name], !value.isEmpty { values[field.name] = .string(value) }
             }
