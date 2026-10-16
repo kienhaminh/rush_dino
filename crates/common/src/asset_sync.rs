@@ -32,6 +32,16 @@ const DEFAULT_GITHUB_RAW_BASE: &str =
 /// Path of the manifest file relative to `~/.rushdino/skills/`.
 const MANIFEST_FILENAME: &str = ".bundled_manifest.json";
 const RETIRED_PLAN_SKILL_PATH: &str = "plan-orchestration/SKILL.md";
+/// Hashes of embedded skill files shipped before the manifest tracked them.
+const UNTRACKED_SHIPPED_HASHES: &[(&str, &[&str])] = &[(
+    "agent-cli/SKILL.md",
+    &[
+        "40b774b3b55649d6e76bfe0b950667849d37957bef294f5e0de6274a5077e440",
+        "af06217749ff21dbaac4a917b6327be5e48111954328c559c0ba2ec52d900c69",
+        "7881ba2fa1860a0c364e9ed7a308e68c3febf1eba3781b31d92df645b0464600",
+        "91482c18ff12161925c0f6bc0fde8f5bc74d58336fe248522620461c4c7e1cd6",
+    ],
+)];
 
 fn assets_base() -> String {
     std::env::var("RUSHDINO_ASSETS_BASE").unwrap_or_else(|_| DEFAULT_GITHUB_RAW_BASE.to_owned())
@@ -81,8 +91,9 @@ pub async fn sync_bundled_assets(home: &Path) -> crate::error::Result<()> {
 }
 
 /// Install the embedded skills before any network sync. Existing untracked
-/// files are treated as user-owned; tracked pristine files are updated to the
-/// embedded version while tracked modifications are preserved.
+/// files are treated as user-owned unless they match a version RushDino
+/// shipped; tracked pristine files are updated to the embedded version while
+/// tracked modifications are preserved.
 pub fn ensure_bundled_core_skills(home: &Path) -> crate::error::Result<()> {
     let skills_dir = home.join("skills");
     std::fs::create_dir_all(&skills_dir)?;
@@ -104,11 +115,15 @@ pub fn ensure_bundled_core_skills(home: &Path) -> crate::error::Result<()> {
         let destination = skills_dir.join(path);
         let bundled_hash = sha256_hex(content.as_bytes());
         let stored_hash = manifest.files.get(*path).map(String::as_str).unwrap_or("");
-        if !destination.exists()
-            || (!stored_hash.is_empty()
-                && sha256_file(&destination) == stored_hash
-                && stored_hash != bundled_hash)
-        {
+        let refresh = if !destination.exists() {
+            true
+        } else if stored_hash.is_empty() {
+            let on_disk = sha256_file(&destination);
+            on_disk == bundled_hash || was_shipped_untracked(path, &on_disk)
+        } else {
+            stored_hash != bundled_hash && sha256_file(&destination) == stored_hash
+        };
+        if refresh {
             if let Some(parent) = destination.parent() {
                 std::fs::create_dir_all(parent)?;
             }
@@ -264,6 +279,12 @@ async fn sync_bundled_skills(home: &Path) -> crate::error::Result<()> {
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
+
+fn was_shipped_untracked(path: &str, hash: &str) -> bool {
+    UNTRACKED_SHIPPED_HASHES
+        .iter()
+        .any(|(p, hashes)| *p == path && hashes.contains(&hash))
+}
 
 fn sha256_file(path: &Path) -> String {
     sha256_hex(std::fs::read(path).unwrap_or_default())

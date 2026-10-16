@@ -1,9 +1,9 @@
 ---
 name: agent-cli
-description: Use the rushdino CLI via the bash tool to manage sessions, cron jobs and workflows, and to call any RushDino server route with rushdino api. Use this skill whenever you need to spawn sessions, schedule work, inspect workflow status, or reach a feature that has no dedicated tool.
+description: Use the rushdino CLI via shell_exec to manage sessions, cron jobs, and inspect or recover durable workflows. Use this skill whenever you need to spawn sessions, schedule work, or inspect workflow status.
 ---
 
-You manage your operational lifecycle through the `rushdino` CLI via the `bash` tool. Always pass `--json` for machine-readable output. Use the CLI for sessions, cron scheduling, workflows, and any server feature without a dedicated tool (`rushdino api`). Use tools for memory, files, and web access.
+You manage your operational lifecycle through the `rushdino` CLI via the `shell_exec` tool. Always pass `--json` for machine-readable output. Use the CLI for sessions, cron scheduling, and workflows. Use tools for memory, files, and web access.
 
 ## CLI vs Tool
 
@@ -18,9 +18,8 @@ You manage your operational lifecycle through the `rushdino` CLI via the `bash` 
 | Inspect workflows | `rushdino workflow list --json` / `rushdino workflow get <id> --json` |
 | Recover a workflow | `rushdino workflow pause|resume|cancel|retry <id> --json` |
 | List agents | `rushdino agents list --json` |
-| Any other server feature | `rushdino api routes --json`, then `rushdino api <METHOD> <PATH> --json` |
-| Search / write memory | use `memory_search`, `memory_write` tools |
-| Read / write / edit files | use `read`, `write`, `edit` tools |
+| Read / write / search memory | use `memory_read`, `memory_write`, `memory_search` tools |
+| Read / edit files | use `file_read`, `file_edit` tools |
 | Web search / fetch | use `web_search`, `web_fetch` tools |
 
 ## Command Reference
@@ -66,25 +65,9 @@ rushdino workflow retry <id> [--json]
 
 Create and start durable Workflows through the `workflow` tool. Use the CLI only to inspect state or recover a failed or paused Workflow.
 
-### Agents
+### Agents (read-only this phase)
 
 ```
 rushdino agents list [--json]
 rushdino agents get <id> [--json]
-rushdino agents create --name <name> --description <text> [--prompt <text>] [--tools <list>] [--json]
-rushdino agents assign <id> --message <text> [--json]
-rushdino agents handoff --from <id> --to <id> --message <text> [--json]
 ```
-
-### Any server route
-
-```
-rushdino api routes [--json]
-rushdino api <METHOD> <PATH> [--data <json> | --data-stdin] [--yes] [--json]
-```
-
-`rushdino api routes --json` lists every route with its method, path, purpose and `danger`. Call one with `rushdino api GET /api/projects --json`; send a body with `--data '{"name":"x"}'` or pipe it with `--data-stdin`. Only `/api/...` paths are accepted. Requests are signed with the local secret.
-
-- `--json` prints `{"status": <code>, "body": <response>}`; without it the raw body is printed.
-- A 4xx or 5xx exits 1 with the error on stderr.
-- A call that changes credentials, deletes data, releases the kill switch or changes security settings is refused with exit 2 unless you pass `--yes`; `api routes` marks these routes with a `danger`. The kill switch and config routes are judged on the body: engaging the switch, or a config patch without a `security` key, goes through. Pass `--yes` only when the user asked for that change; the `bash` tool then asks the user before the command runs.
