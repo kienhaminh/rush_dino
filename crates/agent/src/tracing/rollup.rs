@@ -332,9 +332,38 @@ fn bind_filter<'q>(
         .bind(filter.conversation_id.clone())
 }
 
+/// A rolled-up day that `bound` cuts mid-day and whose spans are all still
+/// retained, so it can be read from spans instead of its whole-day rollup.
+async fn partial_day(
+    pool: &SqlitePool,
+    watermark: &Option<String>,
+    bound: &Option<String>,
+) -> Result<Option<String>> {
+    let (Some(watermark), Some(bound)) = (watermark, bound) else {
+        return Ok(None);
+    };
+    let Some(day) = bound.get(..10).filter(|_| bound.len() > 10) else {
+        return Ok(None);
+    };
+    if day > watermark.as_str() {
+        return Ok(None);
+    }
+    let retained: bool = sqlx::query_scalar(
+        "SELECT (SELECT COALESCE(SUM(span_count), 0) FROM trace_daily_aggregates WHERE day = ?1) \
+         = (SELECT COUNT(*) FROM trace_spans WHERE substr(started_at, 1, 10) = ?1)",
+    )
+    .bind(day)
+    .fetch_one(pool)
+    .await?;
+    Ok(retained.then(|| day.to_owned()))
+}
+
 /// Rows matching `filter`: rollups up to the last rolled-up day, detailed spans after it.
+/// A boundary day cut by `from` or `to` is read from spans while they are retained.
 pub async fn rows(pool: &SqlitePool, filter: &RollupFilter) -> Result<Vec<RollupRow>> {
     let watermark = watermark(pool).await?;
+    let from_day = partial_day(pool, &watermark, &filter.from).await?;
+    let to_day = partial_day(pool, &watermark, &filter.to).await?;
     let rolled_sql = format!(
         "SELECT day, project_id, agent_id, provider, model, epoch_id, conversation_id, kind, \
          purpose, call_count, turn_count, failure_count, failures_by_class_json, prompt_tokens, \
@@ -342,9 +371,12 @@ pub async fn rows(pool: &SqlitePool, filter: &RollupFilter) -> Result<Vec<Rollup
          latency_p95_ms, latency_p99_ms, prompt_breakdown_json, result_bytes \
          FROM trace_purpose_rollups WHERE ?1 IS NOT NULL AND day <= ?1 \
          AND (?2 IS NULL OR day >= substr(?2, 1, 10)) \
-         AND (?3 IS NULL OR day < ?3 OR (length(?3) > 10 AND day = substr(?3, 1, 10))) {FILTERS}"
+         AND (?3 IS NULL OR day < ?3 OR (length(?3) > 10 AND day = substr(?3, 1, 10))) {FILTERS} \
+         AND (?10 IS NULL OR day <> ?10) AND (?11 IS NULL OR day <> ?11)"
     );
     let rolled = bind_filter(sqlx::query(&rolled_sql), &watermark, filter)
+        .bind(from_day.clone())
+        .bind(to_day.clone())
         .fetch_all(pool)
         .await?;
     let mut out: Vec<RollupRow> = Vec::new();
@@ -393,10 +425,13 @@ pub async fn rows(pool: &SqlitePool, filter: &RollupFilter) -> Result<Vec<Rollup
 
     let detailed_sql = format!(
         "SELECT {SPAN_COLUMNS} FROM trace_spans WHERE kind IN ('llm_call', 'tool_call') \
-         AND (?1 IS NULL OR substr(started_at, 1, 10) > ?1) \
+         AND (?1 IS NULL OR substr(started_at, 1, 10) > ?1 \
+              OR substr(started_at, 1, 10) IN (?10, ?11)) \
          AND (?2 IS NULL OR started_at >= ?2) AND (?3 IS NULL OR started_at < ?3) {FILTERS}"
     );
     let detailed = bind_filter(sqlx::query(&detailed_sql), &watermark, filter)
+        .bind(from_day)
+        .bind(to_day)
         .fetch_all(pool)
         .await?;
     out.extend(bucket_rows(&detailed, Some(filter)));

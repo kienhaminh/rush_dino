@@ -21,6 +21,16 @@ spec.loader.exec_module(fixture)
 class BrowserLlm(fixture.MockUpstreamHandler):
     def do_GET(self):
         path = self.path.split('?')[0]
+        if path == '/v1/models':
+            body = json.dumps({'data': [
+                {'id': 'vendor/smoke-paid', 'name': 'Smoke Paid',
+                 'pricing': {'prompt': '0.001', 'completion': '0.002'}},
+                {'id': 'stealth/smoke-free', 'name': 'Smoke Free',
+                 'created': int(time.time()) - 60,
+                 'pricing': {'prompt': '0', 'completion': '0'},
+                 'architecture': {'output_modalities': ['text']}},
+            ]}).encode()
+            return self._reply(200, body, 'application/json')
         if path == '/__test/task-planner-started':
             body = json.dumps({'started': self.server.task_planner_started.is_set()}).encode()
             return self._reply(200, body, 'application/json')
@@ -500,6 +510,8 @@ def main():
                     browser_args.append('--scroll')
                 if '--questions' in sys.argv:
                     browser_args.append('--questions')
+                if '--metrics' in sys.argv:
+                    browser_args.append('--metrics')
                 if '--skills' in sys.argv:
                     browser_args.append('--skills')
                 result = subprocess.run(browser_args, cwd=ROOT / 'web', env=env)

@@ -16,17 +16,20 @@ import { Modal } from "../../components/Modal";
 import { ErrorNotice } from "../../components/AsyncContent";
 import { settingsApi, settingsKeys } from "./api";
 import type { ProviderProfile } from "./api";
+import { clearProviderConnectionCheck } from "./connection-status";
 
 export function ProviderEditor({
   profile,
+  initialKind = "ollama",
   onClose,
 }: {
   profile?: ProviderProfile;
+  initialKind?: string;
   onClose: () => void;
 }) {
   const formId = useId();
   const client = useQueryClient();
-  const [kind, setKind] = useState(profile?.provider_kind ?? "ollama");
+  const [kind, setKind] = useState(profile?.provider_kind ?? initialKind);
   const mutation = useMutation({
     mutationFn: (form: FormData) => {
       const baseUrl = String(form.get("base_url")).trim();
@@ -48,13 +51,33 @@ export function ProviderEditor({
         : settingsApi.createProfile({ ...input, provider_kind: kind });
     },
     onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: settingsKeys.profiles });
+      if (profile) {
+        await client.cancelQueries({
+          queryKey: settingsKeys.connection(profile.id),
+        });
+        clearProviderConnectionCheck(profile.id);
+        client.setQueryData(settingsKeys.connection(profile.id), null);
+      }
+      await Promise.all([
+        client.invalidateQueries({ queryKey: settingsKeys.profiles }),
+        profile
+          ? client.invalidateQueries({
+              queryKey: settingsKeys.models(profile.id),
+            })
+          : Promise.resolve(),
+      ]);
       onClose();
     },
   });
   return (
     <Modal
-      title={profile ? "Edit provider" : "Add provider"}
+      title={
+        profile
+          ? "Edit provider"
+          : initialKind === "openrouter"
+            ? "Add OpenRouter profile"
+            : "Add provider"
+      }
       busy={mutation.isPending}
       onClose={onClose}
       footer={
@@ -87,7 +110,10 @@ export function ProviderEditor({
             <Input
               id="provider-name"
               name="name"
-              defaultValue={profile?.name}
+              defaultValue={
+                profile?.name ??
+                (initialKind === "openrouter" ? "OpenRouter" : "")
+              }
               required
               autoFocus
             />
@@ -118,7 +144,11 @@ export function ProviderEditor({
             <Input
               id="provider-default-model"
               name="default_model"
-              defaultValue={profile?.default_model}
+              key={kind}
+              defaultValue={
+                profile?.default_model ??
+                (kind === "openrouter" ? "openrouter/auto" : "")
+              }
               required
               placeholder={kind === "ollama" ? "llama3.2" : "Model ID"}
             />
@@ -135,7 +165,9 @@ export function ProviderEditor({
                   ? "http://localhost:11434"
                   : kind === "opencode"
                     ? "https://opencode.ai/inference"
-                    : "Provider default"
+                    : kind === "openrouter"
+                      ? "https://openrouter.ai/api/v1"
+                      : "Provider default"
               }
             />
             {kind === "opencode" ? (

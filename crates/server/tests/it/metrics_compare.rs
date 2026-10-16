@@ -464,3 +464,66 @@ async fn an_empty_cohort_returns_zero_counts_and_null_rates() {
 
     write_artifact("metrics_compare_empty.json", &response);
 }
+
+/// A `from` inside a rolled-up day still reads that day's retained spans, so a
+/// 24-hour window excludes calls made before it starts.
+#[tokio::test]
+async fn a_from_inside_a_rolled_up_day_excludes_earlier_calls() {
+    let home = tempfile::tempdir().expect("temp home");
+    let api = start(home.path(), Usage::PerModel).await;
+    let pool = open_db(home.path()).await;
+    for message in ["Early alpha question.", "Late alpha question."] {
+        api.turn_with("desktop", message, json!({"profile_id": "alpha"}))
+            .await;
+    }
+    let spans = wait_for_turn_calls(&pool, 2).await;
+    wait_for_tool_spans(&pool, 0).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let yesterday = (chrono::Utc::now() - chrono::Duration::days(1))
+        .date_naive()
+        .to_string();
+    for (span, hour) in spans.iter().zip(["01", "20"]) {
+        sqlx::query(
+            "UPDATE trace_spans SET started_at = ?1 || 'T' || ?2 || substr(started_at, 14) \
+             WHERE trace_id = ?3",
+        )
+        .bind(&yesterday)
+        .bind(hour)
+        .bind(&span.trace_id)
+        .execute(&pool)
+        .await
+        .expect("move trace to yesterday");
+    }
+    let report = rushdino_agent::tracing::retention::run(&pool, 30, chrono::Utc::now())
+        .await
+        .expect("retention");
+    assert_eq!(report.spans_deleted, 0, "{report:?}");
+    assert_eq!(report.days_rolled_up, vec![yesterday.clone()], "{report:?}");
+
+    let compare = api
+        .get(&format!(
+            "/api/metrics/compare?purpose=chat,tool_loop&from={yesterday}T12:00:00Z&a.model={ALPHA}&b.model={BETA}"
+        ))
+        .await;
+    assert_eq!(compare["rolledUpThrough"], yesterday.as_str(), "{compare}");
+    assert_eq!(compare["a"]["figures"]["calls"], 1, "{compare}");
+    assert_eq!(compare["a"]["figures"]["turns"], 1, "{compare}");
+
+    let grouped = api
+        .get(&format!(
+            "/api/metrics/compare?purpose=chat,tool_loop&from={yesterday}T12:00:00Z&groupBy=model"
+        ))
+        .await;
+    assert_eq!(grouped["groups"][0]["figures"]["calls"], 1, "{grouped}");
+
+    let whole_day = api
+        .get(&format!(
+            "/api/metrics/compare?purpose=chat,tool_loop&from={yesterday}&a.model={ALPHA}&b.model={BETA}"
+        ))
+        .await;
+    assert_eq!(whole_day["a"]["figures"]["calls"], 2, "{whole_day}");
+    write_artifact(
+        "metrics_compare_partial_day.json",
+        &json!({"fromNoon": compare, "groupedFromNoon": grouped, "wholeDay": whole_day}),
+    );
+}

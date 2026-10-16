@@ -5,6 +5,7 @@ import { createServer, request as httpRequest } from "node:http";
 import { isIP } from "node:net";
 import { dirname, extname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { createOpenRouterConnectBridge } from "./openrouter-connect.mjs";
 
 const WEB_DIR = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_SERVER_URL = "http://127.0.0.1:28847";
@@ -56,6 +57,11 @@ export async function startGateway({
   );
   const secret = await loadApiSecret(env);
   const assetsRoot = resolve(staticDir);
+  const openrouterConnect = createOpenRouterConnectBridge({
+    serverUrl,
+    signRequest: (method, pathname, body) =>
+      createAuthorizationHeader(secret, method, pathname, body),
+  });
 
   const server = createServer((request, response) => {
     void handleRequest(request, response, {
@@ -64,6 +70,7 @@ export async function startGateway({
       secret,
       assetsRoot,
       developmentOrigins,
+      openrouterConnect,
     }).catch(() => {
       if (response.destroyed || response.writableEnded) return;
       if (response.headersSent) {
@@ -99,6 +106,21 @@ async function handleRequest(request, response, context) {
 
   const { pathname } = splitTarget(target);
   const expectedPort = context.server.address().port;
+  if (pathname === "/openrouter/callback") {
+    return context.openrouterConnect.handleCallback(
+      request,
+      response,
+      target,
+      expectedPort,
+    );
+  }
+  if (pathname === "/openrouter/connect/result") {
+    return context.openrouterConnect.handleResult(
+      request,
+      response,
+      expectedPort,
+    );
+  }
   const origin = validateBrowserRequest(
     request,
     expectedPort,
@@ -106,6 +128,14 @@ async function handleRequest(request, response, context) {
   );
   if (!origin.ok) return sendText(response, origin.status, origin.message);
 
+  if (context.openrouterConnect.handlesApiPath(pathname)) {
+    return context.openrouterConnect.handleApiRequest(
+      request,
+      response,
+      target,
+      expectedPort,
+    );
+  }
   if (pathname.startsWith("/api/") || pathname === "/healthz") {
     if (!SUPPORTED_METHODS.has(request.method)) {
       response.setHeader("allow", "GET, HEAD, POST, PUT, PATCH, DELETE");
@@ -243,15 +273,14 @@ async function proxyRequest(
   const headers = forwardedRequestHeaders(request.headers);
   // Frame the buffered bytes explicitly: DELETE does not default to chunked bodies.
   headers["content-length"] = String(bodyResult.body.length);
-  if (secret && pathname !== "/healthz") {
-    const timestamp = String(Math.floor(Date.now() / 1000));
-    const nonce = randomBytes(16).toString("hex");
-    const bodyHash = createHash("sha256").update(bodyResult.body).digest("hex");
-    const canonical = `${timestamp}:${nonce}:${request.method}:${pathname}:${bodyHash}`;
-    const signature = createHmac("sha256", secret)
-      .update(canonical)
-      .digest("base64url");
-    headers.authorization = `HMAC-SHA256 ${timestamp}.${nonce}.${signature}`;
+  if (pathname !== "/healthz") {
+    headers.authorization = createAuthorizationHeader(
+      secret,
+      request.method,
+      pathname,
+      bodyResult.body,
+    );
+    if (!headers.authorization) delete headers.authorization;
   }
 
   const upstreamUrl = new URL(target, serverUrl);
@@ -295,6 +324,18 @@ async function proxyRequest(
     else response.destroy();
   });
   upstreamRequest.end(bodyResult.body);
+}
+
+function createAuthorizationHeader(secret, method, pathname, body) {
+  if (!secret) return undefined;
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  const nonce = randomBytes(16).toString("hex");
+  const bodyHash = createHash("sha256").update(body).digest("hex");
+  const canonical = `${timestamp}:${nonce}:${method}:${pathname}:${bodyHash}`;
+  const signature = createHmac("sha256", secret)
+    .update(canonical)
+    .digest("base64url");
+  return `HMAC-SHA256 ${timestamp}.${nonce}.${signature}`;
 }
 
 function readBodyLimited(request) {

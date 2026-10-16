@@ -18,11 +18,15 @@ export function AsyncContent({
   error,
   retry,
   children,
+  pendingTitle = "Loading workspace…",
+  errorTitle = "Unable to load workspace",
 }: {
   pending: boolean;
   error: unknown;
   retry: () => unknown;
   children: ReactNode;
+  pendingTitle?: string;
+  errorTitle?: string;
 }) {
   if (pending)
     return (
@@ -31,7 +35,7 @@ export function AsyncContent({
           <EmptyMedia variant="icon">
             <Spinner />
           </EmptyMedia>
-          <EmptyTitle>Loading workspace…</EmptyTitle>
+          <EmptyTitle>{pendingTitle}</EmptyTitle>
         </EmptyHeader>
       </Empty>
     );
@@ -42,7 +46,7 @@ export function AsyncContent({
           <EmptyMedia variant="icon">
             <AlertCircle />
           </EmptyMedia>
-          <EmptyTitle>Unable to load workspace</EmptyTitle>
+          <EmptyTitle>{errorTitle}</EmptyTitle>
           <EmptyDescription>{messageOf(error)}</EmptyDescription>
         </EmptyHeader>
         <EmptyContent>
