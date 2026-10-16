@@ -19,10 +19,28 @@ use serde::{Deserialize, Serialize};
 
 const OAUTH_PENDING_TTL: Duration = Duration::from_secs(300);
 const CONNECTION_TEST_TIMEOUT: Duration = Duration::from_secs(20);
-const CONNECTION_TEST_MAX_TOKENS: u32 = 64;
+/// Room for reasoning models, which spend tokens thinking before any text.
+const CONNECTION_TEST_MAX_TOKENS: u32 = 1024;
 const CONNECTION_TEST_MAX_OUTPUT_BYTES: usize = 1024;
 const CONNECTION_TEST_SYSTEM_PROMPT: &str = "This is a connection test. Reply briefly.";
 const CONNECTION_TEST_PROMPT: &str = "Reply with OK.";
+const CONNECTION_TEST_UNEXPECTED_REPLY: &str =
+    "The provider answered, but not with a short text reply. Check the default model.";
+const CONNECTION_TEST_TIMED_OUT: &str =
+    "Connection test timed out. Check the provider endpoint and try again.";
+
+/// Why a connection test failed after the provider was reached or could not be.
+enum ConnectionTestError {
+    App(AppError),
+    /// The provider replied with tool calls or more output than a test allows.
+    UnexpectedReply,
+}
+
+impl From<AppError> for ConnectionTestError {
+    fn from(error: AppError) -> Self {
+        Self::App(error)
+    }
+}
 
 pub use rushdino_common::config::NewProfile as CreateProfileRequest;
 
@@ -495,20 +513,20 @@ pub async fn test_provider_connection(
         let mut completed = false;
         while let Some(chunk) = stream.recv().await {
             if let Some(error) = chunk.error {
-                return Err(AppError::ProviderFailed(error));
+                return Err(AppError::ProviderFailed(error).into());
             }
             if !chunk.tool_calls.is_empty() {
-                return Err(AppError::Provider(
-                    "provider attempted a tool call during a connection test".to_owned(),
-                ));
+                return Err(ConnectionTestError::UnexpectedReply);
             }
             output_bytes = output_bytes.saturating_add(chunk.delta.len());
             if output_bytes > CONNECTION_TEST_MAX_OUTPUT_BYTES {
-                return Err(AppError::Provider(
-                    "provider response exceeded the connection test output limit".to_owned(),
-                ));
+                return Err(ConnectionTestError::UnexpectedReply);
             }
-            received_text |= !chunk.delta.trim().is_empty();
+            received_text |= !chunk.delta.trim().is_empty()
+                || chunk
+                    .thinking_delta
+                    .as_deref()
+                    .is_some_and(|thinking| !thinking.trim().is_empty());
             if chunk.done {
                 completed = true;
                 break;
@@ -518,9 +536,10 @@ pub async fn test_provider_connection(
         if !completed || !received_text {
             return Err(AppError::Provider(
                 "provider returned no complete text for a connection test".to_owned(),
-            ));
+            )
+            .into());
         }
-        Ok::<String, AppError>(model)
+        Ok::<String, ConnectionTestError>(model)
     })
     .await;
 
@@ -530,7 +549,10 @@ pub async fn test_provider_connection(
             "Connection successful. Provider inference was verified.".to_owned(),
             Some(model),
         ),
-        Ok(Err(AppError::ProviderFailed(failure))) => {
+        Ok(Err(ConnectionTestError::UnexpectedReply)) => {
+            (false, CONNECTION_TEST_UNEXPECTED_REPLY.to_owned(), None)
+        }
+        Ok(Err(ConnectionTestError::App(AppError::ProviderFailed(failure)))) => {
             let message = match (failure.kind, failure.http_status) {
                 (rushdino_common::ProviderErrorKind::Rejected, Some(401 | 403)) => {
                     "Connection test failed. Check the profile credentials."
@@ -547,9 +569,7 @@ pub async fn test_provider_connection(
                 (rushdino_common::ProviderErrorKind::ConnectFailed, _) => {
                     "Could not reach the provider. Check the endpoint and network."
                 }
-                (rushdino_common::ProviderErrorKind::Timeout, _) => {
-                    "Connection test timed out. Check the provider endpoint and try again."
-                }
+                (rushdino_common::ProviderErrorKind::Timeout, _) => CONNECTION_TEST_TIMED_OUT,
                 (rushdino_common::ProviderErrorKind::StreamError, _) => {
                     "The provider response was incomplete. Try again."
                 }
@@ -562,11 +582,7 @@ pub async fn test_provider_connection(
                 .to_owned(),
             None,
         ),
-        Err(_) => (
-            false,
-            "Connection test timed out. Check the provider endpoint and try again.".to_owned(),
-            None,
-        ),
+        Err(_) => (false, CONNECTION_TEST_TIMED_OUT.to_owned(), None),
     };
     Ok(Json(TestConnectionResponse {
         ok,

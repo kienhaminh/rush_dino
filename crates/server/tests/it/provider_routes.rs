@@ -25,7 +25,13 @@ enum FakeProviderReply {
     RemoteFailure,
     Malformed,
     Delay,
+    ToolCall,
+    Oversized,
+    ThinkingOnly,
+    Truncated,
 }
+
+const ANTHROPIC_OK_STREAM: &str = "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":3}}}\n\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"OK\"}}\n\ndata: {\"type\":\"message_stop\"}\n\n";
 
 #[derive(Clone)]
 struct FakeProvider {
@@ -49,6 +55,26 @@ async fn fake_chat_completion(
             ),
         )
             .into_response(),
+        FakeProviderReply::ToolCall => (
+            StatusCode::OK,
+            [("content-type", "text/event-stream")],
+            Body::from(
+                "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call-1\",\"type\":\"function\",\"function\":{\"name\":\"bash\",\"arguments\":\"{}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n",
+            ),
+        )
+            .into_response(),
+        FakeProviderReply::Oversized => (
+            StatusCode::OK,
+            [("content-type", "text/event-stream")],
+            Body::from(format!(
+                "data: {{\"choices\":[{{\"index\":0,\"delta\":{{\"content\":\"{}\"}},\"finish_reason\":\"stop\"}}]}}\n\ndata: [DONE]\n\n",
+                "x".repeat(2048)
+            )),
+        )
+            .into_response(),
+        FakeProviderReply::ThinkingOnly | FakeProviderReply::Truncated => {
+            (StatusCode::NOT_IMPLEMENTED, "Anthropic fixture only").into_response()
+        }
         FakeProviderReply::RemoteFailure => (
             StatusCode::UNAUTHORIZED,
             Json(serde_json::json!({"error":{"message":"private-upstream-error-marker"}})),
@@ -82,11 +108,28 @@ async fn fake_anthropic_message(
         FakeProviderReply::Success => (
             StatusCode::OK,
             [("content-type", "text/event-stream")],
+            Body::from(ANTHROPIC_OK_STREAM),
+        )
+            .into_response(),
+        FakeProviderReply::ThinkingOnly => (
+            StatusCode::OK,
+            [("content-type", "text/event-stream")],
+            Body::from(
+                "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"The user wants OK.\"}}\n\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"},\"usage\":{\"output_tokens\":1024}}\n\ndata: {\"type\":\"message_stop\"}\n\n",
+            ),
+        )
+            .into_response(),
+        FakeProviderReply::Truncated => (
+            StatusCode::OK,
+            [("content-type", "text/event-stream")],
             Body::from(
                 "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"OK\"}}\n\n",
             ),
         )
             .into_response(),
+        FakeProviderReply::ToolCall | FakeProviderReply::Oversized => {
+            (StatusCode::NOT_IMPLEMENTED, "Chat Completions fixture only").into_response()
+        }
         FakeProviderReply::RemoteFailure => (
             StatusCode::UNAUTHORIZED,
             Json(serde_json::json!({"error":{"message":"private-upstream-error-marker"}})),
@@ -98,9 +141,7 @@ async fn fake_anthropic_message(
             (
                 StatusCode::OK,
                 [("content-type", "text/event-stream")],
-                Body::from(
-                    "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"OK\"}}\n\n",
-                ),
+                Body::from(ANTHROPIC_OK_STREAM),
             )
                 .into_response()
         }
@@ -460,7 +501,7 @@ async fn test_connection_makes_bounded_authenticated_inference_and_sanitizes_fai
         .as_u64()
         .or_else(|| request["max_completion_tokens"].as_u64())
         .expect("bounded completion token count");
-    assert!((1..=64).contains(&max_tokens));
+    assert_eq!(max_tokens, 1024, "reasoning models need room to answer");
 
     let config_path = home.path().join("config.toml");
     let credentials_path = home.path().join("credentials.toml");
@@ -495,6 +536,10 @@ async fn test_connection_makes_bounded_authenticated_inference_and_sanitizes_fai
     assert_eq!(remote_failure["ok"], false);
     assert_eq!(remote_failure["verification"], "failed");
     assert_eq!(remote_failure["remoteVerified"], false);
+    assert_eq!(
+        remote_failure["message"],
+        "Connection test failed. Check the profile credentials."
+    );
     assert!(!remote_failure
         .to_string()
         .contains("private-upstream-error-marker"));
@@ -509,6 +554,19 @@ async fn test_connection_makes_bounded_authenticated_inference_and_sanitizes_fai
     assert_eq!(malformed["ok"], false);
     assert_eq!(malformed["verification"], "failed");
     assert_eq!(malformed["remoteVerified"], false);
+
+    for reply in [FakeProviderReply::ToolCall, FakeProviderReply::Oversized] {
+        *fake.reply.lock().unwrap() = reply;
+        let (status, unexpected) =
+            post_empty_json(&app, "/api/providers/selected-profile/test-connection").await;
+        assert_eq!(status, StatusCode::OK, "{unexpected}");
+        assert_eq!(unexpected["ok"], false);
+        assert_eq!(unexpected["verification"], "failed");
+        assert_eq!(
+            unexpected["message"],
+            "The provider answered, but not with a short text reply. Check the default model."
+        );
+    }
 
     CredentialsConfig::default()
         .save_to_path(&credentials_path)
@@ -610,7 +668,62 @@ async fn test_connection_uses_saved_anthropic_oauth_credentials() {
         .to_string()
         .contains("This is a connection test. Reply briefly."));
     assert!(request["tools"].is_null());
-    assert!((1..=64).contains(&request["max_tokens"].as_u64().unwrap()));
+    assert_eq!(request["max_tokens"].as_u64(), Some(1024));
+
+    *fake.reply.lock().unwrap() = FakeProviderReply::ThinkingOnly;
+    let (status, thinking) =
+        post_empty_json(&app, "/api/providers/anthropic-oauth/test-connection").await;
+    assert_eq!(status, StatusCode::OK, "{thinking}");
+    assert_eq!(
+        thinking["ok"], true,
+        "a reasoning-only reply proves inference"
+    );
+
+    *fake.reply.lock().unwrap() = FakeProviderReply::Truncated;
+    let (status, truncated) =
+        post_empty_json(&app, "/api/providers/anthropic-oauth/test-connection").await;
+    assert_eq!(status, StatusCode::OK, "{truncated}");
+    assert_eq!(
+        truncated["ok"], false,
+        "a stream without message_stop is incomplete"
+    );
+    assert_eq!(
+        truncated["message"],
+        "The provider response was incomplete. Try again."
+    );
+    fake_task.abort();
+}
+
+#[tokio::test]
+async fn test_connection_resolves_unsaved_built_in_profile() {
+    let home = tempfile::tempdir().expect("create fixture home");
+    let fake = FakeProvider {
+        requests: Arc::default(),
+        reply: Arc::new(Mutex::new(FakeProviderReply::Success)),
+    };
+    let fake_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind fake provider transport");
+    let fake_url = format!("http://{}/v1", fake_listener.local_addr().unwrap());
+    let fake_app = Router::new()
+        .route("/v1/chat/completions", post(fake_chat_completion))
+        .with_state(fake.clone());
+    let fake_task = tokio::spawn(async move {
+        axum::serve(fake_listener, fake_app)
+            .await
+            .expect("fake provider server");
+    });
+    let mut config = AppConfig::default();
+    config.ollama.base_url = fake_url;
+    config.ollama.model = "fixture-local-model".to_owned();
+    let app = support::build_test_app(home.path(), config, CredentialsConfig::default()).await;
+
+    let (status, result) = post_empty_json(&app, "/api/providers/ollama/test-connection").await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(result["ok"], true);
+    assert_eq!(result["model"], "fixture-local-model");
+    let (_, request) = fake.requests.lock().unwrap()[0].clone();
+    assert_eq!(request["model"], "fixture-local-model");
     fake_task.abort();
 }
 
