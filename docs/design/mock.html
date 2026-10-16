@@ -1119,41 +1119,17 @@ body.dark .web-reference{background:#141516;color:#fafafa;border-color:#303134}b
 .tasks-head{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 24px 16px;flex:none}
 .tasks-head-acts{display:flex;align-items:center;gap:8px;flex:none}
 .tasks-title{display:flex;align-items:center;gap:9px}.tasks-title h1{margin:0;font-size:20px;line-height:28px;font-weight:600;letter-spacing:-.4px}
-.tasks-total{padding:2px 7px;border-radius:10px;background:var(--fill);font-size:11px;font-weight:600;color:var(--t2)}
 .tasks-sub{margin:3px 0 0;font-size:13px;line-height:17px;color:var(--t3)}
-.tasks-tools{display:flex;align-items:center;gap:8px;padding:0 24px 18px;flex:none}
-.tasks-view{display:inline-flex;align-items:center;gap:7px;padding:0 10px;margin-right:4px;color:var(--accent-t);font-size:13px;font-weight:600;white-space:nowrap}
-.tasks-view svg{width:14px;height:14px}
 .tasks-search{height:32px;min-width:150px;width:220px;display:flex;align-items:center;gap:7px;padding:0 9px;border-radius:7px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line2);color:var(--t3)}
 .tasks-search svg{width:13px;height:13px;flex:none}.tasks-search input{width:100%;min-width:0;height:100%;border:0;outline:0;background:transparent;color:var(--text);font:inherit;font-size:11.5px}.tasks-search input::placeholder{color:var(--t3)}
 .tasks-filter{height:32px;min-width:120px;padding:0 9px;border:0;border-radius:7px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line2);color:var(--text);font:inherit;font-size:11.5px}
-.tasks-clear{height:32px;padding:0 5px!important;color:var(--accent-t);font-size:11.5px;font-weight:500;white-space:nowrap}.tasks-clear:hover{background:var(--hover)}
-.tasks-board{flex:1;min-width:0;min-height:0;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain}
-.tasks-lanes{width:max(100%,1124px);min-height:100%;display:grid;grid-template-columns:repeat(4,minmax(260px,1fr));align-items:stretch;gap:12px;padding:0 24px 18px}
-.task-column{min-width:260px;display:flex;flex-direction:column;gap:10px;padding:10px;border-radius:8px;background:color-mix(in srgb,var(--fill) 64%,var(--ink))}.task-column.is-empty-board{display:none}
-.task-col-head{position:sticky;z-index:1;top:0;height:30px;flex:none;display:flex;align-items:center;gap:8px;padding:0 2px 6px;background:color-mix(in srgb,var(--fill) 64%,var(--ink));color:var(--t3);font-size:12px;font-weight:600}
-.task-col-head .dot{width:7px;height:7px}.task-col-head .count{color:var(--t3);font-size:10.5px;font-variant-numeric:tabular-nums;font-weight:500}
-.task-cards{display:flex;flex-direction:column;gap:10px;padding:1px 1px 4px}
-.task-card{display:flex;flex-direction:column;border-radius:16.8px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line);overflow:hidden}
-.task-card-body{display:flex;flex-direction:column;gap:10px;padding:12px}
 .task-meta{display:flex;align-items:center;gap:6px;min-width:0;font-size:11px;line-height:15px;color:var(--t3)}
 .task-project{display:flex;align-items:center;gap:5px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .task-project .proj{width:17px;height:17px;font-size:10px;border-radius:4px;flex:none}
 .task-state{display:inline-flex;align-items:center;gap:4px;margin-left:auto;flex:none;max-width:104px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:2px 5px;border-radius:5px;background:var(--fill);color:var(--t2);font-size:9px;font-weight:600}
 .task-state .dot{width:5px;height:5px}.task-state.planning,.task-state.running,.task-state.cancelling{background:var(--accent-s);color:var(--accent-t)}.task-state.needs_attention{background:var(--bad-s);color:var(--bad)}.task-state.completed{background:var(--ok-s);color:var(--ok-t)}
-.task-name{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;width:100%;text-align:left;font-size:13px;line-height:18px;font-weight:500;color:var(--text)}
-.task-name:hover{color:var(--accent-t)}
-.task-request{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:13px;line-height:18px;color:var(--t2)}
-.task-workflow{display:flex;align-items:center;gap:5px;min-width:0;font-size:11.5px;line-height:16px;color:var(--t3)}
-.task-workflow svg{width:11px;height:11px;flex:none;color:var(--icon)}.task-workflow .wf-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--t2)}
-.task-card-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--t3);font-size:11.5px}
-.task-card-meta>span{display:inline-flex;align-items:center;gap:5px}.task-card-meta svg{width:12px;height:12px;flex:none}
-.task-alert{display:flex;flex-direction:column;gap:3px;padding:6px 7px;border-radius:5px;background:var(--bad-s);font-size:9.5px;line-height:12px;color:var(--bad)}
-.task-alert b{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:9px;font-weight:650}
-.task-result{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;margin:0;color:var(--t3);font-size:10px;line-height:13px}
 .task-actions{display:flex;align-items:center;gap:5px;padding:7px 10px;border-top:1px solid var(--line);background:color-mix(in srgb,var(--fill) 72%,var(--panel))}
 .task-actions .btn{height:24px;padding:0 8px;font-size:10.5px}.task-actions .btn svg{width:12px;height:12px}
-.task-view{height:24px!important;padding:0 5px!important;box-shadow:none!important;color:var(--t3)!important;font-size:10px!important}.task-view:hover{color:var(--accent-t)!important}
 .tasks-empty{grid-column:1/-1;width:min(520px,100%);align-self:flex-start;margin:14px 0;padding:20px;border-radius:8px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line);color:var(--t2);font-size:12px;line-height:17px}
 .tasks-empty b{display:block;margin-bottom:3px;color:var(--text);font-size:13px}
 .task-dialog{width:480px;max-width:calc(100% - 32px);max-height:calc(100% - 32px);display:flex;flex-direction:column;overflow:hidden;padding:0}
@@ -1165,7 +1141,7 @@ body.dark .web-reference{background:#141516;color:#fafafa;border-color:#303134}b
 .task-form{display:flex;flex-direction:column;gap:12px;padding:16px 20px}.task-form label{display:flex;flex-direction:column;gap:5px;font-size:11px;font-weight:500;color:var(--t2)}
 .task-form input,.task-form select,.task-form textarea{width:100%;border:0;border-radius:7px;padding:8px 9px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line2);color:var(--text);font:inherit;font-size:12px;outline:0}
 .task-form textarea{min-height:86px;resize:vertical;line-height:16px}.task-form input:focus,.task-form select:focus,.task-form textarea:focus{box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--accent) 65%,transparent)}
-@media(max-width:850px){.tasks-head{align-items:flex-start;padding:12px 16px}.tasks-tools{flex-wrap:wrap;padding:0 16px 14px;gap:7px}.tasks-view{display:none}.tasks-search{flex:1;min-width:170px;width:auto}.tasks-filter{flex:1;min-width:130px}.tasks-lanes{width:max(100%,1108px);padding:2px 16px 16px}}
+@media(max-width:850px){.tasks-head{align-items:flex-start;padding:12px 16px}.tasks-search{flex:1;min-width:170px;width:auto}.tasks-filter{flex:1;min-width:130px}}
 
 .inbox-tools{display:flex;align-items:center;gap:8px;padding:0 24px 16px;flex:none;flex-wrap:wrap}
 .inbox-tabs{display:inline-flex;gap:2px;padding:3px;border-radius:8px;background:var(--fill)}.inbox-tabs button{height:26px;padding:0 8px;border-radius:6px;font-size:11.5px;font-weight:500;color:var(--t2)}.inbox-tabs button[aria-pressed=true]{background:var(--panel);color:var(--text);box-shadow:inset 0 0 0 1px var(--line2)}.inbox-tabs em{margin-left:4px;font-style:normal;color:var(--t3);font-variant-numeric:tabular-nums}
@@ -1255,11 +1231,11 @@ const hsp=(o={})=>{const off=msOff();
  return `<div class="sp">${o.pre||''}<button class="ibtn" data-ms role="switch" aria-label="Master switch" aria-checked="${!off}" title="${MSH[off?'off':'on']}" style="color:var(--${off?'bad':'accent'})">${ic('power')}</button>${o.info?'':`<button class="ibtn" data-bgwork aria-label="Background work" title="Background work" data-hint="Background work">${ic('list')}</button>`}${o.info?`<button class="ibtn" data-info aria-label="Runtime status" aria-haspopup="dialog" aria-controls="runtime-popup" aria-expanded="${!S.dcl}" title="Runtime status (⌥⌘0)">${ic('panelR')}</button>`:''}</div>`};
 const msBanner=()=>`<div class="mbn" role="status"><i class="dot warn"></i><span>Autonomous work is off. Chat still works.</span><em>operator:desktop</em><button class="btn sm" data-ms>Turn on</button></div>`;
 const sidebar=(on)=>{
-  const GO={chat:'chat',inbox:'inbox',workflows:'workflows',tasks:'tasks',auto:'automations',agents:'agents',skills:'skills',brain:'brain',learn:'learning',exp:'experiments',machine:'machine'};
+  const GO={chat:'chat',inbox:'inbox',workflows:'workflows',auto:'automations',agents:'agents',skills:'skills',brain:'brain',learn:'learning',exp:'experiments',machine:'machine'};
   const it=(k,l,i,x='')=>`<button class="nav${on===k?' on':''}"${GO[k]?` data-go="${GO[k]}"`:''}>${k==='chat'?CHREX:ic(i)}${l}${x}</button>`;
   return `<aside class="side"><div class="sb-sc">
   <button class="search" data-so="open">${ic('search')}Search<kbd>⌘K</kbd></button>
-  ${it('chat','Dino','chat',S.live?`<span class="badge live">${S.live}</span>`:'')}${it('inbox','Agent inbox','list')}${it('workflows','Workflows','workflows')}${it('tasks','Tasks','list')}
+  ${it('chat','Dino','chat',S.live?`<span class="badge live">${S.live}</span>`:'')}${it('inbox','Agent inbox','list')}${it('workflows','Workflows','workflows')}
   <div class="lbl">Workspace</div>
   ${it('auto','Automations','auto')}${it('agents','Agents','agents')}${it('skills','Skills','braces')}${it('brain','Brain','brain')}${it('learn','Learning','sparkle')}${it('exp','Experiments','exp')}${it('machine','Machine','machine')}
   <!-- Projects open directly from this list. Web sidebar menu groups keep 4px between 30px rows; desktop and mobile share the same row, group, search and footer spacing and hover colors. There is no Projects index page or Workspace item; create projects with +, and return to Main chat after deleting one. -->
@@ -3102,25 +3078,11 @@ const TASK_BOARD_ROWS=[
  {id:'task-8',title:'Prototype an alternate deployment plan',state:'cancelled',project:'Platform',projectId:'platform',request:'Compare a second deployment path for the next release.',workflow:'Deployment options',phaseCount:3}
 ];
 const TASK_STATUS={draft:['Draft','idle'],planning:['Planning','run'],running:['Running','run'],cancelling:['Cancelling','run'],needs_attention:['Needs attention','bad'],completed:['Completed','ok'],cancelled:['Cancelled','mute']};
-const TASK_COLUMNS=[['draft','Draft'],['progress','In progress'],['needs_attention','Needs attention'],['done','Done']];
-let taskQuery='',taskProject='all',taskStatus='all',taskModal=null;
+let taskQuery='',taskProject='all',taskModal=null;
 const taskGroup=t=>t.state==='draft'?'draft':t.state==='needs_attention'?'needs_attention':['planning','running','cancelling'].includes(t.state)?'progress':'done';
 const taskProjectOptions=[['rushdino','RushDino'],['docs','Docs site'],['platform','Platform']];
-const taskStatusOptions=[['draft','Draft'],['planning','Planning'],['running','Running'],['cancelling','Cancelling'],['needs_attention','Needs attention'],['completed','Completed'],['cancelled','Cancelled']];
-const taskActiveFilters=()=>!!(taskQuery.trim()||taskProject!=='all'||taskStatus!=='all');
-const taskFilteredRows=()=>TASK_BOARD_ROWS.filter(t=>(!taskQuery.trim()||`${t.title} ${t.request} ${t.project} ${t.workflow}`.toLowerCase().includes(taskQuery.trim().toLowerCase()))&&(taskProject==='all'||t.projectId===taskProject)&&(taskStatus==='all'||t.state===taskStatus));
 const taskPhaseLabel=t=>`${t.phaseCount} ${t.phaseCount===1?'phase':'phases'}`;
 const taskStatusPill=t=>{const [label,dot]=TASK_STATUS[t.state];return `<span class="task-state ${t.state}"><i class="dot ${dot}"></i>${label}</span>`};
-const taskCard=t=>`<article class="task-card" data-task-card="${t.id}" data-project="${t.projectId}" data-state="${t.state}" data-group="${taskGroup(t)}" data-search="${esc(`${t.title} ${t.request} ${t.project} ${t.workflow}`.toLowerCase())}">
- <div class="task-card-body">
- <div class="task-meta"><span class="task-project"><span class="proj">${t.project[0]}</span>${esc(t.project)}</span>${taskStatusPill(t)}</div>
- <button class="task-name" data-task="detail:${t.id}">${esc(t.title)}</button><div class="task-request">${esc(t.request)}</div>
- <div class="task-workflow">${ic('workflows')}<span>Workflow</span><span class="wf-name">${esc(t.workflow)}</span></div>
- ${t.attention?`<div class="task-alert"><b>${esc(t.attention)}</b></div>`:''}
- ${t.state==='completed'&&t.result?`<p class="task-result">${esc(t.result)}</p>`:''}
- <div class="task-card-meta"><span>${ic('list')}${taskPhaseLabel(t)}</span><button class="btn task-view" data-task="detail:${t.id}">View details</button></div>
- </div>${!['cancelling','completed','cancelled'].includes(t.state)?`<footer class="task-actions">${t.state==='draft'?`<button class="btn sm" data-task="edit:${t.id}">Edit draft</button><button class="btn pri sm" data-task="start:${t.id}">${ic('play')}Start</button>`:''}${t.state==='needs_attention'?`<button class="btn pri sm" data-task="resume:${t.id}">${ic('play')}Resume</button>`:''}<button class="btn ghost sm" data-task="cancel:${t.id}">Cancel task</button></footer>`:''}
- </article>`;
 const taskDialog=()=>{
  if(!taskModal)return '';
  const t=TASK_BOARD_ROWS.find(x=>x.id===taskModal.id),close='<button class="ibtn" data-task="close" aria-label="Close">'+ic('x')+'</button>';
@@ -3130,13 +3092,6 @@ const taskDialog=()=>{
   return `<div class="md-bk task-modal-bk"><section class="md task-dialog" role="dialog" aria-label="${isNew?'New task':'Edit draft'}"><header class="task-dialog-head"><div><h3>${isNew?'New task':'Edit draft'}</h3><p>Describe the work Main should coordinate.</p></div>${close}</header><div class="task-form"><label>Title<input data-task-form="title" value="${esc(d.title)}" placeholder="A short task name" autocomplete="off"></label><label>Project<select data-task-form="project">${projOptions}</select></label><label>Request<textarea data-task-form="request" placeholder="What should be done?">${esc(d.request)}</textarea></label></div><footer class="task-dialog-actions"><button class="btn" data-task="close">Cancel</button><button class="btn pri" data-task="save"${d.title.trim()&&d.request.trim()?'':' disabled'}>${isNew?'Create draft':'Save draft'}</button></footer></section></div>`;
  }
  return '';
-};
-const tasks=()=>{
- const rows=taskFilteredRows(),ph=`<div class="tasks-head"><div><div class="tasks-title"><h1>Tasks</h1><span class="tasks-total">${TASK_BOARD_ROWS.length} total</span></div><p class="tasks-sub">Manage work from request to completion.</p></div><span class="tasks-head-acts"><button class="btn" data-hint="Reusable Workflows that guide one phase of a Task (#/processes in the app)">Phase guides</button><button class="btn pri" data-task="new">${ic('plus')}New task</button></span></div>`;
- const tool=`<div class="tasks-tools"><span class="tasks-view">${ic('grid')}Board</span><label class="tasks-search">${ic('search')}<input data-task-query value="${esc(taskQuery)}" placeholder="Search tasks…" aria-label="Search tasks"></label><select class="tasks-filter" data-task-project aria-label="Project filter"><option value="all"${taskProject==='all'?' selected':''}>All projects</option>${taskProjectOptions.map(([id,label])=>`<option value="${id}"${taskProject===id?' selected':''}>${label}</option>`).join('')}</select><select class="tasks-filter" data-task-status aria-label="Status filter"><option value="all"${taskStatus==='all'?' selected':''}>All statuses</option>${taskStatusOptions.map(([id,label])=>`<option value="${id}"${taskStatus===id?' selected':''}>${label}</option>`).join('')}</select>${taskActiveFilters()?'<button class="btn tasks-clear" data-task="clear">Clear filters</button>':''}</div>`;
- const board=TASK_COLUMNS.map(([group,label])=>{const list=rows.filter(t=>taskGroup(t)===group);return `<section class="task-column${rows.length?'':' is-empty-board'}" aria-label="${label}"><div class="task-col-head"><i class="dot ${group==='progress'?'run':group==='needs_attention'?'bad':group==='done'?'run':'mute'}"></i>${label}<span class="count" data-task-count="${group}">${list.length}</span></div><div class="task-cards">${list.map(taskCard).join('')}</div></section>`}).join('');
- const empty=`<div class="tasks-empty" data-task-empty${rows.length?' hidden':''}><b>${TASK_BOARD_ROWS.length?'No matching tasks':'No tasks yet'}</b>${TASK_BOARD_ROWS.length?'Try a different search or clear the selected filters.':'Create a task to start coordinating work.'}${TASK_BOARD_ROWS.length?'':'<div class="task-actions"><button class="btn pri" data-task="new">'+ic('plus')+'New task</button></div>'}</div>`;
- return window_('tasks',`${ph}<div class="tasks">${tool}<div class="tasks-board" aria-label="Task board"><div class="tasks-lanes">${board}${empty}</div></div></div>`,taskDialog());
 };
 const INBOX_GROUPS=[['needs_attention','attention','Needs you'],['progress','progress','Running'],['draft','draft','Drafts'],['done','done','Done']];
 const INBOX_AGO={'task-1':'2h ago','task-2':'1d ago','task-3':'4m 12s','task-4':'38s','task-5':'9s','task-6':'6m ago','task-7':'3h ago','task-8':'2d ago'};
@@ -3154,7 +3109,7 @@ const inbox=()=>{
  const tool=`<div class="inbox-tools">${tabs}<label class="tasks-search">${ic('search')}<input data-task-query value="${esc(taskQuery)}" placeholder="Search tasks…" aria-label="Search inbox"></label><select class="tasks-filter" data-task-project aria-label="Project filter"><option value="all">All projects</option>${taskProjectOptions.map(([id,l])=>`<option value="${id}"${taskProject===id?' selected':''}>${l}</option>`).join('')}</select></div>`;
  const groups=INBOX_GROUPS.filter(([g])=>inboxTab==='all'||inboxTab===g).map(([g,tone,l])=>{const list=rows.filter(t=>taskGroup(t)===g);return list.length?`<section class="inbox-group" data-tone="${tone}" aria-label="${l}"><h2>${ic('sparkle')}${l}<em>${list.length}</em></h2>${list.map(inboxRow).join('')}</section>`:''}).join('');
  const empty=`<div class="tasks-empty"><b>Nothing here</b>Try another tab, search or project.<div class="task-actions"><button class="btn" data-inbox="clear">Clear filters</button></div></div>`;
- return window_('inbox',`${ph}<div class="tasks">${tool}<div class="inbox-scroll" aria-label="Agent inbox tasks"><div class="inbox-list">${groups||empty}</div></div></div>`);
+ return window_('inbox',`${ph}<div class="tasks">${tool}<div class="inbox-scroll" aria-label="Agent inbox tasks"><div class="inbox-list">${groups||empty}</div></div></div>`,taskDialog());
 };
 document.addEventListener('click',e=>{
  if(S.screen!=='inbox'||!e.target.closest('.win'))return;
@@ -3163,13 +3118,12 @@ document.addEventListener('click',e=>{
  if(a==='tab')inboxTab=id;else if(a==='toggle')inboxOpen=inboxOpen===id?null:id;else if(a==='clear'){inboxTab='all';taskQuery='';taskProject='all'}
  else if(a==='start'&&t&&t.state==='draft'){t.state='planning';t.workflow='Preparing Workflow'}else if(a==='resume'&&t&&t.state==='needs_attention')t.state='running';
  else if(a==='cancel'&&t){if(t.state==='draft')t.state='cancelled';else if(['planning','running','needs_attention'].includes(t.state))t.state='cancelling'}
- else if(a==='new'){S.screen='tasks';taskModal={kind:'new',draft:{title:'',project:'rushdino',request:''}}}
- else if(a==='edit'&&t){S.screen='tasks';taskModal={kind:'edit',id,draft:{title:t.title,project:t.projectId,request:t.request}}}
+ else if(a==='new'){taskModal={kind:'new',draft:{title:'',project:'rushdino',request:''}}}
+ else if(a==='edit'&&t){taskModal={kind:'edit',id,draft:{title:t.title,project:t.projectId,request:t.request}}}
  render();
 });
 const SCREENS={
- inbox:{label:'Agent inbox',build:inbox,notes:['Agent inbox (#/inbox) is a calm list view over the same Tasks as the board. Rows group into Needs you, Running, Drafts and Done; filter tabs show rolling counts and keep search and Project filters. Clicking a row unfolds its Workflow and the last phases with Cancel, Start/Edit draft, Resume and Open (Task detail page). Running rows tick an “updated … ago” clock; the API has no run start time, so the inbox does not claim one.']},
- tasks:{label:'Tasks',build:tasks,notes:['The board keeps Draft, In progress, Needs attention and Done in one horizontal row; columns stay 260 px wide and scroll inside the board. Search, Project and status filters update the visible cards; Clear filters appears only when a filter is active. Titles and View details open the task details dialog. New task and Edit draft create or update local mock drafts; Start, Resume and Cancel task demonstrate the matching lifecycle actions. The sample includes a blocked task and a cancelled task under Done.','App detail page (not drawn here): a phase reads “Selecting Workflow” and “Planning” only while its state is planning; a phase that stopped before a Workflow was chosen shows “No Workflow selected”, its real state (for example Needs attention) and its reason. Server codes are never shown raw: child_recovery_required reads “A Workflow in this Task has an unfinished or uncertain run…”, and an uncertain Workflow says “may have finished without reporting its result”. Tasks and Workflows have no resource budgets (ADR 0033): the Task header shows no cost; the Workflow pill shows “Cost $Y” (summed trace span cost) with sub-cent precision ($0.045, not $0.04; whole amounts still show $1.00). The Task form and Run template have no budget field.']},
+ inbox:{label:'Agent inbox',build:inbox,notes:['Agent inbox (#/inbox) is a calm list view over the same Tasks as the board. Rows group into Needs you, Running, Drafts and Done; filter tabs show rolling counts and keep search and Project filters. Clicking a row unfolds its Workflow and the last phases with Cancel, Start/Edit draft, Resume and Open (Task detail page). Running rows tick an “updated … ago” clock; the API has no run start time, so the inbox does not claim one. The Tasks board is gone: #/tasks redirects here, the sidebar has no Tasks item, and New task / Edit draft open the Task dialog over the inbox.','App detail page (not drawn here): a phase reads “Selecting Workflow” and “Planning” only while its state is planning; a phase that stopped before a Workflow was chosen shows “No Workflow selected”, its real state (for example Needs attention) and its reason. Server codes are never shown raw: child_recovery_required reads “A Workflow in this Task has an unfinished or uncertain run…”, and an uncertain Workflow says “may have finished without reporting its result”. Tasks and Workflows have no resource budgets (ADR 0033): the Task header shows no cost; the Workflow pill shows “Cost $Y” (summed trace span cost) with sub-cent precision ($0.045, not $0.04; whole amounts still show $1.00). The Task form and Run template have no budget field.']},
  chat:{label:'Chat',build:chat,notes:['Composer cách đáy 16 px; gợi ý phím tắt nằm trong khoảng đệm, không giữ thêm một hàng và không làm ô nhập nhảy khi gõ. Model và provider chọn cho từng lượt chat. Việc nền (lịch, inbox, Workflows, Telegram) dùng provider của lượt chat gần nhất có chọn provider, hoặc provider đầu tiên dùng được; Jev chọn model và effort trong provider đó, không có mục chọn model nền. Chưa có kết nối (#cs=nokey) thì hiện Connect a provider to start và khóa Send; Connect provider mở Providers với OAuth và API key.','Trạng thái bong bóng của agent, đúng như app: (1) đang làm việc là một bong bóng gọn với vòng quay xám, “Thinking…” khi chưa có bước nào, “Running {tool}…” khi một tool đang chạy, “Writing the reply…” khi các tool đã xong, kèm “Step N” (không có tổng số bước, không đếm retry), thời gian dạng mono và mũi tên mở danh sách các tool đã gọi (tên mono, tóm tắt đối số, dấu tick hoặc vòng quay nhỏ) (#cs=work&cso=1); (2) xong thì bong bóng được thay bằng câu trả lời cuối; (3) những trường hợp không biến mất: nhấn Stop thì lời đã có kèm dòng “Stopped · N steps” và nút Open trace (#cs=stop, hoặc bấm Stop khi đang chạy), lượt kết thúc bằng các bước mà không có lời kết là “Done · N steps · Open trace” (#cs=done), tin nhắn không nhận được trả lời là bong bóng “The reply stopped” ngay dưới tin nhắn đó, có Retry (chỉ khi là tin nhắn cuối) và Open trace (#cs=fail), (không còn trạng thái chờ duyệt: chỉ Dino hỏi người dùng, qua khung câu hỏi bên dưới). Sau khi thành công, danh sách bước chỉ còn xem được qua Trace. Truy cập: mỗi bong bóng có nhãn “You: …” / “RushDino: …”, bong bóng đang chạy có nhãn “RushDino is working”, vùng thông báo ẩn chỉ đọc một lần ở mỗi chuyển trạng thái, vòng quay tắt khi bật Reduce Motion.',
   'Sidebar chìm hơn nội dung: nền trùng khung cửa sổ, icon 15 px màu nhạt, trang đang chọn chỉ là một lớp tint mờ thay vì khối xám đặc.','Tiêu đề trang chuyển từ thanh titlebar vào header của panel (breadcrumb + trạng thái Master switch), bỏ nút power và các nút rời rạc.',
   'Nhịp luồng chat: người dùng bên phải (nền accentSurface indigo nhạt), agent bên trái (nền xám nhạt), bong bóng bo góc 12 (góc đuôi 4), không đổ bóng, chữ 14 px dòng cách 21 px; bong bóng người dùng ôm theo chữ tới tối đa 74% bề rộng khung chat (không quá 480 px), bong bóng agent có lời luôn rộng 80% (không quá 540 px) nên hai bên lệch nhau; các lượt cách nhau 8 px và tin nhắn người dùng cách xa thêm 6 px; nhãn ngày nhỏ ở đầu (“Today”, “Yesterday” hoặc ngày như “28 Sep”). Luồng chat bắt đầu từ trên xuống, chỉ khi dài hơn khung mới bám đáy; cuộn lên thì hiện nút “Latest” ở giữa đáy (#cs=latest). Cột nội dung rộng tối đa 640 px, lề 24 px, mờ dần 22 px ở đáy. Lời của agent hiển thị inline code (mono, nền sunken, màu accent) như app.',
@@ -3407,17 +3361,8 @@ document.addEventListener('input',e=>{const el=e.target;if(!el.matches)return;
  if(el.matches('.bm-tx')){const f=BF[S.brain.file],t=Array.from(el.childNodes).map(n=>n.textContent).join('\n').replace(/\s+$/,'');if(t===f.t.replace(/\s+$/,''))delete S.brain.draft[f.n];else S.brain.draft[f.n]=t;bmSync()}
  else if(el.matches('.bk-q input')){const K=kgS();K.q=el.value;K.tab='facts';K.open=true;S.brain.focus=true;render()}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&e.target.matches&&e.target.matches('.bk-q input')){kgS().q='';S.brain.focus=true;render()}});
-const taskUpdateVisible=()=>{
- const board=document.querySelector('.tasks-board');if(!board)return;
- let visible=0;const q=taskQuery.trim().toLowerCase();
- board.querySelectorAll('[data-task-card]').forEach(card=>{const show=(!q||card.dataset.search.includes(q))&&(taskProject==='all'||card.dataset.project===taskProject)&&(taskStatus==='all'||card.dataset.state===taskStatus);card.hidden=!show;if(show)visible++});
- board.querySelectorAll('.task-column').forEach(col=>{const n=col.querySelectorAll('[data-task-card]:not([hidden])').length;col.classList.toggle('is-empty-board',visible===0);const c=col.querySelector('[data-task-count]');if(c)c.textContent=n});
- const empty=board.querySelector('[data-task-empty]');if(empty)empty.hidden=visible!==0;
- const tools=document.querySelector('.tasks-tools'),clear=tools&&tools.querySelector('[data-task="clear"]');
- if(taskActiveFilters()&&!clear)tools.insertAdjacentHTML('beforeend','<button class="btn tasks-clear" data-task="clear">Clear filters</button>');else if(!taskActiveFilters()&&clear)clear.remove();
-};
 document.addEventListener('click',e=>{
- if(S.screen!=='tasks'||!e.target.closest('.win'))return;
+ if(S.screen!=='inbox'||!e.target.closest('.win'))return;
  if(e.target.matches('.md-bk.task-modal-bk')){e.stopImmediatePropagation();taskModal=null;render();return}
  const b=e.target.closest('[data-task]');if(!b)return;
  e.stopImmediatePropagation();const [action,id]=b.dataset.task.split(':');
@@ -3428,27 +3373,23 @@ document.addEventListener('click',e=>{
  else if(action==='resume'){const t=TASK_BOARD_ROWS.find(x=>x.id===id);if(t&&t.state==='needs_attention')t.state='running'}
  else if(action==='cancel'){const t=TASK_BOARD_ROWS.find(x=>x.id===id);if(t&&t.state==='draft')t.state='cancelled';else if(t&&['planning','running','needs_attention'].includes(t.state))t.state='cancelling'}
  else if(action==='close')taskModal=null;
- else if(action==='clear'){taskQuery='';taskProject='all';taskStatus='all'}
  else if(action==='save'&&taskModal&&taskModal.draft.title.trim()&&taskModal.draft.request.trim()){
   const d=taskModal.draft,project=taskProjectOptions.find(([key])=>key===d.project)||taskProjectOptions[0];
-  if(taskModal.kind==='new'){TASK_BOARD_ROWS.unshift({id:'task-'+Date.now(),title:d.title.trim(),state:'draft',project:project[1],projectId:project[0],request:d.request.trim(),workflow:'Workflow not selected',phaseCount:0});taskQuery='';taskProject='all';taskStatus='all'}
+  if(taskModal.kind==='new'){TASK_BOARD_ROWS.unshift({id:'task-'+Date.now(),title:d.title.trim(),state:'draft',project:project[1],projectId:project[0],request:d.request.trim(),workflow:'Workflow not selected',phaseCount:0});taskQuery='';taskProject='all';inboxTab='all'}
   else{const t=TASK_BOARD_ROWS.find(x=>x.id===taskModal.id);if(t){t.title=d.title.trim();t.request=d.request.trim();t.project=project[1];t.projectId=project[0]}}
   taskModal=null;
  }
  render();
 });
 document.addEventListener('input',e=>{const el=e.target;if(S.screen==='inbox'&&el.matches&&el.matches('[data-task-query]')){taskQuery=el.value;render();const i=document.querySelector('[data-task-query]');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length)}return}});
-document.addEventListener('input',e=>{const el=e.target;if(S.screen!=='tasks'||!el.matches)return;
- if(el.matches('[data-task-query]')){taskQuery=el.value;taskUpdateVisible()}
- else if(el.matches('[data-task-form]')&&taskModal?.draft){taskModal.draft[el.dataset.taskForm]=el.value;const save=document.querySelector('[data-task="save"]');if(save)save.disabled=!(taskModal.draft.title.trim()&&taskModal.draft.request.trim())}
+document.addEventListener('input',e=>{const el=e.target;if(S.screen!=='inbox'||!el.matches)return;
+ if(el.matches('[data-task-form]')&&taskModal?.draft){taskModal.draft[el.dataset.taskForm]=el.value;const save=document.querySelector('[data-task="save"]');if(save)save.disabled=!(taskModal.draft.title.trim()&&taskModal.draft.request.trim())}
 });
 document.addEventListener('change',e=>{const el=e.target;if(S.screen==='inbox'&&el.matches&&el.matches('[data-task-project]')){taskProject=el.value;render()}});
-document.addEventListener('change',e=>{const el=e.target;if(S.screen!=='tasks'||!el.matches)return;
- if(el.matches('[data-task-project]')){taskProject=el.value;render()}
- else if(el.matches('[data-task-status]')){taskStatus=el.value;render()}
- else if(el.matches('[data-task-form=project]')&&taskModal?.draft)taskModal.draft.project=el.value;
+document.addEventListener('change',e=>{const el=e.target;if(S.screen!=='inbox'||!el.matches)return;
+ if(el.matches('[data-task-form=project]')&&taskModal?.draft)taskModal.draft.project=el.value;
 });
-document.addEventListener('keydown',e=>{if(S.screen==='tasks'&&e.key==='Escape'&&taskModal){e.preventDefault();taskModal=null;render()}});
+document.addEventListener('keydown',e=>{if(S.screen==='inbox'&&e.key==='Escape'&&taskModal){e.preventDefault();taskModal=null;render()}});
 /* settings + machine */
 const askAgent=t=>{S.dock.msgs.push(t);S.dock.mode='open';S.dock.focus=false;render()};
 document.addEventListener('click',e=>{if(!e.target.closest('.win'))return;const T=e.target,St=S.set,M=S.mach;let t;

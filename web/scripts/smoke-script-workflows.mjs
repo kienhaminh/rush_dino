@@ -140,6 +140,10 @@ try {
       5000,
     );
   };
+  const openTask = async (title) => {
+    await click(title);
+    await click("Open");
+  };
   const input = async (selector, value) => {
     await wait(
       `!!${activeRoot}.querySelector(${JSON.stringify(selector)})`,
@@ -469,8 +473,11 @@ return {
     graphPreserved: true,
   };
 
-  await send("Page.navigate", { url: `${base}/#/tasks` });
-  await wait(`!!document.querySelector('[aria-label="Tasks"]')`, "Tasks page");
+  await send("Page.navigate", { url: `${base}/#/inbox` });
+  await wait(
+    `!!document.querySelector('[aria-label="Agent inbox"]')`,
+    "Agent inbox page",
+  );
   await click("New task");
   await wait(
     `!!document.querySelector('[aria-label="Task form"]')`,
@@ -499,7 +506,7 @@ return {
   assert.ok(task, "Task is saved in the Project");
   assert.equal(task.workflowSelection, "pinned");
   assert.equal(task.preferredProcessId, approved.id);
-  await click("Browser fixed script task");
+  await openTask("Browser fixed script task");
   await wait(
     `location.hash.includes(${JSON.stringify(`/tasks/${task.id}`)})&&document.body.innerText.includes('Produce the fixed-script-output value.')`,
     "Task detail opens with the saved request",
@@ -609,10 +616,10 @@ return {
   await noHorizontalOverflow("Task detail at desktop width");
   await screenshot("script-task-validation");
 
-  await send("Page.navigate", { url: `${base}/#/tasks` });
+  await send("Page.navigate", { url: `${base}/#/inbox` });
   await wait(
-    `location.hash==='#/tasks'&&!!document.querySelector('[aria-label="Tasks"]')&&document.body.innerText.includes('Browser fixed script task')`,
-    "return to Tasks",
+    `location.hash==='#/inbox'&&!!document.querySelector('[aria-label="Agent inbox"]')&&document.body.innerText.includes('Browser fixed script task')`,
+    "return to Agent inbox",
   );
   await click("New task");
   await wait(
@@ -676,7 +683,7 @@ return {
   await noHorizontalOverflow("Adaptive Task draft at desktop width");
   await screenshot("script-task-adaptive-draft");
 
-  await click("Browser adaptive PM script task");
+  await openTask("Browser adaptive PM script task");
   await wait(
     `location.hash.includes(${JSON.stringify(`/tasks/${adaptiveTask.id}`)})&&document.body.innerText.includes('Create a deterministic result and validate every acceptance criterion.')`,
     "adaptive Task detail opens",

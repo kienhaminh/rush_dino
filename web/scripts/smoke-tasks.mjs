@@ -135,6 +135,10 @@ try {
       5000,
     );
   };
+  const openTask = async (title) => {
+    await click(title);
+    await click("Open");
+  };
   const input = async (selector, value) => {
     const activeRoot = `(()=>{const dialogs=[...document.querySelectorAll('[role="dialog"][data-open]')].filter(item=>item.checkVisibility());return dialogs.at(-1)??document})()`;
     await wait(
@@ -230,15 +234,15 @@ try {
   assert.equal(revisedProcess.instructions, editedInstructions);
   await screenshot("tasks-process-catalog-revision");
 
-  await send("Page.navigate", { url: `${base}/#/tasks` });
+  await send("Page.navigate", { url: `${base}/#/inbox` });
   await wait(
-    `document.body.innerText.includes('No tasks yet')`,
-    "Tasks route after navigation",
+    `document.body.innerText.includes('Your inbox is empty')`,
+    "Agent inbox route after navigation",
   );
   await send("Page.reload");
   await wait(
-    `document.body.innerText.includes('No tasks yet')`,
-    "empty Tasks board",
+    `document.body.innerText.includes('Your inbox is empty')`,
+    "empty Agent inbox",
   );
   await click("New task");
   await wait(
@@ -265,7 +269,7 @@ try {
   await click("Save draft");
   await wait(
     `!document.querySelector('[role="dialog"]')&&document.body.innerText.includes('Browser task draft')`,
-    "created Task draft appears on board",
+    "created Task draft appears in the Agent inbox",
   );
   let created = (
     await api(`/api/tasks?projectId=${encodeURIComponent(project.id)}`)
@@ -286,7 +290,7 @@ try {
     `document.body.innerText.includes('Browser task draft')`,
     "created draft survives browser reload",
   );
-  await click("Browser task draft");
+  await openTask("Browser task draft");
   await wait(
     `location.hash.includes(${JSON.stringify(`/tasks/${created.id}`)})&&document.body.innerText.includes('Create a result that demonstrates dynamic Task planning.')`,
     "Task detail shows the saved request",
@@ -442,10 +446,10 @@ try {
   );
   await screenshot("tasks-desktop-completed");
 
-  await click("Tasks");
+  await click("Agent inbox");
   await wait(
-    `location.hash.endsWith('/tasks')&&document.body.innerText.includes('Browser task dynamic phase')`,
-    "return to Task board",
+    `location.hash.endsWith('/inbox')&&document.body.innerText.includes('Browser task dynamic phase')`,
+    "return to Agent inbox",
   );
   await click("New task");
   await wait(
@@ -478,7 +482,7 @@ try {
     "Cancellation regression explicitly uses the legacy Analysis Workflow",
   );
   assert.equal(cancellation.workflowSelection, "auto");
-  await click("Browser task cancellation");
+  await openTask("Browser task cancellation");
   await wait(
     `location.hash.includes(${JSON.stringify(`/tasks/${cancellation.id}`)})`,
     "cancellation Task detail",

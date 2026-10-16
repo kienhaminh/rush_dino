@@ -219,9 +219,18 @@ export function AgentInboxPage() {
           </div>
           <p>Every background task in one calm list.</p>
         </div>
-        <Button disabled={!canCreate} onClick={() => setEditing("new")}>
-          <PlusIcon data-icon="inline-start" /> New task
-        </Button>
+        <div className="inbox-heading-actions">
+          <Button
+            variant="outline"
+            nativeButton={false}
+            render={<Link to="/processes" />}
+          >
+            Phase guides
+          </Button>
+          <Button disabled={!canCreate} onClick={() => setEditing("new")}>
+            <PlusIcon data-icon="inline-start" /> New task
+          </Button>
+        </div>
       </div>
       <div className="inbox-toolbar">
         <Tabs
