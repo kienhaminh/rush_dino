@@ -74,7 +74,6 @@ impl ToolFailure {
                 code: Some(kind.as_str().to_owned()),
                 blocked: true,
             },
-            AppError::BudgetExceeded(_) => Self::new("budget_exceeded", true),
             AppError::Io(error) if error.kind() == std::io::ErrorKind::TimedOut => {
                 Self::new("timeout", false)
             }
@@ -139,7 +138,7 @@ pub(crate) fn next_step(kind: &str) -> Option<&'static str> {
             "The call took too long. Retry once with a smaller request, or use another tool."
         }
         "crashed" => "The tool failed inside RushDino. Do not retry with the same arguments.",
-        "policy_refusal" | "security_block" | "halted" | "budget_exceeded" => {
+        "policy_refusal" | "security_block" | "halted" => {
             "This call is not allowed. Do not retry it; tell the user if it blocks the task."
         }
         _ => return None,

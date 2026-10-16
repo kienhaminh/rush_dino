@@ -38,7 +38,7 @@ struct SettingsView: View {
 
     private func page(_ section: SettingsSection, _ settings: SettingsData?) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 26) {
+            VStack(alignment: .leading, spacing: 32) {
                 SettingsPageHeader(section: section, action: section == .codingAgents ? refreshAgents : nil)
                 if let error = store.settingsError, secret == nil {
                     errorBanner(error)
@@ -57,7 +57,7 @@ struct SettingsView: View {
             }
             .frame(maxWidth: Self.columnWidth, alignment: .leading)
             .padding(.horizontal, 32)
-            .padding(.top, 34)
+            .padding(.top, 32)
             .padding(.bottom, 32)
             .frame(maxWidth: .infinity)
         }

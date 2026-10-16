@@ -8,7 +8,7 @@ import { useReducedMotion } from "./use-media";
 
 const START = 342;
 const STEP = 4;
-const CAP = 500;
+const END = 500;
 
 const CW = 480;
 const CH = 222;
@@ -74,7 +74,7 @@ const RUN = simulate();
 const FIRST = RUN.summaries[0];
 const resend = smooth(RUN.resend);
 const rushdino = smooth(RUN.ours);
-const messagesFor = (cap: number) => 1 + Math.floor((cap - START) / STEP);
+const messagesFor = (end: number) => 1 + Math.floor((end - START) / STEP);
 const nice = (raw: number, steps: number[]) => steps.find((s) => s >= raw) ?? steps[steps.length - 1];
 const yStep = (last: number) => nice(resend(last) / 3, [10, 20, 25, 50, 100, 200, 250, 500, 1000]);
 const yMaxFor = (last: number) => Math.ceil(resend(last) / yStep(last)) * yStep(last);
@@ -115,68 +115,38 @@ function useTween(target: number, duration: number, linear?: boolean) {
 export function Tokens() {
   const active = useActiveSlide() === "tokens";
   const [spent, setSpent] = useState(START);
-  const [cap, setCap] = useState(CAP);
-  const capped = spent >= cap;
-  const shown = Math.min(spent, cap);
+  const done = spent >= END;
+  const shown = Math.min(spent, END);
   const reduced = useReducedMotion();
-  const last = messagesFor(cap);
+  const last = messagesFor(END);
   const message = reduced ? last : Math.min(last, 1 + Math.floor((spent - START) / STEP));
 
   useEffect(() => {
-    if (!active || capped) return;
+    if (!active || done) return;
     const id = window.setInterval(() => setSpent((s) => s + STEP), TICK);
     return () => window.clearInterval(id);
-  }, [active, capped]);
+  }, [active, done]);
 
   return (
     <Slide id="tokens" label="Tokens">
       <SlideHeader title="Same work, fewer tokens.">
-        Caching and context trimming cut what each task costs, and a daily cap keeps spending where you set it.
+        Caching and context trimming cut what each task costs, and every call logs its cost so you can see where it went.
       </SlideHeader>
 
       <div className="mt-7 grid max-w-[880px] gap-4 sm:grid-cols-[300px_1fr] short:mt-5">
-        <div
-          className={`flex flex-col justify-between rounded-2xl border p-5 shadow-lift transition-colors duration-500 ${
-            capped ? "border-attention-fill bg-attention-surface" : "border-line bg-surface"
-          }`}
-        >
+        <div className="flex flex-col justify-between rounded-2xl border border-line bg-surface p-5 shadow-lift">
           <div>
-            <p className="text-[13px] text-fg-muted">Spent today</p>
+            <p className="text-[13px] text-fg-muted">Spent on this chat</p>
             <p
-              className={`mt-1 flex items-end font-display text-[64px] leading-none font-bold tracking-[-0.03em] tabular-nums ${
-                capped ? "text-attention" : "text-fg"
-              }`}
+              className="mt-1 flex items-end font-display text-[64px] leading-none font-bold tracking-[-0.03em] text-fg tabular-nums"
               aria-label={`$${(shown / 100).toFixed(2)}`}
             >
               <span className="mr-1 mb-1.5 text-[36px]">$</span>
               <Odometer value={`${(shown / 100).toFixed(2)}`} />
             </p>
-            <p className="mt-2 text-[13px] text-fg-muted">of a ${(cap / 100).toFixed(2)} daily cap</p>
-            <div className="mt-3 h-2 overflow-hidden rounded-full bg-fill-strong">
-              <motion.div
-                className={`h-full rounded-full ${capped ? "bg-attention-fill" : "bg-accent"}`}
-                animate={{ width: `${Math.min(100, (spent / cap) * 100)}%` }}
-                transition={{ duration: TICK / 1000, ease: "linear" }}
-              />
-            </div>
+            <p className="mt-2 text-[13px] text-fg-muted">Each model call records what it cost.</p>
           </div>
-          <div className="mt-4 flex min-h-9 items-center justify-between gap-2">
-            <p
-              className={`text-[13px] ${capped ? "font-semibold text-attention" : "text-fg-subtle"}`}
-              aria-live="polite"
-            >
-              {capped ? "Paused at your cap" : "Sample numbers"}
-            </p>
-            {capped && (
-              <button
-                type="button"
-                onClick={() => setCap((c) => c + 300)}
-                className="h-9 rounded-lg bg-accent px-3 text-sm font-semibold text-on-accent transition-colors hover:bg-accent-hover"
-              >
-                Raise to ${((cap + 300) / 100).toFixed(2)}
-              </button>
-            )}
-          </div>
+          <p className="mt-4 text-[13px] text-fg-subtle">Sample numbers</p>
         </div>
 
         <TokenChart upto={message} last={last} />
@@ -357,7 +327,7 @@ function TokenChart({ upto, last }: { upto: number; last: number }) {
                 Saved
               </motion.text>
             )}
-            {upto >= FIRST + 1 && last <= messagesFor(CAP) && (
+            {upto >= FIRST + 1 && (
               <motion.g key="summary" {...fade}>
                 <line x1={dip[0]} x2={dip[0]} y1={dip[1] + 6} y2={BASE - 20} stroke="var(--fg-subtle)" />
                 <text

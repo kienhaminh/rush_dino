@@ -18,7 +18,7 @@ those sources of truth.
 | macOS app | Operator interaction, server launch, authenticated transport |
 | Local web app | React operator interaction; the server's web listener or the loopback dev gateway admits same-origin requests as the operator without exposing HMAC credentials to browser code |
 | Server | HTTP/WebSocket adapters, provider resolution, Workflow dispatch/store, Telegram gateway |
-| Agent runtime | Turns, conversation completion, queues, cron lifecycle, Epochs, spend, tools, Library, Specs, learning and Trials |
+| Agent runtime | Turns, conversation completion, queues, cron lifecycle, Epochs, kill switch, tools, Library, Specs, learning and Trials |
 | Providers | LLM transports, model catalog/tiers and subscription quotas |
 | Security | Authentication, policy, path confinement and task grants |
 | Supervisor | Confined process execution, journaling and recovery |
@@ -27,6 +27,37 @@ those sources of truth.
 See [schema ownership](docs/schema.md) for persisted state and production owners.
 Use the [logical module and test ownership map](docs/testing.md#logical-modules)
 when deepening an operation or consolidating its tests across these layers.
+
+## Task processing
+
+Tasks own the request, criteria and phase history. Reusable Workflows describe
+one processing phase; an agent chooses a Workflow and plans a bounded execution
+graph for the Task's current evidence. Each phase retains its process version and
+child graph. The orchestration controller advances only from settled results;
+completion requires evidence for the Task criteria. Unknown effects require
+review through the existing execution recovery controls.
+
+Settled failures feed outputs, errors and validator reports back to planning.
+Adaptive script repairs add immutable batches in the same phase while retaining
+prior evidence; fixed workflows require explicit review and recovery. Legacy
+phase routing retains its separate repair phases. Captured outcomes cannot be retried underneath a subsequent
+decision, and failed phases cannot supply completion evidence. Interrupted
+planning or uncertain execution still requires operator recovery and Resume.
+
+The web Tasks board and agent `task` tool share the Task service. The Workflows
+catalog uses `/api/processes`; legacy `/api/workflows` remains the graph execution
+API and audit screen. See [ADR 0028](docs/adr/0028-task-process-phases.md).
+
+The [script workflow runtime](docs/design/workflow-scripts.md) makes each
+node execute a script with explicit inputs, outputs and a required node validator.
+PM can create fixed Workflows with reviewable, reusable versions or adaptive
+Workflows whose steps develop from observed results. Users can select a saved
+Workflow, delegate selection to PM or request adaptive exploration; catalog
+availability is separate from version review. Every Workflow also requires a
+validator of its integrated deliverables. A script may transform data or open
+coding-agent sessions and propose scripts for subsequent steps.
+Schema 4 retains the existing dispatcher and command Supervisor, with durable
+attempt/stage bindings and adaptive batches. See [ADR 0029](docs/adr/0029-script-workflow-runtime.md).
 
 ## 1. Desktop Surface
 
@@ -112,7 +143,7 @@ Legacy PM runs and transcripts remain readable and recoverable
 Project requests are durable inbox jobs, serial per Project and concurrent
 across Projects. Each run stores its Project, coordinator identity, execution session, origin conversation and parent
 run independently of transcript ownership. Workflows, command tasks, Activity and
-spend use that stored Project binding. Operator command tasks have independent
+traces use that stored Project binding. Operator command tasks have independent
 queues and transcripts in Main.
 
 Run state and events commit together, including concurrent tool decisions.
@@ -151,7 +182,7 @@ for Project context refresh and historical snapshots.
 Main and authorized coordinators create and control durable graphs through `workflow` and the embedded
 `workflow-orchestration` skill, loaded when that tool is available. The Workflows screen
 and repair CLI share the control service. SQLite Workflow state, command receipts,
-events and budget ledger are authoritative. Graph revisions and attempt inputs
+events and attempts are authoritative. Graph revisions and attempt inputs
 are immutable; stable command identity and expected versions make retries
 idempotent.
 
@@ -164,14 +195,15 @@ and HTTP validate Specs against that canonical binding.
 
 The [server dispatcher](crates/server/src/orchestration/workflow_dispatch.rs)
 selects ready DAG nodes and resolves the Workflow's bound profile and node model before
-claiming an attempt. It revalidates the candidate and commits spend reservation,
-Workflow budget and attempt intent together. Execution and tracing use that same
+claiming an attempt. It revalidates the candidate, checks the Workflow's attempt limit and commits
+attempt intent together. Execution and tracing use that same
 resolved choice. Node context contains objectives, criteria and declared
 upstream outputs; it inherits neither foreground history nor tool authority.
 Version 2 `agent` nodes retain provider-only execution. Version 3 adds `function`
 nodes from a trusted registry and `agent_session` nodes with isolated transcripts
 and bounded ReAct tool execution. Sessions use a shared agent definition and the
-Workflow's prompt epoch, Project scope and remaining token budget. They cannot
+Workflow's prompt epoch and Project scope; each provider call is traced with
+its cost, and nothing caps it (ADR 0033). They cannot
 manage teams, send messages, delegate or control Workflows. Tool effects interrupted
 by cancellation or restart remain unknown and require reconciliation before retry.
 
@@ -189,12 +221,11 @@ fixed version into a new Workflow, and retains that binding across retries.
 
 A separate verification attempt records per-criterion quotes. The server checks
 their provenance against immutable outputs; content quality and natural-language
-criterion satisfaction remain model-assessed. Known provider usage is retained;
-unknown usage keeps conservative holds.
+criterion satisfaction remain model-assessed.
 
 Foreground chat stays available. Pause stops new claims; cancel waits for
 committed attempts to settle. Revision/retry obey version, state and attempt
-limits. Interrupted requests retain unknown outcomes and budget holds; graphs
+limits. Interrupted requests retain unknown outcomes; graphs
 recover after restart. Terminal and paused events deliver one deduplicated
 message to the source conversation, with links to native Workflow controls.
 
@@ -204,7 +235,7 @@ changes cannot alter admitted work. Non-reentrant jobs stay occupied until
 their Workflow and provider attempts settle; dispatch is not completion.
 
 Scheduler, HTTP and tool-triggered cron Runs share admission, receipt creation,
-kill-switch handling, spend checks and settlement in
+kill-switch handling and settlement in
 [`cron_runs.rs`](crates/agent/src/cron_runs.rs). Agent turns use one resolved
 provider/model for admission and execution; Workflow targets use node admission.
 Blocked Runs do not count toward auto-pause. Tool-triggered Runs retain the
@@ -237,6 +268,29 @@ JSON. The persistence mapper restores the existing Message API representation.
 Forward migrations normalize eligible old payloads and merge FTS segments; no-op
 text updates do not rewrite the index. This storage format is independent of
 context compaction and transcript retention.
+
+### Interactive message panels
+
+Local desktop/mobile Main can use `message` to propose one OpenUI layout and
+named Project/Task/Workflow references. Admission resolves real, bounded SQLite
+snapshots under the conversation's Project scope, generates panel identity,
+source hash, actions and text fallback, then dispatch captures that admitted
+document. The original model arguments are not the persisted presentation.
+
+Web and macOS use one offline React/OpenUI bundle, opened on demand in a sandboxed
+iframe or WKWebView sheet. A Worker restricts source to a bounded literal
+component-call AST before rendering; no model expressions, network access or
+generic execution bridge is exposed. Text remains available in the transcript.
+The native host carries the typed document through HTTP and WebSocket decoding.
+
+Immutable panels live in message storage as legacy-readable text blocks plus an
+optional `openuiPanels` extension. Versioned controls live separately in
+`panel_states`; writes compare versions and a source hash. Host adapters use the
+authenticated panel endpoints to restore/save controls and validate navigation
+against the stored actions and current entity scope. Opening a historical panel
+does not refresh its data or create a Run. Existing input-request forms keep
+their own broker. See [ADR 0034](docs/adr/0034-shared-openui-panels.md) and the
+[wire contract](docs/implementation/openui-contract.md).
 
 ### Conversation recall
 
@@ -291,7 +345,7 @@ and service usage have separate views. See
 Learning reviews analyze bounded, redacted run/tool evidence against recorded
 Epochs, including completed and failed background sessions. Findings preserve
 source snapshots and attribution; recurrence counts independent root runs.
-The analyzer has no tools and passes the spend gate.
+The analyzer has no tools and stops on the kill switch.
 Operators can adopt eligible system findings as reviewed, revocable shared
 lessons; Main-specific lessons stay with Main. Fresh Epochs capture guidance
 after successful compaction or context reset. Learning does not mutate skills,
@@ -309,7 +363,7 @@ Operators compare identical inputs across immutable Variants through Trials
 in the normal ReAct loop. Each Trial has its own copy-on-write workspace and
 RushDino home, confined writes and allow-listed tools. `coding_agent`, `image`
 and `request_user_input` are blocked; `bash` requires Seatbelt with network
-denied. Trials use the `experiment` spend origin and can be stopped. Versioned
+denied. Trial calls are traced with their Trial ids and can be stopped. Versioned
 Suites rerun inputs and recorded web fixtures, optionally on a drift schedule.
 
 Trials change no live state. The operator records a verdict; a blind model
@@ -350,7 +404,7 @@ Temperament is assigned once. Model choice stays within the run's provider:
 | Delegated/inbox Agent | Catalog-validated pinned model, then `model_tier`, then run model; synchronous delegates inherit the parent provider |
 | Project Main | Request's persisted profile/model/effort; Auto routes within that profile |
 | Legacy Project PM inbox | Pinned model, then request model; ignores tier |
-| Workflow node | Workflow's bound profile/model, with Jev routing within that profile before reservation |
+| Workflow node | Workflow's bound profile/model, with Jev routing within that profile |
 
 Tiers are `fast`, `balanced` and `deep`; local profiles use their own model for
 all tiers. See [`model_choice`](crates/agent/src/model_choice.rs).
@@ -469,8 +523,8 @@ and `machine.usage` serve app/Agent reviews; disk-wide `machine.scan` and
   health/Settings report Off and commands beyond plainly read-only wait for
   approval ([ADR 0018](docs/adr/0018-shell-commands-run-in-a-seatbelt-fence.md)).
 - Tool scope excludes Main-only and Project-blocked tools from delegation.
-- Global/Project daily USD caps cover priced API-key calls; failing automations
-  and Agents auto-pause ([ADR 0015](docs/adr/0015-api-key-spend-caps-and-budget-awareness.md)).
+- Nothing caps spend ([ADR 0033](docs/adr/0033-remove-resource-budgets.md)); the kill switch
+  stops autonomous provider calls, and failing automations and Agents auto-pause.
 - Security owns HMAC auth, rate limits, taint tracking, validation, audit,
   path confinement and task grants; traces/output redact known secrets.
 

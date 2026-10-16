@@ -1,7 +1,7 @@
 import Foundation
 import RushDinoCore
 
-/// Kill switch, spend, auto-pause, and Epoch controls. One poll feeds every
+/// Kill switch, auto-pause, and Epoch controls. One poll feeds every
 /// surface and the notification diff; the server has no event feed for these.
 extension AppStore {
     var killSwitchEngaged: Bool { killSwitch?.engaged == true }
@@ -23,16 +23,14 @@ extension AppStore {
     func refreshAutonomy() async {
         guard let api else { return }
         async let killSwitchResponse = try? api.getKillSwitch()
-        async let limitsResponse = try? api.getLimitsToday()
         async let cronResponse = try? api.getCronJobs()
         async let agentsResponse = try? api.getAgents()
-        let (killSwitch, limits, cron, agents) = await (killSwitchResponse, limitsResponse, cronResponse, agentsResponse)
+        let (killSwitch, cron, agents) = await (killSwitchResponse, cronResponse, agentsResponse)
         if let killSwitch { self.killSwitch = killSwitch }
-        if let limits { limitsToday = limits }
         if let cron { cronJobs = cron.items }
         if let agents { self.agents = agents.items }
 
-        let snapshot = AutonomySnapshot(killSwitch: killSwitch, limits: limits, cronJobs: cron?.items, agents: agents?.items)
+        let snapshot = AutonomySnapshot(killSwitch: killSwitch, cronJobs: cron?.items, agents: agents?.items)
             .merging(fallback: autonomySnapshot)
         for alert in AutonomySnapshot.alerts(from: autonomySnapshot, to: snapshot) {
             notifier.post(alert)
@@ -48,7 +46,7 @@ extension AppStore {
             let state = try await api.setKillSwitch(engaged: engaged)
             killSwitch = state
             // The operator's own toggle is not news; only CLI or API changes notify.
-            autonomySnapshot = AutonomySnapshot(killSwitch: state, limits: nil, cronJobs: nil, agents: nil)
+            autonomySnapshot = AutonomySnapshot(killSwitch: state, cronJobs: nil, agents: nil)
                 .merging(fallback: autonomySnapshot)
             await loadWorkflows()
             if selection == .workspace(.workflows), let selectedWorkflowID { await loadWorkflow(selectedWorkflowID) }
@@ -99,22 +97,5 @@ extension AppStore {
         }
         await loadWorkflows()
         if selectedWorkflowID == workflow.workflowId { await loadWorkflow(workflow.workflowId) }
-    }
-
-    /// Returns true when the cap was saved.
-    func setProjectCaps(_ id: String, dailyUsdCap: Double?) async -> Bool {
-        guard let api else { return false }
-        projectCommandPending = true
-        defer { projectCommandPending = false }
-        do {
-            _ = try await api.setProjectCaps(id, dailyUsdCap: dailyUsdCap)
-        } catch {
-            projectError = "The daily cap could not be saved: \(error.localizedDescription)"
-            return false
-        }
-        await loadProjects()
-        if selectedProjectID == id { await loadProjectDetail(id) }
-        limitsToday = (try? await api.getLimitsToday()) ?? limitsToday
-        return true
     }
 }

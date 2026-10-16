@@ -549,30 +549,22 @@ impl Tool for DelegateToAgentTool {
         if let Some(trace) = &trace {
             trace.bind_epoch(&epoch.id);
         }
-        let delegation = crate::spend::rescope(
-            crate::spend::Origin::Delegation,
-            if project.is_some() {
-                parent_ctx.run_id.clone()
-            } else {
-                Some(conv_id_str.clone())
-            },
-            with_tool_execution_context(
-                child_ctx,
-                crate::tracing::purpose::within(
-                    crate::tracing::Purpose::Delegation,
-                    Box::pin(run_react_loop(
-                        provider.clone(),
-                        registry,
-                        scoped_ctx,
-                        messages,
-                        &child_config,
-                        child_event_tx,
-                        None,
-                        trace.as_ref(),
-                    )),
-                ),
+        let delegation = crate::safety::guarded::nested_killable(with_tool_execution_context(
+            child_ctx,
+            crate::tracing::purpose::within(
+                crate::tracing::Purpose::Delegation,
+                Box::pin(run_react_loop(
+                    provider.clone(),
+                    registry,
+                    scoped_ctx,
+                    messages,
+                    &child_config,
+                    child_event_tx,
+                    None,
+                    trace.as_ref(),
+                )),
             ),
-        );
+        ));
         let result = self.safety.kill_switch.guard(delegation).await;
         self.safety
             .record_agent_outcome(agent_name, &conv_id_str, &result)

@@ -45,6 +45,8 @@ const consoleIssues = [];
 let failWorkflowListRequest = false;
 let interceptedWorkflowListRequests = 0;
 let fetchInterceptionError;
+let forceFailedChatRun = false;
+let interceptedChatRunRequests = 0;
 try {
   let target;
   for (let i = 0; i < 100 && !target; i++) {
@@ -80,27 +82,49 @@ try {
       });
     if (frame.method === "Fetch.requestPaused") {
       const { requestId, request } = frame.params;
-      const method =
+      const requestUrl = new URL(request.url);
+      const failedWorkflowCatalog =
         failWorkflowListRequest &&
         request.method === "GET" &&
-        new URL(request.url).pathname === "/api/workflows"
+        requestUrl.pathname === "/api/workflows";
+      const failedChatRun =
+        forceFailedChatRun &&
+        request.method === "GET" &&
+        requestUrl.pathname === "/api/runs" &&
+        requestUrl.searchParams.get("conversationId") === "desktop" &&
+        requestUrl.searchParams.get("kind") === "assistant";
+      const method =
+        failedWorkflowCatalog || failedChatRun
           ? "Fetch.fulfillRequest"
           : "Fetch.continueRequest";
+      const responseBody = failedChatRun
+        ? {
+            items: [
+              {
+                id: "smoke-forced-failure",
+                state: "failed",
+                title: "Smoke failure fixture",
+                error: "Smoke failure fixture",
+                model: "benchmark",
+              },
+            ],
+          }
+        : { error: "Workflow service unavailable" };
       const params =
         method === "Fetch.fulfillRequest"
           ? {
               requestId,
-              responseCode: 503,
+              responseCode: failedChatRun ? 200 : 503,
               responseHeaders: [
                 { name: "Content-Type", value: "application/json" },
               ],
-              body: Buffer.from(
-                JSON.stringify({ error: "Workflow service unavailable" }),
-              ).toString("base64"),
+              body: Buffer.from(JSON.stringify(responseBody)).toString(
+                "base64",
+              ),
             }
           : { requestId };
-      if (method === "Fetch.fulfillRequest")
-        interceptedWorkflowListRequests += 1;
+      if (failedWorkflowCatalog) interceptedWorkflowListRequests += 1;
+      if (failedChatRun) interceptedChatRunRequests += 1;
       void send(method, params).catch((error) => {
         fetchInterceptionError = error.message;
       });
@@ -149,9 +173,60 @@ try {
   };
   const click = async (label) => {
     const clicked = await evaluate(
-      `(() => { const button = [...document.querySelectorAll('button')].find(node => (node.textContent.trim() === ${JSON.stringify(label)} || node.getAttribute('aria-label') === ${JSON.stringify(label)}) && node.checkVisibility() && !node.disabled); button?.click(); return !!button; })()`,
+      `(() => { const button = [...document.querySelectorAll('button, a[href]')].find(node => (node.textContent.trim() === ${JSON.stringify(label)} || node.getAttribute('aria-label') === ${JSON.stringify(label)}) && node.checkVisibility() && !node.disabled); button?.click(); return !!button; })()`,
     );
-    assert.ok(clicked, `Visible enabled button: ${label}`);
+    assert.ok(clicked, `Visible enabled control: ${label}`);
+  };
+  const verifyContext = async () => {
+    if (
+      await evaluate(
+        `!!document.querySelector('button[aria-label="Show runtime status"]')`,
+      )
+    )
+      await click("Show runtime status");
+    await wait(
+      `!!document.querySelector('.context-total')`,
+      "Measured context usage is visible",
+    );
+    const facts = await evaluate(
+      `(async()=>{const data=await (await fetch('/api/conversations/desktop')).json();const meter=document.querySelector('[role="meter"][aria-label="Context window used"]');return {label:document.querySelector('.context-total').getAttribute('aria-label'),used:meter?Number(meter.getAttribute('aria-valuenow')):null,limit:meter?Number(meter.getAttribute('aria-valuemax')):null,reported:data.latestMetrics.contextTokens??data.latestMetrics.promptTokens,reportedLimit:data.latestMetrics.limitTokens}})()`,
+    );
+    assert.equal(
+      facts.label,
+      "Context usage: " +
+        facts.reported +
+        " tokens" +
+        (facts.reportedLimit ? " of " + facts.reportedLimit : ""),
+      "Exact context total comes from the provider response",
+    );
+    assert.equal(
+      facts.limit,
+      facts.reportedLimit ?? null,
+      "Unknown model windows stay unknown",
+    );
+    if (facts.reportedLimit)
+      assert.equal(
+        facts.used,
+        Math.min(facts.reported, facts.reportedLimit),
+        "Meter respects reported usage and model window",
+      );
+    await wait(
+      `document.querySelector('.context-window').textContent.includes('Estimated allocation') || document.querySelector('.context-window').textContent.includes('Detailed allocation unavailable')`,
+      "Trace allocation resolves or reports unavailable honestly",
+    );
+    await screenshot("chat-runtime-measured");
+    await send("Input.dispatchKeyEvent", {
+      type: "keyDown",
+      key: "Escape",
+      code: "Escape",
+    });
+    await wait(
+      `!document.querySelector('aside[aria-label="Runtime status"]')`,
+      "Escape closes stacks",
+    );
+    pass(
+      "Context preserves exact usage and unknown limits; Escape restores chat width",
+    );
   };
   const clickLibraryFilter = async (label) => {
     const clicked = await evaluate(
@@ -197,7 +272,7 @@ try {
       `(async()=>{const r=await fetch('/api/projects/${encodeURIComponent(projectId)}');if(!r.ok)throw new Error(await r.text());return r.json()})()`,
     );
     const expectedCounts = {
-      Workflows: detail.workflows.length,
+      Executions: detail.workflows.length,
       Running: detail.workflows.filter((workflow) =>
         ["queued", "executing", "waiting_for_input", "cancelling"].includes(
           workflow.state,
@@ -210,7 +285,7 @@ try {
         .length,
     };
     const displayedCounts = await evaluate(`(()=>{
-      const group=[...document.querySelectorAll('[aria-label="Workflow counts"]')]
+      const group=[...document.querySelectorAll('[aria-label="Execution counts"]')]
         .find(node=>node.checkVisibility());
       if(!group)return null;
       return [...group.children].map(node=>{
@@ -230,18 +305,17 @@ try {
     const geometry = await evaluate(`(()=>{
       const visibleHeading=(label)=>[...document.querySelectorAll('h2')]
         .find(node=>node.textContent.trim()===label&&node.checkVisibility());
-      const workflow=visibleHeading('Workflows')?.closest('section');
-      const cap=visibleHeading('Daily cap')?.closest('section');
+      const workflow=visibleHeading('Executions')?.closest('section');
       const folders=visibleHeading('Folders')?.closest('section');
       const primary=workflow?.parentElement;
-      const rail=cap?.parentElement;
-      if(!workflow||!cap||!folders||!primary||!rail)return null;
+      const rail=folders?.parentElement;
+      if(!workflow||!folders||!primary||!rail)return null;
       const rect=(node)=>{const r=node.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height}};
-      const counts=[...document.querySelectorAll('[aria-label="Workflow counts"]')]
+      const counts=[...document.querySelectorAll('[aria-label="Execution counts"]')]
         .find(node=>node.checkVisibility());
       if(!counts)return null;
       return {
-        primary:rect(primary),rail:rect(rail),cap:rect(cap),folders:rect(folders),
+        primary:rect(primary),rail:rect(rail),folders:rect(folders),
         counts:rect(counts),workflow:rect(workflow),
         viewportWidth:innerWidth,
         specsVisible:[...primary.querySelectorAll('h2')].some(node=>node.textContent.trim().startsWith('Specs')&&node.checkVisibility()),
@@ -260,9 +334,8 @@ try {
       `Project Overview uses its responsive columns at ${geometry.viewportWidth}px: ${JSON.stringify(geometry)}`,
     );
     assert.ok(
-      geometry.cap.left >= geometry.rail.left &&
-        geometry.folders.left >= geometry.rail.left,
-      `Daily cap and Folders are inside the right rail: ${JSON.stringify(geometry)}`,
+      geometry.folders.left >= geometry.rail.left,
+      `Folders are inside the right rail: ${JSON.stringify(geometry)}`,
     );
     assert.ok(
       geometry.counts.left >= geometry.primary.left - 1 &&
@@ -275,31 +348,38 @@ try {
   };
   const assertProjectWindowToolbar = async () => {
     const geometry = await evaluate(`(()=>{
-      const toolbar=document.querySelector('header.quiet-header.project-window-toolbar');
+      const toolbar=[...document.querySelectorAll('header.quiet-header')]
+        .find(node=>node.checkVisibility()&&node.textContent.includes('Projects'));
       if(!toolbar)return null;
-      const rect=toolbar.getBoundingClientRect();
+      const rect=(node)=>{const r=node.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height}};
       return {
-        height:rect.height,
+        header:rect(toolbar),viewport:{width:innerWidth,height:innerHeight},
         controls:[...toolbar.querySelectorAll('button')]
           .filter(node=>node.checkVisibility())
-          .map(node=>{
-            const r=node.getBoundingClientRect();
-            return {label:node.getAttribute('aria-label'),width:r.width,height:r.height};
-          }),
+          .map(node=>({label:node.getAttribute('aria-label'),...rect(node)})),
       };
     })()`);
     assert.ok(geometry, "Visible Project window toolbar");
     assert.ok(
-      Math.abs(geometry.height - 36) <= 1,
-      `Project window toolbar is 36px high: ${JSON.stringify(geometry)}`,
+      geometry.header.left >= 0 &&
+        geometry.header.right <= geometry.viewport.width &&
+        geometry.header.top >= 0 &&
+        geometry.header.bottom <= geometry.viewport.height,
+      `Project toolbar fits inside the viewport: ${JSON.stringify(geometry)}`,
     );
     assert.ok(
       geometry.controls.length >= 2 &&
         geometry.controls.every(
-          ({ width, height }) =>
-            Math.abs(width - 28) <= 1 && Math.abs(height - 28) <= 1,
+          (control) =>
+            control.label &&
+            control.width > 0 &&
+            control.height > 0 &&
+            control.left >= geometry.header.left &&
+            control.right <= geometry.header.right &&
+            control.top >= geometry.header.top &&
+            control.bottom <= geometry.header.bottom,
         ),
-      `Project window toolbar controls are 28px: ${JSON.stringify(geometry)}`,
+      `Project toolbar actions are labeled and fully reachable: ${JSON.stringify(geometry)}`,
     );
     return geometry;
   };
@@ -339,8 +419,8 @@ try {
   await send("Page.enable");
   await send("Runtime.enable");
   await send("Emulation.setDeviceMetricsOverride", {
-    width: 1180,
-    height: 780,
+    width: 1440,
+    height: 900,
     deviceScaleFactor: 1,
     mobile: false,
   });
@@ -409,22 +489,24 @@ try {
       `Main header mark has a loaded branded mask: ${mainMarkMask}`,
     );
     const projectChatHref = await evaluate(
-      `(()=>[...document.querySelectorAll('.project-toolbar a')].find(node=>node.textContent.includes('Project Chat')&&node.checkVisibility())?.getAttribute('href')??null)()`,
+      `(()=>[...document.querySelectorAll('.project-toolbar a')].find(node=>node.textContent.includes('Talk to Dino')&&node.checkVisibility())?.getAttribute('href')??null)()`,
     );
     assert.ok(
       projectChatHref?.endsWith("/chat"),
-      `Project Chat points to Main chat: ${projectChatHref}`,
+      `Talk to Dino points to Main chat: ${projectChatHref}`,
     );
     await evaluate(
-      `(()=>{const link=[...document.querySelectorAll('.project-toolbar a')].find(node=>node.textContent.includes('Project Chat')&&node.checkVisibility());if(!link)throw new Error('Project Chat link is not visible');link.click()})()`,
+      `(()=>{const link=[...document.querySelectorAll('.project-toolbar a')].find(node=>node.textContent.includes('Talk to Dino')&&node.checkVisibility());if(!link)throw new Error('Talk to Dino link is not visible');link.click()})()`,
     );
     await wait(
       `location.hash.endsWith('/chat') && !!document.querySelector('textarea[aria-label="Message RushDino"]')`,
-      "Project Chat opens Main chat",
+      "Talk to Dino opens Main chat",
     );
     await route(`/projects/${projectId}`, ".project-header h1");
     await screenshot("project-header-toolbar");
-    pass("Project header links to Main chat and renders the branded controls");
+    pass(
+      "Project header Talk to Dino opens Main chat and renders the branded controls",
+    );
     const availableWorkflows = await evaluate(
       `(async()=>{const r=await fetch('/api/workflows');if(!r.ok)throw new Error(await r.text());return r.json()})()`,
     );
@@ -433,14 +515,14 @@ try {
       "Workflow catalog response",
     );
     if (availableWorkflows.items.length === 0) {
-      await click("Link Workflow");
+      await click("Link execution");
       await wait(
-        `document.querySelector('[role="dialog"] h2')?.textContent === 'Link workflow' && document.querySelector('[role="dialog"]')?.textContent.includes('No workflows available')`,
-        "empty Link Workflow state",
+        `document.querySelector('[role="dialog"] h2')?.textContent === 'Link execution' && document.querySelector('[role="dialog"]')?.textContent.includes('No executions available')`,
+        "empty Link execution state",
       );
       assert.equal(
         await evaluate(
-          `[...document.querySelectorAll('[role="dialog"] button')].find(node=>node.textContent.trim()==='Link workflow')?.disabled`,
+          `[...document.querySelectorAll('[role="dialog"] button')].find(node=>node.textContent.trim()==='Link execution')?.disabled`,
         ),
         true,
         "Link action is disabled when there are no workflows",
@@ -470,9 +552,9 @@ try {
           { urlPattern: "*://*/api/workflows", requestStage: "Request" },
         ],
       });
-      await click("Link Workflow");
+      await click("Link execution");
       await wait(
-        `document.querySelector('[role="dialog"]')?.textContent.includes('Unable to load workflow choices')`,
+        `document.querySelector('[role="dialog"]')?.textContent.includes('Unable to load execution choices')`,
         "workflow catalog error state",
         30000,
       );
@@ -501,7 +583,7 @@ try {
         "Error and cancel leave links empty",
       );
       pass(
-        "Link Workflow empty and error states cancel without changing the Project",
+        "Link execution empty and error states cancel without changing the Project",
       );
     }
     const projectRun = async (message, label) => {
@@ -536,6 +618,12 @@ try {
     await wait(
       `document.body.textContent.includes('No documents yet')`,
       "empty Documents state",
+    );
+    assert.ok(
+      await evaluate(
+        `(()=>{const layout=document.querySelector('.project-library-reader-layout').getBoundingClientRect();const empty=document.querySelector('.project-library-empty-pane').getBoundingClientRect();return Math.abs(empty.x+empty.width/2-layout.x-layout.width/2)<1})()`,
+      ),
+      "Empty Library is centered across the full content area",
     );
     await screenshot("project-documents-empty");
     pass("Project overview and Documents distinguish empty Specs and uploads");
@@ -671,19 +759,7 @@ try {
       "!document.querySelector('[role=\"dialog\"]')",
       "close Project settings",
     );
-    await click("Edit");
-    await wait(
-      `!!document.querySelector('[role="dialog"] input[name="dailyUsdCap"]')`,
-      "Daily cap editor",
-    );
-    await click("Cancel");
-    await wait(
-      "!document.querySelector('[role=\"dialog\"]')",
-      "close Daily cap editor",
-    );
-    pass(
-      "Project settings and Daily cap Edit open the existing project editor",
-    );
+    pass("Project settings opens the existing project editor");
     await click(`Open Spec ${specTitle}`);
     await waitForInlineReader(
       '[aria-label="Spec reader"]',
@@ -816,8 +892,8 @@ try {
     );
     await assertProjectOverviewLayout(projectId);
     await send("Emulation.setDeviceMetricsOverride", {
-      width: 1180,
-      height: 780,
+      width: 1440,
+      height: 900,
       deviceScaleFactor: 1,
       mobile: false,
     });
@@ -1176,7 +1252,7 @@ try {
       "missing-upload-name",
     );
     await wait(
-      `document.body.textContent.includes('No documents match')`,
+      `[...document.querySelectorAll('[role="status"]')].some(node=>node.checkVisibility()&&node.textContent.includes('No results for')&&node.textContent.includes('missing-upload-name'))`,
       "upload search empty state",
     );
     await input('input[aria-label="Search the Library"]', uploadName);
@@ -1265,6 +1341,12 @@ try {
     await wait(
       "document.querySelector('#cscroll')?.scrollHeight > 2500",
       "long transcript ready",
+    );
+    assert.ok(
+      await evaluate(
+        `(()=>{const viewport=document.querySelector('#cscroll'),bar=viewport.closest('[data-slot="scroll-area"]').querySelector('[data-slot="scroll-area-scrollbar"]'),panel=document.querySelector('[data-slot="sidebar-inset"]');return Math.abs(bar.getBoundingClientRect().right-panel.getBoundingClientRect().right)<2})()`,
+      ),
+      "Conversation scrollbar reaches the outer right edge of the chat panel",
     );
     await pause(800);
     await input(
@@ -1444,6 +1526,7 @@ try {
       "benchmark",
     );
     await screenshot("chat-server-model-choice");
+    await verifyContext();
     pass(
       "Server saves model choice, restores it without localStorage, and profile default routes a concrete manual model",
     );
@@ -1455,6 +1538,13 @@ try {
     );
     await screenshot("chat-empty-light");
     assert.equal(
+      await evaluate(
+        `document.querySelector('button[aria-label="Hide runtime status"]')?.getAttribute('aria-expanded')`,
+      ),
+      "true",
+      "Desktop runtime status is open by default",
+    );
+    assert.equal(
       await evaluate("document.title"),
       "RushDino · Local workspace",
     );
@@ -1462,15 +1552,29 @@ try {
       await evaluate("!!document.querySelector('vite-error-overlay')"),
       false,
     );
-    await click("Collapse sidebar");
+    await click("Toggle sidebar");
     await wait(
       `(()=>{const sidebar=document.querySelector('[data-slot="sidebar"][data-side="left"]');const rect=sidebar?.querySelector('[data-slot="sidebar-container"]')?.getBoundingClientRect();return sidebar?.getAttribute('data-state')==='collapsed'&&!!rect&&rect.right<=0})()`,
       "desktop sidebar collapsed",
+    );
+    assert.equal(
+      await evaluate(
+        `getComputedStyle(document.querySelector('[data-slot="sidebar-inset"]')).borderLeftWidth`,
+      ),
+      "0px",
+      "Collapsed panel has no divider beside the outer frame",
     );
     await click("Toggle sidebar");
     await wait(
       `(()=>{const sidebar=document.querySelector('[data-slot="sidebar"][data-side="left"]');const rect=sidebar?.querySelector('[data-slot="sidebar-container"]')?.getBoundingClientRect();return sidebar?.getAttribute('data-state')==='expanded'&&!!rect&&rect.left>=0&&rect.right<=innerWidth})()`,
       "desktop sidebar restored",
+    );
+    assert.deepEqual(
+      await evaluate(
+        `(()=>{const s=getComputedStyle(document.querySelector('[data-slot="sidebar-inset"]'));return [s.borderTopWidth,s.borderRightWidth,s.borderBottomWidth,s.borderLeftWidth]})()`,
+      ),
+      ["0px", "0px", "0px", "1px"],
+      "Expanded panel keeps only the left divider",
     );
     await click("Search workspace");
     await input('input[aria-label="Search pages and projects"]', "Providers");
@@ -1497,14 +1601,124 @@ try {
       `!document.body.textContent.includes('Autonomous work is off.')`,
       "autonomy resumed",
     );
-    await click("Background work");
+    assert.equal(
+      await evaluate(
+        `!!document.querySelector('[aria-label="Background work"]')`,
+      ),
+      false,
+      "Chat has no duplicate background-work header button",
+    );
+    await input(
+      'textarea[aria-label="Message RushDino"]',
+      "runtime-stack draft",
+    );
+    await click("Hide runtime status");
+    await wait(
+      `!document.querySelector('aside[aria-label="Runtime status"]')`,
+      "desktop runtime stacks close",
+    );
+    const closedLayout = await evaluate(
+      `(()=>{const r=document.querySelector('.chat-toolbar-actions').getBoundingClientRect(),c=document.querySelector('.chat-composer [data-slot="input-group"]').getBoundingClientRect(),t=document.querySelector('.chat-toolbar').parentElement.getBoundingClientRect();return {right:r.right,top:r.top,width:c.width,left:c.left,transcriptLeft:t.left,transcriptWidth:t.width}})()`,
+    );
+    await click("Show runtime status");
+    await wait(
+      `!!document.querySelector('aside[aria-label="Runtime status"]')`,
+      "desktop runtime stacks open",
+    );
+    const openedLayout = await evaluate(
+      `(()=>{const r=document.querySelector('.chat-toolbar-actions').getBoundingClientRect(),c=document.querySelector('.chat-composer [data-slot="input-group"]').getBoundingClientRect(),t=document.querySelector('.chat-toolbar').parentElement.getBoundingClientRect();return {right:r.right,top:r.top,width:c.width,left:c.left,transcriptLeft:t.left,transcriptWidth:t.width}})()`,
+    );
+    assert.ok(
+      Math.abs(openedLayout.right - closedLayout.right) < 1 &&
+        Math.abs(openedLayout.top - closedLayout.top) < 1,
+      "Header actions stay anchored when stacks open",
+    );
+    assert.ok(
+      Math.abs(closedLayout.width - openedLayout.width) < 1 &&
+        Math.abs(closedLayout.left - openedLayout.left) < 1 &&
+        Math.abs(closedLayout.transcriptLeft - openedLayout.transcriptLeft) <
+          1 &&
+        Math.abs(closedLayout.transcriptWidth - openedLayout.transcriptWidth) <
+          1,
+      "Conversation and composer stay in place when status stacks open",
+    );
+    assert.ok(
+      closedLayout.width > 0 &&
+        closedLayout.width <= closedLayout.transcriptWidth &&
+        closedLayout.left >= closedLayout.transcriptLeft - 1 &&
+        Math.abs(
+          closedLayout.left +
+            closedLayout.width / 2 -
+            (closedLayout.transcriptLeft + closedLayout.transcriptWidth / 2),
+        ) <= 1,
+      `Composer remains centered inside the conversation column: ${JSON.stringify(closedLayout)}`,
+    );
+    assert.equal(
+      await evaluate(
+        `document.querySelector('textarea[aria-label="Message RushDino"]').value`,
+      ),
+      "runtime-stack draft",
+      "Toggling status preserves draft",
+    );
+    await click("Connectors");
+    await wait(
+      `document.querySelector('aside[aria-label="Runtime status"]').textContent.includes('No MCP connectors configured.')`,
+      "Real MCP empty state",
+    );
+    await click("Activity Monitor");
+    await wait(
+      `!!document.querySelector('[aria-label="CPU usage"]')`,
+      "Live host metrics sampled",
+    );
+    await screenshot("chat-runtime-light");
+    await click("Hide runtime status");
+    await click("Show runtime status");
+    await wait(
+      `!!document.querySelector('[aria-label="CPU usage"]')`,
+      "Expanded stacks survive close and reopen",
+    );
+    await click("Running tasks");
+    await wait(
+      `document.body.textContent.includes('No active tasks or sessions.')`,
+      "Real background runs empty state",
+    );
+    await click("View all tasks and sessions");
     await wait(
       `document.querySelector('[role="dialog"]')?.textContent.includes('No background work yet')`,
       "background work empty state",
     );
     await click("Close background work");
+
+    const backgroundId = await evaluate(
+      `(async()=>{const response=await fetch('/api/background-runs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title:'Runtime stack smoke',message:'web-smoke-cancel',kind:'machine_review'})});if(!response.ok)throw new Error('Background fixture failed '+response.status+' '+await response.text());return (await response.json()).id})()`,
+    );
+    await wait(
+      `document.querySelector('aside[aria-label="Runtime status"]').textContent.includes('Runtime stack smoke')`,
+      "Running stack loads a real background task",
+    );
+    await click("View all tasks and sessions");
+    await wait(
+      `document.querySelector('[role="dialog"]')?.textContent.includes('Runtime stack smoke')`,
+      "Task details open from runtime stack",
+    );
+    await click("Close background work");
+    await evaluate(
+      `fetch('/api/runs/'+${JSON.stringify(backgroundId)}+'/abort',{method:'POST'})`,
+    );
+    await wait(
+      `document.querySelector('aside[aria-label="Runtime status"]').textContent.includes('No active tasks or sessions.')`,
+      "Settled task leaves active stack",
+    );
+    pass(
+      "Runtime stack tracks real background admission, details and settlement",
+    );
     pass(
       "Sidebar, page search and live autonomy controls work across navigation and reload",
+    );
+    await route("/settings", ".settings-page");
+    await wait(
+      `!!document.querySelector('button[aria-label="Edit Soul"]') && !document.querySelector('button[aria-label="Edit Soul"]').disabled`,
+      "Identity files finish loading",
     );
     await click("Edit Soul");
     await input(
@@ -1518,7 +1732,7 @@ try {
     );
     await send("Page.reload");
     await wait(
-      "!!document.querySelector('button[aria-label=\"Edit Soul\"]')",
+      "!!document.querySelector('button[aria-label=\"Edit Soul\"]') && !document.querySelector('button[aria-label=\"Edit Soul\"]').disabled",
       "inspector reload",
     );
     await click("Edit Soul");
@@ -1527,7 +1741,11 @@ try {
       "identity persisted",
     );
     await click("Cancel");
-    pass("Dino identity file editing persists through reload");
+    pass(
+      "Identity editing lives in General Settings and persists through reload",
+    );
+    await route("/chat", 'textarea[aria-label="Message RushDino"]');
+    await input('textarea[aria-label="Message RushDino"]', "");
     const starterPrompts = await evaluate(
       `[...document.querySelectorAll('.chat-empty button')].filter(node=>node.textContent.trim()!=='More ideas').map(node=>node.textContent.trim())`,
     );
@@ -1615,6 +1833,159 @@ try {
       "durable transcript after reload",
     );
     pass("Chat admits a real run and reload restores persisted transcript");
+    await verifyContext();
+
+    const priorChat = await evaluate(
+      `(async()=>{const r=await fetch('/api/conversations/desktop');if(!r.ok)throw new Error(await r.text());return r.json()})()`,
+    );
+    const priorUsers = priorChat.messages.filter(
+      (message) => message.role === "user",
+    );
+    const lastUser = priorUsers.at(-1);
+    assert.equal(lastUser?.content, "web-smoke-chat");
+    const priorMessageIds = priorChat.messages.map((message) => message.id);
+    const priorMatchingUsers = priorUsers.filter(
+      (message) => message.content === lastUser.content,
+    ).length;
+    const priorLatestRun = await evaluate(
+      `(async()=>{const r=await fetch('/api/runs?conversationId=desktop&kind=assistant&limit=1');if(!r.ok)throw new Error(await r.text());return r.json()})()`,
+    );
+    const priorLatestRunId = priorLatestRun.items[0]?.id;
+    assert.ok(priorLatestRunId, "Prior completed run exists");
+    await send("Fetch.enable", {
+      patterns: [
+        {
+          urlPattern: "*://*/api/runs*",
+          requestStage: "Request",
+        },
+      ],
+    });
+    forceFailedChatRun = true;
+    await send("Page.reload");
+    await wait(
+      `!![...document.querySelectorAll('[role="alert"]')].find(node => node.textContent.includes('Smoke failure fixture') && !!node.querySelector('button[aria-label="Send again"]'))`,
+      "failed turn exposes its Send again action",
+    );
+    assert.ok(interceptedChatRunRequests > 0, "Failed-run view was injected");
+    forceFailedChatRun = false;
+    assert.equal(
+      await evaluate(
+        `(()=>{const alert=[...document.querySelectorAll('[role="alert"]')].find(node=>node.textContent.includes('Smoke failure fixture'));const button=alert?.querySelector('button[aria-label="Send again"]');button?.click();return !!button})()`,
+      ),
+      true,
+      "Send again is available from the failed turn",
+    );
+    await send("Fetch.disable");
+    await wait(
+      `(async()=>{const [runsResponse,conversationResponse]=await Promise.all([fetch('/api/runs?conversationId=desktop&kind=assistant&limit=1'),fetch('/api/conversations/desktop')]);if(!runsResponse.ok||!conversationResponse.ok)return false;const runs=await runsResponse.json();const conversation=await conversationResponse.json();return runs.items[0]?.id!==${JSON.stringify(priorLatestRunId)}&&runs.items[0]?.id!=='smoke-forced-failure'&&runs.items[0]?.state==='completed'&&conversation.messages.filter(message=>message.role==='user'&&message.content===${JSON.stringify(lastUser.content)}).length===${priorMatchingUsers + 1}})()`,
+      "Send again completes and appends a real run",
+      30000,
+    );
+    const sendAgainRun = await evaluate(
+      `(async()=>{const r=await fetch('/api/runs?conversationId=desktop&kind=assistant&limit=1');return r.json()})()`,
+    );
+    const afterSendAgain = await evaluate(
+      `(async()=>{const r=await fetch('/api/conversations/desktop');if(!r.ok)throw new Error(await r.text());return r.json()})()`,
+    );
+    const sentAgainUsers = afterSendAgain.messages.filter(
+      (message) => message.role === "user",
+    );
+    assert.ok(
+      priorMessageIds.every((id) =>
+        afterSendAgain.messages.some((message) => message.id === id),
+      ),
+      "Send again retains all prior transcript messages",
+    );
+    assert.equal(
+      sentAgainUsers.filter((message) => message.content === lastUser.content)
+        .length,
+      priorMatchingUsers + 1,
+      "Send again appends the original user text as a new turn",
+    );
+    pass("Send again keeps the failed turn and appends a new turn");
+
+    await wait(
+      `!document.querySelector('button[aria-label="Stop run"]') && !!document.querySelector('button[aria-label="Copy to composer"]')`,
+      "completed turn exposes its composer action",
+    );
+    const lastUserPoint = await evaluate(`(()=>{
+      const articles=[...document.querySelectorAll('[role="article"][aria-label^="You: "]')];
+      const article=articles.at(-1);
+      if(!article)return null;
+      article.scrollIntoView({block:'center'});
+      const rect=article.getBoundingClientRect();
+      return {x:rect.left+rect.width/2,y:rect.top+rect.height/2};
+    })()`);
+    assert.ok(lastUserPoint, "Last user turn is present for hover");
+    await send("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      ...lastUserPoint,
+    });
+    await wait(
+      `(()=>{const button=document.querySelector('button[aria-label="Copy to composer"]');const footer=button?.closest('[data-slot="message-footer"]');return !!button&&!!footer&&getComputedStyle(footer).opacity==='1'})()`,
+      "hover reveals the user turn action",
+    );
+    const copyButtonPoint = await evaluate(`(()=>{
+      const button=document.querySelector('button[aria-label="Copy to composer"]');
+      if(!button)return null;
+      const rect=button.getBoundingClientRect();
+      return {x:rect.left+rect.width/2,y:rect.top+rect.height/2};
+    })()`);
+    assert.ok(
+      copyButtonPoint,
+      "Visible Copy to composer button has a hit target",
+    );
+    await send("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      ...copyButtonPoint,
+    });
+    await send("Input.dispatchMouseEvent", {
+      type: "mousePressed",
+      ...copyButtonPoint,
+      button: "left",
+      clickCount: 1,
+    });
+    await send("Input.dispatchMouseEvent", {
+      type: "mouseReleased",
+      ...copyButtonPoint,
+      button: "left",
+      clickCount: 1,
+    });
+    assert.equal(
+      await evaluate(
+        `document.querySelector('textarea[aria-label="Message RushDino"]')?.value`,
+      ),
+      lastUser.content,
+      "Copy to composer fills the composer with the selected user turn",
+    );
+    await click("Send message");
+    await wait(
+      `(async()=>{const [runsResponse,conversationResponse]=await Promise.all([fetch('/api/runs?conversationId=desktop&kind=assistant&limit=1'),fetch('/api/conversations/desktop')]);if(!runsResponse.ok||!conversationResponse.ok)return false;const runs=await runsResponse.json();const conversation=await conversationResponse.json();return runs.items[0]?.id!==${JSON.stringify(sendAgainRun.items[0]?.id)}&&runs.items[0]?.state==='completed'&&conversation.messages.filter(message=>message.role==='user'&&message.content===${JSON.stringify(lastUser.content)}).length===${priorMatchingUsers + 2}})()`,
+      "copied text sends as a new completed turn",
+      30000,
+    );
+    const afterCopySend = await evaluate(
+      `(async()=>{const r=await fetch('/api/conversations/desktop');if(!r.ok)throw new Error(await r.text());return r.json()})()`,
+    );
+    assert.ok(
+      priorMessageIds.every((id) =>
+        afterCopySend.messages.some((message) => message.id === id),
+      ),
+      "Copy to composer leaves the existing transcript in place",
+    );
+    assert.equal(
+      afterCopySend.messages.filter(
+        (message) =>
+          message.role === "user" && message.content === lastUser.content,
+      ).length,
+      priorMatchingUsers + 2,
+      "Sending copied text appends another user turn instead of editing history",
+    );
+    pass("Copy to composer followed by Send appends without replacing history");
+    await wait(
+      `!document.querySelector('button[aria-label="Stop run"]') && !!document.querySelector('button[aria-label="Copy to composer"]')`,
+      "copied turn settles in the interface before the next scenario",
+    );
 
     await smokeQuestions({
       base,
@@ -1652,10 +2023,9 @@ try {
       '[role="dialog"] textarea[name="description"]',
       "Created from React",
     );
-    await input('[role="dialog"] input[name="dailyUsdCap"]', "1.25");
     await click("Create project");
     await wait(
-      `document.querySelector('h1')?.textContent === 'Web smoke project' && !!document.querySelector('[aria-label="Workflow counts"]') && [...document.querySelectorAll('h2')].some(node => node.textContent.trim() === 'Daily cap' && node.checkVisibility())`,
+      `document.querySelector('h1')?.textContent === 'Web smoke project' && !!document.querySelector('[aria-label="Execution counts"]') && [...document.querySelectorAll('h2')].some(node => node.textContent.trim() === 'Folders' && node.checkVisibility())`,
       "new project Overview",
     );
     await click("Project settings");
@@ -1667,11 +2037,11 @@ try {
     );
     await send("Page.reload");
     await wait(
-      `document.querySelector('h1')?.textContent === 'Web smoke updated' && document.body.textContent.includes('$1.25')`,
+      `document.querySelector('h1')?.textContent === 'Web smoke updated' && document.body.textContent.includes('Created from React')`,
       "project persisted",
     );
     await screenshot("project-detail");
-    pass("Project create/edit/cap persists through browser reload");
+    pass("Project create/edit persists through browser reload");
     await click("Project settings");
     await wait(
       `!![...document.querySelectorAll('[role="dialog"] button')].find(node => node.textContent.trim() === 'Delete project…' && node.checkVisibility())`,
@@ -1693,7 +2063,32 @@ try {
 
     await route("/agents", "#agent-search");
     await click("New agent");
+    await input('[role="dialog"] input[name="name"]', "../../QA bad ID");
+    await input(
+      '[role="dialog"] input[name="description"]',
+      "Invalid agent ID must not be normalized into a new agent.",
+    );
+    await input(
+      '[role="dialog"] textarea[name="systemPrompt"]',
+      "This invalid agent must not be saved.",
+    );
+    await click("Create agent");
+    await wait(
+      `!!document.querySelector('[role="dialog"] input[name="name"][aria-invalid="true"]') && !![...document.querySelectorAll('[role="dialog"] [role="alert"]')].find(node=>node.textContent.includes('Use lowercase letters'))`,
+      "invalid Agent ID is explained before submission",
+    );
+    assert.equal(
+      await evaluate(
+        `(async()=>{const r=await fetch('/api/agents');if(!r.ok)throw new Error(await r.text());const body=await r.json();return body.items.some(agent=>agent.id==='qa-bad-id')})()`,
+      ),
+      false,
+      "Invalid Agent ID is not normalized and persisted by the server",
+    );
     await input('[role="dialog"] input[name="name"]', "web-smoke-agent");
+    await wait(
+      `!document.querySelector('[role="dialog"] input[name="name"][aria-invalid="true"]') && !document.querySelector('[role="dialog"] [role="alert"]')`,
+      "corrected Agent ID clears validation",
+    );
     await input(
       '[role="dialog"] input[name="description"]',
       "Browser verification agent",
@@ -1727,18 +2122,24 @@ try {
 
     await route("/settings", ".settings-page");
     await wait(
-      `!!document.querySelector('input[name="globalCap"]')`,
+      `!!document.querySelector('input[name="failureLimit"]')`,
       "general settings form",
     );
-    await input('input[name="globalCap"]', "7.50");
+    await input('input[name="failureLimit"]', "4");
     await click("Save settings");
     await wait(
       `document.body.textContent.includes('Settings saved.')`,
       "settings saved",
     );
+    await input('input[name="failureLimit"]', "5");
+    await wait(
+      `document.querySelector('input[name="failureLimit"]')?.value === '5' && ![...document.querySelectorAll('[role="status"]')].some(node=>node.textContent.includes('Settings saved.'))`,
+      "editing a saved value clears the saved indicator",
+    );
+    await input('input[name="failureLimit"]', "4");
     await send("Page.reload");
     await wait(
-      `document.querySelector('input[name="globalCap"]')?.value === '7.5'`,
+      `document.querySelector('input[name="failureLimit"]')?.value === '4'`,
       "settings persisted",
     );
     await route(
@@ -1761,9 +2162,38 @@ try {
       `!document.querySelector('[role="dialog"]') && document.body.textContent.includes('Web smoke Ollama')`,
       "provider created",
     );
+    await click("Check catalog");
+    await wait(
+      `!![...document.querySelectorAll('[data-slot="alert"][role="status"]')].find(node=>node.textContent.includes('Catalog information only.'))`,
+      "catalog-only result is announced as status",
+    );
+    const catalogStatus = await evaluate(`(()=>{
+      const status=[...document.querySelectorAll('[data-slot="alert"][role="status"]')]
+        .find(node=>node.textContent.includes('Catalog information only.'));
+      if(!status)return null;
+      return {
+        text:status.textContent,
+        color:getComputedStyle(status).color,
+        pageColor:getComputedStyle(document.querySelector('.settings-page')).color,
+      };
+    })()`);
+    assert.ok(catalogStatus?.text.includes("Catalog information only."));
+    assert.equal(
+      catalogStatus.color,
+      catalogStatus.pageColor,
+      "A catalog-only response uses the neutral text color",
+    );
+    assert.equal(
+      await evaluate(
+        `!![...document.querySelectorAll('[role="alert"]')].find(node=>node.textContent.includes('Catalog information only.'))`,
+      ),
+      false,
+      "A catalog-only response is not announced as a verification failure",
+    );
+    pass("Provider catalog checks report their limited scope neutrally");
     await click("General");
     await wait(
-      `!!document.querySelector('input[name="globalCap"]')`,
+      `!!document.querySelector('input[name="failureLimit"]')`,
       "general appearance section",
     );
     await screenshot("settings-light");
@@ -1775,7 +2205,7 @@ try {
     await screenshot("settings-dark");
     await send("Page.reload");
     await wait(
-      `document.documentElement.dataset.theme === 'dark' && document.querySelector('input[name="globalCap"]')?.value === '7.5'`,
+      `document.documentElement.dataset.theme === 'dark' && document.querySelector('input[name="failureLimit"]')?.value === '4'`,
       "appearance retained",
     );
     await click("Providers");
@@ -1803,9 +2233,9 @@ try {
       "No horizontal mobile overflow",
     );
     await screenshot("mobile-chat");
-    await click("Show Dino settings");
+    await click("Show runtime status");
     await wait(
-      `document.querySelector('[role="dialog"]')?.textContent.includes('Dino settings')`,
+      `document.querySelector('[role="dialog"]')?.textContent.includes('Runtime status')`,
       "mobile inspector visible",
     );
     await wait(
@@ -1813,7 +2243,7 @@ try {
       "Inspector finishes opening inside the mobile viewport",
     );
     await screenshot("mobile-inspector");
-    await click("Close Dino settings");
+    await click("Close runtime status");
     await wait(
       `!document.querySelector('[role="dialog"]')`,
       "mobile inspector finishes closing",
@@ -1837,8 +2267,8 @@ try {
       "Mobile layout has no overflow and navigation drawer closes on selection",
     );
     await send("Emulation.setDeviceMetricsOverride", {
-      width: 1180,
-      height: 780,
+      width: 1440,
+      height: 900,
       deviceScaleFactor: 1,
       mobile: false,
     });
@@ -1856,8 +2286,8 @@ try {
         viewport:
           process.argv.includes("--model-choice") ||
           process.argv.includes("--scroll")
-            ? { desktop: [1180, 780] }
-            : { desktop: [1180, 780], mobile: [390, 844] },
+            ? { desktop: [1440, 900] }
+            : { desktop: [1440, 900], mobile: [390, 844] },
       },
       null,
       2,

@@ -4,7 +4,7 @@ use rushdino_common::Result;
 use crate::cron_manager::{
     CreateCronJobInput, CronJobRecord, CronRunRecord, CronTargetInput, UpdateCronJobInput,
 };
-use crate::cron_runs::{CronRuns, CronTraceSource, CronTurnAdmission};
+use crate::cron_runs::{CronRuns, CronTraceSource};
 
 impl crate::engine::AgentEngine {
     pub async fn list_cron_jobs(&self) -> Result<Vec<CronJobRecord>> {
@@ -64,7 +64,6 @@ impl crate::engine::AgentEngine {
             self.cron_manager.clone(),
             self.conversation.clone(),
             self.workflow_broker.clone(),
-            self.spend.clone(),
             self.safety.clone(),
         )
     }
@@ -90,13 +89,7 @@ impl crate::engine::AgentEngine {
             .map(|choice| choice.trace_identity())
             .unwrap_or_else(|| self.trace_identity());
         let (admission, choice) = match selected {
-            Some(Ok(choice)) => (
-                Some(Ok(CronTurnAdmission {
-                    provider: choice.provider.clone(),
-                    model: choice.model.clone(),
-                })),
-                Some(choice),
-            ),
+            Some(Ok(choice)) => (Some(Ok(())), Some(choice)),
             Some(Err(error)) => (Some(Err(error)), None),
             None => (None, None),
         };
@@ -124,12 +117,7 @@ impl crate::engine::AgentEngine {
             .await?;
         match outcome.dispatch {
             Ok(dispatch) => Ok((outcome.job, dispatch.session_id, dispatch.workflow_id)),
-            Err(error)
-                if crate::safety::is_halted(&error)
-                    || matches!(error, rushdino_common::AppError::BudgetExceeded(_)) =>
-            {
-                Ok((outcome.job, None, None))
-            }
+            Err(error) if crate::safety::is_halted(&error) => Ok((outcome.job, None, None)),
             Err(error) => Err(error),
         }
     }

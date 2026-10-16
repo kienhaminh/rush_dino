@@ -1,7 +1,8 @@
-//! Graph operations share Workflow state, command receipts, events and budget accounting.
+//! Graph operations share Workflow state, command receipts, events and limits.
 mod commands;
 mod delivery;
 mod dispatch;
+pub(crate) use dispatch::quote_found;
 mod kill_switch;
 mod queries;
 
@@ -10,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{Sqlite, Transaction};
 
-use super::{budget_accounting::parse_date, events, now_rfc3339_millis, stamp, StoreError};
+use super::{events, now_rfc3339_millis, parse_date, stamp, StoreError};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -28,7 +29,6 @@ pub(crate) struct GraphCommand {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum PauseReason {
-    BudgetExhausted,
     KillSwitch,
     AutoPausedFailures,
 }
@@ -36,13 +36,13 @@ pub(crate) enum PauseReason {
 impl PauseReason {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
-            Self::BudgetExhausted => "budget_exhausted",
             Self::KillSwitch => rushdino_agent::safety::KILL_SWITCH,
             Self::AutoPausedFailures => rushdino_agent::safety::AUTO_PAUSED_FAILURES,
         }
     }
 }
 
+/// `budget_exhausted` is kept so Workflows paused before ADR 0033 still resume.
 pub(crate) fn is_paused_reason(reason: &str) -> bool {
     matches!(
         reason,
@@ -64,6 +64,8 @@ pub(crate) enum GraphAction {
 }
 
 pub(crate) struct GraphAdmission<'a> {
+    pub project_id: Option<&'a str>,
+    pub project_agent_id: Option<&'a str>,
     pub conversation_id: &'a str,
     pub source_run_id: Option<&'a str>,
     pub provider_profile_id: &'a str,
@@ -89,20 +91,19 @@ pub(crate) struct GraphCandidate {
     pub ordinal: i64,
 }
 
-pub(crate) const NODE_TOKEN_LIMIT: u64 = 32_768;
+pub(crate) fn validator_passed(raw: &str, criteria: &[String], inputs: &Value) -> bool {
+    dispatch::verification_passed(raw, criteria, inputs)
+}
 
-pub(super) fn budget() -> rushdino_common::PilotBudget {
-    rushdino_common::PilotBudget {
+pub(super) fn limits() -> rushdino_common::WorkflowLimits {
+    rushdino_common::WorkflowLimits {
         id: "workflow_default".into(),
         max_attempts: 128,
-        max_tokens: 4_194_304,
         max_wall_time_seconds: 86_400,
         max_planning_attempts: 1,
-        max_active_processes: 4,
         max_workflow_nodes: 32,
         max_output_bytes: 65_536,
         max_artifact_bytes: 2_097_152,
-        max_cost_usd: None,
     }
 }
 

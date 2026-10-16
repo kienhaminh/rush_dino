@@ -1,0 +1,439 @@
+.workflow-canvas {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+}
+
+.workflow-canvas:active {
+  cursor: grabbing;
+}
+
+.workflow-world {
+  position: absolute;
+  transform-origin: top left;
+}
+
+.workflow-edges {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.workflow-edges > path {
+  fill: none;
+  stroke-width: 1.25;
+  stroke-linecap: round;
+}
+
+.workflow-edges > path.complete {
+  stroke: var(--muted-foreground);
+  opacity: 0.5;
+}
+
+.workflow-edges > path.idle {
+  stroke: var(--muted-foreground);
+  stroke-dasharray: 2 4;
+  opacity: 0.45;
+}
+
+.workflow-edges > path.active {
+  stroke: var(--primary);
+  stroke-dasharray: 5 4;
+}
+
+.workflow-edges > path.highlight {
+  stroke: var(--primary);
+  stroke-width: 1.75;
+}
+
+.workflow-edge-marker {
+  fill: none;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.workflow-edge-marker.complete,
+.workflow-edge-marker.idle {
+  stroke: var(--muted-foreground);
+  opacity: 0.65;
+}
+
+.workflow-edge-marker.active,
+.workflow-edge-marker.highlight {
+  stroke: var(--primary);
+}
+
+.workflow-edge-label rect {
+  fill: var(--card);
+  stroke: var(--border);
+}
+
+.workflow-edge-label text {
+  fill: var(--muted-foreground);
+  font:
+    10.5px ui-monospace,
+    "SF Mono",
+    Menlo,
+    monospace;
+}
+
+.workflow-node {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 11px;
+  background: var(--card);
+  box-shadow:
+    inset 0 0 0 1px var(--border),
+    0 1px 2px rgb(15 16 20 / 5%);
+  color: var(--foreground);
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+
+.workflow-node::before,
+.workflow-node::after {
+  position: absolute;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  margin-top: -3.5px;
+  border-radius: 50%;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--border);
+  content: "";
+}
+
+.workflow-node::before {
+  left: -3.5px;
+}
+
+.workflow-node::after {
+  right: -3.5px;
+}
+
+.workflow-node:hover {
+  box-shadow:
+    inset 0 0 0 1px var(--muted-foreground),
+    0 1px 2px rgb(15 16 20 / 5%);
+}
+
+.workflow-node-pending {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.workflow-node-waiting {
+  box-shadow:
+    inset 0 0 0 1px var(--wf-warn-dot),
+    0 0 0 5.25px var(--wf-warn-soft);
+}
+
+.workflow-node-failed,
+.workflow-node-failed:hover {
+  box-shadow:
+    inset 0 0 0 1px var(--destructive),
+    0 1px 2px rgb(15 16 20 / 5%);
+}
+
+.workflow-node.selected {
+  background: var(--card);
+  box-shadow:
+    inset 0 0 0 1.5px var(--primary),
+    0 0 0 5.25px var(--accent);
+}
+
+.workflow-node-waiting.selected {
+  box-shadow:
+    inset 0 0 0 1.5px var(--primary),
+    0 0 0 5.25px var(--wf-warn-soft);
+}
+
+.workflow-node-running::before,
+.workflow-node-running::after,
+.workflow-node.selected::before,
+.workflow-node.selected::after {
+  box-shadow: inset 0 0 0 1.25px var(--primary);
+}
+
+.workflow-node:focus-visible {
+  outline: none;
+  box-shadow:
+    inset 0 0 0 1.5px var(--ring),
+    0 0 0 5.25px color-mix(in srgb, var(--ring) 30%, transparent);
+}
+
+.workflow-node-title-row {
+  display: flex;
+  min-width: 0;
+  align-items: flex-start;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.workflow-node-title-row .workflow-status-icon {
+  margin-top: 1px;
+}
+
+.workflow-node-title {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  line-height: 15px;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.workflow-node-kind {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.workflow-node-kind > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.workflow-node-state {
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workflow-node-waiting .workflow-node-state {
+  color: var(--wf-warn);
+}
+
+.workflow-node-failed .workflow-node-state {
+  color: var(--destructive);
+}
+
+.workflow-status-icon {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  fill: none;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.workflow-status-icon.succeeded {
+  stroke: var(--wf-ok);
+}
+
+.workflow-status-icon.succeeded circle {
+  fill: var(--wf-ok-soft);
+}
+
+.workflow-status-icon.running {
+  stroke: var(--primary);
+}
+
+.workflow-status-icon.running .track {
+  stroke: var(--accent);
+}
+
+.workflow-status-icon.pending {
+  stroke: var(--muted-foreground);
+}
+
+.workflow-status-icon.waiting {
+  stroke: var(--wf-warn-dot);
+}
+
+.workflow-status-icon.waiting circle {
+  fill: var(--wf-warn-soft);
+}
+
+.workflow-status-icon.failed {
+  stroke: var(--destructive);
+}
+
+.workflow-status-icon.failed circle {
+  fill: var(--wf-bad-soft);
+}
+
+.workflow-kind-mark {
+  display: inline-grid;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  place-items: center;
+  border-radius: 5px;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font:
+    italic 600 11px/1 ui-monospace,
+    "SF Mono",
+    Menlo,
+    monospace;
+}
+
+.workflow-kind-mark.script {
+  font-size: 8px;
+  font-style: normal;
+}
+
+.workflow-kind-mark.agent {
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-foreground);
+  font:
+    600 9px/1 var(--font-sans),
+    sans-serif;
+  text-transform: uppercase;
+}
+
+.workflow-graph-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--muted-foreground);
+}
+
+.workflow-graph-bar {
+  position: absolute;
+  z-index: 1;
+  right: 16px;
+  bottom: 16px;
+  display: flex;
+  max-width: calc(100% - 32px);
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  pointer-events: none;
+}
+
+.workflow-graph-bar-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 16px;
+}
+
+.workflow-graph-legend {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px 14px;
+}
+
+.workflow-graph-legend > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.workflow-graph-legend svg {
+  width: 15px;
+  height: 15px;
+}
+
+.workflow-status-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+}
+
+.workflow-status-dot.succeeded {
+  background: var(--wf-ok);
+}
+
+.workflow-status-dot.running {
+  background: var(--primary);
+}
+
+.workflow-status-dot.waiting {
+  background: var(--wf-warn-dot);
+}
+
+.workflow-status-dot.failed {
+  background: var(--destructive);
+}
+
+.workflow-status-dot.pending {
+  box-shadow: inset 0 0 0 1.25px var(--muted-foreground);
+}
+
+.workflow-zoom-controls {
+  display: flex;
+  height: 30px;
+  flex: none;
+  align-items: center;
+  padding: 0 3px;
+  border-radius: 15px;
+  background: var(--card);
+  box-shadow:
+    inset 0 0 0 1px var(--border),
+    0 6px 32px rgb(0 0 0 / 9%);
+  pointer-events: auto;
+}
+
+.workflow-zoom-controls button {
+  display: grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--muted-foreground);
+}
+
+.workflow-zoom-controls button:hover {
+  background: var(--muted);
+  color: var(--foreground);
+}
+
+.workflow-zoom-controls button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.workflow-zoom-controls svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 1.6;
+}
+
+.workflow-zoom-value {
+  min-width: 40px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+@media (max-width: 900px) {
+  .workflow-graph-bar > .workflow-graph-legend,
+  .workflow-status-legend {
+    display: none;
+  }
+}

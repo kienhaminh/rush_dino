@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::{json, Value};
 
@@ -219,4 +219,183 @@ fn v3_admission_rejects_unsupported_schemas_and_inconsistent_mappings() {
             "{case}: {diagnostics:?}"
         );
     }
+}
+
+fn script_graph() -> Value {
+    json!({
+        "schemaVersion": 4,
+        "objective": "Transform a typed value",
+        "criteria": ["The final result is ready."],
+        "validator": {
+            "source": "return await validateWorkflow();",
+            "criteria": ["The final result is ready."]
+        },
+        "maxConcurrency": 1,
+        "input": {"request": "summarize"},
+        "inputSchema": {
+            "type": "object",
+            "properties": {"request": {"type": "string"}},
+            "required": ["request"],
+            "additionalProperties": false
+        },
+        "nodes": [
+            {
+                "id": "source",
+                "capability": "script",
+                "script": {"source": "return {value: input.request};"},
+                "validator": {
+                    "source": "return await validateSource();",
+                    "criteria": ["The source output is a typed object."]
+                },
+                "instructions": "Read the request and produce a typed source value.",
+                "dependsOn": [],
+                "inputs": [],
+                "outputs": [],
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {"request": {"type": "string"}},
+                    "required": ["request"],
+                    "additionalProperties": false
+                },
+                "outputSchema": {
+                    "type": "object",
+                    "properties": {"value": {"type": "string"}},
+                    "required": ["value"],
+                    "additionalProperties": false
+                },
+                "arguments": {},
+                "timeoutSeconds": 60,
+                "maxAttempts": 1
+            },
+            {
+                "id": "consume",
+                "capability": "script",
+                "script": {"source": "return {result: input.value};"},
+                "validator": {
+                    "source": "return await validateConsumer();",
+                    "criteria": ["The consumer retained the value."]
+                },
+                "instructions": "Use the source value to produce the final typed result.",
+                "dependsOn": ["source"],
+                "inputs": [],
+                "outputs": [],
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {"value": {"type": "string"}},
+                    "required": ["value"],
+                    "additionalProperties": false
+                },
+                "outputSchema": {
+                    "type": "object",
+                    "properties": {"result": {"type": "string"}},
+                    "required": ["result"],
+                    "additionalProperties": false
+                },
+                "arguments": {},
+                "timeoutSeconds": 60,
+                "maxAttempts": 1
+            }
+        ],
+        "edges": [
+            {
+                "from": "__input",
+                "to": "source",
+                "mappings": [{"fromPointer": "/request", "toPointer": "/request"}]
+            },
+            {
+                "from": "source",
+                "to": "consume",
+                "mappings": [{"fromPointer": "/value", "toPointer": "/value"}]
+            }
+        ]
+    })
+}
+
+#[test]
+fn v4_scripts_require_bounded_sources_and_both_validator_levels() {
+    let value = script_graph();
+    let graph = parse(&value);
+    assert!(validate_workflow_graph(&graph).is_ok());
+
+    let serialized = serde_json::to_value(graph).unwrap();
+    assert_eq!(
+        serialized["validator"]["criteria"],
+        json!(["The final result is ready."])
+    );
+    assert_eq!(
+        serialized["nodes"][0]["script"]["source"],
+        "return {value: input.request};"
+    );
+
+    let mut missing_workflow_validator = value.clone();
+    missing_workflow_validator
+        .as_object_mut()
+        .unwrap()
+        .remove("validator");
+    assert!(codes(&missing_workflow_validator).contains(&"workflow_validator_required"));
+
+    let mut mismatched_workflow_criteria = value.clone();
+    mismatched_workflow_criteria["validator"]["criteria"] = json!(["Different criterion"]);
+    assert!(codes(&mismatched_workflow_criteria).contains(&"workflow_validator_criteria_mismatch"));
+
+    let mut missing_node_validator = value.clone();
+    missing_node_validator["nodes"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("validator");
+    assert!(codes(&missing_node_validator).contains(&"node_validator_required"));
+
+    let mut empty_node_validator_criteria = value.clone();
+    empty_node_validator_criteria["nodes"][0]["validator"]["criteria"] = json!([]);
+    assert!(codes(&empty_node_validator_criteria).contains(&"validator_criteria_required"));
+
+    let mut oversized_script = value;
+    oversized_script["nodes"][0]["script"]["source"] = json!("x".repeat(65_537));
+    let graph: WorkflowGraph = serde_json::from_value(oversized_script).unwrap();
+    assert!(validate_workflow_graph(&graph)
+        .unwrap_err()
+        .iter()
+        .any(|diagnostic| diagnostic.code == "script_source_invalid"));
+}
+
+#[test]
+fn v4_typed_scripts_validate_object_dataflow_and_old_schemas_forbid_new_fields() {
+    let graph = parse(&script_graph());
+    let successes = HashMap::from([("source".to_owned(), r#"{"value":"typed"}"#.to_owned())]);
+    assert_eq!(
+        super::build_workflow_node_inputs(&graph, &graph.nodes[1], &successes).unwrap(),
+        json!({"value":"typed"})
+    );
+    assert_eq!(
+        super::validate_workflow_node_output(&graph.nodes[0], r#"{"value":"typed"}"#).unwrap(),
+        json!({"value":"typed"})
+    );
+    assert!(super::validate_workflow_node_output(&graph.nodes[0], r#"["typed"]"#).is_err());
+
+    let mut non_object_schema = script_graph();
+    non_object_schema["nodes"][0]["inputSchema"] = json!({"type":"string"});
+    assert!(codes(&non_object_schema).contains(&"node_schema_must_be_object"));
+
+    let mut explicit_null_agent = script_graph();
+    explicit_null_agent["nodes"][0]["agentId"] = Value::Null;
+    assert!(codes(&explicit_null_agent).contains(&"node_field_incompatible"));
+
+    let mut explicit_null_function = script_graph();
+    explicit_null_function["nodes"][0]["function"] = Value::Null;
+    assert!(codes(&explicit_null_function).contains(&"node_field_incompatible"));
+
+    let mut v2_with_explicit_null = fork_join();
+    v2_with_explicit_null["validator"] = Value::Null;
+    assert!(codes(&v2_with_explicit_null).contains(&"graph_feature_requires_v4"));
+
+    let mut v3_with_node_field = typed_graph();
+    v3_with_node_field["nodes"][0]["script"] = Value::Null;
+    assert!(codes(&v3_with_node_field).contains(&"graph_feature_requires_v4"));
+
+    let schema = super::workflow_graph_schema();
+    assert_eq!(schema["oneOf"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        schema["oneOf"][2]["properties"]["schemaVersion"]["const"],
+        4
+    );
 }

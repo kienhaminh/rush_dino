@@ -9,7 +9,7 @@
 //!   apply preview and Variant, and changes no file;
 //! - a blind comparison sends the outputs shuffled, with no Variant name,
 //!   model or id, to the one configured model no Variant uses; it is stored
-//!   apart from the verdict and metered under `experiment`;
+//!   apart from the verdict and traced as `trial_judge`;
 //! - with only the Variants' models configured, the judgement is flagged and
 //!   the input still has no verdict;
 //! - three repeats per Variant report mean and min/max per figure.
@@ -24,7 +24,7 @@
 //! - the judge sees Variant names, models or ids, or always the same order;
 //! - the judge reuses a Variant's model while another model is configured,
 //!   or reuses one silently when none is;
-//! - a judgement records a winner, or its spend lands under another origin;
+//! - a judgement records a winner, or its call is traced under another purpose;
 //! - the spread averages over the wrong Trials.
 use crate::{
     experiment_trials::{profile, run_input, secret, send, tool_call},
@@ -438,15 +438,23 @@ async fn trial_results_verdicts_and_blind_comparison() {
         }
     }
     assert_eq!(orders.len(), 2, "the judge always saw the same order");
-    let metered: Vec<(String, String)> =
-        sqlx::query_as("SELECT origin, model FROM spend_ledger WHERE source_id = ?")
-            .bind(judgements[0]["id"].as_str().unwrap())
+    let judge_trace = judgements[0]["traceId"].as_str().unwrap().to_owned();
+    let traced: Vec<(String, String)> = crate::support::eventually(
+        || {
+            sqlx::query_as(
+                "SELECT json_extract(attributes_json, '$.purpose'), model FROM trace_spans \
+                 WHERE trace_id = ? AND kind = 'llm_call'",
+            )
+            .bind(judge_trace.clone())
             .fetch_all(&pool)
-            .await
-            .expect("judge spend");
+        },
+        |rows| rows.as_ref().is_ok_and(|rows| !rows.is_empty()),
+    )
+    .await
+    .expect("judge call span");
     assert_eq!(
-        metered,
-        vec![("experiment".to_owned(), MODEL_JUDGE.to_owned())]
+        traced,
+        vec![("trial_judge".to_owned(), MODEL_JUDGE.to_owned())]
     );
     let after = results(&app, &exp).await;
     let single = input_results(&after, &input);

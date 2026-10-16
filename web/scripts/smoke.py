@@ -19,6 +19,30 @@ spec.loader.exec_module(fixture)
 
 
 class BrowserLlm(fixture.MockUpstreamHandler):
+    def do_GET(self):
+        path = self.path.split('?')[0]
+        if path == '/__test/task-planner-started':
+            body = json.dumps({'started': self.server.task_planner_started.is_set()}).encode()
+            return self._reply(200, body, 'application/json')
+        if path == '/__test/release-task-planner':
+            self.server.task_planner_release.set()
+            return self._reply(200, b'{"released":true}', 'application/json')
+        if path == '/__test/script-workflow-planner-called':
+            request = self.server.script_workflow_planner_request or {}
+            task = request.get('task', {})
+            body = json.dumps(
+                {
+                    'called': self.server.script_workflow_planner_called.is_set(),
+                    'workflowSelection': task.get('workflowSelection'),
+                    'preferredProcessId': task.get('preferredProcessId'),
+                    'availableProcessModes': [
+                        process.get('mode') for process in request.get('processes', [])
+                    ],
+                }
+            ).encode()
+            return self._reply(200, body, 'application/json')
+        return super().do_GET()
+
     def do_POST(self):
         if self.path.split('?')[0] != '/v1/chat/completions':
             return self._unhandled()
@@ -28,10 +52,159 @@ class BrowserLlm(fixture.MockUpstreamHandler):
         content = str(messages[last_user].get('content', '')) if last_user >= 0 else ''
         answered = any(m.get('role') == 'tool' for m in messages[last_user + 1:])
         system = str(messages[0].get('content', '')) if messages else ''
+        try:
+            value = json.loads(content)
+        except (json.JSONDecodeError, TypeError):
+            value = None
         if 'web-smoke-scroll' in content:
             time.sleep(1)
         if 'web-smoke-cancel' in content:
             time.sleep(10)
+        if 'SCRIPT_WORKFLOW_PLANNER' in system and value:
+            task = value.get('task', {})
+            criteria = task.get('criteria', [])
+            self.server.script_workflow_planner_request = value
+            self.server.script_workflow_planner_called.set()
+            node_id = 'adaptive_result'
+            validator_source = ' '.join(
+                [
+                    "const nodeId = 'adaptive_result';",
+                    "const output = input.inputs.outputs?.[nodeId] ?? '';",
+                    'const criterionResults = input.criteria.map(criterion => {',
+                    "const passed = typeof output === 'string' && output.includes(criterion);",
+                    'return {criterion, passed, evidence: passed ? [{nodeId, quote: criterion}] : []};',
+                    '});',
+                    'const passed = criterionResults.length > 0 && criterionResults.every(item => item.passed);',
+                    "return {passed, summary: passed ? 'Adaptive PM script batch passed every Task criterion.' : 'Adaptive PM script batch is missing criterion evidence.', criteria: criterionResults};",
+                ]
+            )
+            graph = {
+                'schemaVersion': 4,
+                'objective': 'Produce a deterministic result for every adaptive Task criterion.',
+                'criteria': criteria,
+                'maxConcurrency': 1,
+                'nodes': [
+                    {
+                        'id': node_id,
+                        'capability': 'script',
+                        'instructions': 'Return the smoke evidence token and preserve every Task criterion.',
+                        'dependsOn': [],
+                        'inputs': [],
+                        'outputs': [],
+                        'arguments': {},
+                        'inputSchema': {
+                            'type': 'object',
+                            'properties': {},
+                            'required': [],
+                            'additionalProperties': False,
+                        },
+                        'outputSchema': {
+                            'type': 'object',
+                            'properties': {
+                                'result': {'type': 'string'},
+                                'criteria': {'type': 'array', 'items': {'type': 'string'}},
+                            },
+                            'required': ['result', 'criteria'],
+                            'additionalProperties': False,
+                        },
+                        'script': {
+                            'source': "const criteria = rd.context.workflow.task.criteria; return {result: 'adaptive-smoke-evidence-174 ' + criteria.join(' | '), criteria};",
+                        },
+                        'validator': {'source': validator_source, 'criteria': criteria},
+                        'timeoutSeconds': 60,
+                        'maxAttempts': 1,
+                    }
+                ],
+                'edges': [],
+                'validator': {'source': validator_source, 'criteria': criteria},
+            }
+            response = {
+                'reason': (
+                    'No approved adaptive Workflow is available, so this Task '
+                    'needs an ad hoc script batch.'
+                ),
+                'graph': graph,
+            }
+            delta = {'content': json.dumps(response)}
+            chunk = {
+                'choices': [
+                    {'index': 0, 'delta': delta, 'finish_reason': 'stop'}
+                ],
+                'usage': {
+                    'prompt_tokens': 40,
+                    'completion_tokens': 5,
+                    'total_tokens': 45,
+                },
+            }
+            body = ('data: %s\n\ndata: [DONE]\n\n' % json.dumps(chunk)).encode()
+            try:
+                self._reply(200, body, 'text/event-stream')
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            return
+        if 'TASK_PROCESS_ROUTER' in system and value:
+            task = value.get('task', {})
+            phases = value.get('phases', [])
+            title = task.get('title')
+            agents = value.get('agents', [])
+            agent_id = next(
+                (
+                    agent if isinstance(agent, str) else agent.get('id') or agent.get('agentId')
+                    for agent in agents
+                    if (isinstance(agent, str) and agent)
+                    or (isinstance(agent, dict) and (agent.get('id') or agent.get('agentId')))
+                ),
+                None,
+            )
+            if title == 'Browser task cancellation' and not phases:
+                self.server.task_planner_started.set()
+                self.server.task_planner_release.wait(25)
+            if phases:
+                response = {
+                    'decision': 'complete',
+                    'summary': 'web-smoke-task-completed-result',
+                    'criteriaEvidence': [
+                        {
+                            'criterion': task['criteria'][0],
+                            'phaseOrdinal': 0,
+                            'nodeId': 'generated_result',
+                            'quote': 'web-smoke-task-generated-node-output',
+                        },
+                    ],
+                }
+            else:
+                node = {
+                    'id': 'generated_result',
+                    'capability': 'agent',
+                    'instructions': 'Produce web-smoke-task-generated-node-output as the result.',
+                    'dependsOn': [],
+                    'inputs': [],
+                    'outputs': [],
+                    'timeoutSeconds': 60,
+                    'maxAttempts': 1,
+                }
+                if agent_id:
+                    node['agentId'] = agent_id
+                response = {
+                    'decision': 'continue',
+                    'processId': task.get('preferredProcessId') or 'analysis',
+                    'graph': {
+                        'schemaVersion': 2,
+                        'objective': 'Create the requested browser smoke result',
+                        'criteria': ['The generated browser result is available.'],
+                        'maxConcurrency': 1,
+                        'nodes': [node],
+                    },
+                }
+            delta = {'content': json.dumps(response)}
+            finish = 'stop'
+            chunk = {'choices': [{'index': 0, 'delta': delta, 'finish_reason': finish}], 'usage': {'prompt_tokens': 40, 'completion_tokens': 5, 'total_tokens': 45}}
+            body = ('data: %s\n\ndata: [DONE]\n\n' % json.dumps(chunk)).encode()
+            try:
+                self._reply(200, body, 'text/event-stream')
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            return
         project_tool = None
         if 'web-smoke-project-documents-draft' in content and not answered:
             project_tool = {
@@ -216,6 +389,9 @@ class BrowserLlm(fixture.MockUpstreamHandler):
                 'summary': 'Browser smoke output verified.',
             })}
             finish = 'stop'
+        elif 'web-smoke-task-generated-node-output' in json.dumps(messages, ensure_ascii=False):
+            delta = {'content': json.dumps('web-smoke-task-generated-node-output')}
+            finish = 'stop'
         elif 'isolated workflow node' in system:
             delta = {'content': json.dumps('web-smoke-workflow-node-output')}
             finish = 'stop'
@@ -256,14 +432,32 @@ def main():
         raise RuntimeError('Build the Rust server first: cargo build -p rushdino-server')
     evidence = Path(tempfile.mkdtemp(prefix='rushdino-web-evidence-'))
     processes = []
-    with tempfile.TemporaryDirectory(prefix='rushdino-web-smoke-') as temporary:
+    # Supervisor control sockets must fit macOS's short Unix socket path limit.
+    temporary_root = '/private/tmp' if sys.platform == 'darwin' and '--script-workflows' in sys.argv else None
+    with tempfile.TemporaryDirectory(prefix='rushdino-web-smoke-', dir=temporary_root) as temporary:
         parent = Path(temporary)
         upstream = fixture.MockUpstream(evidence / 'llm.log')
         upstream.RequestHandlerClass = BrowserLlm
+        upstream.task_planner_started = threading.Event()
+        upstream.task_planner_release = threading.Event()
+        upstream.script_workflow_planner_called = threading.Event()
+        upstream.script_workflow_planner_request = None
         thread = threading.Thread(target=upstream.serve_forever, daemon=True)
         thread.start()
         backend_port, web_port = free_port(), free_port()
         home = fixture.make_home(parent, backend_port, upstream.base_url)
+        if '--script-workflows' in sys.argv:
+            supervisor = ROOT / 'target/debug/rushdino-supervisor'
+            if not supervisor.is_file():
+                raise RuntimeError(
+                    'Build and sign target/debug/rushdino-supervisor before running --script-workflows'
+                )
+            with (home / 'config.toml').open('a') as config:
+                config.write(
+                    '\n[commands.process]\n'
+                    'enabled = true\n'
+                    f'supervisor_path = {json.dumps(str(supervisor))}\n'
+                )
         if '--model-choice' in sys.argv:
             config_path = home / 'config.toml'
             config_path.write_text(config_path.read_text().replace('provider_kind = "ollama"', 'provider_kind = "openai"').replace('auth_method = "none"', 'auth_method = "apikey"').replace(f'base_url = "{upstream.base_url}"', f'base_url = "{upstream.base_url}/v1"'))
@@ -277,6 +471,8 @@ def main():
                 processes.append(backend)
                 ready(f'http://127.0.0.1:{backend_port}/healthz', backend)
                 env.update(RUSHDINO_SERVER_URL=f'http://127.0.0.1:{backend_port}', RUSHDINO_WEB_PORT=str(web_port))
+                if '--tasks' in sys.argv or '--script-workflows' in sys.argv:
+                    env['RUSHDINO_WEB_SMOKE_UPSTREAM'] = upstream.base_url
                 frontend_port = free_port() if '--dev' in sys.argv else web_port
                 env['RUSHDINO_WEB_VITE_PORT'] = str(frontend_port)
                 entrypoint = 'scripts/dev.mjs' if '--dev' in sys.argv else 'server.mjs'
@@ -290,7 +486,7 @@ def main():
                 browser_host = 'localhost' if '--localhost' in sys.argv else '127.0.0.1'
                 browser_args = [
                     'bun',
-                    'scripts/smoke-workflows.mjs' if '--workflows' in sys.argv else 'scripts/smoke-browser.mjs',
+                    'scripts/smoke-script-workflows.mjs' if '--script-workflows' in sys.argv else 'scripts/smoke-tasks.mjs' if '--tasks' in sys.argv else 'scripts/smoke-workflows.mjs' if '--workflows' in sys.argv else 'scripts/smoke-browser.mjs',
                     f'http://{browser_host}:{frontend_port}',
                     str(evidence),
                 ]
@@ -306,7 +502,7 @@ def main():
                     browser_args.append('--questions')
                 if '--skills' in sys.argv:
                     browser_args.append('--skills')
-                result = subprocess.run(browser_args, cwd=ROOT / 'web')
+                result = subprocess.run(browser_args, cwd=ROOT / 'web', env=env)
                 if result.returncode:
                     raise RuntimeError('Browser smoke failed; see ' + str(evidence))
         finally:

@@ -1,15 +1,56 @@
 ---
 name: workflow-orchestration
-description: Create and operate durable multi-step Workflows with the `workflow` tool. Use for tasks with several dependent or parallel stages, long-running execution, or results that need durable tracking and review; keep simple requests in the current conversation.
+description: Author PM-managed fixed or adaptive script Workflows and create durable Tasks with node and whole-workflow validators.
 metadata:
   category: system
   tags: workflow, orchestration, planning
-allowed-tools: workflow read conversation_history
+allowed-tools: task workflow project read conversation_history
 ---
 
-# Workflow orchestration
+# Task processing and Workflow orchestration
 
-Use the `workflow` tool when a request needs several meaningful stages, independent work that can run in parallel, long-running execution, or a result that should remain trackable after this reply. Answer directly or use `delegate` for one short specialist task. Do not create a workflow just to make a simple answer look more formal.
+A Task owns the user's request, Project, completion criteria and durable progress.
+A Workflow is a PM-managed script process. Choose `fixed` for an approved,
+reusable graph or `adaptive` for discovery that extends batches in the same phase.
+Each node runs JavaScript and must pass its validator. The whole Workflow's
+validator must also pass all Workflow and Task criteria before completion.
+
+## Author and run
+
+1. Resolve the existing Project with `project` list/search. Preserve the request
+   and observable completion criteria.
+2. Inspect `task` action `process_list`. PM can create or revise definitions with
+   `process_create`/`process_update`, supplying `definition` and, for updates,
+   `processId`. A definition includes mode, instructions, completionCriteria,
+   enabled, maxNodes, validator and a schemaVersion 4 script graph (required for
+   fixed). Changes create a draft version; operator approval is separate.
+3. Create a Task with expectedVersion 0, projectId, title, request, criteria and
+   workflowSelection: `auto` lets PM choose, `pinned` requires preferredProcessId,
+   and `adaptive` excludes fixed processes. A preferred process pins its approved
+   version at start. Start the returned draft with its current version.
+4. Scripts use `input`, `rd.call(command, arguments)`, `rd.emit` and `return` JSON.
+   `coding_agent.run` opens a supported local coding-agent session; `exec.process`
+   executes programs in the bound Project. Trusted context is available through
+   `rd.context.workflow`, including the original Task. Use typed object schemas
+   and graph edges for dataflow. An adaptive script may return
+   `continuation: {graph: <schemaVersion 4 graph>, reason: string}`.
+5. Validators return `{passed,summary,criteria:[{criterion,passed,evidence:[{nodeId,quote}]}]}`.
+   Include every supplied criterion and quote exact nonempty substrings of the
+   serialized candidate in `input.inputs.outputs`. Node validators also receive
+   `input.value` and the original node input. Whole validators see prior validated
+   batches as `batch0_nodeId` and current outputs by node ID. The approved final
+   validator remains authoritative when adaptive batches change.
+6. Inspect Task get/list, phase batches and workflow execution audits. A failed
+   fixed workflow requires review and explicit child retry or a new definition;
+   adaptive failures can guide another batch. Unknown effects require operator
+   reconciliation before resume. Report completion only from the persisted
+   completed Task and its verified result.
+
+## Legacy execution graphs
+
+The `workflow` tool below operates individual execution graphs and fixed graph
+templates. Use it to inspect or recover existing executions, or when the user
+explicitly asks to author a graph. New multi-phase user requests use `task`.
 
 ## Prepare the workflow
 

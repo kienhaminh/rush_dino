@@ -144,6 +144,20 @@ impl ArtifactStore {
         self.inline_max() * 3 / 4
     }
 
+    /// Produces the canonical bytes and redaction flag that `put` will use
+    /// for an artifact of this MIME type. Callers can use the returned length
+    /// when reporting original byte counts before artifact admission.
+    pub fn redact_for_storage(&self, mime_type: &str, bytes: Vec<u8>) -> (Vec<u8>, bool) {
+        if mime_type == "application/json" {
+            match self.redactor.redact_json_bytes(&bytes) {
+                Some(redacted) => redacted,
+                None => self.redactor.redact_bytes(bytes),
+            }
+        } else {
+            self.redactor.redact_bytes(bytes)
+        }
+    }
+
     fn blob(&self, sha256: &str) -> PathBuf {
         self.root.join("blobs").join(&sha256[..2]).join(sha256)
     }
@@ -188,7 +202,27 @@ impl ArtifactStore {
     }
 
     pub async fn put(&self, new: NewArtifact<'_>) -> Result<Stored, CommandError> {
-        let (bytes, mut redacted) = self.redactor.redact_bytes(new.bytes);
+        self.put_inner(new, false).await
+    }
+
+    /// Stores code or structured input byte-for-byte. Heuristic pattern
+    /// redaction can alter executable source or valid data, so this narrow
+    /// path rejects known credentials and task tokens instead of rewriting
+    /// content before it is persisted.
+    pub async fn put_execution_input(&self, new: NewArtifact<'_>) -> Result<Stored, CommandError> {
+        self.put_inner(new, true).await
+    }
+
+    async fn put_inner(
+        &self,
+        new: NewArtifact<'_>,
+        exact_execution_input: bool,
+    ) -> Result<Stored, CommandError> {
+        let (bytes, mut redacted) = if exact_execution_input {
+            (self.redactor.execution_input_bytes(new.bytes)?, false)
+        } else {
+            self.redact_for_storage(new.mime_type, new.bytes)
+        };
         let display_name = new.display_name.map(|name| {
             let (name, changed) = self.redactor.redact_bytes(name.as_bytes().to_vec());
             redacted |= changed;

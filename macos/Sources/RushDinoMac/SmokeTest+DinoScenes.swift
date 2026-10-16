@@ -22,7 +22,6 @@ func renderDinoScenes(_ output: URL) throws {
         store.skills = DinoFixtures.skills
         store.skillsLoaded = true
         store.registeredTools = RegisteredToolItem.fallbackTools
-        store.limitsToday = try WorkspaceFixtures.limits(spent: 4.28)
         return store
     }
 

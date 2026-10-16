@@ -66,6 +66,7 @@ struct TaskActivityPanel: View {
             }
             .buttonStyle(.icon)
             .hoverHint("Refresh")
+            .accessibilityLabel("Refresh activity")
             Button("Done") { store.taskActivityTarget = nil }
                 .keyboardShortcut(.cancelAction)
         }
@@ -172,9 +173,8 @@ struct LifecycleBadge: View {
     }
 
     var body: some View {
-        Text(lifecycle.label.uppercased())
-            .font(.system(size: 9, weight: .semibold, design: .monospaced))
-            .tracking(0.5)
+        Text(lifecycle.label)
+            .font(.system(size: Theme.micro, weight: .semibold))
             .foregroundStyle(tint)
             .padding(.horizontal, 6)
             .padding(.vertical, 3)
@@ -196,9 +196,8 @@ struct TaskLifecycleBadge: View {
     }
 
     var body: some View {
-        Text(lifecycle.label.uppercased())
-            .font(.system(size: 9, weight: .semibold, design: .monospaced))
-            .tracking(0.5)
+        Text(lifecycle.label)
+            .font(.system(size: Theme.micro, weight: .semibold))
             .foregroundStyle(tint)
             .padding(.horizontal, 6)
             .padding(.vertical, 3)
@@ -284,9 +283,8 @@ private struct VerificationBadge: View {
     private var tint: Color { run.passed ? Theme.success : run.state == "running" ? Tone.live.text : Theme.danger }
 
     var body: some View {
-        Text((run.state == "running" ? "Verifying" : run.passed ? "Passed" : "Failed").uppercased())
-            .font(.system(size: 9, weight: .semibold, design: .monospaced))
-            .tracking(0.5)
+        Text(run.state == "running" ? "Verifying" : run.passed ? "Passed" : "Failed")
+            .font(.system(size: Theme.micro, weight: .semibold))
             .foregroundStyle(tint)
             .padding(.horizontal, 6)
             .padding(.vertical, 3)

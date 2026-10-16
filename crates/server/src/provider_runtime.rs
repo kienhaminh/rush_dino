@@ -97,7 +97,7 @@ pub async fn refresh_runtime_from_disk(
             let background_spans: Arc<std::sync::OnceLock<rushdino_agent::tracing::SpanOpener>> =
                 Arc::default();
             let knowledge_graph_service = config.knowledge_graph.enabled.then(|| {
-                let spend = runtime.orchestration().spend.clone();
+                let kill = runtime.orchestration().safety.kill_switch.clone();
                 let spans = background_spans.clone();
                 let service = KnowledgeGraphService::new(
                     (*pool).clone(),
@@ -105,15 +105,11 @@ pub async fn refresh_runtime_from_disk(
                     config.knowledge_graph.clone(),
                 )
                 .with_chat_hook(Arc::new(move |provider, request| {
-                    let scope = rushdino_agent::spend::SpendScope::new(
-                        spend.clone(),
-                        rushdino_agent::spend::Origin::Background,
-                        Some("knowledge_graph".to_owned()),
-                    );
+                    let kill = kill.clone();
                     let spans = spans.clone();
                     Box::pin(async move {
-                        rushdino_agent::spend::scoped(
-                            scope,
+                        rushdino_agent::safety::guarded::killable(
+                            kill,
                             rushdino_agent::tracing::traced::chat(
                                 &provider,
                                 request,
@@ -203,7 +199,6 @@ pub async fn refresh_runtime_from_disk(
                     broadcast_tx: runtime.broadcast_tx(),
                     tracing_config: config.tracing.clone(),
                     trace_secrets: collect_trace_secrets(&credentials),
-                    spend: runtime.orchestration().spend.clone(),
                     safety: runtime.orchestration().safety.clone(),
                     capabilities: config.capabilities.clone(),
                     background: Some(Arc::new(runtime.background_choices())),

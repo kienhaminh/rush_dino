@@ -417,8 +417,6 @@ function RunRow({
         </RunSection>
         <RunSection title="Run details">
           <dl className="background-work-metadata">
-            <Metadata label="Provider" value={run.provider} />
-            <Metadata label="Model" value={run.model} />
             <Metadata
               label={run.startedAt ? "Started" : "Created"}
               value={run.startedAt ?? run.createdAt}
@@ -427,16 +425,8 @@ function RunRow({
             {run.completedAt ? (
               <Metadata label="Completed" value={run.completedAt} exactTime />
             ) : null}
-            {run.parentTitle || run.parentRunId || run.parentSessionId ? (
-              <Metadata
-                label="Parent"
-                value={
-                  run.parentTitle ??
-                  run.parentRunId ??
-                  run.parentSessionId ??
-                  ""
-                }
-              />
+            {run.parentTitle ? (
+              <Metadata label="Related action" value={run.parentTitle} />
             ) : null}
           </dl>
         </RunSection>
@@ -483,7 +473,6 @@ function RunStatus({ run }: { run: RunSnapshot }) {
           : null;
   const hasDetails =
     waiting !== null ||
-    (run.state === "running" && Boolean(run.activeTool)) ||
     (run.state === "queued" && run.queuePosition !== null) ||
     run.abortRequested;
   if (!hasDetails) return null;
@@ -491,11 +480,6 @@ function RunStatus({ run }: { run: RunSnapshot }) {
   return (
     <div className="background-work-run-context flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
       {waiting ? <span>{waiting}</span> : null}
-      {run.state === "running" && run.activeTool ? (
-        <span>
-          Active tool: <span className="font-medium">{run.activeTool}</span>
-        </span>
-      ) : null}
       {run.state === "queued" && run.queuePosition !== null ? (
         <span>Queue position: {run.queuePosition}</span>
       ) : null}
@@ -639,7 +623,8 @@ function getChildRuns(run: RunSnapshot, allRuns: RunSnapshot[]) {
 }
 
 function sourceLabel(source: string | null): string {
-  if (source === "project_pm" || source === "project_main") return "Project action";
+  if (source === "project_pm" || source === "project_main")
+    return "Project action";
   if (source === "ui_action") return "Workspace action";
   if (source?.startsWith("tool:")) return "Delegated work";
   return "Background action";

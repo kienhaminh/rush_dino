@@ -34,13 +34,10 @@ pub enum ProjectsAction {
         /// Folder the project works in
         #[arg(long)]
         path: Option<String>,
-        /// Daily spend cap in USD
-        #[arg(long)]
-        daily_usd_cap: Option<f64>,
         #[arg(long)]
         json: bool,
     },
-    /// Change a project's name, description, folder or daily cap
+    /// Change a project's name, description or folder
     Update {
         id: String,
         #[arg(long)]
@@ -49,12 +46,6 @@ pub enum ProjectsAction {
         description: Option<String>,
         #[arg(long)]
         path: Option<String>,
-        /// Daily spend cap in USD
-        #[arg(long, conflicts_with = "no_daily_usd_cap")]
-        daily_usd_cap: Option<f64>,
-        /// Remove the daily spend cap
-        #[arg(long)]
-        no_daily_usd_cap: bool,
         #[arg(long)]
         json: bool,
     },
@@ -100,13 +91,11 @@ pub async fn run(args: ProjectsArgs) -> Result<()> {
             name,
             description,
             path,
-            daily_usd_cap,
             json,
         } => {
             let mut body = json!({ "name": name });
             set(&mut body, "description", description);
             set(&mut body, "path", path);
-            set(&mut body, "dailyUsdCap", daily_usd_cap);
             let data = client.post("/api/projects", body).await?;
             if json {
                 return print_json(&data);
@@ -123,21 +112,15 @@ pub async fn run(args: ProjectsArgs) -> Result<()> {
             name,
             description,
             path,
-            daily_usd_cap,
-            no_daily_usd_cap,
             json,
         } => {
             let mut body = Value::Object(Map::new());
             set(&mut body, "name", name);
             set(&mut body, "description", description);
             set(&mut body, "path", path);
-            set(&mut body, "dailyUsdCap", daily_usd_cap);
-            if no_daily_usd_cap {
-                body["dailyUsdCap"] = Value::Null;
-            }
             if body.as_object().is_some_and(Map::is_empty) {
                 return Err(AppError::Validation(
-                    "nothing to update; pass --name, --description, --path or a cap flag".into(),
+                    "nothing to update; pass --name, --description or --path".into(),
                 ));
             }
             let data = client.patch(&format!("/api/projects/{id}"), body).await?;
@@ -171,8 +154,5 @@ fn print_summary(project: &Value) {
     }
     if !text("path").is_empty() {
         println!("      path: {}", text("path"));
-    }
-    if let Some(cap) = project["dailyUsdCap"].as_f64() {
-        println!("      daily cap: ${cap:.2}");
     }
 }

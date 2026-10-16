@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
@@ -16,6 +16,7 @@ import {
 import { QuietIcon } from "@/components/QuietIcon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AsyncContent, ErrorNotice } from "../../components/AsyncContent";
 import { Modal } from "../../components/Modal";
@@ -23,7 +24,7 @@ import { ProjectWorkflowLink } from "./ProjectWorkflowLink";
 import { ProjectEditor } from "./ProjectEditor";
 import { ProjectLibrary } from "./ProjectLibrary";
 import { ProjectSpecs } from "./ProjectSpecs";
-import { projectKeys, projectsApi } from "./api";
+import { projectKeys, projectsApi, type ProjectActivity } from "./api";
 import mainMark from "../../../../docs/brand/assets/rushdino-menu-bar.svg?inline";
 import "./ProjectPage.css";
 
@@ -61,10 +62,12 @@ function workflowStateClass(state: string) {
     case "queued":
     case "executing":
     case "running":
+      return "project-state-active";
     case "awaiting_input":
     case "awaiting_approval":
     case "blocked":
     case "waiting_for_input":
+      return "project-state-attention";
     case "cancelling":
       return "project-state-active";
     case "completed":
@@ -112,12 +115,54 @@ function ProjectState({ state }: { state: string }) {
   );
 }
 
+function activityTimestamp(value: string | undefined) {
+  if (!value) return null;
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return null;
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(date);
+}
+
+function activityDetails(activity: ProjectActivity) {
+  const details: string[] = [];
+  if (activity.kind) {
+    const kind = activity.kind.replaceAll("_", " ");
+    details.push(kind.charAt(0).toUpperCase() + kind.slice(1));
+  }
+  const executions = activity.executions;
+  if (executions) {
+    if (executions.total === 0) {
+      details.push("No commands");
+    } else {
+      details.push(
+        `${executions.total} ${executions.total === 1 ? "command" : "commands"}`,
+      );
+      if (executions.failed) {
+        details.push(`${executions.failed} failed`);
+      }
+      if (executions.unknown) {
+        details.push(`${executions.unknown} outcome unknown`);
+      }
+      if (executions.cleanupUnconfirmed) {
+        details.push(`${executions.cleanupUnconfirmed} cleanup unconfirmed`);
+      }
+      if (executions.running) {
+        details.push(`${executions.running} running`);
+      }
+    }
+  }
+  return details.join(" · ");
+}
+
 export function ProjectPage() {
   const { id = "" } = useParams();
   const [params, setParams] = useSearchParams();
   const requestedTab = params.get("tab");
   const tab = isProjectTab(requestedTab) ? requestedTab : "overview";
   const [editing, setEditing] = useState(false);
+  const settingsButtonRef = useRef<HTMLButtonElement>(null);
   const [linking, setLinking] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const client = useQueryClient();
@@ -228,6 +273,7 @@ export function ProjectPage() {
                   type="button"
                   variant="ghost"
                   size="icon-sm"
+                  ref={settingsButtonRef}
                   aria-label="Project settings"
                   title="Project settings"
                   onClick={() => setEditing(true)}
@@ -235,15 +281,15 @@ export function ProjectPage() {
                   <QuietIcon name="projectSettings" />
                 </Button>
                 <Button variant="outline" onClick={() => setLinking(true)}>
-                  Link Workflow
+                  Link execution
                 </Button>
                 <Button
                   nativeButton={false}
                   render={<Link to="/chat" />}
-                  title="Show Main Agent Chat"
+                  title="Open the shared conversation with Main"
                 >
-                  <QuietIcon name="chat" />
-                  Project Chat
+                  <QuietIcon name="chat" data-icon="inline-start" />
+                  Talk to Dino
                 </Button>
               </div>
             </header>
@@ -264,7 +310,7 @@ export function ProjectPage() {
                   <TabsList variant="default" aria-label="Project sections">
                     <TabsTrigger value="overview">Overview</TabsTrigger>
                     <TabsTrigger value="workflows">
-                      Workflows
+                      Executions
                       <span className="project-tab-count">
                         {workflows.length}
                       </span>
@@ -275,216 +321,219 @@ export function ProjectPage() {
                 </div>
               </div>
               <TabsContent value="overview" className="project-tab-content">
-                <div className="project-overview-grid">
-                  <div className="project-overview-main">
-                    <div className="project-stats" aria-label="Workflow counts">
-                      <div>
-                        <span className="project-stat-label">Workflows</span>
-                        <span className="project-stat-value">
-                          {workflows.length}
-                        </span>
+                <ScrollArea
+                  className="min-h-0 flex-1"
+                  viewportProps={{ "aria-label": "Project content" }}
+                >
+                  <div className="project-overview-grid">
+                    <div className="project-overview-main">
+                      <div
+                        className="project-stats"
+                        aria-label="Execution counts"
+                      >
+                        <div>
+                          <span className="project-stat-label">Executions</span>
+                          <span className="project-stat-value">
+                            {workflows.length}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="project-stat-label">Running</span>
+                          <span
+                            className={`project-stat-value ${activeWorkflows.length ? "project-stat-running" : ""}`}
+                          >
+                            {activeWorkflows.length}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="project-stat-label">Completed</span>
+                          <span className="project-stat-value">
+                            {completedWorkflows.length}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="project-stat-label">Failed</span>
+                          <span className="project-stat-value">
+                            {failedWorkflows.length}
+                          </span>
+                        </div>
                       </div>
-                      <div>
-                        <span className="project-stat-label">Running</span>
-                        <span
-                          className={`project-stat-value ${activeWorkflows.length ? "project-stat-running" : ""}`}
-                        >
-                          {activeWorkflows.length}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="project-stat-label">Completed</span>
-                        <span className="project-stat-value">
-                          {completedWorkflows.length}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="project-stat-label">Failed</span>
-                        <span className="project-stat-value">
-                          {failedWorkflows.length}
-                        </span>
-                      </div>
+
+                      <section className="project-summary-section">
+                        <div className="project-section-heading">
+                          <h2>Executions</h2>
+                          <span className="project-section-count">
+                            {workflows.length}
+                          </span>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            className="project-section-action"
+                            onClick={() => setTab("workflows")}
+                          >
+                            View all
+                          </Button>
+                        </div>
+                        {overviewWorkflows.length ? (
+                          <div className="project-compact-list">
+                            {overviewWorkflows.map((workflow) => (
+                              <Link
+                                className="project-list-row"
+                                key={workflow.workflowId}
+                                to={`/workflows/${encodeURIComponent(workflow.workflowId)}`}
+                              >
+                                <div className="project-row-copy">
+                                  <span className="project-row-title">
+                                    {workflow.objective}
+                                  </span>
+                                </div>
+                                <ProjectState state={workflow.state} />
+                              </Link>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="project-empty-inline">
+                            No executions yet.
+                          </p>
+                        )}
+                      </section>
+
+                      <section className="project-summary-section project-specs-summary">
+                        <ProjectSpecs
+                          key={id}
+                          projectId={id}
+                          onOpenLibrary={openLibrary}
+                        />
+                      </section>
                     </div>
 
-                    <section className="project-summary-section">
-                      <div className="project-section-heading">
-                        <h2>Workflows</h2>
-                        <span className="project-section-count">
-                          {workflows.length}
-                        </span>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          className="project-section-action"
-                          onClick={() => setTab("workflows")}
-                        >
-                          View all
-                        </Button>
-                      </div>
-                      {overviewWorkflows.length ? (
-                        <div className="project-compact-list">
-                          {overviewWorkflows.map((workflow) => (
-                            <Link
-                              className="project-list-row"
-                              key={workflow.workflowId}
-                              to={`/workflows/${encodeURIComponent(workflow.workflowId)}`}
-                            >
-                              <div className="project-row-copy">
-                                <span className="project-row-title">
-                                  {workflow.objective}
-                                </span>
-                                <span className="project-row-subtitle">
-                                  {workflow.workflowId}
-                                </span>
-                              </div>
-                              <ProjectState state={workflow.state} />
-                            </Link>
-                          ))}
+                    <aside className="project-rail">
+                      <section className="project-rail-section">
+                        <div className="project-section-heading">
+                          <h2>Folders</h2>
+                          {project.folders.length ? (
+                            <span className="project-section-count">
+                              {project.folders.length}
+                            </span>
+                          ) : null}
                         </div>
-                      ) : (
-                        <p className="project-empty-inline">
-                          No workflows yet.
-                        </p>
-                      )}
-                    </section>
-
-                    <section className="project-summary-section project-specs-summary">
-                      <ProjectSpecs
-                        key={id}
-                        projectId={id}
-                        onOpenLibrary={openLibrary}
-                      />
-                    </section>
-                  </div>
-
-                  <aside className="project-rail">
-                    <section className="project-rail-section">
-                      <div className="project-section-heading">
-                        <h2>Daily cap</h2>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          className="project-section-action"
-                          onClick={() => setEditing(true)}
-                        >
-                          Edit
-                        </Button>
-                      </div>
-                      <div className="project-cap-value">
-                        {project.dailyUsdCap == null
-                          ? "No project override"
-                          : `$${project.dailyUsdCap.toFixed(2)} per day`}
-                      </div>
-                      <p className="project-rail-note">
-                        {project.dailyUsdCap == null
-                          ? "Uses the global project limit."
-                          : "Project spend limit."}
-                      </p>
-                    </section>
-
-                    <section className="project-rail-section">
-                      <div className="project-section-heading">
-                        <h2>Folders</h2>
                         {project.folders.length ? (
-                          <span className="project-section-count">
-                            {project.folders.length}
-                          </span>
-                        ) : null}
-                      </div>
-                      {project.folders.length ? (
-                        <div className="project-folder-list">
-                          {project.folders.map((folder) => (
-                            <div className="project-folder-row" key={folder.id}>
-                              <Folder aria-hidden="true" />
-                              <div className="project-folder-copy">
-                                <span className="project-folder-name">
-                                  {folder.name}
-                                </span>
-                                <span
-                                  className="project-folder-path"
-                                  title={folder.path}
-                                >
-                                  {folder.path}
-                                </span>
+                          <div className="project-folder-list">
+                            {project.folders.map((folder) => (
+                              <div
+                                className="project-folder-row"
+                                key={folder.id}
+                              >
+                                <Folder aria-hidden="true" />
+                                <div className="project-folder-copy">
+                                  <span className="project-folder-name">
+                                    {folder.name}
+                                  </span>
+                                  <span
+                                    className="project-folder-path"
+                                    title={folder.path}
+                                  >
+                                    {folder.path}
+                                  </span>
+                                </div>
                               </div>
-                            </div>
-                          ))}
-                        </div>
-                      ) : (
-                        <p className="project-empty-inline">
-                          No linked folders.
-                        </p>
-                      )}
-                    </section>
-                  </aside>
-                </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="project-empty-inline">
+                            No linked folders.
+                          </p>
+                        )}
+                      </section>
+                    </aside>
+                  </div>
+                </ScrollArea>
               </TabsContent>
               <TabsContent value="workflows" className="project-tab-content">
-                <section className="project-detail-list">
-                  {workflows.length ? (
-                    workflows.map((workflow) => (
-                      <Link
-                        className="project-list-row"
-                        key={workflow.workflowId}
-                        to={`/workflows/${encodeURIComponent(workflow.workflowId)}`}
-                      >
-                        <div className="project-row-copy">
-                          <span className="project-row-title">
-                            {workflow.objective}
-                          </span>
-                          <span className="project-row-subtitle">
-                            {workflow.workflowId}
-                          </span>
-                        </div>
-                        <ProjectState state={workflow.state} />
-                      </Link>
-                    ))
-                  ) : (
-                    <p className="project-empty-inline">
-                      No workflows yet. Ask Main to plan work for this project.
-                    </p>
-                  )}
-                </section>
+                <ScrollArea
+                  className="min-h-0 flex-1"
+                  viewportProps={{ "aria-label": "Project content" }}
+                >
+                  <section className="project-detail-list">
+                    {workflows.length ? (
+                      workflows.map((workflow) => (
+                        <Link
+                          className="project-list-row"
+                          key={workflow.workflowId}
+                          to={`/workflows/${encodeURIComponent(workflow.workflowId)}`}
+                        >
+                          <div className="project-row-copy">
+                            <span className="project-row-title">
+                              {workflow.objective}
+                            </span>
+                          </div>
+                          <ProjectState state={workflow.state} />
+                        </Link>
+                      ))
+                    ) : (
+                      <p className="project-empty-inline">
+                        No executions yet. Ask Main to plan work for this
+                        project.
+                      </p>
+                    )}
+                  </section>
+                </ScrollArea>
               </TabsContent>
               <TabsContent value="library" className="project-tab-content">
-                <ProjectLibrary
-                  key={`library-${id}`}
-                  projectId={id}
-                  initialSlug={params.get("spec") ?? undefined}
-                  onCloseSpec={() =>
-                    setParams(
-                      (previous) => {
-                        const next = new URLSearchParams(previous);
-                        next.delete("spec");
-                        return next;
-                      },
-                      { replace: true },
-                    )
-                  }
-                />
+                <ScrollArea
+                  className="min-h-0 flex-1"
+                  viewportProps={{ "aria-label": "Project content" }}
+                >
+                  <ProjectLibrary
+                    key={`library-${id}`}
+                    projectId={id}
+                    initialSlug={params.get("spec") ?? undefined}
+                    onCloseSpec={() =>
+                      setParams(
+                        (previous) => {
+                          const next = new URLSearchParams(previous);
+                          next.delete("spec");
+                          return next;
+                        },
+                        { replace: true },
+                      )
+                    }
+                  />
+                </ScrollArea>
               </TabsContent>
               <TabsContent value="activity" className="project-tab-content">
-                <section className="project-detail-list">
-                  {query.data?.activity.length ? (
-                    query.data.activity.map((activity) => (
-                      <div className="project-list-row" key={activity.id}>
-                        <div className="project-row-copy">
-                          <span className="project-row-title">
-                            {activity.title}
-                          </span>
-                          <span className="project-row-subtitle">
-                            {activity.id}
-                          </span>
+                <ScrollArea
+                  className="min-h-0 flex-1"
+                  viewportProps={{ "aria-label": "Project content" }}
+                >
+                  <section className="project-detail-list">
+                    {query.data?.activity.length ? (
+                      query.data.activity.map((activity) => (
+                        <div className="project-list-row" key={activity.id}>
+                          <div className="project-row-copy">
+                            <span className="project-row-title">
+                              {activity.title}
+                            </span>
+                            <span className="project-row-subtitle project-activity-details">
+                              {[
+                                activityTimestamp(activity.createdAt),
+                                activityDetails(activity),
+                              ]
+                                .filter(Boolean)
+                                .join(" · ") || readableState(activity.state)}
+                            </span>
+                          </div>
+                          <ProjectState state={activity.state} />
                         </div>
-                        <ProjectState state={activity.state} />
-                      </div>
-                    ))
-                  ) : (
-                    <p className="project-empty-inline">No recent activity.</p>
-                  )}
-                </section>
+                      ))
+                    ) : (
+                      <p className="project-empty-inline">
+                        No recent activity.
+                      </p>
+                    )}
+                  </section>
+                </ScrollArea>
               </TabsContent>
             </Tabs>
 
@@ -498,6 +547,7 @@ export function ProjectPage() {
             {editing ? (
               <ProjectEditor
                 project={project}
+                returnFocusRef={settingsButtonRef}
                 onClose={() => setEditing(false)}
                 onDelete={() => {
                   setEditing(false);
@@ -508,29 +558,32 @@ export function ProjectPage() {
             {deleting ? (
               <Modal
                 title={`Delete ${project.name}?`}
+                finalFocus={settingsButtonRef}
                 busy={remove.isPending}
                 onClose={() => setDeleting(false)}
+                footer={
+                  <div className="flex justify-end gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={remove.isPending}
+                      onClick={() => setDeleting(false)}
+                    >
+                      Cancel
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      disabled={remove.isPending}
+                      onClick={() => remove.mutate()}
+                    >
+                      {remove.isPending ? "Deleting…" : "Delete project"}
+                    </Button>
+                  </div>
+                }
               >
-                <p>Linked workflows and files on disk are kept.</p>
+                <p>Linked executions and files on disk are kept.</p>
                 <ErrorNotice error={remove.error} />
-                <div className="flex justify-end gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={remove.isPending}
-                    onClick={() => setDeleting(false)}
-                  >
-                    Cancel
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="destructive"
-                    disabled={remove.isPending}
-                    onClick={() => remove.mutate()}
-                  >
-                    {remove.isPending ? "Deleting…" : "Delete project"}
-                  </Button>
-                </div>
               </Modal>
             ) : null}
           </>

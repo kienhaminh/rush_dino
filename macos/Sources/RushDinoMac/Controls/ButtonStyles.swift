@@ -91,7 +91,7 @@ private struct GhostButton: View {
             .font(.system(size: metrics.font, weight: .medium))
             .lineLimit(1)
             .foregroundStyle(labelColor(hovered: hovered || pressed || isSelected))
-            .padding(.horizontal, square ? 0 : metrics.padding * 0.8)
+            .padding(.horizontal, square ? 0 : 8)
             .frame(minWidth: square ? iconSize ?? metrics.height : nil, minHeight: iconSize ?? metrics.height)
             .background(configuration.quietFace(hovered: hovered, pressed: pressed), in: shape)
             .focusRing(isFocused || preview == .focused, radius: metrics.radius)
@@ -167,15 +167,21 @@ private struct TextLink: View {
     let configuration: ButtonStyleConfiguration
 
     @Environment(\.controlPreview) private var preview
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.isFocused) private var isFocused
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovering = false
 
     var body: some View {
+        let highlighted = isEnabled && (hovering || configuration.isPressed || preview == .hover || preview == .pressed)
         configuration.label
             .foregroundStyle(Theme.accentText)
-            .underline(hovering || preview == .hover)
-            .opacity(configuration.isPressed || preview == .pressed ? 0.7 : 1)
+            .background(highlighted ? Theme.accentSurface : .clear, in: RoundedRectangle(cornerRadius: Theme.Radius.xs))
+            .focusRing(isFocused || preview == .focused, radius: Theme.Radius.xs)
+            .opacity(isEnabled ? 1 : 0.45)
             .contentShape(Rectangle())
             .onHover { hovering = $0 }
+            .animation(controlMotion(reduceMotion), value: highlighted)
     }
 }
 

@@ -39,7 +39,6 @@ final class Experiments {
     var saved: [String: VariantSaved] = [:]
     /// The input being run and its Trials, polled until every Trial ends.
     var running: TrialsResponse?
-    var experimentCap: CapEntry?
     var refusal: WorkspaceRefusal?
     var verdicts: [String: VerdictState] = [:]
     var applied: [String: ApplyReport] = [:]
@@ -106,7 +105,6 @@ final class Experiments {
                 verdicts[input.id] = VerdictState(verdict: input.verdict)
             }
         }
-        await loadCap(api: api)
     }
 
     /// Profiles, models, skills, tools, compaction defaults and prompt files.
@@ -214,7 +212,6 @@ final class Experiments {
         pollTask = Task { [weak self] in
             while let self, !Task.isCancelled, self.isRunning {
                 await self.refreshRunning(api: api)
-                await self.loadCap(api: api)
                 try? await Task.sleep(for: .milliseconds(700))
             }
             await self?.loadSelected(api: api)
@@ -236,10 +233,6 @@ final class Experiments {
         if let next = try? await api.getInputTrials(experimentID: current.input.experimentId, inputID: current.input.id) {
             running = next
         }
-    }
-
-    private func loadCap(api: APIClient) async {
-        experimentCap = try? await api.getLimitsToday().caps.first { $0.scope == "experiment" }
     }
 
     // MARK: Verdicts and outcomes

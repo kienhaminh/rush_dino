@@ -1,6 +1,11 @@
 //! Durable Workflow authority: operator identity, graph dispatch ownership and storage.
+
 #[path = "orchestration/activation.rs"]
 mod activation;
+pub(crate) mod process;
+pub(crate) mod task;
+mod task_dispatch;
+mod task_scripts;
 mod workflow_dispatch;
 mod workflow_functions;
 mod workflow_service;
@@ -18,9 +23,6 @@ use rushdino_common::{AppConfig, AppError, Result};
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use std::sync::Arc;
-pub use workflow_store::{
-    BudgetReservation, NoLaunchProof, ReservationRequest, ReservationSettlement,
-};
 
 /// Constructed only after the request HMAC has been verified; never from actor fields.
 #[derive(Clone)]
@@ -31,7 +33,6 @@ pub struct AuthenticatedOperator {
 /// Operator identity, workflow dispatch ownership and the Workflow store.
 pub struct OrchestrationService {
     store: workflow_store::WorkflowStore,
-    pub(crate) spend: Arc<rushdino_agent::spend::SpendLedger>,
     pub(crate) safety: Arc<rushdino_agent::safety::Safety>,
     operator_id: Option<String>,
     graph_ownership: Option<Arc<activation::DispatchOwnership>>,
@@ -39,6 +40,7 @@ pub struct OrchestrationService {
         std::sync::OnceLock<Arc<dyn rushdino_agent::background_model::BackgroundProviderSource>>,
     runtime: std::sync::OnceLock<std::sync::Weak<crate::runtime_state::RuntimeState>>,
     home: std::path::PathBuf,
+    commands: std::sync::OnceLock<Arc<crate::commands::CommandService>>,
 }
 
 impl OrchestrationService {
@@ -73,23 +75,22 @@ impl OrchestrationService {
             )
             .await?,
         );
-        let spend = Arc::new(rushdino_agent::spend::SpendLedger::new(
-            pool.clone(),
-            config.limits.clone(),
-            crate::usage_pricing::usage_cost_usd,
-            safety.kill_switch.clone(),
-        ));
-        spend.set_experiment_limits(&config.experiments);
-        Ok(Self {
-            store: workflow_store::WorkflowStore::new(pool.clone()).with_spend(spend.clone()),
-            spend,
+        let service = Self {
+            store: workflow_store::WorkflowStore::new(pool.clone()),
             safety,
             operator_id,
             graph_ownership,
             background: std::sync::OnceLock::new(),
             runtime: std::sync::OnceLock::new(),
             home: config.data_dir.clone(),
-        })
+            commands: std::sync::OnceLock::new(),
+        };
+        service.seed_processes().await?;
+        Ok(service)
+    }
+
+    pub(crate) fn set_commands(&self, commands: Arc<crate::commands::CommandService>) {
+        let _ = self.commands.set(commands);
     }
 
     pub(crate) fn principal(&self) -> Option<AuthenticatedOperator> {
@@ -159,3 +160,5 @@ impl From<AppError> for PilotApiError {
         Self::Application(error)
     }
 }
+
+pub(crate) use workflow_store::graph::validator_passed;

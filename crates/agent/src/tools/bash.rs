@@ -121,6 +121,12 @@ impl Tool for ShellExecTool {
                 "cwd": {
                     "type": "string",
                     "description": "Optional working directory for the command, relative to the workspace"
+                },
+                "timeoutSeconds": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 3600,
+                    "description": "Optional deadline for long builds or tests, up to one hour. Omit to use the default tool timeout."
                 }
             },
             "required": ["command"]
@@ -143,6 +149,15 @@ impl Tool for ShellExecTool {
             ));
         }
 
+        let timeout_secs = match args.get("timeoutSeconds") {
+            None => self.timeout_secs,
+            Some(value) => value
+                .as_u64()
+                .filter(|seconds| (1..=3600).contains(seconds))
+                .ok_or_else(|| {
+                    AppError::Validation("timeoutSeconds must be an integer from 1 to 3600".into())
+                })?,
+        };
         let cwd = args.get("cwd").and_then(Value::as_str).map(PathBuf::from);
         let context = current_tool_execution_context();
         let workspace = context
@@ -158,7 +173,7 @@ impl Tool for ShellExecTool {
                 runtime_home: self.home.clone(),
                 writable: self.project_folders().await,
                 host_cwd: cwd,
-                timeout_secs: self.timeout_secs,
+                timeout_secs,
                 session_id: context.as_ref().and_then(|ctx| ctx.session_id.clone()),
                 conversation_id: context.as_ref().and_then(|ctx| ctx.conversation_id.clone()),
                 run_id: context.and_then(|ctx| ctx.run_id),
@@ -184,94 +199,5 @@ pub fn references_sensitive_file(command: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::{
-        path::PathBuf,
-        sync::{Arc, Mutex},
-    };
-
-    use async_trait::async_trait;
-    use serde_json::json;
-
-    use rushdino_common::Result;
-
-    use super::ToolExecutionContext;
-    use crate::{
-        system_broker::{
-            InputRequest, InputRequestResult, ShellExecRequest, ShellExecResult, SystemBroker,
-        },
-        tool_registry::Tool,
-    };
-
-    #[derive(Default)]
-    struct MockBroker {
-        last_request: Mutex<Option<ShellExecRequest>>,
-    }
-
-    #[async_trait]
-    impl SystemBroker for MockBroker {
-        async fn execute_shell(&self, request: ShellExecRequest) -> Result<ShellExecResult> {
-            *self
-                .last_request
-                .lock()
-                .expect("mock broker mutex should not be poisoned") = Some(request);
-            Ok(ShellExecResult {
-                exit_status: "exit status: 0".to_owned(),
-                stdout: "ok".to_owned(),
-                stderr: String::new(),
-                cwd: PathBuf::from("/tmp/host"),
-                source_tag: rushdino_security::guardrail::types::SourceTag::LocalFile,
-            })
-        }
-
-        async fn request_user_input(&self, _request: InputRequest) -> Result<InputRequestResult> {
-            Ok(InputRequestResult::cancelled())
-        }
-    }
-
-    #[tokio::test]
-    async fn shell_exec_forwards_request_to_broker() {
-        let broker = Arc::new(MockBroker::default());
-        let library = Arc::new(crate::library::Library::new(
-            sqlx::SqlitePool::connect_lazy("sqlite::memory:").expect("lazy pool"),
-            PathBuf::from("/tmp/home"),
-            None,
-        ));
-        let tool =
-            super::ShellExecTool::new(30, broker.clone(), PathBuf::from("/tmp/home"), library);
-
-        let output = super::with_tool_execution_context(
-            ToolExecutionContext {
-                actor_id: "main".to_owned(),
-                session_id: Some("session-1".to_owned()),
-                conversation_id: Some("conv-1".to_owned()),
-                run_id: Some("run-1".to_owned()),
-                delegation_depth: 0,
-                workspace_override: None,
-                root_run_id: None,
-                root_chat: None,
-                parent_context: None,
-                ws_event_tx: None,
-            },
-            tool.execute(json!({
-                "command": "pwd",
-                "cwd": "/tmp/example"
-            })),
-        )
-        .await
-        .expect("tool should succeed");
-
-        let request = broker
-            .last_request
-            .lock()
-            .expect("mock broker mutex should not be poisoned")
-            .clone()
-            .expect("broker should receive request");
-        assert_eq!(request.command, "pwd");
-        assert_eq!(request.host_cwd, Some(PathBuf::from("/tmp/example")));
-        assert_eq!(request.session_id.as_deref(), Some("session-1"));
-        assert_eq!(request.conversation_id.as_deref(), Some("conv-1"));
-        assert_eq!(request.run_id.as_deref(), Some("run-1"));
-        assert!(output.contains("cwd: /tmp/host"));
-    }
-}
+#[path = "bash_tests.rs"]
+mod tests;

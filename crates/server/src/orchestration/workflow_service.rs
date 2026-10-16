@@ -17,10 +17,10 @@ pub(crate) struct KillSwitchChange {
     resumed_workflows: Vec<String>,
 }
 
-struct ProjectRunAuthority {
-    project_id: String,
-    agent_id: String,
-    origin_conversation_id: String,
+pub(super) struct ProjectRunAuthority {
+    pub(super) project_id: String,
+    pub(super) agent_id: String,
+    pub(super) origin_conversation_id: String,
 }
 
 impl OrchestrationService {
@@ -207,13 +207,117 @@ impl OrchestrationService {
         conversation: Option<&str>,
         source_run: Option<&str>,
     ) -> Result<Value> {
+        self.execute_graph_command_bound(work, command, conversation, source_run, None)
+            .await
+    }
+
+    pub(crate) async fn create_project_graph(
+        &self,
+        work: &str,
+        command: &GraphCommand,
+        conversation: &str,
+        source_run: Option<&str>,
+        project: &str,
+        agent: Option<&str>,
+    ) -> Result<Value> {
+        if command.action != GraphAction::Create {
+            return Err(AppError::Validation("create action required".into()));
+        }
+        let path: Option<String> = sqlx::query_scalar("SELECT path FROM projects WHERE id=?")
+            .bind(project)
+            .fetch_optional(self.store.pool())
+            .await?;
+        let path = path.ok_or_else(|| AppError::NotFound("Project not found".into()))?;
+        let graph = command
+            .graph
+            .as_ref()
+            .ok_or_else(|| AppError::Validation("graph required".into()))?;
+        if path.trim().is_empty()
+            && graph.nodes.iter().any(|node| {
+                node.capability
+                    == rushdino_common::orchestration::WorkflowGraphCapability::AgentSession
+            })
+        {
+            return Err(AppError::Validation(
+                "Set the Project workspace path before creating an Agent task".into(),
+            ));
+        }
+        super::workflow_specs::admit_for_project(&self.specs(), project, graph).await?;
+        self.validate_graph_agents(graph)?;
+        let mut result = self
+            .execute_graph_command_bound(
+                work,
+                command,
+                Some(conversation),
+                source_run,
+                Some((project, agent)),
+            )
+            .await?;
+        result["projectId"] = json!(project);
+        Ok(result)
+    }
+
+    pub(crate) fn validate_graph_agents(
+        &self,
+        graph: &rushdino_common::orchestration::WorkflowGraph,
+    ) -> Result<()> {
+        if graph.nodes.iter().any(|node| {
+            node.capability == rushdino_common::orchestration::WorkflowGraphCapability::AgentSession
+                && node
+                    .agent_id
+                    .as_deref()
+                    .is_none_or(|id| id.trim().is_empty())
+        }) {
+            return Err(AppError::Validation(
+                "Agent session nodes require an agentId".into(),
+            ));
+        }
+        for id in graph
+            .nodes
+            .iter()
+            .filter(|node| {
+                node.capability
+                    == rushdino_common::orchestration::WorkflowGraphCapability::AgentSession
+            })
+            .filter_map(|node| node.agent_id.as_deref())
+        {
+            let engine = self
+                .runtime
+                .get()
+                .and_then(Weak::upgrade)
+                .and_then(|runtime| runtime.engine_opt())
+                .ok_or_else(|| {
+                    AppError::Validation("runtime unavailable for Agent admission".into())
+                })?;
+            if engine.get_agent_template(id).is_none() {
+                return Err(AppError::NotFound(format!("unknown Agent: {id}")));
+            }
+        }
+        Ok(())
+    }
+
+    async fn execute_graph_command_bound(
+        &self,
+        work: &str,
+        command: &GraphCommand,
+        conversation: Option<&str>,
+        source_run: Option<&str>,
+        project: Option<(&str, Option<&str>)>,
+    ) -> Result<Value> {
         let owner = self.graph_owner()?;
         if self.graph_ownership.is_none() {
             return Err(AppError::Validation(
                 "workflow dispatcher is owned by another server".into(),
             ));
         }
-        let pinned = if command.action == GraphAction::Create {
+        let pinned = if command.action == GraphAction::Create
+            && command
+                .graph
+                .as_ref()
+                .is_some_and(|g| g.schema_version == 4)
+        {
+            Some(("script".to_owned(), "script".to_owned()))
+        } else if command.action == GraphAction::Create {
             let source = self
                 .background
                 .get()
@@ -225,6 +329,8 @@ impl OrchestrationService {
         };
         let admission = match &pinned {
             Some((profile, model)) => Some(GraphAdmission {
+                project_id: project.map(|p| p.0),
+                project_agent_id: project.and_then(|p| p.1),
                 conversation_id: conversation
                     .ok_or_else(|| AppError::Validation("source conversation required".into()))?,
                 source_run_id: source_run,
@@ -234,10 +340,17 @@ impl OrchestrationService {
             None => None,
         };
         let epoch = self.admission_epoch(command.action, work).await?;
-        self.store
+        let result = self
+            .store
             .graph_command(owner, work, command, admission, epoch.as_deref())
             .await
-            .map_err(store_error)
+            .map_err(store_error)?;
+        if command.action == GraphAction::Cancel {
+            if let Some(commands) = self.commands.get() {
+                commands.cancel_workflow_scripts(work).await?;
+            }
+        }
+        Ok(result)
     }
 
     /// The Epoch a Start admits the Run with: the prompts as they are now.
@@ -525,6 +638,23 @@ impl OrchestrationService {
         }
         let command: GraphCommand = serde_json::from_value(args)
             .map_err(|e| AppError::Validation(format!("invalid work command: {e}")))?;
+        if action == "create" {
+            if let Some(project) = create_project.as_deref() {
+                return self
+                    .create_project_graph(
+                        &work,
+                        &command,
+                        conversation,
+                        Some(&context.run_id),
+                        project,
+                        project_run.as_ref().map(|run| run.agent_id.as_str()),
+                    )
+                    .await;
+            }
+        }
+        if let Some(graph) = command.graph.as_ref() {
+            self.validate_graph_agents(graph)?;
+        }
         let project = match &command.graph {
             Some(graph) => match &project_run {
                 Some(run) if action == "create" => {
@@ -587,7 +717,7 @@ impl OrchestrationService {
         Ok(result)
     }
 
-    async fn project_run_authority(
+    pub(super) async fn project_run_authority(
         &self,
         context: &WorkflowToolContext,
     ) -> Result<Option<ProjectRunAuthority>> {
@@ -692,6 +822,12 @@ impl OrchestrationService {
         if !matches!(state.as_deref(), Some("initializing" | "ready")) {
             return Err(AppError::Validation(
                 "only the assigned Project PM can use this Workflow tool".into(),
+            ));
+        }
+        let run_state: String = row.get("run_state");
+        if run_state != "running" {
+            return Err(AppError::Validation(
+                "only an active Project coordinator run can use this Workflow authority".into(),
             ));
         }
         Ok(Some(ProjectRunAuthority {
@@ -816,6 +952,7 @@ pub(super) fn store_error(error: super::workflow_store::StoreError) -> AppError 
         super::workflow_store::StoreError::NotFound => {
             AppError::NotFound("workflow not found".into())
         }
+        super::workflow_store::StoreError::Conflict(code) => AppError::Conflict(code.into()),
         super::workflow_store::StoreError::Unavailable(error) => AppError::Db(Box::new(error)),
         other => AppError::Validation(other.to_string()),
     }

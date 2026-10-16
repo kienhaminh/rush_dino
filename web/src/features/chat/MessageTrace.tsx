@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { QuietIcon } from "@/components/QuietIcon";
 import { AsyncContent } from "@/components/AsyncContent";
 import { Button } from "@/components/ui/button";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Dialog,
   DialogContent,
@@ -260,7 +261,14 @@ function MessageTrace({
             </Button>
           </div>
         </DialogHeader>
-        <div className="trace-browser">
+        <ScrollArea
+          className="trace-browser-scroll"
+          viewportProps={{
+            "aria-label": "Trace browser",
+            className: "trace-browser",
+            role: "region",
+          }}
+        >
           <aside className="trace-recent" aria-label="Recent traces">
             <div className="trace-list-filters">
               <h3>
@@ -310,7 +318,14 @@ function MessageTrace({
                 </select>
               </div>
             </div>
-            <div className="trace-history-list">
+            <ScrollArea
+              className="trace-history-scroll"
+              viewportProps={{
+                "aria-label": "Trace history results",
+                className: "trace-history-list",
+                role: "region",
+              }}
+            >
               <AsyncContent
                 pending={recent.isPending}
                 error={recent.error}
@@ -347,7 +362,7 @@ function MessageTrace({
                   <p className="trace-empty">No traces match</p>
                 )}
               </AsyncContent>
-            </div>
+            </ScrollArea>
             {recent.data && recent.data.total > 50 && (
               <div className="trace-pagination">
                 <Button
@@ -408,7 +423,14 @@ function MessageTrace({
                   )}
                 </div>
               )}
-              <nav className="trace-tree" aria-label="Trace spans">
+              <ScrollArea
+                className="trace-tree-scroll"
+                viewportProps={{
+                  "aria-label": "Trace spans",
+                  className: "trace-tree",
+                  role: "region",
+                }}
+              >
                 {rows.map(({ span, depth, children }) => {
                   const left = Math.max(
                     0,
@@ -516,16 +538,25 @@ function MessageTrace({
                     No spans match. Try another span filter.
                   </p>
                 )}
-              </nav>
+              </ScrollArea>
             </div>
             {selected && (
-              <SpanDetails
-                span={selected}
-                rootCause={selected.spanId === failure?.spanId}
-              />
+              <ScrollArea
+                className="trace-details-scroll"
+                viewportProps={{
+                  "aria-label": "Span details",
+                  className: "trace-details",
+                  role: "region",
+                }}
+              >
+                <SpanDetails
+                  span={selected}
+                  rootCause={selected.spanId === failure?.spanId}
+                />
+              </ScrollArea>
             )}
           </AsyncContent>
-        </div>
+        </ScrollArea>
       </DialogContent>
     </Dialog>
   );
@@ -584,7 +615,7 @@ function SpanDetails({ span, rootCause }: { span: Span; rootCause: boolean }) {
     ],
   ];
   return (
-    <section aria-label="Span details" className="trace-details">
+    <section className="trace-details-content">
       <div className={rootCause ? "trace-failure" : "trace-detail-kind"}>
         {span.kind}
         {rootCause ? " · root cause" : ""}

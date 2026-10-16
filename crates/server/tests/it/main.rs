@@ -54,9 +54,9 @@ mod opencode;
 mod openrouter;
 mod openrouter_discovery;
 mod openrouter_oauth;
+mod openui_panels;
 mod pause_deadline;
 mod per_run_models;
-mod project_caps;
 mod project_context;
 mod project_discovery;
 mod project_learning;
@@ -80,10 +80,10 @@ mod runtime_clock;
 mod selected_skills;
 mod service_metrics;
 mod shell_unfenced;
-mod spend_cap;
 mod starter_team;
 mod subscription_metrics;
 mod system_smoke;
+mod task_processes;
 mod team_management;
 mod telegram_gateway;
 mod telegram_groups;
@@ -111,3 +111,5 @@ mod ws_chat_overrides;
 
 mod system_learning;
 mod telegram_feedback;
+
+mod script_workflows;

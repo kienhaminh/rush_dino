@@ -12,7 +12,7 @@ ADR 0014 proposed three permission modes and a Decisions panel where the operato
 - **Command tasks run without waiting.** The `approval` command scope, `approvalRequired` on a task grant, the durable `command_approvals` table and the `awaiting_approval` command status are removed, and so is `commands.approval_ttl_secs`. The baseline schema has no command approval table, event triggers or grant approval rule. The contract field that documents a command's approval rule is `authority`.
 - **The user is asked through one tool.** `request_user_input` (a question with options, or a form) appears as a card in the chat and the run waits as awaiting input. An agent asks only when the answer changes the work.
 - **A secret is never typed into a chat field.** A value typed into a field reaches the model, so the masked field and the vault behind it are removed. A tool call that still sets `secret` is rejected. Credentials are entered in Settings → API Keys.
-- **What still bounds an agent:** its tool scope, its Project scope, the kill switch, the spend caps, the confinement of `exec.process` and scripts, and the refusal to read credential files.
+- **What still bounds an agent:** its tool scope, its Project scope, the kill switch, auto-pause (the spend caps were removed by ADR 0033), the confinement of `exec.process` and scripts, and the refusal to read credential files.
 
 ## Supersedes ADR 0014
 

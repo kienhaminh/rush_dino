@@ -1,22 +1,9 @@
-.quiet-header.project-window-toolbar {
-  height: 36px;
-  background: transparent;
-  backdrop-filter: none;
-}
-.project-window-toolbar .text-sm {
-  font-size: 13px;
-}
-.quiet-header.project-window-toolbar button {
-  width: 28px;
-  height: 28px;
-}
-
 .project-page {
   display: flex;
   min-height: 0;
   flex-direction: column;
   overflow: hidden;
-  padding: 6px 24px 16px;
+  padding: 24px 24px 16px;
 }
 
 .project-header {
@@ -24,7 +11,7 @@
   min-height: 40px;
   flex: none;
   align-items: center;
-  gap: 14px;
+  gap: 16px;
 }
 
 .project-tile {
@@ -48,7 +35,7 @@
 .project-heading h1 {
   overflow: hidden;
   margin: 0;
-  font-size: 22px;
+  font-size: 20px;
   font-weight: 600;
   letter-spacing: -0.3px;
   line-height: 26px;
@@ -207,8 +194,10 @@
 }
 
 .project-tab-content {
+  display: flex;
+  flex-direction: column;
   min-height: 0;
-  overflow-y: auto;
+  overflow: hidden;
   padding: 0;
 }
 
@@ -216,7 +205,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) 288px;
   align-items: start;
-  gap: 36px;
+  gap: 32px;
   min-height: 100%;
   padding: 16px 0 24px;
 }
@@ -230,7 +219,10 @@
   flex-wrap: wrap;
   align-items: flex-start;
   gap: 16px 56px;
-  padding: 2px 0 1px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--muted);
 }
 
 .project-stats > div {
@@ -257,7 +249,7 @@
 }
 
 .project-summary-section {
-  margin-top: 28px;
+  margin-top: 24px;
 }
 
 .project-section-heading {
@@ -270,9 +262,9 @@
 
 .project-section-heading h2 {
   margin: 0;
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 600;
-  line-height: 16px;
+  line-height: 20px;
 }
 
 .project-section-action {
@@ -296,7 +288,7 @@
   min-width: 0;
   align-items: center;
   gap: 12px;
-  padding: 9px 8px;
+  padding: 12px 8px;
   border-radius: 9px;
 }
 
@@ -331,6 +323,13 @@
   white-space: nowrap;
 }
 
+.project-activity-details {
+  overflow: visible;
+  font-family: var(--font-sans, sans-serif);
+  line-height: 16px;
+  white-space: normal;
+}
+
 .project-state {
   max-width: 190px;
   height: 20px;
@@ -360,12 +359,8 @@
 }
 
 .project-state-completed {
-  background: color-mix(in srgb, #28764a 10%, transparent);
-  color: #28764a;
-}
-
-.dark .project-state-completed {
-  color: #70c79d;
+  background: color-mix(in srgb, var(--success) 10%, transparent);
+  color: var(--success);
 }
 
 .project-state-failed {
@@ -389,24 +384,6 @@
 
 .project-rail-section .project-section-heading {
   margin-bottom: 8px;
-}
-
-.project-rail-section:first-child .project-section-heading {
-  margin-bottom: 12px;
-}
-
-.project-cap-value {
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 16px;
-  font-variant-numeric: tabular-nums;
-}
-
-.project-rail-note {
-  margin: 4px 0 0;
-  color: var(--muted-foreground);
-  font-size: 11.5px;
-  line-height: 14px;
 }
 
 .project-folder-list {
@@ -470,7 +447,6 @@
 
 @media (max-width: 760px) {
   .project-page {
-    overflow-y: auto;
     padding: 12px 16px 20px;
   }
 
@@ -576,4 +552,59 @@
   .project-state {
     max-width: 120px;
   }
+}
+
+.project-description {
+  max-width: 64ch;
+  margin-top: 16px;
+  line-height: 20px;
+}
+.project-list-row:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.project-compact-list > :not(:last-child),
+.project-detail-list > :not(:last-child) {
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+}
+@media (max-width: 639px) {
+  .project-heading {
+    flex-basis: calc(100% - 56px);
+  }
+  .project-toolbar {
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+  .project-meta {
+    height: auto;
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  .project-meta-separator {
+    display: none;
+  }
+  .project-coordination {
+    flex-basis: 100%;
+  }
+  .project-stats {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+  .project-list-row {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+  .project-list-row > .project-row-copy {
+    flex-basis: 100%;
+  }
+  .project-state {
+    max-width: 100%;
+  }
+}
+
+.project-state-attention {
+  color: var(--attention);
+  background: var(--attention-surface);
 }

@@ -40,7 +40,7 @@ use support::{
 
 const SECRET: &str = "canary-operator-secret-5f1c9b";
 const VOLATILE: [&str; 3] = ["requestId", "invocationId", "trace"];
-const ADR_SCOPES: [&str; 19] = [
+const ADR_SCOPES: [&str; 20] = [
     "catalog",
     "files",
     "workspace",
@@ -51,6 +51,7 @@ const ADR_SCOPES: [&str; 19] = [
     "workflow",
     "playbook",
     "agent",
+    "coding_agent",
     "conversation",
     "memory",
     "web",
@@ -319,7 +320,7 @@ async fn documented_commands_are_discoverable_through_cli_http_and_agent_tool() 
         scope_describe["data"]["help"].as_str().unwrap()
     );
 
-    // A02: all 19 scopes; unavailable commands are never candidates.
+    // A02: all command scopes; unavailable commands are never candidates.
     let (_, all_scopes) = http
         .get("/api/commands/v1/catalog?availableOnly=false&limit=50")
         .await;
@@ -354,6 +355,7 @@ async fn documented_commands_are_discoverable_through_cli_http_and_agent_tool() 
             "exec",
             "execution",
             "artifact",
+            "coding_agent",
             "system",
             "machine"
         ]

@@ -15,7 +15,6 @@ use crate::{
     conversation_completion::{TranscriptPolicy, TurnCompletion},
     epoch::PromptVariant,
     project_scope::ProjectScope,
-    spend::{Origin, SpendScope},
     tool_registry::SessionToolContext,
     tools::bash::{with_tool_execution_context, ToolExecutionContext},
     tracing::{purpose::Purpose, TraceContext},
@@ -32,16 +31,13 @@ pub struct WorkflowSessionRequest<'a> {
     pub provider: Arc<Provider>,
     pub model: String,
     pub effort: Option<String>,
-    pub token_limit: u64,
     pub project_id: Option<&'a str>,
     pub trace: Option<&'a Arc<TraceContext>>,
 }
 
-/// Final assistant output and provider-confirmed aggregate token usage.
+/// Final assistant output of a Workflow session.
 pub struct WorkflowSessionOutput {
     pub content: String,
-    /// Unknown if any provider call omitted usage.
-    pub usage: Option<(u64, u64)>,
 }
 
 const BLOCKED_TOOLS: &[&str] = &[
@@ -61,6 +57,7 @@ const BLOCKED_TOOLS: &[&str] = &[
     "session_send",
     "spec",
     "spawn_agents",
+    "task",
     "workflow",
 ];
 
@@ -148,11 +145,6 @@ impl crate::AgentEngine {
                 "workflow session model is required".into(),
             ));
         }
-        if request.token_limit == 0 {
-            return Err(AppError::BudgetExceeded(
-                "workflow session token limit reached".into(),
-            ));
-        }
         let agent_id =
             request.node.agent_id.as_deref().ok_or_else(|| {
                 AppError::Validation("workflow session requires an agentId".into())
@@ -231,7 +223,6 @@ impl crate::AgentEngine {
         {
             return Ok(WorkflowSessionOutput {
                 content: final_message.content.clone(),
-                usage: None,
             });
         } else {
             return Err(AppError::Conflict(
@@ -268,7 +259,6 @@ impl crate::AgentEngine {
             )),
             ws_event_tx: None,
         };
-        let token_limit_usize = usize::try_from(request.token_limit).unwrap_or(usize::MAX);
         let thinking_level = match request.effort.as_deref() {
             Some(value) => ThinkingLevel::parse(value).ok_or_else(|| {
                 AppError::Validation(format!("unsupported workflow reasoning effort: {value}"))
@@ -278,7 +268,6 @@ impl crate::AgentEngine {
         let config = crate::AgentConfig {
             model_override: Some(request.model.clone()),
             thinking_level,
-            max_context_tokens: self.config.max_context_tokens.min(token_limit_usize),
             ..self.config.clone()
         };
         // ReAct plus its provider and tool state is large enough to overflow a
@@ -286,13 +275,13 @@ impl crate::AgentEngine {
         // Keep both the loop and its scoped wrapper on the heap.
         let react_checkpoint = checkpoint.clone();
         let execute = Box::pin(async move {
-            let react = Box::pin(crate::react_loop::run_react_loop_bounded(
+            let react = Box::pin(crate::react_loop::run_react_loop(
                 request.provider.clone(),
                 self.tool_registry.clone(),
                 Arc::new(session_tools),
                 messages,
                 &config,
-                request.token_limit,
+                None,
                 Some(request.attempt_id),
                 request.trace,
             ));
@@ -303,12 +292,8 @@ impl crate::AgentEngine {
                 ));
             crate::project_scope::within(
                 Some(project_scope.0),
-                crate::spend::scoped(
-                    SpendScope::new(
-                        self.spend.clone(),
-                        Origin::WorkflowNode,
-                        Some(request.workflow_id.to_owned()),
-                    ),
+                crate::safety::guarded::killable(
+                    self.safety.kill_switch.clone(),
                     crate::tracing::scope::within(
                         request.trace,
                         crate::tracing::purpose::within(Purpose::WorkflowNode, execute),
@@ -317,14 +302,13 @@ impl crate::AgentEngine {
             )
             .await
         });
-        let (response, transcript, _timing, usage) = execute.await?;
+        let (response, transcript, _timing) = execute.await?;
         {
             let mut saved = checkpoint.saved.lock().await;
             persist_new_messages(&checkpoint, &mut saved, &transcript).await?;
         }
         Ok(WorkflowSessionOutput {
             content: response.content,
-            usage,
         })
     }
 
@@ -389,10 +373,12 @@ fn select_workflow_session_tool_names(
         if BLOCKED_TOOLS.contains(&name.as_str()) {
             continue;
         }
+        // The epoch tool digest already matches the live registry, so a missing
+        // name was never registered (for example a disabled knowledge graph).
+        // Dropping it narrows authority and keeps bundled agents runnable.
         if name != "tool_search" && !available.contains(name) {
-            return Err(AppError::Validation(format!(
-                "workflow agent tool is unavailable: {name}"
-            )));
+            tracing::info!(tool = %name, "workflow agent tool is not registered; skipping");
+            continue;
         }
         if !allowed.iter().any(|candidate| candidate == name) {
             allowed.push(name.clone());

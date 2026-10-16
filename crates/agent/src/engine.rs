@@ -73,8 +73,6 @@ impl Default for AgentConfig {
 /// Result of a completed HTTP assistant run.
 pub struct AssistantRunOutput {
     pub response: ChatResponse,
-    /// The turn ran past the daily spend cap.
-    pub budget_exceeded: bool,
 }
 
 pub struct AgentEngine {
@@ -102,7 +100,6 @@ pub struct AgentEngine {
     pub(crate) runtime: Arc<AgentRuntime>,
     pub(crate) pending_assistant_runs: crate::engine_assistant_runs::PendingAssistantRuns,
     pub(crate) tracer: Arc<crate::tracing::TraceStore>,
-    pub(crate) spend: Arc<crate::spend::SpendLedger>,
     pub(crate) safety: Arc<crate::safety::Safety>,
     pub(crate) epochs: Arc<crate::epoch::EpochStore>,
     pub(crate) experiments: Arc<crate::experiments::ExperimentStore>,
@@ -146,7 +143,6 @@ pub enum WsStreamEvent {
         conversation_id: String,
         content: String,
         rich_content: Option<RichContent>,
-        budget_exceeded: bool,
     },
     Error {
         run_id: String,
@@ -229,7 +225,6 @@ impl AgentEngine {
         let jev = input.jev.clone();
         let config = input.config.clone();
         let runtime = input.runtime.clone();
-        let spend = input.spend.clone();
         let safety = input.safety.clone();
         let background = crate::background_model::BackgroundModels::new(
             input.background.clone(),
@@ -267,7 +262,6 @@ impl AgentEngine {
                 deps.message_notify.clone(),
                 safety.clone(),
             )
-            .with_spend(spend.clone())
             .with_projects(deps.project_requests.clone())
             .with_background(background.clone()),
         );
@@ -298,7 +292,6 @@ impl AgentEngine {
             runtime,
             pending_assistant_runs: Default::default(),
             tracer: deps.tracer,
-            spend,
             safety,
             epochs: deps.epochs,
             experiments,

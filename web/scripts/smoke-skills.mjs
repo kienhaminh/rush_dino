@@ -124,8 +124,27 @@ export async function smokeSkills({
     "!document.querySelector('[cmdk-list]')",
     "finish choosing skills",
   );
-  await screenshot("chat-skill-composer");
   await input("textarea", "web-smoke-selected-skill-first");
+  await wait(
+    `document.querySelector('textarea')?.value === 'web-smoke-selected-skill-first' && !!document.querySelector('[aria-label="Remove skill ${name}"]')`,
+    "draft and selected skill are ready before navigation",
+  );
+  await evaluate("location.hash='/settings'");
+  await wait(
+    `!!document.querySelector('.settings-page')`,
+    "navigate away from the composer",
+  );
+  await evaluate("location.hash='/chat'");
+  await wait(
+    `document.querySelector('textarea')?.value === 'web-smoke-selected-skill-first' && !!document.querySelector('[aria-label="Remove skill ${name}"]')`,
+    "draft and selected skill survive route navigation",
+  );
+  await send("Page.reload");
+  await wait(
+    `document.querySelector('textarea')?.value === 'web-smoke-selected-skill-first' && !!document.querySelector('[aria-label="Remove skill ${name}"]')`,
+    "draft and selected skill survive reload",
+  );
+  await screenshot("chat-skill-composer");
   await click("Send message");
   await wait(
     "document.querySelector('#cscroll')?.textContent.includes('Selected skill context: v1')",
@@ -256,7 +275,7 @@ export async function smokeSkills({
     mobile: true,
   });
   await wait(
-    "!document.querySelector('[aria-label=\"Close Dino settings\"]')?.checkVisibility() && !document.querySelector('.dino-inspector')",
+    "!document.querySelector('[aria-label=\"Close runtime status\"]')?.checkVisibility() && !document.querySelector('.runtime-status')",
     "mobile inspector has finished closing",
   );
   assert.equal(

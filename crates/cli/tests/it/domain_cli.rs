@@ -160,25 +160,15 @@ async fn domain_commands_drive_projects_skills_config_and_runs() {
         "first",
         "--path",
         folder,
-        "--daily-usd-cap",
-        "2.5",
         "--json",
     ])
     .json();
     let id = created["id"].as_str().expect("project id").to_owned();
     assert_eq!(created["name"], "Alpha", "{created}");
-    call!(&[
-        "projects",
-        "update",
-        &id,
-        "--name",
-        "Beta",
-        "--no-daily-usd-cap"
-    ]);
+    call!(&["projects", "update", &id, "--name", "Beta"]);
     let project = call!(&["projects", "get", &id, "--json"]).json()["project"].clone();
     assert_eq!(project["name"], "Beta", "{project}");
     assert_eq!(project["description"], "first", "{project}");
-    assert_eq!(project["dailyUsdCap"], Value::Null, "{project}");
     let listed = call!(&["projects", "list", "--json"]).json();
     assert!(
         listed["items"]

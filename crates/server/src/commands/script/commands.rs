@@ -121,7 +121,7 @@ impl CommandHandler for Script {
                 }
                 let stored = call
                     .artifacts
-                    .put(NewArtifact {
+                    .put_execution_input(NewArtifact {
                         task,
                         invocation_id: invocation,
                         producer: "exec.script",
@@ -148,6 +148,16 @@ impl CommandHandler for Script {
                         "the source artifact is not UTF-8 text",
                     ));
                 }
+                if call
+                    .artifacts
+                    .redactor()
+                    .contains_credential_or_task_token(&bytes)
+                {
+                    return Err(CommandError::new(
+                        ErrorCode::InvalidArguments,
+                        "script source or input contains a configured secret and cannot be persisted",
+                    ));
+                }
                 reference(&artifact.row)
             }
             _ => {
@@ -158,7 +168,7 @@ impl CommandHandler for Script {
         };
         let input = call
             .artifacts
-            .put(NewArtifact {
+            .put_execution_input(NewArtifact {
                 task,
                 invocation_id: invocation,
                 producer: "exec.script",

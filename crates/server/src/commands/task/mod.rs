@@ -264,6 +264,15 @@ impl TaskStore {
                     AND c.project_id = t.project_id) OR EXISTS( \
                SELECT 1 FROM runtime_run_projects p WHERE p.run_id=t.run_id \
                     AND p.project_id=t.project_id AND p.origin_conversation_id=t.conversation_id \
+             ) OR EXISTS( \
+               SELECT 1 FROM workflow_script_bindings b \
+               JOIN workflow_attempts a ON a.attempt_id = b.attempt_id \
+               JOIN works w ON w.work_id = b.work_id AND w.owner_id = b.owner_id \
+               JOIN work_project_context p ON p.work_id = w.work_id \
+               WHERE b.task_id = t.id AND b.owner_id = t.owner_id \
+                 AND b.work_id = a.work_id AND b.project_id = t.project_id \
+                 AND p.project_id = b.project_id AND w.reason <> 'deleted' \
+                 AND w.state = 'executing' AND a.status = 'running' \
              ) AS bound \
              FROM command_tasks t JOIN command_task_grants g ON g.task_id = t.id WHERE t.id = ?",
         )
@@ -436,11 +445,7 @@ impl TaskStore {
 
     pub(crate) async fn snapshot(&self, task_id: &str) -> Result<Value, CommandError> {
         let row = sqlx::query(
-            "SELECT t.*, g.capabilities, g.version AS grant_version, \
-             (SELECT COALESCE(SUM(CASE WHEN status = 'released' THEN 0 \
-                WHEN prompt_tokens IS NOT NULL THEN prompt_tokens + completion_tokens \
-                ELSE estimated_tokens END), 0) \
-              FROM spend_ledger WHERE origin = 'task' AND source_id = t.id) AS tokens \
+            "SELECT t.*, g.capabilities, g.version AS grant_version \
              FROM command_tasks t JOIN command_task_grants g ON g.task_id = t.id WHERE t.id = ?",
         )
         .bind(task_id)
@@ -449,7 +454,6 @@ impl TaskStore {
         .map_err(store_error)?;
         let capabilities: Value =
             serde_json::from_str(&row.get::<String, _>("capabilities")).unwrap_or_default();
-        let metered_as_task = row.get::<String, _>("admitted_by") == "operator";
         let standing = self.standing(task_id).await?;
         let interruption = standing
             .interrupted_at
@@ -476,8 +480,6 @@ impl TaskStore {
             },
             "consumed": {
                 "admissions": row.get::<i64, _>("admissions_used"),
-                "tokens": metered_as_task.then(|| row.get::<i64, _>("tokens")),
-                "meteredAs": if metered_as_task { "task" } else { "conversation" },
             },
             "grant": {
                 "capabilities": capabilities,

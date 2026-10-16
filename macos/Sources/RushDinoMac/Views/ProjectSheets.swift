@@ -17,7 +17,7 @@ struct NewProjectSheet: View {
         VStack(spacing: 0) {
             HStack {
                 Text("New Project")
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.system(size: Theme.headline, weight: .semibold))
                 Spacer()
                 Button {
                     isPresented = false
@@ -28,8 +28,9 @@ struct NewProjectSheet: View {
                 .buttonStyle(.icon)
                 .controlSize(.mini)
                 .hoverHint("Close")
+                .accessibilityLabel("Close project sheet")
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, 24)
             .padding(.vertical, 16)
 
             Rectangle().fill(Theme.border).frame(height: 1)
@@ -38,43 +39,47 @@ struct NewProjectSheet: View {
                 Text(errorMessage)
                     .font(.system(size: Theme.secondary))
                     .foregroundStyle(Theme.danger)
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, 24)
                     .padding(.top, 12)
             }
 
-            VStack(alignment: .leading, spacing: 16) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("PROJECT NAME *")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Theme.textMuted)
-                    TextField("e.g. RushDino Mobile, Data Pipeline", text: $name)
-                        .textFieldStyle(.field)
-                }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("DESCRIPTION")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Theme.textMuted)
-                    TextField("Brief summary of what this project is for", text: $description)
-                        .textFieldStyle(.field)
-                }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("WORKSPACE DIRECTORY (OPTIONAL)")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Theme.textMuted)
-                    HStack(spacing: 8) {
-                        TextField("/path/to/project/folder", text: $path)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Project name *")
+                            .font(.system(size: Theme.secondary, weight: .medium))
+                            .foregroundStyle(Theme.textMuted)
+                        TextField("e.g. RushDino Mobile, Data Pipeline", text: $name)
+                            .accessibilityLabel("Project name, required")
                             .textFieldStyle(.field)
-                        Button("Browse…") {
-                            chooseDirectory()
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Description")
+                            .font(.system(size: Theme.secondary, weight: .medium))
+                            .foregroundStyle(Theme.textMuted)
+                        TextField("Brief summary of what this project is for", text: $description)
+                            .accessibilityLabel("Description")
+                            .textFieldStyle(.field)
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Workspace directory (optional)")
+                            .font(.system(size: Theme.secondary, weight: .medium))
+                            .foregroundStyle(Theme.textMuted)
+                        HStack(spacing: 8) {
+                            TextField("/path/to/project/folder", text: $path)
+                                .accessibilityLabel("Workspace directory")
+                                .textFieldStyle(.field)
+                            Button("Browse…") {
+                                chooseDirectory()
+                            }
                         }
                     }
                 }
+                .padding(24)
             }
-            .padding(20)
-
-            Spacer()
+            .frame(maxHeight: .infinity)
 
             Rectangle().fill(Theme.border).frame(height: 1)
 
@@ -101,8 +106,8 @@ struct NewProjectSheet: View {
                 .keyboardShortcut(.defaultAction)
                 .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isCreating)
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 14)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 16)
         }
         .frame(width: 480, height: 380)
         .background(Theme.surface)
@@ -171,7 +176,7 @@ struct EditProjectSheet: View {
         VStack(spacing: 0) {
             HStack {
                 Text("Project Settings")
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.system(size: Theme.headline, weight: .semibold))
                 Spacer()
                 Button {
                     isPresented = false
@@ -182,8 +187,9 @@ struct EditProjectSheet: View {
                 .buttonStyle(.icon)
                 .controlSize(.mini)
                 .hoverHint("Close")
+                .accessibilityLabel("Close project sheet")
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, 24)
             .padding(.vertical, 16)
 
             Rectangle().fill(Theme.border).frame(height: 1)
@@ -192,60 +198,64 @@ struct EditProjectSheet: View {
                 Text(errorMessage)
                     .font(.system(size: Theme.secondary))
                     .foregroundStyle(Theme.danger)
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, 24)
                     .padding(.top, 12)
             }
 
-            VStack(alignment: .leading, spacing: 16) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("PROJECT NAME *")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Theme.textMuted)
-                    TextField("Project Name", text: $name)
-                        .textFieldStyle(.field)
-                }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("DESCRIPTION")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Theme.textMuted)
-                    TextField("Description", text: $description)
-                        .textFieldStyle(.field)
-                }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("WORKSPACE DIRECTORY")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Theme.textMuted)
-                    HStack(spacing: 8) {
-                        TextField("/path/to/project/folder", text: $path)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Project name *")
+                            .font(.system(size: Theme.secondary, weight: .medium))
+                            .foregroundStyle(Theme.textMuted)
+                        TextField("Project Name", text: $name)
+                            .accessibilityLabel("Project name, required")
                             .textFieldStyle(.field)
-                        Button("Browse…") {
-                            chooseDirectory()
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Description")
+                            .font(.system(size: Theme.secondary, weight: .medium))
+                            .foregroundStyle(Theme.textMuted)
+                        TextField("Description", text: $description)
+                            .accessibilityLabel("Description")
+                            .textFieldStyle(.field)
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Workspace directory")
+                            .font(.system(size: Theme.secondary, weight: .medium))
+                            .foregroundStyle(Theme.textMuted)
+                        HStack(spacing: 8) {
+                            TextField("/path/to/project/folder", text: $path)
+                                .accessibilityLabel("Workspace directory")
+                                .textFieldStyle(.field)
+                            Button("Browse…") {
+                                chooseDirectory()
+                            }
+                        }
+                    }
+
+                    Divider().padding(.vertical, 4)
+
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Delete Project")
+                                .font(.system(size: Theme.secondary, weight: .semibold))
+                                .foregroundStyle(Theme.danger)
+                            Text("Removes project and workflow links. Workflows themselves are preserved.")
+                                .font(.system(size: Theme.micro))
+                                .foregroundStyle(Theme.textMuted)
+                        }
+                        Spacer()
+                        Button("Delete…", role: .destructive) {
+                            confirmingDelete = true
                         }
                     }
                 }
-
-                Divider().padding(.vertical, 4)
-
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Delete Project")
-                            .font(.system(size: Theme.secondary, weight: .semibold))
-                            .foregroundStyle(Theme.danger)
-                        Text("Removes project and workflow links. Workflows themselves are preserved.")
-                            .font(.system(size: Theme.micro))
-                            .foregroundStyle(Theme.textMuted)
-                    }
-                    Spacer()
-                    Button("Delete…", role: .destructive) {
-                        confirmingDelete = true
-                    }
-                }
+                .padding(24)
             }
-            .padding(20)
-
-            Spacer()
+            .frame(maxHeight: .infinity)
 
             Rectangle().fill(Theme.border).frame(height: 1)
 
@@ -272,8 +282,8 @@ struct EditProjectSheet: View {
                 .keyboardShortcut(.defaultAction)
                 .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSaving)
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 14)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 16)
         }
         .frame(width: 500, height: 440)
         .background(Theme.surface)
@@ -377,6 +387,7 @@ struct LinkWorkflowSheet: View {
                 .buttonStyle(.icon)
                 .controlSize(.mini)
                 .hoverHint("Close")
+                .accessibilityLabel("Close workflow sheet")
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 16)
@@ -395,6 +406,7 @@ struct LinkWorkflowSheet: View {
                     .buttonStyle(.icon)
                     .controlSize(.mini)
                     .hoverHint("Clear")
+                    .accessibilityLabel("Clear workflow search")
                 }
             }
             .padding(.horizontal, 14)

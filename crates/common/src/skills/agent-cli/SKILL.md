@@ -84,8 +84,8 @@ rushdino agents handoff --from <id> --to <id> --message <text> [--json]
 ```
 rushdino projects list [--json]
 rushdino projects get <id> [--json]
-rushdino projects create --name <name> [--description <text>] [--path <dir>] [--daily-usd-cap <usd>] [--json]
-rushdino projects update <id> [--name <name>] [--description <text>] [--path <dir>] [--daily-usd-cap <usd> | --no-daily-usd-cap] [--json]
+rushdino projects create --name <name> [--description <text>] [--path <dir>] [--json]
+rushdino projects update <id> [--name <name>] [--description <text>] [--path <dir>] [--json]
 rushdino projects delete <id> [--json]
 ```
 

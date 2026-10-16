@@ -32,7 +32,7 @@ impl Tool for CodingAgentTool {
     }
 
     fn description(&self) -> &str {
-        "Hand a coding task to a local coding agent CLI (Claude Code) working in a project \
+        "Hand a coding task to a local coding agent CLI (Claude Code or Pi) working in a project \
          directory. The agent reads, edits, and runs commands there on its own and can write only in that directory; \
          a command that looks risky waits for the user's OK. Tools that start their own sandbox, such as \
          SwiftPM, need --disable-sandbox. \
@@ -46,7 +46,7 @@ impl Tool for CodingAgentTool {
             "properties": {
                 "agent": {
                     "type": "string",
-                    "enum": ["claude-code"],
+                    "enum": ["claude-code", "pi"],
                     "description": "Which coding agent to run"
                 },
                 "prompt": {
@@ -101,6 +101,9 @@ impl Tool for CodingAgentTool {
             })
         });
 
+        let events = trace
+            .as_ref()
+            .map(|trace| crate::coding_events::CodingAgentTrace::new(trace.clone(), agent));
         let outcome = self
             .guard
             .broker
@@ -116,8 +119,14 @@ impl Tool for CodingAgentTool {
                 conversation_id: context.as_ref().and_then(|ctx| ctx.conversation_id.clone()),
                 run_id: context.and_then(|ctx| ctx.run_id),
                 permission: Some(permission),
+                events: events.as_ref().map(|sink| {
+                    sink.clone() as Arc<dyn crate::coding_events::CodingAgentEventSink>
+                }),
             })
             .await;
+        if let Some(events) = &events {
+            events.close();
+        }
         if let Some(trace) = &trace {
             match &outcome {
                 Ok(outcome) if !outcome.is_error => trace.finish_ok(Some(&outcome.result)),

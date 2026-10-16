@@ -5,8 +5,8 @@
 //!   `cache_prefix_changed`;
 //! - a prefix forced to change under the same Epoch id records
 //!   `cache_prefix_changed` with the previous digest;
-//! - an interactive turn over the daily cap and a kill-switch engage and
-//!   release each produce a `control` Span with its reason;
+//! - a kill-switch engage and release each produce a `control` Span with its
+//!   reason;
 //! - `/api/metrics` returns the cache hit rate per Agent and per model from the
 //!   mock usage: the main conversation at 80%, the Workflow's agent at 25%.
 //!
@@ -20,8 +20,6 @@
 //! - the no-tools wrap-up or a tool-call iteration raises a false warning;
 //! - the digest is derived from the Epoch, so a real prefix change under the
 //!   same Epoch goes unnoticed;
-//! - a cap hit that lets the interactive call proceed records nothing, or one
-//!   Span per call instead of one per turn;
 //! - a kill-switch change records no Span, or records one when unchanged;
 //! - the hit rate mixes agents, counts prompt tokens twice, or divides by calls.
 use crate::support;
@@ -313,31 +311,6 @@ async fn run(home: &Path) -> Value {
         "{cache}"
     );
 
-    api.send(
-        reqwest::Method::PATCH,
-        "/api/config",
-        json!({"limits": {"daily_usd_global": 0.000001}}),
-    )
-    .await;
-    let warned = api.turn("desktop", "hello over the cap").await;
-    assert_eq!(warned["budgetExceeded"], true, "{warned}");
-    let cap_hits = wait_for(&api, 1, |s| control(s, "spend_cap_reached")).await;
-    assert_eq!(cap_hits.len(), 1, "{cap_hits:?}");
-    let cap_hit = &cap_hits[0];
-    assert_eq!(
-        cap_hit["attributes"]["reason"], "budget_exceeded",
-        "{cap_hit}"
-    );
-    assert_eq!(cap_hit["attributes"]["decision"], "warn", "{cap_hit}");
-    assert_eq!(cap_hit["attributes"]["origin"], "interactive", "{cap_hit}");
-    assert_eq!(cap_hit["conversationId"], "desktop", "{cap_hit}");
-    api.send(
-        reqwest::Method::PATCH,
-        "/api/config",
-        json!({"limits": {"daily_usd_global": 100.0}}),
-    )
-    .await;
-
     let set = |engaged: bool| {
         api.send(
             reqwest::Method::POST,
@@ -363,7 +336,6 @@ async fn run(home: &Path) -> Value {
         "forcedChange": forced["attributes"],
         "planEpochId": workflow_epoch,
         "cacheMetrics": cache,
-        "capHit": cap_hit,
         "killSwitch": {"engaged": engaged[0], "released": released[0]},
     })
 }

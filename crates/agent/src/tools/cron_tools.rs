@@ -7,9 +7,8 @@ use rushdino_common::{AppError, Result};
 
 use crate::{
     cron_manager::{CreateCronJobInput, CronManager, CronTargetInput, UpdateCronJobInput},
-    cron_runs::{CronRuns, CronTraceSource, CronTurnAdmission},
+    cron_runs::{CronRuns, CronTraceSource},
     safety::Safety,
-    spend::SpendLedger,
     system_broker::{SharedSystemBroker, WorkflowToolContext},
     tool_registry::Tool,
     tools::{
@@ -52,7 +51,6 @@ pub fn cron_list_tool(manager: Arc<CronManager>) -> impl Tool {
 pub fn cron_manage_tool(
     manager: Arc<CronManager>,
     safety: Arc<Safety>,
-    spend: Arc<SpendLedger>,
     ctx: AgentTurnCtx,
     workflow_broker: SharedSystemBroker,
 ) -> impl Tool {
@@ -60,7 +58,6 @@ pub fn cron_manage_tool(
         manager.clone(),
         ctx.conversation.clone(),
         workflow_broker.clone(),
-        spend,
         safety,
     );
     json_tool!(
@@ -170,13 +167,7 @@ pub fn cron_manage_tool(
                             inspect_workflow_from_tool_context(workflow_broker.as_ref(), workflow_id).await?;
                         }
                         let admission = match &job.target {
-                            CronTargetInput::AgentTurn { .. } => {
-                                let provider = crate::model_choice::current_provider()
-                                    .unwrap_or_else(|| ctx.provider.clone());
-                                let model = ctx.config.model_override.clone()
-                                    .unwrap_or_else(|| provider.model().to_owned());
-                                Some(Ok(CronTurnAdmission { provider, model }))
-                            }
+                            CronTargetInput::AgentTurn { .. } => Some(Ok(())),
                             CronTargetInput::WorkflowRun { .. } => None,
                         };
                         let outcome = runs.run(
@@ -186,7 +177,7 @@ pub fn cron_manage_tool(
                             admission,
                             |conversation_id, message, trace| async move {
                                 run_agent_turn_traced(
-                                    &ctx, &conversation_id, &message, crate::spend::Origin::Cron, trace,
+                                    &ctx, &conversation_id, &message, crate::tracing::Purpose::Cron, trace,
                                 ).await.map(|response| response.content)
                             },
                         ).await?;

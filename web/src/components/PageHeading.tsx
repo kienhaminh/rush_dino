@@ -1,5 +1,6 @@
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import type { ReactNode } from "react";
+
 export function PageHeading({
   title,
   subtitle,
@@ -10,13 +11,13 @@ export function PageHeading({
   children?: ReactNode;
 }) {
   return (
-    <div className="page-heading">
-      <div>
+    <header className="page-heading">
+      <div className="page-heading-copy">
         <h1>{title}</h1>
         <p>{subtitle}</p>
       </div>
-      <div className="actions">{children}</div>
-    </div>
+      {children ? <div className="actions">{children}</div> : null}
+    </header>
   );
 }
 export function DetailSection({
@@ -29,7 +30,9 @@ export function DetailSection({
   return (
     <Card className="detail-section">
       <CardHeader>
-        <CardTitle>{title}</CardTitle>
+        <CardTitle>
+          <h2>{title}</h2>
+        </CardTitle>
       </CardHeader>
       <CardContent>{children}</CardContent>
     </Card>

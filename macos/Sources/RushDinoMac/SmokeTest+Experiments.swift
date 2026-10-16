@@ -57,18 +57,23 @@ func experimentsRoundTrip(_ api: APIClient) async throws {
         try check(saved.created, "\(draft.name) was not created")
         saves.append(saved)
     }
-    try check(saves[1].deltas.contains { $0.variantId == saves[0].variant.id }, "no delta against the other Variant")
-    if !skills.isEmpty {
-        try check(saves[1].deltaFromDefault.skillIndex < 0, "dropping a skill did not shrink the skill index")
+    guard let leanDelta = saves[1].deltas.first(where: { $0.variantId == saves[0].variant.id }) else {
+        throw APIError(message: "experiments: no delta against the other Variant")
     }
-    print("smoke: experiments variants saved (sol vs default \(TokenDelta.signed(saves[1].deltaFromDefault.total)) tokens)")
+    try check(Set(saves[0].variant.spec.skills) == Set(skills), "untouched Variant lost skills")
+    try check(Set(saves[1].variant.spec.skills) == Set(skills.dropFirst()), "lean Variant did not remove exactly the selected skill")
+    if !skills.isEmpty {
+        let reduction = saves[1].variant.tokens.skillIndex - saves[0].variant.tokens.skillIndex
+        try check(reduction < 0 && leanDelta.tokens.skillIndex == reduction,
+                  "dropping a skill did not report the smaller skill index against the other Variant")
+    }
+    print("smoke: experiments variants saved (sol vs astra \(TokenDelta.signed(leanDelta.tokens.total)) tokens)")
 
     await model.run(input: "Edit the project", projectID: project.id, repeats: 1, api: api)
     try check(await MainActor.run { model.running != nil }, "run not queued: \(await MainActor.run { model.error ?? "" })")
     try check(await model.waitForRun(timeout: .seconds(60)), "Trials did not finish")
-    let (running, cap) = await MainActor.run { (model.running, model.experimentCap) }
+    let running = await MainActor.run { model.running }
     try check(running?.trials.allSatisfy { $0.status == .completed } == true, "Trials: \(running?.trials.map(\.status.label) ?? [])")
-    try check(cap?.scope == "experiment", "no experiment cap entry")
     await model.loadSelected(api: api)
 
     guard let input = await MainActor.run(body: { model.results?.inputs.first }) else {
@@ -117,7 +122,6 @@ func experimentsRoundTrip(_ api: APIClient) async throws {
                 "conflicts": .array(report.conflicts.map(JSONValue.string)),
                 "notesAfterApply": .string(notes ?? ""),
             ]),
-            "experimentCap": .object(["usedUsd": .number(cap?.usedUsd ?? 0), "capUsd": cap?.capUsd.map(JSONValue.number) ?? .null]),
             "providerRequests": .number(Double(mock.requests)),
         ])
         let encoder = JSONEncoder()

@@ -70,7 +70,7 @@ fn content_reply(content: &str) -> String {
         "id":"workflow-json-session",
         "object":"chat.completion.chunk",
         "choices":[],
-        "usage":{"prompt_tokens":32,"completion_tokens":12,"total_tokens":44}
+        "usage":{"prompt_tokens":20000,"completion_tokens":12,"total_tokens":20012}
     });
     format!("data: {chunk}\n\ndata: {usage}\n\ndata: [DONE]\n\n")
 }
@@ -90,7 +90,7 @@ fn tool_reply(name: &str, arguments: Value) -> String {
         "id":"workflow-json-session",
         "object":"chat.completion.chunk",
         "choices":[],
-        "usage":{"prompt_tokens":32,"completion_tokens":4,"total_tokens":36}
+        "usage":{"prompt_tokens":20000,"completion_tokens":4,"total_tokens":20004}
     });
     format!("data: {chunk}\n\ndata: {usage}\n\ndata: [DONE]\n\n")
 }
@@ -141,7 +141,7 @@ async fn completion(State(mock): State<Mock>, Json(body): Json<Value>) -> String
             }
             return content_reply(
                 &json!({
-                    "summary":"Recovery improved after the procedure.",
+                    "summary":format!("Recovery improved after the procedure. {}", "Supporting evidence. ".repeat(650)),
                     "evidence":EVIDENCE
                 })
                 .to_string(),
@@ -432,7 +432,7 @@ async fn workflow_sessions_map_typed_json_run_react_and_reject_invalid_output() 
     assert_eq!(
         typed_output,
         json!({
-            "summary":"Recovery improved after the procedure.",
+            "summary":format!("Recovery improved after the procedure. {}", "Supporting evidence. ".repeat(650)),
             "evidence":EVIDENCE
         })
     );
@@ -504,40 +504,39 @@ async fn workflow_sessions_map_typed_json_run_react_and_reject_invalid_output() 
         "tool discovery, a read round and one final answer"
     );
 
-    let spend_rows = sqlx::query(
-        "SELECT reservation_id,source_id,prompt_tokens,completion_tokens,status FROM spend_ledger WHERE origin='workflow_node' AND source_id=? ORDER BY reservation_id",
-    )
-    .bind(good_id)
-    .fetch_all(h.state.pool().as_ref())
-    .await
-    .expect("Workflow spend ledger rows");
+    // Spans are written asynchronously: wait for the expected count.
+    let traced_calls = |attempt: String, expected: i64| {
+        let pool = h.state.pool().as_ref().clone();
+        crate::support::eventually(
+            move || {
+                let pool = pool.clone();
+                let attempt = attempt.clone();
+                async move {
+                    sqlx::query_scalar::<_, i64>(
+                        "SELECT COUNT(*) FROM trace_spans WHERE kind='llm_call' AND node_attempt_id=?",
+                    )
+                    .bind(attempt)
+                    .fetch_one(&pool)
+                    .await
+                    .expect("traced node calls")
+                }
+            },
+            move |count| *count >= expected,
+        )
+    };
     assert_eq!(
-        spend_rows.len(),
-        2,
-        "only the session and verifier attempts reserve WorkflowNode spend"
+        traced_calls(verifier_attempt.get::<String, _>("attempt_id"), 1).await,
+        1,
+        "the verifier's one call is traced"
     );
-    let session_spend = spend_rows
-        .iter()
-        .find(|row| {
-            row.get::<String, _>("reservation_id") == session_attempt.get::<String, _>("attempt_id")
-        })
-        .expect("one session attempt spend reservation");
-    assert_eq!(session_spend.get::<String, _>("status"), "completed");
-    assert_eq!(session_spend.get::<i64, _>("prompt_tokens"), 96);
-    assert_eq!(session_spend.get::<i64, _>("completion_tokens"), 20);
-    assert!(spend_rows.iter().any(|row| {
-        row.get::<String, _>("reservation_id") == verifier_attempt.get::<String, _>("attempt_id")
-    }));
-    let duplicate_session_rows: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM spend_ledger WHERE origin='workflow_node' AND source_id=?",
-    )
-    .bind(session_attempt.get::<String, _>("attempt_id"))
-    .fetch_one(h.state.pool().as_ref())
-    .await
-    .expect("nested session spend count");
     assert_eq!(
-        duplicate_session_rows, 0,
-        "session rounds must share the attempt reservation"
+        traced_calls(
+            session_attempt.get::<String, _>("attempt_id"),
+            good_session_requests.len() as i64
+        )
+        .await,
+        good_session_requests.len() as i64,
+        "each session model call is traced on its own"
     );
 
     let mut rejected_outputs = Vec::new();
@@ -607,17 +606,158 @@ async fn workflow_sessions_map_typed_json_run_react_and_reject_invalid_output() 
                 "output":row.get::<Option<String>,_>("output")
             })).collect::<Vec<_>>(),
             "sessionTranscript":transcript,
-            "workflowSpendRows":spend_rows.iter().map(|row| json!({
-                "reservationId":row.get::<String,_>("reservation_id"),
-                "sourceId":row.get::<Option<String>,_>("source_id"),
-                "promptTokens":row.get::<i64,_>("prompt_tokens"),
-                "completionTokens":row.get::<i64,_>("completion_tokens"),
-                "status":row.get::<String,_>("status")
-            })).collect::<Vec<_>>(),
-            "duplicateSessionSpendRows":duplicate_session_rows,
             "rejectedOutputs":rejected_outputs,
             "providerRequests":mock_requests
         }),
+    );
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn tasks_http_create_replay_revise_start_and_persist_result() {
+    let home = tempfile::tempdir().unwrap();
+    let h = Harness::start(home.path(), "evidence.txt".into()).await;
+    let project = h
+        .api
+        .post(
+            "/api/projects",
+            json!({"name":"Tasks Project","path":home.path()}),
+        )
+        .await;
+    let schema = object_schema(json!({}), &[]);
+    let task = json!({
+        "schemaVersion":3,"objective":"Read task evidence","criteria":["The evidence is summarized"],
+        "maxConcurrency":1,"input":{},"inputSchema":schema,"edges":[],
+        "nodes":[{"id":"task","capability":"agent_session","agentId":"workflow-reader",
+            "instructions":"Read evidencePath and return summary and evidence JSON.","dependsOn":[],"inputs":[],"outputs":[],
+            "arguments":{"topic":"task","evidencePath":home.path().join("evidence.txt")},
+            "inputSchema":object_schema(json!({"topic":{"type":"string"},"evidencePath":{"type":"string"}}), &["topic","evidencePath"]),
+            "outputSchema":object_schema(json!({"summary":{"type":"string"},"evidence":{"type":"string"}}), &["summary","evidence"]),
+            "timeoutSeconds":60,"maxAttempts":1}]
+    });
+    let payload = json!({"commandId":"task-create","expectedVersion":0,"projectId":project["id"],"graph":task});
+    let unauth = reqwest::Client::new()
+        .post(format!("{}/api/workflows", h.api.base))
+        .json(&payload)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unauth.status(), reqwest::StatusCode::UNAUTHORIZED);
+    for (field, value) in [("projectId", json!("missing")), ("agent", json!("missing"))] {
+        let mut invalid = payload.clone();
+        if field == "agent" {
+            invalid["graph"]["nodes"][0]["agentId"] = value;
+        } else {
+            invalid[field] = value;
+        }
+        let (status, _) = h
+            .api
+            .call(reqwest::Method::POST, "/api/workflows", Some(invalid))
+            .await;
+        assert_eq!(status, reqwest::StatusCode::NOT_FOUND);
+    }
+    let mut missing_agent = payload.clone();
+    missing_agent["graph"]["nodes"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("agentId");
+    assert_eq!(
+        h.api
+            .call(reqwest::Method::POST, "/api/workflows", Some(missing_agent))
+            .await
+            .0,
+        reqwest::StatusCode::BAD_REQUEST
+    );
+    let unbound = h
+        .api
+        .post("/api/projects", json!({"name":"No workspace"}))
+        .await;
+    let mut missing_workspace = payload.clone();
+    missing_workspace["projectId"] = unbound["id"].clone();
+    assert_eq!(
+        h.api
+            .call(
+                reqwest::Method::POST,
+                "/api/workflows",
+                Some(missing_workspace)
+            )
+            .await
+            .0,
+        reqwest::StatusCode::BAD_REQUEST
+    );
+    let created = h.api.post("/api/workflows", payload.clone()).await;
+    let work = created["workflowId"].as_str().unwrap();
+    assert_eq!(created["state"], "queued");
+    assert_eq!(
+        h.api.post("/api/workflows", payload.clone()).await["replayed"],
+        true
+    );
+    let mut altered = payload.clone();
+    altered["graph"]["objective"] = json!("Changed identity");
+    let (status, error) = h
+        .api
+        .call(reqwest::Method::POST, "/api/workflows", Some(altered))
+        .await;
+    assert_eq!(status, reqwest::StatusCode::CONFLICT);
+    assert_eq!(error["error"], "command_content_conflict");
+    let detail = h.api.get(&format!("/api/workflows/{work}")).await;
+    assert_eq!(detail["projectId"], project["id"]);
+    let admission: String = sqlx::query_scalar("SELECT admission_json FROM works WHERE work_id=?")
+        .bind(work)
+        .fetch_one(h.state.pool().as_ref())
+        .await
+        .unwrap();
+    assert!(serde_json::from_str::<Value>(&admission).unwrap()["sourceRunId"].is_null());
+    let path = format!("/api/workflows/{work}/commands");
+    let mut revision = task.clone();
+    revision["objective"] = json!("Edited task evidence");
+    let revise =
+        json!({"action":"revise","commandId":"task-edit","expectedVersion":1,"graph":revision});
+    h.api.post(&path, revise.clone()).await;
+    let (status, _) = h
+        .api
+        .call(
+            reqwest::Method::POST,
+            &path,
+            Some(json!({"action":"start","commandId":"stale","expectedVersion":1})),
+        )
+        .await;
+    assert_eq!(status, reqwest::StatusCode::CONFLICT);
+    h.api
+        .post(
+            &path,
+            json!({"action":"start","commandId":"task-start","expectedVersion":2}),
+        )
+        .await;
+    let mut active_edit = revise;
+    active_edit["commandId"] = json!("active-edit");
+    active_edit["expectedVersion"] = json!(3);
+    assert_eq!(
+        h.api
+            .call(reqwest::Method::POST, &path, Some(active_edit))
+            .await
+            .0,
+        reqwest::StatusCode::CONFLICT
+    );
+    let completed = h.wait_for_state(work, "completed").await;
+    assert_eq!(completed["objective"], "Edited task evidence");
+    assert!(completed["attempts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|a| a["nodeId"] == "task" && a["status"] == "succeeded"));
+    let filtered = h
+        .api
+        .get(&format!(
+            "/api/workflows?agentId=workflow-reader&projectId={}",
+            project["id"].as_str().unwrap()
+        ))
+        .await;
+    assert_eq!(filtered["items"][0]["workflowId"], work);
+    assert_eq!(filtered["items"][0]["agentIds"], json!(["workflow-reader"]));
+    write_artifact(
+        "tasks_http.json",
+        &json!({"created":created,"completed":completed,"filtered":filtered}),
     );
     h.stop().await;
 }

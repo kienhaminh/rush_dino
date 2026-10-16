@@ -9,6 +9,7 @@ pub mod init;
 pub mod jev;
 pub mod models;
 pub mod orchestration;
+pub mod panel;
 pub mod pricing;
 pub mod provider_failure;
 pub mod release_check;
@@ -26,6 +27,7 @@ pub use config::{
     ShellExecSandboxConfig,
 };
 pub use error::{AppError, HaltReason, RefusalKind, Result};
-pub use orchestration::{command_digest, PilotBudget};
+pub use orchestration::{command_digest, WorkflowLimits};
+pub use panel::{PanelAction, PanelBinding, PanelCount, PanelDocument, PanelEntityType, PanelRow};
 pub use provider_failure::{ProviderErrorKind, ProviderFailure};
 pub use rich_content::{LinkTarget, RichContent, RichContentBlock, TextFormat};

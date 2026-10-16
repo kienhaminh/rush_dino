@@ -7,17 +7,18 @@ struct HerdMemberCard: View {
     let open: () -> Void
     let resume: () -> Void
     @State private var hovering = false
+    @FocusState private var focused: Bool
 
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             Button(action: open) {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 16) {
                     HStack(alignment: .center, spacing: 12) {
                         AgentAvatar(id: agent.id, size: 44)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(agent.name)
-                                .font(.system(size: 14, weight: .semibold))
+                                .font(.system(size: Theme.body, weight: .semibold))
                                 .foregroundStyle(Theme.text)
                                 .lineLimit(1)
                         }
@@ -39,6 +40,7 @@ struct HerdMemberCard: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .focused($focused)
             .accessibilityLabel("Open \(agent.name)")
             HStack(spacing: 6) {
                 HerdMemberTags(agent: agent)
@@ -52,13 +54,13 @@ struct HerdMemberCard: View {
             }
             .frame(minHeight: 24)
         }
-        .padding(18)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.lg))
+        .padding(16)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
         .overlay {
-            RoundedRectangle(cornerRadius: Theme.Radius.lg)
+            RoundedRectangle(cornerRadius: Theme.Radius.md)
                 .strokeBorder(hovering ? Theme.borderStrong : Theme.border)
         }
-        .shadow(color: .black.opacity(hovering ? 0.05 : 0), radius: 7, y: 4)
+        .focusRing(focused, radius: Theme.Radius.md)
         .onHover { hovering = $0 }
     }
 }

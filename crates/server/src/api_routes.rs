@@ -77,9 +77,6 @@ api_routes! {
     "/api/sessions/:id/runs" {
         GET routes::runs::list_session_runs => "List a session's runs",
     }
-    "/api/limits/today" {
-        GET routes::limits::today => "Today's usage against limits",
-    }
     "/api/cron" {
         GET routes::cron::list_cron_jobs => "List cron jobs",
         POST routes::cron::create_cron_job => "Create a cron job",
@@ -282,8 +279,30 @@ api_routes! {
     "/api/workflow-templates/commands" {
         POST orchestration::workflows_api::template_command => "Run a workflow template command",
     }
+    "/api/processes" {
+        GET orchestration::process::list => "List phase guides",
+        POST orchestration::process::create => "Create a phase guide",
+    }
+    "/api/processes/:id/approve" {
+        POST orchestration::process::approve => "Approve a phase guide",
+    }
+    "/api/processes/:id" {
+        PUT orchestration::process::update => "Update a phase guide",
+    }
+    "/api/tasks" {
+        GET orchestration::task::list => "List tasks",
+        POST orchestration::task::create => "Create a task",
+    }
+    "/api/tasks/:id" {
+        GET orchestration::task::get => "Get a task",
+        PUT orchestration::task::update => "Update a draft task",
+    }
+    "/api/tasks/:id/commands" {
+        POST orchestration::task::command => "Start, pause, resume or cancel a task",
+    }
     "/api/workflows" {
         GET orchestration::workflows_api::list => "List workflows",
+        POST orchestration::workflows_api::create => "Create a workflow",
     }
     "/api/workflows/:id" {
         GET orchestration::workflows_api::get => "Get a workflow",
@@ -294,6 +313,13 @@ api_routes! {
     }
     "/api/conversations/:id" {
         GET routes::conversations::get_conversation => "Get a conversation",
+    }
+    "/api/conversations/:conversation_id/messages/:message_id/panels/:panel_id/state" {
+        GET routes::panels::get_state => "Read saved panel controls",
+        PUT routes::panels::save_state => "Save panel controls at an expected version",
+    }
+    "/api/conversations/:conversation_id/messages/:message_id/panels/:panel_id/actions" {
+        POST routes::panels::action => "Validate a panel navigation action",
     }
     "/api/epochs" {
         GET routes::epochs::list_epochs => "List epochs",

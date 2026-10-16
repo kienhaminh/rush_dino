@@ -249,7 +249,7 @@ async fn plans_route_lists_graph_work_and_rejects_legacy_definition_posts() {
     .await;
     assert_eq!(
         status,
-        StatusCode::METHOD_NOT_ALLOWED,
+        StatusCode::UNPROCESSABLE_ENTITY,
         "{}",
         String::from_utf8_lossy(&body)
     );

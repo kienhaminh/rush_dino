@@ -3,6 +3,7 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Select,
   SelectContent,
@@ -68,7 +69,14 @@ export function TeamActivityPage() {
     ...Object.entries(states).map(([value, label]) => ({ value, label })),
   ];
   return (
-    <main className="flex min-h-0 flex-1 flex-col overflow-y-auto p-4 md:p-6">
+    <ScrollArea
+      className="min-h-0 flex-1 overflow-hidden"
+      viewportProps={{
+        className: "page",
+        "aria-label": "Team Activity",
+        role: "region",
+      }}
+    >
       <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-xl font-semibold">Team Activity</h1>
@@ -140,7 +148,7 @@ export function TeamActivityPage() {
         agents={agents.data?.items ?? []}
         setAgent={setAgent}
       />
-    </main>
+    </ScrollArea>
   );
 }
 

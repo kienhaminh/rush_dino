@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -16,6 +17,7 @@ export function AgentFileEditor({
   file: AgentFile;
   onClose: () => void;
 }) {
+  const formId = useId();
   const client = useQueryClient();
   const mutation = useMutation({
     mutationFn: (content: string) =>
@@ -30,8 +32,24 @@ export function AgentFileEditor({
       title={`Edit ${file.name}`}
       busy={mutation.isPending}
       onClose={onClose}
+      footer={
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={onClose}
+            disabled={mutation.isPending}
+          >
+            Cancel
+          </Button>
+          <Button type="submit" form={formId} disabled={mutation.isPending}>
+            {mutation.isPending ? "Saving…" : "Save file"}
+          </Button>
+        </div>
+      }
     >
       <form
+        id={formId}
         className="flex flex-col gap-4"
         onSubmit={(event) => {
           event.preventDefault();
@@ -55,19 +73,6 @@ export function AgentFileEditor({
           </Field>
         </FieldGroup>
         <ErrorNotice error={mutation.error} />
-        <div className="flex justify-end gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={onClose}
-            disabled={mutation.isPending}
-          >
-            Cancel
-          </Button>
-          <Button type="submit" disabled={mutation.isPending}>
-            {mutation.isPending ? "Saving…" : "Save file"}
-          </Button>
-        </div>
       </form>
     </Modal>
   );

@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Field,
@@ -24,6 +24,7 @@ export function ProviderEditor({
   profile?: ProviderProfile;
   onClose: () => void;
 }) {
+  const formId = useId();
   const client = useQueryClient();
   const [kind, setKind] = useState(profile?.provider_kind ?? "ollama");
   const mutation = useMutation({
@@ -56,8 +57,24 @@ export function ProviderEditor({
       title={profile ? "Edit provider" : "Add provider"}
       busy={mutation.isPending}
       onClose={onClose}
+      footer={
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            disabled={mutation.isPending}
+            onClick={onClose}
+          >
+            Cancel
+          </Button>
+          <Button type="submit" form={formId} disabled={mutation.isPending}>
+            {mutation.isPending ? "Saving…" : "Save provider"}
+          </Button>
+        </div>
+      }
     >
       <form
+        id={formId}
         className="flex flex-col gap-4"
         onSubmit={(event) => {
           event.preventDefault();
@@ -143,9 +160,7 @@ export function ProviderEditor({
                     : "Provider API key"
                 }
               />
-              <FieldDescription>
-                Stored in credentials.toml on the local server.
-              </FieldDescription>
+              <FieldDescription>Stored securely by RushDino.</FieldDescription>
             </Field>
           ) : null}
           {profile?.auth_method === "oauth" ? (
@@ -155,19 +170,6 @@ export function ProviderEditor({
           ) : null}
         </FieldGroup>
         <ErrorNotice error={mutation.error} />
-        <div className="flex justify-end gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            disabled={mutation.isPending}
-            onClick={onClose}
-          >
-            Cancel
-          </Button>
-          <Button type="submit" disabled={mutation.isPending}>
-            {mutation.isPending ? "Saving…" : "Save provider"}
-          </Button>
-        </div>
       </form>
     </Modal>
   );

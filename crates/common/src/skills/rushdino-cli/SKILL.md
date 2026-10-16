@@ -57,7 +57,7 @@ Create and start durable Workflows through the `workflow` tool; the CLI is for i
 |---------|---------|---------|
 | `rushdino projects list\|get <id> [--json]` | List or show projects | `rushdino projects list --json` |
 | `rushdino projects create --name <n> [...]` | Create a project | `rushdino projects create --name Docs --path ~/docs --json` |
-| `rushdino projects update <id> [...]` | Change name, description, folder or daily cap | `rushdino projects update p1 --daily-usd-cap 5` |
+| `rushdino projects update <id> [...]` | Change name, description or folder | `rushdino projects update p1 --name Notes` |
 | `rushdino projects delete <id>` | Delete a project | `rushdino projects delete p1` |
 | `rushdino skills list\|catalog [--json]` | Installed or installable skills | `rushdino skills list --json` |
 | `rushdino skills get <name> [--json]` | A skill and its instructions | `rushdino skills get agent-cli` |

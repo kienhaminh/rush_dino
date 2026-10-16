@@ -111,6 +111,47 @@ async fn main_tool_deletes_workflow_only_with_current_version() {
 }
 
 #[tokio::test]
+async fn later_task_script_batch_workflow_cannot_be_deleted() {
+    let (_home, service) = setup().await;
+    let owner = service.graph_owner().unwrap().to_owned();
+    create(&service, "batch-one-work", "Second adaptive batch").await;
+    let pool = service.store.pool();
+    sqlx::query("INSERT INTO tasks(task_id,owner_id,create_command_id,create_payload_digest,version,title,request,criteria_json,project_id,state,created_at,updated_at) VALUES('batch-task',?,'batch-create','digest',1,'Batch task','Run batches','[\"Done\"]','project','running','2026-10-16','2026-10-16')")
+        .bind(&owner).execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO task_phases(phase_id,owner_id,task_id,ordinal,workflow_id,state,created_at,updated_at) VALUES('batch-phase',?,'batch-task',0,'batch-zero-work','running','2026-10-16','2026-10-16')")
+        .bind(&owner).execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO task_script_batches(phase_id,owner_id,task_id,ordinal,workflow_id,graph_json,created_at) VALUES('batch-phase',?,'batch-task',1,'batch-one-work','{}','2026-10-16')")
+        .bind(&owner).execute(pool).await.unwrap();
+    let version = service
+        .store
+        .graph_get(&owner, "batch-one-work")
+        .await
+        .unwrap()["workflowVersion"]
+        .as_u64()
+        .unwrap();
+
+    let refused = service
+        .store
+        .graph_delete(&owner, "batch-one-work", version)
+        .await;
+
+    assert!(
+        matches!(
+            refused,
+            Err(crate::orchestration::workflow_store::StoreError::Conflict(
+                "task_phase_audit_required"
+            ))
+        ),
+        "{refused:?}"
+    );
+    service
+        .store
+        .graph_get(&owner, "batch-one-work")
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn scheduled_recovery_starts_original_draft_without_reading_template() {
     let (_home, service) = setup().await;
     let digest = rushdino_common::orchestration::command_digest(

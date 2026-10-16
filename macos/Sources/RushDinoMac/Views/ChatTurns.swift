@@ -13,7 +13,7 @@ func bubbleShape(tail: HorizontalEdge) -> UnevenRoundedRectangle {
 }
 
 private extension View {
-    /// Bubbles take a share of the transcript width, up to a cap, so the two sides stagger.
+    /// User bubbles use a share of the reading column with a fixed upper bound.
     func bubbleWidth(share: Double, cap: CGFloat, alignment: Alignment) -> some View {
         containerRelativeFrame(.horizontal, alignment: alignment) { width, _ in min(width * share, cap) }
     }
@@ -46,15 +46,15 @@ struct UserTurn: View {
     private var row: some View {
         VStack(alignment: .trailing, spacing: 3) {
             Text(displayContent)
-                .font(.system(size: 14))
+                .font(.system(size: Theme.body))
                 .lineSpacing(4)
                 .foregroundStyle(Theme.text)
                 .tint(Theme.accentText)
                 .textSelection(.enabled)
-                .padding(.horizontal, 15)
-                .padding(.vertical, 10)
-                .background(Theme.accentSurface, in: bubbleShape(tail: .trailing))
-                .bubbleWidth(share: 0.74, cap: 480, alignment: .trailing)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .background(Theme.accentSurface, in: RoundedRectangle(cornerRadius: Theme.Radius.lg))
+                .bubbleWidth(share: 0.88, cap: 672, alignment: .trailing)
             TurnActions(hover: hover) {
                 if let time = message.createdAt.map(shortTime) { TurnTime(text: time) }
                 CopyButton(text: message.content)
@@ -81,10 +81,12 @@ struct UserTurn: View {
     }
 }
 
-/// Agent reply to one operator message: the finished prose in a bubble on the left, with its
-/// actions beside it on hover. While the run is live the turn is a single status bubble.
+/// Agent reply to one operator message, with its actions below on hover.
+/// While the run is live the turn is a single status bubble.
 struct AgentTurnView: View {
     let turn: AgentTurn
+    var store: AppStore?
+    var conversationID: String?
     /// Non-nil while this turn is the live run.
     let streamingSince: Date?
     var stopped = false
@@ -109,18 +111,26 @@ struct AgentTurnView: View {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(turn.segments) { segment in
                     if case .text(let message) = segment {
-                        MarkdownText(source: message.content, bodySize: 14)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        VStack(alignment: .leading, spacing: 6) {
+                            MarkdownText(source: message.content, bodySize: Theme.body)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            if let panel = message.panel, let store, let conversationID {
+                                OpenUIPanelButton(
+                                    store: store,
+                                    conversationID: conversationID,
+                                    messageID: message.id,
+                                    panel: panel
+                                )
+                            }
+                        }
                     }
                 }
                 if let outcome {
                     TurnOutcome(text: outcome, openTrace: openTrace)
                 }
             }
-            .padding(.horizontal, 15)
-            .padding(.vertical, 10)
-            .background(Theme.fill, in: bubbleShape(tail: .leading))
-            .bubbleWidth(share: 0.8, cap: 540, alignment: .leading)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             TurnActions(hover: hover) {
                 if !turn.text.isEmpty { CopyButton(text: turn.text) }
@@ -175,6 +185,7 @@ struct WorkingBubble: View {
     let steps: [ToolStep]
     let since: Date
     @State private var expanded = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var current: String {
         if let running = steps.last(where: { $0.state == .running }) { return "Running \(running.name)…" }
@@ -184,7 +195,7 @@ struct WorkingBubble: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Button {
-                withAnimation(.easeOut(duration: 0.15)) { expanded.toggle() }
+                withAnimation(controlMotion(reduceMotion, 0.2)) { expanded.toggle() }
             } label: {
                 HStack(spacing: 10) {
                     ProgressView().controlSize(.small)

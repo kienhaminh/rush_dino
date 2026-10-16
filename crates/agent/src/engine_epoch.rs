@@ -104,13 +104,25 @@ impl crate::engine::AgentEngine {
                         .session_ctx
                         .active_definitions()
                         .iter()
-                        .any(|tool| tool.name == "skill_search")
+                        .any(|tool| tool.name == "task")
                     && !binding
                         .epoch
                         .snapshot
                         .layers
-                        .l2_slow
-                        .contains("## Skill discovery"))
+                        .l1_static
+                        .contains("## Task processing"))
+                    || (self.background_kind(conversation_id).await?.is_none()
+                        && self
+                            .session_ctx
+                            .active_definitions()
+                            .iter()
+                            .any(|tool| tool.name == "skill_search")
+                        && !binding
+                            .epoch
+                            .snapshot
+                            .layers
+                            .l2_slow
+                            .contains("## Skill discovery"))
                 {
                     let fresh = self.conversation_snapshot(conversation_id, variant).await;
                     return self

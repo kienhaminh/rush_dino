@@ -7,12 +7,27 @@ export type Project = {
   workflowCount: number;
   pmAgentId: string | null;
   pmState: string | null;
-  dailyUsdCap: number | null;
 };
 export type ProjectDetail = {
   project: Project & { folders: { id: string; name: string; path: string }[] };
   workflows: { workflowId: string; objective: string; state: string }[];
-  activity: { id: string; title: string; state: string }[];
+  activity: ProjectActivity[];
+};
+export type ProjectActivity = {
+  id: string;
+  title: string;
+  state: string;
+  kind?: string;
+  createdAt?: string;
+  completedAt?: string | null;
+  conversationId?: string;
+  executions?: {
+    total: number;
+    running: number;
+    failed: number;
+    unknown: number;
+    cleanupUnconfirmed: number;
+  } | null;
 };
 export type WorkflowSummary = {
   workflowId: string;
@@ -23,7 +38,6 @@ export type ProjectInput = {
   name: string;
   description: string;
   path: string;
-  dailyUsdCap: number | null;
 };
 export const projectKeys = {
   all: ["projects"] as const,

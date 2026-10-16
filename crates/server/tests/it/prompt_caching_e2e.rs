@@ -259,6 +259,8 @@ async fn prompt_caching_e2e_full_verification() {
     // Verification 6: Workflow Node prompt sends cache breakpoint through engine
     let engine = state.engine().expect("runtime engine must be available");
     let node = WorkflowNode {
+        script: None,
+        validator: None,
         function: None,
         input_schema: None,
         output_schema: None,
@@ -311,17 +313,13 @@ async fn prompt_caching_e2e_full_verification() {
         .await
         .provider
         .expect("background provider");
-    let (exec_reply, exec_usage) = engine
+    let exec_reply = engine
         .execute_prepared_workflow_node(workflow_req, &provider, None)
         .await
         .expect("execute_prepared_workflow_node should succeed");
     assert!(
         !exec_reply.is_empty(),
         "workflow node reply should not be empty"
-    );
-    assert!(
-        exec_usage.is_some(),
-        "workflow node should record token usage"
     );
 
     let recorded_after = recorded_anthropic.lock().unwrap().clone();
@@ -350,6 +348,8 @@ async fn prompt_caching_e2e_full_verification() {
 
     // Also verify workflow node with explicit agent_id runs through engine and sets breakpoint
     let engineer_node = WorkflowNode {
+        script: None,
+        validator: None,
         function: None,
         input_schema: None,
         output_schema: None,

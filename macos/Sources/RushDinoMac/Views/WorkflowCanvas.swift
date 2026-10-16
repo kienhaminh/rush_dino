@@ -82,7 +82,7 @@ struct WorkflowCanvas: View {
         }
         .padding(.horizontal, 3)
         .frame(height: 30)
-        .popupSurface(radius: 15)
+        .popupSurface(radius: Theme.Radius.lg)
     }
 
     private func zoomButton(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {

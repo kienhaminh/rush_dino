@@ -59,3 +59,10 @@ export const messageOf = (error: unknown) =>
   error instanceof Error
     ? error.message
     : "Something went wrong. Please try again.";
+
+/** Turns a stored attempt error code into words a person can act on. */
+export function readableError(message: string): string {
+  if (message === "child_recovery_required")
+    return "A Workflow in this Task has an unfinished or uncertain run. Open the Workflow and settle it, then resume the Task.";
+  return message;
+}

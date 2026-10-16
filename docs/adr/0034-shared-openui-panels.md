@@ -1,0 +1,43 @@
+# Shared OpenUI panels with server-owned data and controls
+
+Status: accepted
+
+## Decision
+
+Local Main can attach one OpenUI panel to a completed message. The existing
+`message` tool accepts layout source and named Project/Task/Workflow references.
+It resolves bounded SQLite snapshots inside the conversation's Project scope;
+the model cannot supply authoritative rows, identifiers, hashes or actions.
+Dispatch captures the tool's admitted result, not its original arguments.
+
+Web and macOS load the same offline React/OpenUI bundle. The web host uses a
+sandboxed iframe; SwiftUI owns an on-demand sheet containing WKWebView. Historical
+messages retain text and do not eagerly mount a renderer. Before rendering, a
+Worker admits only a bounded static component-call AST and canonicalizes it.
+The registry has no arbitrary network, HTML, JavaScript or mutation capability.
+
+The message stores an immutable source/snapshot document. SQLite's JSON storage
+uses legacy-readable text blocks with a separate `openuiPanels` extension, so an
+older binary can still read the transcript. HTTP and WebSocket clients receive
+the typed panel block. Each panel has a complete server-generated text snapshot
+in addition to the agent's explanation.
+
+Interaction state is a separate versioned `panel_states` row. This extends the
+prototype's in-memory state: reopening after restart restores controls. Web and
+native share the operator's saved controls, with optimistic concurrency; clients
+reload and disclose conflicts. State is not Task/Workflow business state.
+
+Actions pass through authenticated host APIs. Backend admission requires the
+stored message/panel, matching source hash, an admitted action and a current
+entity in scope. The initial catalog supports only opening existing entities.
+It does not create Runs, execute commands or bypass the input-request broker.
+Existing forms and their pending/submitted/cancelled lifecycle remain unchanged.
+
+## Limits
+
+This is final-message presentation, not token streaming. Snapshots contain at
+most 200 rows, and counts describe those rows; reopening does not refresh data.
+No arbitrary OpenUI expressions, Query/Mutation or generated mini-app code is
+admitted. Telegram/internal agent sessions retain their existing text behavior.
+New clients see another client's saved state on reopening; live synchronization
+is not part of this contract. See [wire contract](../implementation/openui-contract.md).

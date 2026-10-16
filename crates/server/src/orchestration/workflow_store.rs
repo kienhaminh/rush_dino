@@ -1,26 +1,19 @@
-//! Durable Workflow state, receipts, event history and budget reservations.
-mod budget_accounting;
-mod budget_settlement;
+//! Durable Workflow state, receipts and event history.
 mod error;
 mod events;
 pub(crate) mod graph;
-mod ledger;
-mod types;
 
 pub use error::StoreError;
-pub use types::{BudgetReservation, NoLaunchProof, ReservationRequest, ReservationSettlement};
 
-use rushdino_agent::spend::SpendLedger;
+use chrono::{DateTime, Utc};
 use rushdino_common::time::{now_rfc3339_millis, rfc3339_millis as stamp};
 use serde_json::json;
 use sqlx::{Row, SqlitePool};
-use std::sync::Arc;
 
 /// Persistence boundary for Workflow state. Every method takes the authenticated owner explicitly.
 #[derive(Clone)]
 pub struct WorkflowStore {
     pool: SqlitePool,
-    spend: Option<Arc<SpendLedger>>,
 }
 
 impl WorkflowStore {
@@ -28,15 +21,10 @@ impl WorkflowStore {
         &self.pool
     }
     pub fn new(pool: SqlitePool) -> Self {
-        Self { pool, spend: None }
+        Self { pool }
     }
 
-    pub fn with_spend(mut self, spend: Arc<SpendLedger>) -> Self {
-        self.spend = Some(spend);
-        self
-    }
-
-    /// Hides an idle or settled Workflow while retaining its durable audit and spend history.
+    /// Hides an idle or settled Workflow while retaining its durable audit history.
     pub(crate) async fn graph_delete(
         &self,
         owner: &str,
@@ -60,16 +48,27 @@ impl WorkflowStore {
             return Err(StoreError::conflict("version_conflict"));
         }
 
-        let has_active_work: bool = sqlx::query_scalar(
+        // Only batch 0 is recorded on its phase; later script batches are audit too.
+        let task_phase: bool = sqlx::query_scalar(
             "SELECT EXISTS( \
-                 SELECT 1 FROM workflow_attempts \
-                 WHERE owner_id=? AND work_id=? AND status IN ('running','unknown') \
+                 SELECT 1 FROM task_phases WHERE owner_id=? AND workflow_id=? \
                  UNION ALL \
-                 SELECT 1 FROM work_budget_ledger \
-                 WHERE owner_id=? AND work_id=? AND status IN ('reserved','unknown'))",
+                 SELECT 1 FROM task_script_batches WHERE owner_id=? AND workflow_id=?)",
         )
         .bind(owner)
         .bind(workflow_id)
+        .bind(owner)
+        .bind(workflow_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if task_phase {
+            return Err(StoreError::conflict("task_phase_audit_required"));
+        }
+
+        let has_active_work: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM workflow_attempts \
+             WHERE owner_id=? AND work_id=? AND status IN ('running','unknown'))",
+        )
         .bind(owner)
         .bind(workflow_id)
         .fetch_one(&mut *tx)
@@ -128,26 +127,12 @@ impl WorkflowStore {
         tx.commit().await?;
         Ok(())
     }
+}
 
-    /// Conservative budget totals for a Workflow, as persisted in its ledger.
-    #[cfg(test)]
-    pub(crate) async fn budget_summary(
-        &self,
-        owner: &str,
-        workflow_id: &str,
-    ) -> Result<serde_json::Value, StoreError> {
-        let mut tx = self.pool.begin().await?;
-        let raw: String = sqlx::query_scalar(
-            "SELECT budget_limits_json FROM works WHERE owner_id = ? AND work_id = ?",
-        )
-        .bind(owner)
-        .bind(workflow_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or(StoreError::NotFound)?;
-        let budget: rushdino_common::PilotBudget = decode(raw, "budget snapshot")?;
-        budget_accounting::summary_tx(&mut tx, owner, workflow_id, &budget).await
-    }
+fn parse_date(value: &str) -> Result<DateTime<Utc>, StoreError> {
+    DateTime::parse_from_rfc3339(value)
+        .map(|date| date.with_timezone(&Utc))
+        .map_err(|_| StoreError::Corrupt("deadline"))
 }
 
 fn decode<T: serde::de::DeserializeOwned>(

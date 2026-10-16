@@ -1,8 +1,5 @@
-use super::super::{
-    budget_settlement, ledger, ReservationRequest, ReservationSettlement, WorkflowStore,
-};
+use super::super::{decode, WorkflowStore};
 use super::*;
-use rushdino_agent::spend::{Decision, Origin, Settlement, SpendRequest};
 use serde_json::json;
 use sqlx::Row;
 use std::collections::{HashMap, HashSet};
@@ -26,21 +23,6 @@ impl WorkflowStore {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let changed=sqlx::query("UPDATE workflow_attempts SET status='failed',error=?,completed_at=? WHERE attempt_id=? AND owner_id=? AND status='running'").bind(reason).bind(now_rfc3339_millis()).bind(&launch.attempt_id).bind(&launch.owner).execute(&mut *tx).await?;
         if changed.rows_affected() == 1 {
-            budget_settlement::settle_tx(
-                &mut tx,
-                &launch.owner,
-                &launch.workflow_id,
-                &launch.attempt_id,
-                ReservationSettlement::NoLaunch {
-                    proof: super::super::NoLaunchProof::PreSpawnValidationProvedNoChild,
-                },
-            )
-            .await?;
-            if let Some(spend) = &self.spend {
-                spend
-                    .settle_tx(&mut tx, &launch.attempt_id, Settlement::NoLaunch)
-                    .await?;
-            }
             let state: String = sqlx::query_scalar("SELECT state FROM works WHERE work_id=?")
                 .bind(&launch.workflow_id)
                 .fetch_one(&mut *tx)
@@ -75,6 +57,22 @@ impl WorkflowStore {
         &self,
         preparing: &HashSet<String>,
     ) -> Result<Option<GraphCandidate>, StoreError> {
+        self.graph_ready_filtered(preparing, None).await
+    }
+
+    /// Select only version 4 script work for the no-engine script dispatcher.
+    pub(crate) async fn graph_ready_scripts(
+        &self,
+        preparing: &HashSet<String>,
+    ) -> Result<Option<GraphCandidate>, StoreError> {
+        self.graph_ready_filtered(preparing, Some(4)).await
+    }
+
+    async fn graph_ready_filtered(
+        &self,
+        preparing: &HashSet<String>,
+        schema_version: Option<u32>,
+    ) -> Result<Option<GraphCandidate>, StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let works=sqlx::query("SELECT w.* FROM works w JOIN workflow_revisions g ON g.revision_id=w.revision_id WHERE w.state='executing' ORDER BY w.updated_at,w.work_id").fetch_all(&mut *tx).await?;
         for work in works {
@@ -89,7 +87,10 @@ impl WorkflowStore {
                 continue;
             }
             let graph = commands::load_graph(&mut tx, &revision).await?;
-            let attempts=sqlx::query("SELECT node_id,status,output,output_digest,ordinal,error FROM workflow_attempts WHERE revision_id=? ORDER BY ordinal").bind(&revision).fetch_all(&mut *tx).await?;
+            if schema_version.is_some_and(|expected| graph.schema_version != expected) {
+                continue;
+            }
+            let attempts=sqlx::query("SELECT node_id,status,output,output_digest,node_validation_json,ordinal,error FROM workflow_attempts WHERE revision_id=? ORDER BY ordinal").bind(&revision).fetch_all(&mut *tx).await?;
             let active = attempts
                 .iter()
                 .filter(|r| r.get::<String, _>("status") == "running")
@@ -118,6 +119,29 @@ impl WorkflowStore {
                         {
                             return Err(StoreError::Corrupt("graph output digest"));
                         }
+                        if graph.schema_version == 4 && node != "__verify" {
+                            let contract = graph
+                                .nodes
+                                .iter()
+                                .find(|candidate| candidate.id == node)
+                                .ok_or(StoreError::Corrupt("script graph node"))?;
+                            let validator = contract
+                                .validator
+                                .as_ref()
+                                .ok_or(StoreError::Corrupt("script node validator"))?;
+                            let candidate_inputs = json!({"outputs": {node.clone(): output}});
+                            let report: Option<String> = a.get("node_validation_json");
+                            if rushdino_common::orchestration::validate_workflow_node_output(
+                                contract, &output,
+                            )
+                            .is_err()
+                                || !report.as_deref().is_some_and(|raw| {
+                                    validator_passed(raw, &validator.criteria, &candidate_inputs)
+                                })
+                            {
+                                return Err(StoreError::Corrupt("script node validation"));
+                            }
+                        }
                         successes.insert(node, output);
                     }
                     "running" | "unknown" => {
@@ -138,7 +162,34 @@ impl WorkflowStore {
                 && !unavailable.contains("__verify")
                 && !successes.contains_key("__verify")
             {
-                serde_json::from_value(json!({"id":"__verify","capability":"agent","instructions":"Evaluate every success criterion using only the supplied node outputs. Do not assert external actions occurred without evidence. Return ONLY JSON: {\"passed\":true|false,\"criteria\":[{\"criterion\":\"exact criterion text\",\"passed\":true|false,\"evidence\":[{\"nodeId\":\"source node ID\",\"quote\":\"exact nonempty excerpt of that node output\"}]}],\"summary\":\"result or missing evidence\"}.","dependsOn":[],"inputs":[],"outputs":[],"timeoutSeconds":120,"maxAttempts":2})).map_err(|_|StoreError::Corrupt("verification node"))?
+                if graph.schema_version == 4 {
+                    let validator = graph
+                        .validator
+                        .as_ref()
+                        .ok_or(StoreError::Corrupt("workflow validator"))?;
+                    rushdino_common::orchestration::WorkflowNode {
+                        id: "__verify".into(),
+                        capability: rushdino_common::orchestration::WorkflowGraphCapability::Script,
+                        agent_id: None,
+                        instructions: String::new(),
+                        depends_on: Vec::new(),
+                        inputs: Vec::new(),
+                        outputs: Vec::new(),
+                        timeout_seconds: 120,
+                        max_attempts: 2,
+                        covers: Vec::new(),
+                        function: None,
+                        script: Some(rushdino_common::orchestration::WorkflowScript {
+                            source: validator.source.clone(),
+                        }),
+                        validator: None,
+                        input_schema: Some(json!({"type":"object"})),
+                        output_schema: Some(json!({"type":"object"})),
+                        arguments: json!({}),
+                    }
+                } else {
+                    serde_json::from_value(json!({"id":"__verify","capability":"agent","instructions":"Evaluate every success criterion using only the supplied node outputs. Do not assert external actions occurred without evidence. Mark a criterion passed:false when no output shows it; never quote the criterion text itself. Judge only the listed criteria, not the wider Task; the top-level passed is true exactly when every listed criterion passed. For each evidence quote copy a short contiguous substring from the source output text exactly, without adding wrapping quotation marks, ellipses or punctuation. The server validates every quote as an exact substring; one supporting quote per criterion is sufficient. Return ONLY JSON: {\"passed\":true|false,\"criteria\":[{\"criterion\":\"exact criterion text\",\"passed\":true|false,\"evidence\":[{\"nodeId\":\"source node ID\",\"quote\":\"exact nonempty excerpt of that node output\"}]}],\"summary\":\"result or missing evidence\"}.","dependsOn":[],"inputs":[],"outputs":[],"timeoutSeconds":120,"maxAttempts":2})).map_err(|_|StoreError::Corrupt("verification node"))?
+                }
             } else {
                 continue;
             };
@@ -148,7 +199,17 @@ impl WorkflowStore {
                 continue;
             }
             let inputs = if node.id == "__verify" {
-                json!({"outputs":successes})
+                if graph.schema_version == 4 {
+                    let mut outputs = prior_task_batch_outputs(&mut tx, &id).await?;
+                    for (node_id, output) in &successes {
+                        if node_id != "__verify" {
+                            outputs.insert(node_id.clone(), output.clone());
+                        }
+                    }
+                    json!({"outputs":outputs})
+                } else {
+                    json!({"outputs":successes})
+                }
             } else {
                 match rushdino_common::orchestration::build_workflow_node_inputs(
                     &graph, &node, &successes,
@@ -180,7 +241,14 @@ impl WorkflowStore {
                 .as_str()
                 .ok_or(StoreError::Corrupt("model"))?
                 .to_owned();
-            let criteria = if node.id == "__verify" {
+            let criteria = if node.id == "__verify" && graph.schema_version == 4 {
+                graph
+                    .validator
+                    .as_ref()
+                    .ok_or(StoreError::Corrupt("workflow validator"))?
+                    .criteria
+                    .clone()
+            } else if node.id == "__verify" {
                 crate::orchestration::workflow_specs::verifier_criteria(&mut tx, &id, &graph)
                     .await
                     .map_err(|_| StoreError::Corrupt("workflow spec criteria"))?
@@ -214,11 +282,10 @@ impl WorkflowStore {
         Ok(None)
     }
 
-    /// Reservation and launch intent commit together after selection is revalidated.
+    /// Launch intent commits after selection and the attempt limit are revalidated.
     pub(crate) async fn graph_claim(
         &self,
         candidate: GraphCandidate,
-        provider: Option<&rushdino_providers::Provider>,
     ) -> Result<Option<GraphLaunch>, StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let launch = candidate.launch;
@@ -237,64 +304,39 @@ impl WorkflowStore {
             tx.commit().await?;
             return Ok(None);
         }
-        let provider = provider.filter(|_| {
-            launch.node.capability
-                != rushdino_common::orchestration::WorkflowGraphCapability::Function
-        });
-        if let (Some(spend), Some(provider)) = (&self.spend, provider) {
-            let request = SpendRequest {
-                reservation_id: launch.attempt_id.clone(),
-                origin: Origin::WorkflowNode,
-                source_id: Some(launch.workflow_id.clone()),
-                provider: rushdino_agent::spend::provider_label(provider).to_owned(),
-                model: launch.model.clone(),
-                subscription: provider.subscription_auth(),
-                prompt_tokens: NODE_TOKEN_LIMIT - NODE_COMPLETION_ESTIMATE,
-                completion_tokens: NODE_COMPLETION_ESTIMATE,
-            };
-            if spend.reserve_tx(&mut tx, &request).await? == Decision::Deny {
-                system_pause(
-                    &mut tx,
-                    &launch.owner,
-                    &launch.workflow_id,
-                    PauseReason::BudgetExhausted,
-                )
-                .await?;
-                tx.commit().await?;
-                return Ok(None);
-            }
+        let parent_stopped:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM task_phases p LEFT JOIN task_script_batches b ON b.phase_id=p.phase_id JOIN tasks t ON t.owner_id=p.owner_id AND t.task_id=p.task_id WHERE p.owner_id=? AND COALESCE(b.workflow_id,p.workflow_id)=? AND t.state NOT IN ('running','needs_attention'))").bind(&launch.owner).bind(&launch.workflow_id).fetch_one(&mut *tx).await?;
+        if parent_stopped {
+            tx.commit().await?;
+            return Ok(None);
         }
-        let reservation = ReservationRequest {
-            reservation_id: launch.attempt_id.clone(),
-            kind: "graph_node".into(),
-            tokens: if launch.node.capability
-                == rushdino_common::orchestration::WorkflowGraphCapability::Function
-            {
-                0
-            } else {
-                NODE_TOKEN_LIMIT
-            },
-            estimated_cost_usd: (launch.node.capability
-                == rushdino_common::orchestration::WorkflowGraphCapability::Function)
-                .then_some(0.0),
-            process_slots: 1,
-            planning: false,
-            deadline: chrono::Utc::now()
-                + chrono::Duration::seconds(launch.node.timeout_seconds as i64),
-        };
-        match ledger::reserve_tx(&mut tx, &launch.owner, &launch.workflow_id, &reservation).await {
-            Ok(_) => {}
-            Err(StoreError::BudgetExceeded(code)) => {
-                if let Some(spend) = &self.spend {
-                    spend
-                        .settle_tx(&mut tx, &launch.attempt_id, Settlement::NoLaunch)
-                        .await?;
-                }
-                set_state(&mut tx, &launch.owner, &launch.workflow_id, "failed", code).await?;
-                tx.commit().await?;
-                return Ok(None);
-            }
-            Err(error) => return Err(error),
+        let limits: rushdino_common::WorkflowLimits = decode(
+            sqlx::query_scalar(
+                "SELECT budget_limits_json FROM works WHERE owner_id=? AND work_id=?",
+            )
+            .bind(&launch.owner)
+            .bind(&launch.workflow_id)
+            .fetch_one(&mut *tx)
+            .await?,
+            "workflow limits",
+        )?;
+        let attempts: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM workflow_attempts WHERE owner_id=? AND work_id=?",
+        )
+        .bind(&launch.owner)
+        .bind(&launch.workflow_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if attempts >= i64::from(limits.max_attempts) {
+            set_state(
+                &mut tx,
+                &launch.owner,
+                &launch.workflow_id,
+                "failed",
+                "attempt_limit_reached",
+            )
+            .await?;
+            tx.commit().await?;
+            return Ok(None);
         }
         sqlx::query("INSERT INTO workflow_attempts (attempt_id,owner_id,work_id,revision_id,node_id,ordinal,status,input_json,started_at) VALUES (?,?,?,?,?,?,'running',?,?)")
             .bind(&launch.attempt_id).bind(&launch.owner).bind(&launch.workflow_id).bind(&launch.revision_id).bind(&launch.node.id).bind(candidate.ordinal).bind(encode(&launch.inputs)?).bind(now_rfc3339_millis()).execute(&mut *tx).await?;
@@ -311,33 +353,129 @@ impl WorkflowStore {
         Ok(Some(launch))
     }
 
+    /// Store a script validator report and its exact candidate before the
+    /// script attempt can become a successful graph output.
+    pub(crate) async fn graph_record_validation(
+        &self,
+        launch: &GraphLaunch,
+        candidate: &str,
+        report: &str,
+    ) -> Result<bool, StoreError> {
+        if launch.node.capability != rushdino_common::orchestration::WorkflowGraphCapability::Script
+            || launch.node.id == "__verify"
+        {
+            return Err(StoreError::invalid("script_node_required"));
+        }
+        if candidate.trim().is_empty() || candidate.len() > 65_536 || report.len() > 65_536 {
+            return Err(StoreError::invalid("script_validation_size"));
+        }
+        let validator = launch
+            .node
+            .validator
+            .as_ref()
+            .ok_or(StoreError::Corrupt("script node validator"))?;
+        let report_value = match serde_json::from_str::<Value>(report) {
+            Ok(value @ Value::Object(_)) => value,
+            Ok(value) => json!({
+                "passed": false,
+                "summary": "validator report must be an object",
+                "report": value,
+            }),
+            Err(_) => json!({
+                "passed": false,
+                "summary": "validator report is not valid JSON",
+                "raw": report,
+            }),
+        };
+        let report_json = serde_json::to_string(&report_value)
+            .map_err(|_| StoreError::invalid("script_validation_report"))?;
+        let digest = rushdino_common::orchestration::command_digest("graph_output", candidate)
+            .map_err(|_| StoreError::invalid("output_digest"))?;
+        let candidate_inputs = json!({"outputs": {launch.node.id.clone(): candidate}});
+        let output_valid =
+            rushdino_common::orchestration::validate_workflow_node_output(&launch.node, candidate)
+                .is_ok();
+        let passed =
+            output_valid && validator_passed(&report_json, &validator.criteria, &candidate_inputs);
+
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let row = sqlx::query("SELECT status,output,output_digest,node_validation_json FROM workflow_attempts WHERE attempt_id=? AND owner_id=? AND work_id=? AND revision_id=? AND node_id=?")
+            .bind(&launch.attempt_id)
+            .bind(&launch.owner)
+            .bind(&launch.workflow_id)
+            .bind(&launch.revision_id)
+            .bind(&launch.node.id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or(StoreError::NotFound)?;
+        if row.get::<String, _>("status") != "running" {
+            return Err(StoreError::invalid("script_validation_attempt_not_running"));
+        }
+        let existing_candidate: Option<String> = row.get("output");
+        let existing_digest: Option<String> = row.get("output_digest");
+        let existing_report: Option<String> = row.get("node_validation_json");
+        if existing_candidate.is_some() || existing_digest.is_some() || existing_report.is_some() {
+            let same_report = existing_report
+                .as_deref()
+                .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+                == Some(report_value.clone());
+            if existing_candidate.as_deref() == Some(candidate)
+                && existing_digest.as_deref() == Some(digest.as_str())
+                && same_report
+            {
+                tx.commit().await?;
+                return Ok(passed);
+            }
+            return Err(StoreError::invalid(
+                "script_validation_attempt_already_recorded",
+            ));
+        }
+        sqlx::query("UPDATE workflow_attempts SET output=?,output_digest=?,node_validation_json=? WHERE attempt_id=? AND status='running' AND node_validation_json IS NULL")
+            .bind(candidate)
+            .bind(digest)
+            .bind(report_json)
+            .bind(&launch.attempt_id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(passed)
+    }
+
     pub(crate) async fn graph_finish(
         &self,
         launch: &GraphLaunch,
-        result: Result<(String, Option<(u64, u64)>), String>,
+        result: Result<String, String>,
         uncertain: bool,
     ) -> Result<Option<&'static str>, StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let status:String=sqlx::query_scalar("SELECT status FROM workflow_attempts WHERE attempt_id=? AND owner_id=? AND revision_id=?").bind(&launch.attempt_id).bind(&launch.owner).bind(&launch.revision_id).fetch_one(&mut *tx).await?;
+        let attempt = sqlx::query("SELECT status,output,node_validation_json,output_digest FROM workflow_attempts WHERE attempt_id=? AND owner_id=? AND revision_id=?")
+            .bind(&launch.attempt_id)
+            .bind(&launch.owner)
+            .bind(&launch.revision_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or(StoreError::NotFound)?;
+        let status: String = attempt.get("status");
         if status != "running" {
             return Ok(None);
         }
+        let persisted_candidate: Option<String> = attempt.get("output");
+        let persisted_validation: Option<String> = attempt.get("node_validation_json");
+        let persisted_digest: Option<String> = attempt.get("output_digest");
         let at = now_rfc3339_millis();
-        let (mut status, output, mut error, usage) = match result {
-            Ok((output, usage)) if !output.trim().is_empty() && output.len() <= 65_536 => {
-                ("succeeded", Some(output), None, usage)
+        let (mut status, mut output, mut error) = match result {
+            Ok(output) if !output.trim().is_empty() && output.len() <= 65_536 => {
+                ("succeeded", Some(output), None)
             }
-            Ok((_, usage)) => (
+            Ok(_) => (
                 "failed",
                 None,
                 Some("empty or oversized node output".to_owned()),
-                usage,
             ),
             Err(error) => (
                 if uncertain { "unknown" } else { "failed" },
                 None,
                 Some(error),
-                None,
             ),
         };
         if status == "succeeded" && launch.node.id != "__verify" {
@@ -371,10 +509,35 @@ impl WorkflowStore {
             .await
             .map_err(|_| StoreError::Corrupt("spec drift"))?;
         }
-        let tokens = usage.map(|(prompt, completion)| prompt.saturating_add(completion));
-        if tokens.is_some_and(|used| used > NODE_TOKEN_LIMIT) {
-            status = "failed";
-            error = Some("provider token usage exceeded the attempt reservation".into());
+        if status == "succeeded"
+            && launch.node.capability
+                == rushdino_common::orchestration::WorkflowGraphCapability::Script
+            && launch.node.id != "__verify"
+        {
+            let validator = launch
+                .node
+                .validator
+                .as_ref()
+                .ok_or(StoreError::Corrupt("script node validator"))?;
+            let candidate = output.as_deref().unwrap_or_default();
+            let candidate_inputs = json!({"outputs": {launch.node.id.clone(): candidate}});
+            let digest = rushdino_common::orchestration::command_digest("graph_output", candidate)
+                .map_err(|_| StoreError::invalid("output_digest"))?;
+            let unchanged_candidate = persisted_candidate.as_deref() == Some(candidate)
+                && persisted_digest.as_deref() == Some(digest.as_str());
+            let passed = persisted_validation.as_deref().is_some_and(|report| {
+                validator_passed(report, &validator.criteria, &candidate_inputs)
+            });
+            if !unchanged_candidate || !passed {
+                status = "failed";
+                error = Some("script node validation was missing, rejected, or changed".into());
+            }
+        }
+        if launch.node.capability == rushdino_common::orchestration::WorkflowGraphCapability::Script
+            && launch.node.id != "__verify"
+            && persisted_candidate.is_some()
+        {
+            output = persisted_candidate.clone();
         }
         let digest = output
             .as_ref()
@@ -383,36 +546,6 @@ impl WorkflowStore {
             .map_err(|_| StoreError::invalid("output_digest"))?;
         sqlx::query("UPDATE workflow_attempts SET status=?,output=?,error=?,output_digest=?,completed_at=? WHERE attempt_id=?")
             .bind(status).bind(&output).bind(&error).bind(digest).bind(&at).bind(&launch.attempt_id).execute(&mut *tx).await?;
-        budget_settlement::settle_tx(
-            &mut tx,
-            &launch.owner,
-            &launch.workflow_id,
-            &launch.attempt_id,
-            if uncertain {
-                ReservationSettlement::Unknown
-            } else {
-                ReservationSettlement::Finished {
-                    actual_tokens: tokens,
-                    actual_cost_usd: (launch.node.capability
-                        == rushdino_common::orchestration::WorkflowGraphCapability::Function)
-                        .then_some(0.0),
-                }
-            },
-        )
-        .await?;
-        if let Some(spend) = &self.spend {
-            spend
-                .settle_tx(
-                    &mut tx,
-                    &launch.attempt_id,
-                    if uncertain {
-                        Settlement::Unknown
-                    } else {
-                        Settlement::Finished { usage }
-                    },
-                )
-                .await?;
-        }
         events::bump_workflow(
             &mut tx,
             &launch.owner,
@@ -512,15 +645,26 @@ impl WorkflowStore {
             let work: String = row.get("work_id");
             let attempt: String = row.get("attempt_id");
             let graph = commands::load_graph(&mut tx, &row.get::<String, _>("revision_id")).await?;
-            let effectful = graph.nodes.iter().any(|node| {
-                node.id == row.get::<String, _>("node_id")
-                    && node.capability
-                        == rushdino_common::orchestration::WorkflowGraphCapability::AgentSession
-            });
+            let node_id: String = row.get("node_id");
+            let capability = graph
+                .nodes
+                .iter()
+                .find(|node| node.id == node_id)
+                .map(|node| node.capability)
+                .or_else(|| {
+                    (node_id == "__verify" && graph.schema_version == 4)
+                        .then_some(rushdino_common::orchestration::WorkflowGraphCapability::Script)
+                });
+            let effectful = matches!(
+                capability,
+                Some(
+                    rushdino_common::orchestration::WorkflowGraphCapability::AgentSession
+                        | rushdino_common::orchestration::WorkflowGraphCapability::Script
+                )
+            );
             if !effectful && row.get::<String, _>("reason") == PauseReason::KillSwitch.as_str() {
                 super::kill_switch::close_killed_tx(
                     &mut tx,
-                    self.spend.as_deref(),
                     &owner,
                     &work,
                     &attempt,
@@ -530,19 +674,6 @@ impl WorkflowStore {
                 continue;
             }
             sqlx::query("UPDATE workflow_attempts SET status='unknown',error='server restarted before result commit' WHERE attempt_id=?").bind(&attempt).execute(&mut *tx).await?;
-            budget_settlement::settle_tx(
-                &mut tx,
-                &owner,
-                &work,
-                &attempt,
-                ReservationSettlement::Unknown,
-            )
-            .await?;
-            if let Some(spend) = &self.spend {
-                spend
-                    .settle_tx(&mut tx, &attempt, Settlement::Unknown)
-                    .await?;
-            }
             let state: String = sqlx::query_scalar("SELECT state FROM works WHERE work_id=?")
                 .bind(&work)
                 .fetch_one(&mut *tx)
@@ -559,7 +690,59 @@ impl WorkflowStore {
     }
 }
 
-const NODE_COMPLETION_ESTIMATE: u64 = 8_192;
+async fn prior_task_batch_outputs(
+    tx: &mut Transaction<'_, Sqlite>,
+    workflow_id: &str,
+) -> Result<HashMap<String, String>, StoreError> {
+    let rows = sqlx::query(
+        "SELECT b.ordinal,b.graph_json,a.node_id,a.output,a.output_digest,a.node_validation_json \
+         FROM task_script_batches current \
+         JOIN task_script_batches b ON b.phase_id=current.phase_id AND b.ordinal<current.ordinal \
+         JOIN workflow_attempts a ON a.work_id=b.workflow_id AND a.owner_id=b.owner_id \
+         WHERE current.workflow_id=? AND a.status='succeeded' AND a.node_id<>'__verify' \
+         ORDER BY b.ordinal,a.ordinal",
+    )
+    .bind(workflow_id)
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut outputs = HashMap::new();
+    for row in rows {
+        let ordinal: i64 = row.get("ordinal");
+        let graph_json: String = row.get("graph_json");
+        let graph: WorkflowGraph = serde_json::from_str(&graph_json)
+            .map_err(|_| StoreError::Corrupt("task script batch graph"))?;
+        if graph.schema_version != 4 {
+            continue;
+        }
+        let node_id: String = row.get("node_id");
+        let Some(node) = graph.nodes.iter().find(|node| node.id == node_id) else {
+            continue;
+        };
+        let Some(validator) = node.validator.as_ref() else {
+            continue;
+        };
+        let Some(output) = row.get::<Option<String>, _>("output") else {
+            continue;
+        };
+        let digest = rushdino_common::orchestration::command_digest("graph_output", &output)
+            .map_err(|_| StoreError::Corrupt("task script batch output"))?;
+        if row.get::<Option<String>, _>("output_digest").as_deref() != Some(digest.as_str())
+            || rushdino_common::orchestration::validate_workflow_node_output(node, &output).is_err()
+        {
+            continue;
+        }
+        let candidate_inputs = json!({"outputs": {node_id.clone(): output}});
+        let report: Option<String> = row.get("node_validation_json");
+        if !report
+            .as_deref()
+            .is_some_and(|raw| validator_passed(raw, &validator.criteria, &candidate_inputs))
+        {
+            continue;
+        }
+        outputs.insert(format!("batch{ordinal}_{node_id}"), output);
+    }
+    Ok(outputs)
+}
 
 /// Error of an attempt aborted by the kill switch; it does not count toward `maxAttempts`.
 pub(super) const KILLED: &str = rushdino_agent::safety::KILL_SWITCH;
@@ -591,12 +774,13 @@ pub(super) async fn system_pause(
 
 // Semantic quality remains model-assessed. Every cited excerpt must nevertheless
 // be traceable to the immutable output supplied to this verification attempt.
+// The per-criterion verdicts decide: models often set the overall flag from the
+// whole Task rather than this Workflow's criteria, contradicting their own items.
 pub(super) fn verification_passed(raw: &str, criteria: &[String], inputs: &Value) -> bool {
     let Ok(value) = serde_json::from_str::<Value>(raw) else {
         return false;
     };
     !criteria.is_empty()
-        && value["passed"] == true
         && value["summary"]
             .as_str()
             .is_some_and(|s| !s.trim().is_empty())
@@ -644,10 +828,41 @@ fn criterion_verified(items: &[Value], criterion: &str, inputs: &Value) -> bool 
                             };
                             inputs["outputs"][node]
                                 .as_str()
-                                .is_some_and(|output| output.contains(quote))
+                                .is_some_and(|output| quote_found(output, quote))
                         })
                 })
         })
         .count()
         == 1
+}
+
+/// Whether `quote` appears in a node output, ignoring case and whitespace runs. A JSON output
+/// is also searched through its decoded string values, so quotes need not repeat its escapes.
+pub(crate) fn quote_found(output: &str, quote: &str) -> bool {
+    fn normalize(text: &str) -> String {
+        text.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase()
+    }
+    fn strings(value: &Value, out: &mut Vec<String>) {
+        match value {
+            Value::String(text) => out.push(text.clone()),
+            Value::Array(items) => items.iter().for_each(|item| strings(item, out)),
+            Value::Object(fields) => fields.values().for_each(|field| strings(field, out)),
+            _ => {}
+        }
+    }
+    let quote = normalize(quote);
+    if quote.is_empty() {
+        return false;
+    }
+    if normalize(output).contains(&quote) {
+        return true;
+    }
+    serde_json::from_str::<Value>(output).is_ok_and(|value| {
+        let mut values = Vec::new();
+        strings(&value, &mut values);
+        values.iter().any(|text| normalize(text).contains(&quote))
+    })
 }

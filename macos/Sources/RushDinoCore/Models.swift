@@ -15,6 +15,8 @@ public struct ChatMessage: Codable, Identifiable, Hashable, Sendable {
     /// Set on tool messages streamed live over the socket.
     public var liveStep: ToolStep?
     public var traceId: String?
+    /// Typed interactive document delivered with this assistant reply.
+    public var panel: PanelDocument?
 
     public init(
         role: ChatRole,
@@ -22,7 +24,8 @@ public struct ChatMessage: Codable, Identifiable, Hashable, Sendable {
         id: String = UUID().uuidString,
         createdAt: String? = nil,
         projectId: String? = nil,
-        liveStep: ToolStep? = nil
+        liveStep: ToolStep? = nil,
+        panel: PanelDocument? = nil
     ) {
         self.id = id
         self.role = role
@@ -30,6 +33,7 @@ public struct ChatMessage: Codable, Identifiable, Hashable, Sendable {
         self.createdAt = createdAt
         self.projectId = projectId
         self.liveStep = liveStep
+        self.panel = panel
     }
 
     enum CodingKeys: String, CodingKey {
@@ -42,18 +46,26 @@ public struct ChatMessage: Codable, Identifiable, Hashable, Sendable {
 
     private enum ServerKeys: String, CodingKey {
         case richContent = "rich_content"
+        case messageID = "message_id"
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         // Server-loaded messages may arrive without ids; views key off them.
-        let id = try container.decodeIfPresent(String.self, forKey: .id) ?? ""
+        let server = try decoder.container(keyedBy: ServerKeys.self)
+        let id = try container.decodeIfPresent(String.self, forKey: .id)
+            ?? server.decodeIfPresent(String.self, forKey: .messageID)
+            ?? ""
         self.id = id.isEmpty ? UUID().uuidString : id
         role = try container.decode(ChatRole.self, forKey: .role)
-        let server = try decoder.container(keyedBy: ServerKeys.self)
         let rich = try? server.decodeIfPresent(JSONValue.self, forKey: .richContent)
-        content = try RichContent.markdown(of: rich ?? nil)
-            ?? container.decodeIfPresent(String.self, forKey: .content) ?? ""
+        let decodedRich = RichContent.decode(rich ?? nil)
+        if let markdown = decodedRich?.markdown {
+            content = markdown
+        } else {
+            content = try container.decodeIfPresent(String.self, forKey: .content) ?? ""
+        }
+        panel = decodedRich?.panel
         createdAt = try container.decodeIfPresent(String.self, forKey: .createdAt)
         projectId = try container.decodeIfPresent(String.self, forKey: .projectId)
         toolCalls = try? container.decodeIfPresent([ToolCallInfo].self, forKey: .toolCalls)

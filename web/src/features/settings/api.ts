@@ -31,8 +31,6 @@ export type Config = {
   };
   log_level: string;
   limits: {
-    daily_usd_global: number | null;
-    daily_usd_per_project: number | null;
     consecutive_failures_before_pause: number;
   };
   host: string;
@@ -43,6 +41,7 @@ export type ProviderVerification = {
   ok: boolean;
   message: string;
   remoteVerified: boolean;
+  verification: string;
 };
 export const settingsKeys = {
   config: ["config"] as const,

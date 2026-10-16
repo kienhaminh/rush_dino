@@ -228,6 +228,8 @@ pub struct CodingAgentTask {
     pub run_id: Option<String>,
     /// When set, the agent asks it before each tool call it is not already allowed to make.
     pub permission: Option<Arc<dyn ToolPermission>>,
+    /// Observation only; the adapter retains permission and process ownership.
+    pub events: Option<Arc<dyn crate::coding_events::CodingAgentEventSink>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -261,6 +263,12 @@ pub trait SystemBroker: Send + Sync {
     async fn workflow(&self, _context: WorkflowToolContext, _args: Value) -> Result<Value> {
         Err(rushdino_common::AppError::Agent(
             "work commands are unavailable through this broker".to_owned(),
+        ))
+    }
+    /// Manage a request and its dynamically planned processing phases.
+    async fn task(&self, _context: WorkflowToolContext, _args: Value) -> Result<Value> {
+        Err(rushdino_common::AppError::Agent(
+            "task processing is unavailable through this broker".to_owned(),
         ))
     }
     /// Read a durable Workflow record through the orchestration authority.
@@ -297,6 +305,17 @@ pub trait SystemBroker: Send + Sync {
     async fn run_coding_agent(&self, _task: CodingAgentTask) -> Result<CodingAgentOutcome> {
         Err(rushdino_common::AppError::Agent(
             "coding agents are unavailable through this broker".to_owned(),
+        ))
+    }
+
+    async fn run_workflow_coding_agent(
+        &self,
+        _task: CodingAgentTask,
+        _workflow_id: String,
+        _attempt_id: String,
+    ) -> Result<CodingAgentOutcome> {
+        Err(rushdino_common::AppError::Validation(
+            "Workflow coding-agent execution is unavailable.".into(),
         ))
     }
     async fn codex_image_available(&self) -> Result<bool> {

@@ -18,7 +18,7 @@ struct SidebarView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     SearchField { store.searchVisible = true }
-                        .padding(.bottom, 10)
+                        .padding(.bottom, 12)
                     chatRow
                     NavRow(symbol: Destination.workflows.symbol, title: Destination.workflows.title,
                            selected: store.selection == .workspace(.workflows)) {
@@ -40,6 +40,7 @@ struct SidebarView: View {
                         .buttonStyle(.icon)
                         .controlSize(.small)
                         .hoverHint("New project")
+                        .accessibilityLabel("New project")
                     }
                     projects
                     SidebarLabel("Channels")
@@ -182,6 +183,7 @@ struct SidebarView: View {
 private struct SearchField: View {
     let open: () -> Void
     @State private var hovering = false
+    @FocusState private var focused: Bool
 
     var body: some View {
         Button(action: open) {
@@ -192,17 +194,19 @@ private struct SearchField: View {
                     .font(.system(size: Theme.secondary))
                 Spacer(minLength: 4)
                 Text("⌘K")
-                    .font(.system(size: 11))
-                    .opacity(0.8)
+                    .font(.system(size: Theme.micro, design: .monospaced))
+                    .foregroundStyle(Theme.textSubtle)
             }
             .foregroundStyle(Theme.textSubtle)
             .padding(.horizontal, 10)
-            .frame(height: 30)
+            .frame(height: 32)
             .background(hovering ? Theme.hover : Theme.surface.opacity(0.6), in: RoundedRectangle(cornerRadius: Theme.Radius.md))
             .overlay(RoundedRectangle(cornerRadius: Theme.Radius.md).strokeBorder(Theme.border))
             .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.md))
         }
         .buttonStyle(.plain)
+        .focused($focused)
+        .focusRing(focused, radius: Theme.Radius.md)
         .onHover { hovering = $0 }
         .accessibilityLabel("Search")
         .help("Search (⌘K)")
@@ -225,10 +229,10 @@ struct SidebarLabel<Trailing: View>: View {
             Spacer(minLength: 0)
             trailing
         }
-        .font(.system(size: 11.5, weight: .medium))
-        .foregroundStyle(Theme.textSubtle)
+        .font(.system(size: Theme.secondary, weight: .semibold))
+        .foregroundStyle(Theme.textMuted)
         .padding(.leading, 10)
-        .padding(.top, 20)
+        .padding(.top, 24)
         .padding(.bottom, 4)
         .padding(.trailing, 2)
         .accessibilityAddTraits(.isHeader)
@@ -263,8 +267,8 @@ private struct ProjectTile: View {
             .font(.system(size: 10, weight: .semibold))
             .foregroundStyle(Theme.textMuted)
             .frame(width: 18, height: 18)
-            .background(Theme.fill, in: RoundedRectangle(cornerRadius: 5))
-            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Theme.border))
+            .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.Radius.xs))
+            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.xs).strokeBorder(Theme.border))
     }
 
     private var monogram: String {
@@ -275,10 +279,11 @@ private struct ProjectTile: View {
 /// Sidebar row: a `selection` tint when selected, a `hover` tint under the pointer.
 struct SidebarRow<Content: View>: View {
     let selected: Bool
-    var height: CGFloat = 30
+    var height: CGFloat = 32
     let action: () -> Void
     @ViewBuilder let label: Content
     @State private var hovering = false
+    @FocusState private var focused: Bool
 
     var body: some View {
         Button(action: action) {
@@ -290,10 +295,12 @@ struct SidebarRow<Content: View>: View {
                 .foregroundStyle(selected ? Theme.text : Theme.textMuted)
                 .background(
                     selected ? Theme.selection : hovering ? Theme.hover : .clear,
-                    in: RoundedRectangle(cornerRadius: Theme.Radius.md)
+                    in: RoundedRectangle(cornerRadius: Theme.Radius.sm)
                 )
         }
         .buttonStyle(.plain)
+        .focused($focused)
+        .focusRing(focused, radius: Theme.Radius.sm)
         .onHover { hovering = $0 }
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -302,7 +309,7 @@ struct SidebarRow<Content: View>: View {
 /// Navigation row: an icon, a title and an optional trailing view.
 struct NavRow<Icon: View, Title: View, Trailing: View>: View {
     let selected: Bool
-    var height: CGFloat = 30
+    var height: CGFloat = 32
     let action: () -> Void
     @ViewBuilder let icon: Icon
     @ViewBuilder let title: Title

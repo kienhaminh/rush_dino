@@ -59,6 +59,13 @@ const AGENTS: &[AgentSpec] = &[
         credential_files: &[".local/share/opencode/auth.json"],
         keychain_services: &[],
     },
+    AgentSpec {
+        id: "pi",
+        name: "Pi",
+        binaries: &["pi"],
+        credential_files: &[".pi/agent/auth.json"],
+        keychain_services: &[],
+    },
 ];
 
 const SYSTEM_BIN_DIRS: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin"];

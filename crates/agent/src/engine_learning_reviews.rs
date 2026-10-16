@@ -16,7 +16,6 @@ use uuid::Uuid;
 use crate::{
     learning_review_store::{cached_review, save_review},
     learning_reviews::{LearningReview, LearningScope},
-    spend::{Origin, SpendScope},
     tracing::{Attribution, ModelIdentity, Purpose, SpanKind, SpanStart, TraceContext},
 };
 
@@ -141,12 +140,8 @@ impl crate::engine::AgentEngine {
                 Duration::from_secs(60),
                 crate::tracing::scope::within(
                     Some(&trace),
-                    crate::spend::scoped(
-                        SpendScope::new(
-                            self.spend.clone(),
-                            Origin::LearningReview,
-                            project.map(str::to_owned),
-                        ),
+                    crate::safety::guarded::killable(
+                        self.safety.kill_switch.clone(),
                         crate::tracing::traced::chat(
                             &self.provider,
                             request,

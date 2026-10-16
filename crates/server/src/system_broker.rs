@@ -19,6 +19,7 @@ pub struct LocalSystemBroker {
     commands: Option<Arc<crate::commands::CommandService>>,
     safety: Arc<rushdino_agent::safety::Safety>,
     coding_agents: CodingAgentProbe,
+    coding_agent_home: PathBuf,
     antigravity_active: tokio::sync::Mutex<()>,
     codex_images: Option<Arc<crate::codex_image_service::CodexImageService>>,
 }
@@ -36,13 +37,15 @@ impl LocalSystemBroker {
             commands: None,
             safety,
             coding_agents: CodingAgentProbe::from_config(&Default::default()),
+            coding_agent_home: rushdino_common::init::canonical_home_dir(),
             codex_images: None,
             antigravity_active: tokio::sync::Mutex::new(()),
         }
     }
 
-    pub(crate) fn with_coding_agents(mut self, probe: CodingAgentProbe) -> Self {
+    pub(crate) fn with_coding_agents(mut self, probe: CodingAgentProbe, home: PathBuf) -> Self {
         self.coding_agents = probe;
+        self.coding_agent_home = home;
         self
     }
 
@@ -127,6 +130,17 @@ impl SystemBroker for LocalSystemBroker {
             .graph_tool(context, args)
             .await
     }
+    async fn task(
+        &self,
+        context: rushdino_agent::WorkflowToolContext,
+        args: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        self.work
+            .as_ref()
+            .ok_or_else(|| AppError::Agent("task service unavailable".into()))?
+            .task_tool(context, args)
+            .await
+    }
     async fn command(
         &self,
         context: rushdino_agent::CommandCallContext,
@@ -207,7 +221,33 @@ impl SystemBroker for LocalSystemBroker {
     async fn run_coding_agent(&self, task: CodingAgentTask) -> Result<CodingAgentOutcome> {
         self.refuse_command_task(task.run_id.as_deref(), "coding_agent")
             .await?;
-        let run = coding_agents::run(&self.coding_agents, &task);
+        let run = coding_agents::run(&self.coding_agents, &task, &self.coding_agent_home);
+        self.safety.kill_switch.guard(run).await
+    }
+
+    async fn run_workflow_coding_agent(
+        &self,
+        task: CodingAgentTask,
+        workflow_id: String,
+        attempt_id: String,
+    ) -> Result<CodingAgentOutcome> {
+        let commands = self
+            .commands
+            .as_ref()
+            .ok_or_else(|| AppError::Validation("Command runtime unavailable.".into()))?;
+        let run_id = task
+            .run_id
+            .as_deref()
+            .ok_or_else(|| AppError::Validation("Workflow command binding is required.".into()))?;
+        if !commands
+            .workflow_coding_binding(run_id, &workflow_id, &attempt_id)
+            .await?
+        {
+            return Err(AppError::Validation(
+                "Coding-agent request has no active Workflow binding.".into(),
+            ));
+        }
+        let run = coding_agents::run(&self.coding_agents, &task, &self.coding_agent_home);
         self.safety.kill_switch.guard(run).await
     }
 

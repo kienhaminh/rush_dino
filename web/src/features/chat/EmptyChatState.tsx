@@ -58,20 +58,20 @@ export function EmptyChatState({
   };
 
   return (
-    <Empty className="chat-empty h-full gap-6 border-0">
+    <Empty className="chat-empty gap-6 border-0">
       <EmptyHeader>
         <EmptyMedia>
-          <MascotAvatar size={compact ? 56 : 88} />
+          <MascotAvatar size={compact ? 56 : 72} />
         </EmptyMedia>
-        <EmptyTitle className="text-[26px] font-semibold">
-          {greeting}
+        <EmptyTitle>
+          <h2>{greeting}</h2>
         </EmptyTitle>
         <EmptyDescription className="text-[15px] text-foreground">
           What can I help you with today?
         </EmptyDescription>
         {!compact && (
           <EmptyDescription>
-            Pick a suggestion or choose a provider and model in the composer.
+            Choose a suggestion to get started, or write your own request.
           </EmptyDescription>
         )}
       </EmptyHeader>
@@ -80,15 +80,12 @@ export function EmptyChatState({
           <Button
             key={prompt}
             variant="outline"
-            className="h-auto min-h-[38px] w-full justify-start whitespace-normal bg-muted px-3 py-2 text-left font-normal shadow-none"
+            className="chat-starter"
             onClick={() => onPick(prompt)}
           >
             <Icon data-icon="inline-start" />
             <span>{prompt}</span>
-            <ArrowUpLeft
-              data-icon="inline-end"
-              className="ml-auto opacity-0 group-hover/button:opacity-100"
-            />
+            <ArrowUpLeft data-icon="inline-end" className="ml-auto" />
           </Button>
         ))}
         <Button variant="ghost" onClick={handleShuffle}>

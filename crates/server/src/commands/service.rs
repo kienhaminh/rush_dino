@@ -1,13 +1,13 @@
 //! The command service: its parts, startup recovery and the agent principal.
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 use rushdino_common::commands::Catalog;
 use sqlx::Row;
 
 use super::{
     artifact, catalog_commands, events, files, machine, process, reconciliation, script,
-    system_commands, task, verify, workspace, ArtifactStore, Backends, Caller, CommandHandler,
-    Observations, Registry, TaskStore, AGENT_CAPABILITIES,
+    system_commands, task, verify, workflow, workspace, ArtifactStore, Backends, Caller,
+    CommandHandler, Observations, Registry, TaskStore, AGENT_CAPABILITIES,
 };
 
 /// Runtime facts the system commands report.
@@ -36,6 +36,9 @@ pub struct CommandService {
     pub(super) processes: Arc<process::ProcessService>,
     pub(super) observations: Observations,
     pub(super) notices: tokio::sync::broadcast::Sender<events::EventNotice>,
+    pub(super) workflow_broker: std::sync::OnceLock<rushdino_agent::SharedSystemBroker>,
+    pub(super) workflow_cancellations:
+        Arc<std::sync::Mutex<HashMap<String, tokio::sync::watch::Sender<bool>>>>,
 }
 
 impl CommandService {
@@ -73,6 +76,7 @@ impl CommandService {
             Arc::new(workspace::integrate::Integrate),
             Arc::new(process::commands::Launch),
             Arc::new(script::commands::Script),
+            Arc::new(workflow::CodingAgentRun),
             Arc::new(process::commands::Get),
             Arc::new(process::commands::Wait),
             Arc::new(process::commands::Input),
@@ -94,6 +98,19 @@ impl CommandService {
             processes: Arc::new(processes),
             observations: Observations::default(),
             notices: tokio::sync::broadcast::channel(256).0,
+            workflow_broker: std::sync::OnceLock::new(),
+            workflow_cancellations: Arc::new(std::sync::Mutex::new(HashMap::new())),
+        })
+    }
+
+    /// Attaches the broker used for coding-agent calls admitted by a
+    /// workflow-bound command task.
+    pub(crate) fn set_workflow_broker(
+        &self,
+        broker: rushdino_agent::SharedSystemBroker,
+    ) -> rushdino_common::Result<()> {
+        self.workflow_broker.set(broker).map_err(|_| {
+            rushdino_common::AppError::Agent("workflow broker is already attached".to_owned())
         })
     }
 
@@ -112,6 +129,9 @@ impl CommandService {
             Err(error) => tracing::error!(%error, "task credentials were not revoked"),
         }
         self.processes.recover().await;
+        if let Err(error) = self.recover_workflow_scripts().await {
+            tracing::error!(%error, "workflow script bindings were not fully recovered");
+        }
         self.start_stop_sweeper();
         self.start_recovery_pins();
     }

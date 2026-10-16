@@ -510,7 +510,12 @@ async fn wait_for_update_terminal(home: &Path, update_id: i64) -> String {
             .fetch_optional(&pool)
             .await
             .expect("read Telegram feedback update state");
-            state.filter(|state| !matches!(state.as_str(), "received" | "dispatching" | "running"))
+            state.filter(|state| {
+                !matches!(
+                    state.as_str(),
+                    "received" | "observing" | "dispatching" | "running"
+                )
+            })
         },
     )
     .await

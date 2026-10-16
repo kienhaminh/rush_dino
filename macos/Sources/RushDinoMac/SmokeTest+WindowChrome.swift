@@ -119,7 +119,7 @@ func windowChromeRoundTrip() async throws {
     let evidence: [String: Any] = [
         "keyboardFocus": true, "searchFocusCycles": 10, "searchPreservedMainDraft": true, "resize": true, "zoomRoundTrip": true,
         "fullscreenRoundTrip": true, "minimizeRoundTrip": true, "close": true,
-        "mockGeometry": ["windowRadius": 16, "panelRadius": 12, "trafficLightDiameter": 12,
+        "mockGeometry": ["windowRadius": 16, "panelRadius": 16, "trafficLightDiameter": 12,
                          "trafficLightCenterY": 22, "expandedToggleCenterX": 209,
                          "collapsedToggleCenterX": 101, "collapsedSearchCenterX": 133],
         "replay": "RUSHDINO_WINDOW_CHROME_ARTIFACT_DIR=\"$PWD/dist/window-chrome\" RUSHDINO_SKIP_RUST=1 ./scripts/build-and-run.sh smoke",

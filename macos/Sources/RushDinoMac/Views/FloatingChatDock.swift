@@ -8,6 +8,8 @@ import SwiftUI
 struct FloatingChatDock: View {
     @Bindable var store: AppStore
     @FocusState private var inputFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
 
     private static let widthRange: ClosedRange<CGFloat> = 340...760
     private static let heightRange: ClosedRange<CGFloat> = 240...760
@@ -30,8 +32,8 @@ struct FloatingChatDock: View {
             }
         }
         .padding(16)
-        .animation(.easeInOut(duration: 0.2), value: open)
-        .animation(.easeInOut(duration: 0.2), value: store.dockCollapsed)
+        .animation(controlMotion(reduceMotion, 0.2), value: open)
+        .animation(controlMotion(reduceMotion, 0.2), value: store.dockCollapsed)
     }
 
     private var panel: some View {
@@ -47,17 +49,10 @@ struct FloatingChatDock: View {
                 }
         }
         .frame(width: store.dockWidth, height: open ? store.dockHeight : Self.barHeight, alignment: .bottom)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 26))
-        .overlay(alignment: .top) {
-            if open && !store.messages.isEmpty {
-                ChatMascotBadge(compact: true)
-                    .padding(.top, 2)
-                    .allowsHitTesting(false)
-            }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 26))
-        .overlay(RoundedRectangle(cornerRadius: 26).strokeBorder(Theme.border))
-        .shadow(color: .black.opacity(open ? 0.13 : 0.09), radius: open ? 24 : 16, y: open ? 18 : 12)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.lg))
+        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.lg))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.lg).strokeBorder(Theme.border))
+        .shadow(color: colorScheme == .light ? Theme.text.opacity(0.07) : .clear, radius: 16, y: 4)
         .overlay { if open { grips } }
         .onKeyPress(.escape) {
             guard open else { return .ignored }
@@ -76,6 +71,9 @@ struct FloatingChatDock: View {
             .buttonStyle(.circleGhost(diameter: 28))
             .hoverHint("Minimize to button")
             .accessibilityLabel("Minimize to button")
+            Spacer(minLength: 8)
+            Text(Mascot.name)
+                .font(.system(size: Theme.secondary, weight: .semibold))
             Spacer(minLength: 8)
             Button { store.openMainChat() } label: {
                 Image(systemName: "arrow.up.left.and.arrow.down.right").font(.system(size: 12))
@@ -104,6 +102,7 @@ struct FloatingChatDock: View {
                 .textFieldStyle(.plain)
                 .font(.system(size: 14))
                 .focused($inputFocused)
+                .accessibilityLabel("Message RushDino")
                 .onSubmit(send)
                 .frame(maxHeight: .infinity)
                 .onChange(of: inputFocused) { _, focused in
@@ -142,7 +141,7 @@ struct FloatingChatDock: View {
         .buttonStyle(.circleGhost(diameter: 48))
         .background(Theme.surface, in: Circle())
         .overlay(Circle().strokeBorder(Theme.border))
-        .shadow(color: .black.opacity(0.12), radius: 14, y: 10)
+        .shadow(color: colorScheme == .light ? Theme.text.opacity(0.07) : .clear, radius: 16, y: 4)
         .accessibilityLabel("Open chat")
     }
 

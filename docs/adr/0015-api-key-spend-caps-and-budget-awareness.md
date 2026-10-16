@@ -1,6 +1,6 @@
 # Spend caps for API keys, and agents that watch their budget
 
-Status: accepted
+Status: superseded by ADR 0033, which removes the spend caps and the spend ledger.
 
 ## Context
 

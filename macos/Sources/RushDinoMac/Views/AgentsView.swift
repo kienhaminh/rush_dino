@@ -82,9 +82,12 @@ struct AgentsView: View {
 
     private var bar: some View {
         HStack(spacing: 10) {
-            Text(summaryLine)
-                .font(.system(size: 12.5))
-                .foregroundStyle(Theme.textSubtle)
+            VStack(alignment: .leading, spacing: 4) {
+                PageTitle(text: Destination.agents.title)
+                Text(summaryLine)
+                    .font(.system(size: Theme.secondary))
+                    .foregroundStyle(Theme.textMuted)
+            }
             Spacer(minLength: 12)
             HerdViewModePicker(selection: $viewMode)
             Button { Task { await store.loadAgents() } } label: {
@@ -101,18 +104,14 @@ struct AgentsView: View {
             }
             .buttonStyle(.primary)
         }
-        .padding(.top, 2)
-        .padding(.bottom, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 24)
     }
 
     private func group(_ title: String, _ agents: [AgentSummary]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text(title).fontWeight(.semibold).foregroundStyle(Theme.textMuted)
-                Text("\(agents.count)").foregroundStyle(Theme.textSubtle)
-            }
-            .font(.system(size: 12))
-            .accessibilityAddTraits(.isHeader)
+            SectionTitle(text: title, size: .panel, count: agents.count)
+                .accessibilityAddTraits(.isHeader)
             if viewMode == .grid {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 250), spacing: 12)], spacing: 12) {
                     ForEach(agents) { member($0) }
@@ -124,9 +123,9 @@ struct AgentsView: View {
                         if agent.id != agents.last?.id { Rectangle().fill(Theme.border).frame(height: 1) }
                     }
                 }
-                .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.lg))
-                .overlay(RoundedRectangle(cornerRadius: Theme.Radius.lg).strokeBorder(Theme.border))
-                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.lg))
+                .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
+                .overlay(RoundedRectangle(cornerRadius: Theme.Radius.md).strokeBorder(Theme.border))
+                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.md))
             }
         }
         .padding(.top, 2)

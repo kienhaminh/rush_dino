@@ -2,7 +2,7 @@ use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{AppError, Result};
+use crate::{panel::PanelDocument, AppError, Result};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -29,6 +29,9 @@ pub enum RichContentBlock {
     Image {
         url: String,
         alt: Option<String>,
+    },
+    Openui {
+        panel: PanelDocument,
     },
     LinkButtons {
         items: Vec<LinkTarget>,
@@ -77,6 +80,12 @@ impl RichContent {
         if markdown.is_empty() {
             return Self::plain_text(String::new());
         }
+        // A JSON reply is data, not Markdown: rendering it would drop escapes and emphasis marks.
+        if markdown.starts_with(['{', '['])
+            && serde_json::from_str::<serde::de::IgnoredAny>(&markdown).is_ok()
+        {
+            return Self::plain_text(markdown);
+        }
 
         let blocks = parse_blocks(&markdown);
         let fallback_text = render_blocks_as_plain_text(&blocks);
@@ -124,6 +133,7 @@ impl RichContent {
                 RichContentBlock::Image { url, .. } => {
                     validate_http_url(url)?;
                 }
+                RichContentBlock::Openui { panel } => panel.validate()?,
                 RichContentBlock::LinkButtons { items } => {
                     validate_link_targets(items, true)?;
                     if items.len() > 3 {
@@ -375,6 +385,7 @@ fn render_plain_text_block(block: &RichContentBlock) -> String {
             .as_ref()
             .map(|text| format!("{text}: {url}"))
             .unwrap_or_else(|| url.clone()),
+        RichContentBlock::Openui { panel } => panel.fallback_text.clone(),
         RichContentBlock::LinkButtons { items } => items
             .iter()
             .map(|item| format!("{}: {}", item.label, item.url))
@@ -425,3 +436,7 @@ fn is_image_url(url: &str) -> bool {
             .iter()
             .any(|suffix| normalized.ends_with(suffix))
 }
+
+#[cfg(test)]
+#[path = "rich_content_tests.rs"]
+mod tests;

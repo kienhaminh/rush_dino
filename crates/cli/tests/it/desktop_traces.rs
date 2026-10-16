@@ -542,7 +542,9 @@ async fn desktop_inspects_nested_executions_and_their_evidence() {
     let mut socket = desktop_socket(port).await;
 
     // --- A09 through the agent: one tool call, a failed child caught by the script.
-    let shell = format!("echo key={PROVIDER_KEY}; echo boom >&2; exit 3");
+    std::fs::write(project.join("canary.txt"), format!("key={PROVIDER_KEY}\n"))
+        .expect("controlled output-redaction canary");
+    let shell = "cat canary.txt; echo boom >&2; exit 3";
     let objective = json!([
         {"tool": "command", "arguments": {"commandId": "exec.script", "contractVersion": 1,
             "requestId": "agent-a09",

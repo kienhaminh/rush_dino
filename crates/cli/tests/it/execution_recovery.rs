@@ -29,8 +29,7 @@
 //!   member may act, or reports the task succeeded;
 //! - a repeated reconcile is applied twice, a stale version or a changed
 //!   payload under a used request ID is accepted;
-//! - recovery artifacts expire while their recovery is open, or task spend
-//!   held for an interrupted run drops to zero;
+//! - recovery artifacts expire while their recovery is open;
 //! - an unrelated process or another task's domain is touched by recovery;
 //! - credentials appear in evidence.
 use crate::support;
@@ -147,11 +146,11 @@ const CHECKS: [&str; 13] = [
     "A15 a run rolled back before queue entry is failed at restart, never replayed, one task and run",
     "A29 only the operator reconciles; success needs an authenticated clean exit; no relaunch",
     "A29 replay, changed payload and stale versions; abandon keeps holds while a member may act",
-    "A29 recovery evidence pinned until confirmed stop; held task spend unchanged; tasks await the agent",
+    "A29 recovery evidence pinned until confirmed stop; tasks await the agent",
 ];
 
 /// Counts completions per task; a run whose objective holds `HANG` never
-/// gets an answer, so its spend stays reserved when the server goes away.
+/// gets an answer, so its run is still in flight when the server goes away.
 #[derive(Clone, Default)]
 struct Llm {
     calls: Arc<Mutex<Vec<String>>>,
@@ -509,21 +508,6 @@ async fn stdout_size(http: &Http, id: &str) -> u64 {
         .unwrap()
 }
 
-async fn spend(db: &SqlitePool, task: &str) -> Vec<Value> {
-    sqlx::query_scalar::<_, String>(
-        "SELECT json_object('status', status, 'estimatedCost', estimated_cost_micro_usd, \
-         'estimatedTokens', estimated_tokens, 'actualCost', actual_cost_micro_usd) \
-         FROM spend_ledger WHERE origin = 'task' AND source_id = ? ORDER BY created_at",
-    )
-    .bind(task)
-    .fetch_all(db)
-    .await
-    .unwrap()
-    .into_iter()
-    .map(|r| serde_json::from_str(&r).unwrap())
-    .collect()
-}
-
 async fn restart(home: &Path) -> IsolatedServer {
     let config = AppConfig::load_from_path(&home.join("config.toml")).unwrap();
     start_isolated_server(home, config).await
@@ -757,14 +741,6 @@ async fn interrupted_executions_recover_and_reconcile_without_replay() {
     assert_eq!(t7_done["data"]["state"], "succeeded", "{t7_done}");
     let t7_effect = tick_file(&out, "t7", "once");
     assert_eq!(lines(&t7_effect), 1);
-    let started_at = Instant::now();
-    while spend(&db, &t7.task.id).await.is_empty() {
-        assert!(
-            started_at.elapsed() < Duration::from_secs(10),
-            "no task spend was reserved"
-        );
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
 
     let t10 = fresh("observation lost", "idle").await;
     wait_run(&http, &t10.task.run).await;
@@ -792,8 +768,6 @@ async fn interrupted_executions_recover_and_reconcile_without_replay() {
         tokens.push(kept.task.token.clone());
     }
     let adopt_stdout_before = stdout_size(&t1.task.http(port), &adopt).await;
-    let spend_before = spend(&db, &t7.task.id).await;
-    ev.record("cost.before-crash", "db", json!(spend_before));
 
     // Launched last, so its deadline passes only while nothing RushDino runs.
     let t3 = fresh("deadline", "idle").await;
@@ -1535,30 +1509,14 @@ async fn interrupted_executions_recover_and_reconcile_without_replay() {
     .await
     .unwrap();
     assert!(released.is_some(), "settled recovery keeps its pin open");
-    let spend_after = spend(&db, &t7.task.id).await;
     ev.record(
         "cost.after-reconcile",
         "db",
-        json!({"before": spend_before, "after": spend_after, "recorded": data["cost"]}),
+        json!({"recorded": data["cost"]}),
     );
-    assert_eq!(spend_after.len(), spend_before.len());
-    for (before, after) in spend_before.iter().zip(&spend_after) {
-        assert!(
-            ["reserved", "unknown"].contains(&after["status"].as_str().unwrap()),
-            "{after}"
-        );
-        assert_eq!(
-            before["estimatedCost"], after["estimatedCost"],
-            "held spend changed"
-        );
-        assert_eq!(
-            after["actualCost"],
-            Value::Null,
-            "missing usage settled as zero"
-        );
-    }
-    assert!(
-        data["cost"]["heldReservations"].as_u64().unwrap() >= 1,
+    assert_eq!(
+        data["cost"],
+        json!({"processUsage": "not metered"}),
         "{first}"
     );
 

@@ -167,7 +167,18 @@ impl ProviderService {
         }
     }
 
-    /// Subscription/OAuth auth: calls cost nothing per call, so no spend cap applies.
+    /// Stable provider name recorded with traces, usage and run snapshots.
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Ollama(_) => "ollama",
+            Self::OpenAI(_) => "openai",
+            Self::OpenRouter(_) => "openrouter",
+            Self::Anthropic(_) => "anthropic",
+            Self::OpenCode(_) => "opencode",
+        }
+    }
+
+    /// Subscription/OAuth auth: calls cost nothing per call.
     pub fn subscription_auth(&self) -> bool {
         match self {
             Self::Ollama(_) => false,

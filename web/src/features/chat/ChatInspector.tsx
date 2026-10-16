@@ -1,268 +1,243 @@
-import { useIsMobile } from "@/hooks/use-mobile";
+import { useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
-import { Field, FieldLabel, FieldGroup } from "@/components/ui/field";
+import {
+  Accordion,
+  AccordionItem,
+  AccordionTrigger,
+  AccordionContent,
+} from "@/components/ui/accordion";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
-import { Progress } from "@/components/ui/progress";
-import { Separator } from "@/components/ui/separator";
-import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { QuietIcon } from "@/components/QuietIcon";
-import { request } from "../../lib/http";
-import { Modal } from "../../components/Modal";
-import { AsyncContent, ErrorNotice } from "../../components/AsyncContent";
+import { AsyncContent } from "@/components/AsyncContent";
+import { request } from "@/lib/http";
 import { HostActivity } from "./HostActivity";
-import type { ProviderProfile } from "../settings/api";
+import { ContextWindow } from "./ContextWindow";
+import { BackgroundWorkDialog } from "../background-work/BackgroundWorkDialog";
+import type { Conversation } from "./api";
 
-type LimitsToday = {
-  spentUsd: number;
-  caps: { scope: string; capUsd: number | null }[];
+type Connector = {
+  name: string;
+  status: { kind: "connecting" | "connected" | "error"; message?: string };
+  tool_count: number;
 };
-type CoreFile = { name: string; content: string; exists: boolean };
-type SoulMemoryResponse = { soul: CoreFile; identityFiles: CoreFile[] };
-const identityKey = ["system", "soul-memory"];
-const identityFiles = [
-  { label: "Soul", file: "SOUL.md" },
-  { label: "Identity", file: "IDENTITY.md" },
-  { label: "Instructions", file: "AGENTS.md" },
-  { label: "About you", file: "USER.md" },
-];
+type BackgroundRun = {
+  id: string;
+  title: string;
+  state: string;
+  sessionId: string | null;
+};
+const activeStates = new Set([
+  "queued",
+  "running",
+  "awaiting_approval",
+  "awaiting_input",
+  "blocked",
+]);
 
-function IdentityEditor({
-  file,
-  onClose,
+function Stack({
+  id,
+  title,
+  summary,
+  children,
 }: {
-  file: CoreFile;
-  onClose: () => void;
+  id: string;
+  title: string;
+  summary?: string;
+  children: ReactNode;
 }) {
-  const [content, setContent] = useState(file.content);
-  const client = useQueryClient();
-  const save = useMutation({
-    mutationFn: () =>
-      request("/api/system/soul-memory/file", {
-        method: "PATCH",
-        body: { filename: file.name, content },
-      }),
-    onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: identityKey });
-      onClose();
-    },
-  });
   return (
-    <Modal title={file.name} busy={save.isPending} onClose={onClose}>
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          save.mutate();
-        }}
-      >
-        <FieldGroup>
-          <Field>
-            <FieldLabel htmlFor="identity-content">Instructions</FieldLabel>
-            <Textarea
-              id="identity-content"
-              name="content"
-              rows={16}
-              value={content}
-              onChange={(event) => setContent(event.target.value)}
-              disabled={save.isPending}
-              autoFocus
-            />
-          </Field>
-        </FieldGroup>
-        <ErrorNotice error={save.error} />
-        <div className="mt-4 flex justify-end gap-2">
-          <Button type="button" onClick={onClose} disabled={save.isPending}>
-            Cancel
-          </Button>
-          <Button
-            type="submit"
-            disabled={save.isPending || content === file.content}
-          >
-            {save.isPending ? "Saving…" : "Save file"}
-          </Button>
-        </div>
-      </form>
-    </Modal>
+    <AccordionItem value={id} className="runtime-status-stack">
+      <AccordionTrigger aria-label={title}>
+        <span>{title}</span>
+        {summary && <small>{summary}</small>}
+      </AccordionTrigger>
+      <AccordionContent>{children}</AccordionContent>
+    </AccordionItem>
   );
 }
 
 export function ChatInspector({
   open,
-  activeProfile,
-  activeModel,
-  onOpenModelPicker,
+  isMobile,
+  conversation,
   onClose,
 }: {
   open: boolean;
-  activeProfile?: ProviderProfile;
-  activeModel: string;
-  onOpenModelPicker: () => void;
+  isMobile: boolean;
+  conversation?: Conversation;
   onClose: () => void;
 }) {
-  const isMobile = useIsMobile(1024);
-  const [editing, setEditing] = useState<CoreFile | null>(null);
-  const limits = useQuery({
-    queryKey: ["limits", "today"],
+  const [expanded, setExpanded] = useState<string[]>(["context"]);
+  const [backgroundOpen, setBackgroundOpen] = useState(false);
+  const runs = useQuery({
+    queryKey: ["background-runs"],
     queryFn: ({ signal }) =>
-      request<LimitsToday>("/api/limits/today", { signal }),
-    refetchInterval: 30000,
+      request<{ items: BackgroundRun[] }>("/api/background-runs", { signal }),
+    enabled: open,
+    refetchInterval: open ? 5000 : false,
+    refetchIntervalInBackground: false,
   });
-  const identity = useQuery({
-    queryKey: identityKey,
+  const connectors = useQuery({
+    queryKey: ["mcp", "status"],
     queryFn: ({ signal }) =>
-      request<SoulMemoryResponse>("/api/system/soul-memory", { signal }),
-    staleTime: 60000,
+      request<Connector[]>("/api/mcp/status", { signal }),
+    enabled: open,
+    refetchInterval: open ? 10000 : false,
+    refetchIntervalInBackground: false,
   });
-  const cap = limits.data?.caps.find((item) => item.scope === "global")?.capUsd;
-  const files = identity.data
-    ? [identity.data.soul, ...identity.data.identityFiles]
-    : [];
+  const active =
+    runs.data?.items.filter((run) => activeStates.has(run.state)) ?? [];
+  const sessions = new Set(
+    active.flatMap((run) => (run.sessionId ? [run.sessionId] : [])),
+  ).size;
+  const connected = connectors.data?.filter(
+    (item) => item.status.kind === "connected",
+  ).length;
   const content = (
-    <>
-      {" "}
-      <header className="dino-inspector-header">
-        {isMobile ? (
-          <SheetTitle className="text-sm font-semibold">
-            Dino settings
-          </SheetTitle>
-        ) : (
-          <h2 className="text-sm font-semibold">Dino settings</h2>
-        )}
-        {isMobile && (
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label="Close Dino settings"
-            onClick={onClose}
-          >
-            <QuietIcon name="close" size={15} />
-          </Button>
-        )}
-      </header>
-      <div className="dino-inspector-body flex min-h-0 flex-1 flex-col overflow-y-auto">
-        <section className="flex flex-col gap-2">
-          <div className="text-sm text-muted-foreground">Model</div>
-          <div className="flex items-center justify-between gap-2">
-            <b>
-              {activeModel ||
-                activeProfile?.default_model ||
-                "Provider default"}
-            </b>
-            <Button variant="ghost" size="sm" onClick={onOpenModelPicker}>
-              Change
-            </Button>
-          </div>
-          <div className="text-sm text-muted-foreground">
-            {activeProfile
-              ? `${activeProfile.name} · ${activeProfile.auth_method === "oauth" ? "OAuth" : activeProfile.provider_kind === "ollama" ? "Local" : "API key"}`
-              : "Automatic provider"}
-          </div>
-        </section>
-        <Separator />
-        <section className="flex flex-col gap-2">
-          <div className="text-sm text-muted-foreground">Identity</div>
-          <AsyncContent
-            pending={identity.isPending}
-            error={identity.error}
-            retry={identity.refetch}
-          >
-            <div className="grid grid-cols-2 gap-2">
-              {identityFiles.map((item) => {
-                const file = files.find((entry) => entry.name === item.file);
-                return (
-                  <Button
-                    key={item.file}
-                    variant="outline"
-                    className="h-11 min-w-0 justify-between gap-2 bg-muted/20 px-2.5 text-xs"
-                    aria-label={`Edit ${item.label}`}
-                    title={`Edit ${item.label}`}
-                    disabled={!file}
-                    onClick={() => file && setEditing(file)}
-                  >
-                    <span>{item.label}</span>
-                    <QuietIcon
-                      name="pen"
-                      size={14}
-                      className="size-3.5 text-muted-foreground"
-                    />
-                  </Button>
-                );
-              })}
-            </div>
-          </AsyncContent>
-        </section>
-        <Separator />
-        <section className="flex flex-col gap-2">
-          <div className="text-sm text-muted-foreground">Spend today</div>
-          <AsyncContent
-            pending={limits.isPending}
-            error={limits.error}
-            retry={limits.refetch}
-          >
-            {limits.data && (
-              <>
-                <div className="flex items-center justify-between gap-2">
-                  <b>
-                    ${limits.data.spentUsd.toFixed(2)}
-                    {cap != null ? ` / $${cap.toFixed(2)}` : ""}
-                  </b>
-                </div>
-                {cap != null && (
-                  <Progress
-                    aria-label="Daily spending"
-                    value={
-                      cap > 0
-                        ? Math.min((limits.data.spentUsd / cap) * 100, 100)
-                        : 100
-                    }
-                  />
-                )}
-                <div className="text-sm text-muted-foreground">
-                  {cap == null
-                    ? "No daily cap"
-                    : cap === 0
-                      ? "API-key calls paused"
-                      : "Daily cap"}{" "}
-                  · API-key calls only
-                </div>
-              </>
-            )}
-          </AsyncContent>
-        </section>
-        <Separator />
-        <HostActivity open={open} />
-      </div>
-      {editing && (
-        <IdentityEditor file={editing} onClose={() => setEditing(null)} />
-      )}
-    </>
-  );
-  if (!isMobile)
-    return (
-      <aside
-        aria-label="Dino settings"
-        aria-hidden={!open}
-        inert={!open}
-        data-open={open}
-        className="dino-inspector"
+    <ScrollArea
+      className="min-h-0 flex-1 overflow-hidden"
+      viewportProps={{ "aria-label": "Runtime status sections" }}
+    >
+      <Accordion
+        multiple
+        value={expanded}
+        onValueChange={setExpanded}
+        className="runtime-status-stacks"
       >
-        <div className="dino-inspector-content">{content}</div>
-      </aside>
+        <Stack id="context" title="Context">
+          <ContextWindow
+            conversation={conversation}
+            enabled={open && expanded.includes("context")}
+          />
+        </Stack>
+        <Stack
+          id="tasks"
+          title="Running tasks"
+          summary={
+            runs.data
+              ? `${active.length} tasks · ${sessions} sessions`
+              : undefined
+          }
+        >
+          <AsyncContent
+            pending={runs.isPending}
+            error={runs.error}
+            retry={runs.refetch}
+          >
+            {!active.length && (
+              <p className="runtime-note">No active tasks or sessions.</p>
+            )}
+            {active.map((run) => (
+              <button
+                className="runtime-task"
+                key={run.id}
+                onClick={() => setBackgroundOpen(true)}
+              >
+                <span className="runtime-task-name">
+                  {run.title || "Background task"}
+                </span>
+                <span>{run.state.replaceAll("_", " ")}</span>
+              </button>
+            ))}
+          </AsyncContent>
+          <Button
+            size="xs"
+            variant="ghost"
+            onClick={() => setBackgroundOpen(true)}
+          >
+            View all tasks and sessions
+          </Button>
+        </Stack>
+        <Stack
+          id="connectors"
+          title="Connectors"
+          summary={
+            connected === undefined ? undefined : `${connected} connected`
+          }
+        >
+          <AsyncContent
+            pending={connectors.isPending}
+            error={connectors.error}
+            retry={connectors.refetch}
+          >
+            {!connectors.data?.length && (
+              <p className="runtime-note">No MCP connectors configured.</p>
+            )}
+            {connectors.data?.map((item) => (
+              <div className="runtime-connector" key={item.name}>
+                <span
+                  className={`runtime-dot ${item.status.kind}`}
+                  aria-hidden="true"
+                />
+                <span>
+                  {item.name}
+                  <small>{item.tool_count} tools</small>
+                </span>
+                <span title={item.status.message}>
+                  {item.status.kind === "error"
+                    ? "Unavailable"
+                    : item.status.kind === "connected"
+                      ? "Connected"
+                      : "Connecting…"}
+                </span>
+              </div>
+            ))}
+          </AsyncContent>
+        </Stack>
+        <Stack id="activity" title="Activity Monitor">
+          <HostActivity open={open && expanded.includes("activity")} />
+        </Stack>
+      </Accordion>
+    </ScrollArea>
+  );
+  const dialog = backgroundOpen && (
+    <BackgroundWorkDialog onClose={() => setBackgroundOpen(false)} />
+  );
+  if (isMobile)
+    return (
+      <>
+        <Sheet
+          open={open}
+          onOpenChange={(value) => {
+            if (!value) onClose();
+          }}
+        >
+          <SheetContent
+            id="chat-runtime-status"
+            className="runtime-status-sheet flex flex-col gap-2"
+            showCloseButton={false}
+          >
+            <div className="flex items-center justify-between">
+              <SheetTitle className="text-sm">Runtime status</SheetTitle>
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label="Close runtime status"
+                onClick={onClose}
+              >
+                <QuietIcon name="close" />
+              </Button>
+            </div>
+            {content}
+          </SheetContent>
+        </Sheet>
+        {dialog}
+      </>
     );
   return (
-    <Sheet
-      open={open}
-      onOpenChange={(value) => {
-        if (!value) onClose();
-      }}
-    >
-      <SheetContent
-        showCloseButton={false}
-        className="flex w-[300px] flex-col gap-0 p-0"
-      >
-        {content}
-      </SheetContent>
-    </Sheet>
+    <>
+      {open && (
+        <aside
+          id="chat-runtime-status"
+          aria-label="Runtime status"
+          className="runtime-status"
+        >
+          {content}
+        </aside>
+      )}
+      {dialog}
+    </>
   );
 }

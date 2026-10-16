@@ -4,7 +4,8 @@ import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AsyncContent, EmptyState } from "../../components/AsyncContent";
 import { DetailRow, PageHeading } from "../../components/PageHeading";
@@ -15,6 +16,7 @@ import { ProviderRow } from "./ProviderRow";
 import { SettingsForm } from "./SettingsForm";
 import { ModelSelectionControl } from "./ModelSelectionControl";
 import { AppearanceControl } from "./AppearanceControl";
+import { IdentitySettings } from "./IdentitySettings";
 
 function SettingsGroup({
   title,
@@ -24,12 +26,14 @@ function SettingsGroup({
   children: ReactNode;
 }) {
   return (
-    <section className="flex flex-col gap-1.5">
-      <h2 className="px-1 text-sm font-semibold">{title}</h2>
-      <Card size="sm" className="gap-0 py-0">
-        <CardContent className="p-0">{children}</CardContent>
-      </Card>
-    </section>
+    <Card className="settings-group">
+      <CardHeader>
+        <CardTitle>
+          <h2>{title}</h2>
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="p-0">{children}</CardContent>
+    </Card>
   );
 }
 
@@ -46,16 +50,30 @@ export function SettingsPage() {
   });
   const [editing, setEditing] = useState<ProviderProfile | "new" | null>(null);
   return (
-    <div className="page settings-page">
-      <div className="mx-auto w-full max-w-[680px]">
+    <ScrollArea
+      className="min-h-0 flex-1 overflow-hidden"
+      viewportProps={{
+        "aria-label": "Settings",
+        className: "page settings-page",
+        role: "region",
+      }}
+    >
+      <div className="settings-column">
         <PageHeading
           title={providersView ? "Providers" : "General"}
           subtitle={
             providersView
               ? "Manage the AI providers available to your workspace."
-              : "Appearance, spending and your local server connection."
+              : "Appearance, runtime and your local server connection."
           }
-        />
+        >
+          {providersView ? (
+            <Button type="button" onClick={() => setEditing("new")}>
+              <Plus data-icon="inline-start" />
+              Add provider
+            </Button>
+          ) : null}
+        </PageHeading>
         <AsyncContent
           pending={config.isPending || profiles.isPending}
           error={config.error ?? profiles.error}
@@ -80,7 +98,10 @@ export function SettingsPage() {
                 });
               }}
             >
-              <TabsList aria-label="Settings sections" className="h-8">
+              <TabsList
+                aria-label="Settings sections"
+                className="settings-section-tabs h-8 md:hidden"
+              >
                 <TabsTrigger className="text-sm" value="general">
                   General
                 </TabsTrigger>
@@ -89,19 +110,9 @@ export function SettingsPage() {
                 </TabsTrigger>
               </TabsList>
               <TabsContent value="providers" className="flex flex-col gap-6">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <p className="text-sm text-muted-foreground">
-                    Choose a provider per message in Main.
-                  </p>
-                  <Button
-                    size="sm"
-                    type="button"
-                    onClick={() => setEditing("new")}
-                  >
-                    <Plus data-icon="inline-start" />
-                    Add provider
-                  </Button>
-                </div>
+                <p className="text-sm text-muted-foreground">
+                  Choose a provider and model for each message in Dino.
+                </p>
                 {[
                   {
                     label: "Subscriptions",
@@ -137,7 +148,11 @@ export function SettingsPage() {
                     title="No providers configured"
                     description="Add Ollama or an API provider to start chatting."
                   >
-                    <Button type="button" onClick={() => setEditing("new")}>
+                    <Button
+                      variant="outline"
+                      type="button"
+                      onClick={() => setEditing("new")}
+                    >
                       <Plus data-icon="inline-start" />
                       Add provider
                     </Button>
@@ -146,7 +161,7 @@ export function SettingsPage() {
               </TabsContent>
               <TabsContent value="general" className="flex flex-col gap-6">
                 <SettingsGroup title="Appearance">
-                  <div className="flex min-h-14 flex-wrap items-center justify-between gap-4 px-4 py-2.5">
+                  <div className="settings-control-row">
                     <div>
                       <strong className="font-medium">Theme</strong>
                       <p className="text-xs text-muted-foreground">
@@ -156,10 +171,13 @@ export function SettingsPage() {
                     <AppearanceControl />
                   </div>
                 </SettingsGroup>
+                <SettingsGroup title="Identity">
+                  <IdentitySettings />
+                </SettingsGroup>
                 <SettingsGroup title="Models">
                   <ModelSelectionControl config={config.data} />
                 </SettingsGroup>
-                <SettingsGroup title="Spend and runtime">
+                <SettingsGroup title="Runtime">
                   <SettingsForm config={config.data} />
                 </SettingsGroup>
                 <SettingsGroup title="Local server">
@@ -185,6 +203,6 @@ export function SettingsPage() {
           />
         ) : null}
       </div>
-    </div>
+    </ScrollArea>
   );
 }

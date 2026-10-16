@@ -13,8 +13,9 @@ import {
   RefreshCw,
   Search,
 } from "lucide-react";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import {
   InputGroup,
   InputGroupAddon,
@@ -68,6 +69,7 @@ function ProjectLibraryContent({
   const queryClient = useQueryClient();
   const [filter, setFilter] = useState<LibraryFilter>("all");
   const [search, setSearch] = useState("");
+  const [localLinkMessage, setLocalLinkMessage] = useState<string | null>(null);
   const [selectionState, setSelectionState] = useState<{
     initialSlug: string | undefined;
     selection: LibrarySelection | null;
@@ -180,6 +182,12 @@ function ProjectLibraryContent({
     (!specsQuery.data && specsQuery.isError) ||
     (!uploadsQuery.data && uploadsQuery.isError) ||
     (!documentsQuery.data && documentsQuery.isError);
+  const visibleCount =
+    visibleSpecs.length + visibleUploads.length + visibleDocuments.length;
+  const noResultsQuery =
+    needle && visibleCount === 0 && !missingQueryPending && !failedWithoutData
+      ? search.trim()
+      : null;
   const refreshList = () =>
     queryClient.invalidateQueries({
       queryKey: specKeys.list(projectId),
@@ -203,7 +211,12 @@ function ProjectLibraryContent({
     ]);
   };
   const setSelection = (next: LibrarySelection | null) => {
+    setLocalLinkMessage(null);
     setSelectionState({ initialSlug, selection: next });
+  };
+  const selectLinkedDocument = (document: ProjectDocument) => {
+    setSearch("");
+    setSelection({ kind: "document", key: documentKey(document) });
   };
   const closeSelection = () => {
     if (selection?.kind === "spec") onCloseSpec?.();
@@ -339,23 +352,40 @@ function ProjectLibraryContent({
           The scan reached its limit. Showing the documents found so far.
         </p>
       ) : null}
-      <div className="project-library-reader-layout">
-        <LibraryFolderTree
-          documents={visibleDocuments}
-          documentsPending={documentsQuery.isPending}
-          showDocuments={filter === "all" || filter === "files"}
-          specs={visibleSpecs}
-          uploads={visibleUploads}
-          selected={selection}
-          onSelect={setSelection}
-          filter={filter}
-          hasSearch={needle.length > 0}
-          specsPending={specsQuery.isPending}
-          uploadsPending={uploadsQuery.isPending}
-          specsUnavailable={!specsQuery.data && specsQuery.isError}
-          uploadsUnavailable={!uploadsQuery.data && uploadsQuery.isError}
-        />
+      <div
+        className={`project-library-reader-layout${visibleCount === 0 && !selection ? " is-empty" : ""}`}
+      >
+        {visibleCount > 0 || selection ? (
+          <LibraryFolderTree
+            documents={visibleDocuments}
+            documentsPending={documentsQuery.isPending}
+            showDocuments={filter === "all" || filter === "files"}
+            specs={visibleSpecs}
+            uploads={visibleUploads}
+            selected={selection}
+            onSelect={setSelection}
+            filter={filter}
+            hasSearch={needle.length > 0}
+            noResultsQuery={noResultsQuery}
+            specsPending={specsQuery.isPending}
+            uploadsPending={uploadsQuery.isPending}
+            specsUnavailable={!specsQuery.data && specsQuery.isError}
+            uploadsUnavailable={!uploadsQuery.data && uploadsQuery.isError}
+          />
+        ) : null}
         <div className="project-library-reader">
+          {localLinkMessage ? (
+            <p className="project-library-link-notice" role="status">
+              {localLinkMessage}
+            </p>
+          ) : null}
+          {noResultsQuery && selection ? (
+            <p className="project-library-link-notice" role="status">
+              No results for “{noResultsQuery}”. The current reader selection is
+              outside these results. Clear the search or choose a matching
+              result.
+            </p>
+          ) : null}
           {selection?.kind === "spec" ? (
             <SpecReviewPanel
               key={`${projectId}/${selection.key}`}
@@ -374,27 +404,34 @@ function ProjectLibraryContent({
           ) : selection?.kind === "document" ? (
             <ProjectDocumentReader
               document={selectedDocument}
+              documents={documents}
               query={documentContentQuery}
               pendingList={documentsQuery.isPending}
+              onSelectDocument={selectLinkedDocument}
+              onUnsupportedLocalLink={setLocalLinkMessage}
             />
           ) : noDataYet && anyPending ? (
             <LoadingLibrary />
           ) : (
-            <div className="project-library-empty-pane">
+            <div className="project-library-empty-pane" role="status">
               {missingQueryPending ? (
                 <LoadingLibrary label="Loading remaining documents…" />
               ) : null}
-              {totalCount === 0 ? (
+              {noResultsQuery ? (
+                missingQueryPending ? null : (
+                  <EmptyState
+                    title={`No results for “${noResultsQuery}”`}
+                    description="Try another search term or filter."
+                  />
+                )
+              ) : totalCount === 0 ? (
                 failedWithoutData || missingQueryPending ? null : (
                   <EmptyState
                     title="No documents yet"
                     description="Link a project folder to discover Markdown files, or add Specs and uploads."
                   />
                 )
-              ) : visibleSpecs.length +
-                  visibleUploads.length +
-                  visibleDocuments.length ===
-                0 ? (
+              ) : visibleCount === 0 ? (
                 missingQueryPending ? null : (
                   <EmptyState
                     title="No documents match"
@@ -425,6 +462,7 @@ function LibraryFolderTree({
   onSelect,
   filter,
   hasSearch,
+  noResultsQuery,
   specsPending,
   uploadsPending,
   specsUnavailable,
@@ -439,6 +477,7 @@ function LibraryFolderTree({
   onSelect: (selection: LibrarySelection) => void;
   filter: LibraryFilter;
   hasSearch: boolean;
+  noResultsQuery: string | null;
   specsPending: boolean;
   uploadsPending: boolean;
   specsUnavailable: boolean;
@@ -471,214 +510,235 @@ function LibraryFolderTree({
     (!hasSearch && filter === "uploads") || (hasSearch && uploads.length > 0);
 
   return (
-    <nav className="project-library-outline" aria-label="Library documents">
-      <ul className="project-library-tree-list">
-        {showDocuments ? (
-          <ProjectDocumentTree
-            documents={documents}
-            pending={documentsPending}
-            selected={selected?.kind === "document" ? selected.key : null}
-            forceOpen={hasSearch || filter === "files"}
-            onSelect={(document) =>
-              onSelect({ kind: "document", key: documentKey(document) })
-            }
-          />
-        ) : null}
-        {showSpecs ? (
-          <li>
-            <details
-              open={openFolders.specs || forceSpecsOpen}
-              onToggle={(event) => {
-                const open = event.currentTarget.open;
-                if (forceSpecsOpen) return;
-                setOpenFolders((previous) => ({
-                  ...previous,
-                  specs: open,
-                }));
-              }}
-              className="project-library-tree-folder"
-            >
-              <summary
-                aria-label="Library folder specs/"
-                onClick={(event) => {
-                  if (forceSpecsOpen) event.preventDefault();
+    <ScrollArea
+      className="project-library-outline-scroll"
+      viewportProps={{ className: "project-library-outline-viewport" }}
+    >
+      <nav className="project-library-outline" aria-label="Library documents">
+        <ul className="project-library-tree-list">
+          {noResultsQuery ? (
+            <li role="status" className="project-library-tree-placeholder">
+              No results for “{noResultsQuery}”.
+            </li>
+          ) : null}
+          {showDocuments ? (
+            <ProjectDocumentTree
+              documents={documents}
+              pending={documentsPending}
+              selected={selected?.kind === "document" ? selected.key : null}
+              forceOpen={hasSearch || filter === "files"}
+              onSelect={(document) =>
+                onSelect({ kind: "document", key: documentKey(document) })
+              }
+            />
+          ) : null}
+          {showSpecs ? (
+            <li>
+              <details
+                open={openFolders.specs || forceSpecsOpen}
+                onToggle={(event) => {
+                  const open = event.currentTarget.open;
+                  if (forceSpecsOpen) return;
+                  setOpenFolders((previous) => ({
+                    ...previous,
+                    specs: open,
+                  }));
                 }}
+                className="project-library-tree-folder"
               >
-                <ChevronRight
-                  aria-hidden="true"
-                  className="project-library-tree-chevron"
-                />
-                <Folder
-                  aria-hidden="true"
-                  className="project-library-tree-folder-icon"
-                />
-                <span className="project-library-tree-name">specs</span>
-                <span
-                  className="project-library-tree-count"
-                  aria-label={`${specs.length} documents`}
+                <summary
+                  data-slot="button"
+                  className={buttonVariants({ variant: "ghost" })}
+                  aria-label="Library folder specs/"
+                  onClick={(event) => {
+                    if (forceSpecsOpen) event.preventDefault();
+                  }}
                 >
-                  {specs.length}
-                </span>
-              </summary>
-              <ul className="project-library-tree-children">
-                {activeSpecs.map((spec) => (
-                  <li key={spec.slug}>
-                    <SpecRow
-                      spec={spec}
-                      selected={
-                        selected?.kind === "spec" && selected.key === spec.slug
-                      }
-                      onOpen={() => onSelect({ kind: "spec", key: spec.slug })}
-                    />
-                  </li>
-                ))}
-                {retiredSpecs.length ? (
-                  <li>
-                    <details
-                      open={openFolders.retired || forceRetiredOpen}
-                      onToggle={(event) => {
-                        const open = event.currentTarget.open;
-                        if (forceRetiredOpen) return;
-                        setOpenFolders((previous) => ({
-                          ...previous,
-                          retired: open,
-                        }));
-                      }}
-                      className="project-library-tree-folder"
-                    >
-                      <summary
-                        aria-label="Library folder retired/"
-                        onClick={(event) => {
-                          if (forceRetiredOpen) event.preventDefault();
+                  <ChevronRight
+                    aria-hidden="true"
+                    className="project-library-tree-chevron"
+                  />
+                  <Folder
+                    aria-hidden="true"
+                    className="project-library-tree-folder-icon"
+                  />
+                  <span className="project-library-tree-name">specs</span>
+                  <span
+                    className="project-library-tree-count"
+                    aria-label={`${specs.length} documents`}
+                  >
+                    {specs.length}
+                  </span>
+                </summary>
+                <ul className="project-library-tree-children">
+                  {activeSpecs.map((spec) => (
+                    <li key={spec.slug}>
+                      <SpecRow
+                        spec={spec}
+                        selected={
+                          selected?.kind === "spec" &&
+                          selected.key === spec.slug
+                        }
+                        onOpen={() =>
+                          onSelect({ kind: "spec", key: spec.slug })
+                        }
+                      />
+                    </li>
+                  ))}
+                  {retiredSpecs.length ? (
+                    <li>
+                      <details
+                        open={openFolders.retired || forceRetiredOpen}
+                        onToggle={(event) => {
+                          const open = event.currentTarget.open;
+                          if (forceRetiredOpen) return;
+                          setOpenFolders((previous) => ({
+                            ...previous,
+                            retired: open,
+                          }));
                         }}
+                        className="project-library-tree-folder"
                       >
-                        <ChevronRight
-                          aria-hidden="true"
-                          className="project-library-tree-chevron"
-                        />
-                        <Folder
-                          aria-hidden="true"
-                          className="project-library-tree-folder-icon"
-                        />
-                        <span className="project-library-tree-name">
-                          retired
-                        </span>
-                        <span
-                          className="project-library-tree-count"
-                          aria-label={`${retiredSpecs.length} documents`}
+                        <summary
+                          data-slot="button"
+                          className={buttonVariants({ variant: "ghost" })}
+                          aria-label="Library folder retired/"
+                          onClick={(event) => {
+                            if (forceRetiredOpen) event.preventDefault();
+                          }}
                         >
-                          {retiredSpecs.length}
-                        </span>
-                      </summary>
-                      <ul className="project-library-tree-children">
-                        {retiredSpecs.map((spec) => (
-                          <li key={spec.slug}>
-                            <SpecRow
-                              spec={spec}
-                              selected={
-                                selected?.kind === "spec" &&
-                                selected.key === spec.slug
-                              }
-                              onOpen={() =>
-                                onSelect({
-                                  kind: "spec",
-                                  key: spec.slug,
-                                })
-                              }
-                            />
-                          </li>
-                        ))}
-                      </ul>
-                    </details>
-                  </li>
-                ) : null}
-                {activeSpecs.length + retiredSpecs.length === 0 ? (
-                  <li className="project-library-tree-placeholder">
-                    {specsPending ? (
-                      <SmallLoading label="Loading Specs…" />
-                    ) : specsUnavailable ? (
-                      "Specs unavailable"
-                    ) : specs.length > 0 || hasSearch || filter !== "all" ? (
-                      "No matching Specs"
-                    ) : (
-                      "No Specs yet"
-                    )}
-                  </li>
-                ) : null}
-              </ul>
-            </details>
-          </li>
-        ) : null}
-        {showUploads ? (
-          <li>
-            <details
-              open={openFolders.uploads || forceUploadsOpen}
-              onToggle={(event) => {
-                const open = event.currentTarget.open;
-                if (forceUploadsOpen) return;
-                setOpenFolders((previous) => ({
-                  ...previous,
-                  uploads: open,
-                }));
-              }}
-              className="project-library-tree-folder"
-            >
-              <summary
-                aria-label="Library folder uploads/"
-                onClick={(event) => {
-                  if (forceUploadsOpen) event.preventDefault();
+                          <ChevronRight
+                            aria-hidden="true"
+                            className="project-library-tree-chevron"
+                          />
+                          <Folder
+                            aria-hidden="true"
+                            className="project-library-tree-folder-icon"
+                          />
+                          <span className="project-library-tree-name">
+                            retired
+                          </span>
+                          <span
+                            className="project-library-tree-count"
+                            aria-label={`${retiredSpecs.length} documents`}
+                          >
+                            {retiredSpecs.length}
+                          </span>
+                        </summary>
+                        <ul className="project-library-tree-children">
+                          {retiredSpecs.map((spec) => (
+                            <li key={spec.slug}>
+                              <SpecRow
+                                spec={spec}
+                                selected={
+                                  selected?.kind === "spec" &&
+                                  selected.key === spec.slug
+                                }
+                                onOpen={() =>
+                                  onSelect({
+                                    kind: "spec",
+                                    key: spec.slug,
+                                  })
+                                }
+                              />
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    </li>
+                  ) : null}
+                  {activeSpecs.length + retiredSpecs.length === 0 ? (
+                    <li className="project-library-tree-placeholder">
+                      {specsPending ? (
+                        <SmallLoading label="Loading Specs…" />
+                      ) : specsUnavailable ? (
+                        "Specs unavailable"
+                      ) : specs.length > 0 || hasSearch || filter !== "all" ? (
+                        "No matching Specs"
+                      ) : (
+                        "No Specs yet"
+                      )}
+                    </li>
+                  ) : null}
+                </ul>
+              </details>
+            </li>
+          ) : null}
+          {showUploads ? (
+            <li>
+              <details
+                open={openFolders.uploads || forceUploadsOpen}
+                onToggle={(event) => {
+                  const open = event.currentTarget.open;
+                  if (forceUploadsOpen) return;
+                  setOpenFolders((previous) => ({
+                    ...previous,
+                    uploads: open,
+                  }));
                 }}
+                className="project-library-tree-folder"
               >
-                <ChevronRight
-                  aria-hidden="true"
-                  className="project-library-tree-chevron"
-                />
-                <Folder
-                  aria-hidden="true"
-                  className="project-library-tree-folder-icon"
-                />
-                <span className="project-library-tree-name">uploads</span>
-                <span
-                  className="project-library-tree-count"
-                  aria-label={`${uploads.length} documents`}
+                <summary
+                  data-slot="button"
+                  className={buttonVariants({ variant: "ghost" })}
+                  aria-label="Library folder uploads/"
+                  onClick={(event) => {
+                    if (forceUploadsOpen) event.preventDefault();
+                  }}
                 >
-                  {uploads.length}
-                </span>
-              </summary>
-              <ul className="project-library-tree-children">
-                {uploads.map((upload) => (
-                  <li key={upload.name}>
-                    <UploadRow
-                      upload={upload}
-                      selected={
-                        selected?.kind === "upload" &&
-                        selected.key === upload.name
-                      }
-                      onOpen={() =>
-                        onSelect({ kind: "upload", key: upload.name })
-                      }
-                    />
-                  </li>
-                ))}
-                {uploads.length === 0 ? (
-                  <li className="project-library-tree-placeholder">
-                    {uploadsPending ? (
-                      <SmallLoading label="Loading uploads…" />
-                    ) : uploadsUnavailable ? (
-                      "Uploads unavailable"
-                    ) : uploads.length > 0 || hasSearch || filter !== "all" ? (
-                      "No matching uploads"
-                    ) : (
-                      "No uploads yet"
-                    )}
-                  </li>
-                ) : null}
-              </ul>
-            </details>
-          </li>
-        ) : null}
-      </ul>
-    </nav>
+                  <ChevronRight
+                    aria-hidden="true"
+                    className="project-library-tree-chevron"
+                  />
+                  <Folder
+                    aria-hidden="true"
+                    className="project-library-tree-folder-icon"
+                  />
+                  <span className="project-library-tree-name">uploads</span>
+                  <span
+                    className="project-library-tree-count"
+                    aria-label={`${uploads.length} documents`}
+                  >
+                    {uploads.length}
+                  </span>
+                </summary>
+                <ul className="project-library-tree-children">
+                  {uploads.map((upload) => (
+                    <li key={upload.name}>
+                      <UploadRow
+                        upload={upload}
+                        selected={
+                          selected?.kind === "upload" &&
+                          selected.key === upload.name
+                        }
+                        onOpen={() =>
+                          onSelect({ kind: "upload", key: upload.name })
+                        }
+                      />
+                    </li>
+                  ))}
+                  {uploads.length === 0 ? (
+                    <li className="project-library-tree-placeholder">
+                      {uploadsPending ? (
+                        <SmallLoading label="Loading uploads…" />
+                      ) : uploadsUnavailable ? (
+                        "Uploads unavailable"
+                      ) : uploads.length > 0 ||
+                        hasSearch ||
+                        filter !== "all" ? (
+                        "No matching uploads"
+                      ) : (
+                        "No uploads yet"
+                      )}
+                    </li>
+                  ) : null}
+                </ul>
+              </details>
+            </li>
+          ) : null}
+        </ul>
+      </nav>
+    </ScrollArea>
   );
 }
 

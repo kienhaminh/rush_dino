@@ -21,6 +21,7 @@ mod service;
 mod system_commands;
 pub mod task;
 mod verify;
+mod workflow;
 mod workspace;
 
 pub use artifact::ArtifactStore;
@@ -32,3 +33,4 @@ use registry::parse_arguments;
 pub use registry::{Availability, Backends, CommandHandler, Invocation, Registry};
 pub use service::{CommandService, RuntimeFacts};
 pub use task::{TaskBinding, TaskStore};
+pub(crate) use workflow::{WorkflowScriptRequest, SCRIPT_RUNTIME_UNAVAILABLE};

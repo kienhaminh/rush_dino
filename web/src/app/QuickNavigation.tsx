@@ -19,7 +19,9 @@ export function QuickNavigation({
   const navigate = useNavigate();
   const entries = [
     { label: "Dino", detail: "Main conversation", to: "/chat" },
-    { label: "Workflows", detail: "Execution graphs", to: "/workflows" },
+    { label: "Tasks", detail: "Agent task board", to: "/tasks" },
+    { label: "Workflows", detail: "Workflow runs", to: "/workflows" },
+    { label: "Phase guides", detail: "Reusable Task phases", to: "/processes" },
     { label: "Agents", detail: "Workspace", to: "/agents" },
     {
       label: "Team Activity",
@@ -40,13 +42,13 @@ export function QuickNavigation({
   ];
   return (
     <Modal title="Search workspace" onClose={onClose}>
-      <Command>
+      <Command label="Search pages and projects">
         <CommandInput
           autoFocus
           aria-label="Search pages and projects"
           placeholder="Search pages and projects…"
         />
-        <CommandList>
+        <CommandList className="max-h-none overflow-visible">
           <CommandEmpty>No matching pages or projects.</CommandEmpty>
           <CommandGroup heading="Pages and projects">
             {entries.map((item) => (

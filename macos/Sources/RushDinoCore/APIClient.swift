@@ -70,6 +70,48 @@ public final class APIClient: Sendable {
         try await get("/api/conversations/\(Self.pathSegment(conversationID))")
     }
 
+    public func getPanelState(conversationID: String, messageID: String, panelID: String) async throws -> PanelStateResponse {
+        try await get(panelPath(conversationID: conversationID, messageID: messageID, panelID: panelID) + "/state")
+    }
+
+    public func savePanelState(
+        conversationID: String,
+        messageID: String,
+        panelID: String,
+        sourceHash: String,
+        expectedVersion: Int,
+        values: PanelState
+    ) async throws -> PanelStateResponse {
+        let body = try JSONEncoder().encode(PanelStateSaveRequest(
+            sourceHash: sourceHash, expectedVersion: expectedVersion, values: values
+        ))
+        let data = try await request(
+            "PUT", panelPath(conversationID: conversationID, messageID: messageID, panelID: panelID) + "/state",
+            body: body
+        )
+        return try JSONDecoder().decode(PanelStateResponse.self, from: data)
+    }
+
+    public func performPanelAction(
+        conversationID: String,
+        messageID: String,
+        panelID: String,
+        sourceHash: String,
+        actionID: String
+    ) async throws -> PanelActionResponse {
+        let body = try JSONEncoder().encode(PanelActionRequest(sourceHash: sourceHash, actionId: actionID))
+        let data = try await request(
+            "POST", panelPath(conversationID: conversationID, messageID: messageID, panelID: panelID) + "/actions",
+            body: body
+        )
+        return try JSONDecoder().decode(PanelActionResponse.self, from: data)
+    }
+
+    private func panelPath(conversationID: String, messageID: String, panelID: String) -> String {
+        "/api/conversations/\(Self.pathSegment(conversationID))/messages/\(Self.pathSegment(messageID))"
+            + "/panels/\(Self.pathSegment(panelID))"
+    }
+
     public func getWorkflows() async throws -> WorkflowListResponse {
         try await get("/api/workflows")
     }
@@ -258,10 +300,6 @@ public final class APIClient: Sendable {
         return try JSONDecoder().decode(KillSwitchState.self, from: data)
     }
 
-    public func getLimitsToday() async throws -> LimitsToday {
-        try await get("/api/limits/today")
-    }
-
     public func getCronJobs() async throws -> CronJobListResponse {
         try await get("/api/cron")
     }
@@ -313,15 +351,6 @@ public final class APIClient: Sendable {
         return try JSONDecoder().decode(AgentSummary.self, from: data)
     }
 
-    /// Sets or clears (`nil`) the per-Project USD cap override.
-    public func setProjectCaps(_ id: String, dailyUsdCap: Double?) async throws -> ProjectSummary {
-        let body: JSONValue = .object([
-            "dailyUsdCap": dailyUsdCap.map { .number($0) } ?? .null,
-        ])
-        let data = try await request("PATCH", "/api/projects/\(Self.pathSegment(id))", body: try JSONEncoder().encode(body))
-        return try JSONDecoder().decode(ProjectSummary.self, from: data)
-    }
-
     public static func pathSegment(_ value: String) -> String {
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-._~")
@@ -361,4 +390,15 @@ public final class APIClient: Sendable {
         }
         return data
     }
+}
+
+private struct PanelStateSaveRequest: Encodable {
+    let sourceHash: String
+    let expectedVersion: Int
+    let values: PanelState
+}
+
+private struct PanelActionRequest: Encodable {
+    let sourceHash: String
+    let actionId: String
 }

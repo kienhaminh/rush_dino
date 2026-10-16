@@ -44,7 +44,6 @@ pub struct InboxDispatcher {
     pub task_memory: Arc<AgentTaskMemory>,
     pub home_dir: PathBuf,
     pub message_notify: Arc<tokio::sync::Notify>,
-    pub spend: Option<Arc<crate::spend::SpendLedger>>,
     pub safety: Arc<crate::safety::Safety>,
     pub projects: Option<Arc<crate::project_requests::ProjectRequests>>,
     pub background: Option<crate::background_model::BackgroundModels>,
@@ -65,7 +64,6 @@ impl InboxDispatcher {
             task_memory,
             home_dir,
             message_notify,
-            spend: None,
             safety,
             projects: None,
             background: None,
@@ -104,11 +102,6 @@ impl InboxDispatcher {
             ..config.clone()
         };
         (choice.provider, config)
-    }
-
-    pub fn with_spend(mut self, spend: Arc<crate::spend::SpendLedger>) -> Self {
-        self.spend = Some(spend);
-        self
     }
 
     pub fn with_projects(
@@ -240,14 +233,6 @@ impl InboxDispatcher {
     async fn pending_agents(&self) -> Result<Vec<String>> {
         if let Some(projects) = &self.projects {
             projects.publish_results().await?;
-        }
-        if let Some(spend) = &self.spend {
-            if crate::spend::precheck(spend, crate::spend::Origin::Inbox, &self.turn.provider)
-                .await?
-                == crate::spend::Decision::Deny
-            {
-                return Ok(Vec::new());
-            }
         }
         let pending = sqlx::query(
             "SELECT DISTINCT queue_key, to_agent FROM agent_messages WHERE state='pending'",
@@ -477,17 +462,11 @@ impl InboxDispatcher {
                 ),
             ),
         );
-        let result = match &self.spend {
-            Some(spend) => {
-                let scope = crate::spend::SpendScope::new(
-                    spend.clone(),
-                    crate::spend::Origin::Inbox,
-                    Some(message.id.clone()),
-                );
-                crate::spend::scoped(scope, run).await
-            }
-            None => run.await,
-        };
+        let result = crate::tracing::purpose::within(
+            crate::tracing::Purpose::Inbox,
+            crate::safety::guarded::killable(self.safety.kill_switch.clone(), run),
+        )
+        .await;
         if let Err(error) = &result {
             trace.finish_error(Some(&error.to_string()));
         }

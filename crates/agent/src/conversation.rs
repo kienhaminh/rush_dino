@@ -445,6 +445,28 @@ impl ConversationManager {
         rows.into_iter().map(map_message).collect()
     }
 
+    /// Read one operator message without loading the whole transcript.
+    pub async fn get_owned_message(
+        &self,
+        owner_id: &str,
+        conversation_id: &str,
+        message_id: &str,
+    ) -> Result<Message> {
+        let row = sqlx::query(
+            "SELECT m.id, m.role, m.content, m.tool_calls, m.rich_content, \
+             m.rich_content_encoding, m.thinking, m.created_at FROM messages m \
+             JOIN conversations c ON c.id=m.conversation_id \
+             WHERE m.id=? AND c.id=? AND c.owner_id=? AND c.kind='user'",
+        )
+        .bind(message_id)
+        .bind(conversation_id)
+        .bind(owner_id)
+        .fetch_optional(self.pool.as_ref())
+        .await?
+        .ok_or_else(|| AppError::NotFound("message not found".into()))?;
+        map_message(row)
+    }
+
     pub async fn save_tool_log(
         &self,
         message_id: &str,

@@ -335,6 +335,8 @@ async fn run_provider(provider: Provider, id: &str) -> Value {
     let workflow_context_verified = if provider == Provider::Anthropic {
         let engine = state.engine().expect("runtime engine is available");
         let node = WorkflowNode {
+            script: None,
+            validator: None,
             function: None,
             input_schema: None,
             output_schema: None,

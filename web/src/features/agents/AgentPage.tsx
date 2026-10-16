@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Accordion,
   AccordionContent,
@@ -42,7 +43,14 @@ export function AgentPage() {
   });
   const agent = list.data?.items.find((a) => a.id === id);
   return (
-    <div className="page">
+    <ScrollArea
+      className="min-h-0 flex-1 overflow-hidden"
+      viewportProps={{
+        "aria-label": "Agent details",
+        className: "page",
+        role: "region",
+      }}
+    >
       <AsyncContent
         pending={list.isPending || runtime.isPending}
         error={list.error ?? runtime.error}
@@ -104,7 +112,7 @@ export function AgentPage() {
                     </AccordionTrigger>
                     <AccordionContent>
                       <div className="flex flex-col items-start gap-3">
-                        <pre className="max-h-96 w-full overflow-auto rounded-md bg-muted p-3 font-mono text-xs whitespace-pre-wrap">
+                        <pre className="w-full rounded-md bg-muted p-3 font-mono text-xs whitespace-pre-wrap break-words">
                           {file.content || "No content yet."}
                         </pre>
                         <Button
@@ -182,6 +190,6 @@ export function AgentPage() {
           </EmptyState>
         ) : null}
       </AsyncContent>
-    </div>
+    </ScrollArea>
   );
 }

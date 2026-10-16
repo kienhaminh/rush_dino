@@ -61,7 +61,11 @@ export function AutonomyBanner() {
   );
 }
 
-export function WorkspaceControls() {
+export function WorkspaceControls({
+  showBackground = true,
+}: {
+  showBackground?: boolean;
+}) {
   const state = useAutonomy();
   const change = useSetAutonomy();
   const [backgroundOpen, setBackgroundOpen] = useState(false);
@@ -103,15 +107,17 @@ export function WorkspaceControls() {
                   : "Autonomous work is on · Click to turn off"}
         </TooltipContent>
       </Tooltip>
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label="Background work"
-        title="Background work"
-        onClick={() => setBackgroundOpen(true)}
-      >
-        <QuietIcon name="list" />
-      </Button>
+      {showBackground && (
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Background work"
+          title="Background work"
+          onClick={() => setBackgroundOpen(true)}
+        >
+          <QuietIcon name="list" />
+        </Button>
+      )}
       {change.isError && (
         <Modal
           title="Unable to change master switch"

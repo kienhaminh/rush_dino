@@ -15,7 +15,7 @@ Project request.
 Main can handle simple work directly, delegate focused work, or create a durable
 Workflow. Main synthesizes teammate results into one operator-facing answer instead of concatenating or forwarding their reports. Raw replies remain evidence in isolated sessions, inbox history and traces. Full original material is included only when the operator asks for it.
 
-Each execution retains its Project binding, policy, budget, trace,
+Each execution retains its Project binding, policy, limits, trace,
 cancellation and result receipt. Sharing an agent definition never shares another
 Project's transcript or permissions. Team administration still requires explicit
 operator intent.
@@ -57,7 +57,7 @@ Admission and completion receipts are durable. A restart resumes an unfinished
 synthesis with its saved model/profile; an answer already committed is not sent
 to the model again. Engine reload does not re-admit work still owned by a live
 conversation lane. Model failure or cancellation produces a short status rather
-than forwarding the raw report. The master switch and unattended spend cap hold
-new synthesis work. Background actions retain their isolated result delivery.
+than forwarding the raw report. The master switch holds new synthesis work; the
+unattended spend cap was removed by ADR 0033. Background actions retain their isolated result delivery.
 Ordinary async inbox messages still require Main to read its inbox; synchronous
 delegation already supplies tool results to the calling Main turn.
