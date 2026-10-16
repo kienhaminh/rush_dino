@@ -4,7 +4,6 @@ use colored::Colorize;
 use dialoguer::{theme::ColorfulTheme, Confirm};
 use rushdino_common::{asset_sync, init, AppConfig, AppError, Result};
 
-/// Arguments for `rushdino init`.
 #[derive(clap::Args, Debug)]
 pub struct InitArgs {
     /// Host the browser workspace on its own port (`web.port`, default 28848)
