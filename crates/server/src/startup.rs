@@ -249,6 +249,7 @@ impl ServerServices {
         );
         crate::suite_schedules::spawn_suite_scheduler(state.clone());
         crate::openrouter_catalog::spawn_sync(&state.openrouter_catalog, state.config_path.clone());
+        crate::opencode_catalog::spawn_sync(state.clone());
         crate::routes::metrics_subscriptions::spawn_refresh(
             state.clone(),
             crate::routes::metrics_subscriptions::REFRESH_EVERY,

@@ -34,10 +34,11 @@ request naming one, or a model the plan does not list, is refused before any req
 
 RushDino reads the live list from `<base URL>/v1/models` and the family, name, context window and
 price of each model from the `opencode` or `opencode-go` provider on
-[models.dev](https://models.dev/api.json). It syncs when a profile is saved or verified and when a
-picker asks for models, at most every 6 hours (retrying after 5 minutes when a sync fails), and
-caches the result in `model-catalogs/opencode-<hash>.json` under the RushDino home. The model
-picker shows `Free` for models whose input and output prices are both zero.
+[models.dev](https://models.dev/api.json). It syncs when a profile is saved or verified, and a
+background task checks every OpenCode profile at startup and every 5 minutes after: it fetches
+when the cached list is older than 6 hours or a failed sync is due a retry (5 minutes later), and
+applies changed routes to the running engine without a restart. The result is cached in
+`model-catalogs/opencode-<hash>.json` under the RushDino home. The model picker shows `Free` for models whose input and output prices are both zero.
 
 When OpenCode cannot be reached, the last synced list is kept; before the first sync, the snapshot
 in `crates/providers/src/opencode/models.rs` is used. When models.dev cannot be reached, live

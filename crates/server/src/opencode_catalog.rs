@@ -8,7 +8,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rushdino_common::{config::ProviderProfile, AppError, Result};
+use rushdino_common::{
+    config::{Provider, ProviderProfile},
+    AppError, Result,
+};
 use rushdino_providers::{
     opencode::{self, OpenCodeApi, OpenCodePlan},
     types::ModelInfo,
@@ -17,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::Mutex;
 
-use crate::openrouter_catalog::CatalogResult;
+use crate::{openrouter_catalog::CatalogResult, AppState};
 
 const REFRESH_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 const RETRY_EVERY: Duration = Duration::from_secs(5 * 60);
@@ -84,6 +87,36 @@ pub(crate) fn cached_routes(
         .into_iter()
         .map(|entry| (entry.model.id, entry.api))
         .collect()
+}
+
+/// Keeps every OpenCode profile's list current while the server runs. Each tick only fetches
+/// when a cache is older than [`REFRESH_EVERY`] or a failed sync is due a retry, and reloads the
+/// engine provider when a sync changed which API a model is routed to.
+pub(crate) fn spawn_sync(state: AppState) {
+    tokio::spawn(async move {
+        let mut timer = tokio::time::interval(RETRY_EVERY);
+        timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            timer.tick().await;
+            let config = state.config();
+            let mut routes_changed = false;
+            for profile in config
+                .profiles
+                .iter()
+                .filter(|profile| profile.provider_kind == Provider::OpenCode)
+            {
+                let before = cached_routes(&config.data_dir, profile);
+                if state.opencode_catalog.models(profile, false).await.is_ok() {
+                    routes_changed |= cached_routes(&config.data_dir, profile) != before;
+                }
+            }
+            if routes_changed {
+                if let Err(error) = crate::refresh_engine_provider(&state).await {
+                    tracing::warn!(%error, "Unable to apply the synced OpenCode routes");
+                }
+            }
+        }
+    });
 }
 
 impl OpenCodeCatalog {

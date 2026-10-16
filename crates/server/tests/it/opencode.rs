@@ -215,17 +215,23 @@ struct UpstreamState {
     live: axum::http::StatusCode,
     metadata: axum::http::StatusCode,
     live_requests: usize,
+    added: Vec<&'static str>,
 }
 
 async fn live_models(axum::extract::State(state): axum::extract::State<Upstream>) -> Response {
     let mut state = state.lock().unwrap();
     state.live_requests += 1;
-    let ids = [
+    let fixed = [
         "glm-5.3",
         "brand-new-free",
         "gemini-3.1-pro",
         "unknown-to-everyone",
     ];
+    let ids: Vec<&str> = fixed
+        .iter()
+        .copied()
+        .chain(state.added.iter().copied())
+        .collect();
     let body = json!({"object": "list", "data": ids.iter().map(|id| json!({"id": id, "object": "model"})).collect::<Vec<_>>()});
     (state.live, Json(body)).into_response()
 }
@@ -233,6 +239,7 @@ async fn live_models(axum::extract::State(state): axum::extract::State<Upstream>
 async fn metadata(axum::extract::State(state): axum::extract::State<Upstream>) -> Response {
     let body = json!({"opencode": {"npm": "@ai-sdk/openai-compatible", "models": {
         "glm-5.3": {"name": "GLM 5.3", "cost": {"input": 1.4, "output": 4.4}, "limit": {"context": 204800}, "reasoning": true},
+        "late-arrival": {"name": "Late Arrival", "provider": {"npm": "@ai-sdk/openai"}, "cost": {"input": 1, "output": 2}},
         "brand-new-free": {"name": "Brand New Free", "provider": {"npm": "@ai-sdk/anthropic"}, "cost": {"input": 0, "output": 0}},
         "gemini-3.1-pro": {"name": "Gemini 3.1 Pro", "provider": {"npm": "@ai-sdk/google"}, "cost": {"input": 2, "output": 12}}
     }}});
@@ -264,6 +271,7 @@ async fn live_catalog_lists_routes_and_marks_free_models() {
         live: axum::http::StatusCode::OK,
         metadata: axum::http::StatusCode::OK,
         live_requests: 0,
+        added: Vec::new(),
     }));
     let upstream = serve(
         Router::new()
@@ -372,4 +380,88 @@ async fn live_catalog_lists_routes_and_marks_free_models() {
         serde_json::to_vec_pretty(&json!({"live": live, "afterOutage": kept, "withoutMetadata": without_metadata, "liveRequests": state.lock().unwrap().live_requests})).unwrap(),
     )
     .unwrap();
+}
+
+fn cached_ids(home: &Path) -> Option<Vec<String>> {
+    let entry = std::fs::read_dir(home.join("model-catalogs"))
+        .ok()?
+        .next()?
+        .ok()?;
+    let snapshot: Value = serde_json::from_slice(&std::fs::read(entry.path()).ok()?).ok()?;
+    Some(
+        snapshot["models"]
+            .as_array()?
+            .iter()
+            .map(|model| model["id"].as_str().unwrap().to_owned())
+            .collect(),
+    )
+}
+
+async fn wait_for_ids(home: &Path, expected: &[&str]) {
+    for _ in 0..100 {
+        if cached_ids(home).is_some_and(|ids| ids == expected) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("catalog never became {expected:?}: {:?}", cached_ids(home));
+}
+
+// Failure case: a server left running keeps a stale list (and stale routes) until someone opens
+// a picker or verifies the profile.
+#[tokio::test]
+async fn background_sync_refreshes_a_stale_catalog_without_a_request() {
+    let home = tempfile::tempdir().unwrap();
+    let state: Upstream = std::sync::Arc::new(std::sync::Mutex::new(UpstreamState {
+        live: axum::http::StatusCode::OK,
+        metadata: axum::http::StatusCode::OK,
+        live_requests: 0,
+        added: Vec::new(),
+    }));
+    let upstream = serve(
+        Router::new()
+            .route("/inference/v1/models", axum::routing::get(live_models))
+            .route("/api.json", axum::routing::get(metadata))
+            .with_state(state.clone()),
+    )
+    .await;
+    let config = AppConfig {
+        opencode_metadata_url: format!("{upstream}/api.json"),
+        ..AppConfig::default()
+    };
+    let base =
+        serve(support::build_test_app(home.path(), config, CredentialsConfig::default()).await)
+            .await;
+    let client = reqwest::Client::new();
+    create(
+        &client,
+        &base,
+        profile("Zen", "apikey", "glm-5.3", format!("{upstream}/inference")),
+    )
+    .await
+    .error_for_status()
+    .unwrap();
+    wait_for_ids(home.path(), &["glm-5.3", "brand-new-free"]).await;
+
+    let path = std::fs::read_dir(home.path().join("model-catalogs"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let mut snapshot: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    snapshot["synced_at"] = json!(0);
+    std::fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+    let requests_before = {
+        let mut state = state.lock().unwrap();
+        state.added.push("late-arrival");
+        state.live_requests
+    };
+
+    let config = AppConfig::load_from_path(&home.path().join("config.toml")).unwrap();
+    let credentials =
+        CredentialsConfig::load_from_path(&home.path().join("credentials.toml")).unwrap();
+    let _restarted = support::build_test_app(home.path(), config, credentials).await;
+    wait_for_ids(home.path(), &["glm-5.3", "brand-new-free", "late-arrival"]).await;
+    assert_eq!(state.lock().unwrap().live_requests, requests_before + 1);
 }
