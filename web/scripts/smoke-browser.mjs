@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createServer } from "node:net";
 import { smokeQuestions } from "./smoke-questions.mjs";
+import { smokeMetrics } from "./smoke-metrics.mjs";
 import { smokeSkills } from "./smoke-skills.mjs";
 import { smokeProjectFiles } from "./smoke-project-files.mjs";
 
@@ -428,6 +429,8 @@ try {
       screenshot,
       pass,
     });
+  } else if (process.argv.includes("--metrics")) {
+    await smokeMetrics({ base, send, evaluate, wait, click, screenshot, pass });
   } else if (process.argv.includes("--skills")) {
     await smokeSkills({
       base,
@@ -649,7 +652,7 @@ try {
     assert.ok(draftData.revisions[0].content.includes(specMarker));
     await click("Try again");
     await wait(
-      `document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('${specTitle}') && document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('${specMarker}')`,
+      `!!(document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('${specTitle}') && document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('${specMarker}'))`,
       "retried draft content and status",
     );
     await wait(
@@ -896,7 +899,7 @@ try {
       "reopen draft reader",
     );
     await wait(
-      `document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('${specMarker}') && document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('Draft')`,
+      `!!(document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('${specMarker}') && document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('Draft'))`,
       "reopen the draft after mobile Overview",
     );
 
@@ -913,7 +916,7 @@ try {
     assert.ok(submittedRevision, "submitted revision from real spec tool");
     await send("Page.reload");
     await wait(
-      `document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('Awaiting approval') && document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('${specMarker}')`,
+      `!!(document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('Awaiting approval') && document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('${specMarker}'))`,
       "submitted revision content and status after reload",
     );
     await wait(
@@ -941,7 +944,7 @@ try {
     );
     await click("Request Changes");
     await wait(
-      `document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('Last note: ${decisionNote}') && document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('Draft')`,
+      `!!(document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('Last note: ${decisionNote}') && document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('Draft'))`,
       "request-changes note persists and the revision returns to draft",
     );
     pass(
@@ -1018,7 +1021,7 @@ try {
       "submitted proposal reader",
     );
     await wait(
-      `document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('Changes from r1') && document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('AC-2: A reviewer can compare proposals with the approved revision.')`,
+      `!!(document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('Changes from r1') && document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('AC-2: A reviewer can compare proposals with the approved revision.'))`,
       "submitted proposal compares with current approved revision",
     );
     assert.ok(
@@ -1058,7 +1061,7 @@ try {
     );
     await click("Retire");
     await wait(
-      `document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('Retired') && document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('Last approved r2') && [...document.querySelectorAll('[aria-label="Spec reader"] button')].some(node => node.textContent.trim() === 'Reinstate')`,
+      `!!(document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('Retired') && document.querySelector('[aria-label="Spec reader"]')?.textContent.includes('Last approved r2') && [...document.querySelectorAll('[aria-label="Spec reader"] button')].some(node => node.textContent.trim() === 'Reinstate'))`,
       "retirement refreshes status and exposes reinstatement",
     );
     await wait(
@@ -1258,7 +1261,7 @@ try {
     );
     await waitForInlineReader(".project-upload-reader", "upload text reader");
     await wait(
-      `document.querySelector('.project-upload-reader')?.textContent.includes('Read-only extracted text') && document.querySelector('.project-upload-reader')?.textContent.includes('${uploadMarker}')`,
+      `!!(document.querySelector('.project-upload-reader')?.textContent.includes('Read-only extracted text') && document.querySelector('.project-upload-reader')?.textContent.includes('${uploadMarker}'))`,
       "real extracted upload text opens read-only",
     );
     await screenshot("project-documents-upload-text");
@@ -2129,58 +2132,143 @@ try {
       "settings persisted",
     );
     await route(
-      "/settings?section=providers",
-      '[role="tab"][aria-selected="true"]',
+      "/settings?section=agents",
+      '[aria-label="Coding agent detection"]',
     );
     await wait(
-      `[...document.querySelectorAll('[role="tab"][aria-selected="true"]')].some(node => node.textContent.trim() === 'Providers')`,
+      `!!(document.querySelector('a[aria-current="page"][href="#/settings?section=agents"]') && document.querySelector('[aria-label="Refresh coding agents"][aria-busy="false"]'))`,
+      "coding agent detection settles",
+    );
+    const codingAgents = await evaluate(
+      `(async()=>({agents:await(await fetch('/api/coding-agents')).json(),text:document.querySelector('[aria-label="Coding agent detection"]').innerText}))()`,
+    );
+    assert.ok(codingAgents.agents.length > 0);
+    for (const agent of codingAgents.agents) {
+      assert.ok(codingAgents.text.includes(agent.name));
+      assert.ok(
+        codingAgents.text.includes(
+          {
+            connected: "Connected",
+            signed_out: "Signed out",
+            not_installed: "Not installed",
+          }[agent.status],
+        ),
+      );
+      if (agent.path) assert.ok(codingAgents.text.includes(agent.path));
+      if (agent.version) assert.ok(codingAgents.text.includes(agent.version));
+    }
+    await click("Refresh coding agents");
+    await wait(
+      `!!document.querySelector('[aria-label="Refresh coding agents"][aria-busy="false"]')`,
+      "coding agent refresh settles",
+    );
+    await send("Page.reload");
+    await wait(
+      `!!(document.querySelector('a[aria-current="page"][href="#/settings?section=agents"]') && document.querySelector('[aria-label="Refresh coding agents"][aria-busy="false"]'))`,
+      "coding agents section survives reload",
+    );
+    await screenshot("settings-coding-agents");
+    pass(
+      "Coding Agents displays detected CLI status, version and path, refreshes and survives reload",
+    );
+    await route(
+      "/settings?section=providers",
+      '[role="region"][aria-label="Provider settings"]',
+    );
+    await wait(
+      `location.hash.includes('section=providers') && [...document.querySelectorAll('h1')].some(node => node.textContent.trim() === 'Providers') && !!document.querySelector('a[aria-current="page"][href="#/settings?section=providers"]')`,
       "providers settings section",
     );
-    await click("Add provider");
-    await input('[role="dialog"] input[name="name"]', "Web smoke Ollama");
-    await input('[role="dialog"] input[name="default_model"]', "smoke-model");
-    await input(
-      '[role="dialog"] input[name="base_url"]',
-      "http://127.0.0.1:11434",
+    const fixtureBaseUrl = await evaluate(
+      `(async()=>{const profiles=await (await fetch('/api/profiles')).json();return profiles.find(profile=>profile.id==='benchmark').base_url})()`,
     );
+    assert.ok(fixtureBaseUrl.startsWith("http://127.0.0.1:"));
+    const fixtureApiUrl =
+      fixtureBaseUrl.replace(/\/v1\/?$/, "").replace(/\/$/, "") + "/v1";
+    await click("Add provider");
+    await input('[role="dialog"] input[name="name"]', "Web smoke API");
+    await input('[role="dialog"] select#provider-kind', "openai");
+    await wait(
+      `!!document.querySelector('[role="dialog"] input[name="api_key"]')`,
+      "API profile key field",
+    );
+    await input('[role="dialog"] input[name="api_key"]', "sk-web-smoke");
+    await input('[role="dialog"] input[name="default_model"]', "smoke-model");
+    await input('[role="dialog"] input[name="base_url"]', fixtureApiUrl);
     await click("Save provider");
     await wait(
-      `!document.querySelector('[role="dialog"]') && document.body.textContent.includes('Web smoke Ollama')`,
+      `!document.querySelector('[role="dialog"]') && document.body.textContent.includes('Web smoke API')`,
       "provider created",
     );
-    await click("Check catalog");
+    const providerAction = async (label) => {
+      assert.ok(
+        await evaluate(`(()=>{
+        const row=[...document.querySelectorAll('.settings-provider')].find(node=>node.querySelector('strong')?.textContent==='Web smoke API');
+        const button=[...row.querySelectorAll('button')].find(node=>node.textContent.trim()===${JSON.stringify(label)});
+        if(!button||button.disabled)return false;button.click();return true;
+      })()`),
+      );
+    };
+    await providerAction("View models");
     await wait(
-      `!![...document.querySelectorAll('[data-slot="alert"][role="status"]')].find(node=>node.textContent.includes('Catalog information only.'))`,
-      "catalog-only result is announced as status",
+      `!!document.querySelector('[role="dialog"] ul[aria-label="Models"] li')`,
+      "provider catalog displays model rows",
     );
-    const catalogStatus = await evaluate(`(()=>{
-      const status=[...document.querySelectorAll('[data-slot="alert"][role="status"]')]
-        .find(node=>node.textContent.includes('Catalog information only.'));
-      if(!status)return null;
+    await input('input[aria-label="Search models"]', "no-such-model-4391");
+    await wait(
+      `document.querySelector('[role="dialog"]').textContent.includes('No models match your search.') && !document.querySelector('[role="dialog"] li')`,
+      "model search filters the catalog",
+    );
+    await click("Close");
+    await wait(
+      `!document.querySelector('[role="dialog"]')`,
+      "models dialog closes",
+    );
+    await providerAction("Test connection");
+    await wait(
+      `!![...document.querySelectorAll('.settings-provider')].find(node=>node.querySelector('strong')?.textContent==='Web smoke API' && node.querySelector('[data-slot="badge"][role="status"]')?.textContent.trim()==='Connected')`,
+      "verified provider has a Connected badge",
+      40000,
+    );
+    const connectionStatus = await evaluate(`(()=>{
+      const row=[...document.querySelectorAll('.settings-provider')].find(node=>node.querySelector('strong')?.textContent==='Web smoke API');
       return {
-        text:status.textContent,
-        color:getComputedStyle(status).color,
-        pageColor:getComputedStyle(document.querySelector('.settings-page')).color,
+        model:row.querySelector('.settings-provider-detail').textContent,
+        visibleAlerts:[...row.querySelectorAll('[data-slot="alert"]')].filter(node=>node.checkVisibility()).length,
+        feedbackHeight:row.querySelector('.settings-provider-feedback').getBoundingClientRect().height,
       };
     })()`);
-    assert.ok(catalogStatus?.text.includes("Catalog information only."));
+    assert.ok(connectionStatus.model.includes("smoke-model"));
     assert.equal(
-      catalogStatus.color,
-      catalogStatus.pageColor,
-      "A catalog-only response uses the neutral text color",
+      connectionStatus.visibleAlerts,
+      0,
+      "A successful test uses only the connection badge",
     );
     assert.equal(
-      await evaluate(
-        `!![...document.querySelectorAll('[role="alert"]')].find(node=>node.textContent.includes('Catalog information only.'))`,
-      ),
-      false,
-      "A catalog-only response is not announced as a verification failure",
+      connectionStatus.feedbackHeight,
+      0,
+      "Successful feedback leaves no empty box",
     );
-    pass("Provider catalog checks report their limited scope neutrally");
-    await click("General");
+    await screenshot("provider-models-and-connection");
+    pass(
+      "Provider model browsing and real connection tests are separate actions",
+    );
+    await evaluate(`document.querySelector('a[href="#/settings"]').click()`);
     await wait(
       `!!document.querySelector('input[name="failureLimit"]')`,
       "general appearance section",
+    );
+    await evaluate(
+      `document.querySelector('a[href="#/settings?section=providers"]').click()`,
+    );
+    await wait(
+      `!![...document.querySelectorAll('.settings-provider')].find(node=>node.querySelector('strong')?.textContent==='Web smoke API' && node.querySelector('[data-slot="badge"][role="status"]')?.textContent.trim()==='Connected')`,
+      "connection badge survives section navigation",
+    );
+    await evaluate(`document.querySelector('a[href="#/settings"]').click()`);
+    await wait(
+      `!!document.querySelector('input[name="failureLimit"]')`,
+      "return to General",
     );
     await screenshot("settings-light");
     await click("Dark");
@@ -2194,12 +2282,125 @@ try {
       `document.documentElement.dataset.theme === 'dark' && document.querySelector('input[name="failureLimit"]')?.value === '4'`,
       "appearance retained",
     );
-    await click("Providers");
+    await evaluate(
+      `document.querySelector('a[href="#/settings?section=providers"]').click()`,
+    );
     await wait(
-      `document.body.textContent.includes('Web smoke Ollama')`,
+      `document.body.textContent.includes('Web smoke API')`,
       "provider retained after reload",
     );
-    pass("Settings, provider creation and appearance persist after reload");
+    await wait(
+      `!![...document.querySelectorAll('.settings-provider')].find(node=>node.querySelector('strong')?.textContent==='Web smoke API' && node.querySelector('[data-slot="badge"][role="status"]')?.textContent.trim()==='Connected')`,
+      "Connected is restored after reload without another test",
+    );
+    assert.equal(
+      await evaluate(
+        `performance.getEntriesByType('resource').filter(entry=>new URL(entry.name).pathname.endsWith('/test-connection')).length`,
+      ),
+      0,
+      "Restoring Connected never makes an inference request",
+    );
+    pass(
+      "Settings, provider creation, connection badges and appearance persist after reload",
+    );
+
+    assert.ok(
+      await evaluate(
+        `!!document.querySelector('section[aria-label="OpenRouter"]')`,
+      ),
+      "OpenRouter is discoverable before it is configured",
+    );
+    await evaluate(
+      `document.querySelector('section[aria-label="OpenRouter"] button:last-child').click()`,
+    );
+    await wait(
+      `document.querySelector('[role="dialog"] input[name="default_model"]')?.value === 'openrouter/auto'`,
+      "OpenRouter form defaults",
+    );
+    await input('[role="dialog"] input[name="name"]', "Web smoke OpenRouter");
+    await input(
+      '[role="dialog"] input[name="api_key"]',
+      "sk-web-smoke-openrouter",
+    );
+    await input('[role="dialog"] input[name="base_url"]', fixtureApiUrl);
+    await click("Save provider");
+    await wait(
+      `document.querySelector('[aria-label="New free models · Web smoke OpenRouter"]')?.textContent.includes('Smoke Free')`,
+      "live OpenRouter discovery metadata",
+    );
+    assert.ok(
+      await evaluate(
+        `(()=>{const text=document.querySelector('[aria-label="New free models · Web smoke OpenRouter"]').textContent;return text.includes('Stealth')&&!text.includes('Smoke Paid')})()`,
+      ),
+      "Only recent free models are promoted, with runtime metadata labels",
+    );
+    await evaluate(
+      `document.querySelector('[aria-label="New free models · Web smoke OpenRouter"] button').click()`,
+    );
+    await wait(
+      `document.querySelector('[aria-label="New free models · Web smoke OpenRouter"] button')?.textContent === 'Selected'`,
+      "free model selected for chat",
+    );
+    await send("Page.reload");
+    await wait(
+      `document.querySelector('[aria-label="New free models · Web smoke OpenRouter"] button')?.textContent === 'Selected'`,
+      "OpenRouter chat selection survives reload",
+    );
+    const routerAction = async (label) => {
+      await evaluate(
+        `(()=>{const row=document.querySelector('[role="group"][aria-label="Web smoke OpenRouter"]');[...row.querySelectorAll('button')].find(button=>button.textContent.trim()===${JSON.stringify(label)}).click()})()`,
+      );
+    };
+    await routerAction("View models");
+    await click("Use default");
+    await wait(
+      `![...document.querySelectorAll('[role="dialog"] button')].some(button=>button.textContent.trim()==='Use default')`,
+      "profile default choice saved",
+    );
+    await click("Close");
+    await routerAction("Edit");
+    await input(
+      '[role="dialog"] input[name="default_model"]',
+      "vendor/smoke-paid",
+    );
+    await click("Save provider");
+    await wait(
+      `document.querySelector('[role="group"][aria-label="Web smoke OpenRouter"]')?.textContent.includes('Chat: vendor/smoke-paid')`,
+      "Use default follows later profile default changes",
+    );
+    await click("Sync Web smoke OpenRouter catalog");
+    await wait(
+      `document.querySelector('[role="group"][aria-label="Web smoke OpenRouter"]')?.textContent.includes('2 models')`,
+      "OpenRouter catalog sync remains separate from connection testing",
+    );
+    assert.equal(
+      await evaluate(
+        `document.querySelector('[role="group"][aria-label="Web smoke OpenRouter"] [data-slot="badge"][role="status"]').textContent.trim()`,
+      ),
+      "Not checked",
+      "Catalog synchronization never marks an untested provider Connected",
+    );
+    await screenshot("settings-openrouter");
+    await click("Sign in with OpenRouter");
+    await click("Prepare sign-in");
+    await wait(
+      `document.querySelector('[role="dialog"] a')?.textContent === 'Open sign-in page'`,
+      "OpenRouter sign-in link prepared",
+    );
+    assert.equal(
+      new URL(
+        await evaluate(`document.querySelector('[role="dialog"] a').href`),
+      ).origin,
+      "https://openrouter.ai",
+    );
+    await click("Cancel");
+    await wait(
+      `!document.querySelector('[role="dialog"]')`,
+      "OpenRouter sign-in cancelled",
+    );
+    pass(
+      "OpenRouter discovery, profile creation, free-model selection, catalog sync and sign-in preparation use real runtime endpoints",
+    );
 
     await send("Emulation.setDeviceMetricsOverride", {
       width: 390,

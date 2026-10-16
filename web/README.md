@@ -36,6 +36,12 @@ Vite serves the app at `http://127.0.0.1:5173` and proxies `/api/*` and `/health
 
 `RUSHDINO_WEB_PORT` changes the gateway port (default `3000`). `RUSHDINO_SERVER_URL` changes the backend URL (default `http://127.0.0.1:28847`); it must be plain HTTP on `localhost`, `127.0.0.0/8`, or `::1`, with no URL path. The gateway binds only to `127.0.0.1`, accepts same-origin browser writes, limits request bodies to 2 MiB, and does not enable CORS.
 
+OpenRouter is available in Settings → Providers, with browser sign-in or an API-key profile. Sign-in uses a five-minute session owned by the loopback gateway; the callback completes through the runtime, and the browser polls only connection status. The gateway accepts the external redirect only on its exact `http://localhost:<gateway-port>/openrouter/callback` path for an active session. Other API and asset requests retain their Host/Origin protections. Manual catalog sync and New/Free/Stealth discovery metadata are separate from Test connection; selecting a model saves the Main chat choice.
+
+Settings → Coding Agents (`#/settings?section=agents`) displays the CLIs detected on the server machine, their versions, executable paths and local sign-in status from `GET /api/coding-agents`. Refresh repeats detection. Connected means saved sign-in evidence exists; it does not verify a live inference connection.
+
+Settings → Metrics (`#/settings?section=metrics`) reads recorded runtime usage through the existing Metrics, comparison, bottleneck and epoch APIs. Overview, Breakdown, Compare and Bottlenecks share the selected local 24h/7d/30d bucket window; Epochs covers all history. Missing provider measurements remain unavailable instead of zero. Subscription quotas are account-wide and independent of the range. Detailed prompt-cache and bottleneck records can be sparser than retained daily aggregates. The toolbar refreshes the active view; tab and range survive reload through the URL.
+
 Run `bun run test` for the gateway's loopback HTTP integration tests.
 
 ## React project structure
@@ -49,6 +55,7 @@ src/
     projects/           # Project CRUD and polled overview/activity
     agents/             # Team list, creation, runtime inspection and workspace file editing
     settings/           # Provider profiles, runtime settings and appearance
+    metrics/            # Overview, prompt breakdown, cohorts, bottlenecks and epochs
   lib/http.ts           # Typed fetch boundary, API errors and path encoding
   styles.css            # Quiet shell semantic theme and structural layout
 server.mjs              # Loopback static server and server-side HMAC gateway
@@ -85,6 +92,8 @@ python3 web/scripts/smoke.py
 python3 web/scripts/smoke.py --dev
 # Focused server-owned chat picker persistence, independent of other UI flows:
 python3 web/scripts/smoke.py --model-choice
+# Metrics dashboard, recorded totals, cohorts, range, refresh and reload:
+python3 web/scripts/smoke.py --metrics --model-choice
 # Composer-width /skill commands, keyboard selection, run context and failed-send retry:
 python3 web/scripts/smoke.py --skills
 ```
@@ -109,7 +118,7 @@ Workflows (`#/workflows`) manages versioned phase guidance, instructions, comple
 
 Execution history (`#/executions`, `#/workflows/:id`) shows persisted execution graphs, directed dependencies and attempt evidence in the mock’s dotted canvas and Workflows/Node/Criteria hub. Final verification is independent of individual node success. Controls use server-advertised actions and version checks; revisions edit objectives and criteria while preserving node contracts, with an advanced JSON editor for graph changes. Templates can be saved and run in their Project or operator scope. Project rows and Workflow links in chat open this view. Desktop Main creates Project-bound Workflows by supplying an explicit `projectId`; the create receipt confirms the persisted binding.
 
-Composer drafts persist text and selected skills together across route changes and reload. Copy to composer copies a previous message into the draft; Send again appends a new turn. Provider Check catalog reports catalog information without claiming credential or inference verification. Settings saved clears when the form is edited.
+Composer drafts persist text and selected skills together across route changes and reload. Copy to composer copies a previous message into the draft; Send again appends a new turn. Provider View models opens a searchable read-only catalog. Test connection sends a short inference request using the saved profile, credentials and default model; a successful response verifies that model at the time of the test. It can consume provider tokens. The last check badge persists locally across reloads without a new provider call; saving a profile clears its saved check. The catalog-only GET verify API remains compatible with existing clients. Settings saved clears when the form is edited.
 
 The Task browser scenario uses the real server and a local mock provider:
 
