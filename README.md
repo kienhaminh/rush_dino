@@ -35,21 +35,28 @@ Install:
 curl -fsSL https://raw.githubusercontent.com/kienhaminh/rush_dino/main/scripts/install.sh | bash
 ```
 
-From a source checkout, `./scripts/install.sh` builds and installs the CLI instead. Then:
+From a source checkout, `./scripts/install.sh` builds and installs the CLI instead (with Bun installed it also builds the web UI into the binary). Then:
 
 ```bash
-rushdino init
+rushdino init --web               # needs Tailscale; or --no-web; on a terminal, init asks
+rushdino configure --provider anthropic --api-key-stdin < key.txt
+rushdino configure --typesafe-key <key> --model-selection auto   # optional: Jev picks each message's model
 rushdino start              # add --foreground to stay attached
 ```
+
+`rushdino configure` with no arguments asks for a provider and the model selection on a terminal; `--provider ollama --model <name>` needs no key. Runs that name no model use the model picked in Main chat; `auto` lets Jev pick instead and needs a TypeSafe key ([ADR 0032](docs/adr/0032-runs-default-to-the-main-chat-model.md)). `--web` serves the browser workspace on `127.0.0.1:28848` and publishes it to your tailnet as `https://<machine>.<tailnet>.ts.net/` through `tailscale serve`. It requires [Tailscale](https://tailscale.com/download) installed and connected (`tailscale up`), with MagicDNS and HTTPS certificates enabled for the tailnet; without Tailscale, init refuses to turn the web UI on. The workspace has no login of its own, so restrict who reaches the machine with Tailscale ACLs; Funnel requests are refused ([ADR 0031](docs/adr/0031-server-hosts-the-browser-workspace.md)). On Linux, `rushdino start` installs a systemd user service and enables lingering so it keeps running after you log out.
 
 ## CLI
 
 | Command | Purpose |
 | --- | --- |
-| `rushdino init` | Create the runtime home and config |
+| `rushdino init [--web \| --no-web]` | Create the runtime home and config; choose whether to host the web UI on your tailnet |
+| `rushdino configure` | Add a provider profile or API keys |
 | `rushdino start` / `stop` / `restart` / `status` | Control the local server |
 | `rushdino health`, `rushdino doctor` | Check the running system |
 | `rushdino workflow` | List, inspect, pause, resume, cancel or retry workflows |
+| `rushdino projects` / `skills` / `runs` | Manage projects, install or remove skills, inspect and abort runs |
+| `rushdino config get` / `set <key> <value>` | Read or change one `config.toml` value on the running server |
 | `rushdino kill-switch engage` / `release` / `status` | Halt or resume all autonomous work, even while the server is down |
 | `rushdino upgrade [--beta \| --version <v>]` | Upgrade to the latest stable, beta or a pinned release |
 | `rushdino downgrade --version <v>` | Install an earlier release |
@@ -73,7 +80,7 @@ Release with `./scripts/release.sh patch --latest` (stable) or `./scripts/releas
 - [Coding standards](./CODING_STANDARDS.md)
 - [Architecture decisions](./docs/adr/)
 - [Brand and design system](./docs/brand/BRAND.md)
-- Operating guides: [Telegram](./docs/telegram.md), [OpenRouter](./docs/openrouter.md), [dictation](./docs/dictation.md), [metrics and costs](./docs/metrics-costs.md)
+- Operating guides: [Telegram](./docs/telegram.md), [OpenRouter](./docs/openrouter.md), [OpenCode](./docs/opencode.md), [dictation](./docs/dictation.md), [metrics and costs](./docs/metrics-costs.md)
 - [Learning reviews](./docs/learning-reviews.md) and [known gaps](./docs/tech-debt.md)
 
 ## License

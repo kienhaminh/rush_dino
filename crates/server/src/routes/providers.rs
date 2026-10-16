@@ -9,7 +9,7 @@ use axum::{
     Json,
 };
 use rushdino_common::{
-    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
+    config::{AuthMethod, Provider, ProviderProfile},
     AppConfig, AppError, CredentialsConfig, Result,
 };
 use rushdino_providers::types::ModelInfo;
@@ -17,15 +17,7 @@ use serde::{Deserialize, Serialize};
 
 const OAUTH_PENDING_TTL: Duration = Duration::from_secs(300);
 
-#[derive(Debug, Deserialize)]
-pub struct CreateProfileRequest {
-    pub name: String,
-    pub provider_kind: Provider,
-    pub auth_method: AuthMethod,
-    pub default_model: String,
-    pub base_url: Option<String>,
-    pub api_key: Option<String>,
-}
+pub use rushdino_common::config::NewProfile as CreateProfileRequest;
 
 #[derive(Debug, Deserialize)]
 pub struct UpdateProfileRequest {
@@ -127,30 +119,13 @@ pub async fn create_profile(
     let mut config = AppConfig::load_from_path(&state.config_path)?;
     let mut credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
 
-    let id = uuid::Uuid::new_v4().to_string();
+    let profile = payload.add_to(
+        uuid::Uuid::new_v4().to_string(),
+        &mut config,
+        &mut credentials,
+    );
 
-    let profile = ProviderProfile {
-        id: id.clone(),
-        name: payload.name,
-        provider_kind: payload.provider_kind,
-        auth_method: payload.auth_method,
-        default_model: payload.default_model,
-        base_url: payload.base_url,
-    };
-
-    if profile.provider_kind == Provider::OpenRouter {
-        crate::openrouter_catalog::base_url(&profile)?;
-    }
-
-    config.profiles.push(profile.clone());
-
-    if let Some(api_key) = payload.api_key {
-        let secrets = ProfileSecrets {
-            api_key: Some(api_key),
-            ..Default::default()
-        };
-        credentials.profiles.insert(id.clone(), secrets);
-    }
+    validate_base_url(&profile)?;
 
     config.save_to_path(&state.config_path)?;
     credentials.save_to_path(&state.credentials_path)?;
@@ -164,51 +139,7 @@ pub async fn create_profile(
 }
 
 fn validate_create_profile_request(payload: &CreateProfileRequest) -> Result<()> {
-    if payload.default_model.trim().is_empty() {
-        return Err(AppError::Validation("default_model is required".to_owned()));
-    }
-
-    match payload.provider_kind {
-        Provider::OpenRouter => {
-            if payload.auth_method != AuthMethod::ApiKey
-                || payload
-                    .api_key
-                    .as_deref()
-                    .map(str::trim)
-                    .unwrap_or("")
-                    .is_empty()
-            {
-                return Err(AppError::Validation(
-                    "OpenRouter requires an API key".into(),
-                ));
-            }
-        }
-        Provider::Ollama => {
-            if payload.auth_method == AuthMethod::OAuth {
-                return Err(AppError::Validation(
-                    "ollama profiles do not support OAuth".to_owned(),
-                ));
-            }
-        }
-        Provider::OpenAI | Provider::Anthropic => match payload.auth_method {
-            AuthMethod::ApiKey => {
-                let api_key = payload.api_key.as_deref().map(str::trim).unwrap_or("");
-                if api_key.is_empty() {
-                    return Err(AppError::Validation(
-                        "API key is required for API-key profiles".to_owned(),
-                    ));
-                }
-            }
-            AuthMethod::OAuth => {}
-            AuthMethod::None => {
-                return Err(AppError::Validation(
-                    "provider profiles must use API key or OAuth authentication".to_owned(),
-                ));
-            }
-        },
-    }
-
-    Ok(())
+    payload.validate()
 }
 
 pub async fn update_profile(
@@ -225,10 +156,19 @@ pub async fn update_profile(
         .find(|p| p.id == id)
         .ok_or_else(|| AppError::Validation(format!("Profile not found: {}", id)))?;
 
-    if profile.provider_kind == Provider::OpenRouter && payload.auth_method != AuthMethod::ApiKey {
-        return Err(AppError::Validation(
-            "OpenRouter requires API-key authentication".into(),
-        ));
+    if matches!(
+        profile.provider_kind,
+        Provider::OpenRouter | Provider::OpenCode
+    ) && payload.auth_method != AuthMethod::ApiKey
+    {
+        return Err(AppError::Validation(format!(
+            "{} requires API-key authentication",
+            if profile.provider_kind == Provider::OpenCode {
+                "OpenCode"
+            } else {
+                "OpenRouter"
+            }
+        )));
     }
     if payload.default_model.trim().is_empty() {
         return Err(AppError::Validation("default_model is required".into()));
@@ -251,9 +191,7 @@ pub async fn update_profile(
 
     let updated_profile = profile.clone();
 
-    if updated_profile.provider_kind == Provider::OpenRouter {
-        crate::openrouter_catalog::base_url(&updated_profile)?;
-    }
+    validate_base_url(&updated_profile)?;
 
     config.save_to_path(&state.config_path)?;
     credentials.save_to_path(&state.credentials_path)?;
@@ -266,12 +204,32 @@ pub async fn update_profile(
     Ok(Json(updated_profile))
 }
 
+fn validate_base_url(profile: &ProviderProfile) -> Result<()> {
+    match profile.provider_kind {
+        Provider::OpenRouter => crate::openrouter_catalog::base_url(profile).map(drop),
+        Provider::OpenCode => {
+            rushdino_providers::opencode::resolve_base_url(profile.base_url.as_deref()).map(drop)
+        }
+        _ => Ok(()),
+    }
+}
+
 pub(crate) fn sync_openrouter_profile(state: &AppState, profile: &ProviderProfile) {
     if profile.provider_kind == Provider::OpenRouter {
         let catalog = state.openrouter_catalog.clone();
         let profile = profile.clone();
         tokio::spawn(async move {
             let _ = catalog.models(&profile, false).await;
+        });
+    }
+    if profile.provider_kind == Provider::OpenCode {
+        let state = state.clone();
+        let profile = profile.clone();
+        tokio::spawn(async move {
+            // The engine's route table is read from the cache, so rebuild it after a sync.
+            if state.opencode_catalog.models(&profile, true).await.is_ok() {
+                let _ = crate::refresh_engine_provider(&state).await;
+            }
         });
     }
 }
@@ -407,6 +365,10 @@ pub async fn list_provider_models(
         let result = state.openrouter_catalog.models(&profile, false).await?;
         return Ok(catalog_response(result.models, result.source));
     }
+    if profile.provider_kind == Provider::OpenCode {
+        let result = state.opencode_catalog.models(&profile, false).await?;
+        return Ok(catalog_response(result.models, result.source));
+    }
     Ok(catalog_response(models, "static_catalog"))
 }
 
@@ -419,6 +381,11 @@ pub async fn verify_provider_connection(
     let mut source = "static_catalog";
     if profile.provider_kind == Provider::OpenRouter {
         let result = state.openrouter_catalog.models(&profile, true).await?;
+        models = result.models;
+        source = result.source;
+    }
+    if profile.provider_kind == Provider::OpenCode {
+        let result = state.opencode_catalog.models(&profile, true).await?;
         models = result.models;
         source = result.source;
     }
@@ -498,6 +465,8 @@ pub(crate) fn load_profile_catalog(
 
     let defaults = if profile.provider_kind == Provider::OpenRouter {
         crate::openrouter_catalog::cached_models(&config.data_dir, &profile)
+    } else if profile.provider_kind == Provider::OpenCode {
+        crate::opencode_catalog::cached_models(&config.data_dir, &profile)
     } else {
         rushdino_providers::catalog::get_static_models_for_auth(
             profile.provider_kind.clone(),

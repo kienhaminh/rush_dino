@@ -2,7 +2,9 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use super::{OllamaConfig, Provider, ProviderModelConfig, ProviderProfile, TelegramConfig};
+use super::{
+    CredentialsConfig, OllamaConfig, ProviderModelConfig, ProviderProfile, TelegramConfig,
+};
 use crate::init;
 
 // ---------------------------------------------------------------------------
@@ -96,8 +98,8 @@ pub enum ToolSelection {
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum ModelSelection {
-    #[default]
     Manual,
+    #[default]
     Auto,
 }
 
@@ -377,7 +379,6 @@ pub struct AppConfig {
     pub host: String,
     pub port: u16,
     pub log_level: String,
-    pub active_provider: Provider,
     pub profiles: Vec<ProviderProfile>,
     #[serde(default)]
     pub chat_model_choice: Option<ChatModelChoice>,
@@ -385,6 +386,9 @@ pub struct AppConfig {
     pub data_dir: PathBuf,
     pub db_path: PathBuf,
     pub brave_search_endpoint: String,
+    /// models.dev catalog that says which wire API each OpenCode model speaks.
+    #[serde(default = "default_opencode_metadata_url")]
+    pub opencode_metadata_url: String,
     pub ollama: OllamaConfig,
     pub openai: ProviderModelConfig,
     pub anthropic: ProviderModelConfig,
@@ -417,6 +421,12 @@ pub struct AppConfig {
     pub commands: CommandsConfig,
     #[serde(default)]
     pub telegram: TelegramConfig,
+    #[serde(default)]
+    pub web: WebConfig,
+}
+
+fn default_opencode_metadata_url() -> String {
+    "https://models.dev/api.json".to_owned()
 }
 
 impl Default for AppConfig {
@@ -426,13 +436,13 @@ impl Default for AppConfig {
             host: "127.0.0.1".to_owned(),
             port: 28847,
             log_level: "info".to_owned(),
-            active_provider: Provider::Ollama,
             profiles: Vec::new(),
             chat_model_choice: None,
             fallback_profile_ids: Vec::new(),
             db_path: home.join("data.db"),
             data_dir: home,
             brave_search_endpoint: "https://api.search.brave.com/res/v1/web/search".to_owned(),
+            opencode_metadata_url: default_opencode_metadata_url(),
             ollama: OllamaConfig {
                 base_url: "http://localhost:11434/v1".to_owned(),
                 model: "llama3.2:latest".to_owned(),
@@ -457,7 +467,55 @@ impl Default for AppConfig {
             capabilities: CapabilitiesConfig::default(),
             compaction: CompactionConfig::default(),
             commands: CommandsConfig::default(),
+            web: WebConfig::default(),
             telegram: TelegramConfig::default(),
+        }
+    }
+}
+
+impl AppConfig {
+    /// The selection runs actually use: `auto` needs a TypeSafe key for Jev and is `manual`
+    /// without one. Pass credentials with env fallbacks so `TYPESAFE_API_KEY` counts.
+    pub fn effective_model_selection(&self, credentials: &CredentialsConfig) -> ModelSelection {
+        match self.agent.model_selection {
+            ModelSelection::Auto if credentials.has_typesafe_key() => ModelSelection::Auto,
+            _ => ModelSelection::Manual,
+        }
+    }
+
+    /// The model Main chat's picker saved for `profile_id`, used when a run names no model.
+    pub fn chat_model_for(&self, profile_id: &str) -> Option<&str> {
+        self.chat_model_choice
+            .as_ref()
+            .filter(|choice| choice.profile_id == profile_id)
+            .and_then(|choice| choice.model.as_deref())
+            .map(str::trim)
+            .filter(|model| !model.is_empty())
+    }
+}
+
+/// The browser workspace served by the server on its own listener.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct WebConfig {
+    pub enabled: bool,
+    pub host: String,
+    pub port: u16,
+    /// `Host` header values accepted besides `localhost:<port>` and `127.0.0.1:<port>`,
+    /// such as a Tailscale Serve name (`box.tailnet.ts.net`).
+    pub allowed_hosts: Vec<String>,
+    /// Serves the frontend from this directory instead of the build embedded in the binary.
+    pub assets_dir: Option<PathBuf>,
+}
+
+impl Default for WebConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            host: "127.0.0.1".to_owned(),
+            port: 28848,
+            allowed_hosts: Vec::new(),
+            assets_dir: None,
         }
     }
 }

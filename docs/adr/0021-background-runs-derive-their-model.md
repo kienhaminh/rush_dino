@@ -20,3 +20,7 @@ ADR 0020 gave unattended work its own `background_model` setting in Settings →
 - Background work can change provider when the operator picks another one in the chat, without a separate confirmation.
 - The first run of a new prompt waits up to two seconds for Jev, like a chat turn in `auto`.
 - `background_model_choice` in `crates/server/tests/it` covers cron, Telegram and a Workflow on a home where no background model was ever set, and the fallback after the picked profile is deleted; it writes `background_model_choice.json`.
+
+## Amendment (ADR 0032)
+
+Unattended runs now use Main chat's picked profile and model first, and ask Jev only when the effective model selection is `auto` ([ADR 0032](0032-runs-default-to-the-main-chat-model.md)).

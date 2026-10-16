@@ -21,8 +21,18 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: web/package.json
+      - name: Build browser workspace
+        working-directory: web
+        run: |
+          bun install --frozen-lockfile
+          bun run build
       - name: Build backend
-        run: cargo build --release --target ${{ matrix.target }} -p rushdino-cli
+        run: |
+          test -f web/dist/index.html
+          cargo build --release --target ${{ matrix.target }} -p rushdino-cli
       - name: Prepare artifact
         run: |
           mkdir -p dist

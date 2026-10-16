@@ -71,6 +71,10 @@ impl ApiClient {
         self.request(Method::POST, path, Some(body)).await
     }
 
+    pub async fn patch(&self, path: &str, body: Value) -> Result<Value> {
+        self.request(Method::PATCH, path, Some(body)).await
+    }
+
     pub async fn delete(&self, path: &str) -> Result<Value> {
         self.request(Method::DELETE, path, None).await
     }
@@ -84,11 +88,16 @@ impl ApiClient {
         self.request_raw(method, path, bytes).await
     }
 
-    /// POSTs JSON bytes and returns the status and body text whatever the
+    /// Sends `body` as JSON and returns the status and body text whatever the
     /// status; `Err` means nothing usable came back.
-    pub async fn post_raw(&self, path: &str, body: Vec<u8>) -> Result<(u16, String)> {
+    pub async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Vec<u8>>,
+    ) -> Result<(u16, String)> {
         let response = self
-            .signed(Method::POST, path, Some(body))
+            .signed(method, path, body)
             .send()
             .await
             .map_err(|e| AppError::Agent(format!("Request failed: {e}")))?;

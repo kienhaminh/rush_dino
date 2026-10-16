@@ -359,12 +359,31 @@ fn rule(command: &Command, depth: u8) -> Option<&'static str> {
             Some("reads or changes the keychain")
         }
         "osascript" => Some("controls other apps"),
+        "rushdino" => rushdino(command.args),
         _ if SHELLS.contains(&name) => nested_shell(command, depth),
         "python" | "python3" | "node" | "ruby" | "perl" => command
             .args
             .iter()
             .any(|a| a.contains("rmtree") || a.contains("removedirs"))
             .then_some("deletes files recursively"),
+        _ => None,
+    }
+}
+
+fn rushdino(args: &[String]) -> Option<&'static str> {
+    let words: Vec<&str> = args
+        .iter()
+        .map(String::as_str)
+        .filter(|a| !a.starts_with('-'))
+        .collect();
+    match words.as_slice() {
+        ["reset", ..] => Some("deletes RushDino data"),
+        ["uninstall", ..] => Some("removes RushDino"),
+        ["kill-switch", "release", ..] => Some("releases the kill switch"),
+        ["projects", "delete", ..] | ["skills", "remove", ..] => Some("deletes data"),
+        ["config", "set", key, ..] if key.starts_with("security") => {
+            Some("changes security settings")
+        }
         _ => None,
     }
 }

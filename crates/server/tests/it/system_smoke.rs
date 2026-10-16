@@ -192,14 +192,14 @@ async fn startup_reconciles_stale_runs_and_provider_reload_preserves_history() {
     .await
     .expect("seed current run after startup recovery");
 
-    // Switching model selection and back rebuilds the engine. Durable
+    // Switching tool evaluation off and back rebuilds the engine. Durable
     // history must still come from the same database/shared runtime services.
-    for selection in ["auto", "manual"] {
+    for enabled in [false, true] {
         let (status, _) = send_json(
             &app,
             Method::PATCH,
             "/api/config",
-            json!({ "agent": { "model_selection": selection } }),
+            json!({ "agent": { "tool_evaluation": enabled } }),
         )
         .await;
         assert_eq!(status, StatusCode::OK);

@@ -54,6 +54,7 @@ func perRunModelsRoundTrip(_ store: AppStore, api: APIClient) async throws -> JS
         object.removeValue(forKey: "chat_model_choice")
         var agent = object["agent"]?.objectValue ?? [:]
         agent.removeValue(forKey: "model_selection")
+        agent.removeValue(forKey: "effective_model_selection")
         object["agent"] = .object(agent)
         return .object(object)
     }

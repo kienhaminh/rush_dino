@@ -381,3 +381,111 @@ async fn chat_model_choice_is_durable_shared_and_does_not_change_profile_default
     std::fs::write(artifact, serde_json::to_vec_pretty(&json!({"restoredChoice": shared["chat_model_choice"], "profileDefault": shared["profiles"][0]["default_model"], "defaultReset": on_disk["chat_model_choice"], "deletedProfileCleared": cleared["chat_model_choice"]})).unwrap()).unwrap();
     reopened.stop().await;
 }
+
+/// Without a TypeSafe key, `auto` runs as `manual`, and a run that names no model uses the
+/// model picked in Main chat; a new pick applies to the next run without a restart.
+#[tokio::test]
+async fn runs_without_a_model_use_the_main_chat_pick_and_auto_needs_a_key() {
+    let home = tempfile::tempdir().unwrap();
+    let captured: Captured = Arc::default();
+    let openai_base = serve(
+        Router::new()
+            .route("/v1/chat/completions", post(openai))
+            .with_state(captured.clone()),
+    )
+    .await;
+    let mut config = AppConfig {
+        profiles: vec![profile(
+            "openai-chat",
+            Provider::OpenAI,
+            "gpt-4.1-mini",
+            format!("{openai_base}/v1"),
+        )],
+        chat_model_choice: Some(rushdino_common::config::ChatModelChoice {
+            profile_id: "openai-chat".into(),
+            model: Some("gpt-4.1".into()),
+        }),
+        ..Default::default()
+    };
+    config.agent.model_selection = rushdino_common::config::ModelSelection::Auto;
+    let mut credentials = CredentialsConfig::default();
+    credentials.profiles.insert(
+        "openai-chat".into(),
+        ProfileSecrets {
+            api_key: Some("fixture-only-key".into()),
+            ..Default::default()
+        },
+    );
+    let base = serve(support::build_test_app(home.path(), config, credentials).await).await;
+    let client = reqwest::Client::new();
+    let mut evidence = Vec::new();
+
+    let shown: Value = client
+        .get(format!("{base}/api/config"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(shown["agent"]["model_selection"], "auto");
+    assert_eq!(shown["agent"]["effective_model_selection"], "manual");
+    assert_eq!(shown["agent"]["typesafe_key_set"], false);
+
+    let refused = client
+        .patch(format!("{base}/api/config"))
+        .json(&json!({"agent": {"model_selection": "auto"}}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), reqwest::StatusCode::BAD_REQUEST);
+    assert!(refused.text().await.unwrap().contains("TypeSafe"));
+
+    for (case, body, expected) in [
+        ("no profile, no model", json!({"message": "hi"}), "gpt-4.1"),
+        (
+            "profile only",
+            json!({"message": "hi", "profile_id": "openai-chat"}),
+            "gpt-4.1",
+        ),
+        (
+            "explicit model",
+            json!({"message": "hi", "profile_id": "openai-chat", "model": "gpt-4.1-mini"}),
+            "gpt-4.1-mini",
+        ),
+    ] {
+        let response = client
+            .post(format!("{base}/api/chat"))
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        assert!(response.status().is_success(), "{case}");
+        let model = captured.lock().unwrap().last().unwrap()["model"].clone();
+        evidence.push(json!({"case": case, "model": model}));
+        assert_eq!(model, expected, "{case}");
+    }
+
+    client
+        .patch(format!("{base}/api/config"))
+        .json(&json!({"chat_model_choice": {"profile_id": "openai-chat", "model": null}}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    client
+        .post(format!("{base}/api/chat"))
+        .json(&json!({"message": "hi"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let model = captured.lock().unwrap().last().unwrap()["model"].clone();
+    evidence.push(json!({"case": "after picking the profile default", "model": model}));
+    assert_eq!(model, "gpt-4.1-mini");
+
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("main_chat_default_model.json");
+    std::fs::write(path, serde_json::to_vec_pretty(&evidence).unwrap()).unwrap();
+}

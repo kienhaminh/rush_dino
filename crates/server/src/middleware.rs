@@ -134,6 +134,20 @@ pub async fn hmac_auth_middleware(
         return next.run(request).await;
     }
 
+    if request
+        .extensions()
+        .get::<crate::web_host::WebGatewayRequest>()
+        .is_some()
+    {
+        let mut request = request;
+        if state.hmac_auth.is_some() {
+            if let Some(principal) = state.orchestration.principal() {
+                request.extensions_mut().insert(principal);
+            }
+        }
+        return next.run(request).await;
+    }
+
     // Task credentials are validated by the command routes and nowhere else.
     if request
         .headers()

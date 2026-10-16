@@ -16,7 +16,7 @@ those sources of truth.
 | Boundary | Owns |
 | --- | --- |
 | macOS app | Operator interaction, server launch, authenticated transport |
-| Local web app | React operator interaction; loopback gateway signs HTTP requests without exposing HMAC credentials to browser code |
+| Local web app | React operator interaction; the server's web listener or the loopback dev gateway admits same-origin requests as the operator without exposing HMAC credentials to browser code |
 | Server | HTTP/WebSocket adapters, provider resolution, Workflow dispatch/store, Telegram gateway |
 | Agent runtime | Turns, conversation completion, queues, cron lifecycle, Epochs, kill switch, tools, Library, Specs, learning and Trials |
 | Providers | LLM transports, model catalog/tiers and subscription quotas |
@@ -82,6 +82,12 @@ must pass Host and Origin checks before receiving operator authority. The gatewa
 reads credentials only from an explicitly selected runtime home or environment;
 it does not launch another runtime or manage the desktop process.
 
+For headless installs the server embeds the built bundle and serves it on its own
+listener (`web.enabled`, default `127.0.0.1:28848`) with the same Host/Origin
+checks, admitting `/api/*` calls as the operator. It binds only loopback or
+Tailscale addresses; `tailscale serve` publishes it to the tailnet and Funnel
+requests are refused ([ADR 0031](docs/adr/0031-server-hosts-the-browser-workspace.md)).
+
 The web Project follows the native Overview, Workflows, Library and Activity
 sections. Specs use the existing revision lifecycle: agents draft and submit,
 operators review and decide, and the database owns approval. Library uploads
@@ -96,7 +102,7 @@ Team Activity reads the durable agent inbox through authenticated, read-only `/a
 
 The web chat inspector polls authenticated host CPU, memory, swap and uptime metrics while visible. A server-owned collector refreshes OS counters on demand in a blocking worker and keeps the CPU baseline between requests; it does not start an idle sampling loop.
 
-Web and desktop persist the Main chat model picker in server configuration (ADR 0025); requests still carry explicit profile/model choices per run.
+Web and desktop persist the Main chat model picker in server configuration (ADR 0025); it is the default for runs that name no model (ADR 0032).
 
 Workflow lifecycle receipts preserve event-level deduplication in the source conversation. Reports use a short linked name and readable outcome; verification summaries and unmet criteria accompany failed verification as well as successful completion. Historical technical receipts are formatted for readability by web without rewriting stored messages. Raw node outputs remain in Workflow details.
 
@@ -382,19 +388,22 @@ all tiers. See [`model_choice`](crates/agent/src/model_choice.rs).
 
 Main's `agent.model_selection = "manual"` uses the chat picker's model/effort.
 `"auto"` lets Jev choose tier and `low`/`medium`/`high` effort within the selected
-provider in two seconds. No TypeSafe key, error, timeout or invalid answer uses
-that provider's seed model/effort
-([ADR 0019](docs/adr/0019-jev-picks-the-model-per-message.md)). The picker is
-per request and never writes shared config; installations without a provider
-stay healthy and ask the operator to connect one
+provider in two seconds; it only takes effect with a TypeSafe key, and runs use
+`manual` without one. An error, timeout or invalid answer falls back to Main
+chat's picked model
+([ADR 0019](docs/adr/0019-jev-picks-the-model-per-message.md),
+[ADR 0032](docs/adr/0032-runs-default-to-the-main-chat-model.md)). Installations
+without a provider stay healthy and ask the operator to connect one
 ([ADR 0020](docs/adr/0020-chat-models-are-selected-per-run.md)).
 
-Background work derives its provider per run from the last Main request that
-named a profile, falling back to the first resolving profile. An Agent's pinned
-model/tier wins; otherwise Jev selects tier/effort within that profile, falling
-back to its seed model. Workflows bind profile/model at creation; an unavailable
-bound provider fails with `pinned_provider_unavailable`. See
-[ADR 0021](docs/adr/0021-background-runs-derive-their-model.md) and
+A run that names no model, background work included, uses Main chat's picked
+profile and model (`chat_model_choice`), then the last Main request that named a
+profile, then the first resolving profile. An Agent's pinned model/tier wins;
+otherwise, in `auto`, Jev selects tier/effort within that profile. Workflows bind
+profile/model at creation; an unavailable bound provider fails with
+`pinned_provider_unavailable`. See
+[ADR 0021](docs/adr/0021-background-runs-derive-their-model.md),
+[ADR 0032](docs/adr/0032-runs-default-to-the-main-chat-model.md) and
 [`background_choice`](crates/server/src/background_choice.rs).
 
 ## 3. Shared Soul, Identity, and Memory
@@ -458,6 +467,10 @@ skills, memory/Knowledge, learning, experiments, Machine, Telegram, metrics
 and settings. The CLI owns headless bootstrap, service control and recovery;
 its kill switch works with the server down. Workflow/session/agent/cron commands
 support app-unavailable operation; `health`, `status` and `doctor` need a server.
+`projects`, `skills`, `config` and `runs` commands give agents the same reach
+over `bash` with signed requests. The bash danger detector asks the user before
+an agent deletes a project or skill, changes a `security` setting, releases the
+kill switch, or resets or uninstalls RushDino.
 
 Documented CLI, `/api/commands/v1/*` and agent `command` calls share one catalog,
 versioned envelope and admission path. Per-task Supervisors own Seatbelt
@@ -497,7 +510,9 @@ and `machine.usage` serve app/Agent reviews; disk-wide `machine.scan` and
 The app bundles `rushdino-server` and `rushdino-supervisor`, selects a loopback
 port and creates a per-launch HMAC secret. Its server stops with the app.
 `rushdino start` runs the server as a launchd/systemd service, default port
-`28847`, outliving the app. Without config, the server binds loopback.
+`28847`, outliving the app. Without config, the server binds loopback. On Linux
+it is a systemd user unit; `start` enables lingering so it survives logout and
+boots without a session.
 
 State lives in `~/.rushdino` or `RUSHDINO_HOME`: config, separate credentials,
 SQLite, instruction/memory files, Agents, skills, Documents, workspaces, logs

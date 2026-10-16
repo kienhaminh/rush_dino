@@ -581,6 +581,8 @@ pub(crate) async fn resolve_run_overrides(
                 .profile_id
         }
     };
+    // A run that names no model takes Main chat's picked model for that profile.
+    let model = model.or_else(|| config.chat_model_for(&profile_id).map(str::to_owned));
     let profile_overrides = resolve_profile_override(
         config.as_ref(),
         &state.credentials_path,

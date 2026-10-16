@@ -6,7 +6,8 @@ mod telegram;
 
 pub use credentials::CredentialsConfig;
 pub use provider::{
-    AuthMethod, OllamaConfig, ProfileSecrets, Provider, ProviderModelConfig, ProviderProfile,
+    AuthMethod, NewProfile, OllamaConfig, ProfileSecrets, Provider, ProviderModelConfig,
+    ProviderProfile,
 };
 pub use schema::*;
 pub use telegram::{validate_telegram_bot_token, TelegramConfig, TelegramGroupResponseMode};

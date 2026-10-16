@@ -68,6 +68,7 @@ fn row(kind: &ProviderKind, auth: &AuthMethod) -> Option<[&'static str; 3]> {
         ]),
         (ProviderKind::Ollama, _) => None,
         (ProviderKind::OpenRouter, _) => None,
+        (ProviderKind::OpenCode, _) => None,
     }
 }
 

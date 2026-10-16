@@ -1,6 +1,6 @@
 # Jev picks the model tier and reasoning effort of each chat message
 
-Status: accepted, amended by [0021](0021-background-runs-derive-their-model.md)
+Status: accepted, amended by [0021](0021-background-runs-derive-their-model.md) and below
 
 ## Context
 
@@ -23,3 +23,11 @@ The chat picker makes the user choose a model and an effort for every kind of me
 ## Amendment (ADR 0021)
 
 "Background runs use the explicit background model (ADR 0020)" no longer holds: background runs use the provider of the last chat pick, and Jev picks their tier and effort as it does here. Everything else stands.
+
+## Amendment: auto by default
+
+`agent.model_selection` now defaults to `auto`, and the unused `active_provider`
+config key is gone: the provider comes from the profile picked for the run, and
+Jev picks the tier and effort of each message within it. Auto only takes effect
+with a TypeSafe key, and Main chat's picked model is its fallback
+([ADR 0032](0032-runs-default-to-the-main-chat-model.md)).

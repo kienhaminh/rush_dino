@@ -4,7 +4,7 @@ import Foundation
 
 /// Provider kinds as serialized by the server (`rename_all = "lowercase"`).
 public enum ProviderKind: String, CaseIterable, Identifiable, Sendable {
-    case anthropic, openai, openrouter, ollama
+    case anthropic, openai, openrouter, opencode, ollama
 
     public var id: String { rawValue }
 
@@ -13,6 +13,7 @@ public enum ProviderKind: String, CaseIterable, Identifiable, Sendable {
         case .anthropic: "Anthropic"
         case .openai: "OpenAI"
         case .openrouter: "OpenRouter"
+        case .opencode: "OpenCode"
         case .ollama: "Ollama"
         }
     }
@@ -189,20 +190,26 @@ public struct AvailableModel: Decodable, Identifiable, Hashable, Sendable {
     public let id: String
     public let name: String?
     public let openRouter: OpenRouterModelMetadata?
+    /// Catalog-wide free flag (OpenCode); OpenRouter reports it in its own metadata.
+    public let freeFlag: Bool?
 
     enum CodingKeys: String, CodingKey {
         case id, name
         case openRouter = "openrouter"
+        case freeFlag = "is_free"
     }
 
-    public init(id: String, name: String?, openRouter: OpenRouterModelMetadata? = nil) {
+    public init(
+        id: String, name: String?, openRouter: OpenRouterModelMetadata? = nil, freeFlag: Bool? = nil
+    ) {
         self.id = id
         self.name = name
         self.openRouter = openRouter
+        self.freeFlag = freeFlag
     }
 
     public var displayName: String { name?.isEmpty == false ? name! : id }
-    public var isFree: Bool { openRouter?.isFree == true }
+    public var isFree: Bool { freeFlag == true || openRouter?.isFree == true }
     public var isStealth: Bool { openRouter?.isStealth == true }
     public var isNewFree: Bool { isNewFree(at: .now) }
 

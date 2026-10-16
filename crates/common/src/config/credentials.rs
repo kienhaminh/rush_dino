@@ -75,6 +75,13 @@ impl CredentialsConfig {
         Ok(figment.extract()?)
     }
 
+    /// Whether Jev can run: a non-blank TypeSafe key.
+    pub fn has_typesafe_key(&self) -> bool {
+        self.typesafe_api_key
+            .as_deref()
+            .is_some_and(|key| !key.trim().is_empty())
+    }
+
     /// Fill in missing credential values from well-known environment variables.
     /// Call this after `load` / `load_from_path` to support `BRAVE_API_KEY`,
     /// `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, and

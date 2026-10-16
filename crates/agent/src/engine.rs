@@ -231,6 +231,7 @@ impl AgentEngine {
             provider.clone(),
             provider_name.clone(),
             jev.clone(),
+            config.model_selection == rushdino_common::config::ModelSelection::Auto,
         );
         let deps = build_engine_deps(
             input,

@@ -9,7 +9,9 @@
 //!   short read-only list, a redirect or `sort -o` that writes a file, `rg --pre`, `find -delete`,
 //!   `git -c`, `git branch -D`, `git diff --output`, a chained or piped second program, a
 //!   substitution inside quotes, an env prefix, or a path that is not the bare program name;
-//! - calls an everyday read-only command not plain, so every `ls` still waits for Jev.
+//! - calls an everyday read-only command not plain, so every `ls` still waits for Jev;
+//! - lets the agent reset or uninstall RushDino, release the kill switch, delete a project or a
+//!   skill, or change a `security` setting; or flags reads and ordinary writes.
 use super::{dangerous, plain};
 
 #[test]
@@ -110,6 +112,18 @@ fn flags_dangerous_commands_with_a_reason() {
             "osascript -e 'tell app \"Finder\" to quit'",
             "controls other apps",
         ),
+        ("rushdino reset", "deletes RushDino data"),
+        ("/usr/local/bin/rushdino uninstall", "removes RushDino"),
+        (
+            "rushdino kill-switch release --json",
+            "releases the kill switch",
+        ),
+        ("rushdino projects delete p1 --json", "deletes data"),
+        ("rushdino skills remove my-skill", "deletes data"),
+        (
+            "rushdino config set security.hmac_auth_enabled false",
+            "changes security settings",
+        ),
     ];
     for (command, reason) in cases {
         assert_eq!(dangerous(command), Some(reason), "{command}");
@@ -164,6 +178,14 @@ fn leaves_safe_commands_alone() {
         "find . -name '*.rs' | wc -l",
         "2>&1 cargo build",
         "cargo build 2>&1 | tail -5",
+        "rushdino projects list --json",
+        "rushdino projects create --name x",
+        "rushdino skills list",
+        "rushdino config get security.hmac_auth_enabled",
+        "rushdino config set agent.tool_evaluation true",
+        "rushdino runs abort r1",
+        "rushdino kill-switch engage",
+        "rushdino status",
         "",
     ] {
         assert_eq!(dangerous(command), None, "{command}");

@@ -107,6 +107,7 @@ impl RemoteCatalog {
                         matches!(parameter.as_str(), "reasoning" | "reasoning_effort")
                     })),
                     openrouter: Some(metadata),
+                    is_free: None,
                 }
             })
             .collect();
