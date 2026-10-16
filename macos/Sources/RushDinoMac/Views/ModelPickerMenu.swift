@@ -129,10 +129,10 @@ struct ModelPickerMenu: View {
     }
 
     /// Profiles grouped by provider so the menu reads OpenAI / Anthropic /
-    /// OpenRouter / Ollama instead of one flat list. Known providers keep a fixed order;
+    /// OpenCode / OpenRouter / Ollama instead of one flat list. Known providers keep a fixed order;
     /// anything else sorts alphabetically after them.
     private var groupedProfiles: [(title: String, profiles: [ProviderProfileSummary])] {
-        let order = ["openai", "anthropic", "openrouter", "ollama"]
+        let order = ["openai", "anthropic", "opencode", "openrouter", "ollama"]
         let groups = Dictionary(grouping: store.profiles, by: \.providerKind)
         var result: [(String, [ProviderProfileSummary])] = order.compactMap { key in
             guard let items = groups[key] else { return nil }

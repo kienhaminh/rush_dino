@@ -310,4 +310,10 @@ pub enum ProviderConfig {
         model: String,
         base_url: Option<String>,
     },
+    /// OpenCode Zen, or OpenCode Go when `base_url` ends in `/go`.
+    OpenCode {
+        model: String,
+        api_key: String,
+        base_url: Option<String>,
+    },
 }

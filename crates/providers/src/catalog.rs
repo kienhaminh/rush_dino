@@ -493,6 +493,7 @@ pub fn get_static_models(kind: Provider) -> Vec<ModelInfo> {
             models
         }
         Provider::Anthropic => anthropic_models(),
+        Provider::OpenCode => crate::opencode::catalog(None),
         _ => Vec::new(),
     }
 }

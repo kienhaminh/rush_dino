@@ -80,7 +80,7 @@ Release with `./scripts/release.sh patch --latest` (stable) or `./scripts/releas
 - [Coding standards](./CODING_STANDARDS.md)
 - [Architecture decisions](./docs/adr/)
 - [Brand and design system](./docs/brand/BRAND.md)
-- Operating guides: [Telegram](./docs/telegram.md), [OpenRouter](./docs/openrouter.md), [dictation](./docs/dictation.md), [metrics and costs](./docs/metrics-costs.md)
+- Operating guides: [Telegram](./docs/telegram.md), [OpenRouter](./docs/openrouter.md), [OpenCode](./docs/opencode.md), [dictation](./docs/dictation.md), [metrics and costs](./docs/metrics-costs.md)
 - [Learning reviews](./docs/learning-reviews.md) and [known gaps](./docs/tech-debt.md)
 
 ## License

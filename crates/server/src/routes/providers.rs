@@ -125,9 +125,7 @@ pub async fn create_profile(
         &mut credentials,
     );
 
-    if profile.provider_kind == Provider::OpenRouter {
-        crate::openrouter_catalog::base_url(&profile)?;
-    }
+    validate_base_url(&profile)?;
 
     config.save_to_path(&state.config_path)?;
     credentials.save_to_path(&state.credentials_path)?;
@@ -158,10 +156,19 @@ pub async fn update_profile(
         .find(|p| p.id == id)
         .ok_or_else(|| AppError::Validation(format!("Profile not found: {}", id)))?;
 
-    if profile.provider_kind == Provider::OpenRouter && payload.auth_method != AuthMethod::ApiKey {
-        return Err(AppError::Validation(
-            "OpenRouter requires API-key authentication".into(),
-        ));
+    if matches!(
+        profile.provider_kind,
+        Provider::OpenRouter | Provider::OpenCode
+    ) && payload.auth_method != AuthMethod::ApiKey
+    {
+        return Err(AppError::Validation(format!(
+            "{} requires API-key authentication",
+            if profile.provider_kind == Provider::OpenCode {
+                "OpenCode"
+            } else {
+                "OpenRouter"
+            }
+        )));
     }
     if payload.default_model.trim().is_empty() {
         return Err(AppError::Validation("default_model is required".into()));
@@ -184,9 +191,7 @@ pub async fn update_profile(
 
     let updated_profile = profile.clone();
 
-    if updated_profile.provider_kind == Provider::OpenRouter {
-        crate::openrouter_catalog::base_url(&updated_profile)?;
-    }
+    validate_base_url(&updated_profile)?;
 
     config.save_to_path(&state.config_path)?;
     credentials.save_to_path(&state.credentials_path)?;
@@ -197,6 +202,16 @@ pub async fn update_profile(
     sync_openrouter_profile(&state, &updated_profile);
 
     Ok(Json(updated_profile))
+}
+
+fn validate_base_url(profile: &ProviderProfile) -> Result<()> {
+    match profile.provider_kind {
+        Provider::OpenRouter => crate::openrouter_catalog::base_url(profile).map(drop),
+        Provider::OpenCode => {
+            rushdino_providers::opencode::resolve_base_url(profile.base_url.as_deref()).map(drop)
+        }
+        _ => Ok(()),
+    }
 }
 
 pub(crate) fn sync_openrouter_profile(state: &AppState, profile: &ProviderProfile) {
@@ -431,6 +446,8 @@ pub(crate) fn load_profile_catalog(
 
     let defaults = if profile.provider_kind == Provider::OpenRouter {
         crate::openrouter_catalog::cached_models(&config.data_dir, &profile)
+    } else if profile.provider_kind == Provider::OpenCode {
+        rushdino_providers::opencode::catalog(profile.base_url.as_deref())
     } else {
         rushdino_providers::catalog::get_static_models_for_auth(
             profile.provider_kind.clone(),

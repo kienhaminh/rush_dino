@@ -298,6 +298,7 @@ impl SessionToolContext {
                 rushdino_providers::ProviderService::OpenAI(_) => "openai",
                 rushdino_providers::ProviderService::OpenRouter(_) => "openrouter",
                 rushdino_providers::ProviderService::Anthropic(_) => "anthropic",
+                rushdino_providers::ProviderService::OpenCode(_) => "opencode",
             }
             .to_owned(),
             model: config

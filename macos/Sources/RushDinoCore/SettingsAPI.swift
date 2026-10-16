@@ -4,7 +4,7 @@ import Foundation
 
 /// Provider kinds as serialized by the server (`rename_all = "lowercase"`).
 public enum ProviderKind: String, CaseIterable, Identifiable, Sendable {
-    case anthropic, openai, openrouter, ollama
+    case anthropic, openai, openrouter, opencode, ollama
 
     public var id: String { rawValue }
 
@@ -13,6 +13,7 @@ public enum ProviderKind: String, CaseIterable, Identifiable, Sendable {
         case .anthropic: "Anthropic"
         case .openai: "OpenAI"
         case .openrouter: "OpenRouter"
+        case .opencode: "OpenCode"
         case .ollama: "Ollama"
         }
     }

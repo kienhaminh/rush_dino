@@ -135,7 +135,9 @@ pub async fn refresh_runtime_from_disk(
             });
 
             let auth_method = match &resolved.provider_config {
-                ProviderConfig::OpenRouter { .. } => AuthMethod::ApiKey,
+                ProviderConfig::OpenRouter { .. } | ProviderConfig::OpenCode { .. } => {
+                    AuthMethod::ApiKey
+                }
                 ProviderConfig::OpenAI { auth, .. } => match auth {
                     OpenAIAuth::ApiKey { .. } => AuthMethod::ApiKey,
                     OpenAIAuth::Codex { .. } => AuthMethod::OAuth,
@@ -301,6 +303,9 @@ pub async fn resolve_selected_provider(
                 model: selected, ..
             }
             | ProviderConfig::OpenRouter {
+                model: selected, ..
+            }
+            | ProviderConfig::OpenCode {
                 model: selected, ..
             } => *selected = model.to_owned(),
         }
@@ -494,6 +499,18 @@ pub(crate) async fn provider_config_from_profile(
                 base_url: Some(crate::openrouter_catalog::base_url(profile)?),
             })
         }
+        Provider::OpenCode => {
+            if profile.auth_method != AuthMethod::ApiKey {
+                return Err(AppError::Validation(
+                    "OpenCode requires API-key authentication".into(),
+                ));
+            }
+            Ok(ProviderConfig::OpenCode {
+                api_key: require_api_key(credentials.profiles.get(&profile.id), &profile.id)?,
+                model: profile.default_model.clone(),
+                base_url: profile.base_url.clone(),
+            })
+        }
         Provider::Ollama => Ok(ProviderConfig::Ollama {
             base_url: normalize_ollama_base_url(profile.base_url.as_deref()),
             model: profile.default_model.clone(),
@@ -569,5 +586,6 @@ pub fn provider_kind_label(kind: &Provider) -> &'static str {
         Provider::OpenAI => "openai",
         Provider::Anthropic => "anthropic",
         Provider::OpenRouter => "openrouter",
+        Provider::OpenCode => "opencode",
     }
 }

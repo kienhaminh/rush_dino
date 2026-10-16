@@ -10,7 +10,7 @@ use rushdino_common::{
 
 #[derive(clap::Args, Debug)]
 pub struct ConfigureArgs {
-    /// Add a provider profile: ollama, openai, anthropic or openrouter
+    /// Add a provider profile: ollama, openai, anthropic, openrouter or opencode
     #[arg(long, value_parser = parse_provider)]
     pub provider: Option<Provider>,
 
@@ -18,7 +18,7 @@ pub struct ConfigureArgs {
     #[arg(long, requires = "provider")]
     pub model: Option<String>,
 
-    /// The profile's base URL (Ollama)
+    /// The profile's base URL (Ollama, OpenRouter, OpenCode)
     #[arg(long, requires = "provider")]
     pub base_url: Option<String>,
 
@@ -72,8 +72,9 @@ fn parse_provider(value: &str) -> std::result::Result<Provider, String> {
         "openai" => Ok(Provider::OpenAI),
         "anthropic" => Ok(Provider::Anthropic),
         "openrouter" => Ok(Provider::OpenRouter),
+        "opencode" => Ok(Provider::OpenCode),
         other => Err(format!(
-            "unknown provider {other:?}; use ollama, openai, anthropic or openrouter"
+            "unknown provider {other:?}; use ollama, openai, anthropic, openrouter or opencode"
         )),
     }
 }
@@ -182,7 +183,7 @@ fn default_model(kind: &Provider, config: &AppConfig) -> Option<String> {
         Provider::Ollama => Some(config.ollama.model.clone()),
         Provider::OpenAI => Some(config.openai.model.clone()),
         Provider::Anthropic => Some(config.anthropic.model.clone()),
-        Provider::OpenRouter => None,
+        Provider::OpenRouter | Provider::OpenCode => None,
     }
 }
 
@@ -192,6 +193,7 @@ fn display_name(kind: &Provider) -> &'static str {
         Provider::OpenAI => "OpenAI",
         Provider::Anthropic => "Anthropic",
         Provider::OpenRouter => "OpenRouter",
+        Provider::OpenCode => "OpenCode",
     }
 }
 
@@ -276,6 +278,7 @@ fn ask_profile(config: &AppConfig) -> Result<NewProfile> {
         Provider::Anthropic,
         Provider::OpenAI,
         Provider::OpenRouter,
+        Provider::OpenCode,
         Provider::Ollama,
     ];
     let labels: Vec<_> = kinds.iter().map(display_name).collect();
