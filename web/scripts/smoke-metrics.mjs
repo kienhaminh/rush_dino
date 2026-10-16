@@ -148,10 +148,11 @@ export async function smokeMetrics({
         1,
     "Epoch pickers are compact and inline on desktop",
   );
+  await evaluate(`performance.clearResourceTimings()`);
   await click("Refresh metrics");
   await wait(
-    `document.querySelector('[aria-label="Refresh metrics"]').getAttribute('aria-busy')==='false'`,
-    "active metrics refresh settles",
+    `document.querySelector('[aria-label="Refresh metrics"]').getAttribute('aria-busy')==='false' && performance.getEntriesByType('resource').some(entry=>/^\\/api\\/(metrics|epochs|conversations)/.test(new URL(entry.name).pathname))`,
+    "active metrics refresh refetches and settles",
   );
   await send("Page.reload", {});
   await wait(
@@ -166,6 +167,21 @@ export async function smokeMetrics({
     "Metrics does not overflow the page",
   );
   assert.equal(geometry.owners, 1, "one Metrics vertical scroll owner");
+  const bottom = await evaluate(`(()=>{
+    const owner=document.querySelector('[aria-label="Metrics content"]');
+    owner.scrollTop=owner.scrollHeight;
+    const last=[...owner.querySelectorAll('*')].filter(node=>node.getClientRects().length).at(-1);
+    return {
+      atEnd:owner.scrollTop+owner.clientHeight>=owner.scrollHeight-1,
+      lastBottom:last.getBoundingClientRect().bottom,
+      ownerBottom:Math.min(owner.getBoundingClientRect().bottom,innerHeight),
+    };
+  })()`);
+  assert.ok(bottom.atEnd, "Metrics content scrolls to its end");
+  assert.ok(
+    bottom.lastBottom <= bottom.ownerBottom + 1,
+    "the last Metrics content is reachable inside the viewport",
+  );
   await screenshot("settings-metrics");
   pass(
     "Metrics navigation, runtime totals, range/group changes, rankings, epochs, refresh and reload",
