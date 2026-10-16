@@ -2157,10 +2157,11 @@ try {
       if (agent.path) assert.ok(codingAgents.text.includes(agent.path));
       if (agent.version) assert.ok(codingAgents.text.includes(agent.version));
     }
+    await evaluate(`performance.clearResourceTimings()`);
     await click("Refresh coding agents");
     await wait(
-      `!!document.querySelector('[aria-label="Refresh coding agents"][aria-busy="false"]')`,
-      "coding agent refresh settles",
+      `!!document.querySelector('[aria-label="Refresh coding agents"][aria-busy="false"]') && performance.getEntriesByType('resource').some(entry=>new URL(entry.name).pathname==='/api/coding-agents')`,
+      "coding agent refresh refetches and settles",
     );
     await send("Page.reload");
     await wait(
@@ -2249,6 +2250,35 @@ try {
       0,
       "Successful feedback leaves no empty box",
     );
+    const savedConnection = `Object.keys(localStorage).filter(key=>key.startsWith('rushdino.provider-connection.v1.')).map(key=>JSON.parse(localStorage.getItem(key)).connected)`;
+    assert.deepEqual(await evaluate(savedConnection), [true]);
+    await evaluate(`(()=>{
+      const realFetch=window.fetch;
+      window.fetch=(input,init)=>{
+        if(String(input).endsWith('/test-connection')){
+          window.fetch=realFetch;
+          return Promise.reject(new TypeError('Failed to fetch'));
+        }
+        return realFetch(input,init);
+      };
+    })()`);
+    await providerAction("Test connection");
+    await wait(
+      `[...document.querySelectorAll('.settings-provider')].find(node=>node.querySelector('strong')?.textContent==='Web smoke API')?.querySelector('.settings-provider-feedback')?.textContent.includes('Failed to fetch')`,
+      "a transport error is shown on the provider",
+    );
+    assert.equal(
+      await evaluate(
+        `[...document.querySelectorAll('.settings-provider')].find(node=>node.querySelector('strong')?.textContent==='Web smoke API').querySelector('[data-slot="badge"][role="status"]').textContent.trim()`,
+      ),
+      "Connected",
+      "A transport error does not mark the provider as failed",
+    );
+    assert.deepEqual(
+      await evaluate(savedConnection),
+      [true],
+      "A transport error is not saved as a failed check",
+    );
     await screenshot("provider-models-and-connection");
     pass(
       "Provider model browsing and real connection tests are separate actions",
@@ -2300,6 +2330,27 @@ try {
       0,
       "Restoring Connected never makes an inference request",
     );
+    await evaluate(`(()=>{
+      const key=Object.keys(localStorage).find(key=>key.startsWith('rushdino.provider-connection.v1.'));
+      localStorage.setItem(key,JSON.stringify({...JSON.parse(localStorage.getItem(key)),connected:false}));
+    })()`);
+    await send("Page.reload");
+    await evaluate(
+      `document.querySelector('a[href="#/settings?section=providers"]')?.click()`,
+    );
+    await wait(
+      `(()=>{
+        const row=[...document.querySelectorAll('.settings-provider')].find(node=>node.querySelector('strong')?.textContent==='Web smoke API');
+        const feedback=row?.querySelector('.settings-provider-feedback');
+        return row?.querySelector('[data-slot="badge"][role="status"]')?.textContent.trim()==='Connection failed'
+          && !feedback.hidden && feedback.textContent.includes('The last connection test failed');
+      })()`,
+      "a restored failed check explains itself",
+    );
+    await evaluate(`(()=>{
+      const key=Object.keys(localStorage).find(key=>key.startsWith('rushdino.provider-connection.v1.'));
+      localStorage.setItem(key,JSON.stringify({...JSON.parse(localStorage.getItem(key)),connected:true}));
+    })()`);
     pass(
       "Settings, provider creation, connection badges and appearance persist after reload",
     );

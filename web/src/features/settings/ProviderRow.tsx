@@ -5,14 +5,23 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ErrorNotice } from "../../components/AsyncContent";
-import { messageOf } from "../../lib/http";
 import { providerConnectionSignature, settingsApi, settingsKeys } from "./api";
-import type { ProviderConnectionCheck, ProviderProfile } from "./api";
+import type {
+  ProviderConnectionCheck,
+  ProviderProfile,
+  ProviderVerification,
+} from "./api";
 import { ProviderModels } from "./ProviderModels";
 import {
   readProviderConnectionCheck,
   saveProviderConnectionCheck,
 } from "./connection-status";
+
+const RESTORED_FAILURE =
+  "The last connection test failed. Test connection again to see why.";
+
+const isVerified = (check: ProviderVerification) =>
+  check.ok && check.remoteVerified && check.verification === "verified";
 
 export function ProviderRow({
   profile,
@@ -39,34 +48,25 @@ export function ProviderRow({
   const verification = useMutation({
     mutationFn: (testedProfile: ProviderProfile) =>
       settingsApi.testConnection(testedProfile.id),
-    onSettled: async (result, error, testedProfile) => {
-      const check = await saveProviderConnectionCheck(
-        testedProfile,
-        result ?? {
-          ok: false,
-          remoteVerified: false,
-          verification: "failed",
-          message: messageOf(error),
-        },
-      );
+    // A request that never reached the provider says nothing about it, so
+    // only answered tests replace the saved status.
+    onSuccess: async (result, testedProfile) => {
+      const check = await saveProviderConnectionCheck(testedProfile, result);
       const queryKey = settingsKeys.connection(testedProfile.id);
       await client.cancelQueries({ queryKey });
       client.setQueryData(queryKey, check);
     },
   });
   const check = lastCheck.data?.signature === signature ? lastCheck.data : null;
-  const connected =
-    check?.ok && check.remoteVerified && check.verification === "verified";
+  const connected = check ? isVerified(check) : false;
+  // A restored check keeps only its status, so it explains itself generically.
   const failedVerification =
-    !verification.isPending &&
-    verification.data &&
-    !(
-      verification.data.ok &&
-      verification.data.remoteVerified &&
-      verification.data.verification === "verified"
-    )
-      ? verification.data
-      : null;
+    verification.isPending || connected || !check
+      ? null
+      : {
+          message: check.message || RESTORED_FAILURE,
+          model: check.model,
+        };
   const status = verification.isPending
     ? "Checking…"
     : connected
