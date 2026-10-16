@@ -1,10 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import type { ReactNode } from "react";
-import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
+import { AlertCircle, MoreHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { ErrorNotice } from "../../components/AsyncContent";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { ApiError } from "@/lib/http";
 import { providerConnectionSignature, settingsApi, settingsKeys } from "./api";
 import type {
   ProviderConnectionCheck,
@@ -18,7 +23,32 @@ import {
 } from "./connection-status";
 
 const RESTORED_FAILURE =
-  "The last connection test failed. Test connection again to see why.";
+  "The last connection test failed. Test again to see why.";
+const TRANSPORT_FAILURE =
+  "Couldn't reach RushDino. Check that the server is running, then test again.";
+
+// Lobe Icons marks; neutral ones are black and invert in dark appearance.
+const providerLogos: Record<string, { src: string; neutral?: boolean }> = {
+  anthropic: { src: "/providers/claude-color.svg" },
+  ollama: { src: "/providers/ollama.svg", neutral: true },
+  openai: { src: "/providers/openai.svg", neutral: true },
+  opencode: { src: "/coding-agents/opencode.svg", neutral: true },
+  openrouter: { src: "/providers/openrouter.svg", neutral: true },
+};
+
+export function ProviderLogo({ kind }: { kind: string }) {
+  const logo = providerLogos[kind];
+  return logo ? (
+    <img
+      className="settings-provider-logo"
+      src={logo.src}
+      data-neutral={logo.neutral || undefined}
+      width={20}
+      height={20}
+      alt=""
+    />
+  ) : null;
+}
 
 const isVerified = (check: ProviderVerification) =>
   check.ok && check.remoteVerified && check.verification === "verified";
@@ -26,12 +56,12 @@ const isVerified = (check: ProviderVerification) =>
 export function ProviderRow({
   profile,
   onEdit,
-  actions,
+  menuItems,
   children,
 }: {
   profile: ProviderProfile;
   onEdit: () => void;
-  actions?: ReactNode;
+  menuItems?: ReactNode;
   children?: ReactNode;
 }) {
   const [viewModels, setViewModels] = useState(false);
@@ -67,61 +97,56 @@ export function ProviderRow({
           message: check.message || RESTORED_FAILURE,
           model: check.model,
         };
-  const status = verification.isPending
-    ? "Checking…"
+  const state = verification.isPending
+    ? "checking"
     : connected
-      ? "Connected"
+      ? "connected"
       : check
-        ? "Connection failed"
-        : "Not checked";
+        ? "failed"
+        : "unchecked";
+  const status = {
+    checking: "Checking…",
+    connected: "Connected",
+    failed: "Connection failed",
+    unchecked: "Not checked",
+  }[state];
+  // A test that never reached the server is about RushDino, not the provider.
+  const feedback = verification.error
+    ? verification.error instanceof ApiError
+      ? verification.error.message
+      : TRANSPORT_FAILURE
+    : failedVerification
+      ? failedVerification.model
+        ? `${failedVerification.message} · Model: ${failedVerification.model}`
+        : failedVerification.message
+      : null;
   return (
     <div className="settings-provider" role="group" aria-label={profile.name}>
       <div className="settings-row">
+        <ProviderLogo kind={profile.provider_kind} />
         <div className="settings-row-content">
-          <div className="settings-provider-heading">
-            <strong className="settings-row-name">{profile.name}</strong>
-            <Badge
-              variant={check && !connected ? "destructive" : "outline"}
+          <strong className="settings-row-name">{profile.name}</strong>
+          <p className="settings-provider-detail">
+            <span className="sr-only">Default model: </span>
+            {profile.default_model}
+            {" · "}
+            <span
               className="settings-provider-status"
-              data-state={
-                verification.isPending
-                  ? "checking"
-                  : connected
-                    ? "connected"
-                    : check
-                      ? "failed"
-                      : "unchecked"
-              }
+              data-state={state}
               role="status"
               title={
                 verification.isPending
                   ? "Testing the saved provider connection."
                   : check
                     ? `Last checked ${new Date(check.checkedAt).toLocaleString()}. Test again to refresh.`
-                    : "Run Test connection to verify this provider."
+                    : "Run Test to verify this provider."
               }
             >
-              <span
-                className="size-1.5 rounded-full bg-current"
-                aria-hidden="true"
-              />
               {status}
-            </Badge>
-          </div>
-          <p className="settings-provider-detail">
-            <span className="sr-only">Default model: </span>
-            {profile.default_model}
+            </span>
           </p>
         </div>
         <div className="settings-provider-actions">
-          <Button
-            size="sm"
-            type="button"
-            variant="ghost"
-            onClick={() => setViewModels(true)}
-          >
-            View models
-          </Button>
           <Button
             size="sm"
             type="button"
@@ -129,41 +154,47 @@ export function ProviderRow({
             disabled={verification.isPending}
             onClick={() => verification.mutate(profile)}
           >
-            {verification.isPending ? "Testing…" : "Test connection"}
+            {verification.isPending ? "Testing…" : "Test"}
           </Button>
-          <Button
-            size="sm"
-            type="button"
-            variant="ghost"
-            disabled={verification.isPending}
-            onClick={() => {
-              verification.reset();
-              onEdit();
-            }}
-          >
-            Edit
-          </Button>
-          {actions}
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <Button
+                  size="icon-sm"
+                  type="button"
+                  variant="ghost"
+                  aria-label={`More actions for ${profile.name}`}
+                />
+              }
+            >
+              <MoreHorizontal />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent>
+              <DropdownMenuItem onClick={() => setViewModels(true)}>
+                View models
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={verification.isPending}
+                onClick={() => {
+                  verification.reset();
+                  onEdit();
+                }}
+              >
+                Edit…
+              </DropdownMenuItem>
+              {menuItems}
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </div>
-      <div
+      <p
         className="settings-provider-feedback"
-        hidden={!verification.error && !failedVerification}
+        role={verification.error ? "alert" : "status"}
+        hidden={!feedback}
       >
-        <ErrorNotice error={verification.error} />
-        {failedVerification ? (
-          <Alert variant="destructive" role="status" className="py-2">
-            <AlertDescription className="text-xs">
-              {failedVerification.message}
-              {failedVerification.model ? (
-                <span className="mt-1 block text-muted-foreground">
-                  Model: {failedVerification.model}
-                </span>
-              ) : null}
-            </AlertDescription>
-          </Alert>
-        ) : null}
-      </div>
+        <AlertCircle aria-hidden="true" />
+        <span>{feedback}</span>
+      </p>
       {children}
       {viewModels ? (
         <ProviderModels

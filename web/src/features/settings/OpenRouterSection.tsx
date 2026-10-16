@@ -1,14 +1,17 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { RefreshCw } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+} from "@/components/ui/dropdown-menu";
 import { ErrorNotice } from "../../components/AsyncContent";
 import { Modal } from "../../components/Modal";
 import { settingsApi, settingsKeys } from "./api";
 import type { ProviderProfile } from "./api";
 import { clearProviderConnectionCheck } from "./connection-status";
-import { ProviderRow } from "./ProviderRow";
+import { ProviderLogo, ProviderRow } from "./ProviderRow";
 import { OpenRouterSignIn } from "./OpenRouterSignIn";
 import { useProviderModelChoice } from "./useProviderModelChoice";
 
@@ -64,23 +67,21 @@ function OpenRouterProfile({
       <ProviderRow
         profile={profile}
         onEdit={onEdit}
-        actions={
+        menuItems={
           <>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={`Sync ${profile.name} catalog`}
-              title="Sync catalog"
+            <DropdownMenuItem
               disabled={sync.isPending}
               onClick={() => sync.mutate()}
             >
-              <RefreshCw
-                className={sync.isPending ? "animate-spin" : undefined}
-              />
-            </Button>
-            <Button variant="ghost" size="sm" onClick={() => setRemoving(true)}>
-              Remove
-            </Button>
+              {sync.isPending ? "Syncing catalog…" : "Sync catalog"}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              variant="destructive"
+              onClick={() => setRemoving(true)}
+            >
+              Remove…
+            </DropdownMenuItem>
           </>
         }
       >
@@ -204,9 +205,10 @@ export function OpenRouterSection({
           />
         ))}
         <div className="settings-row settings-openrouter-add">
+          {profiles.length ? null : <ProviderLogo kind="openrouter" />}
           <div className="settings-row-content">
             <p className="settings-row-name">
-              {profiles.length ? "Add another profile" : "Connect OpenRouter"}
+              {profiles.length ? "Add another profile" : "OpenRouter"}
             </p>
             {!profiles.length ? (
               <p className="settings-provider-detail">

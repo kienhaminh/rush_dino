@@ -2201,7 +2201,18 @@ try {
       `!document.querySelector('[role="dialog"]') && document.body.textContent.includes('Web smoke API')`,
       "provider created",
     );
+    const menuAction = async (row, label) => {
+      await click(`More actions for ${row}`);
+      await wait(
+        `[...document.querySelectorAll('[role="menuitem"]')].some(node=>node.textContent.trim()===${JSON.stringify(label)})`,
+        `${row} menu offers ${label}`,
+      );
+      await evaluate(
+        `[...document.querySelectorAll('[role="menuitem"]')].find(node=>node.textContent.trim()===${JSON.stringify(label)}).click()`,
+      );
+    };
     const providerAction = async (label) => {
+      if (label !== "Test") return menuAction("Web smoke API", label);
       assert.ok(
         await evaluate(`(()=>{
         const row=[...document.querySelectorAll('.settings-provider')].find(node=>node.querySelector('strong')?.textContent==='Web smoke API');
@@ -2225,9 +2236,9 @@ try {
       `!document.querySelector('[role="dialog"]')`,
       "models dialog closes",
     );
-    await providerAction("Test connection");
+    await providerAction("Test");
     await wait(
-      `!![...document.querySelectorAll('.settings-provider')].find(node=>node.querySelector('strong')?.textContent==='Web smoke API' && node.querySelector('[data-slot="badge"][role="status"]')?.textContent.trim()==='Connected')`,
+      `!![...document.querySelectorAll('.settings-provider')].find(node=>node.querySelector('strong')?.textContent==='Web smoke API' && node.querySelector('.settings-provider-status[role="status"]')?.textContent.trim()==='Connected')`,
       "verified provider has a Connected badge",
       40000,
     );
@@ -2237,9 +2248,17 @@ try {
         model:row.querySelector('.settings-provider-detail').textContent,
         visibleAlerts:[...row.querySelectorAll('[data-slot="alert"]')].filter(node=>node.checkVisibility()).length,
         feedbackHeight:row.querySelector('.settings-provider-feedback').getBoundingClientRect().height,
+        logo:row.querySelector('img.settings-provider-logo')?.getAttribute('src'),
+        buttons:[...row.querySelectorAll('button')].filter(node=>node.checkVisibility()).map(node=>node.getAttribute('aria-label')||node.textContent.trim()),
       };
     })()`);
     assert.ok(connectionStatus.model.includes("smoke-model"));
+    assert.deepEqual(
+      connectionStatus.buttons,
+      ["Test", "More actions for Web smoke API"],
+      "A configured provider row keeps one action and an overflow menu",
+    );
+    assert.equal(connectionStatus.logo, "/providers/openai.svg");
     assert.equal(
       connectionStatus.visibleAlerts,
       0,
@@ -2262,14 +2281,14 @@ try {
         return realFetch(input,init);
       };
     })()`);
-    await providerAction("Test connection");
+    await providerAction("Test");
     await wait(
-      `[...document.querySelectorAll('.settings-provider')].find(node=>node.querySelector('strong')?.textContent==='Web smoke API')?.querySelector('.settings-provider-feedback')?.textContent.includes('Failed to fetch')`,
+      `[...document.querySelectorAll('.settings-provider')].find(node=>node.querySelector('strong')?.textContent==='Web smoke API')?.querySelector('.settings-provider-feedback')?.textContent.includes("Couldn't reach RushDino")`,
       "a transport error is shown on the provider",
     );
     assert.equal(
       await evaluate(
-        `[...document.querySelectorAll('.settings-provider')].find(node=>node.querySelector('strong')?.textContent==='Web smoke API').querySelector('[data-slot="badge"][role="status"]').textContent.trim()`,
+        `[...document.querySelectorAll('.settings-provider')].find(node=>node.querySelector('strong')?.textContent==='Web smoke API').querySelector('.settings-provider-status[role="status"]').textContent.trim()`,
       ),
       "Connected",
       "A transport error does not mark the provider as failed",
@@ -2292,7 +2311,7 @@ try {
       `document.querySelector('a[href="#/settings?section=providers"]').click()`,
     );
     await wait(
-      `!![...document.querySelectorAll('.settings-provider')].find(node=>node.querySelector('strong')?.textContent==='Web smoke API' && node.querySelector('[data-slot="badge"][role="status"]')?.textContent.trim()==='Connected')`,
+      `!![...document.querySelectorAll('.settings-provider')].find(node=>node.querySelector('strong')?.textContent==='Web smoke API' && node.querySelector('.settings-provider-status[role="status"]')?.textContent.trim()==='Connected')`,
       "connection badge survives section navigation",
     );
     await evaluate(`document.querySelector('a[href="#/settings"]').click()`);
@@ -2320,7 +2339,7 @@ try {
       "provider retained after reload",
     );
     await wait(
-      `!![...document.querySelectorAll('.settings-provider')].find(node=>node.querySelector('strong')?.textContent==='Web smoke API' && node.querySelector('[data-slot="badge"][role="status"]')?.textContent.trim()==='Connected')`,
+      `!![...document.querySelectorAll('.settings-provider')].find(node=>node.querySelector('strong')?.textContent==='Web smoke API' && node.querySelector('.settings-provider-status[role="status"]')?.textContent.trim()==='Connected')`,
       "Connected is restored after reload without another test",
     );
     assert.equal(
@@ -2342,7 +2361,7 @@ try {
       `(()=>{
         const row=[...document.querySelectorAll('.settings-provider')].find(node=>node.querySelector('strong')?.textContent==='Web smoke API');
         const feedback=row?.querySelector('.settings-provider-feedback');
-        return row?.querySelector('[data-slot="badge"][role="status"]')?.textContent.trim()==='Connection failed'
+        return row?.querySelector('.settings-provider-status[role="status"]')?.textContent.trim()==='Connection failed'
           && !feedback.hidden && feedback.textContent.includes('The last connection test failed');
       })()`,
       "a restored failed check explains itself",
@@ -2397,11 +2416,7 @@ try {
       `document.querySelector('[aria-label="New free models · Web smoke OpenRouter"] button')?.textContent === 'Selected'`,
       "OpenRouter chat selection survives reload",
     );
-    const routerAction = async (label) => {
-      await evaluate(
-        `(()=>{const row=document.querySelector('[role="group"][aria-label="Web smoke OpenRouter"]');[...row.querySelectorAll('button')].find(button=>button.textContent.trim()===${JSON.stringify(label)}).click()})()`,
-      );
-    };
+    const routerAction = (label) => menuAction("Web smoke OpenRouter", label);
     await routerAction("View models");
     await click("Use default");
     await wait(
@@ -2409,7 +2424,7 @@ try {
       "profile default choice saved",
     );
     await click("Close");
-    await routerAction("Edit");
+    await routerAction("Edit…");
     await input(
       '[role="dialog"] input[name="default_model"]',
       "vendor/smoke-paid",
@@ -2419,14 +2434,14 @@ try {
       `document.querySelector('[role="group"][aria-label="Web smoke OpenRouter"]')?.textContent.includes('Chat: vendor/smoke-paid')`,
       "Use default follows later profile default changes",
     );
-    await click("Sync Web smoke OpenRouter catalog");
+    await routerAction("Sync catalog");
     await wait(
       `document.querySelector('[role="group"][aria-label="Web smoke OpenRouter"]')?.textContent.includes('2 models')`,
       "OpenRouter catalog sync remains separate from connection testing",
     );
     assert.equal(
       await evaluate(
-        `document.querySelector('[role="group"][aria-label="Web smoke OpenRouter"] [data-slot="badge"][role="status"]').textContent.trim()`,
+        `document.querySelector('[role="group"][aria-label="Web smoke OpenRouter"] .settings-provider-status[role="status"]').textContent.trim()`,
       ),
       "Not checked",
       "Catalog synchronization never marks an untested provider Connected",
