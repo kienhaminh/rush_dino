@@ -135,7 +135,9 @@ pub async fn refresh_runtime_from_disk(
             });
 
             let auth_method = match &resolved.provider_config {
-                ProviderConfig::OpenRouter { .. } => AuthMethod::ApiKey,
+                ProviderConfig::OpenRouter { .. } | ProviderConfig::OpenCode { .. } => {
+                    AuthMethod::ApiKey
+                }
                 ProviderConfig::OpenAI { auth, .. } => match auth {
                     OpenAIAuth::ApiKey { .. } => AuthMethod::ApiKey,
                     OpenAIAuth::Codex { .. } => AuthMethod::OAuth,
@@ -285,6 +287,21 @@ pub async fn resolve_selected_provider(
                 .await?
                 .models;
         }
+        if profile.provider_kind == Provider::OpenCode
+            && model != profile.default_model
+            && !catalog.iter().any(|entry| entry.id == model)
+        {
+            catalog = crate::opencode_catalog::OpenCodeCatalog::new(
+                config.data_dir.clone(),
+                config.opencode_metadata_url.clone(),
+            )
+            .models(&profile, false)
+            .await?
+            .models;
+            if let ProviderConfig::OpenCode { routes, .. } = &mut resolved.provider_config {
+                *routes = crate::opencode_catalog::cached_routes(&config.data_dir, &profile);
+            }
+        }
         if model != profile.default_model && !catalog.iter().any(|entry| entry.id == model) {
             return Err(AppError::Validation(format!(
                 "Model '{model}' is unavailable for this provider"
@@ -301,6 +318,9 @@ pub async fn resolve_selected_provider(
                 model: selected, ..
             }
             | ProviderConfig::OpenRouter {
+                model: selected, ..
+            }
+            | ProviderConfig::OpenCode {
                 model: selected, ..
             } => *selected = model.to_owned(),
         }
@@ -469,7 +489,7 @@ fn resolve_ollama(config: &AppConfig) -> ResolvedRuntimeProvider {
 }
 
 pub(crate) async fn provider_config_from_profile(
-    _config: &AppConfig,
+    config: &AppConfig,
     credentials: &mut CredentialsConfig,
     credentials_path: &Path,
     profile: &ProviderProfile,
@@ -492,6 +512,19 @@ pub(crate) async fn provider_config_from_profile(
                 api_key: require_api_key(credentials.profiles.get(&profile.id), &profile.id)?,
                 model: profile.default_model.clone(),
                 base_url: Some(crate::openrouter_catalog::base_url(profile)?),
+            })
+        }
+        Provider::OpenCode => {
+            if profile.auth_method != AuthMethod::ApiKey {
+                return Err(AppError::Validation(
+                    "OpenCode requires API-key authentication".into(),
+                ));
+            }
+            Ok(ProviderConfig::OpenCode {
+                api_key: require_api_key(credentials.profiles.get(&profile.id), &profile.id)?,
+                model: profile.default_model.clone(),
+                base_url: profile.base_url.clone(),
+                routes: crate::opencode_catalog::cached_routes(&config.data_dir, profile),
             })
         }
         Provider::Ollama => Ok(ProviderConfig::Ollama {
@@ -569,5 +602,6 @@ pub fn provider_kind_label(kind: &Provider) -> &'static str {
         Provider::OpenAI => "openai",
         Provider::Anthropic => "anthropic",
         Provider::OpenRouter => "openrouter",
+        Provider::OpenCode => "opencode",
     }
 }

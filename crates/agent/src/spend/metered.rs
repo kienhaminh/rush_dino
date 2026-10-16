@@ -52,6 +52,7 @@ pub fn provider_label(provider: &Provider) -> &'static str {
         ProviderService::OpenAI(_) => "openai",
         ProviderService::OpenRouter(_) => "openrouter",
         ProviderService::Anthropic(_) => "anthropic",
+        ProviderService::OpenCode(_) => "opencode",
     }
 }
 

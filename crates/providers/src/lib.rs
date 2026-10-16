@@ -1,6 +1,7 @@
 mod anthropic;
 pub mod catalog;
 mod openai;
+pub mod opencode;
 pub mod subscription_quota;
 pub mod tier;
 pub mod types;
@@ -13,6 +14,7 @@ use types::{ChatChunk, ChatRequest, ChatResponse, ProviderConfig};
 pub use anthropic::AnthropicProvider;
 pub use openai::completions::CompletionsProvider;
 pub use openai::OpenAIHybridProvider;
+pub use opencode::OpenCodeProvider;
 pub use tier::{ModelTier, ResolvedModel};
 
 /// Rough token count used wherever no tokenizer runs: a quarter of the characters, at least one.
@@ -29,6 +31,7 @@ pub enum ProviderService {
     OpenAI(OpenAIHybridProvider),
     OpenRouter(CompletionsProvider),
     Anthropic(AnthropicProvider),
+    OpenCode(OpenCodeProvider),
 }
 
 impl ProviderService {
@@ -87,6 +90,17 @@ impl ProviderService {
             } => Ok(Self::Anthropic(
                 AnthropicProvider::new(model.clone(), auth.clone()).with_base_url(base_url.clone()),
             )),
+            ProviderConfig::OpenCode {
+                model,
+                api_key,
+                base_url,
+                routes,
+            } => Ok(Self::OpenCode(OpenCodeProvider::new(
+                base_url.as_deref(),
+                model.clone(),
+                api_key.clone(),
+                routes.clone(),
+            )?)),
         }
     }
 
@@ -110,6 +124,7 @@ impl ProviderService {
             Self::OpenAI(p) => p.chat(request).await,
             Self::OpenRouter(p) => p.chat(request).await,
             Self::Anthropic(p) => p.chat(request).await,
+            Self::OpenCode(p) => p.chat(request).await,
         }?;
 
         tracing::debug!(
@@ -148,6 +163,7 @@ impl ProviderService {
                 .await
             }
             Self::Anthropic(p) => p.stream_chat(request).await,
+            Self::OpenCode(p) => p.stream_chat(request).await,
         }
     }
 
@@ -158,6 +174,7 @@ impl ProviderService {
             Self::OpenAI(p) => p.is_codex(),
             Self::OpenRouter(_) => false,
             Self::Anthropic(p) => p.is_oauth(),
+            Self::OpenCode(p) => p.plan() == opencode::OpenCodePlan::Go,
         }
     }
 
@@ -188,6 +205,7 @@ impl ProviderService {
                     AuthMethod::ApiKey
                 },
             ),
+            Self::OpenCode(_) => (Kind::OpenCode, AuthMethod::ApiKey),
         }
     }
 
@@ -199,6 +217,9 @@ impl ProviderService {
 
     /// Whether `model` may be pinned on this profile.
     pub fn check_pinned_model(&self, model: &str) -> std::result::Result<(), String> {
+        if let Self::OpenCode(p) = self {
+            return p.check_model(model.trim());
+        }
         let (kind, auth) = self.kind_and_auth();
         tier::check_pinned_model(&kind, &auth, model)
     }
@@ -209,6 +230,7 @@ impl ProviderService {
             Self::OpenAI(p) => p.model(),
             Self::OpenRouter(p) => &p.model,
             Self::Anthropic(p) => &p.model,
+            Self::OpenCode(p) => p.model(),
         }
     }
 }

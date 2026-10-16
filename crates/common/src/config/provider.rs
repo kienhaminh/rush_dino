@@ -7,6 +7,7 @@ pub enum Provider {
     OpenAI,
     OpenRouter,
     Anthropic,
+    OpenCode,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -75,6 +76,11 @@ impl NewProfile {
                     return Err(AppError::Validation(
                         "OpenRouter requires an API key".into(),
                     ));
+                }
+            }
+            Provider::OpenCode => {
+                if self.auth_method != AuthMethod::ApiKey || !has_key {
+                    return Err(AppError::Validation("OpenCode requires an API key".into()));
                 }
             }
             Provider::Ollama => {

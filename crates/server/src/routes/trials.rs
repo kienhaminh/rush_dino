@@ -249,7 +249,8 @@ pub(super) async fn model_provider(
         ProviderConfig::Ollama { model: slot, .. }
         | ProviderConfig::OpenAI { model: slot, .. }
         | ProviderConfig::OpenRouter { model: slot, .. }
-        | ProviderConfig::Anthropic { model: slot, .. } => {
+        | ProviderConfig::Anthropic { model: slot, .. }
+        | ProviderConfig::OpenCode { model: slot, .. } => {
             *slot = model.to_owned();
         }
     }

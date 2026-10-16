@@ -91,6 +91,7 @@ export function ProviderEditor({
               <NativeSelectOption value="anthropic">
                 Anthropic
               </NativeSelectOption>
+              <NativeSelectOption value="opencode">OpenCode</NativeSelectOption>
             </NativeSelect>
           </Field>
           <Field>
@@ -115,9 +116,17 @@ export function ProviderEditor({
               placeholder={
                 kind === "ollama"
                   ? "http://localhost:11434"
-                  : "Provider default"
+                  : kind === "opencode"
+                    ? "https://opencode.ai/inference"
+                    : "Provider default"
               }
             />
+            {kind === "opencode" ? (
+              <FieldDescription>
+                Blank uses OpenCode Zen. For an OpenCode Go subscription, enter
+                https://opencode.ai/inference/go.
+              </FieldDescription>
+            ) : null}
           </Field>
           {kind !== "ollama" && profile?.auth_method !== "oauth" ? (
             <Field>

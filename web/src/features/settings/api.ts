@@ -7,7 +7,11 @@ export type ProviderProfile = {
   default_model: string;
   base_url?: string | null;
 };
-export type AvailableModel = { id: string; name?: string | null };
+export type AvailableModel = {
+  id: string;
+  name?: string | null;
+  is_free?: boolean;
+};
 export type ProviderInput = {
   name: string;
   provider_kind: string;

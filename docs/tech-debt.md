@@ -28,6 +28,9 @@ Gaps we shipped with on purpose. Each entry says what is missing, why it matters
 
 ## Providers and auth
 
+- **OpenCode prices are a bundled snapshot.** The model list syncs live, but `crates/common/data/provider-model-prices.json` still holds the Zen prices copied from models.dev, so a model OpenCode adds later is metered without a USD price until the file is regenerated. Feed the synced models.dev costs into metering.
+- **OpenCode routing was checked against mock servers only.** The docs name the endpoints but not the auth header for Chat Completions, Responses and Messages; RushDino sends what the AI SDK packages send (`Bearer`, and `x-api-key` for Messages). Run one chat per family with a real key and record the result.
+- **OpenCode Gemini models are not offered.** RushDino has no Gemini `generateContent` transport; adding one would open them on OpenCode as well.
 - **OpenRouter sign-in is outside `rushdino_auth::sign_in`.** `routes/openrouter_oauth.rs` drives `oauth_pkce::openrouter` itself and stores the API key it returns, while OpenAI and Anthropic go through `sign_in::start` and `complete`. Give `complete` an outcome that is a key rather than tokens and route OpenRouter through it.
 
 ## Tests and tooling
