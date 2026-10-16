@@ -32,9 +32,9 @@ export async function smokeWorkflowPopup({ evaluate, send, click, wait }) {
     });
   };
   const initial = await box();
-  await drag("Move workflow details", -180, 40);
+  await drag("Move workflow details", 180, -40);
   await wait(
-    `document.querySelector('[aria-label="Workflow details"]').getBoundingClientRect().left<${initial.x - 100}`,
+    `document.querySelector('[aria-label="Workflow details"]').getBoundingClientRect().left>${initial.x + 100}`,
     "popup follows pointer into canvas",
   );
   await wait(inside, "drag stays in canvas");

@@ -7,9 +7,11 @@ function ScrollArea({
   className,
   children,
   viewportProps,
+  horizontal = false,
   ...props
 }: ScrollAreaPrimitive.Root.Props & {
   viewportProps?: ScrollAreaPrimitive.Viewport.Props;
+  horizontal?: boolean;
 }) {
   return (
     <ScrollAreaPrimitive.Root
@@ -28,6 +30,7 @@ function ScrollArea({
         {children}
       </ScrollAreaPrimitive.Viewport>
       <ScrollBar />
+      {horizontal ? <ScrollBar orientation="horizontal" /> : null}
       <ScrollAreaPrimitive.Corner />
     </ScrollAreaPrimitive.Root>
   );

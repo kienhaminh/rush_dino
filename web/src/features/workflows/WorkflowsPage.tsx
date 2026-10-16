@@ -3,20 +3,20 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   AlertCircle,
+  Bot,
   Check,
   ChevronDown,
   ChevronUp,
-  CircleDashed,
   Clock3,
   GitBranch,
   Pause,
+  PenLine,
   Play,
   RefreshCw,
   RotateCcw,
   Square,
   Trash2,
   Workflow as WorkflowIcon,
-  X,
 } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -66,7 +66,8 @@ import {
   templateInputForm,
 } from "./template-input-model";
 import type { NodeStatus } from "./WorkflowGraph";
-import { WorkflowGraph } from "./WorkflowGraph";
+import { NodeKindMark, NodeStatusIcon, WorkflowGraph } from "./WorkflowGraph";
+import { nodeTitle, statusLabel } from "./workflow-node-model";
 import { WorkflowPopup } from "./WorkflowPopup";
 import { formatUsd, parseBudgetUsd } from "../../lib/budget";
 import "./workflows.css";
@@ -94,6 +95,38 @@ function statusVariant(
   if (state === "failed" || state === "unknown") return "destructive";
   if (state === "executing") return "default";
   return "outline";
+}
+
+function stateTone(state: string) {
+  if (state === "executing" || state === "cancelling") return "running";
+  if (state === "waiting_for_input") return "waiting";
+  if (state === "failed" || state === "unknown" || state === "cancelled")
+    return "failed";
+  if (state === "completed") return "succeeded";
+  return "pending";
+}
+
+function formatDuration(milliseconds: number) {
+  const seconds = Math.max(0, Math.round(milliseconds / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+function nodeDurations(detail: WorkflowDetail) {
+  const durations = new Map<string, string>();
+  for (const node of detail.graph.nodes) {
+    const attempt = latestAttempt(detail, node.id);
+    if (!attempt) continue;
+    const started = Date.parse(attempt.startedAt);
+    const finished = attempt.completedAt
+      ? Date.parse(attempt.completedAt)
+      : Date.now();
+    if (!Number.isNaN(started) && !Number.isNaN(finished))
+      durations.set(node.id, formatDuration(finished - started));
+  }
+  return durations;
 }
 
 function commandIcon(action: string) {
@@ -227,27 +260,42 @@ function StructuredValue({
   return <span className="workflow-data-text">{String(value)}</span>;
 }
 
-function workflowTargetState(detail: WorkflowDetail) {
+function workflowTargetState(
+  detail: WorkflowDetail,
+): { text: string; tone: "warn" | "danger" } | null {
   const verification = latestAttempt(detail, "__verify");
   if (verification?.status === "failed") {
-    return `Verification failed: ${verification.error || "the Workflow criteria were not verified."}`;
+    return {
+      text: `Verification failed: ${verification.error || "the Workflow criteria were not verified."}`,
+      tone: "danger",
+    };
   }
   if (detail.state === "waiting_for_input") {
     const reasons: Record<string, string> = {
       paused: "This Workflow is paused.",
-      budget_exhausted: "This Workflow paused after reaching its spend limit.",
-      kill_switch: "This Workflow paused because the master switch is off.",
-      auto_paused_failures: "This Workflow paused after repeated failures.",
+      budget_exhausted:
+        "Paused: a daily spend cap or this Workflow's budget was reached. Resume after the cap resets or is raised.",
+      kill_switch:
+        "Paused by the master switch. Turning it on resumes this Workflow.",
+      auto_paused_failures: "Paused after repeated failures.",
     };
-    return (
-      reasons[detail.reason] ??
-      `Waiting for input: ${detail.reason.replaceAll("_", " ")}.`
-    );
+    return {
+      text:
+        reasons[detail.reason] ??
+        `Waiting for input: ${detail.reason.replaceAll("_", " ")}.`,
+      tone: "warn",
+    };
   }
   if (detail.state === "failed")
-    return "This Workflow failed. Review the failed step and its latest attempt below.";
+    return {
+      text: "This Workflow failed. Review the failed step and its latest attempt.",
+      tone: "danger",
+    };
   if (detail.state === "unknown")
-    return "The last run may have finished without reporting its result. Check the result before retrying.";
+    return {
+      text: "The last run may have finished without reporting its result. Check the result before retrying.",
+      tone: "danger",
+    };
   return null;
 }
 
@@ -258,6 +306,8 @@ function WorkflowsList({
   pending,
   error,
   onRetry,
+  compact = false,
+  progress,
 }: {
   items: WorkflowSummary[];
   selectedId?: string;
@@ -265,6 +315,8 @@ function WorkflowsList({
   pending: boolean;
   error: unknown;
   onRetry: () => void;
+  compact?: boolean;
+  progress?: string;
 }) {
   if (pending) {
     return (
@@ -303,6 +355,33 @@ function WorkflowsList({
       </Empty>
     );
   }
+  if (compact) {
+    return (
+      <div className="workflow-list compact" aria-label="Workflows">
+        {items.map((item) => {
+          const current = selectedId === item.workflowId;
+          return (
+            <button
+              type="button"
+              className={`workflow-list-item${current ? " current" : ""}`}
+              key={item.workflowId}
+              aria-current={current || undefined}
+              onClick={() => onSelect(item.workflowId)}
+            >
+              <i className={`workflow-state-dot ${stateTone(item.state)}`} />
+              <span className="workflow-list-copy">
+                <span className="workflow-list-title">{item.objective}</span>
+                <span className="workflow-list-meta">
+                  {prettyStatus(item.state)}
+                  {current && progress ? ` · ${progress}` : ""}
+                </span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
   return (
     <div className="workflow-list" aria-label="Workflows">
       {items.map((item) => (
@@ -330,25 +409,38 @@ function WorkflowsList({
   );
 }
 
-function nodeStatusBadge(status: NodeStatus) {
-  const label =
-    status === "succeeded"
-      ? "Done"
-      : status === "waiting"
-        ? "Waiting"
-        : status.slice(0, 1).toUpperCase() + status.slice(1);
+function attemptStatusLabel(status: string) {
+  if (status === "succeeded") return "Done";
+  if (status === "unknown") return "Needs review";
+  return prettyStatus(status);
+}
+
+function NodeChip({
+  detail,
+  nodeId,
+  statuses,
+  onSelectNode,
+}: {
+  detail: WorkflowDetail;
+  nodeId: string;
+  statuses: Map<string, NodeStatus>;
+  onSelectNode: (nodeId: string) => void;
+}) {
+  const known = detail.graph.nodes.some((node) => node.id === nodeId);
+  if (!known)
+    return <span className="workflow-chip">{humanizeKey(nodeId)}</span>;
   return (
-    <Badge
-      variant={
-        status === "failed"
-          ? "destructive"
-          : status === "succeeded"
-            ? "secondary"
-            : "outline"
-      }
+    <button
+      type="button"
+      className="workflow-chip"
+      title={nodeTitle({ id: nodeId })}
+      onClick={() => onSelectNode(nodeId)}
     >
-      {label}
-    </Badge>
+      <i
+        className={`workflow-status-dot ${statuses.get(nodeId) ?? "pending"}`}
+      />
+      <span>{nodeTitle({ id: nodeId })}</span>
+    </button>
   );
 }
 
@@ -356,12 +448,18 @@ function NodePanel({
   detail,
   node,
   status,
+  statuses,
+  durations,
   attempt,
+  onSelectNode,
 }: {
   detail: WorkflowDetail;
   node: WorkflowNode;
   status: NodeStatus;
+  statuses: Map<string, NodeStatus>;
+  durations: Map<string, string>;
   attempt?: WorkflowAttempt;
+  onSelectNode: (nodeId: string) => void;
 }) {
   const output = parseOutput(attempt?.output ?? null);
   const history = detail.attempts
@@ -370,22 +468,62 @@ function NodePanel({
         item.nodeId === node.id && item.revisionId === detail.revisionId,
     )
     .sort((left, right) => left.ordinal - right.ordinal);
+  const downstream = detail.graph.nodes.filter((item) =>
+    item.dependsOn.includes(node.id),
+  );
+  const duration = durations.get(node.id);
+  const timeLimit =
+    node.timeoutSeconds >= 3600
+      ? `${Math.round(node.timeoutSeconds / 3600)} hr`
+      : node.timeoutSeconds % 60 === 0
+        ? `${node.timeoutSeconds / 60} min`
+        : `${node.timeoutSeconds} sec`;
+  const assignmentState =
+    status === "running"
+      ? `Working${duration ? ` · ${duration}` : ""}`
+      : status === "succeeded"
+        ? `Completed${duration ? ` · ${duration}` : ""}`
+        : statusLabel(status);
   return (
     <div className="workflow-node-panel">
       <div className="workflow-node-panel-heading">
-        <div className="min-w-0">
-          <h3>{node.id.replaceAll("_", " ")}</h3>
-          <p>
-            {node.capability === "script"
-              ? "Script"
-              : node.capability === "function"
-                ? humanizeKey(node.function || "Function")
+        <NodeStatusIcon status={status} />
+        <h3 title={node.id}>{nodeTitle(node)}</h3>
+        <span className={`workflow-pill ${status}`}>{statusLabel(status)}</span>
+        <span
+          className="workflow-node-attempt"
+          title={`Time limit: up to ${timeLimit}`}
+        >
+          Attempt {attempt?.ordinal ?? 0} of {node.maxAttempts}
+        </span>
+      </div>
+      <div className="workflow-node-assignment">
+        <NodeKindMark node={node} />
+        <div>
+          <b>
+            {node.capability === "function"
+              ? "Function"
+              : node.capability === "script"
+                ? "Script"
                 : node.agentId
-                  ? `Agent · ${humanizeKey(node.agentId)}`
-                  : "Agent task"}
-          </p>
+                  ? `${node.capability === "agent_session" ? "Agent session" : "Agent task"} · ${humanizeKey(node.agentId)}`
+                  : node.capability === "agent_session"
+                    ? "Agent session"
+                    : "Agent task"}
+          </b>
+          <span>
+            {node.capability === "function"
+              ? `Runs locally, no agent · ${node.function || "function"}`
+              : node.capability === "script"
+                ? "Runs the pinned script"
+                : "Assigned to this step"}
+          </span>
         </div>
-        {nodeStatusBadge(status)}
+        <span
+          className={`workflow-node-assignment-state${status === "running" ? " active" : ""}`}
+        >
+          {assignmentState}
+        </span>
       </div>
       {attempt?.error ? (
         <Alert variant="destructive" className="workflow-attempt-error">
@@ -395,15 +533,108 @@ function NodePanel({
         </Alert>
       ) : null}
       {status === "waiting" ? (
-        <Alert className="workflow-attempt-error">
-          <Clock3 />
-          <AlertTitle>Result needs review</AlertTitle>
-          <AlertDescription>
+        <div className="workflow-askbox" role="status">
+          <Clock3 aria-hidden="true" />
+          <span>
             The executor did not confirm whether this attempt finished. Check
             the workflow result before retrying.
-          </AlertDescription>
-        </Alert>
+          </span>
+        </div>
       ) : null}
+      {node.instructions ? (
+        <p className="workflow-node-instructions">{node.instructions}</p>
+      ) : null}
+      {node.covers.length ? (
+        <div className="workflow-chip-row">
+          <span className="workflow-chip-label">Covers</span>
+          {node.covers.map((cover) => (
+            <span className="workflow-chip" key={cover} title={cover}>
+              <span>{cover}</span>
+            </span>
+          ))}
+        </div>
+      ) : null}
+      <section className="workflow-node-io">
+        <h4>Takes in</h4>
+        {node.inputs.length ? (
+          node.inputs.map((input) => {
+            const source = node.dependsOn.find((dependency) =>
+              detail.graph.nodes
+                .find((item) => item.id === dependency)
+                ?.outputs.includes(input),
+            );
+            return (
+              <div className="workflow-io-row" key={input}>
+                <span className="workflow-io-arrow">←</span>
+                <span className="workflow-io-name">{humanizeKey(input)}</span>
+                {source ? (
+                  <>
+                    <span className="workflow-io-from">from</span>
+                    <NodeChip
+                      detail={detail}
+                      nodeId={source}
+                      statuses={statuses}
+                      onSelectNode={onSelectNode}
+                    />
+                  </>
+                ) : null}
+              </div>
+            );
+          })
+        ) : node.dependsOn.length ? (
+          <div className="workflow-io-row">
+            <span className="workflow-io-arrow">←</span>
+            <span className="workflow-io-from">after</span>
+            {node.dependsOn.map((dependency) => (
+              <NodeChip
+                key={dependency}
+                detail={detail}
+                nodeId={dependency}
+                statuses={statuses}
+                onSelectNode={onSelectNode}
+              />
+            ))}
+          </div>
+        ) : (
+          <div className="workflow-io-row workflow-muted">
+            Nothing · this step starts the Workflow
+          </div>
+        )}
+        <h4>Produces</h4>
+        {node.outputs.length ? (
+          node.outputs.map((value) => {
+            const consumers = downstream.filter((item) =>
+              item.inputs.includes(value),
+            );
+            return (
+              <div className="workflow-io-row" key={value}>
+                <span className="workflow-io-arrow">→</span>
+                <span className="workflow-io-name">{humanizeKey(value)}</span>
+                {consumers.length ? (
+                  <>
+                    <span className="workflow-io-from">for</span>
+                    {consumers.map((consumer) => (
+                      <NodeChip
+                        key={consumer.id}
+                        detail={detail}
+                        nodeId={consumer.id}
+                        statuses={statuses}
+                        onSelectNode={onSelectNode}
+                      />
+                    ))}
+                  </>
+                ) : (
+                  <span className="workflow-io-from">· final result</span>
+                )}
+              </div>
+            );
+          })
+        ) : (
+          <div className="workflow-io-row workflow-muted">
+            No named outputs.
+          </div>
+        )}
+      </section>
       {attempt?.output ? (
         <section
           className="workflow-attempt-data workflow-latest-result"
@@ -413,24 +644,22 @@ function NodePanel({
           <StructuredValue value={output} />
         </section>
       ) : null}
+      {attempt ? (
+        <div className="workflow-attempt-data">
+          <span className="workflow-data-caption">Latest input</span>
+          <StructuredValue value={attempt.input} />
+        </div>
+      ) : null}
       <div className="workflow-node-facts">
         <div>
           <span>Attempts</span>
           <b>
-            {attempt
-              ? `${attempt.ordinal} of ${node.maxAttempts}`
-              : `0 of ${node.maxAttempts}`}
+            {attempt?.ordinal ?? 0} of {node.maxAttempts}
           </b>
         </div>
         <div>
           <span>Time limit</span>
-          <b>
-            {node.timeoutSeconds >= 3600
-              ? `${Math.round(node.timeoutSeconds / 3600)} hr`
-              : node.timeoutSeconds % 60 === 0
-                ? `${node.timeoutSeconds / 60} min`
-                : `${node.timeoutSeconds} sec`}
-          </b>
+          <b>{timeLimit}</b>
         </div>
         <div>
           <span>Started</span>
@@ -441,12 +670,6 @@ function NodePanel({
           <b>{displayTime(attempt?.completedAt)}</b>
         </div>
       </div>
-      {node.instructions ? (
-        <section className="workflow-panel-section">
-          <h4>Instructions</h4>
-          <p>{node.instructions}</p>
-        </section>
-      ) : null}
       {node.capability === "script" && node.script?.source ? (
         <details className="workflow-panel-section">
           <summary className="cursor-pointer font-medium">
@@ -456,16 +679,6 @@ function NodePanel({
             {node.script.source}
           </pre>
         </details>
-      ) : null}
-      {node.dependsOn.length ? (
-        <section className="workflow-panel-section">
-          <h4>Depends on</h4>
-          <div className="workflow-data-chips">
-            {node.dependsOn.map((dependency) => (
-              <code key={dependency}>{humanizeKey(dependency)}</code>
-            ))}
-          </div>
-        </section>
       ) : null}
       {node.validator?.criteria.length ? (
         <section className="workflow-panel-section">
@@ -498,7 +711,7 @@ function NodePanel({
             ).map((execution) => (
               <div
                 key={`${execution.stage}-${execution.executionId}`}
-                className="workflow-attempt-history"
+                className="workflow-attempt-card"
               >
                 <b>{humanizeKey(execution.stage)}</b>
                 <p className="workflow-muted">
@@ -511,69 +724,46 @@ function NodePanel({
         </details>
       ) : null}
       <section className="workflow-panel-section">
-        <h4>Inputs</h4>
-        {node.inputs.length ? (
-          <div className="workflow-data-chips">
-            {node.inputs.map((value) => (
-              <code key={value}>{value}</code>
-            ))}
-          </div>
-        ) : (
-          <p className="workflow-muted">No named inputs.</p>
-        )}
-        {attempt ? (
-          <div className="workflow-attempt-data">
-            <span className="workflow-data-caption">Latest input</span>
-            <StructuredValue value={attempt.input} />
-          </div>
-        ) : null}
-      </section>
-      <section className="workflow-panel-section">
-        <h4>Outputs</h4>
-        {node.outputs.length ? (
-          <div className="workflow-data-chips">
-            {node.outputs.map((value) => (
-              <code key={value}>{value}</code>
-            ))}
-          </div>
-        ) : (
-          <p className="workflow-muted">No named outputs.</p>
-        )}
-      </section>
-      <section className="workflow-panel-section">
         <h4>Attempt history</h4>
         {history.length ? (
           history.map((item) => (
-            <article className="workflow-attempt-history" key={item.attemptId}>
-              <div className="workflow-attempt-history-heading">
-                <b>Attempt {item.ordinal}</b>
-                <Badge
-                  variant={
-                    item.status === "failed"
-                      ? "destructive"
-                      : item.status === "succeeded"
-                        ? "secondary"
-                        : "outline"
-                  }
+            <article className="workflow-attempt-card" key={item.attemptId}>
+              <div className="workflow-attempt-card-heading">
+                <span
+                  className={`workflow-pill ${
+                    item.status === "succeeded"
+                      ? "succeeded"
+                      : item.status === "failed"
+                        ? "failed"
+                        : item.status === "running"
+                          ? "running"
+                          : item.status === "unknown"
+                            ? "waiting"
+                            : "pending"
+                  }`}
                 >
-                  {prettyStatus(item.status)}
-                </Badge>
+                  {attemptStatusLabel(item.status)}
+                </span>
+                <b>Attempt {item.ordinal}</b>
+                <span className="workflow-attempt-time">
+                  {displayTime(item.startedAt)}
+                </span>
               </div>
-              <p className="workflow-muted">
-                Started {displayTime(item.startedAt)}
-              </p>
               {item.error ? (
-                <p className="workflow-dialog-error">{item.error}</p>
+                <p className="workflow-attempt-card-error">
+                  <AlertCircle aria-hidden="true" />
+                  <span>{item.error}</span>
+                </p>
               ) : null}
-              <div className="workflow-attempt-data">
-                <span className="workflow-data-caption">Input</span>
+              <details>
+                <summary>Input</summary>
                 <StructuredValue value={item.input} />
-              </div>
+              </details>
               {item.output !== null ? (
-                <div className="workflow-attempt-data">
-                  <span className="workflow-data-caption">Result</span>
+                <details>
+                  <summary>Result</summary>
                   <StructuredValue value={parseOutput(item.output)} />
-                </div>
+                </details>
               ) : null}
               {item.nodeValidation ? (
                 <NodeValidationReportPanel report={item.nodeValidation} />
@@ -757,28 +947,22 @@ function CriteriaPanel({
               className="workflow-criterion"
               key={`${index}-${criterion}`}
             >
-              <span className="workflow-criterion-status" aria-hidden="true">
-                {result ? result.passed ? <Check /> : <X /> : <CircleDashed />}
-              </span>
+              <NodeStatusIcon
+                status={
+                  result ? (result.passed ? "succeeded" : "failed") : "pending"
+                }
+              />
               <div className="workflow-criterion-copy">
-                <div className="workflow-criterion-heading">
-                  <p>{criterion}</p>
-                  <Badge
-                    variant={
-                      result
-                        ? result.passed
-                          ? "secondary"
-                          : "destructive"
-                        : "outline"
-                    }
-                  >
-                    {result
-                      ? result.passed
-                        ? "Met"
-                        : "Not met"
-                      : "Not verified"}
-                  </Badge>
-                </div>
+                <p className="workflow-criterion-title">{criterion}</p>
+                <p
+                  className={`workflow-criterion-result${result ? (result.passed ? " met" : " unmet") : ""}`}
+                >
+                  {result
+                    ? result.passed
+                      ? "Met"
+                      : "Not met"
+                    : "Not verified"}
+                </p>
                 {result?.evidence.map((source, sourceIndex) => (
                   <div
                     className="workflow-criterion-evidence"
@@ -1044,6 +1228,31 @@ export function WorkflowsPage() {
     ) ??
     detail.data?.graph.nodes[0] ??
     null;
+  const durations = useMemo(
+    () =>
+      detail.data ? nodeDurations(detail.data) : new Map<string, string>(),
+    [detail.data],
+  );
+  const targetState = detail.data ? workflowTargetState(detail.data) : null;
+  const graphNodes = detail.data?.graph.nodes ?? [];
+  const agentCount = graphNodes.filter(
+    (node) =>
+      node.capability === "agent" || node.capability === "agent_session",
+  ).length;
+  const scriptCount = graphNodes.filter(
+    (node) => node.capability === "script",
+  ).length;
+  const functionCount = graphNodes.filter(
+    (node) => node.capability === "function",
+  ).length;
+  const doneCount = graphNodes.filter(
+    (node) => statuses.get(node.id) === "succeeded",
+  ).length;
+  const selectNode = (nodeId: string) => {
+    setSelectedNodeId(nodeId);
+    setActiveTab("node");
+    setHubOpen(true);
+  };
   const attempt =
     effectiveNode && detail.data
       ? latestAttempt(detail.data, effectiveNode.id)
@@ -1156,27 +1365,84 @@ export function WorkflowsPage() {
         </div>
       ) : detail.data ? (
         <>
-          <div className="workflow-command-bar">
-            <div className="workflow-top-actions">
-              <div className="workflow-toolbar-context">
-                <span className="workflow-revision">Execution audit</span>
-                <Badge variant={statusVariant(detail.data.state)}>
-                  {prettyStatus(detail.data.state)}
-                </Badge>
-                <span className="workflow-revision">
-                  Version {detail.data.workflowVersion}
-                </span>
-                {detail.data.budgetUsd ? (
-                  <span className="workflow-revision">
-                    Budget {formatUsd(detail.data.budgetUsd)}
+          <div className="workflow-canvas-stage" data-details-open={hubOpen}>
+            <WorkflowGraph
+              key={`${detail.data.workflowId}:${detail.data.revisionId}`}
+              graph={detail.data.graph}
+              statuses={statuses}
+              durations={durations}
+              selectedNodeId={effectiveNode?.id ?? null}
+              onSelectNode={selectNode}
+              summary={
+                <>
+                  <span>
+                    <Bot aria-hidden="true" />
+                    {agentCount} agent {agentCount === 1 ? "task" : "tasks"}
                   </span>
-                ) : null}
-              </div>
-              <div className="workflow-toolbar-controls">
+                  {scriptCount ? (
+                    <span>
+                      <span className="workflow-kind-mark script">JS</span>
+                      {scriptCount} {scriptCount === 1 ? "script" : "scripts"}
+                    </span>
+                  ) : null}
+                  <span>
+                    <span className="workflow-kind-mark function">ƒ</span>
+                    {functionCount}{" "}
+                    {functionCount === 1 ? "function" : "functions"}
+                  </span>
+                </>
+              }
+            />
+            <div className="workflow-stage-top">
+              {targetState || commandError ? (
+                <div className="workflow-stage-notes">
+                  {targetState ? (
+                    <div
+                      className={`workflow-state-note ${targetState.tone}`}
+                      role="status"
+                    >
+                      <AlertCircle aria-hidden="true" />
+                      <span>{targetState.text}</span>
+                    </div>
+                  ) : null}
+                  {commandError ? (
+                    <div
+                      className="workflow-state-note danger workflow-command-error"
+                      role="alert"
+                    >
+                      <AlertCircle aria-hidden="true" />
+                      <span>{commandError}</span>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+              <div
+                className="workflow-toolbar"
+                role="toolbar"
+                aria-label="Workflow actions"
+              >
+                <span
+                  className="workflow-toolbar-meta"
+                  title={`Execution audit · ${prettyStatus(detail.data.state)}`}
+                >
+                  <i
+                    className={`workflow-state-dot ${stateTone(detail.data.state)}`}
+                  />
+                  {prettyStatus(detail.data.state)}
+                  <span className="workflow-toolbar-sep">·</span>
+                  Version {detail.data.workflowVersion}
+                  {detail.data.budgetUsd ? (
+                    <>
+                      <span className="workflow-toolbar-sep">·</span>
+                      Budget {formatUsd(detail.data.budgetUsd)}
+                    </>
+                  ) : null}
+                </span>
                 {detail.data.graph.schemaVersion === 3 ? (
                   <Button
                     size="sm"
                     variant="ghost"
+                    aria-label="Graph templates"
                     onClick={() => {
                       setTemplatesOpen(true);
                       setTemplateDetail(null);
@@ -1184,33 +1450,7 @@ export function WorkflowsPage() {
                     }}
                   >
                     <WorkflowIcon data-icon="inline-start" />
-                    Graph templates
-                  </Button>
-                ) : null}
-                {detail.data.availableActions.includes("revise") &&
-                detail.data.graph.schemaVersion < 4 ? (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={command.isPending}
-                    onClick={() => {
-                      setRevisionObjective(detail.data?.graph.objective ?? "");
-                      setRevisionCriteria(
-                        detail.data?.graph.criteria.join("\n") ?? "",
-                      );
-                      setRevisionNodeInstructions(
-                        Object.fromEntries(
-                          (detail.data?.graph.nodes ?? []).map((node) => [
-                            node.id,
-                            node.instructions,
-                          ]),
-                        ),
-                      );
-                      setCommandError(null);
-                      setReviseOpen(true);
-                    }}
-                  >
-                    Revise
+                    Templates
                   </Button>
                 ) : null}
                 {detail.data.availableActions
@@ -1222,13 +1462,7 @@ export function WorkflowsPage() {
                       type="button"
                       key={action}
                       size="sm"
-                      variant={
-                        action === "cancel"
-                          ? "ghost"
-                          : action === "retry"
-                            ? "default"
-                            : "outline"
-                      }
+                      variant="ghost"
                       disabled={
                         command.isPending || removal.isPending || !detail.data
                       }
@@ -1247,6 +1481,33 @@ export function WorkflowsPage() {
                       {commandLabel(action)}
                     </Button>
                   ))}
+                {detail.data.availableActions.includes("revise") &&
+                detail.data.graph.schemaVersion < 4 ? (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={command.isPending}
+                    onClick={() => {
+                      setRevisionObjective(detail.data?.graph.objective ?? "");
+                      setRevisionCriteria(
+                        detail.data?.graph.criteria.join("\n") ?? "",
+                      );
+                      setRevisionNodeInstructions(
+                        Object.fromEntries(
+                          (detail.data?.graph.nodes ?? []).map((node) => [
+                            node.id,
+                            node.instructions,
+                          ]),
+                        ),
+                      );
+                      setCommandError(null);
+                      setReviseOpen(true);
+                    }}
+                  >
+                    <PenLine data-icon="inline-start" />
+                    Revise
+                  </Button>
+                ) : null}
                 {detail.data.availableActions.includes("delete") ? (
                   <Button
                     size="icon-sm"
@@ -1264,34 +1525,6 @@ export function WorkflowsPage() {
                 ) : null}
               </div>
             </div>
-            {workflowTargetState(detail.data) ? (
-              <div
-                className={`workflow-state-note${detail.data.state === "failed" || detail.data.state === "unknown" ? " danger" : ""}`}
-                role="status"
-              >
-                <AlertCircle aria-hidden="true" />
-                <span>{workflowTargetState(detail.data)}</span>
-              </div>
-            ) : null}
-            {commandError ? (
-              <div className="workflow-command-error" role="alert">
-                <AlertCircle aria-hidden="true" />
-                {commandError}
-              </div>
-            ) : null}
-          </div>
-          <div className="workflow-canvas-stage" data-details-open={hubOpen}>
-            <WorkflowGraph
-              key={`${detail.data.workflowId}:${detail.data.revisionId}`}
-              graph={detail.data.graph}
-              statuses={statuses}
-              selectedNodeId={effectiveNode?.id ?? null}
-              onSelectNode={(nodeId) => {
-                setSelectedNodeId(nodeId);
-                setActiveTab("node");
-                setHubOpen(true);
-              }}
-            />
             <WorkflowPopup
               open={hubOpen}
               header={
@@ -1302,7 +1535,7 @@ export function WorkflowsPage() {
                       value && setActiveTab(value as HubTab)
                     }
                   >
-                    <TabsList variant="line" className="workflow-hub-tabs">
+                    <TabsList className="workflow-hub-tabs">
                       <TabsTrigger value="workflows">
                         Executions <span>{list.data?.items.length ?? 0}</span>
                       </TabsTrigger>
@@ -1317,6 +1550,7 @@ export function WorkflowsPage() {
                     type="button"
                     variant="ghost"
                     size="icon-sm"
+                    className="workflow-hub-toggle"
                     aria-label={
                       hubOpen
                         ? "Collapse workflow details"
@@ -1336,8 +1570,10 @@ export function WorkflowsPage() {
                 >
                   {activeTab === "workflows" ? (
                     <WorkflowsList
+                      compact
                       items={list.data?.items ?? []}
                       selectedId={id}
+                      progress={`${doneCount} of ${detail.data.graph.nodes.length} done`}
                       onSelect={selectWorkflow}
                       pending={list.isPending}
                       error={list.error}
@@ -1349,7 +1585,10 @@ export function WorkflowsPage() {
                         detail={detail.data}
                         node={effectiveNode}
                         status={statuses.get(effectiveNode.id) ?? "pending"}
+                        statuses={statuses}
+                        durations={durations}
                         attempt={attempt}
+                        onSelectNode={selectNode}
                       />
                     ) : (
                       <p className="workflow-muted">
@@ -1368,47 +1607,6 @@ export function WorkflowsPage() {
                 </ScrollArea>
               ) : null}
             </WorkflowPopup>
-          </div>
-          <div className="workflow-canvas-footer">
-            <span>
-              <GitBranch aria-hidden="true" />
-              {
-                detail.data.graph.nodes.filter(
-                  (node) =>
-                    node.capability === "agent" ||
-                    node.capability === "agent_session",
-                ).length
-              }{" "}
-              agent task
-              {detail.data.graph.nodes.filter(
-                (node) =>
-                  node.capability === "agent" ||
-                  node.capability === "agent_session",
-              ).length === 1
-                ? ""
-                : "s"}
-            </span>
-            <span>
-              <span className="workflow-function-mark">JS</span>
-              {
-                detail.data.graph.nodes.filter(
-                  (node) => node.capability === "script",
-                ).length
-              }{" "}
-              scripts
-            </span>
-            <span>
-              <span className="workflow-function-mark">ƒ</span>
-              {
-                detail.data.graph.nodes.filter(
-                  (node) => node.capability === "function",
-                ).length
-              }{" "}
-              functions
-            </span>
-            <span className="workflow-footer-updated">
-              Updated {displayTime(detail.data.updatedAt)}
-            </span>
           </div>
           <Dialog
             open={Boolean(confirmAction)}
@@ -1617,6 +1815,9 @@ export function WorkflowsPage() {
                 viewportProps={{ className: "workflow-dialog-scroll-viewport" }}
               >
                 <div className="workflow-dialog-scroll-content">
+                  <h3 className="workflow-dialog-section-title">
+                    Saved templates
+                  </h3>
                   {templates.isPending ? (
                     <div className="workflow-template-loading">
                       <Spinner /> Loading templates…

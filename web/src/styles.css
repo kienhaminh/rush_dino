@@ -241,12 +241,7 @@
 /* Quiet shell proportions from the design mockup. */
 .workspace-shell {
   --sidebar-width: 240px;
-  --workspace-frame-radius: 20px;
-}
-@media (min-width: 768px) {
-  .workspace-shell {
-    border-radius: var(--workspace-frame-radius);
-  }
+  border-radius: 0;
 }
 .workspace-shell [data-slot="sidebar-container"] {
   padding: 0;

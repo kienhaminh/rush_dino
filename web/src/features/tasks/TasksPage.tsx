@@ -3,6 +3,38 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import {
+  Card,
+  CardHeader,
+  CardTitle,
+  CardDescription,
+  CardContent,
+  CardFooter,
+} from "@/components/ui/card";
+import {
+  Empty,
+  EmptyHeader,
+  EmptyTitle,
+  EmptyDescription,
+  EmptyContent,
+} from "@/components/ui/empty";
+import {
+  InputGroup,
+  InputGroupInput,
+  InputGroupAddon,
+} from "@/components/ui/input-group";
+import {
+  Columns3Icon,
+  SearchIcon,
+  PlusIcon,
+  ArrowUpRightIcon,
+  CircleAlertIcon,
+  GitBranchIcon,
+  LayersIcon,
+  RotateCwIcon,
+} from "lucide-react";
+import "./tasks.css";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Spinner } from "@/components/ui/spinner";
@@ -17,13 +49,15 @@ import {
   type TaskSummary,
 } from "./api";
 
-const columns: { label: string; states: TaskState[] }[] = [
-  { label: "Draft", states: ["draft"] },
-  { label: "In progress", states: ["planning", "running"] },
-  { label: "Needs attention", states: ["needs_attention"] },
-  { label: "Completed", states: ["completed"] },
-  { label: "Cancelling", states: ["cancelling"] },
-  { label: "Cancelled", states: ["cancelled"] },
+const columns: { label: string; tone: string; states: TaskState[] }[] = [
+  { label: "Draft", tone: "draft", states: ["draft"] },
+  {
+    label: "In progress",
+    tone: "active",
+    states: ["planning", "running", "cancelling"],
+  },
+  { label: "Needs attention", tone: "attention", states: ["needs_attention"] },
+  { label: "Done", tone: "done", states: ["completed", "cancelled"] },
 ];
 
 function stateLabel(state: TaskState) {
@@ -56,6 +90,8 @@ function reasonText(value: string | null) {
 export function TasksPage() {
   const client = useQueryClient();
   const [projectId, setProjectId] = useState("");
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState<TaskState | "">("");
   const [editing, setEditing] = useState<TaskSummary | "new" | null>(null);
   const [commandError, setCommandError] = useState("");
   const queryKey = taskKeys.list(projectId);
@@ -129,18 +165,63 @@ export function TasksPage() {
     void processes.refetch();
   };
 
+  const items = tasks.data?.items ?? [];
+  const needle = search.trim().toLocaleLowerCase();
+  const visibleTasks = items.filter(
+    (task) =>
+      (!status || task.state === status) &&
+      (!needle ||
+        [
+          task.title,
+          task.request,
+          task.currentProcessName,
+          projectNames.get(task.projectId),
+        ]
+          .filter(Boolean)
+          .join(" ")
+          .toLocaleLowerCase()
+          .includes(needle)),
+  );
+  const filtered = Boolean(needle || status || projectId);
+  const clearFilters = () => {
+    setSearch("");
+    setStatus("");
+    setProjectId("");
+  };
+  const canCreate = assignmentsReady && !loadingError;
+
   return (
-    <section
-      className="flex min-h-0 min-w-0 flex-1 flex-col"
-      aria-label="Tasks"
-    >
-      <div className="flex shrink-0 flex-wrap items-center gap-3 border-b p-4">
-        <div className="mr-auto min-w-0">
-          <h1 className="text-lg font-semibold">Tasks</h1>
-          <p className="text-sm text-muted-foreground">
-            Describe a request; the agent plans and verifies the work.
-          </p>
+    <section className="tasks-page" aria-label="Tasks">
+      <div className="tasks-heading">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <h1>Tasks</h1>
+            {tasks.data ? (
+              <Badge variant="secondary">{items.length}</Badge>
+            ) : null}
+          </div>
+          <p>Manage work from request to completion.</p>
         </div>
+        <Button disabled={!canCreate} onClick={() => setEditing("new")}>
+          <PlusIcon data-icon="inline-start" /> New task
+        </Button>
+      </div>
+      <div className="tasks-toolbar">
+        <span className="tasks-board-label">
+          <Columns3Icon aria-hidden="true" /> Board
+        </span>
+        <InputGroup className="tasks-search">
+          <InputGroupAddon>
+            <SearchIcon aria-hidden="true" />
+          </InputGroupAddon>
+          <InputGroupInput
+            type="search"
+            aria-label="Search tasks"
+            placeholder="Search tasks…"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+          />
+        </InputGroup>
         <NativeSelect
           aria-label="Filter Project"
           value={projectId}
@@ -153,116 +234,151 @@ export function TasksPage() {
             </option>
           ))}
         </NativeSelect>
-        <Button
-          disabled={!assignmentsReady || Boolean(loadingError)}
-          onClick={() => setEditing("new")}
+        <NativeSelect
+          aria-label="Filter status"
+          value={status}
+          onChange={(event) => setStatus(event.target.value as TaskState | "")}
         >
-          New task
+          <option value="">All statuses</option>
+          {columns
+            .flatMap((column) => column.states)
+            .map((state) => (
+              <option key={state} value={state}>
+                {stateLabel(state)}
+              </option>
+            ))}
+        </NativeSelect>
+        {filtered ? (
+          <Button variant="ghost" size="sm" onClick={clearFilters}>
+            Clear filters
+          </Button>
+        ) : null}
+        <span className="tasks-visible-count" role="status" aria-live="polite">
+          {tasks.data
+            ? `${visibleTasks.length}${needle || status ? ` of ${items.length}` : ""} ${items.length === 1 ? "task" : "tasks"}`
+            : "Loading…"}
+        </span>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Refresh tasks"
+          title="Refresh tasks"
+          disabled={tasks.isFetching}
+          onClick={retryAll}
+        >
+          {tasks.isFetching ? <Spinner /> : <RotateCwIcon />}
         </Button>
       </div>
-      <ScrollArea
-        className="min-h-0 flex-1"
-        viewportProps={{ tabIndex: 0, "aria-label": "Task board" }}
-      >
-        <div className="space-y-4 p-4">
-          {!loadingError && (!projects.data || !processes.data) ? (
-            <p
-              role="status"
-              className="flex items-center gap-2 text-sm text-muted-foreground"
-            >
-              <Spinner /> Loading project and Workflow choices…
-            </p>
-          ) : null}
-          {loadingError ? (
-            <div
-              role="alert"
-              className="flex flex-wrap items-center gap-3 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm"
-            >
-              <span>
-                Unable to load tasks or their project and Workflow choices.
-              </span>
-              <Button variant="outline" size="sm" onClick={retryAll}>
-                Retry
+      {loadingError || commandError ? (
+        <Alert variant="destructive" className="tasks-notice">
+          <CircleAlertIcon />
+          <AlertDescription>
+            {commandError ||
+              "Unable to load tasks or their project and Workflow choices."}
+          </AlertDescription>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setCommandError("");
+              retryAll();
+            }}
+          >
+            Retry
+          </Button>
+        </Alert>
+      ) : null}
+      {tasks.isPending || (!assignmentsReady && !loadingError) ? (
+        <div className="tasks-loading" role="status">
+          <Spinner /> Loading tasks…
+        </div>
+      ) : !tasks.error && visibleTasks.length === 0 ? (
+        <Empty className="tasks-empty">
+          <EmptyHeader>
+            <EmptyTitle>
+              {filtered ? "No matching tasks" : "No tasks yet"}
+            </EmptyTitle>
+            <EmptyDescription>
+              {filtered
+                ? "Try another search or clear your filters."
+                : "Create a task to describe the outcome you need."}
+            </EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent>
+            {filtered ? (
+              <Button variant="outline" onClick={clearFilters}>
+                Clear filters
               </Button>
-            </div>
-          ) : null}
-          {commandError ? (
-            <div
-              role="alert"
-              className="flex flex-wrap items-center gap-3 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm"
-            >
-              <span>{commandError}</span>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  setCommandError("");
-                  void tasks.refetch();
-                }}
-              >
-                Refresh tasks
+            ) : (
+              <Button disabled={!canCreate} onClick={() => setEditing("new")}>
+                Create task
               </Button>
-            </div>
-          ) : null}
-          {tasks.isPending ? (
-            <div
-              className="flex items-center gap-2 py-6 text-sm text-muted-foreground"
-              role="status"
-            >
-              <Spinner /> Loading tasks…
-            </div>
-          ) : null}
-          {!tasks.isPending &&
-          !tasks.error &&
-          tasks.data?.items.length === 0 ? (
-            <div className="rounded-xl border border-dashed p-6 text-center">
-              <h2 className="font-medium">No tasks yet</h2>
-              <p className="mt-1 text-sm text-muted-foreground">
-                Create a task to describe the outcome you need.
-              </p>
-            </div>
-          ) : null}
-          <div className="grid min-w-0 grid-cols-1 items-start gap-4 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
+            )}
+          </EmptyContent>
+        </Empty>
+      ) : (
+        <ScrollArea
+          horizontal
+          className="task-board-scroll"
+          viewportProps={{ tabIndex: 0, "aria-label": "Task board" }}
+        >
+          <div className="task-board">
             {columns.map((column) => {
-              const items =
-                tasks.data?.items.filter((task) =>
-                  column.states.includes(task.state),
-                ) ?? [];
+              const columnTasks = visibleTasks.filter((task) =>
+                column.states.includes(task.state),
+              );
               return (
                 <section
                   key={column.label}
                   aria-label={column.label}
-                  className="min-w-0 space-y-3 rounded-xl bg-muted/40 p-3 xl:min-h-56"
+                  className="task-column"
+                  data-tone={column.tone}
                 >
-                  <h2 className="font-semibold">
-                    {column.label}{" "}
-                    <span className="text-muted-foreground">
-                      {items.length}
-                    </span>
-                  </h2>
-                  {items.map((task) => (
-                    <TaskCard
-                      key={task.id}
-                      task={task}
-                      projectName={
-                        projectNames.get(task.projectId) ?? "Project"
-                      }
-                      busy={command.isPending}
-                      pendingAction={
-                        command.variables?.task.id === task.id
-                          ? command.variables.action
-                          : undefined
-                      }
-                      onCommand={(action) => command.mutate({ task, action })}
-                      onEdit={() => setEditing(task)}
-                    />
-                  ))}
+                  <div className="task-column-heading">
+                    <span className="task-column-dot" aria-hidden="true" />
+                    <h2>{column.label}</h2>
+                    <Badge variant="secondary">{columnTasks.length}</Badge>
+                  </div>
+                  <div className="task-column-cards">
+                    {columnTasks.map((task) => (
+                      <TaskCard
+                        key={task.id}
+                        task={task}
+                        projectName={
+                          projectNames.get(task.projectId) ?? "Project"
+                        }
+                        busy={command.isPending}
+                        pendingAction={
+                          command.isPending &&
+                          command.variables?.task.id === task.id
+                            ? command.variables.action
+                            : undefined
+                        }
+                        onCommand={(action) => command.mutate({ task, action })}
+                        onEdit={() => setEditing(task)}
+                      />
+                    ))}
+                    {!columnTasks.length ? (
+                      <p className="task-column-empty">No tasks</p>
+                    ) : null}
+                  </div>
+                  {column.tone === "draft" ? (
+                    <Button
+                      className="task-column-create"
+                      variant="ghost"
+                      size="sm"
+                      disabled={!canCreate}
+                      onClick={() => setEditing("new")}
+                    >
+                      <PlusIcon data-icon="inline-start" /> Create task
+                    </Button>
+                  ) : null}
                 </section>
               );
             })}
           </div>
-        </div>
-      </ScrollArea>
+        </ScrollArea>
+      )}
       {editing ? (
         <TaskEditor
           detail={editing === "new" ? undefined : editing}
@@ -298,80 +414,119 @@ function TaskCard({
   onEdit: () => void;
 }) {
   return (
-    <article className="min-w-0 space-y-3 rounded-lg border bg-card p-3 text-sm [overflow-wrap:anywhere]">
-      <div className="flex items-start justify-between gap-2">
-        <h3 className="line-clamp-3 min-w-0 font-semibold whitespace-pre-wrap">
-          <Link
-            className="rounded-sm outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-            to={`/tasks/${encodeURIComponent(task.id)}`}
+    <article
+      className="task-card"
+      aria-label={task.title}
+      data-state={task.state}
+    >
+      <Card size="sm">
+        <CardHeader>
+          <div className="task-card-topline">
+            <span className="task-card-project" title={projectName}>
+              <span className="task-project-mark" aria-hidden="true">
+                {Array.from(projectName.trim())[0]?.toUpperCase() || "#"}
+              </span>
+              <span className="truncate">{projectName}</span>
+            </span>
+            <Badge variant={stateVariant(task.state)}>
+              {stateLabel(task.state)}
+            </Badge>
+          </div>
+          <CardTitle>
+            <h3>
+              <Link
+                className="task-card-title"
+                title={task.title}
+                to={`/tasks/${encodeURIComponent(task.id)}`}
+              >
+                {task.title}
+              </Link>
+            </h3>
+          </CardTitle>
+          <CardDescription className="line-clamp-2">
+            {task.request}
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="task-card-content">
+          <div
+            className="task-card-workflow"
+            title={task.currentProcessName || undefined}
           >
-            {task.title}
-          </Link>
-        </h3>
-        <Badge variant={stateVariant(task.state)}>
-          {stateLabel(task.state)}
-        </Badge>
-      </div>
-      <p className="line-clamp-3 text-muted-foreground">{task.request}</p>
-      <div className="space-y-1 text-xs text-muted-foreground">
-        <p>{projectName}</p>
-        {task.currentProcessName ? (
-          <p>Current Workflow · {task.currentProcessName}</p>
-        ) : null}
-        <p>
-          {task.phaseCount} {task.phaseCount === 1 ? "phase" : "phases"}
-        </p>
-      </div>
-      {task.state === "needs_attention" && task.reason ? (
-        <p className="text-xs text-destructive">{reasonText(task.reason)}</p>
-      ) : null}
-      {task.state === "completed" && task.result ? (
-        <p className="line-clamp-3 rounded-md bg-muted/50 p-2 text-xs">
-          {task.result}
-        </p>
-      ) : null}
-      <div className="flex flex-wrap gap-2">
-        {task.state === "draft" ? (
-          <>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={busy}
-              onClick={onEdit}
+            <GitBranchIcon aria-hidden="true" />
+            <span className="truncate">
+              {task.currentProcessName || "Workflow not selected"}
+            </span>
+          </div>
+          {task.state === "needs_attention" && task.reason ? (
+            <div
+              className="task-card-reason"
+              title={reasonText(task.reason) || undefined}
             >
-              Edit draft
-            </Button>
+              <CircleAlertIcon aria-hidden="true" />
+              <p className="line-clamp-2">{reasonText(task.reason)}</p>
+            </div>
+          ) : null}
+          {task.state === "completed" && task.result ? (
+            <p className="task-card-result line-clamp-2" title={task.result}>
+              {task.result}
+            </p>
+          ) : null}
+          <div className="task-card-meta">
+            <span>
+              <LayersIcon aria-hidden="true" />
+              {task.phaseCount} {task.phaseCount === 1 ? "phase" : "phases"}
+            </span>
             <Button
-              size="sm"
-              disabled={busy}
-              onClick={() => onCommand("start")}
+              variant="ghost"
+              size="xs"
+              nativeButton={false}
+              render={<Link to={`/tasks/${encodeURIComponent(task.id)}`} />}
             >
-              {pendingAction === "start" ? "Starting…" : "Start"}
+              View details <ArrowUpRightIcon data-icon="inline-end" />
             </Button>
-          </>
-        ) : null}
-        {task.state === "needs_attention" ? (
-          <Button size="sm" disabled={busy} onClick={() => onCommand("resume")}>
-            {pendingAction === "resume" ? "Resuming…" : "Resume"}
-          </Button>
-        ) : null}
+          </div>
+        </CardContent>
         {!["cancelling", "completed", "cancelled"].includes(task.state) ? (
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={busy}
-            onClick={() => onCommand("cancel")}
-          >
-            {pendingAction === "cancel" ? "Cancelling…" : "Cancel task"}
-          </Button>
+          <CardFooter className="task-card-actions">
+            {task.state === "draft" ? (
+              <>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={onEdit}
+                >
+                  Edit draft
+                </Button>
+                <Button
+                  size="xs"
+                  disabled={busy}
+                  onClick={() => onCommand("start")}
+                >
+                  {pendingAction === "start" ? "Starting…" : "Start"}
+                </Button>
+              </>
+            ) : null}
+            {task.state === "needs_attention" ? (
+              <Button
+                size="xs"
+                disabled={busy}
+                onClick={() => onCommand("resume")}
+              >
+                {pendingAction === "resume" ? "Resuming…" : "Resume"}
+              </Button>
+            ) : null}
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => onCommand("cancel")}
+            >
+              {pendingAction === "cancel" ? "Cancelling…" : "Cancel task"}
+            </Button>
+          </CardFooter>
         ) : null}
-        <Link
-          className="inline-flex h-8 items-center rounded-lg px-2 text-xs font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          to={`/tasks/${encodeURIComponent(task.id)}`}
-        >
-          View details
-        </Link>
-      </div>
+      </Card>
     </article>
   );
 }
