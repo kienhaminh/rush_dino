@@ -1,9 +1,9 @@
 ---
 name: rushdino-cli
-description: Use the rushdino CLI to manage RushDino system operations. Covers session management, sending messages to agents and recovering workflows. Use when you need to interact with the RushDino system programmatically rather than through tool calls.
+description: Use the rushdino CLI to manage RushDino system operations. Covers session management, sending messages to agents, recovering workflows and calling any server route with rushdino api. Use when you need to interact with the RushDino system programmatically rather than through tool calls.
 metadata:
   category: system
-  tags: rushdino, cli, sessions, workflows
+  tags: rushdino, cli, sessions, workflows, api
 ---
 
 # rushdino CLI Reference
@@ -50,6 +50,21 @@ If the server is not running, commands exit non-zero with a clear error on stder
 Create and start durable Workflows through the `workflow` tool; the CLI is for inspection and recovery.
 
 ---
+
+## Any server route
+
+Every feature the server exposes (projects, experiments, suites, promotions, skills, MCP, traces, logs, metrics, limits, runs, input requests and more) is reachable through one command:
+
+| Command | Purpose | Example |
+|---------|---------|---------|
+| `rushdino api routes [--json]` | List every route: method, path, purpose, `danger` | `rushdino api routes --json` |
+| `rushdino api <METHOD> <PATH> [--json]` | Call a route with a signed request | `rushdino api GET /api/projects --json` |
+| `... --data <json>` | Send a JSON body | `rushdino api POST /api/projects --data '{"name":"Docs"}' --json` |
+| `... --data-stdin` | Read the JSON body from stdin | `echo '{"name":"Docs"}' \| rushdino api POST /api/projects --data-stdin` |
+
+- Only `/api/...` paths; `--json` prints `{"status": <code>, "body": <response>}`, otherwise the raw body.
+- A 4xx or 5xx exits 1 with the error on stderr.
+- A call that changes credentials, deletes data, releases the kill switch or changes security settings is refused with exit 2 unless `--yes` is passed; `api routes` marks these routes with a `danger`. The kill switch and config routes are judged on the body: engaging the switch, or a config patch without a `security` key, goes through. Pass `--yes` only when the user asked for that change; the `bash` tool then asks the user before the command runs.
 
 ---
 
