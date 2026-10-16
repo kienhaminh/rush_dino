@@ -13,6 +13,7 @@ import type { ProviderProfile } from "./api";
 import { ProviderEditor } from "./ProviderEditor";
 import { ProviderRow } from "./ProviderRow";
 import { SettingsForm } from "./SettingsForm";
+import { ModelSelectionControl } from "./ModelSelectionControl";
 import { AppearanceControl } from "./AppearanceControl";
 
 function SettingsGroup({
@@ -154,6 +155,9 @@ export function SettingsPage() {
                     </div>
                     <AppearanceControl />
                   </div>
+                </SettingsGroup>
+                <SettingsGroup title="Models">
+                  <ModelSelectionControl config={config.data} />
                 </SettingsGroup>
                 <SettingsGroup title="Spend and runtime">
                   <SettingsForm config={config.data} />

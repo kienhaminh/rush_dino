@@ -5,6 +5,8 @@
 //! GET  /api/credentials   — return CredentialsConfig as JSON
 //! PATCH /api/credentials  — merge JSON patch, skip fields whose value is "***"
 
+use std::sync::Arc;
+
 use axum::{extract::State, Json};
 use serde_json::Value;
 
@@ -18,8 +20,21 @@ const REDACTED: &str = "***";
 /// GET /api/config — return the on-disk AppConfig as JSON.
 pub async fn get_config(State(state): State<AppState>) -> Result<Json<Value>> {
     let config = AppConfig::load_from_path(&state.config_path)?;
-    let value = serde_json::to_value(&config)
+    let credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
+    config_response(&config, credentials)
+}
+
+/// The saved config plus two derived `agent` fields: `typesafe_key_set` (including
+/// `TYPESAFE_API_KEY`) and `effective_model_selection`, the selection runs use, which is
+/// `manual` until that key is set. A PATCH that sends them back is ignored.
+fn config_response(config: &AppConfig, credentials: CredentialsConfig) -> Result<Json<Value>> {
+    let credentials = credentials.with_env_fallbacks();
+    let mut value = serde_json::to_value(config)
         .map_err(|e| AppError::Validation(format!("serialization error: {e}")))?;
+    value["agent"]["typesafe_key_set"] = Value::Bool(credentials.has_typesafe_key());
+    value["agent"]["effective_model_selection"] =
+        serde_json::to_value(config.effective_model_selection(&credentials))
+            .map_err(|e| AppError::Validation(format!("serialization error: {e}")))?;
     Ok(Json(value))
 }
 
@@ -34,6 +49,7 @@ pub async fn patch_config(
         ));
     }
     let changes_chat_choice = patch.get("chat_model_choice").is_some();
+    let chooses_auto = patch["agent"]["model_selection"] == "auto";
     // Load the current config from disk, then merge the patch on top.
     let current = AppConfig::load_from_path(&state.config_path)?;
     let mut current_value = serde_json::to_value(&current)
@@ -63,6 +79,13 @@ pub async fn patch_config(
             }
         }
     }
+    if chooses_auto && !credentials.clone().with_env_fallbacks().has_typesafe_key() {
+        return Err(AppError::Validation(
+            "Auto model selection needs a TypeSafe API key for Jev; add it first \
+             (Settings, or `rushdino configure --typesafe-key`)"
+                .into(),
+        ));
+    }
     validate_telegram_configuration(&updated, &credentials)?;
     updated.save_to_path(&state.config_path)?;
     state.orchestration.spend.set_limits(updated.limits.clone());
@@ -77,6 +100,8 @@ pub async fn patch_config(
         .set_threshold(updated.limits.consecutive_failures_before_pause);
     if execution_runtime_reload_required_from_config(&current, &updated) {
         crate::refresh_engine_provider(&state).await?;
+    } else if changes_chat_choice {
+        state.runtime.update_config(Arc::new(updated.clone()));
     }
     if mcp_reload_required(&current, &updated) {
         if let Some(engine) = state.engine_opt() {
@@ -96,9 +121,7 @@ pub async fn patch_config(
         }
     }
 
-    let result = serde_json::to_value(&updated)
-        .map_err(|e| AppError::Validation(format!("serialization error: {e}")))?;
-    Ok(Json(result))
+    config_response(&updated, credentials)
 }
 
 /// Serialize credentials with all secret-valued fields replaced by `REDACTED`.

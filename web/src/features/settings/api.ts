@@ -16,8 +16,15 @@ export type ProviderInput = {
   base_url?: string;
   api_key?: string;
 };
+export type ModelSelection = "auto" | "manual";
 export type Config = {
   chat_model_choice?: { profile_id: string; model: string | null } | null;
+  agent?: {
+    model_selection: ModelSelection;
+    /** What runs use: auto is manual until a TypeSafe key is set. */
+    effective_model_selection?: ModelSelection;
+    typesafe_key_set?: boolean;
+  };
   log_level: string;
   limits: {
     daily_usd_global: number | null;
@@ -59,6 +66,16 @@ export const settingsApi = {
     }
     return saved;
   },
+  saveModelSelection: (selection: ModelSelection) =>
+    request<Config>("/api/config", {
+      method: "PATCH",
+      body: { agent: { model_selection: selection } },
+    }),
+  saveTypeSafeKey: (key: string) =>
+    request("/api/credentials", {
+      method: "PATCH",
+      body: { typesafe_api_key: key },
+    }),
   profiles: (signal?: AbortSignal) =>
     request<ProviderProfile[]>("/api/profiles", { signal }),
   models: (id: string, signal?: AbortSignal) =>

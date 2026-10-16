@@ -64,6 +64,8 @@ pub struct BackgroundModels {
     fallback: Arc<Provider>,
     fallback_name: String,
     jev: Option<Arc<JevClient>>,
+    /// Whether runs that name no model ask Jev; in manual mode they keep the chat model.
+    auto: bool,
     routes: Arc<Mutex<HashMap<u64, (ModelTier, ThinkingLevel)>>>,
 }
 
@@ -73,12 +75,14 @@ impl BackgroundModels {
         fallback: Arc<Provider>,
         fallback_name: String,
         jev: Option<Arc<JevClient>>,
+        auto: bool,
     ) -> Self {
         Self {
             source,
             fallback,
             fallback_name,
             jev,
+            auto,
             routes: Arc::default(),
         }
     }
@@ -112,7 +116,12 @@ impl BackgroundModels {
                 effort: None,
             };
         }
-        let (model, effort) = match self.route(input).await {
+        let routed = if self.auto {
+            self.route(input).await
+        } else {
+            None
+        };
+        let (model, effort) = match routed {
             Some((tier, effort)) => (provider.resolve_tier(tier).model, Some(effort)),
             None => (provider.model().to_owned(), None),
         };

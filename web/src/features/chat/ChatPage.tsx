@@ -134,6 +134,8 @@ export function ChatPage() {
   const modelOverride = model?.trim() ?? "";
   const activeModelName =
     model === null ? activeProfile?.default_model || "" : modelOverride;
+  // In auto, sending no model lets Jev pick; the picked model is its fallback.
+  const autoModel = config.data?.agent?.effective_model_selection === "auto";
   const metrics = data?.latestMetrics;
   const tokenContext = metrics
     ? `${formatTokenCount(metrics.contextTokens ?? metrics.promptTokens)}${metrics.limitTokens ? ` / ${formatTokenCount(metrics.limitTokens)}` : " tokens"}`
@@ -176,7 +178,7 @@ export function ChatPage() {
         message,
         skillNames: skillNames ?? selectedSkills,
         profileId: activeProfile.id,
-        model: activeModelName,
+        model: autoModel ? undefined : activeModelName,
       });
       if (text === undefined) {
         setDraft("");
@@ -520,7 +522,9 @@ export function ChatPage() {
                       >
                         <QuietIcon name="chip" data-icon="inline-start" />
                         <span className="max-w-40 truncate">
-                          {activeModelName ||
+                          {(activeModelName && autoModel
+                            ? "Auto (Jev)"
+                            : activeModelName) ||
                             (profiles.isPending || config.isPending
                               ? "Loading model…"
                               : "Connect a provider")}

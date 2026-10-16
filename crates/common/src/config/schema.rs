@@ -2,7 +2,9 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use super::{OllamaConfig, ProviderModelConfig, ProviderProfile, TelegramConfig};
+use super::{
+    CredentialsConfig, OllamaConfig, ProviderModelConfig, ProviderProfile, TelegramConfig,
+};
 use crate::init;
 
 // ---------------------------------------------------------------------------
@@ -471,6 +473,27 @@ impl Default for AppConfig {
             web: WebConfig::default(),
             telegram: TelegramConfig::default(),
         }
+    }
+}
+
+impl AppConfig {
+    /// The selection runs actually use: `auto` needs a TypeSafe key for Jev and is `manual`
+    /// without one. Pass credentials with env fallbacks so `TYPESAFE_API_KEY` counts.
+    pub fn effective_model_selection(&self, credentials: &CredentialsConfig) -> ModelSelection {
+        match self.agent.model_selection {
+            ModelSelection::Auto if credentials.has_typesafe_key() => ModelSelection::Auto,
+            _ => ModelSelection::Manual,
+        }
+    }
+
+    /// The model Main chat's picker saved for `profile_id`, used when a run names no model.
+    pub fn chat_model_for(&self, profile_id: &str) -> Option<&str> {
+        self.chat_model_choice
+            .as_ref()
+            .filter(|choice| choice.profile_id == profile_id)
+            .and_then(|choice| choice.model.as_deref())
+            .map(str::trim)
+            .filter(|model| !model.is_empty())
     }
 }
 

@@ -28,7 +28,6 @@ The chat picker makes the user choose a model and an effort for every kind of me
 
 `agent.model_selection` now defaults to `auto`, and the unused `active_provider`
 config key is gone: the provider comes from the profile picked for the run, and
-Jev picks the tier and effort of each message within it. Without a TypeSafe key
-auto behaves as before, using the profile's seed model. Picking a model in a picker
-still switches to `manual`. `rushdino configure --typesafe-key` sets the key on a
-headless install.
+Jev picks the tier and effort of each message within it. Auto only takes effect
+with a TypeSafe key, and Main chat's picked model is its fallback
+([ADR 0032](0032-runs-default-to-the-main-chat-model.md)).

@@ -158,6 +158,12 @@ impl RuntimeState {
         self.status.store(Arc::new(status));
     }
 
+    /// Publishes a saved config whose changes need no engine rebuild, such as Main chat's
+    /// picked model, so the next run that names no model sees it.
+    pub(crate) fn update_config(&self, config: Arc<AppConfig>) {
+        self.config.store(config);
+    }
+
     pub(crate) fn update_unavailable(&self, config: Arc<AppConfig>, status: RuntimeStatus) {
         self.config.store(config);
         self.engine.store(None);

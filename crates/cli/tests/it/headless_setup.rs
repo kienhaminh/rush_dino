@@ -7,14 +7,18 @@
 //! - `init --web` / `--no-web` does not change `web.enabled`;
 //! - a profile is written without being selected for chat, so nothing runs;
 //! - an API key lands in `config.toml` instead of `credentials.toml`;
-//! - `configure` without a terminal hangs on a prompt instead of failing.
+//! - `configure` without a terminal hangs on a prompt instead of failing;
+//! - auto model selection is saved without a TypeSafe key for Jev.
 use std::{
     io::Write,
     path::Path,
     process::{Command, Output, Stdio},
 };
 
-use rushdino_common::{config::Provider, AppConfig, CredentialsConfig};
+use rushdino_common::{
+    config::{ModelSelection, Provider},
+    AppConfig, CredentialsConfig,
+};
 use serde_json::json;
 
 fn rushdino(home: &Path, args: &[&str], stdin: Option<&str>) -> Output {
@@ -97,8 +101,31 @@ fn cli_sets_up_a_headless_server() {
         Some("sk-headless-e2e\n"),
     );
     assert!(output.status.success(), "{output:?}");
-    let output = step(&["configure", "--typesafe-key", "ts-headless-e2e"], None);
+    let output = step(&["configure", "--model-selection", "auto"], None);
+    assert!(!output.status.success(), "auto without a TypeSafe key");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--typesafe-key"));
+
+    let output = step(&["configure", "--model-selection", "manual"], None);
     assert!(output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stdout)
+            .contains("manual, Main chat model: Ollama / qwen3:8b"),
+        "{output:?}"
+    );
+
+    let output = step(
+        &[
+            "configure",
+            "--typesafe-key",
+            "ts-headless-e2e",
+            "--model-selection",
+            "auto",
+        ],
+        None,
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("auto (Jev)"));
+    assert_eq!(config(home).agent.model_selection, ModelSelection::Auto);
 
     let saved = config(home);
     let openai = saved

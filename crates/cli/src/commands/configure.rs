@@ -4,7 +4,7 @@ use colored::Colorize;
 use dialoguer::{theme::ColorfulTheme, Input, Password, Select};
 
 use rushdino_common::{
-    config::{AuthMethod, ChatModelChoice, NewProfile, Provider},
+    config::{AuthMethod, ChatModelChoice, ModelSelection, NewProfile, Provider},
     init, AppConfig, AppError, CredentialsConfig, Result,
 };
 
@@ -50,9 +50,24 @@ pub struct ConfigureArgs {
     #[arg(long)]
     pub gemini_key: Option<String>,
 
-    /// TypeSafe API key; lets Jev pick the model and effort of each message
+    /// TypeSafe API key for Jev
     #[arg(long)]
     pub typesafe_key: Option<String>,
+
+    /// auto: Jev picks the model and effort of each message (needs a TypeSafe key);
+    /// manual: runs use the model picked in Main chat
+    #[arg(long, value_parser = parse_selection)]
+    pub model_selection: Option<ModelSelection>,
+}
+
+fn parse_selection(value: &str) -> std::result::Result<ModelSelection, String> {
+    match value.to_ascii_lowercase().as_str() {
+        "auto" => Ok(ModelSelection::Auto),
+        "manual" => Ok(ModelSelection::Manual),
+        other => Err(format!(
+            "unknown model selection {other:?}; use auto or manual"
+        )),
+    }
 }
 
 fn parse_provider(value: &str) -> std::result::Result<Provider, String> {
@@ -88,7 +103,7 @@ pub async fn run(args: ConfigureArgs) -> Result<()> {
         }
     }
 
-    let interactive = args.provider.is_none() && !saved_keys;
+    let interactive = args.provider.is_none() && !saved_keys && args.model_selection.is_none();
     if interactive && !std::io::stdin().is_terminal() {
         return Err(AppError::Validation(
             "nothing to configure; pass --provider or a key flag (see `rushdino configure --help`)"
@@ -119,7 +134,6 @@ pub async fn run(args: ConfigureArgs) -> Result<()> {
                 model: None,
             });
         }
-        config.save_to_path(&config_path)?;
         println!(
             "{} Added provider profile {} ({}, {})",
             "✔".green(),
@@ -128,10 +142,35 @@ pub async fn run(args: ConfigureArgs) -> Result<()> {
             profile.default_model
         );
     }
+    let selection = if interactive {
+        Some(ask_selection(&config)?)
+    } else {
+        args.model_selection
+    };
+    if let Some(selection) = selection {
+        if selection == ModelSelection::Auto
+            && !credentials.clone().with_env_fallbacks().has_typesafe_key()
+        {
+            if !std::io::stdin().is_terminal() {
+                return Err(AppError::Validation(
+                    "auto model selection needs a TypeSafe API key; pass --typesafe-key".to_owned(),
+                ));
+            }
+            credentials.typesafe_api_key = Some(prompt_typesafe_key()?);
+            saved_keys = true;
+        }
+        config.agent.model_selection = selection;
+    }
+    config.save_to_path(&config_path)?;
     credentials.save_to_path(&credentials_path)?;
     if saved_keys {
         println!("{} Credentials saved.", "✔".green());
     }
+    println!(
+        "{} Model selection: {}",
+        "✔".green(),
+        selection_summary(&config, &credentials.with_env_fallbacks())
+    );
     if crate::service::detect().is_ok_and(|manager| manager.is_running()) {
         println!(
             "{} Run {} for the change to take effect.",
@@ -269,4 +308,51 @@ fn ask_profile(config: &AppConfig) -> Result<NewProfile> {
         (None, Some(prompt_key(&kind)?))
     };
     Ok(new_profile(kind, None, model, base_url, api_key, config))
+}
+
+fn prompt_typesafe_key() -> Result<String> {
+    let key = Password::with_theme(&ColorfulTheme::default())
+        .with_prompt("TypeSafe API key (Jev)")
+        .interact()
+        .map_err(|e| AppError::Validation(format!("could not read the API key: {e}")))?;
+    Ok(key.trim().to_owned())
+}
+
+fn ask_selection(config: &AppConfig) -> Result<ModelSelection> {
+    let choices = [ModelSelection::Manual, ModelSelection::Auto];
+    let labels = [
+        "Manual: use the model picked in Main chat",
+        "Auto: Jev picks the model of each message (needs a TypeSafe API key)",
+    ];
+    let current = usize::from(config.agent.model_selection == ModelSelection::Auto);
+    let choice = Select::with_theme(&ColorfulTheme::default())
+        .with_prompt("Model selection")
+        .items(&labels)
+        .default(current)
+        .interact()
+        .map_err(|e| AppError::Validation(format!("could not read the selection: {e}")))?;
+    Ok(choices[choice])
+}
+
+/// How runs pick their model, e.g. `manual, Main chat model: Ollama / qwen3:8b`.
+pub fn selection_summary(config: &AppConfig, credentials: &CredentialsConfig) -> String {
+    let mode = match (
+        config.agent.model_selection,
+        config.effective_model_selection(credentials),
+    ) {
+        (_, ModelSelection::Auto) => "auto (Jev)",
+        (ModelSelection::Auto, ModelSelection::Manual) => "manual (auto needs a TypeSafe key)",
+        (ModelSelection::Manual, ModelSelection::Manual) => "manual",
+    };
+    let chat = config.chat_model_choice.as_ref().and_then(|choice| {
+        let profile = config.profiles.iter().find(|p| p.id == choice.profile_id)?;
+        let model = config
+            .chat_model_for(&profile.id)
+            .unwrap_or(&profile.default_model);
+        Some(format!("{} / {model}", profile.name))
+    });
+    match chat {
+        Some(chat) => format!("{mode}, Main chat model: {chat}"),
+        None => mode.to_owned(),
+    }
 }

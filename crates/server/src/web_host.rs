@@ -1,4 +1,4 @@
-//! Browser workspace listener (ADR 0028).
+//! Browser workspace listener (ADR 0031).
 //!
 //! Serves the built frontend and admits same-origin `/api/*` calls as the
 //! operator, the way the loopback Bun gateway signs them. Only loopback and

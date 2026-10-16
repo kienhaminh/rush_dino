@@ -13,3 +13,7 @@ The web picker loads the server model catalog and saves selections immediately; 
 ## Rationale
 
 Browser storage and process-local state lose or isolate the user's selection across clients and restarts. Shared server configuration already owns persistent operator settings. Keeping picker persistence separate from execution preserves per-run routing and attribution.
+
+## Amendment (ADR 0032)
+
+The preference is now the execution default for runs that name no model ([ADR 0032](0032-runs-default-to-the-main-chat-model.md)); per-run overrides still win.

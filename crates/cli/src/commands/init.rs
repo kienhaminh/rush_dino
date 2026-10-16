@@ -76,8 +76,8 @@ pub async fn run(args: InitArgs) -> Result<()> {
         "rushdino configure".yellow()
     );
     println!(
-        "  Optionally run {} so Jev picks the model of each message.",
-        "rushdino configure --typesafe-key <key>".yellow()
+        "  Runs use the model picked in Main chat; run {} to let Jev pick per message.",
+        "rushdino configure --typesafe-key <key> --model-selection auto".yellow()
     );
     println!("  Run {} to start the daemon.", "rushdino start".yellow());
     if let Some(url) = web_url {

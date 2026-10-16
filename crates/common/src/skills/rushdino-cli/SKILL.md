@@ -63,7 +63,8 @@ Set API keys and add provider profiles non-interactively. Multiple key flags can
 | `--anthropic-key <key>` | Anthropic API key |
 | `--brave-api-key <key>` | Brave Search API key |
 | `--gemini-key <key>` | Google Gemini API key |
-| `--typesafe-key <key>` | TypeSafe API key, so Jev picks the model and effort of each message |
+| `--typesafe-key <key>` | TypeSafe API key for Jev |
+| `--model-selection <auto\|manual>` | `auto`: Jev picks each message's model and effort (needs a TypeSafe key); `manual`: runs use the model picked in Main chat |
 | `--provider <ollama\|openai\|anthropic\|openrouter>` | Add a provider profile; with `--model`, `--base-url`, `--name` and `--api-key-stdin` |
 
 The first profile added becomes the chat choice. Restart the server (`rushdino restart`) for changes to take effect.

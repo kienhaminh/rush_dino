@@ -158,7 +158,7 @@ pub async fn refresh_runtime_from_disk(
                 };
                 AgentConfig {
                     tool_selection: config.agent.tool_selection,
-                    model_selection: config.agent.model_selection,
+                    model_selection: config.effective_model_selection(&credentials),
                     tool_evaluation: config.agent.tool_evaluation,
                     thinking_level: config
                         .agent
