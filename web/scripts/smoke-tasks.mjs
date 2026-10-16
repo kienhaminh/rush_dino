@@ -534,6 +534,52 @@ try {
     await releasePlanner();
   }
 
+  await click("Agent inbox");
+  await wait(
+    `location.hash.endsWith('/inbox')&&document.querySelectorAll('.aic__card').length>=2`,
+    "Agent inbox lists every Task",
+  );
+  const laneColumns = `getComputedStyle(document.querySelector('.aic__lanes')).gridTemplateColumns.split(' ').length`;
+  assert.equal(await evaluate(laneColumns), 3, "Board shows three lanes");
+  await click("List");
+  await wait(
+    `document.querySelector('.aic')?.dataset.view==='list'&&${laneColumns}===1`,
+    "List stacks the lanes",
+  );
+  await evaluate(
+    `[...document.querySelectorAll('.aic__card')].find(item=>item.dataset.status==='cancelled')?.querySelector('.aic__card-main').click()`,
+  );
+  await wait(
+    `!!document.querySelector('.aic__card[data-status="cancelled"][data-open]')`,
+    "cancelled inbox card unfolds",
+  );
+  await pause(500);
+  await screenshot("tasks-inbox-list");
+  await click("Board");
+  await wait(
+    `document.querySelector('.aic')?.dataset.view==='board'`,
+    "Board view restores",
+  );
+  await send("Emulation.setDeviceMetricsOverride", {
+    width: 390,
+    height: 800,
+    deviceScaleFactor: 1,
+    mobile: true,
+  });
+  await wait(
+    `${laneColumns}===1&&!document.querySelector('.aic__views').checkVisibility()`,
+    "narrow inbox forces a single list column",
+  );
+  await mobileNoOverflow("Agent inbox at 390x800");
+  await pause(500);
+  await screenshot("tasks-mobile-inbox");
+  await send("Emulation.setDeviceMetricsOverride", {
+    width: 1280,
+    height: 800,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+
   assert.deepEqual(exceptions, []);
   await writeFile(
     join(output, "tasks-result.json"),
