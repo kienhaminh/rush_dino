@@ -239,10 +239,10 @@ try {
     mobile: false,
   });
 
-  await send("Page.navigate", { url: `${base}/#/workflows` });
+  await send("Page.navigate", { url: `${base}/#/processes` });
   await wait(
-    `!!document.querySelector('[aria-label="Workflow catalog"]')&&[...document.querySelectorAll('button')].some(button=>button.textContent.includes('New Workflow'))`,
-    "Workflow catalog and create action",
+    `!!document.querySelector('[aria-label="Phase guide catalog"]')&&[...document.querySelectorAll('button')].some(button=>button.textContent.includes('New Workflow'))`,
+    "phase guide catalog and create action",
   );
   const project = await api("/api/projects", {
     method: "POST",
@@ -253,7 +253,7 @@ try {
   const beforeProjectReload = await evaluate("performance.timeOrigin");
   await send("Page.reload");
   await wait(
-    `performance.timeOrigin!==${beforeProjectReload}&&document.readyState==='complete'&&!!document.querySelector('[aria-label="Workflow catalog"]')`,
+    `performance.timeOrigin!==${beforeProjectReload}&&document.readyState==='complete'&&!!document.querySelector('[aria-label="Phase guide catalog"]')`,
     "reload the catalog with the created Project",
   );
   const criteria = "The accepted result equals fixed-script-output.";

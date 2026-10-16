@@ -74,8 +74,12 @@ export function App() {
           <Route path="projects/:id" element={<ProjectPage />} />
           <Route path="tasks" element={<TasksPage />} />
           <Route path="tasks/:id" element={<TaskDetailPage />} />
-          <Route path="workflows" element={<ProcessesPage />} />
-          <Route path="executions" element={<WorkflowsPage />} />
+          <Route path="processes" element={<ProcessesPage />} />
+          <Route path="workflows" element={<WorkflowsPage />} />
+          <Route
+            path="executions"
+            element={<Navigate to="/workflows" replace />}
+          />
           <Route path="workflows/:id" element={<WorkflowsPage />} />
           <Route path="agents" element={<AgentsPage />} />
           <Route path="team-activity" element={<TeamActivityPage />} />

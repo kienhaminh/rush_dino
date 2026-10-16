@@ -232,25 +232,26 @@ try {
     deviceScaleFactor: 1,
     mobile: false,
   });
-  await send("Page.navigate", { url: `${base}/#/workflows` });
+  await send("Page.navigate", { url: `${base}/#/processes` });
   await wait(
-    `location.hash==='#/workflows'&&document.querySelector('h1')?.textContent==='Workflows'&&!!document.querySelector('[aria-label="Workflow catalog"]')`,
-    "Workflow catalog route",
+    `location.hash==='#/processes'&&document.querySelector('h1')?.textContent==='Phase guides'&&!!document.querySelector('[aria-label="Phase guide catalog"]')`,
+    "phase guide catalog route",
   );
   await wait(
     `!![...document.querySelectorAll('article')].find(node=>node.innerText.includes('Analysis')&&node.innerText.includes('Version 1'))`,
-    "seeded Analysis Workflow",
+    "seeded Analysis phase guide",
+  );
+  await send("Page.navigate", { url: `${base}/#/workflows` });
+  await wait(
+    `location.hash==='#/workflows'&&document.querySelector('.workflow-empty-page')?.innerText.includes('No Workflows yet.')&&document.querySelector('.workflow-empty-page')?.innerText.includes('Ask Main in a Project chat to build one.')`,
+    "empty Workflows page",
   );
   await send("Page.navigate", { url: `${base}/#/executions` });
   await wait(
-    `location.hash==='#/executions'&&document.querySelector('h1')?.textContent==='Execution history'`,
-    "execution history route",
+    `location.hash==='#/workflows'&&!!document.querySelector('.workflow-empty-page')`,
+    "legacy execution history route redirects to Workflows",
   );
-  await wait(
-    `document.body.innerText.includes('No workflows yet')`,
-    "empty execution history",
-  );
-  pass("Workflow catalog and empty execution history are reachable");
+  pass("Phase guide catalog and empty Workflows page are reachable");
 
   await send("Page.navigate", { url: `${base}/#/chat` });
   await wait(
@@ -425,19 +426,22 @@ try {
     `document.querySelector('.project-header h1')?.textContent==='Workflow browser smoke'`,
     "Project before sidebar navigation",
   );
+  const latestWorkflow = (
+    await evaluate(
+      `(async()=>{const r=await fetch('/api/workflows');if(!r.ok)throw new Error(await r.text());return r.json()})()`,
+    )
+  ).items.reduce((latest, item) =>
+    item.updatedAt > latest.updatedAt ? item : latest,
+  );
   await click("Workflows");
   await wait(
-    `location.hash==='#/workflows'&&!!document.querySelector('[aria-label="Workflow catalog"]')`,
-    "Workflows sidebar destination",
+    `location.hash.endsWith(${JSON.stringify(`/workflows/${latestWorkflow.workflowId}`)})&&!!document.querySelector('.workflow-node')`,
+    "Workflows sidebar opens the latest Workflow graph",
   );
-  await click("Execution history");
-  await wait(
-    `location.hash==='#/executions'&&document.querySelector('h1')?.textContent==='Execution history'`,
-    "Execution history link destination",
-  );
+  await click("Executions");
   await wait(
     `!![...document.querySelectorAll('.workflow-list-item')].find(node=>node.textContent.includes('Browser smoke dependency workflow'))`,
-    "created execution appears in history",
+    "created execution appears in the Executions tab",
   );
   await click("Browser smoke dependency workflow");
   await wait(
@@ -1060,14 +1064,12 @@ try {
     `!!document.querySelector('.workflow-detail-error')`,
     "missing workflow retry remains recoverable",
   );
-  await click("Back to execution history");
+  await click("Back to Workflows");
   await wait(
-    `location.hash==='#/executions'&&document.querySelector('h1')?.textContent==='Execution history'`,
-    "return to execution history from missing workflow",
+    `/^#\\/workflows\\/(?!missing-workflow-smoke)/.test(location.hash)&&!!document.querySelector('.workflow-node')`,
+    "return to the latest Workflow from a missing workflow",
   );
-  pass(
-    "Missing workflow id exposes retry and navigation back to execution history",
-  );
+  pass("Missing workflow id exposes retry and navigation back to Workflows");
 
   await send("Page.navigate", {
     url: `${base}/#/workflows/${workflow.workflowId}`,

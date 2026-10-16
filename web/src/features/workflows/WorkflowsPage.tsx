@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import {
   AlertCircle,
   Bot,
@@ -86,15 +86,6 @@ function prettyStatus(state: string) {
     unknown: "Needs attention",
   };
   return labels[state] ?? state.replaceAll("_", " ");
-}
-
-function statusVariant(
-  state: string,
-): "default" | "secondary" | "outline" | "destructive" {
-  if (state === "completed") return "secondary";
-  if (state === "failed" || state === "unknown") return "destructive";
-  if (state === "executing") return "default";
-  return "outline";
 }
 
 function stateTone(state: string) {
@@ -306,7 +297,6 @@ function WorkflowsList({
   pending,
   error,
   onRetry,
-  compact = false,
   progress,
 }: {
   items: WorkflowSummary[];
@@ -315,7 +305,6 @@ function WorkflowsList({
   pending: boolean;
   error: unknown;
   onRetry: () => void;
-  compact?: boolean;
   progress?: string;
 }) {
   if (pending) {
@@ -339,73 +328,38 @@ function WorkflowsList({
       </div>
     );
   }
-  if (!items.length) {
-    return (
-      <Empty className="workflow-empty">
-        <EmptyHeader>
-          <EmptyMedia variant="icon">
-            <WorkflowIcon />
-          </EmptyMedia>
-          <EmptyTitle>No workflows yet</EmptyTitle>
-          <EmptyDescription>
-            Workflows created in chat will appear here with their execution
-            graph and history.
-          </EmptyDescription>
-        </EmptyHeader>
-      </Empty>
-    );
-  }
-  if (compact) {
-    return (
-      <div className="workflow-list compact" aria-label="Workflows">
-        {items.map((item) => {
-          const current = selectedId === item.workflowId;
-          return (
-            <button
-              type="button"
-              className={`workflow-list-item${current ? " current" : ""}`}
-              key={item.workflowId}
-              aria-current={current || undefined}
-              onClick={() => onSelect(item.workflowId)}
-            >
-              <i className={`workflow-state-dot ${stateTone(item.state)}`} />
-              <span className="workflow-list-copy">
-                <span className="workflow-list-title">{item.objective}</span>
-                <span className="workflow-list-meta">
-                  {prettyStatus(item.state)}
-                  {current && progress ? ` · ${progress}` : ""}
-                </span>
-              </span>
-            </button>
-          );
-        })}
-      </div>
-    );
-  }
   return (
-    <div className="workflow-list" aria-label="Workflows">
-      {items.map((item) => (
-        <button
-          type="button"
-          className={`workflow-list-item${selectedId === item.workflowId ? " current" : ""}`}
-          key={item.workflowId}
-          onClick={() => onSelect(item.workflowId)}
-        >
-          <span className="workflow-list-icon">
-            <WorkflowIcon aria-hidden="true" />
-          </span>
-          <span className="workflow-list-copy">
-            <span className="workflow-list-title">{item.objective}</span>
-            <span className="workflow-list-meta">
-              Updated {displayTime(item.updatedAt)}
+    <div className="workflow-list compact" aria-label="Workflows">
+      {items.map((item) => {
+        const current = selectedId === item.workflowId;
+        return (
+          <button
+            type="button"
+            className={`workflow-list-item${current ? " current" : ""}`}
+            key={item.workflowId}
+            aria-current={current || undefined}
+            onClick={() => onSelect(item.workflowId)}
+          >
+            <i className={`workflow-state-dot ${stateTone(item.state)}`} />
+            <span className="workflow-list-copy">
+              <span className="workflow-list-title">{item.objective}</span>
+              <span className="workflow-list-meta">
+                {prettyStatus(item.state)}
+                {current && progress ? ` · ${progress}` : ""}
+              </span>
             </span>
-          </span>
-          <Badge variant={statusVariant(item.state)}>
-            {prettyStatus(item.state)}
-          </Badge>
-        </button>
-      ))}
+          </button>
+        );
+      })}
     </div>
+  );
+}
+
+function latestWorkflow(items: WorkflowSummary[]) {
+  return items.reduce<WorkflowSummary | undefined>(
+    (latest, item) =>
+      !latest || item.updatedAt > latest.updatedAt ? item : latest,
+    undefined,
   );
 }
 
@@ -1141,7 +1095,16 @@ export function WorkflowsPage() {
       await client.cancelQueries({ queryKey: workflowKeys.detail(workflowId) });
       client.removeQueries({ queryKey: workflowKeys.detail(workflowId) });
       setConfirmAction(null);
-      if (id === workflowId) navigate("/executions", { replace: true });
+      client.setQueryData<{ items: WorkflowSummary[] }>(
+        workflowKeys.all,
+        (current) =>
+          current && {
+            items: current.items.filter(
+              (item) => item.workflowId !== workflowId,
+            ),
+          },
+      );
+      if (id === workflowId) navigate("/workflows", { replace: true });
       await Promise.all([
         client.invalidateQueries({ queryKey: workflowKeys.all }),
         client.invalidateQueries({ queryKey: ["projects"] }),
@@ -1296,40 +1259,50 @@ export function WorkflowsPage() {
   };
 
   if (!id) {
-    return (
-      <ScrollArea
-        className="min-h-0 flex-1 overflow-hidden"
-        viewportProps={{
-          className: "page workflow-list-page",
-          render: <main />,
-        }}
-      >
-        <div className="workflow-page-heading">
-          <div>
-            <h1>Execution history</h1>
-            <p>Track runs, inspect each step, and review execution evidence.</p>
-          </div>
-          <Button
-            variant="outline"
-            onClick={() => void list.refetch()}
-            disabled={list.isFetching}
-          >
-            {list.isFetching ? (
-              <Spinner data-icon="inline-start" />
-            ) : (
-              <RefreshCw data-icon="inline-start" />
-            )}
-            Refresh
-          </Button>
-        </div>
-        <WorkflowsList
-          items={list.data?.items ?? []}
-          onSelect={selectWorkflow}
-          pending={list.isPending}
-          error={list.error}
-          onRetry={() => void list.refetch()}
+    const latest = latestWorkflow(list.data?.items ?? []);
+    if (latest) {
+      return (
+        <Navigate
+          to={`/workflows/${encodeURIComponent(latest.workflowId)}`}
+          replace
         />
-      </ScrollArea>
+      );
+    }
+    return (
+      <main className="workflow-empty-page">
+        {list.isPending ? (
+          <div className="workflow-list-state" role="status">
+            <Spinner /> Loading Workflow…
+          </div>
+        ) : list.error ? (
+          <div className="workflow-list-state workflow-list-error">
+            <Alert variant="destructive">
+              <AlertCircle />
+              <AlertTitle>Unable to load workflows</AlertTitle>
+              <AlertDescription>{messageOf(list.error)}</AlertDescription>
+            </Alert>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void list.refetch()}
+            >
+              Try again
+            </Button>
+          </div>
+        ) : (
+          <Empty className="workflow-empty">
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <WorkflowIcon />
+              </EmptyMedia>
+              <EmptyTitle>No Workflows yet.</EmptyTitle>
+              <EmptyDescription>
+                Ask Main in a Project chat to build one.
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        )}
+      </main>
     );
   }
 
@@ -1357,9 +1330,9 @@ export function WorkflowsPage() {
             <Button
               variant="ghost"
               nativeButton={false}
-              render={<Link to="/executions" />}
+              render={<Link to="/workflows" />}
             >
-              Back to execution history
+              Back to Workflows
             </Button>
           </div>
         </div>
@@ -1570,7 +1543,6 @@ export function WorkflowsPage() {
                 >
                   {activeTab === "workflows" ? (
                     <WorkflowsList
-                      compact
                       items={list.data?.items ?? []}
                       selectedId={id}
                       progress={`${doneCount} of ${detail.data.graph.nodes.length} done`}

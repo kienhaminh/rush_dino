@@ -190,10 +190,10 @@ try {
     mobile: false,
   });
 
-  await send("Page.navigate", { url: `${base}/#/workflows` });
+  await send("Page.navigate", { url: `${base}/#/processes` });
   await wait(
-    `document.body.innerText.includes('Analysis')&&!!document.querySelector('[aria-label="Workflow catalog"]')`,
-    "seeded Workflow catalog",
+    `document.body.innerText.includes('Analysis')&&!!document.querySelector('[aria-label="Phase guide catalog"]')`,
+    "seeded phase guide catalog",
   );
   const project = await api("/api/projects", {
     method: "POST",

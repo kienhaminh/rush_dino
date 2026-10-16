@@ -202,9 +202,18 @@ export function TasksPage() {
           </div>
           <p>Manage work from request to completion.</p>
         </div>
-        <Button disabled={!canCreate} onClick={() => setEditing("new")}>
-          <PlusIcon data-icon="inline-start" /> New task
-        </Button>
+        <div className="tasks-heading-actions">
+          <Button
+            variant="outline"
+            nativeButton={false}
+            render={<Link to="/processes" />}
+          >
+            Phase guides
+          </Button>
+          <Button disabled={!canCreate} onClick={() => setEditing("new")}>
+            <PlusIcon data-icon="inline-start" /> New task
+          </Button>
+        </div>
       </div>
       <div className="tasks-toolbar">
         <span className="tasks-board-label">

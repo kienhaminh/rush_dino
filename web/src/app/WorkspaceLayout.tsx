@@ -186,7 +186,12 @@ function WorkspaceShell() {
               <SidebarGroup>
                 <SidebarMenu>
                   {nav("/chat", "Dino", <MascotAvatar size={20} />)}
-                  {nav("/tasks", "Tasks", <QuietIcon name="workflows" />)}
+                  {nav(
+                    "/tasks",
+                    "Tasks",
+                    <QuietIcon name="workflows" />,
+                    page === "tasks" || page === "processes",
+                  )}
                   {nav(
                     "/workflows",
                     "Workflows",
@@ -315,6 +320,7 @@ function WorkspaceShell() {
                       projects: "Projects",
                       workflows: "Workflows",
                       tasks: "Tasks",
+                      processes: "Phase guides",
                       agents: "Agents",
                       "team-activity": "Team Activity",
                       settings: "Settings",

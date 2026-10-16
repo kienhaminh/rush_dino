@@ -20,7 +20,8 @@ export function QuickNavigation({
   const entries = [
     { label: "Dino", detail: "Main conversation", to: "/chat" },
     { label: "Tasks", detail: "Agent task board", to: "/tasks" },
-    { label: "Workflows", detail: "Reusable phase guides", to: "/workflows" },
+    { label: "Workflows", detail: "Workflow runs", to: "/workflows" },
+    { label: "Phase guides", detail: "Reusable Task phases", to: "/processes" },
     { label: "Agents", detail: "Workspace", to: "/agents" },
     {
       label: "Team Activity",

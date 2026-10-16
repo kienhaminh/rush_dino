@@ -20,6 +20,12 @@
   letter-spacing: -0.4px;
   line-height: 28px;
 }
+.tasks-heading-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
 .tasks-heading p {
   margin-top: 3px;
   color: var(--muted-foreground);

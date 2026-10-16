@@ -414,26 +414,26 @@ export function ProcessesPage() {
   return (
     <section
       className="flex min-h-0 min-w-0 flex-1 flex-col"
-      aria-label="Workflow catalog"
+      aria-label="Phase guide catalog"
     >
       <div className="flex shrink-0 flex-wrap items-center gap-3 border-b p-4">
         <div className="mr-auto min-w-0">
-          <h1 className="text-lg font-semibold">Workflows</h1>
+          <h1 className="text-lg font-semibold">Phase guides</h1>
           <p className="text-sm text-muted-foreground">
-            Reusable guidance for one phase of a Task.
+            Reusable Workflows that guide one phase of a Task.
           </p>
         </div>
         <Link
           className="rounded-md px-2 py-1 text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          to="/executions"
+          to="/tasks"
         >
-          Execution history
+          Back to Tasks
         </Link>
         <Button onClick={() => setEditing("new")}>New Workflow</Button>
       </div>
       <ScrollArea
         className="min-h-0 flex-1"
-        viewportProps={{ tabIndex: 0, "aria-label": "Workflow catalog" }}
+        viewportProps={{ tabIndex: 0, "aria-label": "Phase guide catalog" }}
       >
         <div className="mx-auto w-full max-w-5xl space-y-4 p-4">
           {processes.isPending ? (
@@ -441,7 +441,7 @@ export function ProcessesPage() {
               className="flex items-center gap-2 py-6 text-sm text-muted-foreground"
               role="status"
             >
-              <Spinner /> Loading Workflows…
+              <Spinner /> Loading phase guides…
             </div>
           ) : null}
           {processes.error ? (
@@ -449,7 +449,7 @@ export function ProcessesPage() {
               role="alert"
               className="flex flex-wrap items-center gap-3 rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-sm"
             >
-              <span>Unable to load the Workflow catalog.</span>
+              <span>Unable to load phase guides.</span>
               <Button
                 variant="outline"
                 size="sm"
@@ -467,7 +467,7 @@ export function ProcessesPage() {
           !processes.error &&
           processes.data?.items.length === 0 ? (
             <div className="rounded-xl border border-dashed p-6 text-center">
-              <h2 className="font-medium">No Workflows yet</h2>
+              <h2 className="font-medium">No phase guides yet</h2>
               <p className="mt-1 text-sm text-muted-foreground">
                 Create a reusable guide that agents can follow for one phase.
               </p>
