@@ -141,8 +141,15 @@ try {
     );
   };
   const openTask = async (title) => {
-    await click(title);
-    await click("Open");
+    const card = `[...document.querySelectorAll('.aic__card')].find(item=>item.querySelector('.aic__title')?.textContent.trim()===${JSON.stringify(title)})`;
+    await wait(
+      `(()=>{const node=${card};if(!node)return false;if(!node.hasAttribute('data-open'))node.querySelector('.aic__card-main').click();return true})()`,
+      `inbox card opens: ${title}`,
+    );
+    await wait(
+      `(()=>{const node=${card};const link=node?.hasAttribute('data-open')&&[...node.querySelectorAll('.aic__actions a')].find(item=>item.textContent.trim()==='Open');if(!link)return false;link.click();return true})()`,
+      `open Task detail: ${title}`,
+    );
   };
   const input = async (selector, value) => {
     await wait(

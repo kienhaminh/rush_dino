@@ -1,21 +1,20 @@
-import { useEffect, useMemo, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import {
-  ArrowUpRightIcon,
   CircleAlertIcon,
-  CircleCheckIcon,
-  CircleSlashIcon,
-  LayersIcon,
-  PencilLineIcon,
   PlusIcon,
   RotateCwIcon,
   SearchIcon,
-  SparkleIcon,
-  TriangleAlertIcon,
 } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Empty,
@@ -32,7 +31,6 @@ import {
 import { NativeSelect } from "@/components/ui/native-select";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { processesApi, processKeys } from "../processes/api";
 import { projectKeys, projectsApi } from "../projects/api";
 import { TaskEditor } from "../tasks/TaskEditor";
@@ -47,40 +45,45 @@ import {
 import { isActiveTask, reasonText, stateLabel } from "../tasks/taskState";
 import "./inbox.css";
 
-type GroupKey = "attention" | "active" | "draft" | "done";
-type Filter = GroupKey | "all";
+type LaneKey = "needs" | "running" | "done";
+type View = "board" | "list";
 type Action = "start" | "cancel" | "resume";
+type Status = "waiting" | "draft" | "running" | "done" | "cancelled";
 
-const groups: { key: GroupKey; label: string; states: TaskState[] }[] = [
-  { key: "attention", label: "Needs you", states: ["needs_attention"] },
+const lanes: { key: LaneKey; label: string; states: TaskState[] }[] = [
+  { key: "needs", label: "Needs you", states: ["needs_attention", "draft"] },
   {
-    key: "active",
+    key: "running",
     label: "Running",
     states: ["planning", "running", "cancelling"],
   },
-  { key: "draft", label: "Drafts", states: ["draft"] },
   { key: "done", label: "Done", states: ["completed", "cancelled"] },
 ];
+const VIEW_KEY = "rushdino.inbox.view";
 
-function groupOf(state: TaskState): GroupKey {
-  return groups.find((group) => group.states.includes(state))!.key;
+function statusOf(state: TaskState): Status {
+  if (state === "needs_attention") return "waiting";
+  if (state === "draft") return "draft";
+  if (state === "completed") return "done";
+  if (state === "cancelled") return "cancelled";
+  return "running";
 }
 
-function elapsed(from: string, now: number) {
-  const seconds = Math.max(0, Math.floor((now - Date.parse(from)) / 1000));
+function duration(from: string, to: number) {
+  const seconds = Math.max(0, Math.floor((to - Date.parse(from)) / 1000));
   if (seconds < 60) return `${seconds}s`;
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60)
     return `${minutes}m ${String(seconds % 60).padStart(2, "0")}s`;
   const hours = Math.floor(minutes / 60);
   if (hours < 24) return `${hours}h ${String(minutes % 60).padStart(2, "0")}m`;
-  return `${Math.floor(hours / 24)}d`;
+  return `${Math.floor(hours / 24)}d ${hours % 24}h`;
 }
 
 function ago(from: string, now: number) {
   const seconds = Math.max(0, Math.floor((now - Date.parse(from)) / 1000));
-  if (seconds < 60) return "just now";
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
+  if (seconds < 30) return "now";
+  if (seconds < 3600) return `${Math.max(1, Math.floor(seconds / 60))}m ago`;
   if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
   return `${Math.floor(seconds / 86400)}d ago`;
 }
@@ -95,14 +98,53 @@ function useNow(ticking: boolean) {
   return now;
 }
 
+function readView(): View {
+  try {
+    return localStorage.getItem(VIEW_KEY) === "list" ? "list" : "board";
+  } catch {
+    return "board";
+  }
+}
+
+/** Glides cards to their new lane or position after a re-render. */
+function useGlide(root: React.RefObject<HTMLElement | null>, key: string) {
+  const rects = useRef(new Map<string, DOMRect>());
+  useLayoutEffect(() => {
+    const node = root.current;
+    if (!node) return;
+    const reduce = window.matchMedia(
+      "(prefers-reduced-motion: reduce)",
+    ).matches;
+    const next = new Map<string, DOMRect>();
+    node.querySelectorAll<HTMLElement>("[data-id]").forEach((card) => {
+      const rect = card.getBoundingClientRect();
+      next.set(card.dataset.id!, rect);
+      const prev = rects.current.get(card.dataset.id!);
+      if (!prev || reduce) return;
+      const dx = prev.left - rect.left;
+      const dy = prev.top - rect.top;
+      if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+      card.animate(
+        [
+          { transform: `translate(${dx}px, ${dy}px)` },
+          { transform: "translate(0, 0)" },
+        ],
+        { duration: 460, easing: "cubic-bezier(0.32, 0.72, 0.24, 1)" },
+      );
+    });
+    rects.current = next;
+  }, [root, key]);
+}
+
 export function AgentInboxPage() {
   const client = useQueryClient();
   const [projectId, setProjectId] = useState("");
   const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState<Filter>("all");
+  const [view, setView] = useState<View>(readView);
   const [openId, setOpenId] = useState<string | null>(null);
   const [editing, setEditing] = useState<TaskSummary | "new" | null>(null);
   const [commandError, setCommandError] = useState("");
+  const lanesRef = useRef<HTMLDivElement>(null);
   const queryKey = taskKeys.list(projectId);
   const projects = useQuery({
     queryKey: projectKeys.all,
@@ -156,7 +198,11 @@ export function AgentInboxPage() {
     [projects.data],
   );
   const items = useMemo(() => tasks.data?.items ?? [], [tasks.data]);
-  const now = useNow(items.some((task) => isActiveTask(task.state)));
+  const now = useNow(
+    items.some(
+      (task) => isActiveTask(task.state) || task.state === "needs_attention",
+    ),
+  );
   const needle = search.trim().toLocaleLowerCase();
   const matching = items.filter(
     (task) =>
@@ -172,30 +218,39 @@ export function AgentInboxPage() {
         .toLocaleLowerCase()
         .includes(needle),
   );
-  const counts = Object.fromEntries(
-    groups.map((group) => [
-      group.key,
-      matching.filter((task) => group.states.includes(task.state)).length,
-    ]),
-  ) as Record<GroupKey, number>;
-  const visibleGroups = groups
-    .filter((group) => filter === "all" || filter === group.key)
-    .map((group) => ({
-      ...group,
-      tasks: matching
-        .filter((task) => group.states.includes(task.state))
-        .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)),
-    }))
-    .filter((group) => group.tasks.length);
-  const visibleCount = visibleGroups.reduce(
-    (total, group) => total + group.tasks.length,
-    0,
-  );
+  const laneTasks = lanes.map((lane) => ({
+    ...lane,
+    tasks: matching
+      .filter((task) => lane.states.includes(task.state))
+      .sort(
+        (a, b) =>
+          lane.states.indexOf(a.state) - lane.states.indexOf(b.state) ||
+          Date.parse(b.updatedAt) - Date.parse(a.updatedAt),
+      ),
+  }));
+  const layoutKey = laneTasks
+    .map((lane) => lane.tasks.map((task) => task.id).join(","))
+    .join("|");
+  useGlide(lanesRef, `${view}|${layoutKey}`);
 
   const assignmentsReady = Boolean(projects.data && processes.data);
   const loadingError = tasks.error || projects.error || processes.error;
   const canCreate = assignmentsReady && !loadingError;
-  const filtered = Boolean(needle || projectId || filter !== "all");
+  const filtered = Boolean(needle || projectId);
+  const needCount = matching.filter(
+    (task) => task.state === "needs_attention",
+  ).length;
+  const runningCount = matching.filter((task) =>
+    isActiveTask(task.state),
+  ).length;
+  const chooseView = (next: View) => {
+    setView(next);
+    try {
+      localStorage.setItem(VIEW_KEY, next);
+    } catch {
+      // Storage can be unavailable; the choice still applies to this page.
+    }
+  };
   const retryAll = () => {
     void tasks.refetch();
     void projects.refetch();
@@ -204,180 +259,197 @@ export function AgentInboxPage() {
   const clearFilters = () => {
     setSearch("");
     setProjectId("");
-    setFilter("all");
   };
 
   return (
     <section className="inbox-page" aria-label="Agent inbox">
-      <div className="inbox-heading">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
+      <div className="aic" data-view={view}>
+        <div className="aic__bar">
+          <span className="aic__heading">
+            <Link className="aic__crumb" to="/agents">
+              Agents
+            </Link>
+            <span className="aic__slash" aria-hidden="true">
+              /
+            </span>
             <h1>Agent inbox</h1>
-            {counts.attention ? (
-              <Badge variant="destructive">{counts.attention} need you</Badge>
-            ) : null}
+          </span>
+          <div className="aic__views" role="radiogroup" aria-label="Layout">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={view === "board"}
+              className="aic__view"
+              onClick={() => chooseView("board")}
+            >
+              <BoardIcon />
+              Board
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={view === "list"}
+              className="aic__view"
+              onClick={() => chooseView("list")}
+            >
+              <ListIcon />
+              List
+            </button>
           </div>
-          <p>Every background task in one calm list.</p>
         </div>
-        <div className="inbox-heading-actions">
-          <Button
-            variant="outline"
-            nativeButton={false}
-            render={<Link to="/processes" />}
+        <div className="aic__tools">
+          <InputGroup className="aic__search">
+            <InputGroupAddon>
+              <SearchIcon aria-hidden="true" />
+            </InputGroupAddon>
+            <InputGroupInput
+              type="search"
+              aria-label="Search inbox"
+              placeholder="Search tasks…"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+          </InputGroup>
+          <NativeSelect
+            aria-label="Filter Project"
+            value={projectId}
+            onChange={(event) => setProjectId(event.target.value)}
           >
-            Phase guides
-          </Button>
-          <Button disabled={!canCreate} onClick={() => setEditing("new")}>
-            <PlusIcon data-icon="inline-start" /> New task
-          </Button>
-        </div>
-      </div>
-      <div className="inbox-toolbar">
-        <Tabs
-          value={filter}
-          onValueChange={(value) => setFilter(value as Filter)}
-        >
-          <TabsList aria-label="Filter inbox">
-            <TabsTrigger value="all">
-              All <span className="inbox-tab-count">{matching.length}</span>
-            </TabsTrigger>
-            {groups.map((group) => (
-              <TabsTrigger key={group.key} value={group.key}>
-                {group.label}
-                <span className="inbox-tab-count">{counts[group.key]}</span>
-              </TabsTrigger>
+            <option value="">All projects</option>
+            {projects.data?.items.map((project) => (
+              <option key={project.id} value={project.id}>
+                {project.name}
+              </option>
             ))}
-          </TabsList>
-        </Tabs>
-        <InputGroup className="inbox-search">
-          <InputGroupAddon>
-            <SearchIcon aria-hidden="true" />
-          </InputGroupAddon>
-          <InputGroupInput
-            type="search"
-            aria-label="Search inbox"
-            placeholder="Search tasks…"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-        </InputGroup>
-        <NativeSelect
-          aria-label="Filter Project"
-          value={projectId}
-          onChange={(event) => setProjectId(event.target.value)}
-        >
-          <option value="">All projects</option>
-          {projects.data?.items.map((project) => (
-            <option key={project.id} value={project.id}>
-              {project.name}
-            </option>
-          ))}
-        </NativeSelect>
-        <Button
-          className="ml-auto"
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Refresh inbox"
-          title="Refresh inbox"
-          disabled={tasks.isFetching}
-          onClick={retryAll}
-        >
-          {tasks.isFetching ? <Spinner /> : <RotateCwIcon />}
-        </Button>
-      </div>
-      {loadingError || commandError ? (
-        <Alert variant="destructive" className="inbox-notice">
-          <CircleAlertIcon />
-          <AlertDescription>
-            {commandError ||
-              "Unable to load tasks or their project and Workflow choices."}
-          </AlertDescription>
+          </NativeSelect>
           <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              setCommandError("");
-              retryAll();
-            }}
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Refresh inbox"
+            title="Refresh inbox"
+            disabled={tasks.isFetching}
+            onClick={retryAll}
           >
-            Retry
+            {tasks.isFetching ? <Spinner /> : <RotateCwIcon />}
           </Button>
-        </Alert>
-      ) : null}
-      {tasks.isPending || (!assignmentsReady && !loadingError) ? (
-        <div className="inbox-loading" role="status">
-          <Spinner /> Loading inbox…
+          <span className="aic__tools-end">
+            <Button
+              variant="outline"
+              nativeButton={false}
+              render={<Link to="/processes" />}
+            >
+              Phase guides
+            </Button>
+            <Button disabled={!canCreate} onClick={() => setEditing("new")}>
+              <PlusIcon data-icon="inline-start" /> New task
+            </Button>
+          </span>
         </div>
-      ) : !tasks.error && visibleCount === 0 ? (
-        <Empty className="inbox-empty">
-          <EmptyHeader>
-            <EmptyTitle>
-              {filtered ? "Nothing here" : "Your inbox is empty"}
-            </EmptyTitle>
-            <EmptyDescription>
-              {filtered
-                ? "Try another tab, search or project."
-                : "Create a task and agents will report back here."}
-            </EmptyDescription>
-          </EmptyHeader>
-          <EmptyContent>
-            {filtered ? (
-              <Button variant="outline" onClick={clearFilters}>
-                Clear filters
-              </Button>
-            ) : (
-              <Button disabled={!canCreate} onClick={() => setEditing("new")}>
-                Create task
-              </Button>
-            )}
-          </EmptyContent>
-        </Empty>
-      ) : (
-        <ScrollArea
-          className="inbox-scroll"
-          viewportProps={{ tabIndex: 0, "aria-label": "Agent inbox tasks" }}
-        >
-          <div className="inbox-list">
-            {visibleGroups.map((group) => (
-              <section
-                key={group.key}
-                className="inbox-group"
-                data-tone={group.key}
-                aria-label={group.label}
-              >
-                <h2 className="inbox-group-heading">
-                  <SparkleIcon aria-hidden="true" />
-                  {group.label}
-                  <span className="inbox-group-count">
-                    {group.tasks.length}
-                  </span>
-                </h2>
-                {group.tasks.map((task) => (
-                  <InboxRow
-                    key={task.id}
-                    task={task}
-                    now={now}
-                    projectName={projectNames.get(task.projectId) ?? "Project"}
-                    open={openId === task.id}
-                    onToggle={() =>
-                      setOpenId((id) => (id === task.id ? null : task.id))
-                    }
-                    busy={command.isPending}
-                    pendingAction={
-                      command.isPending &&
-                      command.variables?.task.id === task.id
-                        ? command.variables.action
-                        : undefined
-                    }
-                    onCommand={(action) => command.mutate({ task, action })}
-                    onEdit={() => setEditing(task)}
-                  />
-                ))}
-              </section>
-            ))}
+        {loadingError || commandError ? (
+          <Alert variant="destructive" className="aic__notice">
+            <CircleAlertIcon />
+            <AlertDescription>
+              {commandError ||
+                "Unable to load tasks or their project and Workflow choices."}
+            </AlertDescription>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setCommandError("");
+                retryAll();
+              }}
+            >
+              Retry
+            </Button>
+          </Alert>
+        ) : null}
+        {tasks.isPending || (!assignmentsReady && !loadingError) ? (
+          <div className="aic__loading" role="status">
+            <Spinner /> Loading inbox…
           </div>
-        </ScrollArea>
-      )}
+        ) : !tasks.error && matching.length === 0 ? (
+          <Empty className="aic__blank">
+            <EmptyHeader>
+              <EmptyTitle>
+                {filtered ? "No matching tasks" : "Your inbox is empty"}
+              </EmptyTitle>
+              <EmptyDescription>
+                {filtered
+                  ? "Try another search or project."
+                  : "Create a task and agents will report back here."}
+              </EmptyDescription>
+            </EmptyHeader>
+            <EmptyContent>
+              {filtered ? (
+                <Button variant="outline" onClick={clearFilters}>
+                  Clear filters
+                </Button>
+              ) : (
+                <Button disabled={!canCreate} onClick={() => setEditing("new")}>
+                  Create task
+                </Button>
+              )}
+            </EmptyContent>
+          </Empty>
+        ) : (
+          <ScrollArea
+            className="aic__scroll"
+            viewportProps={{ tabIndex: 0, "aria-label": "Agent inbox tasks" }}
+          >
+            <div className="aic__lanes" ref={lanesRef}>
+              {laneTasks.map((lane) => (
+                <section
+                  key={lane.key}
+                  className="aic__lane"
+                  aria-label={lane.label}
+                >
+                  <header className="aic__lane-head">
+                    <span className="aic__lane-spark" aria-hidden="true">
+                      <SparkIcon />
+                    </span>
+                    <h2 className="aic__lane-name">{lane.label}</h2>
+                    <span className="aic__count">{lane.tasks.length}</span>
+                  </header>
+                  {lane.tasks.length ? (
+                    <ul className="aic__cards">
+                      {lane.tasks.map((task) => (
+                        <InboxCard
+                          key={task.id}
+                          task={task}
+                          now={now}
+                          open={openId === task.id}
+                          onToggle={() =>
+                            setOpenId((id) => (id === task.id ? null : task.id))
+                          }
+                          busy={command.isPending}
+                          pendingAction={
+                            command.isPending &&
+                            command.variables?.task.id === task.id
+                              ? command.variables.action
+                              : undefined
+                          }
+                          onCommand={(action) =>
+                            command.mutate({ task, action })
+                          }
+                          onEdit={() => setEditing(task)}
+                        />
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="aic__empty">Nothing here</p>
+                  )}
+                </section>
+              ))}
+            </div>
+          </ScrollArea>
+        )}
+        <span className="aic__sr" aria-live="polite">
+          {tasks.data
+            ? `${needCount} ${needCount === 1 ? "needs" : "need"} you, ${runningCount} running`
+            : ""}
+        </span>
+      </div>
       {editing ? (
         <TaskEditor
           detail={editing === "new" ? undefined : editing}
@@ -397,26 +469,24 @@ export function AgentInboxPage() {
   );
 }
 
-function StatusIcon({ state }: { state: TaskState }) {
-  if (isActiveTask(state)) return <Spinner />;
-  if (state === "needs_attention") return <TriangleAlertIcon />;
-  if (state === "completed") return <CircleCheckIcon />;
-  if (state === "cancelled") return <CircleSlashIcon />;
-  return <PencilLineIcon />;
+function stateText(task: TaskSummary, status: Status, now: number) {
+  if (status === "waiting")
+    return ["Waiting for you · ", duration(task.updatedAt, now)];
+  if (status === "running")
+    return [
+      `${stateLabel(task.state)} · `,
+      duration(task.startedAt ?? task.updatedAt, now),
+    ];
+  if (status === "done")
+    return task.startedAt
+      ? ["Done in ", duration(task.startedAt, Date.parse(task.updatedAt))]
+      : ["Done", ""];
+  return [stateLabel(task.state), ""];
 }
 
-function statusText(task: TaskSummary, now: number) {
-  if (isActiveTask(task.state))
-    return `${stateLabel(task.state)} · updated ${elapsed(task.updatedAt, now)} ago`;
-  if (task.state === "needs_attention")
-    return `Waiting for you · ${ago(task.updatedAt, now)}`;
-  return `${stateLabel(task.state)} · ${ago(task.updatedAt, now)}`;
-}
-
-function InboxRow({
+function InboxCard({
   task,
   now,
-  projectName,
   open,
   onToggle,
   busy,
@@ -426,7 +496,6 @@ function InboxRow({
 }: {
   task: TaskSummary;
   now: number;
-  projectName: string;
   open: boolean;
   onToggle: () => void;
   busy: boolean;
@@ -434,179 +503,270 @@ function InboxRow({
   onCommand: (action: Action) => void;
   onEdit: () => void;
 }) {
-  const detailId = `inbox-row-${task.id}`;
-  const tone = groupOf(task.state);
-  const summary =
-    task.state === "needs_attention"
+  const foldId = `${useId()}-fold`;
+  const status = statusOf(task.state);
+  const [word, time] = stateText(task, status, now);
+  const desc =
+    status === "waiting"
       ? reasonText(task.reason) || task.request
-      : task.state === "completed" && task.result
+      : status === "done" && task.result
         ? task.result
         : task.request;
+  const [seen, setSeen] = useState(open);
+  if (open && !seen) setSeen(true);
   return (
-    <article
-      className="inbox-row"
-      data-tone={tone}
-      data-state={task.state}
+    <li
+      className="aic__card"
+      data-id={task.id}
+      data-status={status}
       data-open={open || undefined}
-      aria-label={task.title}
     >
       <button
         type="button"
-        className="inbox-row-trigger"
+        className="aic__card-main"
         aria-expanded={open}
-        aria-controls={detailId}
+        aria-controls={foldId}
         onClick={onToggle}
       >
-        <SparkleIcon className="inbox-row-mark" aria-hidden="true" />
-        <span className="inbox-row-body">
-          <span className="inbox-row-title">{task.title}</span>
-          <span className="inbox-row-summary">{summary}</span>
-          <span className="inbox-row-status">
-            <span className="inbox-row-state">
-              <StatusIcon state={task.state} />
-              {statusText(task, now)}
+        <span className="aic__title-row">
+          <span className="aic__spark">
+            <SparkIcon />
+          </span>
+          <span className="aic__title">{task.title}</span>
+        </span>
+        <span className="aic__desc">{desc}</span>
+        <span className="aic__foot">
+          <span className="aic__state" data-status={status}>
+            <span
+              className="aic__state-icon"
+              data-status={status}
+              aria-hidden="true"
+            >
+              <StateIcon status={status} />
             </span>
-            <span className="inbox-row-meta">
-              <span className="truncate" title={projectName}>
-                {projectName}
-              </span>
-              <span className="inbox-row-phases">
-                <LayersIcon aria-hidden="true" />
-                {task.phaseCount}
-              </span>
+            <span>
+              <span className="aic__state-word">{word}</span>
+              {time}
+            </span>
+          </span>
+          <span className="aic__meta">
+            <span title="Phases">
+              <PhasesIcon />
+              {task.phaseCount}
             </span>
           </span>
         </span>
       </button>
-      {open ? (
-        <InboxRowDetail
-          id={detailId}
-          task={task}
-          now={now}
-          busy={busy}
-          pendingAction={pendingAction}
-          onCommand={onCommand}
-          onEdit={onEdit}
-        />
-      ) : null}
-    </article>
+      <div
+        id={foldId}
+        className="aic__fold"
+        data-open={open || undefined}
+        inert={!open}
+      >
+        <div className="aic__clip">
+          <div className="aic__more">
+            <div className="aic__agent">
+              {task.currentProcessName || "Workflow not selected"}
+            </div>
+            {seen ? <CardSteps task={task} now={now} /> : null}
+            <div className="aic__actions">
+              {task.state === "draft" ? (
+                <>
+                  <button
+                    type="button"
+                    className="aic__btn"
+                    disabled={busy}
+                    onClick={onEdit}
+                  >
+                    Edit draft
+                  </button>
+                  <button
+                    type="button"
+                    className="aic__btn aic__btn--primary"
+                    disabled={busy}
+                    onClick={() => onCommand("start")}
+                  >
+                    {pendingAction === "start" ? "Starting…" : "Start"}
+                  </button>
+                </>
+              ) : null}
+              {["planning", "running", "needs_attention"].includes(
+                task.state,
+              ) ? (
+                <button
+                  type="button"
+                  className="aic__btn"
+                  disabled={busy}
+                  onClick={() => onCommand("cancel")}
+                >
+                  {pendingAction === "cancel" ? "Cancelling…" : "Cancel"}
+                </button>
+              ) : null}
+              {task.state === "needs_attention" ? (
+                <button
+                  type="button"
+                  className="aic__btn aic__btn--primary"
+                  disabled={busy}
+                  onClick={() => onCommand("resume")}
+                >
+                  {pendingAction === "resume" ? "Resuming…" : "Resume"}
+                </button>
+              ) : null}
+              <Link
+                className="aic__btn"
+                to={`/tasks/${encodeURIComponent(task.id)}`}
+              >
+                Open
+              </Link>
+            </div>
+          </div>
+        </div>
+      </div>
+    </li>
   );
 }
 
-function phaseLabel(phase: TaskPhase) {
-  return phase.process?.name || `Phase ${phase.ordinal}`;
+function stepText(phase: TaskPhase) {
+  const name = phase.process?.name || `Phase ${phase.ordinal + 1}`;
+  return phase.summary
+    ? `${name}: ${phase.summary}`
+    : `${name} – ${phase.state.replaceAll("_", " ")}`;
 }
 
-function InboxRowDetail({
-  id,
-  task,
-  now,
-  busy,
-  pendingAction,
-  onCommand,
-  onEdit,
-}: {
-  id: string;
-  task: TaskSummary;
-  now: number;
-  busy: boolean;
-  pendingAction?: Action;
-  onCommand: (action: Action) => void;
-  onEdit: () => void;
-}) {
+function CardSteps({ task, now }: { task: TaskSummary; now: number }) {
   const detail = useQuery({
     queryKey: taskKeys.detail(task.id),
     queryFn: ({ signal }) => tasksApi.get(task.id, signal),
     refetchInterval: isActiveTask(task.state) ? 2000 : false,
   });
-  const phases = [...(detail.data?.phases ?? [])]
+  if (detail.isPending)
+    return (
+      <p className="aic__note" role="status">
+        <Spinner /> Loading steps…
+      </p>
+    );
+  if (detail.isError)
+    return (
+      <p className="aic__note">
+        Unable to load steps.{" "}
+        <button
+          type="button"
+          className="aic__link"
+          onClick={() => void detail.refetch()}
+        >
+          Retry
+        </button>
+      </p>
+    );
+  const phases = [...detail.data.phases]
     .sort((a, b) => a.ordinal - b.ordinal)
     .slice(-4);
-  const canCancel = !["cancelling", "completed", "cancelled"].includes(
-    task.state,
-  );
+  if (!phases.length) return <p className="aic__note">No steps yet.</p>;
   return (
-    <div className="inbox-row-detail" id={id}>
-      <p className="inbox-row-workflow">
-        {task.currentProcessName || "Workflow not selected"}
-      </p>
-      {detail.isPending ? (
-        <p className="inbox-row-note" role="status">
-          <Spinner /> Loading steps…
-        </p>
-      ) : detail.isError ? (
-        <p className="inbox-row-note">
-          Unable to load steps.{" "}
-          <Button variant="link" size="xs" onClick={() => detail.refetch()}>
-            Retry
-          </Button>
-        </p>
-      ) : phases.length ? (
-        <ol className="inbox-steps">
-          {phases.map((phase) => (
-            <li key={phase.id} data-state={phase.state}>
-              <span className="inbox-step-dot" aria-hidden="true" />
-              <span className="inbox-step-text">
-                <span>
-                  {phaseLabel(phase)} · {phase.state.replaceAll("_", " ")}
-                </span>
-                {phase.summary ? (
-                  <span className="inbox-step-summary">{phase.summary}</span>
-                ) : null}
-              </span>
-              <time dateTime={phase.updatedAt}>
-                {ago(phase.updatedAt, now)}
-              </time>
-            </li>
-          ))}
-        </ol>
-      ) : (
-        <p className="inbox-row-note">No steps yet.</p>
-      )}
-      <div className="inbox-row-actions">
-        {canCancel ? (
-          <Button
-            size="xs"
-            variant="ghost"
-            disabled={busy}
-            onClick={() => onCommand("cancel")}
-          >
-            {pendingAction === "cancel" ? "Cancelling…" : "Cancel"}
-          </Button>
-        ) : null}
-        {task.state === "draft" ? (
-          <>
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={busy}
-              onClick={onEdit}
-            >
-              Edit draft
-            </Button>
-            <Button
-              size="xs"
-              disabled={busy}
-              onClick={() => onCommand("start")}
-            >
-              {pendingAction === "start" ? "Starting…" : "Start"}
-            </Button>
-          </>
-        ) : null}
-        {task.state === "needs_attention" ? (
-          <Button size="xs" disabled={busy} onClick={() => onCommand("resume")}>
-            {pendingAction === "resume" ? "Resuming…" : "Resume"}
-          </Button>
-        ) : null}
-        <Button
-          size="xs"
-          variant="outline"
-          nativeButton={false}
-          render={<Link to={`/tasks/${encodeURIComponent(task.id)}`} />}
+    <ol className="aic__steps">
+      {phases.map((phase, index) => (
+        <li
+          key={phase.id}
+          data-last={index === phases.length - 1 ? "" : undefined}
         >
-          Open <ArrowUpRightIcon data-icon="inline-end" />
-        </Button>
-      </div>
-    </div>
+          <span>{stepText(phase)}</span>
+          <time dateTime={phase.updatedAt}>{ago(phase.updatedAt, now)}</time>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function SparkIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+      <path
+        d="M7 1.2c.4 2.9 1.9 4.4 4.8 4.8-2.9.4-4.4 1.9-4.8 4.8C6.6 7.9 5.1 6.4 2.2 6 5.1 5.6 6.6 4.1 7 1.2Z"
+        fill="currentColor"
+      />
+      <circle cx="11.6" cy="11.4" r="1.1" fill="currentColor" opacity="0.55" />
+    </svg>
+  );
+}
+
+const line = {
+  fill: "none",
+  stroke: "currentColor",
+  strokeWidth: 1.2,
+  strokeLinecap: "round",
+  strokeLinejoin: "round",
+} as const;
+
+function BoardIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 14 14" aria-hidden="true">
+      <rect x="1.8" y="2.2" width="3.2" height="9.6" rx="1" {...line} />
+      <rect x="8.9" y="2.2" width="3.2" height="6.4" rx="1" {...line} />
+    </svg>
+  );
+}
+
+function ListIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 14 14" aria-hidden="true">
+      <path d="M2.2 3.6h9.6M2.2 7h9.6M2.2 10.4h9.6" {...line} />
+    </svg>
+  );
+}
+
+function PhasesIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+      <path d="M6 1.5 10.5 4 6 6.5 1.5 4 6 1.5Z" {...line} />
+      <path d="M1.5 6.5 6 9l4.5-2.5" {...line} />
+    </svg>
+  );
+}
+
+function StateIcon({ status }: { status: Status }) {
+  if (status === "running")
+    return (
+      <svg width="12" height="12" viewBox="0 0 12 12">
+        <circle
+          cx="6"
+          cy="6"
+          r="4.6"
+          fill="none"
+          stroke="currentColor"
+          strokeOpacity="0.25"
+          strokeWidth="1.6"
+        />
+        <path
+          d="M6 1.4a4.6 4.6 0 0 1 4.6 4.6"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+        />
+      </svg>
+    );
+  if (status === "waiting")
+    return (
+      <svg width="12" height="12" viewBox="0 0 12 12">
+        <path d="M6 1.6 11 10.2H1L6 1.6Z" fill="currentColor" />
+      </svg>
+    );
+  if (status === "draft")
+    return (
+      <svg width="12" height="12" viewBox="0 0 12 12">
+        <circle
+          cx="6"
+          cy="6"
+          r="3.6"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.4"
+        />
+      </svg>
+    );
+  return (
+    <svg width="12" height="12" viewBox="0 0 12 12">
+      <circle cx="6" cy="6" r="3.4" fill="currentColor" />
+    </svg>
   );
 }

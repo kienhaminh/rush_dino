@@ -136,8 +136,15 @@ try {
     );
   };
   const openTask = async (title) => {
-    await click(title);
-    await click("Open");
+    const card = `[...document.querySelectorAll('.aic__card')].find(item=>item.querySelector('.aic__title')?.textContent.trim()===${JSON.stringify(title)})`;
+    await wait(
+      `(()=>{const node=${card};if(!node)return false;if(!node.hasAttribute('data-open'))node.querySelector('.aic__card-main').click();return true})()`,
+      `inbox card opens: ${title}`,
+    );
+    await wait(
+      `(()=>{const node=${card};const link=node?.hasAttribute('data-open')&&[...node.querySelectorAll('.aic__actions a')].find(item=>item.textContent.trim()==='Open');if(!link)return false;link.click();return true})()`,
+      `open Task detail: ${title}`,
+    );
   };
   const input = async (selector, value) => {
     const activeRoot = `(()=>{const dialogs=[...document.querySelectorAll('[role="dialog"][data-open]')].filter(item=>item.checkVisibility());return dialogs.at(-1)??document})()`;
@@ -292,7 +299,7 @@ try {
   );
   await openTask("Browser task draft");
   await wait(
-    `location.hash.includes(${JSON.stringify(`/tasks/${created.id}`)})&&document.body.innerText.includes('Create a result that demonstrates dynamic Task planning.')`,
+    `location.hash.includes(${JSON.stringify(`/tasks/${created.id}`)})&&!document.querySelector('.aic')&&document.body.innerText.includes('Phase history')&&document.body.innerText.includes('Create a result that demonstrates dynamic Task planning.')`,
     "Task detail shows the saved request",
   );
   await click("Edit draft");
@@ -472,6 +479,15 @@ try {
     `!document.querySelector('[role="dialog"]')&&document.body.innerText.includes('Browser task cancellation')`,
     "cancellation Task draft appears",
   );
+  await evaluate(
+    `[...document.querySelectorAll('.aic__card')].find(item=>item.querySelector('.aic__title')?.textContent.trim()==='Browser task dynamic phase')?.querySelector('.aic__card-main').click()`,
+  );
+  await wait(
+    `!!document.querySelector('.aic__card[data-status="done"][data-open] .aic__steps li')`,
+    "completed inbox card unfolds its phase timeline",
+  );
+  await pause(500);
+  await screenshot("tasks-inbox-board");
   const cancellation = (
     await api(`/api/tasks?projectId=${encodeURIComponent(project.id)}`)
   ).items.find((task) => task.title === "Browser task cancellation");
