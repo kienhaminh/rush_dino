@@ -48,6 +48,7 @@ import {
   type TaskState,
   type TaskSummary,
 } from "./api";
+import { reasonText, stateLabel, stateVariant } from "./taskState";
 
 const columns: { label: string; tone: string; states: TaskState[] }[] = [
   { label: "Draft", tone: "draft", states: ["draft"] },
@@ -59,33 +60,6 @@ const columns: { label: string; tone: string; states: TaskState[] }[] = [
   { label: "Needs attention", tone: "attention", states: ["needs_attention"] },
   { label: "Done", tone: "done", states: ["completed", "cancelled"] },
 ];
-
-function stateLabel(state: TaskState) {
-  const labels: Record<TaskState, string> = {
-    draft: "Draft",
-    planning: "Planning",
-    running: "Running",
-    needs_attention: "Needs attention",
-    completed: "Completed",
-    cancelling: "Cancelling",
-    cancelled: "Cancelled",
-  };
-  return labels[state];
-}
-
-function stateVariant(
-  state: TaskState,
-): "default" | "secondary" | "outline" | "destructive" {
-  if (state === "completed") return "secondary";
-  if (state === "needs_attention") return "destructive";
-  if (state === "planning" || state === "running") return "default";
-  return "outline";
-}
-
-function reasonText(value: string | null) {
-  if (!value) return null;
-  return value.replaceAll("_", " ");
-}
 
 export function TasksPage() {
   const client = useQueryClient();
