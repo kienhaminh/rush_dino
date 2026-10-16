@@ -5,7 +5,7 @@
 //! - a desktop request with projectId loses coordinator attribution;
 //! - a Project request creates a user conversation instead of staying in Main;
 //! - coordinator output is missing, delivered more than once, or lost on restart;
-//! - Project Activity and spend omit the coordinator run.
+//! - Project Activity and usage omit the coordinator run.
 //! - an interrupted tool round replays a completed write or loses its pending input;
 //! - one PM awaiting input blocks another Project or its own subsequent requests.
 //! - a PM result interleaves with Main's tool round and invalidates its next model request.
@@ -475,18 +475,24 @@ async fn project_lifecycle_and_request_delivery_are_durable() {
         }),
         "Project Main run missing from Project Activity: {activity}"
     );
-    let spend: Vec<(String, Option<i64>, Option<i64>)> = sqlx::query_as(
-        "SELECT reservation_id, prompt_tokens, completion_tokens FROM spend_ledger \
-         WHERE project_id = ? AND prompt_tokens > 0 AND completion_tokens > 0",
+    let pool = h.state.pool().clone();
+    let usage: Vec<(String, Option<i64>, Option<i64>)> = crate::support::eventually(
+        || {
+            sqlx::query_as(
+                "SELECT span_id, prompt_tokens, completion_tokens FROM trace_spans \
+                 WHERE kind = 'llm_call' AND project_id = ? AND prompt_tokens > 0 AND completion_tokens > 0",
+            )
+            .bind(project_id.clone())
+            .fetch_all(pool.as_ref())
+        },
+        |rows| rows.as_ref().is_ok_and(|rows| !rows.is_empty()),
     )
-    .bind(&project_id)
-    .fetch_all(h.state.pool().as_ref())
     .await
-    .expect("Project spend ledger");
-    evidence.record("project.spend", json!({"reservations": spend.clone()}));
+    .expect("Project call spans");
+    evidence.record("project.usage", json!({"calls": usage.clone()}));
     assert!(
-        !spend.is_empty(),
-        "Project Main provider usage was not attributed to spend"
+        !usage.is_empty(),
+        "Project Main provider usage was not attributed to the Project"
     );
 
     evidence.snapshot(h.state.pool().as_ref()).await;

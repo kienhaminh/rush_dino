@@ -492,21 +492,20 @@ async fn max_iterations_turn_answers_and_is_marked_not_failed() {
 
 #[tokio::test]
 async fn repeated_call_threshold_comes_from_a_partial_limits_section() {
-    let spend_only = tempfile::tempdir().expect("temp home");
+    // A pre-ADR-0033 section holding only a removed spend cap still loads.
+    let legacy = tempfile::tempdir().expect("temp home");
     std::fs::write(
-        spend_only.path().join("config.toml"),
+        legacy.path().join("config.toml"),
         "[limits]\ndaily_usd_global = 1.5\n",
     )
     .expect("write config");
-    let spend_config = AppConfig::load_from_path(&spend_only.path().join("config.toml"))
+    let legacy_config = AppConfig::load_from_path(&legacy.path().join("config.toml"))
         .expect("partial [limits] loads");
-    assert_eq!(spend_config.limits.daily_usd_global, Some(1.5));
-    assert_eq!(spend_config.limits.repeated_tool_calls, 3);
+    assert_eq!(legacy_config.limits.repeated_tool_calls, 3);
 
     let home = tempfile::tempdir().expect("temp home");
     let (base, loaded) = start_app(home.path(), "[limits]\nrepeated_tool_calls = 5\n").await;
     assert_eq!(loaded.limits.repeated_tool_calls, 5);
-    assert_eq!(loaded.limits.daily_usd_global, None);
     let client = reqwest::Client::new();
 
     let outcome = turn(&base, "four times please").await;
@@ -523,12 +522,10 @@ async fn repeated_call_threshold_comes_from_a_partial_limits_section() {
     write_artifact(
         "loop_stall_config.json",
         &json!({
-            "spendOnlyLimits": {
-                "dailyUsdGlobal": spend_config.limits.daily_usd_global,
-                "repeatedToolCalls": spend_config.limits.repeated_tool_calls,
+            "legacyLimits": {
+                "repeatedToolCalls": legacy_config.limits.repeated_tool_calls,
             },
             "raisedLimits": {
-                "dailyUsdGlobal": loaded.limits.daily_usd_global,
                 "repeatedToolCalls": loaded.limits.repeated_tool_calls,
             },
             "outcome": outcome,

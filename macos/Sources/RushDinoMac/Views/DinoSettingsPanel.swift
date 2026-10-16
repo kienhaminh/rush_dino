@@ -20,7 +20,6 @@ struct DinoSettingsPanel: View {
                     model
                     identity
                     capabilities
-                    spend
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 6)
@@ -129,44 +128,6 @@ struct DinoSettingsPanel: View {
                 .padding(.top, 8)
             }
         }
-    }
-
-    @ViewBuilder private var spend: some View {
-        if let global = store.limitsToday?.global {
-            group("Spend today") {
-                Text(global.capUsd.map { "\(SpendFormat.usd(global.usedUsd)) / \(SpendFormat.usd($0))" } ?? SpendFormat.usd(global.usedUsd))
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .monospacedDigit()
-                    .padding(.top, 6)
-                if let cap = global.capUsd, cap > 0 {
-                    ProgressTrack(fraction: global.usedUsd / cap, exceeded: global.exceeded)
-                        .padding(.top, 8)
-                        .padding(.bottom, 4)
-                    line("Daily cap")
-                } else {
-                    line("No daily cap set")
-                }
-            }
-        }
-    }
-}
-
-private struct ProgressTrack: View {
-    let fraction: Double
-    let exceeded: Bool
-
-    var body: some View {
-        GeometryReader { geometry in
-            ZStack(alignment: .leading) {
-                Capsule().fill(Theme.border)
-                Capsule()
-                    .fill(exceeded ? Theme.danger : Theme.accent)
-                    .frame(width: geometry.size.width * min(max(fraction, 0), 1))
-            }
-        }
-        .frame(height: 4)
-        .accessibilityElement()
-        .accessibilityLabel("Spent \(Int((fraction * 100).rounded())) percent of the daily cap")
     }
 }
 

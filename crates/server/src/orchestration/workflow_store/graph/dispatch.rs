@@ -1,8 +1,5 @@
-use super::super::{
-    budget_settlement, ledger, ReservationRequest, ReservationSettlement, WorkflowStore,
-};
+use super::super::{decode, WorkflowStore};
 use super::*;
-use rushdino_agent::spend::{Decision, Origin, Settlement, SpendRequest};
 use serde_json::json;
 use sqlx::Row;
 use std::collections::{HashMap, HashSet};
@@ -26,23 +23,6 @@ impl WorkflowStore {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let changed=sqlx::query("UPDATE workflow_attempts SET status='failed',error=?,completed_at=? WHERE attempt_id=? AND owner_id=? AND status='running'").bind(reason).bind(now_rfc3339_millis()).bind(&launch.attempt_id).bind(&launch.owner).execute(&mut *tx).await?;
         if changed.rows_affected() == 1 {
-            budget_settlement::settle_tx(
-                &mut tx,
-                &launch.owner,
-                &launch.workflow_id,
-                &launch.attempt_id,
-                ReservationSettlement::NoLaunch {
-                    proof: super::super::NoLaunchProof::PreSpawnValidationProvedNoChild,
-                },
-            )
-            .await?;
-            if uses_model_tokens(&launch.node) {
-                if let Some(spend) = &self.spend {
-                    spend
-                        .settle_tx(&mut tx, &launch.attempt_id, Settlement::NoLaunch)
-                        .await?;
-                }
-            }
             let state: String = sqlx::query_scalar("SELECT state FROM works WHERE work_id=?")
                 .bind(&launch.workflow_id)
                 .fetch_one(&mut *tx)
@@ -208,7 +188,7 @@ impl WorkflowStore {
                         arguments: json!({}),
                     }
                 } else {
-                    serde_json::from_value(json!({"id":"__verify","capability":"agent","instructions":"Evaluate every success criterion using only the supplied node outputs. Do not assert external actions occurred without evidence. For each evidence quote copy a short contiguous substring from the source output text exactly, without adding wrapping quotation marks, ellipses or punctuation. The server validates every quote as an exact substring; one supporting quote per criterion is sufficient. Return ONLY JSON: {\"passed\":true|false,\"criteria\":[{\"criterion\":\"exact criterion text\",\"passed\":true|false,\"evidence\":[{\"nodeId\":\"source node ID\",\"quote\":\"exact nonempty excerpt of that node output\"}]}],\"summary\":\"result or missing evidence\"}.","dependsOn":[],"inputs":[],"outputs":[],"timeoutSeconds":120,"maxAttempts":2})).map_err(|_|StoreError::Corrupt("verification node"))?
+                    serde_json::from_value(json!({"id":"__verify","capability":"agent","instructions":"Evaluate every success criterion using only the supplied node outputs. Do not assert external actions occurred without evidence. Mark a criterion passed:false when no output shows it; never quote the criterion text itself. Judge only the listed criteria, not the wider Task; the top-level passed is true exactly when every listed criterion passed. For each evidence quote copy a short contiguous substring from the source output text exactly, without adding wrapping quotation marks, ellipses or punctuation. The server validates every quote as an exact substring; one supporting quote per criterion is sufficient. Return ONLY JSON: {\"passed\":true|false,\"criteria\":[{\"criterion\":\"exact criterion text\",\"passed\":true|false,\"evidence\":[{\"nodeId\":\"source node ID\",\"quote\":\"exact nonempty excerpt of that node output\"}]}],\"summary\":\"result or missing evidence\"}.","dependsOn":[],"inputs":[],"outputs":[],"timeoutSeconds":120,"maxAttempts":2})).map_err(|_|StoreError::Corrupt("verification node"))?
                 }
             } else {
                 continue;
@@ -302,11 +282,10 @@ impl WorkflowStore {
         Ok(None)
     }
 
-    /// Reservation and launch intent commit together after selection is revalidated.
+    /// Launch intent commits after selection and the attempt limit are revalidated.
     pub(crate) async fn graph_claim(
         &self,
         candidate: GraphCandidate,
-        provider: Option<&rushdino_providers::Provider>,
     ) -> Result<Option<GraphLaunch>, StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let launch = candidate.launch;
@@ -330,59 +309,34 @@ impl WorkflowStore {
             tx.commit().await?;
             return Ok(None);
         }
-        // Sessions meter each provider call; a single Agent call is reserved here.
-        let single_call = launch.node.capability
-            == rushdino_common::orchestration::WorkflowGraphCapability::Agent;
-        let spend_reserved = single_call && self.spend.is_some() && provider.is_some();
-        let provider = provider.filter(|_| single_call);
-        if let (Some(spend), Some(provider)) = (&self.spend, provider) {
-            let request = SpendRequest {
-                reservation_id: launch.attempt_id.clone(),
-                origin: Origin::WorkflowNode,
-                source_id: Some(launch.workflow_id.clone()),
-                provider: rushdino_agent::spend::provider_label(provider).to_owned(),
-                model: launch.model.clone(),
-                subscription: provider.subscription_auth(),
-                prompt_tokens: node_token_limit(&launch.node)
-                    .saturating_sub(NODE_COMPLETION_ESTIMATE),
-                completion_tokens: NODE_COMPLETION_ESTIMATE,
-            };
-            if spend.reserve_tx(&mut tx, &request).await? == Decision::Deny {
-                system_pause(
-                    &mut tx,
-                    &launch.owner,
-                    &launch.workflow_id,
-                    PauseReason::BudgetExhausted,
-                )
-                .await?;
-                tx.commit().await?;
-                return Ok(None);
-            }
-        }
-        let reservation = ReservationRequest {
-            reservation_id: launch.attempt_id.clone(),
-            kind: "graph_node".into(),
-            tokens: node_token_limit(&launch.node),
-            estimated_cost_usd: (!uses_model_tokens(&launch.node)).then_some(0.0),
-            process_slots: 1,
-            planning: false,
-            deadline: chrono::Utc::now()
-                + chrono::Duration::seconds(launch.node.timeout_seconds as i64),
-        };
-        match ledger::reserve_tx(&mut tx, &launch.owner, &launch.workflow_id, &reservation).await {
-            Ok(_) => {}
-            Err(StoreError::BudgetExceeded(code)) => {
-                if spend_reserved {
-                    let spend = self.spend.as_ref().expect("reserved spend ledger");
-                    spend
-                        .settle_tx(&mut tx, &launch.attempt_id, Settlement::NoLaunch)
-                        .await?;
-                }
-                set_state(&mut tx, &launch.owner, &launch.workflow_id, "failed", code).await?;
-                tx.commit().await?;
-                return Ok(None);
-            }
-            Err(error) => return Err(error),
+        let limits: rushdino_common::WorkflowLimits = decode(
+            sqlx::query_scalar(
+                "SELECT budget_limits_json FROM works WHERE owner_id=? AND work_id=?",
+            )
+            .bind(&launch.owner)
+            .bind(&launch.workflow_id)
+            .fetch_one(&mut *tx)
+            .await?,
+            "workflow limits",
+        )?;
+        let attempts: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM workflow_attempts WHERE owner_id=? AND work_id=?",
+        )
+        .bind(&launch.owner)
+        .bind(&launch.workflow_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if attempts >= i64::from(limits.max_attempts) {
+            set_state(
+                &mut tx,
+                &launch.owner,
+                &launch.workflow_id,
+                "failed",
+                "attempt_limit_reached",
+            )
+            .await?;
+            tx.commit().await?;
+            return Ok(None);
         }
         sqlx::query("INSERT INTO workflow_attempts (attempt_id,owner_id,work_id,revision_id,node_id,ordinal,status,input_json,started_at) VALUES (?,?,?,?,?,?,'running',?,?)")
             .bind(&launch.attempt_id).bind(&launch.owner).bind(&launch.workflow_id).bind(&launch.revision_id).bind(&launch.node.id).bind(candidate.ordinal).bind(encode(&launch.inputs)?).bind(now_rfc3339_millis()).execute(&mut *tx).await?;
@@ -490,7 +444,7 @@ impl WorkflowStore {
     pub(crate) async fn graph_finish(
         &self,
         launch: &GraphLaunch,
-        result: Result<(String, Option<(u64, u64)>), String>,
+        result: Result<String, String>,
         uncertain: bool,
     ) -> Result<Option<&'static str>, StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
@@ -509,21 +463,19 @@ impl WorkflowStore {
         let persisted_validation: Option<String> = attempt.get("node_validation_json");
         let persisted_digest: Option<String> = attempt.get("output_digest");
         let at = now_rfc3339_millis();
-        let (mut status, mut output, mut error, usage) = match result {
-            Ok((output, usage)) if !output.trim().is_empty() && output.len() <= 65_536 => {
-                ("succeeded", Some(output), None, usage)
+        let (mut status, mut output, mut error) = match result {
+            Ok(output) if !output.trim().is_empty() && output.len() <= 65_536 => {
+                ("succeeded", Some(output), None)
             }
-            Ok((_, usage)) => (
+            Ok(_) => (
                 "failed",
                 None,
                 Some("empty or oversized node output".to_owned()),
-                usage,
             ),
             Err(error) => (
                 if uncertain { "unknown" } else { "failed" },
                 None,
                 Some(error),
-                None,
             ),
         };
         if status == "succeeded" && launch.node.id != "__verify" {
@@ -587,7 +539,6 @@ impl WorkflowStore {
         {
             output = persisted_candidate.clone();
         }
-        let tokens = usage.map(|(prompt, completion)| prompt.saturating_add(completion));
         let digest = output
             .as_ref()
             .map(|s| rushdino_common::orchestration::command_digest("graph_output", s))
@@ -595,36 +546,6 @@ impl WorkflowStore {
             .map_err(|_| StoreError::invalid("output_digest"))?;
         sqlx::query("UPDATE workflow_attempts SET status=?,output=?,error=?,output_digest=?,completed_at=? WHERE attempt_id=?")
             .bind(status).bind(&output).bind(&error).bind(digest).bind(&at).bind(&launch.attempt_id).execute(&mut *tx).await?;
-        budget_settlement::settle_tx(
-            &mut tx,
-            &launch.owner,
-            &launch.workflow_id,
-            &launch.attempt_id,
-            if uncertain {
-                ReservationSettlement::Unknown
-            } else {
-                ReservationSettlement::Finished {
-                    actual_tokens: tokens,
-                    actual_cost_usd: (!uses_model_tokens(&launch.node)).then_some(0.0),
-                }
-            },
-        )
-        .await?;
-        if uses_model_tokens(&launch.node) {
-            if let Some(spend) = &self.spend {
-                spend
-                    .settle_tx(
-                        &mut tx,
-                        &launch.attempt_id,
-                        if uncertain {
-                            Settlement::Unknown
-                        } else {
-                            Settlement::Finished { usage }
-                        },
-                    )
-                    .await?;
-            }
-        }
         events::bump_workflow(
             &mut tx,
             &launch.owner,
@@ -744,44 +665,15 @@ impl WorkflowStore {
             if !effectful && row.get::<String, _>("reason") == PauseReason::KillSwitch.as_str() {
                 super::kill_switch::close_killed_tx(
                     &mut tx,
-                    self.spend.as_deref(),
                     &owner,
                     &work,
                     &attempt,
                     &row.get::<String, _>("node_id"),
-                    capability.is_some_and(|capability| {
-                        matches!(
-                            capability,
-                            rushdino_common::orchestration::WorkflowGraphCapability::Agent
-                                | rushdino_common::orchestration::WorkflowGraphCapability::AgentSession
-                        )
-                    }),
                 )
                 .await?;
                 continue;
             }
             sqlx::query("UPDATE workflow_attempts SET status='unknown',error='server restarted before result commit' WHERE attempt_id=?").bind(&attempt).execute(&mut *tx).await?;
-            budget_settlement::settle_tx(
-                &mut tx,
-                &owner,
-                &work,
-                &attempt,
-                ReservationSettlement::Unknown,
-            )
-            .await?;
-            if capability.is_some_and(|capability| {
-                matches!(
-                    capability,
-                    rushdino_common::orchestration::WorkflowGraphCapability::Agent
-                        | rushdino_common::orchestration::WorkflowGraphCapability::AgentSession
-                )
-            }) {
-                if let Some(spend) = &self.spend {
-                    spend
-                        .settle_tx(&mut tx, &attempt, Settlement::Unknown)
-                        .await?;
-                }
-            }
             let state: String = sqlx::query_scalar("SELECT state FROM works WHERE work_id=?")
                 .bind(&work)
                 .fetch_one(&mut *tx)
@@ -852,16 +744,6 @@ async fn prior_task_batch_outputs(
     Ok(outputs)
 }
 
-const NODE_COMPLETION_ESTIMATE: u64 = 8_192;
-
-pub(super) fn uses_model_tokens(node: &rushdino_common::orchestration::WorkflowNode) -> bool {
-    matches!(
-        node.capability,
-        rushdino_common::orchestration::WorkflowGraphCapability::Agent
-            | rushdino_common::orchestration::WorkflowGraphCapability::AgentSession
-    )
-}
-
 /// Error of an attempt aborted by the kill switch; it does not count toward `maxAttempts`.
 pub(super) const KILLED: &str = rushdino_agent::safety::KILL_SWITCH;
 
@@ -880,7 +762,6 @@ pub(super) async fn system_pause(
             .fetch_one(&mut **tx)
             .await?;
     let command = GraphCommand {
-        budget_usd: None,
         action: GraphAction::Pause,
         command_id: format!("system:{}:{workflow}:{version}", reason.as_str()),
         expected_version: version as u64,
@@ -893,12 +774,13 @@ pub(super) async fn system_pause(
 
 // Semantic quality remains model-assessed. Every cited excerpt must nevertheless
 // be traceable to the immutable output supplied to this verification attempt.
+// The per-criterion verdicts decide: models often set the overall flag from the
+// whole Task rather than this Workflow's criteria, contradicting their own items.
 pub(super) fn verification_passed(raw: &str, criteria: &[String], inputs: &Value) -> bool {
     let Ok(value) = serde_json::from_str::<Value>(raw) else {
         return false;
     };
     !criteria.is_empty()
-        && value["passed"] == true
         && value["summary"]
             .as_str()
             .is_some_and(|s| !s.trim().is_empty())
@@ -946,10 +828,41 @@ fn criterion_verified(items: &[Value], criterion: &str, inputs: &Value) -> bool 
                             };
                             inputs["outputs"][node]
                                 .as_str()
-                                .is_some_and(|output| output.contains(quote))
+                                .is_some_and(|output| quote_found(output, quote))
                         })
                 })
         })
         .count()
         == 1
+}
+
+/// Whether `quote` appears in a node output, ignoring case and whitespace runs. A JSON output
+/// is also searched through its decoded string values, so quotes need not repeat its escapes.
+pub(crate) fn quote_found(output: &str, quote: &str) -> bool {
+    fn normalize(text: &str) -> String {
+        text.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase()
+    }
+    fn strings(value: &Value, out: &mut Vec<String>) {
+        match value {
+            Value::String(text) => out.push(text.clone()),
+            Value::Array(items) => items.iter().for_each(|item| strings(item, out)),
+            Value::Object(fields) => fields.values().for_each(|field| strings(field, out)),
+            _ => {}
+        }
+    }
+    let quote = normalize(quote);
+    if quote.is_empty() {
+        return false;
+    }
+    if normalize(output).contains(&quote) {
+        return true;
+    }
+    serde_json::from_str::<Value>(output).is_ok_and(|value| {
+        let mut values = Vec::new();
+        strings(&value, &mut values);
+        values.iter().any(|text| normalize(text).contains(&quote))
+    })
 }

@@ -9,7 +9,7 @@ ownership and lifecycle contracts.
 ### Organisation
 
 **Main**:
-The global chat for deliberate user messages; routes requests and allocates budget across Projects. UI actions use Background sessions.
+The global chat for deliberate user messages; routes requests and allocates work across Projects. UI actions use Background sessions.
 _Avoid_: Director, CEO, orchestrator
 
 **Background session**:

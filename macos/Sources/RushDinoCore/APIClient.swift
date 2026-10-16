@@ -258,10 +258,6 @@ public final class APIClient: Sendable {
         return try JSONDecoder().decode(KillSwitchState.self, from: data)
     }
 
-    public func getLimitsToday() async throws -> LimitsToday {
-        try await get("/api/limits/today")
-    }
-
     public func getCronJobs() async throws -> CronJobListResponse {
         try await get("/api/cron")
     }
@@ -311,15 +307,6 @@ public final class APIClient: Sendable {
     public func resumeAgent(_ id: String) async throws -> AgentSummary {
         let data = try await request("POST", "/api/agents/\(Self.pathSegment(id))/resume", body: nil)
         return try JSONDecoder().decode(AgentSummary.self, from: data)
-    }
-
-    /// Sets or clears (`nil`) the per-Project USD cap override.
-    public func setProjectCaps(_ id: String, dailyUsdCap: Double?) async throws -> ProjectSummary {
-        let body: JSONValue = .object([
-            "dailyUsdCap": dailyUsdCap.map { .number($0) } ?? .null,
-        ])
-        let data = try await request("PATCH", "/api/projects/\(Self.pathSegment(id))", body: try JSONEncoder().encode(body))
-        return try JSONDecoder().decode(ProjectSummary.self, from: data)
     }
 
     public static func pathSegment(_ value: String) -> String {

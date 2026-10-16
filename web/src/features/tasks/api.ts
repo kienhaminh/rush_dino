@@ -22,7 +22,6 @@ export type TaskSummary = {
   projectId: string;
   preferredProcessId: string | null;
   workflowSelection: WorkflowSelection;
-  budgetUsd?: number | null;
   state: TaskState;
   reason: string | null;
   result: string | null;
@@ -67,7 +66,6 @@ export type TaskDraftInput = {
   projectId: string;
   preferredProcessId?: string | null;
   workflowSelection?: WorkflowSelection;
-  budgetUsd?: number | null;
 };
 
 export type TaskCommand = {

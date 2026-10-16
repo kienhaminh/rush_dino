@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Why scheduled runs would not fire right now.
 enum AutomationGate {
-    case open, masterSwitchOff, capReached
+    case open, masterSwitchOff
 }
 
 enum AutomationFilter: String, CaseIterable, Identifiable {

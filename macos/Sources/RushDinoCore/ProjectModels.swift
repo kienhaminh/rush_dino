@@ -39,8 +39,6 @@ public struct ProjectSummary: Codable, Identifiable, Hashable, Sendable {
     public let folders: [ProjectFolder]?
     public let createdAt: String
     public let updatedAt: String
-    /// Per-Project overrides; nil falls back to the `[limits]` default.
-    public let dailyUsdCap: Double?
     public let pmAgentId: String?
     /// Legacy Project PM session, retained for historical reads.
     public let pmSessionId: String?
@@ -48,7 +46,7 @@ public struct ProjectSummary: Codable, Identifiable, Hashable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case id, name, description, path, workflowCount, folders, createdAt, updatedAt
-        case dailyUsdCap, pmAgentId, pmSessionId, pmState
+        case pmAgentId, pmSessionId, pmState
     }
 }
 

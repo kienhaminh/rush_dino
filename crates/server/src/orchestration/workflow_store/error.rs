@@ -5,7 +5,6 @@ use std::fmt;
 pub enum StoreError {
     NotFound,
     Conflict(&'static str),
-    BudgetExceeded(&'static str),
     Invalid(&'static str),
     Corrupt(&'static str),
     Unavailable(sqlx::Error),
@@ -16,10 +15,6 @@ impl StoreError {
         Self::Conflict(code)
     }
 
-    pub(crate) fn budget(code: &'static str) -> Self {
-        Self::BudgetExceeded(code)
-    }
-
     pub(crate) fn invalid(code: &'static str) -> Self {
         Self::Invalid(code)
     }
@@ -27,7 +22,7 @@ impl StoreError {
     pub fn code(&self) -> &'static str {
         match self {
             Self::NotFound => "not_found",
-            Self::Conflict(code) | Self::BudgetExceeded(code) | Self::Invalid(code) => code,
+            Self::Conflict(code) | Self::Invalid(code) => code,
             Self::Corrupt(_) | Self::Unavailable(_) => "persistence_unavailable",
         }
     }
@@ -36,7 +31,6 @@ impl StoreError {
         match self {
             Self::NotFound => axum::http::StatusCode::NOT_FOUND,
             Self::Conflict(_) => axum::http::StatusCode::CONFLICT,
-            Self::BudgetExceeded(_) => axum::http::StatusCode::CONFLICT,
             Self::Invalid(_) => axum::http::StatusCode::UNPROCESSABLE_ENTITY,
             Self::Corrupt(_) | Self::Unavailable(_) => axum::http::StatusCode::SERVICE_UNAVAILABLE,
         }
@@ -63,7 +57,6 @@ impl fmt::Display for StoreError {
         match self {
             Self::NotFound => formatter.write_str("resource not found"),
             Self::Conflict(code) => write!(formatter, "conflict: {code}"),
-            Self::BudgetExceeded(code) => write!(formatter, "budget exceeded: {code}"),
             Self::Invalid(code) => write!(formatter, "invalid request: {code}"),
             Self::Corrupt(field) => write!(formatter, "corrupt persisted {field}"),
             Self::Unavailable(_) => formatter.write_str("orchestration persistence unavailable"),

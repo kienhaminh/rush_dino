@@ -50,7 +50,6 @@ import { EmptyChatState } from "./EmptyChatState";
 import { AgentTurn, FailureBubble, UserTurn, WorkingBubble } from "./TurnView";
 import { QuestionForm } from "./QuestionForm";
 import { ChatInspector } from "./ChatInspector";
-import { SpendToday } from "./SpendToday";
 import { maxSelectedSkills, SkillPicker } from "./SkillPicker";
 import type { ChatSkill, Message } from "./api";
 
@@ -331,7 +330,6 @@ export function ChatPage() {
                     ? activeRun.state.replaceAll("_", " ")
                     : "Ready"}
             </Badge>
-            <SpendToday />
             <WorkspaceControls showBackground={false} />
             <Button
               variant="ghost"

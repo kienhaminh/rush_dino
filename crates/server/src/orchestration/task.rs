@@ -31,8 +31,6 @@ pub(crate) struct TaskInput {
     preferred_process_id: Option<String>,
     #[serde(default = "auto_selection")]
     workflow_selection: String,
-    #[serde(default)]
-    budget_usd: Option<f64>,
 }
 
 #[derive(Deserialize)]
@@ -71,14 +69,6 @@ impl TaskInput {
                     "{name} must contain 1 to {limit} bytes."
                 )));
             }
-        }
-        if self
-            .budget_usd
-            .is_some_and(|usd| !usd.is_finite() || usd <= 0.0)
-        {
-            return Err(AppError::Validation(
-                "budgetUsd must be a positive amount.".into(),
-            ));
         }
         self.title = self.title.trim().to_owned();
         self.request = self.request.trim().to_owned();
@@ -290,7 +280,6 @@ impl OrchestrationService {
             "projectId": row.get::<String,_>("project_id"),
             "preferredProcessId": row.get::<Option<String>,_>("preferred_process_id"),
             "workflowSelection":row.get::<String,_>("workflow_selection"),
-            "budgetUsd": row.get::<Option<f64>,_>("budget_usd"),
             "state": row.get::<String,_>("state"),
             "reason": row.get::<Option<String>,_>("reason"),
             "result": row.get::<Option<String>,_>("result"),
@@ -312,7 +301,6 @@ impl OrchestrationService {
                 &input.project_id,
                 &input.preferred_process_id,
                 &input.workflow_selection,
-                input.budget_usd,
             ),
         )
         .map_err(|_| AppError::Validation("invalid Task payload".into()))?;
@@ -340,10 +328,10 @@ impl OrchestrationService {
         .await?;
         let id = format!("task_{}", uuid::Uuid::new_v4().simple());
         let now = chrono::Utc::now().to_rfc3339();
-        sqlx::query("INSERT INTO tasks(task_id,owner_id,create_command_id,create_payload_digest,version,title,request,criteria_json,project_id,preferred_process_id,workflow_selection,budget_usd,state,created_at,updated_at) VALUES(?,?,?,?,0,?,?,?,?,?,?,?,'draft',?,?)")
+        sqlx::query("INSERT INTO tasks(task_id,owner_id,create_command_id,create_payload_digest,version,title,request,criteria_json,project_id,preferred_process_id,workflow_selection,state,created_at,updated_at) VALUES(?,?,?,?,0,?,?,?,?,?,?,'draft',?,?)")
             .bind(&id).bind(owner).bind(&input.command_id).bind(&digest).bind(&input.title)
             .bind(&input.request).bind(serde_json::to_string(&input.criteria).map_err(|_| AppError::Validation("invalid Task criteria".into()))?)
-            .bind(&input.project_id).bind(&input.preferred_process_id).bind(&input.workflow_selection).bind(input.budget_usd).bind(&now).bind(&now).execute(&mut *tx).await?;
+            .bind(&input.project_id).bind(&input.preferred_process_id).bind(&input.workflow_selection).bind(&now).bind(&now).execute(&mut *tx).await?;
         tx.commit().await?;
         self.task_get(owner, &id).await
     }
@@ -360,7 +348,6 @@ impl OrchestrationService {
                 &input.project_id,
                 &input.preferred_process_id,
                 &input.workflow_selection,
-                input.budget_usd,
             ),
         )
         .map_err(|_| AppError::Validation("invalid Task payload".into()))?;
@@ -385,10 +372,10 @@ impl OrchestrationService {
         check_version_state(&row, input.expected_version, &["draft"])?;
         let version = input.expected_version as i64 + 1;
         let now = chrono::Utc::now().to_rfc3339();
-        sqlx::query("UPDATE tasks SET version=?,title=?,request=?,criteria_json=?,project_id=?,preferred_process_id=?,workflow_selection=?,budget_usd=?,updated_at=? WHERE owner_id=? AND task_id=? AND version=? AND state='draft'")
+        sqlx::query("UPDATE tasks SET version=?,title=?,request=?,criteria_json=?,project_id=?,preferred_process_id=?,workflow_selection=?,updated_at=? WHERE owner_id=? AND task_id=? AND version=? AND state='draft'")
             .bind(version).bind(&input.title).bind(&input.request)
             .bind(serde_json::to_string(&input.criteria).map_err(|_| AppError::Validation("invalid Task criteria".into()))?)
-            .bind(&input.project_id).bind(&input.preferred_process_id).bind(&input.workflow_selection).bind(input.budget_usd).bind(&now).bind(owner).bind(id).bind(input.expected_version as i64)
+            .bind(&input.project_id).bind(&input.preferred_process_id).bind(&input.workflow_selection).bind(&now).bind(owner).bind(id).bind(input.expected_version as i64)
             .execute(&mut *tx).await?;
         sqlx::query("INSERT INTO task_command_receipts(owner_id,task_id,command_id,operation,payload_digest,response_json,created_at) VALUES(?,?,?,'update',?,'{}',?)")
             .bind(owner).bind(id).bind(&input.command_id).bind(&digest).bind(&now).execute(&mut *tx).await?;

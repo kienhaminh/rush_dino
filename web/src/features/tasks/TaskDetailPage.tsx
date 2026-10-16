@@ -27,7 +27,7 @@ import {
   type TaskWorkflowBatch,
 } from "./api";
 import { TaskEditor } from "./TaskEditor";
-import { formatUsd } from "../../lib/budget";
+import { readableError } from "../../lib/http";
 
 function taskStateLabel(state: TaskState) {
   const labels: Record<TaskState, string> = {
@@ -326,11 +326,6 @@ export function TaskDetailPage() {
                     Workflow selection ·{" "}
                     {humanize(detail.workflowSelection ?? "auto")}
                   </Badge>
-                  {detail.budgetUsd ? (
-                    <Badge variant="outline">
-                      Budget · {formatUsd(detail.budgetUsd)}
-                    </Badge>
-                  ) : null}
                 </div>
                 <p className="whitespace-pre-wrap text-sm">{detail.request}</p>
                 <div className="space-y-2">
@@ -449,6 +444,7 @@ export function TaskDetailPage() {
 }
 
 function TaskPhaseCard({ phase }: { phase: TaskPhase }) {
+  const planning = !phase.process && phase.state === "planning";
   const batches: TaskWorkflowBatch[] = phase.batches?.length
     ? phase.batches
     : phase.workflowId
@@ -470,7 +466,8 @@ function TaskPhaseCard({ phase }: { phase: TaskPhase }) {
             Phase {phase.ordinal + 1}
           </p>
           <h3 className="mt-1 text-base font-semibold">
-            {phase.process?.name ?? "Selecting Workflow"}
+            {phase.process?.name ??
+              (planning ? "Selecting Workflow" : "No Workflow selected")}
           </h3>
           {phase.process?.purpose ? (
             <p className="mt-1 text-sm text-muted-foreground">
@@ -488,7 +485,7 @@ function TaskPhaseCard({ phase }: { phase: TaskPhase }) {
           ) : null}
           <Badge
             variant={
-              !phase.process
+              planning
                 ? "default"
                 : phase.state === "completed"
                   ? "secondary"
@@ -497,7 +494,7 @@ function TaskPhaseCard({ phase }: { phase: TaskPhase }) {
                     : "outline"
             }
           >
-            {phase.process ? humanize(phase.state) : "Planning"}
+            {planning ? "Planning" : humanize(phase.state)}
           </Badge>
         </div>
       </div>
@@ -530,7 +527,9 @@ function TaskPhaseCard({ phase }: { phase: TaskPhase }) {
           role="status"
           className="border-t pt-3 text-sm text-muted-foreground"
         >
-          The planner is choosing the Workflow for this phase.
+          {planning
+            ? "The planner is choosing the Workflow for this phase."
+            : "No Workflow was selected for this phase."}
         </p>
       )}
       {phase.summary ? (
@@ -562,11 +561,11 @@ function TaskPhaseCard({ phase }: { phase: TaskPhase }) {
             />
           ))}
         </section>
-      ) : (
+      ) : phase.process || planning ? (
         <p className="text-sm text-muted-foreground">
           Workflow steps will appear here when the first batch is admitted.
         </p>
-      )}
+      ) : null}
     </article>
   );
 }
@@ -787,7 +786,7 @@ function GeneratedStep({
       </p>
       {attempt?.error ? (
         <p className="rounded-md border border-destructive/40 bg-destructive/5 p-2 text-sm text-destructive">
-          {attempt.error}
+          {readableError(attempt.error)}
         </p>
       ) : null}
       {output !== null ? (

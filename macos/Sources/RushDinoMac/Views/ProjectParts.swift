@@ -175,24 +175,6 @@ struct EmptyNote: View {
     }
 }
 
-/// Thin proportional track on a `selection` bar.
-struct UsageTrack: View {
-    let fraction: Double
-    var tone: Color = Theme.textMuted
-
-    var body: some View {
-        GeometryReader { geometry in
-            ZStack(alignment: .leading) {
-                Capsule().fill(Theme.selection)
-                Capsule().fill(tone).frame(width: geometry.size.width * min(max(fraction, 0), 1))
-            }
-        }
-        .frame(height: 4)
-        .accessibilityElement()
-        .accessibilityValue(Text(min(max(fraction, 0), 1), format: .percent.precision(.fractionLength(0))))
-    }
-}
-
 /// Status of a workflow or run as a mark; `running` spins.
 struct StateMark: View {
     enum Kind { case running, waiting, completed, failed, draft }

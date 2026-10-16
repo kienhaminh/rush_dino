@@ -238,15 +238,10 @@ pub struct CodingAgentsConfig {
     pub bin_dirs: Vec<PathBuf>,
 }
 
-/// Spend caps, failure limits and loop guards for autonomous work.
+/// Failure limits and loop guards for autonomous work.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct LimitsConfig {
-    /// USD per local calendar day across all API-key calls to priced models;
-    /// `None` disables the cap.
-    pub daily_usd_global: Option<f64>,
-    /// USD per local calendar day for each Project without its own override.
-    pub daily_usd_per_project: Option<f64>,
     /// Consecutive failed runs after which a cron job or Agent is paused.
     #[serde(default = "default_consecutive_failures_before_pause")]
     pub consecutive_failures_before_pause: u32,
@@ -261,21 +256,16 @@ fn default_consecutive_failures_before_pause() -> u32 {
 impl Default for LimitsConfig {
     fn default() -> Self {
         Self {
-            daily_usd_global: None,
-            daily_usd_per_project: None,
             consecutive_failures_before_pause: default_consecutive_failures_before_pause(),
             repeated_tool_calls: 3,
         }
     }
 }
 
-/// Trials of an Experiment (ADR 0007); metered under the `experiment` origin
-/// and still bound by the global caps.
+/// Trials of an Experiment (ADR 0007).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct ExperimentsConfig {
-    /// USD per local calendar day for priced API-key Trial calls; `None` disables the cap.
-    pub daily_usd: Option<f64>,
     /// Trials per input and Variant.
     pub repeats: u32,
     /// Trials of one input running at the same time.
@@ -290,7 +280,6 @@ pub struct ExperimentsConfig {
 impl Default for ExperimentsConfig {
     fn default() -> Self {
         Self {
-            daily_usd: Some(5.0),
             repeats: 3,
             max_parallel: 2,
             max_workspace_bytes: 1 << 30,

@@ -340,7 +340,7 @@ impl ProjectRequests {
                 .provider
                 .as_deref()
                 .or(current_provider.as_deref())
-                .map(crate::spend::provider_label)
+                .map(rushdino_providers::Provider::label)
                 .map(str::to_owned)
         });
         let model = overrides.model.or_else(|| {

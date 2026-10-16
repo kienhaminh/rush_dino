@@ -1,4 +1,4 @@
-//! Workflow graph contracts, canonical command identity and Workflow budget limits.
+//! Workflow graph contracts, canonical command identity and Workflow limits.
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -33,27 +33,22 @@ pub fn command_digest<T: Serialize + ?Sized>(
     Ok(hex::encode(hash.finalize()))
 }
 
-/// Resource ceilings snapshotted into each Workflow when it is admitted.
+/// Limits snapshotted into each Workflow when it is admitted. Unknown keys,
+/// such as the retired token and process ceilings, are ignored on decode.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct PilotBudget {
+pub struct WorkflowLimits {
     #[serde(default)]
     pub id: String,
     #[serde(default)]
     pub max_attempts: u32,
     #[serde(default)]
-    pub max_tokens: u64,
-    #[serde(default)]
     pub max_wall_time_seconds: u64,
     #[serde(default)]
     pub max_planning_attempts: u32,
-    #[serde(default)]
-    pub max_active_processes: u32,
     #[serde(default)]
     pub max_workflow_nodes: u32,
     #[serde(default)]
     pub max_output_bytes: u64,
     #[serde(default)]
     pub max_artifact_bytes: u64,
-    pub max_cost_usd: Option<f64>,
 }

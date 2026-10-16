@@ -264,7 +264,6 @@ final class AppStore {
 
     var killSwitch: KillSwitchState?
     var killSwitchPending = false
-    var limitsToday: LimitsToday?
     var cronJobs: [CronJob] = []
     /// Cron job or Agent id with a resume in flight.
     var resumingItemID: String?

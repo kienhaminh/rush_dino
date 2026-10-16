@@ -8,15 +8,13 @@ use rushdino_common::{
     models::{ConversationKind, DESKTOP_CONVERSATION_ID},
     AppError, Result,
 };
-use rushdino_providers::Provider;
 
 use crate::{
     conversation::ConversationManager,
     cron_manager::{CompleteRunParams, CronJobRecord, CronManager, CronRunStatus, CronTargetInput},
     safety::{ItemKind, Safety},
-    spend::{Origin, SpendLedger, SpendScope},
     system_broker::SharedSystemBroker,
-    tracing::{FailureClass, SpanOpener, TraceContext},
+    tracing::{FailureClass, Purpose, SpanOpener, TraceContext},
 };
 
 pub(crate) struct CronDispatch {
@@ -31,11 +29,6 @@ pub(crate) struct CronRunOutcome {
     pub dispatch: Result<CronDispatch>,
 }
 
-pub(crate) struct CronTurnAdmission {
-    pub provider: Arc<Provider>,
-    pub model: String,
-}
-
 pub(crate) enum CronTraceSource {
     Root(SpanOpener),
     Nested(SpanOpener),
@@ -46,7 +39,6 @@ pub(crate) struct CronRuns {
     manager: Arc<CronManager>,
     conversation: Arc<ConversationManager>,
     workflow_broker: SharedSystemBroker,
-    spend: Arc<SpendLedger>,
     safety: Arc<Safety>,
 }
 
@@ -55,14 +47,12 @@ impl CronRuns {
         manager: Arc<CronManager>,
         conversation: Arc<ConversationManager>,
         workflow_broker: SharedSystemBroker,
-        spend: Arc<SpendLedger>,
         safety: Arc<Safety>,
     ) -> Self {
         Self {
             manager,
             conversation,
             workflow_broker,
-            spend,
             safety,
         }
     }
@@ -72,7 +62,7 @@ impl CronRuns {
         job: CronJobRecord,
         trigger_kind: &str,
         source: CronTraceSource,
-        admission: Option<Result<CronTurnAdmission>>,
+        admission: Option<Result<()>>,
         run_turn: F,
     ) -> Result<CronRunOutcome>
     where
@@ -106,87 +96,79 @@ impl CronRuns {
             .await?;
         let nested = matches!(&source, CronTraceSource::Nested(_));
         let trace = trace::open(source, &job, &run_id, trigger_kind, session_id.as_deref());
-        let scope = SpendScope::new(self.spend.clone(), Origin::Cron, Some(job.id.clone()));
+        let kill = self.safety.kill_switch.clone();
         let execution = self
             .safety
             .kill_switch
-            .guard(crate::spend::scoped(
-                scope,
-                crate::tracing::scope::within(Some(&trace), async {
-                    match &job.target {
-                        CronTargetInput::WorkflowRun { workflow_id, input } => {
-                            let result = self
-                                .workflow_broker
-                                .start_scheduled_workflow(workflow_id, &run_id, input.as_deref())
-                                .await?;
-                            let workflow_id = result
-                                .get("workflowId")
-                                .and_then(serde_json::Value::as_str)
-                                .ok_or_else(|| {
-                                    AppError::Agent(
-                                        "scheduled Workflow response omitted workflowId".to_owned(),
+            .guard(crate::tracing::purpose::within(
+                Purpose::Cron,
+                crate::safety::guarded::killable(
+                    kill,
+                    crate::tracing::scope::within(Some(&trace), async {
+                        match &job.target {
+                            CronTargetInput::WorkflowRun { workflow_id, input } => {
+                                let result = self
+                                    .workflow_broker
+                                    .start_scheduled_workflow(
+                                        workflow_id,
+                                        &run_id,
+                                        input.as_deref(),
                                     )
-                                })?
-                                .to_owned();
-                            Ok(CronDispatch {
-                                session_id: None,
-                                workflow_id: Some(workflow_id),
-                                reply: None,
-                                summary: "scheduled Workflow started",
-                            })
-                        }
-                        CronTargetInput::AgentTurn { message, title, .. } => {
-                            let admission = admission.ok_or_else(|| {
-                                AppError::Agent("cron turn admission is unavailable".to_owned())
-                            })??;
-                            if crate::spend::precheck_with_model(
-                                &self.spend,
-                                Origin::Cron,
-                                &admission.provider,
-                                &admission.model,
-                            )
-                            .await?
-                                == crate::spend::Decision::Deny
-                            {
-                                trace.record_control(
-                                    "spend_cap_reached",
-                                    crate::spend::BUDGET_EXCEEDED,
-                                    serde_json::json!({"decision": "deny", "origin": "cron"}),
-                                );
-                                return Err(crate::spend::budget_exceeded());
-                            }
-                            let conversation_id = session_id.ok_or_else(|| {
-                                AppError::Agent(
-                                    "cron conversation identity is unavailable".to_owned(),
-                                )
-                            })?;
-                            match self.conversation.get_conversation(&conversation_id).await {
-                                Err(AppError::NotFound(_)) => {
-                                    self.conversation
-                                        .create_agent_conversation_with_id(
-                                            &conversation_id,
-                                            title.as_deref().unwrap_or("Scheduled task"),
+                                    .await?;
+                                let workflow_id = result
+                                    .get("workflowId")
+                                    .and_then(serde_json::Value::as_str)
+                                    .ok_or_else(|| {
+                                        AppError::Agent(
+                                            "scheduled Workflow response omitted workflowId"
+                                                .to_owned(),
                                         )
-                                        .await?;
-                                }
-                                Err(error) => return Err(error),
-                                Ok(_) => {}
+                                    })?
+                                    .to_owned();
+                                Ok(CronDispatch {
+                                    session_id: None,
+                                    workflow_id: Some(workflow_id),
+                                    reply: None,
+                                    summary: "scheduled Workflow started",
+                                })
                             }
-                            let reply = Box::pin(run_turn(
-                                conversation_id.clone(),
-                                message.clone(),
-                                trace.clone(),
-                            ))
-                            .await?;
-                            Ok(CronDispatch {
-                                session_id: Some(conversation_id),
-                                workflow_id: None,
-                                reply: Some(reply),
-                                summary: "agent turn completed",
-                            })
+                            CronTargetInput::AgentTurn { message, title, .. } => {
+                                admission.ok_or_else(|| {
+                                    AppError::Agent("cron turn admission is unavailable".to_owned())
+                                })??;
+                                let conversation_id = session_id.ok_or_else(|| {
+                                    AppError::Agent(
+                                        "cron conversation identity is unavailable".to_owned(),
+                                    )
+                                })?;
+                                match self.conversation.get_conversation(&conversation_id).await {
+                                    Err(AppError::NotFound(_)) => {
+                                        self.conversation
+                                            .create_agent_conversation_with_id(
+                                                &conversation_id,
+                                                title.as_deref().unwrap_or("Scheduled task"),
+                                            )
+                                            .await?;
+                                    }
+                                    Err(error) => return Err(error),
+                                    Ok(_) => {}
+                                }
+                                let reply = Box::pin(run_turn(
+                                    conversation_id.clone(),
+                                    message.clone(),
+                                    trace.clone(),
+                                ))
+                                .await?;
+                                Ok(CronDispatch {
+                                    session_id: Some(conversation_id),
+                                    workflow_id: None,
+                                    reply: Some(reply),
+                                    summary: "agent turn completed",
+                                })
+                            }
                         }
-                    }
-                }),
+                    }),
+                ),
             ))
             .await;
         trace::finish(&trace, &execution, nested);
@@ -267,11 +249,6 @@ impl CronRuns {
 fn block_reason(error: &AppError) -> Option<(FailureClass, &'static str)> {
     if crate::safety::is_halted(error) {
         Some((FailureClass::Killed, "skipped: kill switch engaged"))
-    } else if matches!(error, AppError::BudgetExceeded(_)) {
-        Some((
-            FailureClass::BudgetExceeded,
-            "skipped: daily spend cap reached",
-        ))
     } else {
         None
     }

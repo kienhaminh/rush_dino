@@ -38,7 +38,7 @@ Approval is manual; there is no periodic scheduler, automatic skill rewrite or a
 
 Review DTOs have `scope: "system" | "project"`, with nullable `projectId`. Findings include `target` and optional `targetName`; evidence includes `sourceKind` (`run`, `tool_input`, `tool_output`, `tool_outcome`) and optional `spanId`, `agentId`, `projectId`.
 
-Analysis is metered under `learning_review`, honors global/Project caps and the kill switch, and times out after 60 seconds. System cost is global; Project cost belongs to that Project. Concurrent analysis of the same scope returns conflict; do not auto-retry. Provider/schema failures save no clean report. An unchanged corpus, rubric and provider configuration reuse a saved review; tool-source changes invalidate the cache.
+Analysis is traced under the `learning_review` purpose, stops on the kill switch, and times out after 60 seconds. System calls are traced without a Project; Project calls carry that Project. Concurrent analysis of the same scope returns conflict; do not auto-retry. Provider/schema failures save no clean report. An unchanged corpus, rubric and provider configuration reuse a saved review; tool-source changes invalidate the cache.
 
 Issues group by category, target, target name and normalized title; paraphrases can form separate Issues. Counts describe each report's sample. Coverage excludes active runs and can lag trace persistence. Zero analyzed episodes means insufficient coverage, not a quality verdict.
 

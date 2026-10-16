@@ -33,8 +33,6 @@ pub struct ChatResponse {
     pub tool_calls: Vec<rushdino_common::models::ToolCall>,
     /// Always `"completed"`: the response is sent when the run ends.
     pub status: String,
-    #[serde(rename = "budgetExceeded")]
-    pub budget_exceeded: bool,
 }
 
 pub async fn chat(
@@ -102,6 +100,5 @@ pub async fn chat(
         finish_reason: response.finish_reason,
         tool_calls: response.tool_calls,
         status: "completed".to_owned(),
-        budget_exceeded: output.budget_exceeded,
     }))
 }

@@ -46,7 +46,7 @@ src/
     chat/               # Durable Main runs, transcript, cancellation and Agent questions
     projects/           # Project CRUD and polled overview/activity
     agents/             # Team list, creation, runtime inspection and workspace file editing
-    settings/           # Provider profiles, spend/runtime settings and appearance
+    settings/           # Provider profiles, runtime settings and appearance
   lib/http.ts           # Typed fetch boundary, API errors and path encoding
   styles.css            # Quiet shell semantic theme and structural layout
 server.mjs              # Loopback static server and server-side HMAC gateway

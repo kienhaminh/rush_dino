@@ -306,17 +306,16 @@ try {
       const visibleHeading=(label)=>[...document.querySelectorAll('h2')]
         .find(node=>node.textContent.trim()===label&&node.checkVisibility());
       const workflow=visibleHeading('Workflows')?.closest('section');
-      const cap=visibleHeading('Daily cap')?.closest('section');
       const folders=visibleHeading('Folders')?.closest('section');
       const primary=workflow?.parentElement;
-      const rail=cap?.parentElement;
-      if(!workflow||!cap||!folders||!primary||!rail)return null;
+      const rail=folders?.parentElement;
+      if(!workflow||!folders||!primary||!rail)return null;
       const rect=(node)=>{const r=node.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height}};
       const counts=[...document.querySelectorAll('[aria-label="Workflow counts"]')]
         .find(node=>node.checkVisibility());
       if(!counts)return null;
       return {
-        primary:rect(primary),rail:rect(rail),cap:rect(cap),folders:rect(folders),
+        primary:rect(primary),rail:rect(rail),folders:rect(folders),
         counts:rect(counts),workflow:rect(workflow),
         viewportWidth:innerWidth,
         specsVisible:[...primary.querySelectorAll('h2')].some(node=>node.textContent.trim().startsWith('Specs')&&node.checkVisibility()),
@@ -335,9 +334,8 @@ try {
       `Project Overview uses its responsive columns at ${geometry.viewportWidth}px: ${JSON.stringify(geometry)}`,
     );
     assert.ok(
-      geometry.cap.left >= geometry.rail.left &&
-        geometry.folders.left >= geometry.rail.left,
-      `Daily cap and Folders are inside the right rail: ${JSON.stringify(geometry)}`,
+      geometry.folders.left >= geometry.rail.left,
+      `Folders are inside the right rail: ${JSON.stringify(geometry)}`,
     );
     assert.ok(
       geometry.counts.left >= geometry.primary.left - 1 &&
@@ -754,19 +752,7 @@ try {
       "!document.querySelector('[role=\"dialog\"]')",
       "close Project settings",
     );
-    await click("Edit");
-    await wait(
-      `!!document.querySelector('[role="dialog"] input[name="dailyUsdCap"]')`,
-      "Daily cap editor",
-    );
-    await click("Cancel");
-    await wait(
-      "!document.querySelector('[role=\"dialog\"]')",
-      "close Daily cap editor",
-    );
-    pass(
-      "Project settings and Daily cap Edit open the existing project editor",
-    );
+    pass("Project settings opens the existing project editor");
     await click(`Open Spec ${specTitle}`);
     await waitForInlineReader(
       '[aria-label="Spec reader"]',
@@ -1615,10 +1601,6 @@ try {
       false,
       "Chat has no duplicate background-work header button",
     );
-    assert.ok(
-      await evaluate(`!!document.querySelector('[aria-label="Spend today"]')`),
-      "Spend is always visible in the header",
-    );
     await input(
       'textarea[aria-label="Message RushDino"]',
       "runtime-stack draft",
@@ -2027,10 +2009,9 @@ try {
       '[role="dialog"] textarea[name="description"]',
       "Created from React",
     );
-    await input('[role="dialog"] input[name="dailyUsdCap"]', "1.25");
     await click("Create project");
     await wait(
-      `document.querySelector('h1')?.textContent === 'Web smoke project' && !!document.querySelector('[aria-label="Execution counts"]') && [...document.querySelectorAll('h2')].some(node => node.textContent.trim() === 'Daily cap' && node.checkVisibility())`,
+      `document.querySelector('h1')?.textContent === 'Web smoke project' && !!document.querySelector('[aria-label="Execution counts"]') && [...document.querySelectorAll('h2')].some(node => node.textContent.trim() === 'Folders' && node.checkVisibility())`,
       "new project Overview",
     );
     await click("Project settings");
@@ -2042,11 +2023,11 @@ try {
     );
     await send("Page.reload");
     await wait(
-      `document.querySelector('h1')?.textContent === 'Web smoke updated' && document.body.textContent.includes('$1.25')`,
+      `document.querySelector('h1')?.textContent === 'Web smoke updated' && document.body.textContent.includes('Created from React')`,
       "project persisted",
     );
     await screenshot("project-detail");
-    pass("Project create/edit/cap persists through browser reload");
+    pass("Project create/edit persists through browser reload");
     await click("Project settings");
     await wait(
       `!![...document.querySelectorAll('[role="dialog"] button')].find(node => node.textContent.trim() === 'Delete project…' && node.checkVisibility())`,
@@ -2127,24 +2108,24 @@ try {
 
     await route("/settings", ".settings-page");
     await wait(
-      `!!document.querySelector('input[name="globalCap"]')`,
+      `!!document.querySelector('input[name="failureLimit"]')`,
       "general settings form",
     );
-    await input('input[name="globalCap"]', "7.50");
+    await input('input[name="failureLimit"]', "4");
     await click("Save settings");
     await wait(
       `document.body.textContent.includes('Settings saved.')`,
       "settings saved",
     );
-    await input('input[name="globalCap"]', "7.75");
+    await input('input[name="failureLimit"]', "5");
     await wait(
-      `document.querySelector('input[name="globalCap"]')?.value === '7.75' && ![...document.querySelectorAll('[role="status"]')].some(node=>node.textContent.includes('Settings saved.'))`,
+      `document.querySelector('input[name="failureLimit"]')?.value === '5' && ![...document.querySelectorAll('[role="status"]')].some(node=>node.textContent.includes('Settings saved.'))`,
       "editing a saved value clears the saved indicator",
     );
-    await input('input[name="globalCap"]', "7.5");
+    await input('input[name="failureLimit"]', "4");
     await send("Page.reload");
     await wait(
-      `document.querySelector('input[name="globalCap"]')?.value === '7.5'`,
+      `document.querySelector('input[name="failureLimit"]')?.value === '4'`,
       "settings persisted",
     );
     await route(
@@ -2198,7 +2179,7 @@ try {
     pass("Provider catalog checks report their limited scope neutrally");
     await click("General");
     await wait(
-      `!!document.querySelector('input[name="globalCap"]')`,
+      `!!document.querySelector('input[name="failureLimit"]')`,
       "general appearance section",
     );
     await screenshot("settings-light");
@@ -2210,7 +2191,7 @@ try {
     await screenshot("settings-dark");
     await send("Page.reload");
     await wait(
-      `document.documentElement.dataset.theme === 'dark' && document.querySelector('input[name="globalCap"]')?.value === '7.5'`,
+      `document.documentElement.dataset.theme === 'dark' && document.querySelector('input[name="failureLimit"]')?.value === '4'`,
       "appearance retained",
     );
     await click("Providers");

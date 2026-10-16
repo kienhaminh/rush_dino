@@ -1,5 +1,5 @@
 //! A general background session runs as RushDino with the tools of its kind of
-//! action, and a USD cap denies it where it only warns a typed Main turn.
+//! action.
 //!
 //! Failure modes this guards:
 //! - a kind ends up with an empty or widened allow-list, or a name that is not a tool;
@@ -7,14 +7,11 @@
 //! - a call to a tool outside the list runs, or is refused without the run recording an error;
 //! - the automation investigation can pause, delete or run an automation through `cron_manage`;
 //! - the session prompt lists tools the session cannot call, or loses the UI-action note;
-//! - the session keeps Main's interactive spend verdict and only warns past a USD cap;
-//! - a typed Main turn is denied by the cap that only warns it.
 //!
-//! Writes `$CARGO_TARGET_TMPDIR/background_scope.json` and `background_scope_spend.json`.
+//! Writes `$CARGO_TARGET_TMPDIR/background_scope.json`.
 use crate::support::{server::write_artifact, tool_llm::ToolHarness};
 use reqwest::Method;
 use rushdino_agent::BackgroundKind;
-use rushdino_common::config::{AuthMethod, LimitsConfig, ProfileSecrets, Provider};
 use serde_json::{json, Value};
 
 const EXPECTED: [(&str, &[&str]); 3] = [
@@ -227,97 +224,5 @@ async fn each_kind_offers_only_its_tools_and_refuses_the_rest() {
     artifact["automation"] = json!({"replies": replies, "jobAfter": after});
 
     write_artifact("background_scope.json", &artifact);
-    h.stop().await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn usd_cap_denies_a_background_session_and_only_warns_a_typed_main_turn() {
-    let home = tempfile::tempdir().expect("home");
-    let h = ToolHarness::start_with_credentials(
-        home.path(),
-        |config| {
-            let profile = &mut config.profiles[0];
-            profile.provider_kind = Provider::OpenAI;
-            profile.auth_method = AuthMethod::ApiKey;
-            profile.default_model = "gpt-6-astra".to_owned();
-            profile.base_url = profile.base_url.take().map(|base| format!("{base}/v1"));
-            config.limits = LimitsConfig {
-                daily_usd_global: Some(0.0),
-                ..Default::default()
-            };
-        },
-        |credentials| {
-            credentials.profiles.insert(
-                "recorded".to_owned(),
-                ProfileSecrets {
-                    api_key: Some("test-key".to_owned()),
-                    ..Default::default()
-                },
-            );
-        },
-    )
-    .await;
-    let ledger = |origin: &'static str| {
-        let pool = h.state.pool().as_ref().clone();
-        async move {
-            sqlx::query_as::<_, (String, String, String)>(
-                "SELECT decision, metering, COALESCE(source_id,'') FROM spend_ledger WHERE origin=?",
-            )
-            .bind(origin)
-            .fetch_all(&pool)
-            .await
-            .unwrap()
-        }
-    };
-
-    let typed = h
-        .api
-        .send(
-            Method::POST,
-            "/api/chat",
-            json!({"message": "Typed Main turn at the cap.", "conversation_id": "desktop"}),
-        )
-        .await;
-    assert_eq!(typed["budgetExceeded"], true, "{typed}");
-    assert_eq!(typed["status"], "completed", "{typed}");
-    assert_eq!(
-        ledger("interactive").await,
-        [("warn".to_owned(), "usd".to_owned(), "desktop".to_owned())]
-    );
-
-    let prompt = "Review the machine at the cap.";
-    let denied = run_background(&h, "machine_review", prompt).await;
-    assert_eq!(denied["state"], "failed", "{denied}");
-    assert!(
-        denied["error"]
-            .as_str()
-            .is_some_and(|error| error.contains("spend cap")),
-        "{denied}"
-    );
-    assert!(
-        requests_for(&h, prompt).is_empty(),
-        "a denied session reached the provider"
-    );
-    assert!(ledger("background").await.is_empty());
-
-    h.api
-        .send(
-            Method::PATCH,
-            "/api/config",
-            json!({"limits": {"daily_usd_global": 100.0}}),
-        )
-        .await;
-    let allowed = run_background(&h, "machine_review", prompt).await;
-    assert_eq!(allowed["state"], "completed", "{allowed}");
-    let rows = ledger("background").await;
-    assert_eq!(rows.len(), 1, "{rows:?}");
-    assert_eq!(rows[0].0, "allow");
-    assert_eq!(rows[0].1, "usd");
-    assert_eq!(rows[0].2, allowed["conversationId"].as_str().unwrap());
-
-    write_artifact(
-        "background_scope_spend.json",
-        &json!({"typed": typed, "denied": denied, "allowed": allowed}),
-    );
     h.stop().await;
 }

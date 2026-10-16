@@ -17,58 +17,6 @@ public struct KillSwitchState: Decodable, Equatable, Sendable {
     }
 }
 
-/// `GET /api/limits/today`: spend from the ledger that enforces the caps.
-public struct LimitsToday: Decodable, Equatable, Sendable {
-    public let day: String
-    public let resetsAt: String?
-    public let spentUsd: Double
-    public let heldUsd: Double
-    public let usedUsd: Double
-    public let caps: [CapEntry]
-
-    public var global: CapEntry? { caps.first { $0.scope == "global" } }
-    public var projects: [CapEntry] { caps.filter { $0.scope == "project" } }
-
-    public func project(_ id: String) -> CapEntry? {
-        caps.first { $0.projectId == id }
-    }
-}
-
-public struct CapOverride: Decodable, Equatable, Sendable {
-    public let dailyUsdCap: Double?
-}
-
-/// One cap scope. `capUsd` is the effective cap; nil means no cap.
-public struct CapEntry: Decodable, Equatable, Identifiable, Sendable {
-    public let scope: String
-    public let projectId: String?
-    public let projectName: String?
-    public let override: CapOverride?
-    public let usedUsd: Double
-    public let capUsd: Double?
-    public let usdExceeded: Bool
-    public let exceeded: Bool
-
-    public var id: String { projectId.map { "project:\($0)" } ?? scope }
-    public var displayName: String { projectName ?? scope.capitalized }
-
-    enum CodingKeys: String, CodingKey {
-        case scope, projectId, projectName, override, usedUsd, capUsd, usdExceeded, exceeded
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        scope = try container.decode(String.self, forKey: .scope)
-        projectId = try container.decodeIfPresent(String.self, forKey: .projectId)
-        projectName = try container.decodeIfPresent(String.self, forKey: .projectName)
-        override = try container.decodeIfPresent(CapOverride.self, forKey: .override)
-        usedUsd = try container.decodeIfPresent(Double.self, forKey: .usedUsd) ?? 0
-        capUsd = try container.decodeIfPresent(Double.self, forKey: .capUsd)
-        exceeded = try container.decodeIfPresent(Bool.self, forKey: .exceeded) ?? false
-        usdExceeded = try container.decodeIfPresent(Bool.self, forKey: .usdExceeded) ?? exceeded
-    }
-}
-
 /// Failure counters flattened into cron jobs and Agents.
 public struct ItemHealth: Decodable, Hashable, Sendable {
     public let consecutiveFailures: Int
@@ -277,6 +225,7 @@ public struct CronRun: Decodable, Identifiable, Hashable, Sendable {
 /// Why a Workflow waits, or why a cron job or Agent is paused.
 public enum PauseReason {
     public static let paused = "paused"
+    /// Legacy: stored by servers that enforced daily spend caps.
     public static let budgetExhausted = "budget_exhausted"
     public static let killSwitch = "kill_switch"
     public static let autoPausedFailures = "auto_paused_failures"
@@ -297,7 +246,7 @@ public enum PauseReason {
     /// Sentence for a Workflow's detail view; nil for reasons without one.
     public static func explanation(_ reason: String?) -> String? {
         switch reason {
-        case budgetExhausted: "Paused: a daily spend cap was reached. Resume after it resets or is raised."
+        case budgetExhausted: "Paused by a daily spend cap from an earlier version. Resume to continue."
         case killSwitch: "Paused by the master switch. Turning it on resumes this workflow."
         case autoPausedFailures: "Paused after repeated failures."
         case agentPaused: "Failed: its Agent is auto-paused. Resume the Agent, then retry."

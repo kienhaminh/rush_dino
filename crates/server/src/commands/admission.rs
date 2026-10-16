@@ -2,7 +2,7 @@
 //! assistant run and one task per principal and request ID.
 use std::sync::Arc;
 
-use rushdino_agent::{spend::Decision, AgentEngine};
+use rushdino_agent::AgentEngine;
 use rushdino_common::commands::{
     CommandError, CommandRequest, CommandResult, CommandStatus, ErrorCode,
 };
@@ -239,18 +239,6 @@ impl CommandService {
                 "conversationId": args.conversation_id,
             })));
         }
-        if engine
-            .task_spend_decision(&args.project_id)
-            .await
-            .map_err(internal)?
-            == Decision::Deny
-        {
-            return Err(CommandError::new(
-                ErrorCode::BudgetExceeded,
-                "the project or global daily spend cap is exhausted",
-            )
-            .with_details(json!({"projectId": args.project_id})));
-        }
         let checks = super::checks::pin(
             pool,
             &args.project_id,
@@ -333,7 +321,7 @@ impl CommandService {
             "mode": "reasoning",
             "checks": {"criteriaVersion": 1, "sha256": checks.sha256, "ids": checks.ids},
             "limits": {"maxAdmissions": max_admissions, "deadlineAt": deadline},
-            "consumed": {"admissions": 0, "tokens": 0, "meteredAs": "task"},
+            "consumed": {"admissions": 0},
             "grant": {
                 "capabilities": capabilities,
                 "version": 1,

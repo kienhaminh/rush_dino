@@ -20,8 +20,6 @@ export type Config = {
   chat_model_choice?: { profile_id: string; model: string | null } | null;
   log_level: string;
   limits: {
-    daily_usd_global: number | null;
-    daily_usd_per_project: number | null;
     consecutive_failures_before_pause: number;
   };
   host: string;

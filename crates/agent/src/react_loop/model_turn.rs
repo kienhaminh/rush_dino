@@ -32,8 +32,6 @@ pub(super) struct ModelTurns<'a> {
     pub trace_id: Option<&'a str>,
     pub trace: Option<&'a Arc<TraceContext>>,
     pub total_usage: Option<Usage>,
-    pub(super) reported_usage: Option<Usage>,
-    pub(super) reported_usage_complete: bool,
 }
 
 impl ModelTurns<'_> {
@@ -54,7 +52,7 @@ impl ModelTurns<'_> {
             "llm_call_context_size"
         );
         let result = match self.delivery {
-            Delivery::Blocking => crate::spend::chat(self.provider, request).await,
+            Delivery::Blocking => crate::safety::guarded::chat(self.provider, request).await,
             Delivery::Streaming(events) => stream_reply(self.provider, request, events).await,
         };
         let mut response = match result {
@@ -66,28 +64,11 @@ impl ModelTurns<'_> {
         };
         let reported = response.usage.take();
         let estimated = estimate_turn_usage(messages, &response.content, &response.tool_calls);
-        if let Some(reported) = &reported {
-            accumulate_usage(&mut self.reported_usage, reported);
-        } else {
-            self.reported_usage_complete = false;
-        }
         let usage = reported.clone().unwrap_or(estimated);
         response.usage = Some(usage.clone());
         crate::tracing::hooks::note_llm_ok(self.trace, call, &response, reported.as_ref());
         accumulate_usage(&mut self.total_usage, &usage);
         Ok(response)
-    }
-
-    pub fn reported_usage(&self) -> Option<(u64, u64)> {
-        self.reported_usage_complete
-            .then_some(self.reported_usage.as_ref())
-            .flatten()
-            .map(|usage| {
-                (
-                    u64::from(usage.prompt_tokens),
-                    u64::from(usage.completion_tokens),
-                )
-            })
     }
 
     /// Records the final reply as the run's last assistant message.
@@ -127,7 +108,7 @@ async fn stream_reply(
     request: ChatRequest,
     events: &mpsc::Sender<StreamingEvent>,
 ) -> Result<ChatResponse> {
-    let mut stream = crate::spend::stream_chat(provider, request).await?;
+    let mut stream = crate::safety::guarded::stream_chat(provider, request).await?;
     let mut response = ChatResponse {
         content: String::new(),
         tool_calls: Vec::new(),

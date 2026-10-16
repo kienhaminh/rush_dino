@@ -13,7 +13,7 @@ ADR 0010 kept every request and result the operator sees in Main, and Project bu
 - **Who runs it.** A Project's session is a request to the Project's PM, which keeps its private transcript; the run stores its Project, PM and origin conversation, and the origin is the background session. A general session runs the engine directly with the Operator prompt and a one-line note that it executes a UI action. Its request carries a required `kind` (`machine_review`, `disk_review`, `automation_investigation`); a missing or unknown kind, or a kind sent with a Project id, is rejected. The kind fixes a short tool list: `command` for the two reviews, which reach only the read-only `machine.*` commands, and read-only `cron_list` and `cron_manage` for the automation investigation. A conversation without a kind has no tools.
 - **Delivery.** A persisted receipt inserts each terminal result into the originating conversation once: Main for typed requests, the session for UI actions. A Project-bound session also appears in Project Activity through the run's Project binding.
 - **Learning.** Learning reviews take completed and failed background sessions as evidence and mark them as background work, so the reviewer can discount a templated prompt.
-- **Permissions and spend.** A background session runs its tools without asking (ADR 0016) and is capped like any non-interactive run (ADR 0015).
+- **Permissions and spend.** A background session runs its tools without asking (ADR 0016) and stops on the kill switch like any non-interactive run. Its spend cap (ADR 0015) was removed by ADR 0033.
 
 ## Amends ADR 0010
 

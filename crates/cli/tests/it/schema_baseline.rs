@@ -32,9 +32,9 @@ async fn recovery_cli_creates_reopens_and_guards_the_schema_baseline() {
             .fetch_all(&pool)
             .await
             .expect("versions");
-    assert_eq!(versions.len(), 37);
+    assert_eq!(versions.len(), 39);
     assert_eq!(versions.first(), Some(&20261005151800));
-    assert_eq!(versions.last(), Some(&20261016090000));
+    assert_eq!(versions.last(), Some(&20261016130000));
     let obsolete: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM sqlite_master WHERE name IN \
          ('command_approvals', 'sandbox_audit_log', 'idx_telegram_group_bindings_conversation', 'library_pins')",
@@ -141,7 +141,7 @@ async fn recovery_cli_creates_reopens_and_guards_the_schema_baseline() {
     .fetch_one(&pool)
     .await
     .expect("completed migrations");
-    assert_eq!(partial_result, (1, 37));
+    assert_eq!(partial_result, (1, 39));
     pool.close().await;
 
     let legacy = tempfile::tempdir().expect("legacy home");
@@ -337,7 +337,7 @@ async fn workflow_name_upgrade_preserves_legacy_runtime_data_and_frozen_epochs()
     )
     .execute(&pool)
     .await
-    .expect("seed Workflow spend origin");
+    .expect("seed legacy spend row");
     sqlx::query(
         "INSERT INTO tool_invocations (id,tool_call_id,agent_id,provider,model,selection_source,tool_name, \
          status,task_excerpt,arguments_excerpt,judge_status,created_at) VALUES ('legacy-invocation', \
@@ -387,9 +387,9 @@ async fn workflow_name_upgrade_preserves_legacy_runtime_data_and_frozen_epochs()
         sqlx::query_scalar("SELECT budget_limits_json FROM works WHERE work_id='legacy-workflow'")
             .fetch_one(&pool)
             .await
-            .expect("migrated Workflow budget JSON");
-    let budget: rushdino_common::PilotBudget =
-        serde_json::from_str(&budget_json).expect("decode migrated Workflow budget");
+            .expect("migrated Workflow limits JSON");
+    let budget: rushdino_common::WorkflowLimits =
+        serde_json::from_str(&budget_json).expect("decode migrated Workflow limits");
     assert_eq!(budget.id, "legacy-budget");
     assert_eq!(budget.max_attempts, 2);
     assert_eq!(budget.max_workflow_nodes, 7);
@@ -470,20 +470,14 @@ async fn workflow_name_upgrade_preserves_legacy_runtime_data_and_frozen_epochs()
         assert!(value.get("planVersion").is_none());
     }
 
-    let origin: String =
-        sqlx::query_scalar("SELECT origin FROM spend_ledger WHERE reservation_id='legacy-spend'")
-            .fetch_one(&pool)
-            .await
-            .expect("renamed spend origin");
-    assert_eq!(origin, "workflow_node");
-    sqlx::query(
-        "INSERT INTO spend_ledger (reservation_id,day,origin,provider,model,decision,estimated_tokens, \
-         estimated_cost_micro_usd,status,created_at) VALUES ('new-spend','day','workflow_node', \
-         'provider','model','allow',0,0,'reserved','created')",
+    let budget_tables: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sqlite_master \
+         WHERE name IN ('spend_ledger','project_limits','work_budget_ledger')",
     )
-    .execute(&pool)
+    .fetch_one(&pool)
     .await
-    .expect("new Workflow node spend origin is accepted");
+    .expect("removed budget tables");
+    assert_eq!(budget_tables, 0, "ADR 0033 drops the budget tables");
     let tool_name: String =
         sqlx::query_scalar("SELECT tool_name FROM tool_invocations WHERE id='legacy-invocation'")
             .fetch_one(&pool)

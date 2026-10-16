@@ -19,7 +19,6 @@ use crate::{
         workspace_limits, Trial, TrialDir, TrialHome, TrialInput, TrialStore, VariantView,
     },
     react_loop::run_react_loop,
-    spend::{Origin, SpendScope},
     tool_registry::Tool,
     tools::bash::{with_tool_execution_context, ToolExecutionContext},
     tools::{
@@ -99,7 +98,7 @@ impl crate::engine::AgentEngine {
             self.tracer.clone(),
             run.trial.trace_id.clone(),
             ModelIdentity {
-                provider: crate::spend::provider_label(&run.provider).to_owned(),
+                provider: run.provider.label().to_owned(),
                 model: run.variant.spec.model.model.clone(),
                 auth_method: if run.provider.subscription_auth() {
                     "oauth"
@@ -129,7 +128,7 @@ impl crate::engine::AgentEngine {
         let outcome = match prior {
             Some(reason) => Err(Stop(reason)),
             None if halted.is_some() => Err(Stop(halted.unwrap_or(TRIAL_STOPPED))),
-            None => match self.stop_reason(&run.provider).await {
+            None => match self.stop_reason() {
                 Some(reason) => Err(Stop(reason)),
                 None => {
                     let result = tokio::select! {
@@ -142,10 +141,8 @@ impl crate::engine::AgentEngine {
                             Err(Stop(reason))
                         }
                         Ok(Ok(output)) => Ok(output),
-                        Ok(Err(AppError::BudgetExceeded(_) | AppError::Halted(..))) => Err(Stop(
-                            self.stop_reason(&run.provider)
-                                .await
-                                .unwrap_or(crate::spend::BUDGET_EXCEEDED),
+                        Ok(Err(AppError::Halted(..))) => Err(Stop(
+                            self.stop_reason().unwrap_or(crate::safety::KILL_SWITCH),
                         )),
                         Ok(Err(error)) => Err(Fail(error.to_string())),
                     }
@@ -181,23 +178,12 @@ impl crate::engine::AgentEngine {
         }
     }
 
-    /// The kill switch, or the cap an `experiment` call on `provider` would hit.
-    pub(crate) async fn stop_reason(&self, provider: &Provider) -> Option<&'static str> {
-        if self.safety.kill_switch.engaged() {
-            return Some("kill_switch");
-        }
-        let metering = self.spend.metering(
-            crate::spend::provider_label(provider),
-            provider.model(),
-            provider.subscription_auth(),
-        );
-        self.spend
-            .experiment_block(metering)
-            .await
-            .unwrap_or_else(|error| {
-                tracing::warn!(%error, "experiment cap check failed");
-                None
-            })
+    /// The kill switch, when engaged.
+    pub(crate) fn stop_reason(&self) -> Option<&'static str> {
+        self.safety
+            .kill_switch
+            .engaged()
+            .then_some(crate::safety::KILL_SWITCH)
     }
 
     /// Forks the workspace and a Trial home, runs the Trial in them, then
@@ -327,12 +313,8 @@ impl crate::engine::AgentEngine {
             parent_context: None,
             ws_event_tx: None,
         };
-        let (response, messages, _) = crate::spend::scoped(
-            SpendScope::new(
-                self.spend.clone(),
-                Origin::Experiment,
-                Some(trial.id.clone()),
-            ),
+        let (response, messages, _) = crate::safety::guarded::killable(
+            self.safety.kill_switch.clone(),
             with_tool_execution_context(
                 context,
                 Box::pin(run_react_loop(
@@ -379,7 +361,7 @@ impl crate::engine::AgentEngine {
             spans: crate::tracing::SpanOpener::new(
                 self.tracer.clone(),
                 ModelIdentity {
-                    provider: crate::spend::provider_label(provider).to_owned(),
+                    provider: provider.label().to_owned(),
                     model: provider.model().to_owned(),
                     auth_method: String::new(),
                 },
@@ -398,7 +380,6 @@ impl crate::engine::AgentEngine {
                         self.safety.auto_pause.threshold(),
                     )),
                 }),
-                self.spend.clone(),
                 turn,
                 self.workflow_broker.clone(),
             )),

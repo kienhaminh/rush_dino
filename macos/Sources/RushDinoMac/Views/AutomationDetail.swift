@@ -182,7 +182,6 @@ struct AutomationDetail: View {
         switch gate {
         case .open: nil
         case .masterSwitchOff: "won’t fire while the master switch is off"
-        case .capReached: "skipped until the daily cap resets"
         }
     }
 

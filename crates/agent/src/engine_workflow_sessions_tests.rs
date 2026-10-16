@@ -36,6 +36,11 @@ fn workflow_session_tool_policy_preserves_frozen_authority() {
             ],
             vec!["read"],
         ),
+        (
+            "tools disabled in this runtime are dropped, not fatal",
+            vec!["read", "knowledge_graph"],
+            vec!["read"],
+        ),
     ];
 
     for (contract, frozen, expected) in cases {

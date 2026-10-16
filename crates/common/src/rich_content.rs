@@ -77,6 +77,12 @@ impl RichContent {
         if markdown.is_empty() {
             return Self::plain_text(String::new());
         }
+        // A JSON reply is data, not Markdown: rendering it would drop escapes and emphasis marks.
+        if markdown.starts_with(['{', '['])
+            && serde_json::from_str::<serde::de::IgnoredAny>(&markdown).is_ok()
+        {
+            return Self::plain_text(markdown);
+        }
 
         let blocks = parse_blocks(&markdown);
         let fallback_text = render_blocks_as_plain_text(&blocks);
@@ -425,3 +431,7 @@ fn is_image_url(url: &str) -> bool {
             .iter()
             .any(|suffix| normalized.ends_with(suffix))
 }
+
+#[cfg(test)]
+#[path = "rich_content_tests.rs"]
+mod tests;

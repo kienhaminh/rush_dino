@@ -501,20 +501,11 @@ impl InboxDispatcher {
             ),
         );
         let execute = crate::model_choice::with_provider(Some(provider), execute);
-        let result = match &self.spend {
-            Some(spend) => {
-                crate::spend::scoped(
-                    crate::spend::SpendScope::new(
-                        spend.clone(),
-                        crate::spend::Origin::Inbox,
-                        Some(binding.run_id.clone()),
-                    ),
-                    execute,
-                )
-                .await
-            }
-            None => execute.await,
-        };
+        let result = crate::tracing::purpose::within(
+            crate::tracing::Purpose::Inbox,
+            crate::safety::guarded::killable(self.safety.kill_switch.clone(), execute),
+        )
+        .await;
         let _ = forwarder.await;
         if let Err(error) = &result {
             trace.finish_error(Some(&error.to_string()));
@@ -913,20 +904,11 @@ impl InboxDispatcher {
             ),
         );
         let execute = crate::model_choice::with_provider(Some(provider), execute);
-        let result = match &self.spend {
-            Some(spend) => {
-                crate::spend::scoped(
-                    crate::spend::SpendScope::new(
-                        spend.clone(),
-                        crate::spend::Origin::Inbox,
-                        Some(binding.run_id.clone()),
-                    ),
-                    execute,
-                )
-                .await
-            }
-            None => execute.await,
-        };
+        let result = crate::tracing::purpose::within(
+            crate::tracing::Purpose::Inbox,
+            crate::safety::guarded::killable(self.safety.kill_switch.clone(), execute),
+        )
+        .await;
         let _ = forwarder.await;
         if let Err(error) = &result {
             trace.finish_error(Some(&error.to_string()));

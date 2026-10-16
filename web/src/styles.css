@@ -1461,26 +1461,6 @@
     --runtime-space: 304px;
   }
 }
-.chat-spend {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 4px;
-  margin-right: 8px;
-  white-space: nowrap;
-  font-size: 12px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-}
-.chat-spend > span {
-  color: var(--muted-foreground);
-  font-size: 11px;
-  font-weight: 400;
-}
-.chat-toolbar .chat-toolbar-actions button.chat-spend {
-  width: auto;
-  padding: 0 5px;
-  font-size: 11px;
-}
 .runtime-status {
   position: absolute;
   top: 42px;

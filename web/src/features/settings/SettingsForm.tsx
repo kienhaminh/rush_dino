@@ -5,7 +5,6 @@ import { Button } from "@/components/ui/button";
 import {
   Field,
   FieldContent,
-  FieldDescription,
   FieldGroup,
   FieldLabel,
 } from "@/components/ui/field";
@@ -32,15 +31,9 @@ export function SettingsForm({ config }: { config: Config }) {
       revision: number;
       submission: number;
     }) => {
-      const cap = (name: string) => {
-        const value = String(form.get(name)).trim();
-        return value === "" ? null : Number(value);
-      };
       return settingsApi.saveConfig({
         log_level: String(form.get("log_level")),
         limits: {
-          daily_usd_global: cap("globalCap"),
-          daily_usd_per_project: cap("projectCap"),
           consecutive_failures_before_pause: Number(form.get("failureLimit")),
         },
       });
@@ -75,42 +68,6 @@ export function SettingsForm({ config }: { config: Config }) {
       }}
     >
       <FieldGroup className="gap-0 divide-y divide-border px-4">
-        <Field className="min-h-14 py-2.5" orientation="horizontal">
-          <FieldContent>
-            <FieldLabel htmlFor="settings-global-cap">
-              Global daily spend cap
-            </FieldLabel>
-            <FieldDescription className="text-xs">USD</FieldDescription>
-          </FieldContent>
-          <Input
-            className="w-36"
-            id="settings-global-cap"
-            name="globalCap"
-            type="number"
-            min="0"
-            step="0.01"
-            defaultValue={config.limits.daily_usd_global ?? ""}
-            placeholder="Unlimited"
-          />
-        </Field>
-        <Field className="min-h-14 py-2.5" orientation="horizontal">
-          <FieldContent>
-            <FieldLabel htmlFor="settings-project-cap">
-              Default project daily cap
-            </FieldLabel>
-            <FieldDescription className="text-xs">USD</FieldDescription>
-          </FieldContent>
-          <Input
-            className="w-36"
-            id="settings-project-cap"
-            name="projectCap"
-            type="number"
-            min="0"
-            step="0.01"
-            defaultValue={config.limits.daily_usd_per_project ?? ""}
-            placeholder="Unlimited"
-          />
-        </Field>
         <Field className="min-h-14 py-2.5" orientation="horizontal">
           <FieldContent>
             <FieldLabel htmlFor="settings-failure-limit">

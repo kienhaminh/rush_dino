@@ -29,7 +29,6 @@ use crate::{
         },
         Judgement, Trial, TrialDir, Verdict, VerdictRequest,
     },
-    spend::{Origin, SpendScope},
     tracing::{
         cohort,
         rollup::{self, RollupFilter, RollupRow},
@@ -279,7 +278,7 @@ impl AgentEngine {
             .flat_map(|v| [v.spec.model.model, v.name])
             .filter(|s| s.chars().count() >= 3)
             .collect();
-        if let Some(reason) = self.stop_reason(&provider).await {
+        if let Some(reason) = self.stop_reason() {
             return Err(AppError::Refused {
                 kind: RefusalKind::Conflict,
                 code: reason,
@@ -294,7 +293,7 @@ impl AgentEngine {
             self.tracer.clone(),
             Uuid::new_v4().to_string(),
             ModelIdentity {
-                provider: crate::spend::provider_label(&provider).to_owned(),
+                provider: provider.label().to_owned(),
                 model: judge.model.clone(),
                 auth_method: if provider.subscription_auth() {
                     "oauth"
@@ -332,8 +331,8 @@ impl AgentEngine {
         };
         let reply = crate::tracing::scope::within(
             Some(&trace),
-            crate::spend::scoped(
-                SpendScope::new(self.spend.clone(), Origin::Experiment, Some(id.clone())),
+            crate::safety::guarded::killable(
+                self.safety.kill_switch.clone(),
                 crate::tracing::traced::chat(&provider, request, Purpose::TrialJudge, None),
             ),
         )

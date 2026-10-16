@@ -20,7 +20,6 @@ enum ProjectFixtures {
         store.selection = .project(projectID)
         store.projectSpecs[projectID] = try specs()
         store.projectUploads[projectID] = try uploads()
-        store.limitsToday = try limits()
         store.agentChatVisible = false
         return store
     }
@@ -35,7 +34,7 @@ enum ProjectFixtures {
            {"id": "f2", "projectId": "\(projectID)", "path": "\(NSHomeDirectory())/Code/RushDino/docs", "name": "Documentation", "createdAt": "2026-09-20T09:01:00Z"}
          ],
          "createdAt": "2026-09-20T09:00:00Z", "updatedAt": "2026-10-01T09:00:00Z",
-         "dailyUsdCap": 10, "pmAgentId": null, "pmSessionId": null, "pmState": null}
+         "pmAgentId": null, "pmSessionId": null, "pmState": null}
         """)
         let workflows: [WorkflowSummary] = try decode("""
         [
@@ -106,14 +105,6 @@ enum ProjectFixtures {
           {"name": "Operator guide.docx", "path": "uploads/operator-guide.docx", "textPath": "uploads/operator-guide.txt",
            "bytes": 88000, "textBytes": 14100, "uploadedAt": "\(ago(hours: 52))"}
         ]
-        """)
-    }
-
-    static func limits() throws -> LimitsToday {
-        try decode("""
-        {"day": "2026-10-03", "spentUsd": 2.45, "heldUsd": 0, "usedUsd": 2.45,
-         "caps": [{"scope": "project", "projectId": "\(projectID)", "projectName": "RushDino",
-                   "usedUsd": 2.45, "capUsd": 10}]}
         """)
     }
 

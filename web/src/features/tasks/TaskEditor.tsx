@@ -12,7 +12,6 @@ import {
 } from "@/components/ui/dialog";
 import type { Project } from "../projects/api";
 import type { ProcessDefinition } from "../processes/api";
-import { parseBudgetUsd } from "../../lib/budget";
 import {
   newTaskCommandId,
   tasksApi,
@@ -56,9 +55,6 @@ export function TaskEditor({
   const [workflowSelection, setWorkflowSelection] = useState<WorkflowSelection>(
     detail?.workflowSelection ?? "auto",
   );
-  const [budget, setBudget] = useState(
-    detail?.budgetUsd ? String(detail.budgetUsd) : "",
-  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const identity = useRef({ payload: "", commandId: newTaskCommandId() });
@@ -72,11 +68,7 @@ export function TaskEditor({
       !availableProcesses.some((candidate) => candidate.id === process.id),
   );
 
-  const budgetUsd = parseBudgetUsd(budget);
-  const budgetIsValid = budgetUsd !== undefined;
-
   async function save() {
-    if (!budgetIsValid) return;
     const bodyWithoutIdentity = {
       expectedVersion: detail?.version ?? 0,
       title: title.trim(),
@@ -86,7 +78,6 @@ export function TaskEditor({
       preferredProcessId:
         workflowSelection === "adaptive" ? null : preferredProcessId || null,
       workflowSelection,
-      budgetUsd: budgetUsd ?? null,
     };
     if (workflowSelection === "pinned" && !preferredProcessId) return;
     const payload = JSON.stringify(bodyWithoutIdentity);
@@ -308,28 +299,6 @@ export function TaskEditor({
                   </span>
                 </label>
               ) : null}
-              <label className="block space-y-1 text-sm font-medium">
-                Budget (USD){" "}
-                <span className="font-normal text-muted-foreground">
-                  (optional)
-                </span>
-                <Input
-                  aria-label="Task budget in USD"
-                  inputMode="decimal"
-                  placeholder="No budget"
-                  aria-invalid={!budgetIsValid || undefined}
-                  value={budget}
-                  onChange={(event) => setBudget(event.target.value)}
-                  disabled={busy}
-                />
-                <span
-                  className={`block text-xs font-normal ${budgetIsValid ? "text-muted-foreground" : "text-destructive"}`}
-                >
-                  {budgetIsValid
-                    ? "Stops priced model calls for this Task once it has spent this amount. Daily spend caps still apply."
-                    : "Enter a positive USD amount, or leave it blank."}
-                </span>
-              </label>
               {error ? (
                 <p role="alert" className="text-sm text-destructive">
                   {error}
@@ -356,8 +325,7 @@ export function TaskEditor({
                 !titleIsValid ||
                 !requestText.trim() ||
                 !requestIsValid ||
-                !criteriaIsValid ||
-                !budgetIsValid
+                !criteriaIsValid
               }
             >
               {busy ? "Saving…" : "Save draft"}

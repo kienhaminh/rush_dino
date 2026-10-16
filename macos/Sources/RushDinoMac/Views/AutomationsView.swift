@@ -14,8 +14,7 @@ struct AutomationsView: View {
     }
 
     private var gate: AutomationGate {
-        if store.killSwitchEngaged { return .masterSwitchOff }
-        return store.limitsToday?.global?.exceeded == true ? .capReached : .open
+        store.killSwitchEngaged ? .masterSwitchOff : .open
     }
 
     var body: some View {
@@ -78,7 +77,6 @@ struct AutomationsView: View {
 
     private var list: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if gate == .capReached { banner }
             HStack(spacing: 10) {
                 filterSwitch
                 Spacer(minLength: 8)
@@ -141,21 +139,6 @@ struct AutomationsView: View {
         }
         .padding(2)
         .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
-    }
-
-    private var banner: some View {
-        HStack(spacing: 10) {
-            Circle().fill(Theme.attentionFill).frame(width: 6, height: 6)
-            Text("The global daily cap is reached: scheduled runs are skipped until it resets or is raised.")
-                .font(.system(size: 12.5))
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 8)
-        }
-        .padding(.vertical, 9)
-        .padding(.leading, 14)
-        .padding(.trailing, 10)
-        .background(Theme.attentionSurface, in: RoundedRectangle(cornerRadius: 10))
-        .padding(.bottom, 12)
     }
 
     @ViewBuilder private func group(_ title: String, _ items: [CronJob], tone: Tone = .neutral) -> some View {

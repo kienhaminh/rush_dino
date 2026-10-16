@@ -504,32 +504,40 @@ async fn workflow_sessions_map_typed_json_run_react_and_reject_invalid_output() 
         "tool discovery, a read round and one final answer"
     );
 
-    let spend_rows = sqlx::query(
-        "SELECT reservation_id,source_id,prompt_tokens,completion_tokens,status FROM spend_ledger WHERE origin='workflow_node' AND source_id=? ORDER BY reservation_id",
-    )
-    .bind(good_id)
-    .fetch_all(h.state.pool().as_ref())
-    .await
-    .expect("Workflow spend ledger rows");
-    let verifier_id = verifier_attempt.get::<String, _>("attempt_id");
-    let (verifier_spend, session_spend): (Vec<_>, Vec<_>) = spend_rows
-        .iter()
-        .partition(|row| row.get::<String, _>("reservation_id") == verifier_id);
+    // Spans are written asynchronously: wait for the expected count.
+    let traced_calls = |attempt: String, expected: i64| {
+        let pool = h.state.pool().as_ref().clone();
+        crate::support::eventually(
+            move || {
+                let pool = pool.clone();
+                let attempt = attempt.clone();
+                async move {
+                    sqlx::query_scalar::<_, i64>(
+                        "SELECT COUNT(*) FROM trace_spans WHERE kind='llm_call' AND node_attempt_id=?",
+                    )
+                    .bind(attempt)
+                    .fetch_one(&pool)
+                    .await
+                    .expect("traced node calls")
+                }
+            },
+            move |count| *count >= expected,
+        )
+    };
     assert_eq!(
-        verifier_spend.len(),
+        traced_calls(verifier_attempt.get::<String, _>("attempt_id"), 1).await,
         1,
-        "the verifier reserves its one call"
+        "the verifier's one call is traced"
     );
     assert_eq!(
-        session_spend.len(),
-        good_session_requests.len(),
-        "each session model call is metered on its own"
+        traced_calls(
+            session_attempt.get::<String, _>("attempt_id"),
+            good_session_requests.len() as i64
+        )
+        .await,
+        good_session_requests.len() as i64,
+        "each session model call is traced on its own"
     );
-    assert!(session_spend.iter().all(|row| {
-        row.get::<String, _>("status") == "completed"
-            && row.get::<String, _>("reservation_id")
-                != session_attempt.get::<String, _>("attempt_id")
-    }));
 
     let mut rejected_outputs = Vec::new();
     for topic in ["invalid-output", "non-json-output"] {
@@ -598,13 +606,6 @@ async fn workflow_sessions_map_typed_json_run_react_and_reject_invalid_output() 
                 "output":row.get::<Option<String>,_>("output")
             })).collect::<Vec<_>>(),
             "sessionTranscript":transcript,
-            "workflowSpendRows":spend_rows.iter().map(|row| json!({
-                "reservationId":row.get::<String,_>("reservation_id"),
-                "sourceId":row.get::<Option<String>,_>("source_id"),
-                "promptTokens":row.get::<i64,_>("prompt_tokens"),
-                "completionTokens":row.get::<i64,_>("completion_tokens"),
-                "status":row.get::<String,_>("status")
-            })).collect::<Vec<_>>(),
             "rejectedOutputs":rejected_outputs,
             "providerRequests":mock_requests
         }),

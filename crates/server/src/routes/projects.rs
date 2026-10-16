@@ -11,7 +11,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::Row;
 
-use super::project_limits::{self, CapOverrides};
 use crate::{project_store::ensure_project, state::AppState};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -25,7 +24,6 @@ pub struct ProjectSummary {
     pub pm_agent_id: Option<String>,
     pub pm_session_id: Option<String>,
     pub pm_state: Option<String>,
-    pub daily_usd_cap: Option<f64>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -46,8 +44,6 @@ pub struct CreateProjectRequest {
     pub name: String,
     pub description: Option<String>,
     pub path: Option<String>,
-    #[serde(flatten)]
-    pub caps: CapOverrides,
 }
 
 #[derive(Debug, Deserialize)]
@@ -56,8 +52,6 @@ pub struct UpdateProjectRequest {
     pub name: Option<String>,
     pub description: Option<String>,
     pub path: Option<String>,
-    #[serde(flatten)]
-    pub caps: CapOverrides,
 }
 
 #[derive(Debug, Deserialize)]
@@ -77,10 +71,9 @@ pub async fn list_projects(State(state): State<AppState>) -> Result<Json<Value>>
     let pool = state.pool();
     let rows = sqlx::query(
         "SELECT p.id, p.name, p.description, p.path, p.created_at, p.updated_at,
-                COUNT(pw.work_id) as workflow_count, l.daily_usd, m.agent_id AS pm_agent_id, m.session_id AS pm_session_id, m.state AS pm_state
+                COUNT(pw.work_id) as workflow_count, m.agent_id AS pm_agent_id, m.session_id AS pm_session_id, m.state AS pm_state
          FROM projects p
          LEFT JOIN project_workflows pw ON pw.project_id = p.id
-         LEFT JOIN project_limits l ON l.project_id = p.id
          LEFT JOIN project_pm m ON m.project_id = p.id
          GROUP BY p.id
          ORDER BY p.updated_at DESC, p.created_at DESC",
@@ -99,7 +92,6 @@ pub async fn list_projects(State(state): State<AppState>) -> Result<Json<Value>>
             pm_agent_id: r.get("pm_agent_id"),
             pm_session_id: r.get("pm_session_id"),
             pm_state: r.get("pm_state"),
-            daily_usd_cap: r.get("daily_usd"),
             created_at: r.get("created_at"),
             updated_at: r.get("updated_at"),
         })
@@ -116,7 +108,6 @@ pub async fn create_project(
     if name.is_empty() {
         return Err(AppError::Validation("project name cannot be empty".into()));
     }
-    payload.caps.validate()?;
     let description = payload.description.unwrap_or_default().trim().to_string();
     let path = payload.path.unwrap_or_default().trim().to_string();
     if !path.is_empty() {
@@ -167,7 +158,6 @@ pub async fn create_project(
 
     refresh_project_library(&state, &id).await;
 
-    let daily_usd_cap = project_limits::store(pool.as_ref(), &id, &payload.caps).await?;
     let item = ProjectSummary {
         id,
         name,
@@ -177,7 +167,6 @@ pub async fn create_project(
         pm_agent_id: None,
         pm_session_id: None,
         pm_state: None,
-        daily_usd_cap,
         created_at: now.clone(),
         updated_at: now,
     };
@@ -224,7 +213,6 @@ pub async fn get_project(
         })
         .collect();
 
-    let daily_usd_cap = project_limits::load(pool.as_ref(), &id).await?;
     let pm = project_team(&state).pm(&id).await?;
     let project = json!({
         "id": row.get::<String, _>("id"),
@@ -235,7 +223,6 @@ pub async fn get_project(
         "pmAgentId": pm.as_ref().map(|p| &p.agent_id),
         "pmSessionId": pm.as_ref().map(|p| &p.session_id),
         "pmState": pm.as_ref().map(|p| &p.state),
-        "dailyUsdCap": daily_usd_cap,
         "folders": folders,
         "createdAt": row.get::<String, _>("created_at"),
         "updatedAt": row.get::<String, _>("updated_at"),
@@ -368,7 +355,6 @@ pub async fn update_project(
     State(state): State<AppState>,
     Json(payload): Json<UpdateProjectRequest>,
 ) -> Result<Json<ProjectSummary>> {
-    payload.caps.validate()?;
     let pool = state.pool();
     let project = sqlx::query(
         "SELECT p.id, p.name, p.description, p.path, p.created_at, p.updated_at,
@@ -444,7 +430,6 @@ pub async fn update_project(
 
     refresh_project_library(&state, &id).await;
 
-    let daily_usd_cap = project_limits::store(pool.as_ref(), &id, &payload.caps).await?;
     let pm = project_team(&state).pm(&id).await?;
     Ok(Json(ProjectSummary {
         id,
@@ -455,7 +440,6 @@ pub async fn update_project(
         pm_agent_id: pm.as_ref().map(|p| p.agent_id.clone()),
         pm_session_id: pm.as_ref().map(|p| p.session_id.clone()),
         pm_state: pm.map(|p| p.state),
-        daily_usd_cap,
         created_at,
         updated_at: now,
     }))

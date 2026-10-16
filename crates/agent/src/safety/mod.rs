@@ -1,5 +1,6 @@
 //! Kill switch and auto-pause of failing cron jobs and Agents.
 mod auto_pause;
+pub mod guarded;
 mod kill_switch;
 
 pub(crate) use auto_pause::health_of;

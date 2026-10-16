@@ -29,12 +29,10 @@ export function ProjectEditor({
   const navigate = useNavigate();
   const mutation = useMutation({
     mutationFn: async (form: FormData) => {
-      const cap = String(form.get("dailyUsdCap")).trim();
       const input = {
         name: String(form.get("name")).trim(),
         description: String(form.get("description")).trim(),
         path: String(form.get("path")).trim(),
-        dailyUsdCap: cap === "" ? null : Number(cap),
       };
       return project
         ? projectsApi.update(project.id, input)
@@ -125,20 +123,6 @@ export function ProjectEditor({
               RushDino, or leave it empty. Markdown files in this folder appear
               in Library automatically. Files stay in your project.
             </FieldDescription>
-          </Field>
-          <Field>
-            <FieldLabel htmlFor="project-daily-cap">
-              Daily spend cap (USD)
-            </FieldLabel>
-            <Input
-              id="project-daily-cap"
-              type="number"
-              name="dailyUsdCap"
-              defaultValue={project?.dailyUsdCap ?? ""}
-              min="0"
-              step="0.01"
-              placeholder="Use global project limit"
-            />
           </Field>
         </FieldGroup>
         <ErrorNotice error={mutation.error} />

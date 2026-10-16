@@ -90,16 +90,16 @@ impl WorkflowStore {
             }
             _ => {}
         }
-        let active_reservation: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM work_budget_ledger \
-             WHERE owner_id=? AND work_id=? AND status IN ('reserved','unknown'))",
+        let active_attempt: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM workflow_attempts \
+             WHERE owner_id=? AND work_id=? AND status IN ('running','unknown'))",
         )
         .bind(owner)
         .bind(work)
         .fetch_one(&mut *tx)
         .await?;
         if !pending
-            && !active_reservation
+            && !active_attempt
             && ((state == "queued" && reason == "draft")
                 || matches!(state.as_str(), "completed" | "failed" | "cancelled"))
         {
@@ -191,7 +191,14 @@ impl WorkflowStore {
                 .bind(work)
                 .fetch_optional(&mut *tx)
                 .await?;
-        let result = json!({"projectId":project,"workflowId":work,"objective":graph.objective,"state":state,"reason":reason,"workflowVersion":row.get::<i64,_>("work_version"),"eventCursor":row.get::<i64,_>("event_cursor"),"revisionId":revision,"conversationId":row.get::<Option<String>,_>("conversation_id"),"createdAt":row.get::<String,_>("created_at"),"updatedAt":row.get::<String,_>("updated_at"),"deadlineAt":row.get::<String,_>("deadline_at"),"budgetUsd":serde_json::from_str::<rushdino_common::PilotBudget>(&row.get::<String,_>("budget_limits_json")).ok().and_then(|budget| budget.max_cost_usd),"pausedAt":row.get::<Option<String>,_>("paused_at"),"graph":graph,"verificationMethod":if graph.schema_version==4 {"script_validated_with_source_quotes"} else {"model_assessed_with_source_quotes"},"attempts":attempts,"traceId":(!rows.is_empty()).then_some(&trace_id),"availableActions":actions,"uiTarget":format!("rushdino://workflows/{work}")});
+        // Estimated cost of the Workflow's retained llm_call spans.
+        let spent_micros: i64 = sqlx::query_scalar(
+            "SELECT COALESCE(SUM(cost_micro_usd),0) FROM trace_spans WHERE workflow_id=?",
+        )
+        .bind(work)
+        .fetch_one(&mut *tx)
+        .await?;
+        let result = json!({"projectId":project,"workflowId":work,"objective":graph.objective,"state":state,"reason":reason,"workflowVersion":row.get::<i64,_>("work_version"),"eventCursor":row.get::<i64,_>("event_cursor"),"revisionId":revision,"conversationId":row.get::<Option<String>,_>("conversation_id"),"createdAt":row.get::<String,_>("created_at"),"updatedAt":row.get::<String,_>("updated_at"),"deadlineAt":row.get::<String,_>("deadline_at"),"spentUsd":spent_micros as f64 / 1_000_000.0,"pausedAt":row.get::<Option<String>,_>("paused_at"),"graph":graph,"verificationMethod":if graph.schema_version==4 {"script_validated_with_source_quotes"} else {"model_assessed_with_source_quotes"},"attempts":attempts,"traceId":(!rows.is_empty()).then_some(&trace_id),"availableActions":actions,"uiTarget":format!("rushdino://workflows/{work}")});
         tx.commit().await?;
         Ok(result)
     }

@@ -65,11 +65,6 @@ pub async fn patch_config(
     }
     validate_telegram_configuration(&updated, &credentials)?;
     updated.save_to_path(&state.config_path)?;
-    state.orchestration.spend.set_limits(updated.limits.clone());
-    state
-        .orchestration
-        .spend
-        .set_experiment_limits(&updated.experiments);
     state
         .orchestration
         .safety
