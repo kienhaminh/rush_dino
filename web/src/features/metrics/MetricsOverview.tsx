@@ -22,6 +22,7 @@ import {
   label,
   dateTime,
   color,
+  pricedCost,
 } from "./format";
 
 function Counts({ title, items }: { title: string; items: LabelCount[] }) {
@@ -67,7 +68,12 @@ export function MetricsOverview({
   const topModels = [...data.models]
       .sort((a, b) => b.totalTokens - a.totalTokens)
       .slice(0, 8),
-    modelTotal = data.models.reduce((s, v) => s + v.totalTokens, 0);
+    modelTotal = data.models.reduce((s, v) => s + v.totalTokens, 0),
+    serviceCost = pricedCost(
+      t.serviceCostUsd,
+      t.unpricedServiceRequests,
+      data.services.reduce((s, v) => s + v.requests, 0),
+    );
   const kpis = [
     {
       name: "Tokens",
@@ -79,7 +85,9 @@ export function MetricsOverview({
     {
       name: "Est. cost",
       value: money(t.estimatedCostUsd),
-      detail: "LLM + tools",
+      detail: serviceCost.note
+        ? `LLM + tools · ${serviceCost.note} tool requests`
+        : "LLM + tools",
       values: data.timeline.map((b) => b.costUsd),
       index: 2,
     },
@@ -337,7 +345,10 @@ export function MetricsOverview({
           <section className="metrics-card">
             <div className="metrics-row">
               <h3>Tool API usage</h3>
-              <b>{money(t.serviceCostUsd)}</b>
+              <b>
+                {serviceCost.value}
+                {serviceCost.note && ` · ${serviceCost.note}`}
+              </b>
             </div>
             <p className="metrics-muted">
               Estimated API costs before credits or discounts. External MCP

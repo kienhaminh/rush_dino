@@ -30,3 +30,13 @@ export const label = (v: string) =>
 export const dateTime = (v: string | null) =>
   v ? new Date(v).toLocaleString() : "—";
 export const color = (n: number) => `var(--metric-series-${n})`;
+/** A cost total that says when some or all of its requests had no price. */
+export const pricedCost = (
+  usd: number,
+  unpriced: number,
+  requests: number,
+) => ({
+  value:
+    requests > 0 && unpriced >= requests ? "Price unavailable" : money(usd),
+  note: unpriced > 0 ? `${number(unpriced)} unpriced` : null,
+});
