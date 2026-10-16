@@ -187,6 +187,19 @@ function displayTime(value?: string | null) {
   return Number.isNaN(date.valueOf()) ? value : date.toLocaleString();
 }
 
+function shortTime(value?: string | null) {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.valueOf())) return value;
+  const time = date.toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  return date.toDateString() === new Date().toDateString()
+    ? time
+    : `${date.toLocaleDateString([], { month: "short", day: "numeric" })}, ${time}`;
+}
+
 function parseOutput(value: string | null) {
   if (value == null) return null;
   try {
@@ -415,13 +428,12 @@ function NodePanel({
   attempt?: WorkflowAttempt;
   onSelectNode: (nodeId: string) => void;
 }) {
-  const output = parseOutput(attempt?.output ?? null);
   const history = detail.attempts
     .filter(
       (item) =>
         item.nodeId === node.id && item.revisionId === detail.revisionId,
     )
-    .sort((left, right) => left.ordinal - right.ordinal);
+    .sort((left, right) => right.ordinal - left.ordinal);
   const downstream = detail.graph.nodes.filter((item) =>
     item.dependsOn.includes(node.id),
   );
@@ -479,25 +491,16 @@ function NodePanel({
           {assignmentState}
         </span>
       </div>
-      {attempt?.error ? (
-        <Alert variant="destructive" className="workflow-attempt-error">
-          <AlertCircle />
-          <AlertTitle>Step failed</AlertTitle>
-          <AlertDescription>{attempt.error}</AlertDescription>
-        </Alert>
-      ) : null}
       {status === "waiting" ? (
         <div className="workflow-askbox" role="status">
           <Clock3 aria-hidden="true" />
           <span>
-            The executor did not confirm whether this attempt finished. Check
-            the workflow result before retrying.
+            This attempt ended without confirming its result. Check the result
+            before retrying.
           </span>
         </div>
       ) : null}
-      {node.instructions ? (
-        <p className="workflow-node-instructions">{node.instructions}</p>
-      ) : null}
+      {node.instructions ? <NodeInstructions text={node.instructions} /> : null}
       {node.covers.length ? (
         <div className="workflow-chip-row">
           <span className="workflow-chip-label">Covers</span>
@@ -589,173 +592,126 @@ function NodePanel({
           </div>
         )}
       </section>
-      {attempt?.output ? (
-        <section
-          className="workflow-attempt-data workflow-latest-result"
-          aria-label="Latest result"
-        >
-          <h4 className="workflow-data-caption">Latest result</h4>
-          <StructuredValue value={output} />
-        </section>
-      ) : null}
-      {attempt ? (
-        <div className="workflow-attempt-data">
-          <span className="workflow-data-caption">Latest input</span>
-          <StructuredValue value={attempt.input} />
-        </div>
-      ) : null}
-      <div className="workflow-node-facts">
-        <div>
-          <span>Attempts</span>
-          <b>
-            {attempt?.ordinal ?? 0} of {node.maxAttempts}
-          </b>
-        </div>
-        <div>
-          <span>Time limit</span>
-          <b>{timeLimit}</b>
-        </div>
-        <div>
-          <span>Started</span>
-          <b>{displayTime(attempt?.startedAt)}</b>
-        </div>
-        <div>
-          <span>Finished</span>
-          <b>{displayTime(attempt?.completedAt)}</b>
-        </div>
-      </div>
-      {node.capability === "script" && node.script?.source ? (
-        <details className="workflow-panel-section">
-          <summary className="cursor-pointer font-medium">
-            Script source
-          </summary>
-          <pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap rounded-md bg-muted/40 p-3 font-mono text-xs">
-            {node.script.source}
-          </pre>
-        </details>
-      ) : null}
-      {node.validator?.criteria.length ? (
-        <section className="workflow-panel-section">
-          <h4>Step validation criteria</h4>
-          <ul className="list-disc space-y-1 pl-5 text-sm">
-            {node.validator.criteria.map((criterion) => (
-              <li key={criterion}>{criterion}</li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
-      {attempt?.nodeValidation ? (
-        <NodeValidationReportPanel report={attempt.nodeValidation} />
-      ) : null}
-      {attempt?.scriptExecutions?.length || attempt?.scriptExecutionId ? (
-        <details className="workflow-panel-section">
-          <summary className="cursor-pointer font-medium">
-            Child script executions ({attempt.scriptExecutions?.length ?? 1})
-          </summary>
-          <div className="mt-2 space-y-2">
-            {(attempt.scriptExecutions?.length
-              ? attempt.scriptExecutions
-              : [
-                  {
-                    stage: "script",
-                    executionId: attempt.scriptExecutionId ?? "",
-                    state: attempt.status,
-                  },
-                ]
-            ).map((execution) => (
-              <div
-                key={`${execution.stage}-${execution.executionId}`}
-                className="workflow-attempt-card"
-              >
-                <b>{humanizeKey(execution.stage)}</b>
-                <p className="workflow-muted">
-                  {prettyStatus(execution.state ?? "unknown")}
-                </p>
-                <code>{execution.executionId}</code>
-              </div>
-            ))}
-          </div>
-        </details>
-      ) : null}
-      <section className="workflow-panel-section">
-        <h4>Attempt history</h4>
+      <section className="workflow-node-attempts" aria-label="Attempts">
+        <h4>Attempts</h4>
         {history.length ? (
-          history.map((item) => (
-            <article className="workflow-attempt-card" key={item.attemptId}>
-              <div className="workflow-attempt-card-heading">
-                <span
-                  className={`workflow-pill ${
-                    item.status === "succeeded"
-                      ? "succeeded"
-                      : item.status === "failed"
-                        ? "failed"
-                        : item.status === "running"
-                          ? "running"
-                          : item.status === "unknown"
-                            ? "waiting"
-                            : "pending"
-                  }`}
-                >
-                  {attemptStatusLabel(item.status)}
-                </span>
-                <b>Attempt {item.ordinal}</b>
-                <span className="workflow-attempt-time">
-                  {displayTime(item.startedAt)}
-                </span>
-              </div>
-              {item.error ? (
-                <p className="workflow-attempt-card-error">
-                  <AlertCircle aria-hidden="true" />
-                  <span>{item.error}</span>
-                </p>
-              ) : null}
-              <details>
-                <summary>Input</summary>
-                <StructuredValue value={item.input} />
-              </details>
-              {item.output !== null ? (
-                <details>
-                  <summary>Result</summary>
-                  <StructuredValue value={parseOutput(item.output)} />
-                </details>
-              ) : null}
-              {item.nodeValidation ? (
-                <NodeValidationReportPanel report={item.nodeValidation} />
-              ) : null}
-              {item.scriptExecutions?.length ? (
-                <div className="workflow-attempt-data">
-                  <span className="workflow-data-caption">
-                    Child script executions
+          history.map((item, index) => {
+            const executions = item.scriptExecutions?.length
+              ? item.scriptExecutions
+              : item.scriptExecutionId
+                ? [
+                    {
+                      stage: "script",
+                      executionId: item.scriptExecutionId,
+                      state: item.status,
+                    },
+                  ]
+                : [];
+            return (
+              <article className="workflow-attempt-card" key={item.attemptId}>
+                <div className="workflow-attempt-card-heading">
+                  <span className={`workflow-pill ${attemptTone(item.status)}`}>
+                    {attemptStatusLabel(item.status)}
                   </span>
-                  {item.scriptExecutions.map((execution) => (
-                    <p
-                      key={`${execution.stage}-${execution.executionId}`}
-                      className="workflow-muted"
-                    >
-                      {humanizeKey(execution.stage)} ·{" "}
-                      {prettyStatus(execution.state ?? "unknown")} ·{" "}
-                      <code>{execution.executionId}</code>
-                    </p>
-                  ))}
+                  <b>Attempt {item.ordinal}</b>
+                  <span
+                    className="workflow-attempt-time"
+                    title={`Started ${displayTime(item.startedAt)}${
+                      item.completedAt
+                        ? ` · finished ${displayTime(item.completedAt)}`
+                        : ""
+                    }`}
+                  >
+                    {shortTime(item.startedAt)}
+                  </span>
                 </div>
-              ) : null}
-              {item.completedAt ? (
-                <p className="workflow-muted">
-                  Finished {displayTime(item.completedAt)}
-                </p>
-              ) : null}
-            </article>
-          ))
+                {item.error ? (
+                  <p className="workflow-attempt-card-error">
+                    <AlertCircle aria-hidden="true" />
+                    <span>{item.error}</span>
+                  </p>
+                ) : null}
+                <details>
+                  <summary>Input</summary>
+                  <StructuredValue value={item.input} />
+                </details>
+                {item.output !== null ? (
+                  <details open={index === 0}>
+                    <summary>Result</summary>
+                    <StructuredValue value={parseOutput(item.output)} />
+                  </details>
+                ) : null}
+                {item.nodeValidation ? (
+                  <NodeValidationReportPanel report={item.nodeValidation} />
+                ) : null}
+                {executions.length ? (
+                  <details>
+                    <summary>Script executions ({executions.length})</summary>
+                    {executions.map((execution) => (
+                      <p
+                        key={`${execution.stage}-${execution.executionId}`}
+                        className="workflow-muted"
+                      >
+                        {humanizeKey(execution.stage)} ·{" "}
+                        {prettyStatus(execution.state ?? "unknown")} ·{" "}
+                        <code>{execution.executionId}</code>
+                      </p>
+                    ))}
+                  </details>
+                ) : null}
+              </article>
+            );
+          })
         ) : (
           <p className="workflow-muted">No attempts yet.</p>
         )}
       </section>
-      <div className="workflow-attempt-footer">
-        Workflow version {detail.workflowVersion} · Attempt{" "}
-        {attempt?.ordinal ?? 0}
-      </div>
+      {node.validator?.criteria.length ? (
+        <details className="workflow-node-more">
+          <summary>Step checks ({node.validator.criteria.length})</summary>
+          <ul>
+            {node.validator.criteria.map((criterion) => (
+              <li key={criterion}>{criterion}</li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+      {node.capability === "script" && node.script?.source ? (
+        <details className="workflow-node-more">
+          <summary>Script source</summary>
+          <pre>{node.script.source}</pre>
+        </details>
+      ) : null}
     </div>
   );
+}
+
+function NodeInstructions({ text }: { text: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const long = text.length > 280 || text.split("\n").length > 4;
+  return (
+    <div className="workflow-node-instructions">
+      <p data-clamped={long && !expanded ? "" : undefined}>{text}</p>
+      {long ? (
+        <button
+          type="button"
+          className="workflow-text-toggle"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((value) => !value)}
+        >
+          {expanded ? "Show less" : "Show full instructions"}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function attemptTone(status: string) {
+  if (status === "succeeded") return "succeeded";
+  if (status === "failed") return "failed";
+  if (status === "running") return "running";
+  if (status === "unknown") return "waiting";
+  return "pending";
 }
 
 type VerificationReport = {

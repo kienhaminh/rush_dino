@@ -594,8 +594,8 @@ try {
   const attempts = completed.attempts;
   assert.ok(attempts.length >= 2, "Both nodes have persisted attempts");
   await wait(
-    `!![...document.querySelectorAll('.workflow-node-panel .workflow-data-caption')].find(node=>node.textContent.trim()==='Latest result')`,
-    "readable latest node result",
+    `(()=>{const latest=document.querySelector('.workflow-node-panel .workflow-attempt-card');const result=[...(latest?.querySelectorAll('details')??[])].find(node=>node.querySelector('summary')?.textContent.trim()==='Result');return !!result&&result.open})()`,
+    "latest attempt opens its readable result",
   );
   await wait(
     `document.querySelector('.workflow-node-panel')?.textContent.includes('web-smoke-workflow-node-output')`,
@@ -603,7 +603,7 @@ try {
   );
   assert.ok(
     await evaluate(
-      `(()=>{const panel=document.querySelector('.workflow-node-panel');return !!panel&&!panel.querySelector('pre')&&panel.innerText.includes('Latest input')&&panel.innerText.includes('Attempt history')&&!panel.innerText.includes('Output digest')&&!panel.innerText.includes('revision-')})()`,
+      `(()=>{const panel=document.querySelector('.workflow-node-panel');return !!panel&&!panel.querySelector('pre')&&!!panel.querySelector('.workflow-attempt-card summary')&&panel.innerText.includes('Attempts')&&!panel.querySelector('.workflow-attempt-error')&&!panel.innerText.includes('Output digest')&&!panel.innerText.includes('revision-')})()`,
     ),
     "Node input, result, and attempts render without raw JSON or revision identifiers",
   );
