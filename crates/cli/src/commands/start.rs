@@ -1,4 +1,4 @@
-use rushdino_common::{init, AppConfig, AppError, Result};
+use rushdino_common::{config::ModelSelection, init, AppConfig, AppError, Result};
 
 pub async fn run(foreground: bool) -> Result<()> {
     init::ensure_rushdino_dir()?;
@@ -14,7 +14,14 @@ pub async fn run(foreground: bool) -> Result<()> {
 
     println!("\n🦕 Starting RushDino Server");
     println!("🌐 API Endpoint: http://{}:{}", config.host, config.port);
-    println!("🧠 Provider: {:?}", config.active_provider);
+    println!(
+        "🧠 Provider profiles: {}; model selection: {}",
+        config.profiles.len(),
+        match config.agent.model_selection {
+            ModelSelection::Auto => "auto (Jev)",
+            ModelSelection::Manual => "manual",
+        }
+    );
 
     let binary =
         std::env::current_exe().map_err(|e| AppError::Agent(format!("cannot find binary: {e}")))?;

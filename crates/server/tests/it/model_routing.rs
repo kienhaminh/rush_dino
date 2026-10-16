@@ -125,9 +125,11 @@ async fn start(auto: bool, with_key: bool) -> Instance {
     }];
     config.security.hmac_auth_enabled = true;
     config.knowledge_graph.enabled = false;
-    if auto {
-        config.agent.model_selection = rushdino_common::config::ModelSelection::Auto;
-    }
+    config.agent.model_selection = if auto {
+        rushdino_common::config::ModelSelection::Auto
+    } else {
+        rushdino_common::config::ModelSelection::Manual
+    };
     let port = std::net::TcpListener::bind("127.0.0.1:0")
         .expect("free port")
         .local_addr()

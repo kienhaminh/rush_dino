@@ -46,7 +46,7 @@ fn legacy_config_fails_with_a_recovery_hint() {
     };
     let config = std::fs::read_to_string(&config_path).expect("read config");
     let legacy = format!(
-        "active_provider = \"codex\"\ndefault_profile_id = \"x\"\nport = {port}\n{}",
+        "default_profile_id = \"x\"\nport = {port}\n{}\n[agent]\nmodel_selection = \"codex\"\n",
         config
             .lines()
             .filter(|line| !line.starts_with("port ="))
@@ -68,7 +68,7 @@ fn legacy_config_fails_with_a_recovery_hint() {
         "started on a legacy config: {stderr}"
     );
     assert!(!stderr.contains("panicked"), "panicked: {stderr}");
-    assert!(stderr.contains("active_provider"), "{stderr}");
+    assert!(stderr.contains("model_selection"), "{stderr}");
     assert!(
         stderr.contains(&config_path.display().to_string()) && stderr.contains("rushdino init"),
         "gives no way to recover: {stderr}"

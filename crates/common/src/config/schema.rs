@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use super::{OllamaConfig, Provider, ProviderModelConfig, ProviderProfile, TelegramConfig};
+use super::{OllamaConfig, ProviderModelConfig, ProviderProfile, TelegramConfig};
 use crate::init;
 
 // ---------------------------------------------------------------------------
@@ -96,8 +96,8 @@ pub enum ToolSelection {
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum ModelSelection {
-    #[default]
     Manual,
+    #[default]
     Auto,
 }
 
@@ -388,7 +388,6 @@ pub struct AppConfig {
     pub host: String,
     pub port: u16,
     pub log_level: String,
-    pub active_provider: Provider,
     pub profiles: Vec<ProviderProfile>,
     #[serde(default)]
     pub chat_model_choice: Option<ChatModelChoice>,
@@ -437,7 +436,6 @@ impl Default for AppConfig {
             host: "127.0.0.1".to_owned(),
             port: 28847,
             log_level: "info".to_owned(),
-            active_provider: Provider::Ollama,
             profiles: Vec::new(),
             chat_model_choice: None,
             fallback_profile_ids: Vec::new(),
@@ -472,3 +470,4 @@ impl Default for AppConfig {
         }
     }
 }
+

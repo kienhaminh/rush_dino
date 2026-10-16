@@ -59,7 +59,7 @@ extension AppStore {
             hasTypeSafeKey = !(loadedCredentials[CredentialKey.typesafeAPIKey.rawValue]?.stringValue ?? "").isEmpty
         }
         let agentConfig = loadedConfig?["agent"]
-        modelSelection = agentConfig?["model_selection"]?.stringValue ?? "manual"
+        modelSelection = agentConfig?["model_selection"]?.stringValue ?? "auto"
         currentThinkingLevel = agentConfig?["thinking_level"]?.stringValue ?? "medium"
         let choiceToKeep = chatModelChoice ?? previousChoice
         if (chatPreferencePending || loadedConfig == nil), chatModelChoiceWasPicked,
