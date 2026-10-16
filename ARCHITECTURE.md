@@ -269,6 +269,29 @@ Forward migrations normalize eligible old payloads and merge FTS segments; no-op
 text updates do not rewrite the index. This storage format is independent of
 context compaction and transcript retention.
 
+### Interactive message panels
+
+Local desktop/mobile Main can use `message` to propose one OpenUI layout and
+named Project/Task/Workflow references. Admission resolves real, bounded SQLite
+snapshots under the conversation's Project scope, generates panel identity,
+source hash, actions and text fallback, then dispatch captures that admitted
+document. The original model arguments are not the persisted presentation.
+
+Web and macOS use one offline React/OpenUI bundle, opened on demand in a sandboxed
+iframe or WKWebView sheet. A Worker restricts source to a bounded literal
+component-call AST before rendering; no model expressions, network access or
+generic execution bridge is exposed. Text remains available in the transcript.
+The native host carries the typed document through HTTP and WebSocket decoding.
+
+Immutable panels live in message storage as legacy-readable text blocks plus an
+optional `openuiPanels` extension. Versioned controls live separately in
+`panel_states`; writes compare versions and a source hash. Host adapters use the
+authenticated panel endpoints to restore/save controls and validate navigation
+against the stored actions and current entity scope. Opening a historical panel
+does not refresh its data or create a Run. Existing input-request forms keep
+their own broker. See [ADR 0034](docs/adr/0034-shared-openui-panels.md) and the
+[wire contract](docs/implementation/openui-contract.md).
+
 ### Conversation recall
 
 Main and gateway-linked private Telegram conversations can search the owner's

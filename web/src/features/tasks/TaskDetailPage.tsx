@@ -192,7 +192,7 @@ export function TaskDetailPage() {
       className="flex min-h-0 min-w-0 flex-1 flex-col"
       aria-label="Task details"
     >
-      <div className="flex shrink-0 flex-wrap items-center gap-3 border-b p-4">
+      <div className="feature-page-header">
         <Link
           className="inline-flex h-8 items-center gap-1 rounded-lg border bg-background px-3 text-sm font-medium outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
           to="/tasks"
@@ -259,7 +259,7 @@ export function TaskDetailPage() {
         className="min-h-0 flex-1"
         viewportProps={{ tabIndex: 0, "aria-label": "Task details content" }}
       >
-        <main className="mx-auto w-full max-w-5xl space-y-5 p-4 md:p-6">
+        <div className="mx-auto flex w-full max-w-5xl flex-col gap-5 p-4 md:p-6">
           {task.isPending ? (
             <div
               role="status"
@@ -422,7 +422,7 @@ export function TaskDetailPage() {
               </section>
             </>
           ) : null}
-        </main>
+        </div>
       </ScrollArea>
       {editing && detail && projects.data && processes.data ? (
         <TaskEditor

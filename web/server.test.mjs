@@ -143,6 +143,69 @@ test("serves static assets over HTTP with browser protections and keeps runtime 
   assert.doesNotMatch(await credentialPath.text(), new RegExp(secret));
 });
 
+test("loads only public OpenUI assets from an opaque iframe without granting backend access", async (t) => {
+  let proxied = 0;
+  const { url, publicDir } = await fixture(t, {
+    envSecret: "panel-fixture-secret",
+    upstreamHandler: async () => {
+      proxied += 1;
+    },
+  });
+  await mkdir(join(publicDir, "openui", "assets"), { recursive: true });
+  await writeFile(
+    join(publicDir, "openui", "panel.html"),
+    "<!doctype html><title>Panel</title>",
+  );
+  await writeFile(
+    join(publicDir, "openui", "assets", "panel.js"),
+    "globalThis.panel = true;",
+  );
+  const panel = await fetch(`${url}/openui/panel.html`);
+  assert.equal(panel.status, 200);
+  assert.match(
+    panel.headers.get("content-security-policy"),
+    /frame-ancestors 'self'/,
+  );
+  assert.match(
+    panel.headers.get("content-security-policy"),
+    /connect-src 'none'/,
+  );
+  assert.match(
+    panel.headers.get("content-security-policy"),
+    /worker-src blob:/,
+  );
+  assert.notEqual(panel.headers.get("x-frame-options"), "DENY");
+  const opaque = { origin: "null", "sec-fetch-site": "cross-site" };
+  const script = await fetch(`${url}/openui/assets/panel.js`, {
+    headers: opaque,
+  });
+  assert.equal(script.status, 200);
+  assert.equal(await script.text(), "globalThis.panel = true;");
+  for (const path of [
+    "/",
+    "/app.js",
+    "/api/conversations/desktop",
+    "/openui/assets/config.toml",
+  ]) {
+    const denied = await fetch(`${url}${path}`, { headers: opaque });
+    assert.equal(denied.status, 403, path);
+  }
+  const write = await fetch(`${url}/api/runs`, {
+    method: "POST",
+    headers: opaque,
+    body: "{}",
+  });
+  assert.equal(write.status, 403);
+  const foreign = await fetch(`${url}/openui/panel.html`, {
+    headers: {
+      origin: "https://foreign.example",
+      "sec-fetch-site": "cross-site",
+    },
+  });
+  assert.equal(foreign.status, 403);
+  assert.equal(proxied, 0, "opaque requests must never reach the signed proxy");
+});
+
 test("forwards exact body bytes and query while signing the backend pathname, then preserves status and response stream", async (t) => {
   const secret = "7365637265742d6b6579";
   let forwarded;

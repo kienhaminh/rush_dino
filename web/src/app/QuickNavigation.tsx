@@ -42,7 +42,7 @@ export function QuickNavigation({
   ];
   return (
     <Modal title="Search workspace" onClose={onClose}>
-      <Command>
+      <Command label="Search pages and projects">
         <CommandInput
           autoFocus
           aria-label="Search pages and projects"

@@ -2,7 +2,7 @@ use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{AppError, Result};
+use crate::{panel::PanelDocument, AppError, Result};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -29,6 +29,9 @@ pub enum RichContentBlock {
     Image {
         url: String,
         alt: Option<String>,
+    },
+    Openui {
+        panel: PanelDocument,
     },
     LinkButtons {
         items: Vec<LinkTarget>,
@@ -130,6 +133,7 @@ impl RichContent {
                 RichContentBlock::Image { url, .. } => {
                     validate_http_url(url)?;
                 }
+                RichContentBlock::Openui { panel } => panel.validate()?,
                 RichContentBlock::LinkButtons { items } => {
                     validate_link_targets(items, true)?;
                     if items.len() > 3 {
@@ -381,6 +385,7 @@ fn render_plain_text_block(block: &RichContentBlock) -> String {
             .as_ref()
             .map(|text| format!("{text}: {url}"))
             .unwrap_or_else(|| url.clone()),
+        RichContentBlock::Openui { panel } => panel.fallback_text.clone(),
         RichContentBlock::LinkButtons { items } => items
             .iter()
             .map(|item| format!("{}: {}", item.label, item.url))

@@ -416,7 +416,7 @@ export function ProcessesPage() {
       className="flex min-h-0 min-w-0 flex-1 flex-col"
       aria-label="Phase guide catalog"
     >
-      <div className="flex shrink-0 flex-wrap items-center gap-3 border-b p-4">
+      <div className="feature-page-header">
         <div className="mr-auto min-w-0">
           <h1 className="text-lg font-semibold">Phase guides</h1>
           <p className="text-sm text-muted-foreground">
@@ -435,7 +435,7 @@ export function ProcessesPage() {
         className="min-h-0 flex-1"
         viewportProps={{ tabIndex: 0, "aria-label": "Phase guide catalog" }}
       >
-        <div className="mx-auto w-full max-w-5xl space-y-4 p-4">
+        <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 p-4 md:p-6">
           {processes.isPending ? (
             <div
               className="flex items-center gap-2 py-6 text-sm text-muted-foreground"

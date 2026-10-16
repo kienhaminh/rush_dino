@@ -72,8 +72,9 @@ export function TeamActivityPage() {
     <ScrollArea
       className="min-h-0 flex-1 overflow-hidden"
       viewportProps={{
-        className: "flex min-h-0 flex-1 flex-col overflow-y-auto p-4 md:p-6",
-        render: <main />,
+        className: "page",
+        "aria-label": "Team Activity",
+        role: "region",
       }}
     >
       <div className="mb-5 flex flex-wrap items-end justify-between gap-4">

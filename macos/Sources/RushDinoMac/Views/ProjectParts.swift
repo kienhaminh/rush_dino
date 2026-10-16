@@ -30,6 +30,7 @@ private struct TabButton: View {
     let selected: Bool
     let action: () -> Void
     @State private var hovering = false
+    @FocusState private var focused: Bool
 
     var body: some View {
         Button(action: action) {
@@ -39,14 +40,16 @@ private struct TabButton: View {
                     Text("\(count)").foregroundStyle(Theme.textSubtle).fontWeight(.regular)
                 }
             }
-            .font(.system(size: 12.5, weight: .medium))
-            .foregroundStyle(selected || hovering ? Theme.text : Theme.textSubtle)
+            .font(.system(size: Theme.secondary, weight: selected ? .semibold : .medium))
+            .foregroundStyle(selected || hovering ? Theme.text : Theme.textMuted)
             .padding(.horizontal, 10)
             .frame(height: 28)
-            .background(selected ? Theme.selection : .clear, in: RoundedRectangle(cornerRadius: 7))
-            .contentShape(RoundedRectangle(cornerRadius: 7))
+            .background(selected ? Theme.selection : hovering ? Theme.hover : .clear, in: RoundedRectangle(cornerRadius: Theme.Radius.sm))
+            .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.sm))
         }
         .buttonStyle(.plain)
+        .focused($focused)
+        .focusRing(focused, radius: Theme.Radius.sm)
         .onHover { hovering = $0 }
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -92,8 +95,8 @@ struct HoverRow<Content: View>: View {
         let row = content
             .padding(.horizontal, 8)
             .padding(.vertical, 10)
-            .background(hovering && action != nil ? Theme.hover : .clear, in: RoundedRectangle(cornerRadius: 10))
-            .contentShape(RoundedRectangle(cornerRadius: 10))
+            .background(hovering && action != nil ? Theme.hover : .clear, in: RoundedRectangle(cornerRadius: Theme.Radius.sm))
+            .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.sm))
             .padding(.horizontal, -8)
             .onHover { hovering = $0 }
         if let action {
@@ -129,7 +132,7 @@ struct ChipLabel: View {
             .foregroundStyle(Theme.textMuted)
             .padding(.horizontal, 6)
             .frame(height: 18)
-            .background(Theme.fill, in: RoundedRectangle(cornerRadius: 5))
+            .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.Radius.sm))
     }
 }
 
@@ -137,17 +140,19 @@ struct ChipLabel: View {
 struct SearchPill: View {
     let prompt: String
     @Binding var text: String
+    @FocusState private var focused: Bool
 
     var body: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(Theme.textSubtle)
             TextField(prompt, text: $text)
                 .textFieldStyle(.plain)
-                .font(.system(size: 12.5))
+                .font(.system(size: Theme.secondary))
+                .focused($focused)
         }
         .padding(.horizontal, 10)
         .frame(width: 200, height: 28)
-        .background(Theme.fill, in: RoundedRectangle(cornerRadius: 7))
+        .fieldBox(focused: focused)
         .accessibilityLabel(prompt)
     }
 }
@@ -163,7 +168,7 @@ struct EmptyNote: View {
             Image(systemName: symbol)
                 .font(.system(size: 24, weight: .light))
                 .foregroundStyle(Theme.textSubtle)
-            Text(title).font(.system(size: 14, weight: .semibold))
+            Text(title).font(.system(size: Theme.headline, weight: .semibold)).accessibilityAddTraits(.isHeader)
             Text(message)
                 .font(.system(size: Theme.secondary))
                 .foregroundStyle(Theme.textMuted)
@@ -171,7 +176,7 @@ struct EmptyNote: View {
                 .frame(maxWidth: 380)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 56)
+        .padding(.vertical, 48)
     }
 }
 

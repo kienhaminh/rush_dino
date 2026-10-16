@@ -32,15 +32,14 @@ struct SegmentedControl<Value: Hashable>: View {
             }
         }
         .background {
-            RoundedRectangle(cornerRadius: metrics.radius - 1)
+            RoundedRectangle(cornerRadius: Theme.Radius.sm)
                 .fill(Theme.surface)
-                .overlay { RoundedRectangle(cornerRadius: metrics.radius - 1).strokeBorder(Theme.border) }
-                .shadow(color: .black.opacity(0.06), radius: 1, y: 1)
+                .overlay { RoundedRectangle(cornerRadius: Theme.Radius.sm).strokeBorder(Theme.border) }
                 .matchedGeometryEffect(id: selection, in: pill, isSource: false)
                 .opacity(isEnabled ? 1 : 0.45)
         }
         .padding(2)
-        .background(Theme.fill, in: RoundedRectangle(cornerRadius: metrics.radius + 1))
+        .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
         .animation(controlMotion(reduceMotion, 0.2), value: selection)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(label)
@@ -68,6 +67,7 @@ private struct SegmentBody: View {
     let metrics: ControlMetrics
 
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.isFocused) private var isFocused
     @State private var hovering = false
 
     var body: some View {
@@ -78,7 +78,9 @@ private struct SegmentBody: View {
             .foregroundStyle(selected || hovering ? Theme.text : Theme.textSubtle)
             .padding(.horizontal, metrics.padding - 2)
             .frame(maxWidth: .infinity, minHeight: metrics.height - 4)
-            .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.45)
+            .background(configuration.isPressed ? Theme.selection : hovering ? Theme.hover : .clear, in: RoundedRectangle(cornerRadius: Theme.Radius.sm))
+            .focusRing(isFocused, radius: Theme.Radius.sm)
+            .opacity(isEnabled ? 1 : 0.45)
             .contentShape(Rectangle())
             .onHover { hovering = $0 }
     }

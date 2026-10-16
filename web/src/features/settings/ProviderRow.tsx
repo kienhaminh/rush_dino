@@ -15,19 +15,18 @@ export function ProviderRow({
     mutationFn: () => settingsApi.verifyProfile(profile.id),
   });
   return (
-    <div className="flex flex-col gap-2 px-4 py-3">
+    <div className="provider-row flex flex-col gap-2 px-4 py-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           <strong className="text-sm font-medium">{profile.name}</strong>
-          <p className="truncate text-xs text-muted-foreground">
+          <p className="break-words text-xs text-muted-foreground">
             {profile.provider_kind} · {profile.default_model} ·{" "}
             {profile.auth_method}
           </p>
         </div>
         <div className="flex shrink-0 flex-wrap gap-2">
           <Button
-            className="h-7 px-2 text-xs"
-            size="sm"
+            size="xs"
             type="button"
             variant="outline"
             disabled={verification.isPending}
@@ -35,13 +34,7 @@ export function ProviderRow({
           >
             {verification.isPending ? "Checking catalog…" : "Check catalog"}
           </Button>
-          <Button
-            className="h-7 px-2 text-xs"
-            size="sm"
-            type="button"
-            variant="outline"
-            onClick={onEdit}
-          >
+          <Button size="xs" type="button" variant="outline" onClick={onEdit}>
             Edit
           </Button>
         </div>

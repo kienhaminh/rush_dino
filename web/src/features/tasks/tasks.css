@@ -6,30 +6,11 @@
   flex-direction: column;
 }
 .tasks-heading {
-  display: flex;
   flex: none;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 14px 24px 16px;
+  padding: 24px 24px 0;
 }
-.tasks-heading h1 {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 600;
-  letter-spacing: -0.4px;
-  line-height: 28px;
-}
-.tasks-heading-actions {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 8px;
-}
-.tasks-heading p {
-  margin-top: 3px;
-  color: var(--muted-foreground);
-  font-size: 13px;
+.tasks-heading .page-heading {
+  margin-bottom: 24px;
 }
 .tasks-toolbar {
   display: flex;
@@ -141,10 +122,10 @@
   background: var(--primary);
 }
 .task-column[data-tone="attention"] .task-column-dot {
-  background: var(--destructive);
+  background: var(--attention-fill);
 }
 .task-column[data-tone="done"] .task-column-dot {
-  background: var(--primary);
+  background: var(--success-fill);
 }
 .task-column-cards {
   display: flex;
@@ -249,7 +230,7 @@
   display: flex;
   align-items: flex-start;
   gap: 6px;
-  color: var(--destructive);
+  color: var(--attention);
   font-size: 12px;
   line-height: 17px;
 }
@@ -264,16 +245,23 @@
   flex-wrap: wrap;
   gap: 6px;
 }
+.task-state-badge[data-state="needs_attention"] {
+  color: var(--attention);
+  background: var(--attention-surface);
+}
+.task-state-badge[data-state="completed"] {
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 10%, transparent);
+}
 @media (max-width: 767px) {
   .tasks-heading {
-    align-items: flex-start;
-    padding: 12px 16px;
+    padding: 20px 16px 0;
   }
-  .tasks-heading p {
-    max-width: 200px;
+  .tasks-heading .page-heading {
+    margin-bottom: 16px;
   }
   .tasks-toolbar {
-    padding: 0 16px 14px;
+    padding: 0 16px 16px;
   }
   .tasks-board-label {
     display: none;
@@ -292,5 +280,26 @@
   .tasks-notice {
     margin-right: 16px;
     margin-left: 16px;
+  }
+}
+@media (max-width: 639px) {
+  .task-board {
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+    min-height: 0;
+    gap: 16px;
+  }
+  .task-column {
+    gap: 12px;
+    padding: 12px;
+  }
+  .task-column-heading {
+    position: static;
+  }
+  .task-column-empty {
+    padding: 12px 8px;
+  }
+  .task-card-topline {
+    flex-wrap: wrap;
   }
 }

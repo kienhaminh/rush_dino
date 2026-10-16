@@ -77,7 +77,7 @@ struct WorkflowHub: View {
             }
         }
         .frame(width: 448)
-        .popupSurface(radius: open ? 18 : 23)
+        .popupSurface(radius: Theme.Radius.lg)
     }
 
     private func count(_ item: WorkflowHubTab) -> String? {
@@ -720,7 +720,10 @@ struct WorkflowStatePill: View {
             .foregroundStyle(foreground)
             .padding(.horizontal, 8)
             .frame(height: 20)
-            .background(background, in: Capsule())
+            .background(state == .done ? .clear : background, in: Capsule())
+            .overlay {
+                if state == .done { Capsule().strokeBorder(Theme.success.opacity(0.45)) }
+            }
     }
 
     private var foreground: Color {
@@ -755,9 +758,19 @@ struct FlowRow<Content: View>: View {
 extension View {
     /// Floating popup: a `surface` card with a hairline and a soft shadow.
     func popupSurface(radius: CGFloat) -> some View {
-        background(Theme.surface, in: RoundedRectangle(cornerRadius: radius))
+        modifier(PopupSurface(radius: radius))
+    }
+}
+
+private struct PopupSurface: ViewModifier {
+    let radius: CGFloat
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        content
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: radius))
             .overlay(RoundedRectangle(cornerRadius: radius).strokeBorder(Theme.border))
             .clipShape(RoundedRectangle(cornerRadius: radius))
-            .shadow(color: .black.opacity(0.09), radius: 16, y: 6)
+            .shadow(color: colorScheme == .light ? Theme.text.opacity(0.07) : .clear, radius: 16, y: 4)
     }
 }

@@ -27,6 +27,7 @@ struct HerdMemberRow: View {
     let open: () -> Void
     let resume: () -> Void
     @State private var hovering = false
+    @FocusState private var focused: Bool
 
 
     var body: some View {
@@ -55,6 +56,7 @@ struct HerdMemberRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .focused($focused)
             .accessibilityLabel("Open \(agent.name)")
             if agent.health.autoPaused {
                 Button("Resume", action: resume)
@@ -66,6 +68,7 @@ struct HerdMemberRow: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .background(hovering ? Theme.hover : .clear)
+        .focusRing(focused, radius: Theme.Radius.md)
         .onHover { hovering = $0 }
     }
 }

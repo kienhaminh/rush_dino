@@ -1,4 +1,6 @@
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
+import { ContentLoading } from "@/components/AsyncContent";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useQuery } from "@tanstack/react-query";
 import { Link, Outlet, useLocation } from "react-router-dom";
 import { QuietIcon } from "@/components/QuietIcon";
@@ -100,6 +102,7 @@ function WorkspaceShell() {
     <SidebarMenuItem key={to}>
       <SidebarMenuButton
         isActive={active}
+        aria-current={active ? "page" : undefined}
         render={<Link to={to} onClick={() => setOpenMobile(false)} />}
       >
         <>
@@ -111,6 +114,16 @@ function WorkspaceShell() {
   );
   return (
     <>
+      <a
+        className="skip-to-content"
+        href="#workspace-content"
+        onClick={(event) => {
+          event.preventDefault();
+          document.getElementById("workspace-content")?.focus();
+        }}
+      >
+        Skip to content
+      </a>
       <Sidebar
         variant="inset"
         className="workspace-sidebar"
@@ -124,9 +137,9 @@ function WorkspaceShell() {
               onClick={() => setOpenMobile(false)}
             >
               <img className="size-[18px]" src="/app-icon.png" alt="" />
-              <span className="text-xs font-medium">RushDino</span>
+              <span className="workspace-wordmark">RushDino</span>
             </Link>
-            <SidebarTrigger aria-label="Collapse sidebar" />
+            <SidebarTrigger aria-label="Toggle sidebar" />
           </div>
         </SidebarHeader>
         <SidebarContent>
@@ -223,6 +236,16 @@ function WorkspaceShell() {
                 </SidebarGroupLabel>
                 <SidebarGroupContent>
                   <SidebarMenu>
+                    {projects.isPending ? (
+                      <li
+                        className="sidebar-project-loading"
+                        aria-label="Loading projects"
+                        role="status"
+                      >
+                        <Skeleton className="h-7 w-full" />
+                        <Skeleton className="h-7 w-3/4" />
+                      </li>
+                    ) : null}
                     {projects.data?.items.map((p) =>
                       nav(
                         `/projects/${encodeURIComponent(p.id)}`,
@@ -245,9 +268,15 @@ function WorkspaceShell() {
                       Unable to load · Retry
                     </Button>
                   ) : projects.data?.items.length === 0 ? (
-                    <p className="px-2 text-sm text-muted-foreground">
-                      No projects yet
-                    </p>
+                    <Button
+                      className="sidebar-create-project"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setCreating(true)}
+                    >
+                      <QuietIcon name="plus" data-icon="inline-start" />
+                      Create your first project
+                    </Button>
                   ) : null}
                 </SidebarGroupContent>
               </SidebarGroup>
@@ -289,7 +318,11 @@ function WorkspaceShell() {
           </SidebarMenu>
         </SidebarFooter>
       </Sidebar>
-      <SidebarInset className="min-w-0 overflow-hidden border-border md:border-l md:peer-data-[state=collapsed]:border-l-0">
+      <SidebarInset
+        id="workspace-content"
+        tabIndex={-1}
+        className="min-w-0 overflow-hidden border-border md:border-l md:peer-data-[state=collapsed]:border-l-0"
+      >
         {!isChat && (
           <header className="quiet-header flex shrink-0 items-center">
             <SidebarTrigger
@@ -357,16 +390,18 @@ function WorkspaceShell() {
           </header>
         )}
         {!isChat && <AutonomyBanner />}
-        <Outlet
-          context={
-            {
-              sidebarOpen: openMobile,
-              sidebarCollapsed: !open,
-              toggleSidebar,
-              setSidebarOpen: setOpenMobile,
-            } satisfies WorkspaceContext
-          }
-        />
+        <Suspense fallback={<ContentLoading />}>
+          <Outlet
+            context={
+              {
+                sidebarOpen: openMobile,
+                sidebarCollapsed: !open,
+                toggleSidebar,
+                setSidebarOpen: setOpenMobile,
+              } satisfies WorkspaceContext
+            }
+          />
+        </Suspense>
       </SidebarInset>
       {creating && <ProjectEditor onClose={() => setCreating(false)} />}
       {searching && (

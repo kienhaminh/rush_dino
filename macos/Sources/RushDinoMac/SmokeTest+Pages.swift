@@ -42,6 +42,21 @@ func renderPages() throws {
         }
         try snapshot(ControlsGallery().environment(\.colorScheme, scheme.colorScheme), appearance: scheme.appearance, size: nil,
                      to: output.appendingPathComponent("controls-\(scheme.name).png"))
+        let projectStore = try ProjectFixtures.store()
+        try snapshot(
+            NewProjectSheet(store: projectStore, isPresented: .constant(true))
+                .controlKit().environment(\.colorScheme, scheme.colorScheme),
+            appearance: scheme.appearance, size: nil,
+            to: output.appendingPathComponent("sheet-new-project-\(scheme.name).png")
+        )
+        if let project = projectStore.projects.first {
+            try snapshot(
+                EditProjectSheet(store: projectStore, project: project, isPresented: .constant(true))
+                    .controlKit().environment(\.colorScheme, scheme.colorScheme),
+                appearance: scheme.appearance, size: nil,
+                to: output.appendingPathComponent("sheet-edit-project-\(scheme.name).png")
+            )
+        }
     }
     try renderSeededScenes(output)
     try renderLabScenes(output)

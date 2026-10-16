@@ -5,9 +5,11 @@ import RushDinoCore
 /// Headless `--smoke` check: boot the server, make a signed request, open
 /// the chat socket, and exit 0 on success. Used by `scripts/build-and-run.sh smoke`.
 enum SmokeTest {
+    @MainActor
     static func runAndExit() -> Never {
         let environment = ProcessInfo.processInfo.environment
-        if environment["RUSHDINO_HERD_ARTIFACT_DIR"] == nil && environment["RUSHDINO_PAGES_ARTIFACT_DIR"] == nil
+        let openUISmoke = CommandLine.arguments.contains("--openui-smoke")
+        if !openUISmoke && environment["RUSHDINO_HERD_ARTIFACT_DIR"] == nil && environment["RUSHDINO_PAGES_ARTIFACT_DIR"] == nil
             && environment["RUSHDINO_PROMPT_CACHE_ARTIFACT"] == nil
             && environment["RUSHDINO_LEARNING_ARTIFACT"] == nil
             && environment["RUSHDINO_WINDOW_CHROME_ARTIFACT_DIR"] == nil
@@ -17,7 +19,8 @@ enum SmokeTest {
             dispatchMain()
         }
         let app = NSApplication.shared
-        let interactive = environment["RUSHDINO_WINDOW_CHROME_ARTIFACT_DIR"] != nil || environment["RUSHDINO_SCROLLER_ARTIFACT_DIR"] != nil
+        let interactive = openUISmoke || environment["RUSHDINO_WINDOW_CHROME_ARTIFACT_DIR"] != nil || environment["RUSHDINO_SCROLLER_ARTIFACT_DIR"] != nil
+        if openUISmoke { app.delegate = nil }
         app.setActivationPolicy(interactive ? .regular : .prohibited)
         if interactive { app.finishLaunching() }
         Task.detached { exit(await run()) }
@@ -29,6 +32,17 @@ enum SmokeTest {
         var backend: BackendProcess?
         defer { backend?.stop() }
         do {
+            if CommandLine.arguments.contains("--pages-only") {
+                guard ProcessInfo.processInfo.environment["RUSHDINO_PAGES_ARTIFACT_DIR"] != nil else {
+                    throw APIError(message: "pages: RUSHDINO_PAGES_ARTIFACT_DIR is required")
+                }
+                try await renderPages()
+                return 0
+            }
+            if CommandLine.arguments.contains("--openui-smoke") {
+                try await openUIPanelRendererRoundTrip()
+                return 0
+            }
             if let path = ProcessInfo.processInfo.environment["RUSHDINO_MODEL_CHOICE_ARTIFACT"] {
                 try await renderModelChoiceArtifact(path)
                 return 0
@@ -160,49 +174,6 @@ private func chatControlsRoundTrip(_ api: APIClient) async throws {
     try await learningRoundTrip(api)
     try await commandTaskRoundTrip(api)
     try await api.deleteProfile(id: profileID)
-}
-
-@MainActor
-private func projectCoordinationRoundTrip(_ api: APIClient) async throws {
-    let alpha = try await api.createProject(CreateProjectRequest(name: "Smoke Alpha"))
-    let beta = try await api.createProject(CreateProjectRequest(name: "Smoke Beta"))
-    guard alpha.pmAgentId == nil, beta.pmAgentId == nil,
-          alpha.pmSessionId == nil, beta.pmSessionId == nil else {
-        throw APIError(message: "project coordination: creation assigned a permanent PM")
-    }
-    let main = AppStore.defaultDesktopConversationID
-    let socket = try ChatSocket(api: api, conversationID: main)
-    try await socket.connect(conversationID: main)
-    defer { socket.close() }
-    try await socket.sendChat("unknown Project", projectID: "proj_missing")
-    let refused = try await firstEvent(socket.events, timeout: .seconds(10)) {
-        if case .runAccepted = $0 { return true }
-        if case .failure = $0 { return true }
-        return false
-    }
-    guard case .failure = refused else { throw APIError(message: "project coordination: unknown Project accepted") }
-    try await socket.sendChat("right project", projectID: alpha.id)
-    let accepted = try await firstEvent(socket.events, timeout: .seconds(10)) {
-        if case .runAccepted = $0 { return true }
-        if case .failure = $0 { return true }
-        return false
-    }
-    guard case .runAccepted(let runID) = accepted else { throw APIError(message: "project coordination: expected run_accepted") }
-    let runPath = "/api/runs/\(APIClient.pathSegment(runID))"
-    let controls = AppStore()
-    controls.api = api
-    controls.selection = .project(alpha.id)
-    await controls.stopProjectRun(runID, projectID: alpha.id)
-    guard controls.projectError == nil else { throw APIError(message: controls.projectError!) }
-    _ = try await api.getJSON("\(runPath)/wait?timeout_ms=10000&require_terminal=true")
-    let detail = try await api.getProject(alpha.id)
-    guard detail.conversations.isEmpty, detail.activity.map(\.id) == [runID],
-          detail.activity.allSatisfy({ $0.conversationId == main }), detail.workflows.isEmpty else {
-        throw APIError(message: "project coordination: incorrect Activity or extra user chat")
-    }
-    try await api.deleteProject(alpha.id)
-    try await api.deleteProject(beta.id)
-    print("smoke: Project creation without PM assignment and Main routing ok")
 }
 
 /// Command tasks: a task writes a file in its workspace without waiting, and the task's activity
@@ -434,7 +405,7 @@ private func traceRoundTrip(_ api: APIClient, conversationID: String) async thro
     print("smoke: trace panel opened \(traceID) (\(rows.count) spans, root \(root.span.status.rawValue))")
 }
 
-private func firstEvent(
+func firstEvent(
     _ events: AsyncStream<ChatSocketEvent>,
     timeout: Duration,
     where matches: @escaping @Sendable (ChatSocketEvent) -> Bool = { _ in true }

@@ -103,6 +103,7 @@ async function handleRequest(request, response, context) {
     request,
     expectedPort,
     context.developmentOrigins,
+    pathname,
   );
   if (!origin.ok) return sendText(response, origin.status, origin.message);
 
@@ -148,7 +149,14 @@ function splitTarget(target) {
     : { pathname: target.slice(0, queryAt), search: target.slice(queryAt) };
 }
 
-function validateBrowserRequest(request, port, developmentOrigins) {
+function isPanelAsset(pathname) {
+  return (
+    pathname === "/openui/panel.html" ||
+    /^\/openui\/assets\/[a-zA-Z0-9_.-]+\.(js|css)$/.test(pathname)
+  );
+}
+
+function validateBrowserRequest(request, port, developmentOrigins, pathname) {
   const match = /^(localhost|127\.0\.0\.1):(\d+)$/.exec(
     request.headers.host ?? "",
   );
@@ -160,6 +168,15 @@ function validateBrowserRequest(request, port, developmentOrigins) {
   const allowedOrigin =
     originHeader === requestOrigin ||
     (developmentOrigins !== null && developmentOrigins.includes(originHeader));
+
+  // Opaque sandbox frames can load only the public offline renderer assets.
+  // They never inherit the shell's authenticated API proxy access.
+  if (
+    isPanelAsset(pathname) &&
+    (request.method === "GET" || request.method === "HEAD") &&
+    (originHeader === undefined || originHeader === "null")
+  )
+    return { ok: true };
 
   const fetchSite = request.headers["sec-fetch-site"];
   if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") {
@@ -212,6 +229,13 @@ async function serveAsset(request, response, pathname, assetsRoot) {
     return sendText(response, 404, "Not Found");
 
   response.statusCode = 200;
+  if (pathname === "/openui/panel.html") {
+    response.setHeader(
+      "content-security-policy",
+      "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; worker-src blob:; img-src 'self' data:; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'",
+    );
+    response.setHeader("x-frame-options", "SAMEORIGIN");
+  }
   response.setHeader(
     "content-type",
     CONTENT_TYPES.get(extname(canonicalPath).toLowerCase()) ??

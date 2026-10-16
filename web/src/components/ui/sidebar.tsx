@@ -194,14 +194,16 @@ function Sidebar({
           )}
           style={
             {
-              "--sidebar-width": SIDEBAR_WIDTH_MOBILE,
+              "--sidebar-width": `min(${SIDEBAR_WIDTH_MOBILE}, calc(100vw - 32px))`,
             } as React.CSSProperties
           }
           side={side}
         >
           <SheetHeader className="sr-only">
-            <SheetTitle>Sidebar</SheetTitle>
-            <SheetDescription>Displays the mobile sidebar.</SheetDescription>
+            <SheetTitle>Workspace navigation</SheetTitle>
+            <SheetDescription>
+              Navigate your workspace, projects and settings.
+            </SheetDescription>
           </SheetHeader>
           <div className="flex h-full w-full flex-col">{children}</div>
         </SheetContent>

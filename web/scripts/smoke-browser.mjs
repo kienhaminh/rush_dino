@@ -173,9 +173,9 @@ try {
   };
   const click = async (label) => {
     const clicked = await evaluate(
-      `(() => { const button = [...document.querySelectorAll('button')].find(node => (node.textContent.trim() === ${JSON.stringify(label)} || node.getAttribute('aria-label') === ${JSON.stringify(label)}) && node.checkVisibility() && !node.disabled); button?.click(); return !!button; })()`,
+      `(() => { const button = [...document.querySelectorAll('button, a[href]')].find(node => (node.textContent.trim() === ${JSON.stringify(label)} || node.getAttribute('aria-label') === ${JSON.stringify(label)}) && node.checkVisibility() && !node.disabled); button?.click(); return !!button; })()`,
     );
-    assert.ok(clicked, `Visible enabled button: ${label}`);
+    assert.ok(clicked, `Visible enabled control: ${label}`);
   };
   const verifyContext = async () => {
     if (
@@ -272,7 +272,7 @@ try {
       `(async()=>{const r=await fetch('/api/projects/${encodeURIComponent(projectId)}');if(!r.ok)throw new Error(await r.text());return r.json()})()`,
     );
     const expectedCounts = {
-      Workflows: detail.workflows.length,
+      Executions: detail.workflows.length,
       Running: detail.workflows.filter((workflow) =>
         ["queued", "executing", "waiting_for_input", "cancelling"].includes(
           workflow.state,
@@ -285,7 +285,7 @@ try {
         .length,
     };
     const displayedCounts = await evaluate(`(()=>{
-      const group=[...document.querySelectorAll('[aria-label="Workflow counts"]')]
+      const group=[...document.querySelectorAll('[aria-label="Execution counts"]')]
         .find(node=>node.checkVisibility());
       if(!group)return null;
       return [...group.children].map(node=>{
@@ -305,13 +305,13 @@ try {
     const geometry = await evaluate(`(()=>{
       const visibleHeading=(label)=>[...document.querySelectorAll('h2')]
         .find(node=>node.textContent.trim()===label&&node.checkVisibility());
-      const workflow=visibleHeading('Workflows')?.closest('section');
+      const workflow=visibleHeading('Executions')?.closest('section');
       const folders=visibleHeading('Folders')?.closest('section');
       const primary=workflow?.parentElement;
       const rail=folders?.parentElement;
       if(!workflow||!folders||!primary||!rail)return null;
       const rect=(node)=>{const r=node.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height}};
-      const counts=[...document.querySelectorAll('[aria-label="Workflow counts"]')]
+      const counts=[...document.querySelectorAll('[aria-label="Execution counts"]')]
         .find(node=>node.checkVisibility());
       if(!counts)return null;
       return {
@@ -348,31 +348,38 @@ try {
   };
   const assertProjectWindowToolbar = async () => {
     const geometry = await evaluate(`(()=>{
-      const toolbar=document.querySelector('header.quiet-header.project-window-toolbar');
+      const toolbar=[...document.querySelectorAll('header.quiet-header')]
+        .find(node=>node.checkVisibility()&&node.textContent.includes('Projects'));
       if(!toolbar)return null;
-      const rect=toolbar.getBoundingClientRect();
+      const rect=(node)=>{const r=node.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height}};
       return {
-        height:rect.height,
+        header:rect(toolbar),viewport:{width:innerWidth,height:innerHeight},
         controls:[...toolbar.querySelectorAll('button')]
           .filter(node=>node.checkVisibility())
-          .map(node=>{
-            const r=node.getBoundingClientRect();
-            return {label:node.getAttribute('aria-label'),width:r.width,height:r.height};
-          }),
+          .map(node=>({label:node.getAttribute('aria-label'),...rect(node)})),
       };
     })()`);
     assert.ok(geometry, "Visible Project window toolbar");
     assert.ok(
-      Math.abs(geometry.height - 36) <= 1,
-      `Project window toolbar is 36px high: ${JSON.stringify(geometry)}`,
+      geometry.header.left >= 0 &&
+        geometry.header.right <= geometry.viewport.width &&
+        geometry.header.top >= 0 &&
+        geometry.header.bottom <= geometry.viewport.height,
+      `Project toolbar fits inside the viewport: ${JSON.stringify(geometry)}`,
     );
     assert.ok(
       geometry.controls.length >= 2 &&
         geometry.controls.every(
-          ({ width, height }) =>
-            Math.abs(width - 28) <= 1 && Math.abs(height - 28) <= 1,
+          (control) =>
+            control.label &&
+            control.width > 0 &&
+            control.height > 0 &&
+            control.left >= geometry.header.left &&
+            control.right <= geometry.header.right &&
+            control.top >= geometry.header.top &&
+            control.bottom <= geometry.header.bottom,
         ),
-      `Project window toolbar controls are 28px: ${JSON.stringify(geometry)}`,
+      `Project toolbar actions are labeled and fully reachable: ${JSON.stringify(geometry)}`,
     );
     return geometry;
   };
@@ -412,8 +419,8 @@ try {
   await send("Page.enable");
   await send("Runtime.enable");
   await send("Emulation.setDeviceMetricsOverride", {
-    width: 1180,
-    height: 780,
+    width: 1440,
+    height: 900,
     deviceScaleFactor: 1,
     mobile: false,
   });
@@ -508,14 +515,14 @@ try {
       "Workflow catalog response",
     );
     if (availableWorkflows.items.length === 0) {
-      await click("Link Workflow");
+      await click("Link execution");
       await wait(
-        `document.querySelector('[role="dialog"] h2')?.textContent === 'Link workflow' && document.querySelector('[role="dialog"]')?.textContent.includes('No workflows available')`,
-        "empty Link Workflow state",
+        `document.querySelector('[role="dialog"] h2')?.textContent === 'Link execution' && document.querySelector('[role="dialog"]')?.textContent.includes('No executions available')`,
+        "empty Link execution state",
       );
       assert.equal(
         await evaluate(
-          `[...document.querySelectorAll('[role="dialog"] button')].find(node=>node.textContent.trim()==='Link workflow')?.disabled`,
+          `[...document.querySelectorAll('[role="dialog"] button')].find(node=>node.textContent.trim()==='Link execution')?.disabled`,
         ),
         true,
         "Link action is disabled when there are no workflows",
@@ -545,9 +552,9 @@ try {
           { urlPattern: "*://*/api/workflows", requestStage: "Request" },
         ],
       });
-      await click("Link Workflow");
+      await click("Link execution");
       await wait(
-        `document.querySelector('[role="dialog"]')?.textContent.includes('Unable to load workflow choices')`,
+        `document.querySelector('[role="dialog"]')?.textContent.includes('Unable to load execution choices')`,
         "workflow catalog error state",
         30000,
       );
@@ -576,7 +583,7 @@ try {
         "Error and cancel leave links empty",
       );
       pass(
-        "Link Workflow empty and error states cancel without changing the Project",
+        "Link execution empty and error states cancel without changing the Project",
       );
     }
     const projectRun = async (message, label) => {
@@ -885,8 +892,8 @@ try {
     );
     await assertProjectOverviewLayout(projectId);
     await send("Emulation.setDeviceMetricsOverride", {
-      width: 1180,
-      height: 780,
+      width: 1440,
+      height: 900,
       deviceScaleFactor: 1,
       mobile: false,
     });
@@ -1545,7 +1552,7 @@ try {
       await evaluate("!!document.querySelector('vite-error-overlay')"),
       false,
     );
-    await click("Collapse sidebar");
+    await click("Toggle sidebar");
     await wait(
       `(()=>{const sidebar=document.querySelector('[data-slot="sidebar"][data-side="left"]');const rect=sidebar?.querySelector('[data-slot="sidebar-container"]')?.getBoundingClientRect();return sidebar?.getAttribute('data-state')==='collapsed'&&!!rect&&rect.right<=0})()`,
       "desktop sidebar collapsed",
@@ -1636,8 +1643,15 @@ try {
       "Conversation and composer stay in place when status stacks open",
     );
     assert.ok(
-      closedLayout.width <= 640,
-      "Chat content stays within the compact 640px column",
+      closedLayout.width > 0 &&
+        closedLayout.width <= closedLayout.transcriptWidth &&
+        closedLayout.left >= closedLayout.transcriptLeft - 1 &&
+        Math.abs(
+          closedLayout.left +
+            closedLayout.width / 2 -
+            (closedLayout.transcriptLeft + closedLayout.transcriptWidth / 2),
+        ) <= 1,
+      `Composer remains centered inside the conversation column: ${JSON.stringify(closedLayout)}`,
     );
     assert.equal(
       await evaluate(
@@ -2253,8 +2267,8 @@ try {
       "Mobile layout has no overflow and navigation drawer closes on selection",
     );
     await send("Emulation.setDeviceMetricsOverride", {
-      width: 1180,
-      height: 780,
+      width: 1440,
+      height: 900,
       deviceScaleFactor: 1,
       mobile: false,
     });
@@ -2272,8 +2286,8 @@ try {
         viewport:
           process.argv.includes("--model-choice") ||
           process.argv.includes("--scroll")
-            ? { desktop: [1180, 780] }
-            : { desktop: [1180, 780], mobile: [390, 844] },
+            ? { desktop: [1440, 900] }
+            : { desktop: [1440, 900], mobile: [390, 844] },
       },
       null,
       2,

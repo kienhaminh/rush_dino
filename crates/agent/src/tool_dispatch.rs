@@ -11,8 +11,10 @@ use rushdino_security::{taint::TaintLevel, validation::scan_prompt_injection};
 use tokio::sync::mpsc;
 
 use crate::{
-    react_loop::StreamingEvent, react_loop_guard::TurnGuard, tool_registry::ToolRegistry,
-    tools::workflow::with_tool_call_id,
+    react_loop::StreamingEvent,
+    react_loop_guard::TurnGuard,
+    tool_registry::ToolRegistry,
+    tools::{present_message::PresentMessageResult, workflow::with_tool_call_id},
 };
 
 /// Timing data for a single tool execution, returned from the react loop for persistence.
@@ -121,6 +123,7 @@ pub(crate) async fn dispatch_tool_calls(
                             "invalid_arguments",
                             false,
                         )),
+                        None,
                     );
                 }
 
@@ -158,6 +161,7 @@ pub(crate) async fn dispatch_tool_calls(
                     true,
                     0i64,
                     Some(crate::tool_call_metrics::ToolFailure::new("security_block", true)),
+                    None,
                 );
                     if let Some(event_tx) = event_tx.as_ref() {
                         let _ = event_tx
@@ -231,24 +235,50 @@ pub(crate) async fn dispatch_tool_calls(
                         }
                     };
                     let duration_ms = start.elapsed().as_millis() as i64;
+                    let (call, mut output, mut is_error, mut failure) = result;
+                    let mut presented = None;
+                    if !is_error && call.name == "message" {
+                        match PresentMessageResult::decode(&output) {
+                            Ok(Some(envelope)) => {
+                                output = envelope.output;
+                                presented = Some(envelope.rich_content);
+                            }
+                            Ok(None) => {
+                                if let Ok(rich_content) =
+                                    RichContent::from_tool_value(&call.arguments)
+                                {
+                                    presented = Some(rich_content);
+                                }
+                            }
+                            Err(error) => {
+                                tracing::error!(%error, "message tool returned an invalid presentation result");
+                                output = "message presentation could not be validated".to_owned();
+                                is_error = true;
+                                failure = Some(crate::tool_call_metrics::ToolFailure::new(
+                                    "invalid_arguments",
+                                    false,
+                                ));
+                            }
+                        }
+                    }
                     tracing::info!(
-                        tool = %result.0.name,
-                        is_error = result.2,
+                        tool = %call.name,
+                        is_error = is_error,
                         duration_ms = duration_ms,
-                        result = %result.1.chars().take(200).collect::<String>(),
+                        result = %output.chars().take(200).collect::<String>(),
                         "tool call finished"
                     );
                     if let Some(event_tx) = event_tx.as_ref() {
                         let _ = event_tx
                             .send(StreamingEvent::ToolEnd {
-                                tool_call_id: result.0.id.clone(),
-                                tool_name: result.0.name.clone(),
-                                result: result.1.clone(),
-                                is_error: result.2,
+                                tool_call_id: call.id.clone(),
+                                tool_name: call.name.clone(),
+                                result: output.clone(),
+                                is_error,
                             })
                             .await;
                     }
-                    (result.0, result.1, result.2, duration_ms, result.3)
+                    (call, output, is_error, duration_ms, failure, presented)
                 } else {
                     tracing::warn!(tool = %call.name, "tool call failed: tool not found");
                     let kind = if registry.is_disabled(&call.name) {
@@ -265,6 +295,7 @@ pub(crate) async fn dispatch_tool_calls(
                             kind,
                             kind == "disabled_tool",
                         )),
+                        None,
                     );
                     if let Some(event_tx) = event_tx.as_ref() {
                         let _ = event_tx
@@ -295,6 +326,7 @@ pub(crate) async fn dispatch_tool_calls(
                 outcome.3,
                 kind,
                 invocation_id,
+                outcome.5,
             )
         }
     });
@@ -356,12 +388,12 @@ pub(crate) async fn dispatch_tool_calls(
     }
 
     // Append normally executed tool results.
-    for (call, output, is_error, duration_ms, kind, invocation_id) in
+    for (call, output, is_error, duration_ms, kind, invocation_id, presented) in
         crate::tracing::scope::within(trace, run_in_call_order(futures, concurrency_safe)).await
     {
         let kind = kind.filter(|_| is_error);
         if !is_error && call.name == "message" {
-            if let Ok(rich_content) = RichContent::from_tool_value(&call.arguments) {
+            if let Some(rich_content) = presented {
                 presented_content = Some(rich_content);
             }
         }

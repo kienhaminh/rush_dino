@@ -200,6 +200,8 @@ export function WorkflowGraph({
   ]);
   const minimumZoom = Math.min(minimumZoomLimit, fit);
   const scale = zoom ?? fit;
+  const worldOffsetX = (availableWidth - world.width * scale) / 2;
+  const worldOffsetY = (availableHeight - world.height * scale) / 2;
   const counts = useMemo(() => {
     const result = new Map<NodeStatus, number>();
     for (const node of world.nodes)
@@ -210,13 +212,19 @@ export function WorkflowGraph({
   useEffect(() => {
     const element = canvasRef.current;
     if (!element) return;
+    let lastWidth = 0;
+    let lastHeight = 0;
     const observer = new ResizeObserver((entries) => {
       const entry = entries[0];
-      if (entry)
-        setViewport({
-          width: entry.contentRect.width,
-          height: entry.contentRect.height,
-        });
+      if (!entry) return;
+      const { width, height } = entry.contentRect;
+      if (width === lastWidth && height === lastHeight) return;
+      lastWidth = width;
+      lastHeight = height;
+      setViewport({ width, height });
+      setZoom(null);
+      setPan({ x: 0, y: 0 });
+      dragRef.current = null;
     });
     observer.observe(element);
     return () => observer.disconnect();
@@ -315,8 +323,8 @@ export function WorkflowGraph({
               width: world.width,
               height: world.height,
               transform: `translate(${pan.x}px, ${pan.y}px) scale(${scale})`,
-              left: graphPadding.left,
-              top: graphPadding.top,
+              left: graphPadding.left + worldOffsetX,
+              top: graphPadding.top + worldOffsetY,
             }}
           >
             <svg

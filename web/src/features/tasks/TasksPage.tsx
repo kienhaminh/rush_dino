@@ -1,6 +1,8 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
+import { PageHeading } from "@/components/PageHeading";
+import { ContentLoading } from "@/components/AsyncContent";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -77,7 +79,7 @@ function stateVariant(
   state: TaskState,
 ): "default" | "secondary" | "outline" | "destructive" {
   if (state === "completed") return "secondary";
-  if (state === "needs_attention") return "destructive";
+  if (state === "needs_attention") return "secondary";
   if (state === "planning" || state === "running") return "default";
   return "outline";
 }
@@ -193,16 +195,17 @@ export function TasksPage() {
   return (
     <section className="tasks-page" aria-label="Tasks">
       <div className="tasks-heading">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <h1>Tasks</h1>
-            {tasks.data ? (
-              <Badge variant="secondary">{items.length}</Badge>
-            ) : null}
-          </div>
-          <p>Manage work from request to completion.</p>
-        </div>
-        <div className="tasks-heading-actions">
+        <PageHeading
+          title={
+            <span className="flex items-center gap-2">
+              Tasks
+              {tasks.data ? (
+                <Badge variant="secondary">{items.length}</Badge>
+              ) : null}
+            </span>
+          }
+          subtitle="Manage work from request to completion."
+        >
           <Button
             variant="outline"
             nativeButton={false}
@@ -211,9 +214,10 @@ export function TasksPage() {
             Phase guides
           </Button>
           <Button disabled={!canCreate} onClick={() => setEditing("new")}>
-            <PlusIcon data-icon="inline-start" /> New task
+            <PlusIcon data-icon="inline-start" />
+            New task
           </Button>
-        </div>
+        </PageHeading>
       </div>
       <div className="tasks-toolbar">
         <span className="tasks-board-label">
@@ -299,7 +303,7 @@ export function TasksPage() {
       ) : null}
       {tasks.isPending || (!assignmentsReady && !loadingError) ? (
         <div className="tasks-loading" role="status">
-          <Spinner /> Loading tasks…
+          <ContentLoading label="Loading tasks…" />
         </div>
       ) : !tasks.error && visibleTasks.length === 0 ? (
         <Empty className="tasks-empty">
@@ -319,7 +323,11 @@ export function TasksPage() {
                 Clear filters
               </Button>
             ) : (
-              <Button disabled={!canCreate} onClick={() => setEditing("new")}>
+              <Button
+                variant="outline"
+                disabled={!canCreate}
+                onClick={() => setEditing("new")}
+              >
                 Create task
               </Button>
             )}
@@ -437,7 +445,11 @@ function TaskCard({
               </span>
               <span className="truncate">{projectName}</span>
             </span>
-            <Badge variant={stateVariant(task.state)}>
+            <Badge
+              variant={stateVariant(task.state)}
+              className="task-state-badge"
+              data-state={task.state}
+            >
               {stateLabel(task.state)}
             </Badge>
           </div>
@@ -509,6 +521,7 @@ function TaskCard({
                 </Button>
                 <Button
                   size="xs"
+                  variant="outline"
                   disabled={busy}
                   onClick={() => onCommand("start")}
                 >
@@ -519,6 +532,7 @@ function TaskCard({
             {task.state === "needs_attention" ? (
               <Button
                 size="xs"
+                variant="outline"
                 disabled={busy}
                 onClick={() => onCommand("resume")}
               >

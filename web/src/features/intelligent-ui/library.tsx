@@ -1,0 +1,356 @@
+import { createContext, useContext, useId, type ReactNode } from "react";
+import {
+  createLibrary,
+  defineAction,
+  defineComponent,
+  useStateField,
+  useTriggerAction,
+} from "@openuidev/react-lang";
+import { z } from "zod/v4";
+import { Table2Icon } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Empty,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+  EmptyDescription,
+} from "@/components/ui/empty";
+import {
+  Field,
+  FieldContent,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field";
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from "@/components/ui/native-select";
+import {
+  Table,
+  TableBody,
+  TableCaption,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import type { PanelAction, PanelBinding, PanelDocument } from "./types";
+import { panelActionRegistry, panelRegistry } from "./registry";
+
+type PanelRuntime = { panel: PanelDocument };
+const PanelRuntimeContext = createContext<PanelRuntime | null>(null);
+
+export function PanelRuntimeProvider({
+  panel,
+  children,
+}: {
+  panel: PanelDocument;
+  children: ReactNode;
+}) {
+  return (
+    <PanelRuntimeContext.Provider value={{ panel }}>
+      {children}
+    </PanelRuntimeContext.Provider>
+  );
+}
+
+function usePanelRuntime(): PanelRuntime {
+  const runtime = useContext(PanelRuntimeContext);
+  if (!runtime) throw new Error("Panel renderer context is unavailable");
+  return runtime;
+}
+
+function bindingFor(panel: PanelDocument, name: string): PanelBinding {
+  const binding = panel.dataBindings[name];
+  if (!binding) throw new Error("Panel refers to a missing data binding");
+  return binding;
+}
+
+function actionFor(panel: PanelDocument, bindingName: string, rowId: string) {
+  return panel.actions.find(
+    (action) => action.id === `${bindingName}:${rowId}`,
+  );
+}
+
+const Panel = defineComponent({
+  name: panelRegistry.Panel.name,
+  description: panelRegistry.Panel.description,
+  props: z.object({
+    children: z.array(
+      z.union([
+        z.lazy(() => Text.ref),
+        z.lazy(() => Metrics.ref),
+        z.lazy(() => DataTable.ref),
+        z.lazy(() => BarChart.ref),
+        z.lazy(() => Checklist.ref),
+      ]),
+    ),
+  }),
+  component: ({ props, renderNode }) => (
+    <article className="panel-content">
+      <h1 className="sr-only">Interactive snapshot</h1>
+      {renderNode(props.children)}
+    </article>
+  ),
+});
+
+const Text = defineComponent({
+  name: panelRegistry.Text.name,
+  description: panelRegistry.Text.description,
+  props: z.object({ text: z.string() }),
+  component: ({ props }) => <p className="panel-text">{props.text}</p>,
+});
+
+function MetricsView({ props }: { props: { dataRef: string } }) {
+  const { panel } = usePanelRuntime();
+  const binding = bindingFor(panel, props.dataRef);
+  return (
+    <section className="panel-section" aria-label={`${binding.title} summary`}>
+      <h2>{binding.title}</h2>
+      {binding.counts.length ? (
+        <dl className="panel-metrics">
+          {binding.counts.map((count) => (
+            <div key={count.label}>
+              <dt>{count.label}</dt>
+              <dd>{count.value}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
+        <p className="panel-muted">No snapshot counts are available.</p>
+      )}
+    </section>
+  );
+}
+
+const Metrics = defineComponent({
+  name: panelRegistry.Metrics.name,
+  description: panelRegistry.Metrics.description,
+  props: z.object({ dataRef: z.string() }),
+  component: MetricsView,
+});
+
+const OpenEntity = defineAction({
+  name: panelActionRegistry.OpenEntity.name,
+  description: panelActionRegistry.OpenEntity.description,
+  params: z.object({ actionId: z.string() }),
+});
+
+function OpenRowButton({ action }: { action: PanelAction | undefined }) {
+  const trigger = useTriggerAction();
+  if (!action) return null;
+  return (
+    <Button
+      className="panel-open-button"
+      variant="outline"
+      size="sm"
+      type="button"
+      aria-label={`Open ${action.label}`}
+      onClick={() =>
+        void trigger(action.label, undefined, {
+          steps: [
+            {
+              type: "custom_action",
+              name: "OpenEntity",
+              params: { actionId: action.id },
+            },
+          ],
+        })
+      }
+    >
+      Open
+    </Button>
+  );
+}
+
+const DataTable = defineComponent({
+  name: panelRegistry.DataTable.name,
+  description: panelRegistry.DataTable.description,
+  props: z.object({ dataRef: z.string() }),
+  component: function DataTableView({ props }) {
+    const { panel } = usePanelRuntime();
+    const controlId = useId();
+    const binding = bindingFor(panel, props.dataRef);
+    const filter = useStateField<string>("$filter", "all");
+    const sort = useStateField<"name" | "status">("$sort", "name");
+    const statuses = Array.from(
+      new Set(
+        Object.values(panel.dataBindings).flatMap((item) =>
+          item.rows.map((row) => row.status),
+        ),
+      ),
+    );
+    const visibleRows = [...binding.rows]
+      .filter((row) => filter.value === "all" || row.status === filter.value)
+      .sort((left, right) =>
+        (sort.value === "status" ? left.status : left.label).localeCompare(
+          sort.value === "status" ? right.status : right.label,
+        ),
+      );
+    return (
+      <section className="panel-section">
+        <div className="panel-section-heading">
+          <h2>{binding.title}</h2>
+          <Badge variant="secondary">{visibleRows.length} shown</Badge>
+        </div>
+        <FieldGroup className="panel-controls">
+          <Field>
+            <FieldLabel htmlFor={`${controlId}-filter`}>
+              Filter status
+            </FieldLabel>
+            <NativeSelect
+              id={`${controlId}-filter`}
+              aria-label={`Filter ${binding.title} by status`}
+              value={filter.value ?? "all"}
+              onChange={(event) => filter.setValue(event.currentTarget.value)}
+            >
+              <NativeSelectOption value="all">All statuses</NativeSelectOption>
+              {statuses.map((status) => (
+                <NativeSelectOption key={status} value={status}>
+                  {status}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+          </Field>
+          <Field>
+            <FieldLabel htmlFor={`${controlId}-sort`}>Sort by</FieldLabel>
+            <NativeSelect
+              id={`${controlId}-sort`}
+              aria-label={`Sort ${binding.title}`}
+              value={sort.value ?? "name"}
+              onChange={(event) =>
+                sort.setValue(event.currentTarget.value as "name" | "status")
+              }
+            >
+              <NativeSelectOption value="name">Name</NativeSelectOption>
+              <NativeSelectOption value="status">Status</NativeSelectOption>
+            </NativeSelect>
+          </Field>
+        </FieldGroup>
+        {visibleRows.length ? (
+          <div className="panel-table-wrap">
+            <Table>
+              <TableCaption className="sr-only">{binding.title}</TableCaption>
+              <TableHeader>
+                <TableRow>
+                  <TableHead scope="col">Name</TableHead>
+                  <TableHead scope="col">Status</TableHead>
+                  <TableHead scope="col">
+                    <span className="sr-only">Action</span>
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {visibleRows.map((row) => (
+                  <TableRow key={row.id}>
+                    <TableHead scope="row">{row.label}</TableHead>
+                    <TableCell>{row.status}</TableCell>
+                    <TableCell>
+                      <OpenRowButton
+                        action={actionFor(panel, props.dataRef, row.id)}
+                      />
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        ) : (
+          <Empty className="panel-empty">
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <Table2Icon />
+              </EmptyMedia>
+              <EmptyTitle>No matching rows</EmptyTitle>
+              <EmptyDescription>
+                {binding.rows.length
+                  ? "Choose All statuses to see every item in this snapshot."
+                  : "This snapshot does not contain any items."}
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        )}
+      </section>
+    );
+  },
+});
+
+function BarChartView({ props }: { props: { dataRef: string } }) {
+  const { panel } = usePanelRuntime();
+  const binding = bindingFor(panel, props.dataRef);
+  const maximum = Math.max(1, ...binding.counts.map((count) => count.value));
+  return (
+    <section className="panel-section">
+      <h2>{binding.title} counts</h2>
+      {binding.counts.length ? (
+        <ul className="panel-bars">
+          {binding.counts.map((count) => (
+            <li key={count.label}>
+              <div className="panel-bar-label">
+                <span>{count.label}</span>
+                <strong>{count.value}</strong>
+              </div>
+              <progress
+                aria-label={`${count.label}: ${count.value}`}
+                max={maximum}
+                value={count.value}
+              />
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="panel-muted">No snapshot counts are available.</p>
+      )}
+    </section>
+  );
+}
+
+const BarChart = defineComponent({
+  name: panelRegistry.BarChart.name,
+  description: panelRegistry.BarChart.description,
+  props: z.object({ dataRef: z.string() }),
+  component: BarChartView,
+});
+
+const Checklist = defineComponent({
+  name: panelRegistry.Checklist.name,
+  description: panelRegistry.Checklist.description,
+  props: z.object({}),
+  component: function ChecklistView() {
+    const reviewed = useStateField<boolean>("$reviewed", false);
+    const reviewId = useId();
+    return (
+      <section className="panel-section">
+        <h2>Review</h2>
+        <FieldGroup>
+          <Field orientation="horizontal" className="panel-checklist">
+            <Checkbox
+              id={reviewId}
+              checked={reviewed.value ?? false}
+              onCheckedChange={(checked) => reviewed.setValue(checked)}
+            />
+            <FieldContent>
+              <FieldLabel htmlFor={reviewId}>
+                I reviewed this snapshot
+              </FieldLabel>
+              <FieldDescription>
+                Saved for this panel. Project work stays unchanged.
+              </FieldDescription>
+            </FieldContent>
+          </Field>
+        </FieldGroup>
+      </section>
+    );
+  },
+});
+
+export const library = createLibrary({
+  id: "rushdino",
+  root: "Panel",
+  components: [Panel, Text, Metrics, DataTable, BarChart, Checklist],
+  actions: [OpenEntity],
+});

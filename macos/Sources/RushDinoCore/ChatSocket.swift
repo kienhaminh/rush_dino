@@ -4,7 +4,7 @@ import Foundation
 public enum ChatSocketEvent: Sendable, Equatable {
     case runAccepted(runId: String)
     case chunk(delta: String, runId: String?)
-    case completed(content: String?, runId: String?)
+    case completed(message: ChatMessage?, runId: String?)
     /// The live assistant reply restarted; drop the partial text.
     case reset
     case tool(ToolStep, runId: String?)
@@ -150,10 +150,13 @@ public final class ChatSocket: @unchecked Sendable {
         case "chat_chunk":
             return .chunk(delta: payload["delta"]?.stringValue ?? "", runId: runId)
         case "assistant_message":
-            return .completed(
-                content: RichContent.markdown(of: payload["rich_content"]) ?? payload["content"]?.stringValue,
-                runId: runId
-            )
+            var frame = payload.objectValue ?? [:]
+            frame["role"] = .string(ChatRole.assistant.rawValue)
+            if let messageID = payload["message_id"] { frame["id"] = messageID }
+            let data = try? JSONEncoder().encode(JSONValue.object(frame))
+            var message = data.flatMap { try? JSONDecoder().decode(ChatMessage.self, from: $0) }
+            if payload["message_id"] == nil { message?.id = "" }
+            return .completed(message: message, runId: runId)
         case "assistant_reset":
             return .reset
         case "tool_start":

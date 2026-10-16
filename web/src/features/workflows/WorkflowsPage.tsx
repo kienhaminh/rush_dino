@@ -5,8 +5,6 @@ import {
   AlertCircle,
   Bot,
   Check,
-  ChevronDown,
-  ChevronUp,
   Clock3,
   GitBranch,
   Pause,
@@ -21,9 +19,11 @@ import {
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { PageHeading } from "@/components/PageHeading";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Empty,
+  EmptyContent,
   EmptyDescription,
   EmptyHeader,
   EmptyMedia,
@@ -31,7 +31,6 @@ import {
 } from "@/components/ui/empty";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Dialog,
   DialogContent,
@@ -63,11 +62,9 @@ import {
 import type { NodeStatus } from "./WorkflowGraph";
 import { NodeKindMark, NodeStatusIcon, WorkflowGraph } from "./WorkflowGraph";
 import { nodeTitle, statusLabel } from "./workflow-node-model";
-import { WorkflowPopup } from "./WorkflowPopup";
+import { WorkflowInspector, type HubTab } from "./WorkflowInspector";
 import { formatUsd } from "../../lib/usd";
 import "./workflows.css";
-
-type HubTab = "workflows" | "node" | "criteria";
 
 function prettyStatus(state: string) {
   const labels: Record<string, string> = {
@@ -452,25 +449,31 @@ function NodePanel({
       : node.timeoutSeconds % 60 === 0
         ? `${node.timeoutSeconds / 60} min`
         : `${node.timeoutSeconds} sec`;
-  const assignmentState =
-    status === "running"
-      ? `Working${duration ? ` · ${duration}` : ""}`
-      : status === "succeeded"
-        ? `Completed${duration ? ` · ${duration}` : ""}`
-        : statusLabel(status);
   return (
     <div className="workflow-node-panel">
       <div className="workflow-node-panel-heading">
         <NodeStatusIcon status={status} />
         <h3 title={node.id}>{nodeTitle(node)}</h3>
         <span className={`workflow-pill ${status}`}>{statusLabel(status)}</span>
-        <span
-          className="workflow-node-attempt"
-          title={`Time limit: up to ${timeLimit}`}
-        >
-          Attempt {attempt?.ordinal ?? 0} of {node.maxAttempts}
-        </span>
       </div>
+      <dl className="workflow-node-metadata">
+        <div>
+          <dt>Attempt</dt>
+          <dd>
+            {attempt?.ordinal ?? 0} of {node.maxAttempts}
+          </dd>
+        </div>
+        <div>
+          <dt>Time limit</dt>
+          <dd>{timeLimit}</dd>
+        </div>
+        {duration ? (
+          <div>
+            <dt>Duration</dt>
+            <dd>{duration}</dd>
+          </div>
+        ) : null}
+      </dl>
       <div className="workflow-node-assignment">
         <NodeKindMark node={node} />
         <div>
@@ -493,11 +496,6 @@ function NodePanel({
                 : "Assigned to this step"}
           </span>
         </div>
-        <span
-          className={`workflow-node-assignment-state${status === "running" ? " active" : ""}`}
-        >
-          {assignmentState}
-        </span>
       </div>
       {status === "waiting" ? (
         <div className="workflow-askbox" role="status">
@@ -508,7 +506,12 @@ function NodePanel({
           </span>
         </div>
       ) : null}
-      {node.instructions ? <NodeInstructions text={node.instructions} /> : null}
+      {node.instructions ? (
+        <section className="workflow-node-instruction-section">
+          <h4>Instructions</h4>
+          <NodeInstructions key={node.id} text={node.instructions} />
+        </section>
+      ) : null}
       {node.covers.length ? (
         <div className="workflow-chip-row">
           <span className="workflow-chip-label">Covers</span>
@@ -1225,7 +1228,11 @@ export function WorkflowsPage() {
       );
     }
     return (
-      <main className="workflow-empty-page">
+      <section className="workflow-empty-page" aria-label="Workflows">
+        <PageHeading
+          title="Workflows"
+          subtitle="Follow the steps, handoffs and results of your executions."
+        />
         {list.isPending ? (
           <div className="workflow-list-state" role="status">
             <Spinner /> Loading Workflow…
@@ -1251,19 +1258,34 @@ export function WorkflowsPage() {
               <EmptyMedia variant="icon">
                 <WorkflowIcon />
               </EmptyMedia>
-              <EmptyTitle>No Workflows yet.</EmptyTitle>
+              <EmptyTitle>
+                <h2>No workflows yet</h2>
+              </EmptyTitle>
               <EmptyDescription>
-                Ask Main in a Project chat to build one.
+                Ask Dino to plan work for a project. The execution graph will
+                appear here.
               </EmptyDescription>
             </EmptyHeader>
+            <EmptyContent>
+              <Button nativeButton={false} render={<Link to="/chat" />}>
+                Talk to Dino
+              </Button>
+            </EmptyContent>
           </Empty>
         )}
-      </main>
+      </section>
     );
   }
 
   return (
-    <main className="workflow-detail-page" data-details-open={hubOpen}>
+    <section
+      className="workflow-detail-page"
+      aria-label="Workflow details"
+      data-details-open={hubOpen}
+    >
+      <h1 className="sr-only">
+        {detail.data?.objective ?? "Workflow details"}
+      </h1>
       {detail.isPending ? (
         <div className="workflow-detail-state" role="status">
           <Spinner /> Loading workflow…
@@ -1454,87 +1476,49 @@ export function WorkflowsPage() {
                 ) : null}
               </div>
             </div>
-            <WorkflowPopup
+            <WorkflowInspector
               open={hubOpen}
-              header={
-                <>
-                  <Tabs
-                    value={activeTab}
-                    onValueChange={(value) =>
-                      value && setActiveTab(value as HubTab)
-                    }
-                  >
-                    <TabsList className="workflow-hub-tabs">
-                      <TabsTrigger value="workflows">
-                        Executions <span>{list.data?.items.length ?? 0}</span>
-                      </TabsTrigger>
-                      <TabsTrigger value="node">Node</TabsTrigger>
-                      <TabsTrigger value="criteria">
-                        Criteria{" "}
-                        <span>{detail.data.graph.criteria.length}</span>
-                      </TabsTrigger>
-                    </TabsList>
-                  </Tabs>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    className="workflow-hub-toggle"
-                    aria-label={
-                      hubOpen
-                        ? "Collapse workflow details"
-                        : "Expand workflow details"
-                    }
-                    onClick={() => setHubOpen((open) => !open)}
-                  >
-                    {hubOpen ? <ChevronDown /> : <ChevronUp />}
-                  </Button>
-                </>
+              activeTab={activeTab}
+              onTabChange={setActiveTab}
+              onToggle={() => setHubOpen((open) => !open)}
+              executionCount={list.data?.items.length ?? 0}
+              criteriaCount={detail.data.graph.criteria.length}
+              workflows={
+                <WorkflowsList
+                  items={list.data?.items ?? []}
+                  selectedId={id}
+                  progress={`${doneCount} of ${detail.data.graph.nodes.length} done`}
+                  onSelect={selectWorkflow}
+                  pending={list.isPending}
+                  error={list.error}
+                  onRetry={() => void list.refetch()}
+                />
               }
-            >
-              {hubOpen ? (
-                <ScrollArea
-                  className="workflow-hub-body"
-                  viewportProps={{ className: "workflow-hub-viewport" }}
-                >
-                  {activeTab === "workflows" ? (
-                    <WorkflowsList
-                      items={list.data?.items ?? []}
-                      selectedId={id}
-                      progress={`${doneCount} of ${detail.data.graph.nodes.length} done`}
-                      onSelect={selectWorkflow}
-                      pending={list.isPending}
-                      error={list.error}
-                      onRetry={() => void list.refetch()}
-                    />
-                  ) : activeTab === "node" ? (
-                    effectiveNode ? (
-                      <NodePanel
-                        detail={detail.data}
-                        node={effectiveNode}
-                        status={statuses.get(effectiveNode.id) ?? "pending"}
-                        statuses={statuses}
-                        durations={durations}
-                        attempt={attempt}
-                        onSelectNode={selectNode}
-                      />
-                    ) : (
-                      <p className="workflow-muted">
-                        This revision has no steps.
-                      </p>
-                    )
-                  ) : (
-                    <CriteriaPanel
-                      detail={detail.data}
-                      onSelectNode={(nodeId) => {
-                        setSelectedNodeId(nodeId);
-                        setActiveTab("node");
-                      }}
-                    />
-                  )}
-                </ScrollArea>
-              ) : null}
-            </WorkflowPopup>
+              node={
+                effectiveNode ? (
+                  <NodePanel
+                    detail={detail.data}
+                    node={effectiveNode}
+                    status={statuses.get(effectiveNode.id) ?? "pending"}
+                    statuses={statuses}
+                    durations={durations}
+                    attempt={attempt}
+                    onSelectNode={selectNode}
+                  />
+                ) : (
+                  <p className="workflow-muted">This revision has no steps.</p>
+                )
+              }
+              criteria={
+                <CriteriaPanel
+                  detail={detail.data}
+                  onSelectNode={(nodeId) => {
+                    setSelectedNodeId(nodeId);
+                    setActiveTab("node");
+                  }}
+                />
+              }
+            />
           </div>
           <Dialog
             open={Boolean(confirmAction)}
@@ -1939,6 +1923,6 @@ export function WorkflowsPage() {
           </Dialog>
         </>
       ) : null}
-    </main>
+    </section>
   );
 }

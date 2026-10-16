@@ -206,7 +206,7 @@ struct WorkflowsView: View {
         }
         .padding(.horizontal, 6)
         .frame(height: 40)
-        .popupSurface(radius: 14)
+        .popupSurface(radius: Theme.Radius.lg)
     }
 
     private func requestAction(_ action: String) {

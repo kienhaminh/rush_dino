@@ -4,7 +4,7 @@ import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AsyncContent, EmptyState } from "../../components/AsyncContent";
@@ -26,12 +26,14 @@ function SettingsGroup({
   children: ReactNode;
 }) {
   return (
-    <section className="flex flex-col gap-1.5">
-      <h2 className="px-1 text-sm font-semibold">{title}</h2>
-      <Card size="sm" className="gap-0 py-0">
-        <CardContent className="p-0">{children}</CardContent>
-      </Card>
-    </section>
+    <Card className="settings-group">
+      <CardHeader>
+        <CardTitle>
+          <h2>{title}</h2>
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="p-0">{children}</CardContent>
+    </Card>
   );
 }
 
@@ -56,7 +58,7 @@ export function SettingsPage() {
         role: "region",
       }}
     >
-      <div className="mx-auto w-full max-w-[680px]">
+      <div className="settings-column">
         <PageHeading
           title={providersView ? "Providers" : "General"}
           subtitle={
@@ -64,7 +66,14 @@ export function SettingsPage() {
               ? "Manage the AI providers available to your workspace."
               : "Appearance, runtime and your local server connection."
           }
-        />
+        >
+          {providersView ? (
+            <Button type="button" onClick={() => setEditing("new")}>
+              <Plus data-icon="inline-start" />
+              Add provider
+            </Button>
+          ) : null}
+        </PageHeading>
         <AsyncContent
           pending={config.isPending || profiles.isPending}
           error={config.error ?? profiles.error}
@@ -89,7 +98,10 @@ export function SettingsPage() {
                 });
               }}
             >
-              <TabsList aria-label="Settings sections" className="h-8">
+              <TabsList
+                aria-label="Settings sections"
+                className="settings-section-tabs h-8 md:hidden"
+              >
                 <TabsTrigger className="text-sm" value="general">
                   General
                 </TabsTrigger>
@@ -98,19 +110,9 @@ export function SettingsPage() {
                 </TabsTrigger>
               </TabsList>
               <TabsContent value="providers" className="flex flex-col gap-6">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <p className="text-sm text-muted-foreground">
-                    Choose a provider per message in Main.
-                  </p>
-                  <Button
-                    size="sm"
-                    type="button"
-                    onClick={() => setEditing("new")}
-                  >
-                    <Plus data-icon="inline-start" />
-                    Add provider
-                  </Button>
-                </div>
+                <p className="text-sm text-muted-foreground">
+                  Choose a provider and model for each message in Dino.
+                </p>
                 {[
                   {
                     label: "Subscriptions",
@@ -146,7 +148,11 @@ export function SettingsPage() {
                     title="No providers configured"
                     description="Add Ollama or an API provider to start chatting."
                   >
-                    <Button type="button" onClick={() => setEditing("new")}>
+                    <Button
+                      variant="outline"
+                      type="button"
+                      onClick={() => setEditing("new")}
+                    >
                       <Plus data-icon="inline-start" />
                       Add provider
                     </Button>
@@ -155,7 +161,7 @@ export function SettingsPage() {
               </TabsContent>
               <TabsContent value="general" className="flex flex-col gap-6">
                 <SettingsGroup title="Appearance">
-                  <div className="flex min-h-14 flex-wrap items-center justify-between gap-4 px-4 py-2.5">
+                  <div className="settings-control-row">
                     <div>
                       <strong className="font-medium">Theme</strong>
                       <p className="text-xs text-muted-foreground">

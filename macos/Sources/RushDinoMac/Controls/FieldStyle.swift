@@ -20,15 +20,15 @@ private struct Field<Content: View>: View {
             .font(.system(size: metrics.font))
             .foregroundStyle(Theme.text, Theme.textSubtle)
             .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .frame(minHeight: metrics.height + 2)
+            .padding(.vertical, 4)
+            .frame(minHeight: metrics.height)
             .fieldBox(focused: focused, radius: metrics.radius)
     }
 }
 
 extension View {
     /// Outlined field background for custom inputs (search bars, text editors).
-    func fieldBox(focused: Bool = false, radius: CGFloat = 7) -> some View {
+    func fieldBox(focused: Bool = false, radius: CGFloat = Theme.Radius.md) -> some View {
         modifier(FieldBox(focused: focused, radius: radius))
     }
 }

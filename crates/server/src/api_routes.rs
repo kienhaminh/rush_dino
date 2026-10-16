@@ -314,6 +314,13 @@ api_routes! {
     "/api/conversations/:id" {
         GET routes::conversations::get_conversation => "Get a conversation",
     }
+    "/api/conversations/:conversation_id/messages/:message_id/panels/:panel_id/state" {
+        GET routes::panels::get_state => "Read saved panel controls",
+        PUT routes::panels::save_state => "Save panel controls at an expected version",
+    }
+    "/api/conversations/:conversation_id/messages/:message_id/panels/:panel_id/actions" {
+        POST routes::panels::action => "Validate a panel navigation action",
+    }
     "/api/epochs" {
         GET routes::epochs::list_epochs => "List epochs",
     }

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -15,12 +15,14 @@ export function Modal({
   onClose,
   children,
   footer,
+  finalFocus,
 }: {
   title: string;
   busy?: boolean;
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
+  finalFocus?: ComponentProps<typeof DialogContent>["finalFocus"];
 }) {
   return (
     <Dialog
@@ -31,6 +33,7 @@ export function Modal({
     >
       <DialogContent
         showCloseButton={false}
+        finalFocus={finalFocus}
         className="flex max-h-[90dvh] flex-col overflow-hidden sm:max-w-xl"
       >
         <DialogHeader className="shrink-0 flex-row items-center justify-between">
