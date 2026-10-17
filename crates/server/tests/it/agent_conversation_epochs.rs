@@ -152,8 +152,9 @@ async fn completions(State(mock): State<Mock>, Json(body): Json<Value>) -> Strin
         (conversation, reply(&response, None))
     } else if last["role"] == "tool" {
         ("operator".to_owned(), reply("Done.", None))
-    } else if let Some(call) = last_text.strip_prefix("call ") {
-        let (tool, args) = call.split_once(' ').expect("call <tool> <json args>");
+    } else if last_text.starts_with("call ") {
+        let (tool, args) =
+            crate::support::mock_provider::parse_call(&last_text).expect("call <tool> <json args>");
         ("operator".to_owned(), reply("", Some((tool, args))))
     } else {
         ("operator".to_owned(), reply("Noted.", None))

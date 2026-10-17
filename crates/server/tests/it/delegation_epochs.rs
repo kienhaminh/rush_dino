@@ -111,8 +111,9 @@ async fn completions(State(mock): State<Mock>, Json(body): Json<Value>) -> Strin
         ("inbox", reply("ack", None))
     } else if last_text.starts_with("task:") {
         ("delegate", reply("result", None))
-    } else if let Some(call) = last_text.strip_prefix("call ") {
-        let (tool, args) = call.split_once(' ').expect("call <tool> <args>");
+    } else if last_text.starts_with("call ") {
+        let (tool, args) =
+            crate::support::mock_provider::parse_call(&last_text).expect("call <tool> <args>");
         ("operator", reply("", Some((tool, args))))
     } else {
         ("operator", reply("Noted.", None))

@@ -41,6 +41,11 @@ impl Mock {
     }
 }
 
+/// Splits a mock-protocol `call <tool> <args>` message into tool name and raw arguments.
+pub fn parse_call(text: &str) -> Option<(&str, &str)> {
+    text.strip_prefix("call ")?.split_once(' ')
+}
+
 fn tool_call(body: &Value) -> Option<(String, String)> {
     let last = body["messages"].as_array()?.last()?;
     if last["role"] != "user" {
@@ -54,7 +59,7 @@ fn tool_call(body: &Value) -> Option<(String, String)> {
             .collect(),
         _ => return None,
     };
-    let (tool, args) = text.strip_prefix("call ")?.split_once(' ')?;
+    let (tool, args) = parse_call(&text)?;
     Some((tool.to_owned(), args.to_owned()))
 }
 
