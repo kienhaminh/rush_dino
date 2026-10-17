@@ -17,11 +17,7 @@ body.dark .seg{background:#26272b}
 .seg button{border:0;background:transparent;font:inherit;color:inherit;padding:6px 12px;border-radius:6px;cursor:pointer}
 .seg button[aria-pressed=true]{background:#fff;box-shadow:0 1px 2px #0002}
 body.dark .seg button[aria-pressed=true]{background:#3c3d41}
-.layout{display:grid;grid-template-columns:200px minmax(0,1fr);gap:24px;padding:24px}
-.pages{display:flex;flex-direction:column;gap:4px}
-.pages button{border:0;border-radius:8px;background:transparent;text-align:left;padding:10px 12px;color:inherit;font:inherit;cursor:pointer}
-.pages button:hover{background:#e2e2e5}.pages button[aria-pressed=true]{background:#dcdcdf}
-body.dark .pages button:hover{background:#26272b}body.dark .pages button[aria-pressed=true]{background:#303134}
+.layout{padding:24px}
 .stage{display:grid;gap:28px;align-items:start}
 .cell>h2{margin:0 0 10px;font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:#737378}
 .fit{position:relative;width:100%}.fit>.scale{position:absolute;left:0;top:0;transform-origin:0 0}
@@ -29,7 +25,7 @@ body.dark .pages button:hover{background:#26272b}body.dark .pages button[aria-pr
 .notes{margin-top:24px;max-width:900px}.notes h3{margin:0 0 8px;font-size:14px}
 .notes ul{margin:0;padding-left:18px;line-height:1.7;color:#4b4b50}body.dark .notes ul{color:#b6b7bc}
 .notes a{color:inherit}
-@media(max-width:850px){.layout{display:block;padding:16px}.pages{flex-direction:row;overflow:auto;margin-bottom:20px}}
+@media(max-width:850px){.layout{padding:16px}}
 
 /* ---------- window ---------- */
 .win{--tb:36px;--pt:4px;--chrome:#F5F5F5;--ink:#FCFCFC;--panel:#FFFFFF;--fill:#F1F1F2;--text:#1D1D20;--t2:#57575B;--t3:#67686D;--icon:#7E8085;
@@ -1317,7 +1313,6 @@ body.dark .web-reference{--ref-border:#303134;--ref-muted:#242529;--ref-text:#fa
   </div>
 </header>
 <div class="layout">
-  <nav class="pages" id="pages" aria-label="Trang"></nav>
   <section><div class="stage" id="stage"></div></section>
 </div>
 
@@ -3611,7 +3606,6 @@ function render(){
  const st=$('#stage'),html=(S.screen==='inbox'&&!S.launch?aipBar():'')+cell(sc.label,mine);
  // The inbox patches the live DOM so avatars, pulses and scroll survive an update; other screens rebuild.
  if(S.screen==='inbox'&&st.dataset.screen==='inbox'){const t=document.createElement('template');t.innerHTML=html;morphKids(st,t.content)}else st.innerHTML=html;st.dataset.screen=S.screen;
- $('#pages').innerHTML=Object.entries(SCREENS).map(([k,v])=>`<button data-s="${k}" aria-pressed="${k===S.screen}">${v.label}</button>`).join('');
  document.querySelectorAll('#theme button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.t===S.theme));
  document.querySelectorAll('#state button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.st===S.st));
  fit();applyGraph();kgMount();if(S.screen==='inbox')aipAfter();
