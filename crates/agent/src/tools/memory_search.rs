@@ -154,7 +154,14 @@ impl Tool for MemorySearchTool {
             .map(|n| n as usize)
             .unwrap_or(DEFAULT_MAX_RESULTS)
             .clamp(1, 50);
-        let observations = self.observations(query, max_results).await?;
+        // Observations add to the file results; failing to read them must not hide those.
+        let observations = self
+            .observations(query, max_results)
+            .await
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, "memory_search could not read Observations");
+                Vec::new()
+            });
 
         if let Some(jev) = &self.jev {
             match self.memory.select_relevant(jev, query, max_results).await {
@@ -244,3 +251,7 @@ impl Tool for MemorySearchTool {
         serde_json::to_string_pretty(&result).map_err(|e| AppError::Agent(e.to_string()))
     }
 }
+
+#[cfg(test)]
+#[path = "memory_search_tests.rs"]
+mod tests;
