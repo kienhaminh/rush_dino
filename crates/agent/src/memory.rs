@@ -77,12 +77,7 @@ impl MemoryManager {
             return Ok(Vec::new());
         }
 
-        let terms: Vec<String> = query
-            .to_lowercase()
-            .split(|ch: char| !ch.is_alphanumeric())
-            .filter(|term| term.chars().count() >= 3)
-            .map(str::to_owned)
-            .collect();
+        let terms = query_terms(query);
         let lexical_scores: Vec<usize> = snippets
             .iter()
             .map(|snippet| {
@@ -267,6 +262,16 @@ impl MemoryManager {
         }
         Ok(())
     }
+}
+
+/// The lowercase words of a recall query that are long enough to match on, in query order.
+pub(crate) fn query_terms(query: &str) -> Vec<String> {
+    query
+        .to_lowercase()
+        .split(|ch: char| !ch.is_alphanumeric())
+        .filter(|term| term.chars().count() >= 3)
+        .map(str::to_owned)
+        .collect()
 }
 
 #[cfg(test)]

@@ -295,12 +295,7 @@ pub async fn response_scope(
 }
 
 fn search_terms(query: &str) -> Vec<String> {
-    let mut terms: Vec<String> = query
-        .to_lowercase()
-        .split(|ch: char| !ch.is_alphanumeric())
-        .filter(|term| term.chars().count() >= 3)
-        .map(str::to_owned)
-        .collect();
+    let mut terms = crate::memory::query_terms(query);
     terms.sort();
     terms.dedup();
     terms
