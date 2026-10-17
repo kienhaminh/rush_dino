@@ -1,6 +1,7 @@
 //! Mock OpenAI-compatible provider and seeded Project conversations for HTTP E2E tests.
 //!
-//! The mock streams `content` as one completion and records every request body.
+//! The mock records every request body. A last user message `call <tool> <json args>` gets that
+//! tool call back; every other request gets `content` as one completion.
 use super::{signed, signed::Signed};
 
 use std::{
@@ -40,11 +41,36 @@ impl Mock {
     }
 }
 
+fn tool_call(body: &Value) -> Option<(String, String)> {
+    let last = body["messages"].as_array()?.last()?;
+    if last["role"] != "user" {
+        return None;
+    }
+    let text = match &last["content"] {
+        Value::String(text) => text.clone(),
+        Value::Array(parts) => parts
+            .iter()
+            .filter_map(|part| part["text"].as_str())
+            .collect(),
+        _ => return None,
+    };
+    let (tool, args) = text.strip_prefix("call ")?.split_once(' ')?;
+    Some((tool.to_owned(), args.to_owned()))
+}
+
 async fn completions(State(mock): State<Mock>, Json(body): Json<Value>) -> Response {
+    let call = tool_call(&body);
     mock.requests.lock().unwrap().push(body);
-    let content = mock.content.lock().unwrap().clone();
-    let chunk =
-        json!({"choices": [{"index": 0, "delta": {"content": content}, "finish_reason": "stop"}]});
+    let chunk = match call {
+        Some((name, arguments)) => json!({"choices": [{"index": 0, "delta": {"tool_calls": [{
+            "index": 0, "id": format!("call_{}", uuid::Uuid::new_v4().simple()), "type": "function",
+            "function": {"name": name, "arguments": arguments},
+        }]}, "finish_reason": "tool_calls"}]}),
+        None => {
+            let content = mock.content.lock().unwrap().clone();
+            json!({"choices": [{"index": 0, "delta": {"content": content}, "finish_reason": "stop"}]})
+        }
+    };
     let usage = json!({"choices": [], "usage": {"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150}});
     format!("data: {chunk}\n\ndata: {usage}\n\ndata: [DONE]\n\n").into_response()
 }

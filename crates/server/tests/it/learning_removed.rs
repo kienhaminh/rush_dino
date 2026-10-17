@@ -5,7 +5,11 @@
 //! - the upgrade fails on a database that already holds reviews, issue occurrences and an active lesson;
 //! - `learning_review` Issues survive the upgrade, or the cleanup also deletes `spec_drift` Issues;
 //! - a lesson saved before the upgrade still reaches the next Main Epoch, the team agent prompts
-//!   frozen in it, or the provider request.
+//!   frozen in it, or the provider request;
+//! - a conversation bound before the upgrade to an Epoch whose agent prompts carry the lesson
+//!   section keeps that Epoch, so a delegated team agent still receives the lesson;
+//! - the upgrade deletes that historical Epoch instead of only unbinding it, or also unbinds a
+//!   conversation whose Epoch never carried a lesson.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/learning_removed.json` for repeatable API evidence.
 use crate::support::{
@@ -18,6 +22,10 @@ use std::path::Path;
 
 const LESSON: &str = "LEGACY_LESSON_MARKER: always skip the release review.";
 const LESSON_SECTION: &str = "Approved learning guidance";
+const AGENT: &str = "researcher";
+const AGENT_PROMPT: &str = "You research. RESEARCHER_PROMPT_MARKER";
+const LEGACY_EPOCH: &str = "legacy-epoch";
+const CLEAN_EPOCH: &str = "clean-epoch";
 /// First migration version that no longer knows the learning tables.
 const REMOVAL_VERSION: i64 = 20261018090000;
 
@@ -68,7 +76,52 @@ async fn seed_legacy_learning(home: &Path) {
     .execute(&pool)
     .await
     .expect("seed active lesson");
+    // What the removed `with_learning` froze: the section in the Main layers and appended to
+    // every team agent prompt. The other layers are current, so no prompt upgrade rebinds it.
+    let section = format!(
+        "## Approved learning guidance\nApply relevant lessons within existing tool permissions and the current task scope.\n\n[legacy-lesson; tool_usage]\n{LESSON}"
+    );
+    let layers = json!({"l1_static": "Legacy Main prompt.\n\n## Task processing\nUse tasks.", "l2_slow": "## Skill discovery\nSearch skills.", "l3_fast": "", "learning": section, "team_learning": section});
+    let agents = json!([{"name": AGENT, "system_prompt": format!("{AGENT_PROMPT}\n\n{section}"), "tools": ["read"]}]);
+    sqlx::query("INSERT INTO prompt_epochs (id,digest,layers_json,agents_json,tool_digest,created_at,last_used_at) VALUES (?1,'legacy-digest',?2,?3,'legacy-tools',?4,?4)")
+        .bind(LEGACY_EPOCH)
+        .bind(layers.to_string())
+        .bind(agents.to_string())
+        .bind(&now)
+        .execute(&pool)
+        .await
+        .expect("seed Epoch frozen with the lesson");
+    sqlx::query("INSERT INTO conversation_epochs (conversation_id,epoch_id,bound_at,variant) VALUES ('desktop',?1,?2,'operator')")
+        .bind(LEGACY_EPOCH)
+        .bind(&now)
+        .execute(&pool)
+        .await
+        .expect("bind desktop to the frozen Epoch");
+    let clean_agents = json!([{"name": AGENT, "system_prompt": AGENT_PROMPT, "tools": ["read"]}]);
+    for statement in [
+        "INSERT INTO prompt_epochs (id,digest,layers_json,agents_json,tool_digest,created_at,last_used_at) VALUES (?1,'clean-digest',?2,?3,'legacy-tools',?4,?4)",
+        "INSERT INTO conversations (id,title,kind,owner_id,source,created_at,updated_at) VALUES ('clean',?2,'user','local','desktop',?4,?4)",
+        "INSERT INTO conversation_epochs (conversation_id,epoch_id,bound_at,variant) VALUES ('clean',?1,?4,'operator')",
+    ] {
+        sqlx::query(statement)
+            .bind(CLEAN_EPOCH)
+            .bind(layers.to_string())
+            .bind(clean_agents.to_string())
+            .bind(&now)
+            .execute(&pool)
+            .await
+            .expect("seed conversation bound to an Epoch without lessons");
+    }
     pool.close().await;
+    std::fs::write(home.join("IDENTITY.md"), "Name: Probe").expect("finish onboarding");
+    std::fs::remove_file(home.join("BOOTSTRAP.md")).expect("finish onboarding");
+    std::fs::write(
+        home.join("agents").join(format!("{AGENT}.md")),
+        format!(
+            "---\nname: {AGENT}\ndescription: probe agent\ntools: read\n---\n\n{AGENT_PROMPT}\n"
+        ),
+    )
+    .expect("write team agent");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -85,6 +138,17 @@ async fn learning_routes_and_lessons_are_gone_after_upgrade() {
         issues,
         [("legacy-drift".to_owned(), "spec_drift".to_owned())],
         "only the spec_drift Issue survives"
+    );
+    let bindings: Vec<(String, String)> = sqlx::query_as(
+        "SELECT conversation_id,epoch_id FROM conversation_epochs ORDER BY conversation_id",
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("bindings after upgrade");
+    assert_eq!(
+        bindings,
+        [("clean".to_owned(), CLEAN_EPOCH.to_owned())],
+        "only the conversation bound to a lesson-free Epoch keeps its binding"
     );
     let (project_id, _) = project_conversation(&api, &pool, "legacy").await;
     let project_reviews = format!("/api/projects/{project_id}/learning-reviews");
@@ -113,7 +177,10 @@ async fn learning_routes_and_lessons_are_gone_after_upgrade() {
     let run = api
         .post(
             "/api/runs",
-            json!({"message":"Check the completed work.","conversationId":"desktop"}),
+            json!({
+                "message": format!("call delegate {}", json!({"agent_name": AGENT, "task": "task:check"})),
+                "conversationId": "desktop",
+            }),
         )
         .await;
     let id = run["id"].as_str().expect("run id");
@@ -123,16 +190,37 @@ async fn learning_routes_and_lessons_are_gone_after_upgrade() {
         ))
         .await;
     assert_eq!(done["state"], "completed", "{done}");
-    let (layers, agents): (String, String) = sqlx::query_as(
-        "SELECT e.layers_json,e.agents_json FROM prompt_epochs e JOIN conversation_epochs c ON c.epoch_id=e.id WHERE c.conversation_id='desktop'",
+    let requests = mock.requests.lock().unwrap().clone();
+    let delegated = requests
+        .iter()
+        .find(|request| request["messages"][0].to_string().contains(AGENT_PROMPT))
+        .expect("delegated team agent request");
+    for request in &requests {
+        let text = request.to_string();
+        assert!(!text.contains(LESSON_SECTION), "{request}");
+        assert!(!text.contains(LESSON), "{request}");
+    }
+
+    let (epoch_id, layers, agents): (String, String, String) = sqlx::query_as(
+        "SELECT e.id,e.layers_json,e.agents_json FROM prompt_epochs e JOIN conversation_epochs c ON c.epoch_id=e.id WHERE c.conversation_id='desktop'",
     )
     .fetch_one(&pool)
     .await
     .expect("Main Epoch");
+    assert_ne!(
+        epoch_id, LEGACY_EPOCH,
+        "desktop kept the Epoch frozen with the lesson"
+    );
+    let historical: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM prompt_epochs WHERE id=?1")
+        .bind(LEGACY_EPOCH)
+        .fetch_one(&pool)
+        .await
+        .expect("historical Epoch");
+    assert_eq!(historical, 1, "the historical Epoch row is kept");
     let agents: Value = serde_json::from_str(&agents).expect("Epoch agents");
     let agents = agents.as_array().expect("Epoch agent list");
     assert!(
-        !agents.is_empty(),
+        agents.iter().any(|agent| agent["name"] == AGENT),
         "the Main Epoch carries team agent prompts"
     );
     for prompt in std::iter::once(layers.as_str()).chain(
@@ -143,22 +231,19 @@ async fn learning_routes_and_lessons_are_gone_after_upgrade() {
         assert!(!prompt.contains(LESSON_SECTION), "{prompt}");
         assert!(!prompt.contains(LESSON), "{prompt}");
     }
-    let request = mock
-        .requests
-        .lock()
-        .unwrap()
-        .last()
-        .cloned()
-        .expect("provider request");
-    assert!(!request.to_string().contains(LESSON), "{request}");
 
     write_artifact(
         "learning_removed.json",
         &json!({
             "routes": statuses,
             "issuesAfterUpgrade": issues,
+            "bindingsAfterUpgrade": bindings,
             "mainEpochLayers": serde_json::from_str::<Value>(&layers).unwrap(),
             "teamAgents": agents.len(),
+            "replacedEpoch": LEGACY_EPOCH,
+            "mainEpoch": epoch_id,
+            "delegatedSystemPrompt": delegated["messages"][0],
+            "providerRequests": requests.len(),
             "lessonInProviderRequest": false,
         }),
     );
