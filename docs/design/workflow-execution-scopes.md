@@ -76,7 +76,7 @@ Hai khái niệm đang cùng dùng từ Task cần giữ riêng: Task sản ph�
 | Work item | Đầu việc được khai báo/quan sát trong một scope; không mặc nhiên là scheduler node |
 | Activity/span | Thực thi tool, model, subprocess và thời gian thực tế |
 
-Execution scope là quan hệ/lifecycle bổ sung quanh runtime hiện có, không phải hệ thống scheduling độc lập. Chỉ Task gốc xuất hiện trên Task board; công việc con nằm trong phần mở rộng của nó.
+Execution scope là quan hệ/lifecycle bổ sung quanh runtime hiện có, không phải hệ thống scheduling độc lập. Chỉ Task gốc xuất hiện trong Agent inbox; công việc con nằm trong phần mở rộng của nó.
 
 ### Cố định
 

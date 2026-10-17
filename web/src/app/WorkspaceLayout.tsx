@@ -209,10 +209,10 @@ function WorkspaceShell() {
                 <SidebarMenu>
                   {nav("/chat", "Dino", <MascotAvatar size={20} />)}
                   {nav(
-                    "/tasks",
-                    "Tasks",
-                    <QuietIcon name="workflows" />,
-                    page === "tasks" || page === "processes",
+                    "/inbox",
+                    "Agent inbox",
+                    <QuietIcon name="list" />,
+                    ["inbox", "tasks", "processes"].includes(page),
                   )}
                   {nav(
                     "/workflows",
@@ -342,7 +342,8 @@ function WorkspaceShell() {
                     {
                       projects: "Projects",
                       workflows: "Workflows",
-                      tasks: "Tasks",
+                      inbox: "Agent inbox",
+                      tasks: "Agent inbox",
                       processes: "Phase guides",
                       agents: "Agents",
                       "team-activity": "Team Activity",
