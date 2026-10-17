@@ -1241,11 +1241,7 @@ async fn task_batch_verifier_receives_only_validated_prior_outputs_with_batch_na
     ] {
         let launch = claim_script(&store).await;
         assert_eq!(launch.node.id, node_id);
-        let quote = if node_id == "source" {
-            "candidate output"
-        } else {
-            "candidate output"
-        };
+        let quote = "candidate output";
         assert!(store
             .graph_record_validation(
                 &launch,

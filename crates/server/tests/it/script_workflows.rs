@@ -84,7 +84,7 @@ impl Harness {
             "build and sign the rushdino-supervisor helper before this integration test: {}",
             supervisor.display()
         );
-        config.commands.process.supervisor_path = Some(PathBuf::from(supervisor));
+        config.commands.process.supervisor_path = Some(supervisor);
         let credentials = CredentialsConfig {
             api_secret: Some(SECRET.to_owned()),
             ..Default::default()
