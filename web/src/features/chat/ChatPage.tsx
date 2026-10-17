@@ -127,7 +127,7 @@ export function ChatPage() {
     savedDraft.selectedSkills,
   );
   const [skillSearch, setSkillSearch] = useState("");
-  const isMobile = useIsMobile(1024);
+  const isMobile = useIsMobile(1280);
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
   const inspectorVisible = isMobile ? mobileInspectorOpen : inspectorOpen;
@@ -309,6 +309,7 @@ export function ChatPage() {
   return (
     <div className="chat-workspace flex min-h-0 flex-1">
       <div className="chat-main relative flex min-w-0 min-h-0 flex-1 flex-col">
+        <h1 className="sr-only">Dino conversation</h1>
         <header className="quiet-header chat-toolbar flex shrink-0 items-center">
           {workspace && (
             <Button

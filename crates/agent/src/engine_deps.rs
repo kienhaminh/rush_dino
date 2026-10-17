@@ -272,7 +272,7 @@ pub fn build_engine_deps(
             broker.clone(),
         ));
         r.register(shell_exec);
-        r.register(PresentMessageTool::new());
+        r.register(PresentMessageTool::with_pool(pool_c.clone()));
         r.register(RequestUserInputTool::new(system_broker_c.clone()));
         r.register(LibrarySearchTool::new(library.clone()));
         r.register(SkillSearchTool::new(skills.clone()));

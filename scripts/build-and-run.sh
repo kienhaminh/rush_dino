@@ -29,7 +29,13 @@ APP_VERSION="${RUSHDINO_APP_VERSION:-$(
 )}"
 APP_BUILD_NUMBER="${RUSHDINO_BUILD_NUMBER:-1}"
 
-if [[ "$MODE" != "smoke" && "$MODE" != "--smoke" ]]; then
+# Build the one shared offline renderer before packaging it into the app.
+(
+  cd "$ROOT_DIR/web"
+  bun run scripts/build-panel.mjs
+)
+
+if [[ "$MODE" != "smoke" && "$MODE" != "--smoke" && "$MODE" != "openui-smoke" ]]; then
   python3 - "$BUNDLE_ID" "$EXECUTABLE" <<'PY'
 import os
 import plistlib
@@ -116,6 +122,8 @@ cp -R "$SWIFT_BIN_DIR/Lottie.framework" "$APP_FRAMEWORKS/"
 install_name_tool -add_rpath "@executable_path/../Frameworks" "$APP_BINARY"
 cp "$SERVER_BINARY" "$APP_RESOURCES/rushdino-server"
 cp "$(dirname "$SERVER_BINARY")/rushdino-supervisor" "$APP_RESOURCES/rushdino-supervisor"
+mkdir -p "$APP_RESOURCES/OpenUI"
+cp -R "$ROOT_DIR/web/dist-panel/." "$APP_RESOURCES/OpenUI/"
 cp "$MACOS_DIR/Resources/Info.plist" "$APP_CONTENTS/Info.plist"
 
 APP_ICON_PNG="$MACOS_DIR/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
@@ -164,6 +172,11 @@ case "$MODE" in
     RUSHDINO_HOME="$(mktemp -d)" RUSHDINO_SMOKE_ARTIFACT="$DIST_DIR/smoke-autonomy.json" \
       RUSHDINO_LAUNCH_ARTIFACT="$DIST_DIR/smoke-launch.json" "$APP_BINARY" --smoke
     ;;
+  openui-smoke)
+    # Interactive WebKit check with a mocked, HMAC-verified panel API.
+    RUSHDINO_OPENUI_SMOKE_ARTIFACT="${RUSHDINO_OPENUI_SMOKE_ARTIFACT:-$DIST_DIR/openui-integration/native/results.json}" \
+      "$APP_BINARY" --smoke --openui-smoke
+    ;;
   --debug|debug)
     lldb -- "$APP_BINARY"
     ;;
@@ -177,7 +190,7 @@ case "$MODE" in
     pgrep -x "$EXECUTABLE" >/dev/null
     ;;
   *)
-    echo "usage: $0 [build|fast|release|run|smoke|--debug|--logs|--verify]" >&2
+    echo "usage: $0 [build|fast|release|run|smoke|openui-smoke|--debug|--logs|--verify]" >&2
     exit 2
     ;;
 esac

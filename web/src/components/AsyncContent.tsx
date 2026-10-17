@@ -12,6 +12,33 @@ import {
   EmptyContent,
 } from "@/components/ui/empty";
 import { Spinner } from "@/components/ui/spinner";
+import { Skeleton } from "@/components/ui/skeleton";
+
+export function ContentLoading({
+  label = "Loading workspace…",
+}: {
+  label?: string;
+}) {
+  return (
+    <div className="content-loading" role="status" aria-label={label}>
+      <div className="content-loading-label">
+        <Spinner />
+        {label}
+      </div>
+      <div className="content-loading-rows" aria-hidden="true">
+        {[0, 1, 2].map((row) => (
+          <div className="content-loading-row" key={row}>
+            <Skeleton className="size-9 rounded-lg" />
+            <div className="flex min-w-0 flex-1 flex-col gap-2">
+              <Skeleton className="h-3 w-2/5" />
+              <Skeleton className="h-3 w-3/4" />
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 export function AsyncContent({
   pending,
@@ -28,25 +55,20 @@ export function AsyncContent({
   pendingTitle?: string;
   errorTitle?: string;
 }) {
-  if (pending)
-    return (
-      <Empty role="status">
-        <EmptyHeader>
-          <EmptyMedia variant="icon">
-            <Spinner />
-          </EmptyMedia>
-          <EmptyTitle>{pendingTitle}</EmptyTitle>
-        </EmptyHeader>
-      </Empty>
-    );
+  if (pending) return <ContentLoading label={pendingTitle} />;
   if (error)
     return (
-      <Empty role="alert">
+      <Empty role="alert" className="content-state">
         <EmptyHeader>
           <EmptyMedia variant="icon">
             <AlertCircle />
           </EmptyMedia>
-          <EmptyTitle>{errorTitle}</EmptyTitle>
+          <EmptyTitle>
+            <h2>{errorTitle}</h2>
+          </EmptyTitle>
+          <EmptyDescription>
+            Check your local server connection and try again.
+          </EmptyDescription>
           <EmptyDescription>{messageOf(error)}</EmptyDescription>
         </EmptyHeader>
         <EmptyContent>
@@ -66,12 +88,14 @@ export function EmptyState({
   children?: ReactNode;
 }) {
   return (
-    <Empty>
+    <Empty className="content-state">
       <EmptyHeader>
         <EmptyMedia>
           <img className="size-12" src="/app-icon.png" alt="" />
         </EmptyMedia>
-        <EmptyTitle>{title}</EmptyTitle>
+        <EmptyTitle>
+          <h2>{title}</h2>
+        </EmptyTitle>
         <EmptyDescription>{description}</EmptyDescription>
       </EmptyHeader>
       {children && <EmptyContent>{children}</EmptyContent>}

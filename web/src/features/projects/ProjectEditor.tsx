@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, useRef, type RefObject } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -19,12 +19,15 @@ export function ProjectEditor({
   project,
   onClose,
   onDelete,
+  returnFocusRef,
 }: {
   project?: Project;
   onClose: () => void;
   onDelete?: () => void;
+  returnFocusRef?: RefObject<HTMLButtonElement | null>;
 }) {
   const formId = useId();
+  const transferringFocus = useRef(false);
   const client = useQueryClient();
   const navigate = useNavigate();
   const mutation = useMutation({
@@ -49,6 +52,9 @@ export function ProjectEditor({
       title={project ? "Edit project" : "New project"}
       busy={mutation.isPending}
       onClose={onClose}
+      finalFocus={() =>
+        transferringFocus.current ? false : (returnFocusRef?.current ?? true)
+      }
       footer={
         <div className="flex flex-wrap items-center justify-between gap-3">
           {onDelete ? (
@@ -56,7 +62,10 @@ export function ProjectEditor({
               type="button"
               variant="destructive"
               disabled={mutation.isPending}
-              onClick={onDelete}
+              onClick={() => {
+                transferringFocus.current = true;
+                onDelete();
+              }}
             >
               Delete project…
             </Button>

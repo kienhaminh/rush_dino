@@ -11,8 +11,8 @@ struct ControlMetrics {
         switch size {
         case .mini: (height, padding, font, radius) = (20, 8, 11, Theme.Radius.sm)
         case .small: (height, padding, font, radius) = (24, 10, 12, Theme.Radius.sm)
-        case .large, .extraLarge: (height, padding, font, radius) = (32, 14, 13.5, Theme.Radius.md)
-        default: (height, padding, font, radius) = (28, 11, 12.5, 7)
+        case .large, .extraLarge: (height, padding, font, radius) = (32, 16, Theme.secondary, Theme.Radius.md)
+        default: (height, padding, font, radius) = (28, 12, Theme.secondary, Theme.Radius.md)
         }
     }
 }

@@ -16,10 +16,13 @@ final class ChatSocketParseTests: XCTestCase {
             parse(#"{"type":"chat_chunk","delta":"hi","run_id":"r1","conversation_id":"main"}"#),
             .chunk(delta: "hi", runId: "r1")
         )
-        XCTAssertEqual(
-            parse(#"{"type":"assistant_message","content":"done"}"#),
-            .completed(content: "done", runId: nil)
-        )
+        guard case .completed(let message, let runID)? = parse(#"{"type":"assistant_message","content":"done"}"#) else {
+            return XCTFail("expected an assistant completion")
+        }
+        XCTAssertEqual(message?.content, "done")
+        XCTAssertEqual(message?.role, .assistant)
+        XCTAssertTrue(message?.id.isEmpty == true)
+        XCTAssertNil(runID)
         XCTAssertEqual(
             parse(#"{"type":"tool_end","tool_name":"shell","tool_call_id":"c1","result":"ok","run_id":"r1"}"#),
             .tool(ToolStep(id: "c1", name: "shell", result: "ok", state: .done), runId: "r1")

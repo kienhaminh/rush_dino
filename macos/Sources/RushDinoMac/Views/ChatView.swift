@@ -4,8 +4,8 @@ import SwiftUI
 /// Chat area: the transcript and the composer. The agent's questions are cards at the end of the
 /// transcript.
 ///
-/// Operator messages sit in tinted bubbles on the right, each finished agent reply in a grey
-/// bubble on the left; a live run is a single status bubble.
+/// Operator messages sit in tinted bubbles on the right; agent replies use the reading column.
+/// A live run is a single status bubble.
 struct ChatView: View {
     @Bindable var store: AppStore
     var focused: FocusState<WorkspaceInput?>.Binding
@@ -32,6 +32,7 @@ struct ChatTranscriptView: View {
     @State private var follow = true
     @State private var nearBottom = true
     @State private var userScrolling = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// How close to the bottom (pt) counts as "at the bottom".
     private static let followSlack: CGFloat = 32
@@ -74,7 +75,7 @@ struct ChatTranscriptView: View {
                 transcript
                     .frame(maxWidth: Theme.column)
                     .padding(.horizontal, gutter)
-                    .padding(.top, mascotHeaderHeight)
+                    .padding(.top, compact ? 12 : 16)
                     .padding(.bottom, 30)
                     .frame(maxWidth: .infinity)
                 Color.clear.frame(height: 1).id(Self.bottomId)
@@ -108,7 +109,7 @@ struct ChatTranscriptView: View {
                 if !follow && !nearBottom {
                     Button {
                         follow = true
-                        withAnimation { proxy.scrollTo(Self.bottomId, anchor: .bottom) }
+                        withAnimation(controlMotion(reduceMotion, 0.2)) { proxy.scrollTo(Self.bottomId, anchor: .bottom) }
                     } label: {
                         Label("Latest", systemImage: "arrow.down")
                     }
@@ -116,34 +117,8 @@ struct ChatTranscriptView: View {
                     .padding(.bottom, 8)
                 }
             }
-            .overlay(alignment: .top) {
-                ZStack(alignment: .top) {
-                    Rectangle()
-                        .fill(.ultraThinMaterial)
-                        .mask(
-                            LinearGradient(
-                                colors: [.black, Color.black.opacity(0.3), .clear],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-                    LinearGradient(
-                        colors: [
-                            Theme.canvas.opacity(0.75),
-                            Theme.canvas.opacity(0.2),
-                            Color.clear,
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                }
-                .frame(height: 16)
-                .allowsHitTesting(false)
-            }
         }
     }
-
-    private var mascotHeaderHeight: CGFloat { compact ? 34 : 54 }
 
     private func pin(_ proxy: ScrollViewProxy) {
         if follow { proxy.scrollTo(Self.bottomId, anchor: .bottom) }
@@ -194,6 +169,8 @@ struct ChatTranscriptView: View {
                     case .agent(let agent):
                         AgentTurnView(
                             turn: agent,
+                            store: store,
+                            conversationID: store.selectedConversationID,
                             streamingSince: streamingID.map(agent.messageIDs.contains) == true
                                 ? store.streamingStartedAt ?? Date() : nil,
                             stopped: agent.messageIDs.contains(where: store.stoppedMessageIDs.contains),
@@ -223,26 +200,6 @@ private extension TranscriptTurn {
         switch self {
         case .user(let message): [message.id]
         case .agent(let turn): turn.messageIDs
-        }
-    }
-}
-
-/// The mascot and its name, pinned above the transcript.
-struct ChatMascotBadge: View {
-    var compact = false
-
-    var body: some View {
-        VStack(spacing: 2) {
-            MascotAvatar(size: compact ? 44 : 56)
-                .shadow(color: .black.opacity(0.22), radius: 5, y: 2)
-            Text(Mascot.name)
-                .font(.system(size: 12, weight: .bold))
-                .foregroundStyle(Theme.text)
-                .padding(.horizontal, 10)
-                .frame(height: 22)
-                .background(Theme.surface, in: Capsule())
-                .overlay(Capsule().strokeBorder(Theme.border))
-                .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
         }
     }
 }
@@ -280,6 +237,7 @@ private struct EmptyChatState: View {
     var compact = false
     let pick: (String) -> Void
     @State private var starters = Array(Self.pool.shuffled().prefix(3))
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let pool: [(String, String)] = [
         ("What can you do on this machine?", "sparkles"),
@@ -323,7 +281,7 @@ private struct EmptyChatState: View {
             }
             .frame(maxWidth: 420)
             Button {
-                withAnimation(.easeInOut(duration: 0.2)) {
+                withAnimation(controlMotion(reduceMotion, 0.2)) {
                     starters = Array(Self.pool.filter { item in !starters.contains { $0.0 == item.0 } }
                         .shuffled().prefix(3))
                 }
@@ -344,6 +302,7 @@ private struct StarterCard: View {
     let symbol: String
     let pick: () -> Void
     @State private var hovering = false
+    @FocusState private var focused: Bool
 
     var body: some View {
         Button(action: pick) {
@@ -368,6 +327,8 @@ private struct StarterCard: View {
             .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.sm))
         }
         .buttonStyle(.plain)
+        .focused($focused)
+        .focusRing(focused, radius: Theme.Radius.md)
         .onHover { hovering = $0 }
     }
 }

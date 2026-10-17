@@ -32,6 +32,7 @@ const FUNNEL_HEADER: &str = "tailscale-funnel-request";
 const TAILNET_V4: &str = "100.64.0.0/10";
 const TAILNET_V6: &str = "fd7a:115c:a1e0::/48";
 const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+const PANEL_CONTENT_SECURITY_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; worker-src blob:; img-src 'self' data:; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
 
 #[derive(Clone)]
 struct WebHost {
@@ -109,11 +110,15 @@ pub fn router(app: Router, config: &WebConfig) -> Result<Router> {
 }
 
 async fn admit(State(state): State<WebHost>, mut request: Request, next: Next) -> Response {
-    let mut response = match check(&state, &mut request) {
+    let refusal = check(&state, &mut request);
+    let panel_document = refusal.is_none()
+        && matches!(*request.method(), Method::GET | Method::HEAD)
+        && request.uri().path() == "/openui/panel.html";
+    let mut response = match refusal {
         None => next.run(request).await,
         Some(refusal) => refusal,
     };
-    secure(response.headers_mut());
+    secure(response.headers_mut(), panel_document);
     response
 }
 
@@ -134,6 +139,13 @@ fn check(state: &WebHost, request: &mut Request) -> Option<Response> {
     let origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok());
     let same_origin =
         origin.is_some_and(|o| o == format!("http://{host}") || o == format!("https://{host}"));
+    let read_only = matches!(*request.method(), Method::GET | Method::HEAD);
+    if read_only
+        && is_panel_asset(request.uri().path())
+        && (origin.is_none() || origin == Some("null"))
+    {
+        return None;
+    }
     if origin.is_some() && !same_origin {
         return Some(text(StatusCode::FORBIDDEN, "Forbidden"));
     }
@@ -142,7 +154,6 @@ fn check(state: &WebHost, request: &mut Request) -> Option<Response> {
             return Some(text(StatusCode::FORBIDDEN, "Forbidden"));
         }
     }
-    let read_only = matches!(*request.method(), Method::GET | Method::HEAD);
     let path = request.uri().path();
     if !(path.starts_with("/api/") || path == "/healthz") {
         if !read_only {
@@ -162,6 +173,23 @@ fn check(state: &WebHost, request: &mut Request) -> Option<Response> {
     headers.remove(crate::commands::http::TASK_TOKEN_HEADER);
     request.extensions_mut().insert(WebGatewayRequest);
     None
+}
+
+fn is_panel_asset(path: &str) -> bool {
+    if path == "/openui/panel.html" {
+        return true;
+    }
+    let Some(asset) = path.strip_prefix("/openui/assets/") else {
+        return false;
+    };
+    let Some((name, extension)) = asset.rsplit_once('.') else {
+        return false;
+    };
+    !name.is_empty()
+        && matches!(extension, "js" | "css")
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-'))
 }
 
 async fn serve_asset(assets: &Assets, request: Request) -> Response {
@@ -238,7 +266,7 @@ fn text(status: StatusCode, message: &'static str) -> Response {
     (status, message).into_response()
 }
 
-fn secure(headers: &mut HeaderMap) {
+fn secure(headers: &mut HeaderMap, panel_document: bool) {
     let cors: Vec<HeaderName> = headers
         .keys()
         .filter(|name| name.as_str().starts_with("access-control-"))
@@ -250,7 +278,11 @@ fn secure(headers: &mut HeaderMap) {
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(CONTENT_SECURITY_POLICY),
+        HeaderValue::from_static(if panel_document {
+            PANEL_CONTENT_SECURITY_POLICY
+        } else {
+            CONTENT_SECURITY_POLICY
+        }),
     );
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
@@ -260,5 +292,8 @@ fn secure(headers: &mut HeaderMap) {
         header::REFERRER_POLICY,
         HeaderValue::from_static("no-referrer"),
     );
-    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    headers.insert(
+        header::X_FRAME_OPTIONS,
+        HeaderValue::from_static(if panel_document { "SAMEORIGIN" } else { "DENY" }),
+    );
 }

@@ -655,14 +655,18 @@ final class AppStore {
         case .chunk(let delta, let runId):
             guard !isRemote(runId) else { return }
             if let index = streamingIndex { messages[index].content += delta }
-        case .completed(let content, let runId):
+        case .completed(let assistantMessage, let runId):
             if isRemote(runId) || !isSending {
                 remoteHistoryChanged()
                 refreshSelectedProjectAfterChatResult()
                 return
             }
-            if let content, !content.isEmpty, let index = streamingIndex {
-                messages[index].content = content
+            if let assistantMessage, let index = streamingIndex {
+                if !assistantMessage.content.isEmpty { messages[index].content = assistantMessage.content }
+                messages[index].panel = assistantMessage.panel
+                if !assistantMessage.id.isEmpty { messages[index].id = assistantMessage.id }
+                messages[index].createdAt = assistantMessage.createdAt ?? messages[index].createdAt
+                messages[index].traceId = assistantMessage.traceId
             }
             finishStreaming()
             refreshSelectedProjectAfterChatResult()

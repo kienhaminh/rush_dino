@@ -368,16 +368,18 @@ box-shadow:0 0 0 1px rgba(255,255,255,.1),0 16px 48px rgba(0,0,0,.5)}
 .gtop{right:16px;top:12px;height:40px;display:flex;align-items:center;gap:2px;padding:0 6px;border-radius:14px}
 .gtop .btn{box-shadow:none;color:var(--t2);gap:6px}.gtop .btn:hover{color:var(--text)}.gtop .btn svg{width:12px;height:12px}
 .rv{padding:0 9px;font-size:12.5px;font-weight:500;color:var(--t2)}
-.hub{left:16px;bottom:16px;width:448px;border-radius:18px;overflow:hidden}.hub.c{border-radius:23px}
-.hubh{display:flex;align-items:center;gap:2px;height:46px;padding:0 8px 0 8px}
-.hubh .tabs{gap:2px}.hubh .x{margin-left:auto;width:28px;height:28px}.hubh .x svg{width:14px;height:14px}.hub .hubh .x svg{width:12px;height:12px;stroke-width:2}
-.hubb{padding:4px 16px 16px;height:340px;overflow:auto;scrollbar-width:none}.hubb::-webkit-scrollbar{display:none}
+.hub{left:16px;bottom:16px;width:448px;height:min(386px,calc(100% - 140px));display:flex;flex-direction:column;border-radius:18px;overflow:hidden;transition:height 220ms cubic-bezier(.2,0,0,1),border-radius 220ms cubic-bezier(.2,0,0,1)}.hub.c{height:46px;border-radius:14px}
+.hubcontent{display:flex;flex:1;min-height:0;flex-direction:column;opacity:1;transition:opacity 220ms,transform 220ms}.hub.c .hubcontent{opacity:0;transform:translateY(8px)}.hubh [data-hub] svg{transition:transform 220ms}.hub.c .hubh [data-hub] svg{transform:rotate(180deg)}
+@media(prefers-reduced-motion:reduce){.hub,.hubcontent,.hubh [data-hub] svg{transition:none}}
+.hubh{flex:none;display:flex;align-items:center;gap:2px;height:46px;padding:0 16px}
+.hubtitle{flex:1;font-size:12px;font-weight:600;color:var(--t2)}.hubtabs{flex:none;display:flex;margin:0 12px 12px;padding:3px;border-radius:10px;background:var(--fill)}.hubtabs button{flex:1}.hubh .tabs{gap:2px}.hubh .x{margin-left:auto;width:28px;height:28px}.hubh .x svg{width:14px;height:14px}.hub .hubh .x svg{width:12px;height:12px;stroke-width:2}
+.hubb{flex:1;min-height:0;padding:2px 16px 24px;overflow:auto;scrollbar-width:none}.hubb::-webkit-scrollbar{display:none}
 .hubb .lb{font-size:11.5px;line-height:14px;color:var(--t3);margin-bottom:6px}
 .hubb p{margin:0 0 7px;font-size:12.5px;line-height:18px;color:var(--t2)}
 .hubb .chs{display:flex;flex-wrap:wrap;gap:6px}
-.hubb .two{display:block;padding-top:12px}
+.hubb .two{display:grid;grid-template-columns:64px minmax(0,1fr);align-items:baseline;gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}.hubb .two>.lb{grid-column:1;margin:0!important}.hubb .two>.gio{grid-column:2}.hubb .node-meta{display:flex;flex-wrap:wrap;gap:8px 20px;margin:-4px 0 12px;font-size:11.5px;color:var(--t2)}.hubb .node-meta b{color:var(--text);font-weight:500}
 .hubb .askbox{display:flex;align-items:center;gap:10px;margin:0 0 12px;padding:9px 10px 9px 12px;border-radius:10px;background:var(--warn-s);font-size:12.5px;color:var(--text)}.hubb .askbox .btn{margin-left:auto;background:var(--panel);flex:none}.hubb .askbox svg{width:16px;height:16px;flex:none;margin:-2px;color:var(--warn-dot)}
-.hubb .nh{display:flex;align-items:center;gap:8px;margin-bottom:12px;font-size:13px}.hubb .nh b{font-weight:700;font-size:13.5px}.hubb .nh .pag{color:var(--t3);font-size:12px}.hubb .chs .fr{align-self:center;margin-right:2px}
+.hubb .nh{display:flex;align-items:center;gap:8px;margin-bottom:12px;font-size:13px}.hubb .nh b{flex:1;min-width:0;overflow-wrap:anywhere;font-weight:600;font-size:16px}.hubb .nh .pag{color:var(--t3);font-size:12px}.hubb .chs .fr{align-self:center;margin-right:2px}
 .gio .io{font-size:12.5px;font-weight:500;color:var(--text)}.gio .fr,.hubb .fr{font-size:11.5px;color:var(--t3)}.hubb .two .lb{margin-bottom:5px}
 .hubb .cr{display:flex;gap:10px;padding:9px 0}.hubb .cr .gi{margin-top:2px;flex:none}
 .hubb .fr,.gio .fr{display:inline;padding:0;gap:0}
@@ -1248,6 +1250,32 @@ body.dark .web-reference{background:#141516;color:#fafafa;border-color:#303134}b
 .aic-row[data-fx=move],.aic-card[data-fx=move]{animation:aic-flash 1.6s ease-out}@keyframes aic-flash{from{background:var(--accent-s)}}
 .aic-strip i[data-fx]{transform-origin:left;animation:aic-grow .5s var(--aic-ease) both}@keyframes aic-grow{from{transform:scaleX(0)}}
 }
+
+/* Taste refresh: native brand hierarchy, restrained surfaces, and visible keyboard focus. */
+.win.dark{box-shadow:0 0 0 1px var(--line)}
+.win :is(button,input,select,textarea):focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.win .ag{border-radius:8px;padding:16px;gap:12px}
+.win .ag:hover{box-shadow:inset 0 0 0 1px var(--line2)}
+.win .ag .nm{font-size:15px;line-height:20px}
+.win .st-card{border-radius:8px}
+.win .task-state.needs_attention,.win .task-alert{background:var(--warn-s);color:var(--warn)}
+.win .task-state.completed{background:var(--ok-s);color:var(--ok-t)}
+.web-reference{--ref-border:#e6e6e6;--ref-muted:#f3f3f3;--ref-text:#0f1014;--ref-secondary:#515257;--ref-accent:#4749b7;background:#fff;color:var(--ref-text);border-color:var(--ref-border);border-radius:12px}
+body.dark .web-reference{--ref-border:#303134;--ref-muted:#242529;--ref-text:#fafafa;--ref-secondary:#b0b1b5;--ref-accent:#929efe;background:#0f1014;color:var(--ref-text)}
+.web-reference h2{font-size:20px;line-height:28px}.web-reference h3{font-size:15px;line-height:20px}
+.web-reference button,.web-reference select{font:inherit;border:1px solid var(--ref-border);border-radius:6px;padding:6px 12px;background:transparent;color:inherit;white-space:nowrap}
+.web-reference :is(button,select,input):focus-visible{outline:2px solid var(--ref-accent);outline-offset:3px}
+.web-reference dialog{width:min(760px,94vw);max-height:85vh;padding:0;border:1px solid var(--ref-border);border-radius:12px;background:inherit;color:inherit}
+.web-reference dialog[open]{display:flex;flex-direction:column}.web-reference dialog::backdrop{background:#0006}
+.ref-panel-head,.ref-panel-foot{flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 24px}
+.ref-panel-body{min-height:0;overflow:auto;padding:24px;border-block:1px solid var(--ref-border)}
+.ref-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-bottom:24px}.ref-metrics b{display:block;font-size:28px;line-height:36px}.ref-metrics span{color:var(--ref-secondary)}
+.ref-filters{display:flex;flex-wrap:wrap;gap:16px;margin:16px 0}.ref-filters label{display:grid;gap:6px}
+.ref-panel-body table{width:100%;border-collapse:collapse;table-layout:fixed;margin:16px 0 24px}.ref-panel-body th,.ref-panel-body td{text-align:left;padding:12px 4px;border-bottom:1px solid var(--ref-border);overflow-wrap:anywhere}.ref-panel-body th{color:var(--ref-secondary);font-weight:500}
+.ref-badge{font-size:11px;border:1px solid var(--ref-border);border-radius:4px;padding:2px 6px;color:var(--ref-secondary)}
+.ref-state{border:1px solid var(--ref-border);border-radius:8px;padding:16px;margin:16px 0;background:var(--ref-muted)}
+@media(max-width:600px){.web-reference{margin:16px;padding:16px}.ref-panel-head,.ref-panel-foot,.ref-panel-body{padding:16px}.ref-metrics{gap:8px}.ref-panel-body button{padding:6px 8px}}
+
 </style>
 
 <header class="page-h">
@@ -1261,6 +1289,47 @@ body.dark .web-reference{background:#141516;color:#fafafa;border-color:#303134}b
   <nav class="pages" id="pages" aria-label="Trang"></nav>
   <section><div class="stage" id="stage"></div></section>
 </div>
+
+<section class="web-reference" id="openui-reference" aria-label="Intelligent UI in chat">
+  <h2>Intelligent UI · chat trên web và macOS</h2>
+  <p>Câu trả lời giữ bản văn bản để copy và tìm kiếm. “Open interactive view” mở snapshot trong sheet dùng chung OpenUI; đóng sheet giải phóng iframe/WKWebView. Nội dung bên dưới là minh họa thiết kế.</p>
+  <div class="web-reference-grid">
+    <article><h3>Trong transcript</h3><p>Project Alpha · Task “Review release” — running · Task “Prepare notes” — completed.</p>
+      <button onclick="document.getElementById('openui-mock-sheet').showModal()">Open interactive view</button>
+      <p>Snapshot tại thời điểm trả lời; mở lịch sử không chạy lại truy vấn. Các số liệu trong bảng và biểu đồ lấy từ snapshot backend.</p>
+    </article>
+    <article><h3>Loading, lưu state và fallback</h3><p>Preparing interactive view… → Ready. Filter, sort và dấu đã xem lưu qua backend; mở lại sau restart giữ state.</p>
+      <p role="status">Nếu phiên khác vừa lưu: “Panel controls changed in another view. Reload them before saving.” Không ghi đè im lặng.</p>
+      <p>Source lỗi, version không hỗ trợ, thiếu bundle hoặc WebKit dừng: giữ text summary và báo không mở được interactive view. Target đã xóa: báo liên kết không còn khả dụng.</p>
+      <p>Form hỏi người dùng vẫn dùng input broker hiện có. Bảng không đổi trạng thái Task và không tạo Run khi click.</p>
+    </article>
+  </div>
+  <dialog id="openui-mock-sheet" aria-labelledby="ref-panel-title">
+    <header class="ref-panel-head"><div><strong id="ref-panel-title">Interactive view</strong> <span class="ref-badge">Read-only</span></div><button onclick="this.closest('dialog').close()">Close</button></header>
+    <div class="ref-panel-body">
+      <h3>Project Alpha · workspace summary</h3>
+      <div class="ref-metrics"><div><b>2</b><span>Tasks</span></div><div><b>1</b><span>Running</span></div><div><b>1</b><span>Completed</span></div></div>
+      <div class="ref-filters"><label>Status <select onchange="document.getElementById('openui-mock-complete').hidden=this.value==='running'"><option>all</option><option>running</option></select></label><label>Sort <select onchange="document.getElementById('openui-mock-status').textContent='Controls saved'"><option>name</option><option>status</option></select></label></div>
+      <table><colgroup><col style="width:50%"><col style="width:26%"><col style="width:24%"></colgroup><thead><tr><th>Task</th><th>Status</th><th>Action</th></tr></thead><tbody><tr><td>Review release</td><td>Running</td><td><button onclick="document.getElementById('openui-mock-status').textContent='Opening selected item…'">Open</button></td></tr><tr id="openui-mock-complete"><td>Prepare notes</td><td>Completed</td><td><button onclick="document.getElementById('openui-mock-status').textContent='Opening selected item…'">Open</button></td></tr></tbody></table>
+      <label><input type="checkbox" onchange="document.getElementById('openui-mock-status').textContent='Controls saved'"> I reviewed this snapshot</label>
+    </div>
+    <footer class="ref-panel-foot"><span id="openui-mock-status" role="status">Ready · controls saved across sessions</span></footer>
+  </dialog>
+</section>
+
+
+<section class="web-reference" aria-label="Taste refresh across the workspace">
+  <h2>Workspace · hệ thống giao diện đồng bộ</h2>
+  <p>Web dùng shadcn với màu semantic của brand. macOS dùng SwiftUI với palette native, kiểu chữ SF và controls theo Brand. Indigo cho hành động, amber cho việc cần chú ý, green cho hoàn tất, red cho lỗi.</p>
+  <div class="web-reference-grid">
+    <article><h3>Chat &amp; điều hướng</h3><p>Giữ sidebar khi chuyển trang; vùng đọc rộng, runtime inspector chuyển thành sheet ở màn hình hẹp. Skip link, tên truy cập của ô tìm kiếm, focus bàn phím, Escape và quay lại composer được giữ. OpenUI có loading skeleton, text fallback và một vùng cuộn.</p></article>
+    <article><h3>Projects &amp; Tasks</h3><p>Tóm tắt Project đứng trước danh sách. Trạng thái có chữ và màu. Kanban xếp theo chiều dọc trên mobile. Form cuộn riêng; nút Close và footer hành động luôn tiếp cận được. Đóng Project settings trả focus về nút mở; chuyển sang xác nhận xóa giữ focus trong dialog mới.</p></article>
+    <article><h3>Agents &amp; Workflows</h3><p>Agents có tiêu đề rõ, card với metadata và nhóm hành động. Workflow hiển thị objective và empty state có hành động tiếp theo; native canvas dùng phân cấp và màu trạng thái thống nhất.</p></article>
+    <article><h3>Settings &amp; phản hồi</h3><p>Nhóm cài đặt có tiêu đề và mô tả. Tab co giãn trên mobile; success, error, empty và loading dùng cùng hệ thống controls. Giảm chuyển động theo thiết lập hệ thống.</p></article>
+  </div>
+  <details class="ref-state"><summary>Trạng thái loading / error / empty</summary><p>Loading giữ shell và chỗ của nội dung. Error hiển thị lý do cùng Retry. Empty giải thích màn hình và đưa hành động tạo mới. Panel lỗi giữ bản tóm tắt văn bản để vẫn đọc được.</p></details>
+  <p>Kiểm tra giao diện sản xuất: 320, 390, 768 và 1440 px; native ở chế độ sáng/tối. Xem <a href="../implementation/taste-ui-verification.md">báo cáo và ảnh kiểm chứng</a>.</p>
+</section>
 
 <script>
 const P={
@@ -2016,27 +2085,24 @@ const apNote=()=>{const q=cur(),r=apRsn(q);return r&&APRS[r][1]?`<div class="gno
 const gtabWorkflows=()=>WORKFLOWS.map((q,i)=>{const s=apState(q),rs=apRsn(q),on=i===S.workflow.cur,res=s==='waiting'&&rs&&rs!=='paused';
  return `<div class="pi${on?' on':''}" role="button" tabindex="0" data-wf="${i}"><i class="dot ${PD[s]}"></i><div><div class="t">${q.title}</div><div class="m">${apLabel(q)}${on?` · ${gdone(q)} of ${q.nodes.length} done`:''}</div></div>${res?(rs==='master'&&msOff()?'<span class="mo">Master switch off</span>':`<button class="btn mini" data-wfres="${i}"${msOff()?' disabled':''}>Resume</button>`):''}</div>`}).join('')+`<button class="btn ghost sm apsrc" data-go="chat">${ic('apbub')}Desktop · Release prep</button>`;
 const gtabNode=n=>{const downs=cur().nodes.filter(x=>x.dep.includes(n.id));
- const as=({run:'Working · '+n.time,ok:'Completed · '+n.time,pend:gstat(n),ask:'Waiting for you',bad:'Failed'})[n.st];
- const asg=n.capability==='function'?`<div class="asg"><span class="fnt l">ƒ</span><div><b>Function</b><span class="s">Runs locally, no agent · <span class="mono">${n.fn}</span></span></div><span class="as">${as}</span></div>`
-  :`<div class="asg">${gava(n.agent,1)}<div><b>Agent session · ${AGS[n.agent][0]}</b><span class="s">${esc(apDesc(n.agent))}</span></div><span class="as${n.st==='run'?' on':''}">${as}</span></div>`;
- const incoming=cur().edges.filter(e=>e.to===n.id),outgoing=cur().edges.filter(e=>e.from===n.id);
- const contract=`<div class="gcontract"><b>Workflow input</b><details><summary>Input value and schema</summary><pre>${esc(JSON.stringify({input:cur().input,inputSchema:cur().inputSchema},null,2))}</pre></details><b>Input mappings</b>${incoming.map(e=>e.mappings.map(m=>`<div><span>${e.from==='__input'?'Workflow input':hum(e.from)}</span><code>${m.fromPointer} → ${m.toPointer}</code></div>`).join('')).join('')||'<small>Nothing is mapped into this node.</small>'}<b>Output mappings</b>${outgoing.map(e=>e.mappings.map(m=>`<div><span>${hum(e.to)}</span><code>${m.fromPointer} → ${m.toPointer}</code></div>`).join('')).join('')||'<small>Final result · no downstream nodes</small>'}<details><summary>Node JSON contract</summary><pre>${esc(JSON.stringify({function:n.fn||null,arguments:n.args,inputSchema:n.inputSchema,outputSchema:n.outputSchema},null,2))}</pre></details></div>`;
+ const asg=n.capability==='function'?`<div class="asg"><span class="fnt l">ƒ</span><div><b>Function</b><span class="s">Runs locally, no agent · <span class="mono">${n.fn}</span></span></div></div>`
+  :`<div class="asg">${gava(n.agent,1)}<div><b>Agent session · ${AGS[n.agent][0]}</b><span class="s">${esc(apDesc(n.agent))}</span></div></div>`;
  const cov=n.covers.map(r=>`<span class="gch" title="${gref(r)}"><span>${gref(r)}</span></span>`).join('');
  const at=apAtt(n),tn=Math.max(+n.att.split(' ')[0],1);
- return `<div class="nh">${GICO[n.st]}<b title="${n.id}">${n.title}</b><span class="pill ${APST[n.st]}">${GSTATE[n.st]}</span><span class="pag" style="margin-left:auto" title="Time limit: up to ${glim(n.limit)}">Attempt ${tn} of ${n.att.split(' ')[2]}</span></div>${asg}${contract}
-  ${n.st==='ask'?`<div class="askbox">${ic('hand')}<span>This step asked you a question in Chat.</span><button class="btn sm" data-go="chat">Open Chat</button></div>`:`<p>${n.instr}</p>`}${n.covers.length?`<div class="chs"><span class="fr">Covers</span>${cov}</div>`:''}
+ return `<div class="nh">${GICO[n.st]}<b title="${n.id}">${n.title}</b><span class="pill ${APST[n.st]}">${GSTATE[n.st]}</span></div><div class="node-meta"><span>Attempt <b>${n.st==='pend'?0:tn} of ${n.att.split(' ')[2]}</b></span><span>Time limit <b>${glim(n.limit)}</b></span></div>${asg}
+  ${n.st==='ask'?`<div class="askbox">${ic('hand')}<span>This step asked you a question in Chat.</span><button class="btn sm" data-go="chat">Open Chat</button></div>`:`<div class="lb">Instructions</div><p>${n.instr}</p>`}${n.covers.length?`<div class="chs"><span class="fr">Covers</span>${cov}</div>`:''}
   <div class="two"><div class="lb">Takes in</div>${n.dep.length?n.inn.map(o=>`<div class="gio"><span class="ar">←</span><span class="io">${hum(o)}</span><span class="fr">from</span>${gchip(n.dep.find(d=>gnode(d).out.includes(o))||n.dep[0])}</div>`).join(''):'<div class="gio" style="color:var(--t3)">Nothing · this step starts the Workflow</div>'}
   <div class="lb" style="margin-top:8px">Produces</div>${n.out.map(o=>{const ds=downs.filter(x=>x.inn.includes(o));return `<div class="gio"><span class="ar">→</span><span class="io">${hum(o)}</span>${ds.length?`<span class="fr">for</span>${ds.map(x=>gchip(x.id)).join('')}`:'<span class="fr">· final result</span>'}</div>`}).join('')}</div>
-  ${at.length?`<div class="lb" style="margin-top:14px">Attempts</div><div class="atts">${at.map(a=>`<div class="att"><div class="ah"><span class="pill ${APST[a.st]}">${a.st==='ask'?'Waiting for you':GSTATE[a.st]}</span><span class="mono atm">${a.t}</span>${a.tr?`<button class="ibtn" data-hint="Open trace" aria-label="Open trace">${ic('aptrace')}</button>`:''}</div>${a.err?`<div class="ae">${ic('apwarn')}<span>${esc(a.err)}</span></div>`:''}<details><summary>Input evidence</summary><pre>${esc(JSON.stringify(a.input,null,2))}</pre></details><details><summary>Output evidence</summary><pre>${esc(JSON.stringify(a.output,null,2))}</pre></details></div>`).join('')}</div>`:''}`};
+  ${at.length?`<div class="lb" style="margin-top:14px">Attempts</div><div class="atts">${at.map(a=>`<div class="att"><div class="ah"><span class="pill ${APST[a.st]}">${a.st==='ask'?'Waiting for you':GSTATE[a.st]}</span><span class="mono atm">${a.t}</span>${a.tr?`<button class="ibtn" data-hint="Open trace" aria-label="Open trace">${ic('aptrace')}</button>`:''}</div>${a.err?`<div class="ae">${ic('apwarn')}<span>${esc(a.err)}</span></div>`:''}<details><summary>Input evidence</summary><pre>${esc(JSON.stringify(a.input,null,2))}</pre></details><details><summary>Output evidence</summary><pre>${esc(JSON.stringify(a.output,null,2))}</pre></details></div>`).join('')}</div>`:'<div class="lb" style="margin-top:14px">Attempts</div><p>No attempts yet.</p>'}`};
 const gtabCrit=()=>{const c=apCrit(),q=cur(),failed=apState(q)==='failed',report=failed||apState(q)==='completed';
  if(!c.out.length&&!c.sp.length)return '<div class="cn">This Workflow has no acceptance criteria.</div>';
  const summary=report?`<div class="lb">Verification summary</div><p>${failed?'Some completion conditions are missing evidence. Inspect each source node before retrying.':'All completion conditions are supported by the node outputs.'}</p>`:'<p class="cv">No verification report is available yet.</p>';
  return summary+c.out.map((o,i)=>{const met=report&&(!failed||i===0),source=q.nodes[Math.min(i,q.nodes.length-1)];return `<div class="cr">${report?(met?GICO.ok:GICO.bad):GICO.pend}<div><div class="ct">${esc(o.t)}</div><div class="cm">${report?(met?'Met':'Not met'):'Not verified'}</div>${report&&source?`<blockquote>${esc(met?'The source output supports this completion condition.':'Required completion evidence is missing from this output.')}</blockquote><button class="btn sm" data-n="${source.id}">Open node ${esc(source.id)}</button>`:''}</div></div>`}).join('')+c.sp.map(x=>`<div class="cr">${GICO.pend}<div><div class="ct">${gref(x.r)}</div><div class="chs">${x.m.map(n=>gchip(n.id)).join('')}</div></div></div>`).join('')+(report?`<details><summary>Raw verification output</summary><pre>${esc(JSON.stringify({passed:!failed,summary:'Model assessment with source quotes'},null,2))}</pre></details>`:'')+`<div class="cv">Completion verification: model assessment with source quotes. Open the source node to inspect its full output. Unreadable or missing reports remain Not verified; raw output stays available.</div>`};
 const ghub=n=>{const o=S.workflow.hubOpen,t=S.workflow.tab,c=apCrit(),badge=c.sp.length?c.sp.filter(x=>x.st==='met').length+'/'+c.sp.length:c.out.length;
- const tab=(k,l,x)=>`<button data-tab="${k}"${o&&t===k?' class="on"':''}>${l}${x!=null?`<span class="c">${x}</span>`:''}</button>`;
- return `<div class="pop hub${o?'':' c'}"><div class="hubh"><div class="tabs">${tab('workflows','Workflows',WORKFLOWS.length)}${tab('node','Node')}${tab('crit','Criteria',badge)}</div>
-  <button class="ibtn x" data-hub="toggle" aria-label="${o?'Collapse':'Expand'}">${ic(o?'chevD':'chevU')}</button></div>
-  ${o?`<div class="hubb">${t==='workflows'?gtabWorkflows():t==='node'?(n?gtabNode(n):'<div class="cn">This revision has no nodes.</div>'):gtabCrit()}</div>`:''}</div>`};
+ const tab=(k,l,x)=>`<button role="tab" id="hub-tab-${k}" aria-selected="${t===k}" aria-controls="hub-panel" data-tab="${k}"${t===k?' class="on"':''}>${l}${x!=null?`<span class="c">${x}</span>`:''}</button>`;
+ return `<section class="pop hub${o?'':' c'}" aria-label="Workflow details"><div class="hubh"><span class="hubtitle">Workflow details</span>
+  <button class="ibtn" data-hub="toggle" aria-expanded="${o}" aria-label="${o?'Collapse':'Expand'} workflow details">${ic('chevD')}</button></div>
+  <div class="hubcontent"${o?'':' inert aria-hidden="true"'}><div class="tabs hubtabs" role="tablist" aria-label="Workflow detail views">${tab('workflows','Executions',WORKFLOWS.length)}${tab('node','Node')}${tab('crit','Criteria',badge)}</div><div id="hub-panel" role="tabpanel" aria-labelledby="hub-tab-${t}" tabindex="0" class="hubb">${t==='workflows'?gtabWorkflows():t==='node'?(n?gtabNode(n):'<div class="cn">This revision has no nodes.</div>'):gtabCrit()}</div></div></section>`};
 const apSel=()=>{const q=cur(),id=AP.sel[S.workflow.cur];return id&&q.nodes.some(x=>x.id===id)?id:(q.nodes.find(x=>x.st==='ask'||x.st==='run')||q.nodes[0]).id};
 const apRev=()=>{if(!AP.rev)return '';const q=cur(),d=AP.rd||(AP.rd={obj:q.title,crit:q.crit.map(c=>c.t).join('\n'),nodes:q.nodes.map(n=>({id:n.id,capability:n.capability,instr:n.instr,dep:n.dep.join(', '),meta:`${n.capability==='function'?'function':'agent session'} · ${parseInt(n.limit)}s · up to ${n.att.split(' ')[2]} attempts`})),contracts:JSON.stringify({input:q.input,inputSchema:q.inputSchema,edges:q.edges,nodes:q.nodes.map(n=>({id:n.id,function:n.fn||null,arguments:n.args,inputSchema:n.inputSchema,outputSchema:n.outputSchema}))},null,2),contractError:''});
  const f=(l,v,k,rows)=>`<label class="rvr"><span class="rvl">${l}</span><textarea rows="${rows}" data-rvd="${k}" aria-label="${l}">${esc(v)}</textarea></label>`;
@@ -2465,7 +2531,7 @@ const kTabFact=()=>{const K=kgS(),f=KFS.find(x=>x.id===K.fact);
  ${K.forget?`<div class="bk-cf"><b>Forget this fact?</b><span>This removes the fact and its evidence from the knowledge graph.</span><div class="acts"><button class="btn ghost" data-kforget="no">Cancel</button><button class="btn bad out" data-kforget="yes">Forget Fact</button></div></div>`:`<div class="bk-fg"><button class="btn bad out" data-kforget="ask">Forget Fact</button></div>`}`};
 const kgHub=emp=>{const K=kgS(),o=K.open,t=emp?'facts':K.tab;
  const tab=(k,l,c)=>`<button data-kt="${k}"${o&&t===k?' class="on"':''}>${l}${c!=null?`<span class="c">${c}</span>`:''}</button>`;
- return `<div class="pop bk-hub${o?'':' c'}"><div class="hubh"><div class="tabs">${tab('facts','Facts',emp?0:KFS.length)}${tab('fact','Details')}</div><button class="ibtn x" data-kh="toggle" aria-label="${o?'Collapse':'Expand'}">${ic(o?'chevD':'chevU')}</button></div>${o?`<div class="hubb">${t==='facts'?kTabFacts(emp):kTabFact()}</div>`:''}</div>`};
+ return `<div class="pop bk-hub${o?'':' c'}"><div class="hubh"><div class="tabs">${tab('facts','Facts',emp?0:KFS.length)}${tab('fact','Details')}</div><button class="ibtn x" data-kh="toggle" aria-label="${o?'Collapse':'Expand'}">${ic('chevD')}</button></div>${o?`<div class="hubb">${t==='facts'?kTabFacts(emp):kTabFact()}</div>`:''}</div>`};
 const kgSearch=emp=>{const K=kgS(),q=emp?'':K.q;return `<div class="pop bk-q">${ic('search')}<input value="${esc(q)}" placeholder="Search ${emp?0:KFS.length} facts" aria-label="Search facts">${q?`<span class="n">${kvisF().length} of ${KFS.length}</span><button class="ibtn" data-kclr aria-label="Clear search" data-hint="Clear">${ic('x')}</button>`:''}</div>`};
 const bkBl=()=>`<div class="bk-dim"><div class="vseg gdim" title="The first native version draws the graph in 2D; 3D is a later milestone behind the same fact rail"><button data-kdim="2d"${K3.dim==='2d'?' class="on"':''}>2D</button><button data-kdim="3d"${K3.dim==='3d'?' class="on"':''}>3D preview</button></div></div><div class="bk-bl"><div class="gzoom"><button data-z="out" aria-label="Zoom out" data-hint="Zoom out">${ic('minus')}</button><span class="zl">100%</span><button data-z="in" aria-label="Zoom in" data-hint="Zoom in">${ic('plus')}</button><button data-z="fit" aria-label="Fit to view" data-hint="Fit to view">${ic('expand')}</button></div>
   <div class="gleg"><span><i class="bk-ln"></i>Confident</span><span><i class="bk-ln lo"></i>Low confidence</span></div></div>`;
@@ -3594,20 +3660,23 @@ document.addEventListener('pointermove',e=>{if(!drag)return;
  if(drag.g.includes('n'))S.dock.h=clamp(drag.h+(drag.y-e.clientY)/drag.k,240,760);applyDock()});
 document.addEventListener('pointerup',()=>{drag=null});
 
-function applyGraph(reset){const c=document.querySelector('.gcanvas'),w=document.querySelector('.gworld');if(!c||!w)return;const W=gworld();
- if(S.workflow.zoom==null||reset){S.workflow.zoom=reset?clamp(Math.min(c.offsetWidth/W.w,c.offsetHeight/W.h,1),.4,1):1;S.workflow.pan=[0,0]}
- const z=S.workflow.zoom,[px,py]=S.workflow.pan;w.style.transform=`translate(${px}px,${py+36}px) scale(${z})`;
+function graphRoom(){const c=document.querySelector('.gcanvas'),h=document.querySelector('.hub');return{width:Math.max(1,c.offsetWidth-48),height:Math.max(1,c.offsetHeight-(h?.offsetHeight||46)-112)}}
+function applyGraph(reset){const c=document.querySelector('.gcanvas'),w=document.querySelector('.gworld');if(!c||!w)return;const W=gworld(),room=graphRoom();
+ if(S.workflow.zoom==null||reset){S.workflow.zoom=Math.min(room.width/W.w,room.height/W.h,1);S.workflow.pan=[0,0]}
+ const z=S.workflow.zoom,[px,py]=S.workflow.pan,x=24+(room.width-W.w*z)/2,y=64+(room.height-W.h*z)/2;w.style.transform=`translate(${x+px}px,${y+py}px) scale(${z})`;
  const zl=document.querySelector('.gzoom .zl');if(zl)zl.textContent=Math.round(z*100)+'%'}
-function zoomAt(nz,cx,cy){nz=clamp(nz,.4,2);const z=S.workflow.zoom,[px,py]=S.workflow.pan,k=nz/z;S.workflow.pan=[cx-(cx-px)*k,(cy-36)-((cy-36)-py)*k];S.workflow.zoom=nz;applyGraph()}
+function zoomAt(nz,cx,cy){const room=graphRoom(),W=gworld(),z=S.workflow.zoom; nz=clamp(nz,Math.min(.4,room.width/W.w,room.height/W.h),2);const[px,py]=S.workflow.pan,k=nz/z,mx=24+room.width/2,my=64+room.height/2;S.workflow.pan=[cx-mx-(cx-mx-px)*k,cy-my-(cy-my-py)*k];S.workflow.zoom=nz;applyGraph()}
+let hubMotionFrame=0;
+function setHubOpen(open){const h=document.querySelector('.hub');if(!h)return;S.workflow.hubOpen=open;void h.offsetHeight;h.classList.toggle('c',!open);const b=h.querySelector('[data-hub]');b.setAttribute('aria-expanded',open);b.setAttribute('aria-label',(open?'Collapse':'Expand')+' workflow details');const content=h.querySelector('.hubcontent');content.inert=!open;content.setAttribute('aria-hidden',!open);cancelAnimationFrame(hubMotionFrame);function frame(){applyGraph(true);if(h.getAnimations({subtree:true}).some(a=>a.playState==='running'))hubMotionFrame=requestAnimationFrame(frame)}hubMotionFrame=requestAnimationFrame(frame)}
 let gdrag=null;
 document.addEventListener('click',e=>{if(!e.target.closest('.win'))return;
  const z=e.target.closest('[data-z]');
  if(e.target.closest('[data-kdim]')){K3.dim=e.target.closest('[data-kdim]').dataset.kdim;render();return}
  if(z){if(document.querySelector('.k3')){kZoom(z.dataset.z);return}const c=document.querySelector('.gcanvas'),m=z.dataset.z;if(m==='fit')applyGraph(true);else zoomAt(S.workflow.zoom*(m==='in'?1.2:1/1.2),c.offsetWidth/2,c.offsetHeight/2);return}
  const tb=e.target.closest('[data-tab]');if(tb){S.workflow.tab=tb.dataset.tab;S.workflow.hubOpen=true;render();return}
- if(e.target.closest('[data-hub]')){S.workflow.hubOpen=!S.workflow.hubOpen;render();return}
+ if(e.target.closest('[data-hub]')){setHubOpen(!S.workflow.hubOpen);return}
  const wf=e.target.closest('[data-wf]');if(wf){if(e.target.closest('[data-wfres]'))return;S.workflow.cur=+wf.dataset.wf;S.workflow.zoom=null;delete AP.sel[S.workflow.cur];render();return}
- const n=e.target.closest('[data-n]');if(n){AP.sel[S.workflow.cur]=n.dataset.n;S.workflow.tab='node';S.workflow.hubOpen=true;render()}});
+ const n=e.target.closest('[data-n]');if(n){const expand=!S.workflow.hubOpen;AP.sel[S.workflow.cur]=n.dataset.n;S.workflow.tab='node';render();if(expand)setHubOpen(true)}});
 document.addEventListener('pointerdown',e=>{const c=e.target.closest('.gcanvas');if(!c||e.target.closest('.gn,.pop,button'))return;
  gdrag={x:e.clientX,y:e.clientY,p:[...S.workflow.pan],k:c.getBoundingClientRect().width/c.offsetWidth,c};c.classList.add('pan');c.setPointerCapture(e.pointerId)});
 document.addEventListener('pointermove',e=>{if(!gdrag)return;S.workflow.pan=[gdrag.p[0]+(e.clientX-gdrag.x)/gdrag.k,gdrag.p[1]+(e.clientY-gdrag.y)/gdrag.k];applyGraph()});
@@ -3938,6 +4007,9 @@ document.addEventListener('keydown',e=>{const el=e.target;if(!el.matches)return;
 const __render=render;
 render=function(){const K=['.ex-m','.au-d','.au-sc','.ex-md .bd'].map(s=>{const el=document.querySelector(s);return[s,el?el.scrollTop:0]});__render();K.forEach(([s,v])=>{const el=document.querySelector(s);if(el)el.scrollTop=v})};
 addEventListener('resize',()=>{fit();kgResize()});render();
+
+// Workflow inspector stays anchored at the canvas bottom-left; tabs support keyboard navigation.
+document.addEventListener('keydown',e=>{const t=e.target;if(t.closest('.hubtabs')&&['ArrowLeft','ArrowRight','Home','End'].includes(e.key)){e.preventDefault();const tabs=[...t.closest('.hubtabs').querySelectorAll('[role=tab]')],i=tabs.indexOf(t),n=e.key==='Home'?0:e.key==='End'?2:(i+(e.key==='ArrowRight'?1:2))%3,k=tabs[n].dataset.tab;tabs[n].click();document.querySelector('.hubtabs [data-tab="'+k+'"]').focus()}});
 
 const scrollbarTimers=new WeakMap();
 document.addEventListener('scroll',event=>{

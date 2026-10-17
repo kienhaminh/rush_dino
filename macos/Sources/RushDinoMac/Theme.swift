@@ -115,7 +115,7 @@ struct SectionTitle: View {
     var color: Color?
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(text)
                 .font(.system(size: size == .page ? Theme.body : Theme.secondary, weight: .semibold))
                 .foregroundStyle(color ?? (size == .page ? Theme.text : Theme.textMuted))
@@ -164,7 +164,10 @@ struct PageTitle: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(text).font(.system(size: Theme.title, weight: .semibold))
+            Text(text)
+                .font(.system(size: Theme.title, weight: .semibold))
+                .foregroundStyle(Theme.text)
+                .accessibilityAddTraits(.isHeader)
             if let count {
                 Text(count, format: .number)
                     .font(.system(size: Theme.body))
@@ -225,11 +228,14 @@ struct StatusBadge: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 11.5, weight: .semibold))
+            .font(.system(size: Theme.micro, weight: .semibold))
             .foregroundStyle(tone.text)
             .padding(.horizontal, 8)
             .frame(height: 20)
-            .background(tone.surface, in: Capsule())
+            .background(tone == .success ? .clear : tone.surface, in: Capsule())
+            .overlay {
+                if tone == .success { Capsule().strokeBorder(Theme.success.opacity(0.45)) }
+            }
             .fixedSize()
     }
 }

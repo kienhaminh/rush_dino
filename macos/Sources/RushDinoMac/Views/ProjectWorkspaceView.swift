@@ -99,18 +99,18 @@ struct ProjectWorkspaceView: View {
 
     private func header(_ project: ProjectSummary) -> some View {
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 14) {
+            HStack(spacing: 16) {
                 Text(monogram(project.name))
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(Theme.textMuted)
                     .frame(width: 40, height: 40)
-                    .background(Theme.fill, in: RoundedRectangle(cornerRadius: 11))
-                    .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(Theme.border))
+                    .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
+                    .overlay(RoundedRectangle(cornerRadius: Theme.Radius.md).strokeBorder(Theme.border))
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(project.name)
-                        .font(.system(size: 22, weight: .semibold))
-                        .tracking(-0.3)
+                        .font(.system(size: Theme.title, weight: .semibold))
+                        .accessibilityAddTraits(.isHeader)
                         .lineLimit(1)
                     pathLine(project)
                 }
@@ -142,7 +142,7 @@ struct ProjectWorkspaceView: View {
             }
         }
         .padding(.horizontal, 24)
-        .padding(.top, 6)
+        .padding(.top, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -175,8 +175,8 @@ struct ProjectWorkspaceView: View {
         VStack(spacing: 0) {
             ProjectTabBar(selection: $tab, counts: [.workflows: workflows.count])
                 .padding(.horizontal, 24)
-                .padding(.top, 14)
-                .padding(.bottom, 10)
+                .padding(.top, 16)
+                .padding(.bottom, 12)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Rectangle().fill(Theme.border).frame(height: 1)
         }
@@ -199,6 +199,7 @@ struct ProjectWorkspaceView: View {
         Button(action: action) { Image(systemName: symbol).font(.system(size: 13)) }
             .buttonStyle(.icon)
             .hoverHint(help)
+            .accessibilityLabel(help)
     }
 
     private func monogram(_ name: String) -> String {

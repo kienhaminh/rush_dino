@@ -6,11 +6,10 @@ struct SettingsPageHeader: View {
     var action: GroupAction?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 16) {
                 Text(section.title)
-                    .font(.system(size: 22, weight: .semibold))
-                    .tracking(-0.3)
+                    .font(.system(size: Theme.title, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
                 if let action {
@@ -105,9 +104,9 @@ struct SettingsRow<Trailing: View>: View {
     }
 
     var body: some View {
-        HStack(alignment: below == nil ? .center : .top, spacing: 14) {
+        HStack(alignment: below == nil ? .center : .top, spacing: 16) {
             VStack(alignment: .leading, spacing: 0) {
-                Text(label).font(.system(size: 13.5, weight: .medium))
+                Text(label).font(.system(size: Theme.secondary, weight: .medium))
                 if let status { status.padding(.top, 3) }
                 if let detail, !detail.isEmpty {
                     Text(detail)
@@ -123,7 +122,7 @@ struct SettingsRow<Trailing: View>: View {
             Spacer(minLength: 12)
             HStack(spacing: 6) { trailing }
         }
-        .padding(.vertical, 15)
+        .padding(.vertical, 16)
         .frame(minHeight: 68)
     }
 }
@@ -241,20 +240,28 @@ private struct SettingsButton: View {
     let kind: SettingsButtonStyle.Kind
 
     @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.colorScheme) private var scheme
+    @Environment(\.isFocused) private var isFocused
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovering = false
 
     var body: some View {
         configuration.label
-            .font(.system(size: 12.5, weight: kind == .tint ? .semibold : .medium))
+            .font(.system(size: Theme.secondary, weight: .medium))
             .lineLimit(1)
             .foregroundStyle(labelColor)
-            .padding(.horizontal, kind == .link || kind == .destructiveLink ? 8 : 11)
+            .padding(.horizontal, kind == .link || kind == .destructiveLink ? 8 : 12)
             .frame(height: 28)
-            .background(face, in: RoundedRectangle(cornerRadius: 7))
-            .contentShape(RoundedRectangle(cornerRadius: 7))
-            .opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.45)
+            .background(face, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
+            .overlay {
+                if kind == .tint || kind == .soft {
+                    RoundedRectangle(cornerRadius: Theme.Radius.md).strokeBorder(Theme.borderStrong)
+                }
+            }
+            .focusRing(isFocused, radius: Theme.Radius.md)
+            .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.md))
+            .opacity(isEnabled ? 1 : 0.45)
             .onHover { hovering = $0 }
+            .animation(controlMotion(reduceMotion), value: hovering)
     }
 
     private var labelColor: Color {
@@ -262,16 +269,15 @@ private struct SettingsButton: View {
         case .tint: Theme.text
         case .soft: Theme.text
         case .link: Theme.accentText
-        case .destructiveLink: hovering ? Theme.danger : Theme.textSubtle
+        case .destructiveLink: Theme.danger
         }
     }
 
     private var face: Color {
         switch kind {
-        case .tint: hovering ? Theme.borderStrong : Theme.selection
-        case .soft: hovering ? (scheme == .dark ? Theme.borderStrong : Theme.selection) : (scheme == .dark ? Theme.selection : Theme.fill)
-        case .link: hovering ? Theme.accentSurface : .clear
-        case .destructiveLink: hovering ? Theme.dangerSurface : .clear
+        case .tint, .soft: configuration.isPressed ? Theme.selection : hovering ? Theme.hover : .clear
+        case .link: hovering || configuration.isPressed ? Theme.accentSurface : .clear
+        case .destructiveLink: configuration.isPressed ? Theme.danger.opacity(0.16) : hovering ? Theme.dangerSurface : .clear
         }
     }
 }

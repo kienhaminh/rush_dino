@@ -1,6 +1,11 @@
 # Kế hoạch tích hợp OpenUI vào RushDino
 
-Ngày cập nhật: 2026-10-16. Trạng thái: đề xuất để triển khai, chưa thay đổi runtime.
+Ngày cập nhật: 2026-10-16. Prototype độc lập đã dẫn tới tích hợp trong chat;
+contract thực thi nằm tại [OpenUI contract](../implementation/openui-contract.md)
+và [ADR 0034](../adr/0034-shared-openui-panels.md). Phần kế hoạch dưới đây giữ bối
+cảnh khảo sát; các đề xuất về state chỉ trong bộ nhớ đã được thay bằng state
+bền vững, có kiểm tra phiên bản. Xem [kết quả prototype](openui-prototype.md).
+Luồng tích hợp và cách chạy kiểm thử: [OpenUI verification](../implementation/openui-verification.md).
 Phạm vi đã xác nhận: **web và macOS cùng có intelligent UI trong bản đầu tiên**.
 Tài liệu này dựa trên working tree hiện tại, gồm các thay đổi đang phát triển.
 Chi tiết upstream và nguồn: [khảo sát OpenUI](openui-library-findings.md).

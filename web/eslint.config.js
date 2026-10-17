@@ -6,7 +6,15 @@ import reactRefresh from "eslint-plugin-react-refresh";
 import { defineConfig } from "eslint/config";
 
 export default defineConfig([
-  { ignores: ["dist/**", "node_modules/**"] },
+  {
+    ignores: [
+      "dist/**",
+      "dist-openui/**",
+      "dist-panel/**",
+      "public/openui/**",
+      "node_modules/**",
+    ],
+  },
   {
     files: ["**/*.{ts,tsx}"],
     extends: [
@@ -37,6 +45,13 @@ export default defineConfig([
         },
       ],
     },
+  },
+  {
+    files: [
+      "src/features/intelligent-ui/library.tsx",
+      "src/features/intelligent-ui/panel.tsx",
+    ],
+    rules: { "react-refresh/only-export-components": "off" },
   },
   { files: ["vite.config.ts"], languageOptions: { globals: globals.node } },
 ]);

@@ -25,7 +25,7 @@ struct RootView: View {
     static let windowCornerRadius: CGFloat = 16
     /// Gap between the content panel and the window edge.
     static let panelInset: CGFloat = 4
-    private static let panelCornerRadius: CGFloat = 12
+    private static let panelCornerRadius: CGFloat = 16
     /// Header inside the content panel: the band less the panel's inset above and
     /// below, so its controls sit on the traffic lights' line.
     static let headerHeight: CGFloat = titleBarHeight - 2 * panelInset
@@ -114,9 +114,9 @@ struct RootView: View {
             }
             return .systemAction
         })
-        .animation(.easeInOut(duration: 0.2), value: store.sidebarVisible)
-        .animation(.easeInOut(duration: 0.2), value: store.dinoPanelVisible)
-        .animation(.easeInOut(duration: 0.16), value: store.searchVisible)
+        .animation(controlMotion(reduceMotion, 0.2), value: store.sidebarVisible)
+        .animation(controlMotion(reduceMotion, 0.2), value: store.dinoPanelVisible)
+        .animation(controlMotion(reduceMotion, 0.2), value: store.searchVisible)
         .onChange(of: store.searchVisible, initial: true) { _, _ in
             DispatchQueue.main.async { inputFocus = store.searchVisible ? .search : .composer }
         }
@@ -240,14 +240,7 @@ struct RootView: View {
     }
 
     private var chat: some View {
-        page(Destination.chat.symbol, Mascot.name, showsBreadcrumb: false) { ChatView(store: store, focused: $inputFocus) }
-            .overlay(alignment: .top) {
-                if !store.messages.isEmpty {
-                    ChatMascotBadge()
-                        .padding(.top, 2)
-                        .allowsHitTesting(false)
-                }
-            }
+        page(Destination.chat.symbol, Mascot.name) { ChatView(store: store, focused: $inputFocus) }
     }
 
     private func page<Content: View>(
@@ -360,6 +353,7 @@ struct SidebarToggle: View {
         }
         .buttonStyle(WindowNavigationButtonStyle())
         .help("Toggle Sidebar (⌃⌘S)")
+        .accessibilityLabel(store.sidebarVisible ? "Hide sidebar" : "Show sidebar")
     }
 }
 
@@ -375,6 +369,7 @@ struct SearchToggle: View {
         }
         .buttonStyle(WindowNavigationButtonStyle())
         .help("Search (⌘K)")
+        .accessibilityLabel("Search workspace")
     }
 }
 
@@ -399,11 +394,11 @@ struct ErrorBanner: View {
                 .accessibilityLabel("Dismiss error")
         }
         .fixedSize(horizontal: false, vertical: true)
-        .padding(.vertical, 6)
-        .padding(.leading, 14)
-        .padding(.trailing, 6)
-        .background(Theme.fill, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.border))
+        .padding(.vertical, 8)
+        .padding(.leading, 12)
+        .padding(.trailing, 8)
+        .background(Theme.dangerSurface, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.md).strokeBorder(Theme.danger.opacity(0.3)))
         .padding(.horizontal, 24)
         .padding(.top, 2)
         .padding(.bottom, 10)

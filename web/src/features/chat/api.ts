@@ -1,4 +1,9 @@
 import { request, segment } from "../../lib/http";
+import type {
+  PanelDocument,
+  PanelState,
+  PanelStateResponse,
+} from "../intelligent-ui/types";
 export type Run = {
   id: string;
   state: string;
@@ -32,6 +37,7 @@ export type Message = {
           items: { label: string; url: string }[];
         }
       | { type: "image"; url: string; alt?: string | null }
+      | { type: "openui"; panel: PanelDocument }
     )[];
   } | null;
 };
@@ -125,4 +131,38 @@ export const chatApi = {
       method: "POST",
       body: values ? { status: "submitted", values } : { status: "cancelled" },
     }),
+  panelState: (
+    conversationId: string,
+    messageId: string,
+    panelId: string,
+    signal?: AbortSignal,
+  ) =>
+    request<PanelStateResponse>(
+      `/api/conversations/${segment(conversationId)}/messages/${segment(messageId)}/panels/${segment(panelId)}/state`,
+      { signal },
+    ),
+  savePanelState: (
+    conversationId: string,
+    messageId: string,
+    panelId: string,
+    body: {
+      sourceHash: string;
+      expectedVersion: number;
+      values: PanelState;
+    },
+  ) =>
+    request<PanelStateResponse>(
+      `/api/conversations/${segment(conversationId)}/messages/${segment(messageId)}/panels/${segment(panelId)}/state`,
+      { method: "PUT", body },
+    ),
+  panelAction: (
+    conversationId: string,
+    messageId: string,
+    panelId: string,
+    body: { sourceHash: string; actionId: string },
+  ) =>
+    request<unknown>(
+      `/api/conversations/${segment(conversationId)}/messages/${segment(messageId)}/panels/${segment(panelId)}/actions`,
+      { method: "POST", body },
+    ),
 };

@@ -4,6 +4,16 @@ import { Link } from "react-router-dom";
 import { QuietIcon } from "@/components/QuietIcon";
 import { AgentAvatar } from "./AgentAvatar";
 import { Badge } from "@/components/ui/badge";
+import {
+  Card,
+  CardHeader,
+  CardTitle,
+  CardDescription,
+  CardContent,
+  CardFooter,
+} from "@/components/ui/card";
+import { PageHeading } from "@/components/PageHeading";
+import { CheckCircle2, PauseCircle, ArrowUpRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -73,64 +83,73 @@ function AgentCard({
       : null;
 
   return (
-    <div className="flex h-full flex-col gap-[14px] rounded-[12px] border border-border bg-card p-[18px] text-card-foreground transition-colors hover:bg-muted/20">
-      <Link
-        aria-label={`Open ${agent.name}`}
-        className="flex flex-col gap-[14px] rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        to={`/agents/${encodeURIComponent(agent.id)}`}
-      >
-        <div className="relative flex min-w-0 items-center gap-3">
-          <AgentAvatar id={agent.id} />
-          <div className="min-w-0 flex-1">
-            <div
-              className="truncate pr-[66px] text-[14px] font-semibold leading-[17px]"
-              title={agent.name}
-            >
-              {agent.name}
+    <Card className="agent-card">
+      <CardHeader>
+        <Link
+          className="agent-card-link"
+          aria-label={`Open ${agent.name}`}
+          to={`/agents/${encodeURIComponent(agent.id)}`}
+        >
+          <div className="agent-card-identity">
+            <AgentAvatar id={agent.id} />
+            <div className="min-w-0 flex-1">
+              <CardTitle>
+                <h2 className="truncate" title={agent.name}>
+                  {agent.name}
+                </h2>
+              </CardTitle>
+              <span
+                className="agent-health"
+                data-paused={isPaused || undefined}
+                title={agent.pausedReason ?? undefined}
+              >
+                {isPaused ? (
+                  <PauseCircle aria-hidden="true" />
+                ) : (
+                  <CheckCircle2 aria-hidden="true" />
+                )}
+                {isPaused ? "Paused" : "Healthy"}
+              </span>
             </div>
+            <ArrowUpRight className="agent-card-open" aria-hidden="true" />
           </div>
-          <span
-            className="absolute right-0 top-0.5 inline-flex items-center gap-1.5 text-[11.5px] leading-[14px] text-muted-foreground"
-            title={agent.pausedReason ?? undefined}
-          >
-            <span
-              aria-hidden="true"
-              className={
-                isPaused
-                  ? "size-1.5 rounded-full bg-destructive"
-                  : "size-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400"
-              }
-            />
-            {isPaused ? "Paused" : "Healthy"}
+          <CardDescription className="line-clamp-2">
+            {agent.description ||
+              "Open this agent to view its instructions and available tools."}
+          </CardDescription>
+        </Link>
+      </CardHeader>
+      <CardContent className="mt-auto">
+        <div className="agent-card-model">
+          <span>Model</span>
+          <span className="truncate" title={agent.resolvedModel || undefined}>
+            {agent.resolvedModel || agent.modelTier || "Workspace default"}
           </span>
         </div>
-        <p className="-mb-0.5 -mt-px line-clamp-2 min-h-[38px] text-[13px] leading-[19px] text-muted-foreground">
-          {agent.description}
-        </p>
-      </Link>
-      <div className="mt-auto flex min-h-6 flex-wrap items-center gap-1.5">
-        {isMain ? <Badge className="h-5 px-2 text-xs">Main</Badge> : null}
-        {roleTags.map((tag) => (
-          <Badge className="h-5 px-2 text-xs" key={tag}>
-            {tag}
-          </Badge>
-        ))}
-        {assignmentRole ? (
-          <>
-            <Badge className="h-5 px-2 text-xs">{assignmentRole}</Badge>
-            {projectLabel ? (
-              <Badge className="h-5 max-w-full px-2 text-xs" variant="outline">
-                <QuietIcon name="folder" className="size-3" />
-                <span className="truncate">{projectLabel}</span>
-              </Badge>
-            ) : null}
-          </>
-        ) : null}
-        {tools !== null ? (
-          <Badge className="h-5 px-2 text-xs" variant="outline">
-            {tools} {tools === 1 ? "tool" : "tools"}
-          </Badge>
-        ) : null}
+      </CardContent>
+      <CardFooter className="agent-card-footer">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          {isMain ? <Badge variant="secondary">Main</Badge> : null}
+          {roleTags.map((tag) => (
+            <Badge variant="secondary" key={tag}>
+              {tag}
+            </Badge>
+          ))}
+          {assignmentRole ? (
+            <Badge variant="secondary">{assignmentRole}</Badge>
+          ) : null}
+          {projectLabel ? (
+            <Badge className="max-w-full" variant="outline">
+              <QuietIcon name="folder" data-icon="inline-start" />
+              <span className="truncate">{projectLabel}</span>
+            </Badge>
+          ) : null}
+          {tools !== null ? (
+            <span className="agent-tool-count">
+              {tools} {tools === 1 ? "tool" : "tools"}
+            </span>
+          ) : null}
+        </div>
         {isPaused ? (
           <Button
             className="ml-auto"
@@ -143,8 +162,8 @@ function AgentCard({
             {resuming ? "Resuming…" : "Resume"}
           </Button>
         ) : null}
-      </div>
-    </div>
+      </CardFooter>
+    </Card>
   );
 }
 
@@ -187,12 +206,20 @@ export function AgentsPage() {
       className="min-h-0 flex-1 overflow-hidden"
       viewportProps={{
         "aria-label": "Agents",
-        className: "page flex flex-col gap-4",
+        className: "page agents-page",
         role: "region",
       }}
     >
-      <h1 className="sr-only">Agents</h1>
-      <div className="flex flex-wrap items-center gap-2">
+      <PageHeading
+        title="Agents"
+        subtitle="A team of specialists, ready to work with Dino."
+      >
+        <Button type="button" onClick={() => setCreating(true)}>
+          <QuietIcon name="plus" data-icon="inline-start" />
+          New agent
+        </Button>
+      </PageHeading>
+      <div className="collection-toolbar">
         <FieldGroup className="min-w-0 flex-1">
           <Field>
             <FieldLabel className="sr-only" htmlFor="agent-search">
@@ -237,10 +264,6 @@ export function AgentsPage() {
             data-icon="inline-start"
           />
         </Button>
-        <Button size="sm" type="button" onClick={() => setCreating(true)}>
-          <QuietIcon name="plus" data-icon="inline-start" />
-          New agent
-        </Button>
       </div>
 
       <ErrorNotice error={resume.error} />
@@ -250,7 +273,7 @@ export function AgentsPage() {
         retry={query.refetch}
       >
         {agents.length ? (
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,280px),1fr))] items-stretch gap-3">
+          <div className="agent-grid">
             {agents.map((agent) => (
               <AgentCard
                 agent={agent}
@@ -269,7 +292,17 @@ export function AgentsPage() {
                 ? "Try another name, project, model, or tier."
                 : "Add a member with its own instructions, tools, and skills."
             }
-          />
+          >
+            {filter ? (
+              <Button variant="outline" onClick={() => setFilter("")}>
+                Clear search
+              </Button>
+            ) : (
+              <Button variant="outline" onClick={() => setCreating(true)}>
+                Create an agent
+              </Button>
+            )}
+          </EmptyState>
         )}
       </AsyncContent>
       {creating ? <AgentEditor onClose={() => setCreating(false)} /> : null}

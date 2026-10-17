@@ -54,6 +54,7 @@ mod opencode;
 mod openrouter;
 mod openrouter_discovery;
 mod openrouter_oauth;
+mod openui_panels;
 mod pause_deadline;
 mod per_run_models;
 mod project_context;

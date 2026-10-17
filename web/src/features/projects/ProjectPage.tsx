@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
@@ -62,10 +62,12 @@ function workflowStateClass(state: string) {
     case "queued":
     case "executing":
     case "running":
+      return "project-state-active";
     case "awaiting_input":
     case "awaiting_approval":
     case "blocked":
     case "waiting_for_input":
+      return "project-state-attention";
     case "cancelling":
       return "project-state-active";
     case "completed":
@@ -160,6 +162,7 @@ export function ProjectPage() {
   const requestedTab = params.get("tab");
   const tab = isProjectTab(requestedTab) ? requestedTab : "overview";
   const [editing, setEditing] = useState(false);
+  const settingsButtonRef = useRef<HTMLButtonElement>(null);
   const [linking, setLinking] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const client = useQueryClient();
@@ -270,6 +273,7 @@ export function ProjectPage() {
                   type="button"
                   variant="ghost"
                   size="icon-sm"
+                  ref={settingsButtonRef}
                   aria-label="Project settings"
                   title="Project settings"
                   onClick={() => setEditing(true)}
@@ -284,7 +288,7 @@ export function ProjectPage() {
                   render={<Link to="/chat" />}
                   title="Open the shared conversation with Main"
                 >
-                  <QuietIcon name="chat" />
+                  <QuietIcon name="chat" data-icon="inline-start" />
                   Talk to Dino
                 </Button>
               </div>
@@ -383,9 +387,6 @@ export function ProjectPage() {
                                   <span className="project-row-title">
                                     {workflow.objective}
                                   </span>
-                                  <span className="project-row-subtitle">
-                                    {workflow.workflowId}
-                                  </span>
                                 </div>
                                 <ProjectState state={workflow.state} />
                               </Link>
@@ -465,9 +466,6 @@ export function ProjectPage() {
                           <div className="project-row-copy">
                             <span className="project-row-title">
                               {workflow.objective}
-                            </span>
-                            <span className="project-row-subtitle">
-                              {workflow.workflowId}
                             </span>
                           </div>
                           <ProjectState state={workflow.state} />
@@ -549,6 +547,7 @@ export function ProjectPage() {
             {editing ? (
               <ProjectEditor
                 project={project}
+                returnFocusRef={settingsButtonRef}
                 onClose={() => setEditing(false)}
                 onDelete={() => {
                   setEditing(false);
@@ -559,6 +558,7 @@ export function ProjectPage() {
             {deleting ? (
               <Modal
                 title={`Delete ${project.name}?`}
+                finalFocus={settingsButtonRef}
                 busy={remove.isPending}
                 onClose={() => setDeleting(false)}
                 footer={

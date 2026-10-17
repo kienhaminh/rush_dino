@@ -6,11 +6,13 @@
 set -euo pipefail
 
 # Xcode runs build phases with a minimal PATH.
-export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+export PATH="$HOME/.bun/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 export RUSTC_WRAPPER=""
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
+
+(cd "$ROOT_DIR/web" && bun run scripts/build-panel.mjs)
 
 if [[ "${CONFIGURATION:-Debug}" == "Release" ]]; then
   cargo build --release -p rushdino-server -p rushdino-supervisor
@@ -26,6 +28,8 @@ RUST_TARGET_DIR="$(
 )"
 RESOURCES="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"
 mkdir -p "$RESOURCES"
+mkdir -p "$RESOURCES/OpenUI"
+cp -R "$ROOT_DIR/web/dist-panel/." "$RESOURCES/OpenUI/"
 
 SIGN_ARGS=(--force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}")
 if [[ "${ENABLE_HARDENED_RUNTIME:-NO}" == "YES" ]]; then

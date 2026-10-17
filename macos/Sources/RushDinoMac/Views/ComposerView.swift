@@ -72,6 +72,7 @@ struct ComposerView: View {
                         .allowsHitTesting(false)
                 }
                 TextEditor(text: $store.composerText)
+                    .accessibilityLabel("Message RushDino")
                     .scrollContentBackground(.hidden)
                     .scrollIndicators(.never)
                     .focused(focused, equals: .composer)
@@ -121,7 +122,6 @@ struct ComposerView: View {
         .overlay {
             shape.strokeBorder(focused.wrappedValue == .composer ? Theme.accent.opacity(0.7) : Theme.borderStrong, lineWidth: 1)
         }
-        .shadow(color: .black.opacity(0.05), radius: 10, y: 6)
     }
 
     /// + menu: attach context (skill trigger, file path) into the text.

@@ -12,6 +12,7 @@ import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
+import { PanelHost } from "../intelligent-ui/PanelHost";
 
 function formatTime(isoString?: string): string {
   if (!isoString) return "";
@@ -156,6 +157,19 @@ export function AgentTurn({
                     <p key={index}>
                       {block.alt ?? "Image"}: {block.url}
                     </p>
+                  );
+                if (block.type === "openui")
+                  return (
+                    <PanelHost
+                      key={index}
+                      panel={block.panel}
+                      messageId={message.id}
+                      fallbackText={
+                        message.rich_content?.fallbackText ||
+                        message.content ||
+                        block.panel.fallbackText
+                      }
+                    />
                   );
                 return null;
               })

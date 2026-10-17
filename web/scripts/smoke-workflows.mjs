@@ -243,7 +243,7 @@ try {
   );
   await send("Page.navigate", { url: `${base}/#/workflows` });
   await wait(
-    `location.hash==='#/workflows'&&document.querySelector('.workflow-empty-page')?.innerText.includes('No Workflows yet.')&&document.querySelector('.workflow-empty-page')?.innerText.includes('Ask Main in a Project chat to build one.')`,
+    `location.hash==='#/workflows'&&document.querySelector('.workflow-empty-page h2')?.textContent.trim()==='No workflows yet'&&document.querySelector('.workflow-empty-page a[href="#/chat"]')?.textContent.includes('Talk to Dino')`,
     "empty Workflows page",
   );
   await send("Page.navigate", { url: `${base}/#/executions` });
@@ -405,6 +405,9 @@ try {
     "fitted graph nodes remain visible beside the detail panel",
   );
   await smokeWorkflowPopup({ evaluate, send, click, wait });
+  pass(
+    "Graph centers clear of the anchored inspector with animated and reduced-motion collapse/expand",
+  );
   await click("Fit graph");
   await wait(graphAndPanelFit, "graph fit restored after popup checks");
   const fittedWidth = await evaluate(

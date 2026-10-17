@@ -1,6 +1,6 @@
 # Database schema
 
-The shared SQLite baseline contains 100 application tables in 20 feature migrations. Forward migrations rename Workflow metadata, remove Library pinning, add a derived message search index, compact message presentation payloads and remove the resource-budget tables; the current schema has 112 application tables, excluding SQLite-managed FTS shadow tables. SQLx applies the flat migration directory in timestamp order. Each file owns the feature's tables, indexes, triggers, views and seed rows.
+The shared SQLite baseline contains 100 application tables in 20 feature migrations. Forward migrations rename Workflow metadata, remove Library pinning, add a derived message search index, compact message presentation payloads, remove the resource-budget tables and add panel interaction state; the current schema has 113 application tables, excluding SQLite-managed FTS shadow tables. SQLx applies the flat migration directory in timestamp order. Each file owns the feature's tables, indexes, triggers, views and seed rows.
 
 [`db::open_and_migrate`](../crates/common/src/db.rs) creates or resumes the baseline. Databases older than its first version are backed up and rebuilt; unknown versions at or after it fail validation without a reset.
 
@@ -28,6 +28,8 @@ The shared SQLite baseline contains 100 application tables in 20 feature migrati
 | [telegram](../crates/common/migrations/20261005151819_telegram.sql) | `telegram_bot_state`, `telegram_runtime_status`, `telegram_chat_bindings`, `telegram_updates`, `telegram_outbox`, `telegram_group_bindings`, `telegram_pairing_sessions`, `telegram_paired_users`, `telegram_connection_events` | [telegram](../crates/server/src/telegram) |
 
 ## Forward migrations
+
+- [Panel interaction state](../crates/common/migrations/20261016145000_panel_state.sql): `panel_states` stores the local operator's filter, sort and reviewed controls per message/panel/source hash. Writes compare an expected version; another client's changes return 409 rather than being overwritten. Message deletion cascades to its controls. The immutable OpenUI document remains in `messages.rich_content`: a `json` payload retains legacy formatted-text blocks and an `openuiPanels` extension. Current readers restore the typed block; older servers ignore the extension and still decode the complete text fallback. The public HTTP/WS representation remains `type:openui` with a `panel` document.
 
 - [Task USD budget](../crates/common/migrations/20261016090000_task_budget_usd.sql): added the optional `tasks.budget_usd`, which let the spend ledger deny a priced call once the Task's planner calls and the Workflows of its phases and batches would exceed it (ADR 0030). A Workflow's own budget was stored as `max_cost_usd` in `works.budget_limits_json`. Superseded by the two migrations below.
 - [Remove USD budgets](../crates/common/migrations/20261016120000_remove_usd_budgets.sql): drops `tasks.budget_usd` and removes `max_cost_usd` from stored `works.budget_limits_json` snapshots (ADR 0031). Priced calls were still metered in `spend_ledger` and only the daily caps denied, until the next migration removed both.
@@ -72,7 +74,7 @@ The controller runs generated graphs through the existing dispatcher, with a pha
 
 ## Usage audit
 
-The table audit follows production SQL readers and writers to registered routes, CLI commands, agent tools, engine execution, startup recovery and background jobs. Trigger writes, foreign keys, FTS and configured features are included. All 112 current tables have production use; no unused table was confirmed.
+The table audit follows production SQL readers and writers to registered routes, CLI commands, agent tools, engine execution, startup recovery and background jobs. Trigger writes, foreign keys, FTS and configured features are included. The earlier audit covered 112 tables; `panel_states` adds a production reader/writer in the authenticated panel API and cascades on message deletion.
 
 - `command_events` is appended by command lifecycle triggers and read by the command event feed.
 - `telegram_connection_events` is appended when Telegram runtime state changes and read by channel metrics.

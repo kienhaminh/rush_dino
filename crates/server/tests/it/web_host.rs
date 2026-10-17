@@ -101,6 +101,18 @@ async fn web_listener_admits_only_same_origin_tailnet_and_loopback_requests() {
     let assets = tempfile::tempdir().expect("assets");
     std::fs::write(assets.path().join("index.html"), INDEX).expect("index");
     std::fs::write(assets.path().join("app.js"), "console.log(1)").expect("app.js");
+    let panel_assets = assets.path().join("openui/assets");
+    std::fs::create_dir_all(&panel_assets).expect("panel assets directory");
+    std::fs::write(
+        assets.path().join("openui/panel.html"),
+        "<!doctype html><title>Interactive panel</title>",
+    )
+    .expect("panel document");
+    std::fs::write(panel_assets.join("panel.js"), "globalThis.panel = true;")
+        .expect("panel script");
+    std::fs::write(panel_assets.join("style.css"), "body { color: black; }")
+        .expect("panel stylesheet");
+    std::fs::write(panel_assets.join("config.json"), "{}").expect("non-panel asset");
     std::fs::write(home.path().join("secret.txt"), "outside").expect("outside file");
     let api_port = free_port().await;
     let web_port = free_port().await;
@@ -151,6 +163,153 @@ async fn web_listener_admits_only_same_origin_tailnet_and_loopback_requests() {
         headers[header::CONTENT_TYPE],
         "text/javascript; charset=utf-8"
     );
+
+    let opaque = [("origin", "null"), ("sec-fetch-site", "cross-site")];
+    let (status, headers, body) = web
+        .send(
+            Method::GET,
+            "/openui/panel.html",
+            &web.local(),
+            &opaque,
+            None,
+        )
+        .await;
+    record("opaque iframe panel document", status);
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, "<!doctype html><title>Interactive panel</title>");
+    assert_eq!(
+        headers[header::CONTENT_SECURITY_POLICY],
+        "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; worker-src blob:; img-src 'self' data:; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+    );
+    assert_eq!(headers[header::X_FRAME_OPTIONS], "SAMEORIGIN");
+
+    let (status, headers, body) = web
+        .send(
+            Method::HEAD,
+            "/openui/panel.html",
+            &web.local(),
+            &opaque,
+            None,
+        )
+        .await;
+    record("opaque iframe panel document HEAD", status);
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.is_empty());
+    assert_eq!(headers[header::X_FRAME_OPTIONS], "SAMEORIGIN");
+
+    for (path, content_type) in [
+        ("/openui/assets/panel.js", "text/javascript; charset=utf-8"),
+        ("/openui/assets/style.css", "text/css; charset=utf-8"),
+    ] {
+        let (status, headers, _) = web
+            .send(Method::GET, path, &web.local(), &opaque, None)
+            .await;
+        record("opaque iframe panel asset", status);
+        assert_eq!(status, StatusCode::OK, "{path}");
+        assert_eq!(headers[header::CONTENT_TYPE], content_type, "{path}");
+        assert_eq!(headers[header::X_FRAME_OPTIONS], "DENY");
+    }
+
+    let (status, _, body) = web
+        .send(
+            Method::HEAD,
+            "/openui/assets/style.css",
+            &web.local(),
+            &[("sec-fetch-site", "cross-site")],
+            None,
+        )
+        .await;
+    record("panel stylesheet HEAD without Origin", status);
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.is_empty());
+
+    let panel_refusals: [Refusal; 6] = [
+        (
+            "opaque iframe cannot read application shell",
+            Method::GET,
+            "/",
+            web.local(),
+            opaque
+                .iter()
+                .map(|(name, value)| (*name, (*value).to_owned()))
+                .collect(),
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            "opaque iframe cannot read backend API",
+            Method::GET,
+            "/api/config",
+            web.local(),
+            opaque
+                .iter()
+                .map(|(name, value)| (*name, (*value).to_owned()))
+                .collect(),
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            "opaque iframe cannot read other OpenUI assets",
+            Method::GET,
+            "/openui/assets/config.json",
+            web.local(),
+            opaque
+                .iter()
+                .map(|(name, value)| (*name, (*value).to_owned()))
+                .collect(),
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            "foreign origin cannot read panel document",
+            Method::GET,
+            "/openui/panel.html",
+            web.local(),
+            vec![
+                ("origin", "https://evil.example".to_owned()),
+                ("sec-fetch-site", "cross-site".to_owned()),
+            ],
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            "foreign host cannot read panel document",
+            Method::GET,
+            "/openui/panel.html",
+            "evil.example".to_owned(),
+            opaque
+                .iter()
+                .map(|(name, value)| (*name, (*value).to_owned()))
+                .collect(),
+            StatusCode::MISDIRECTED_REQUEST,
+        ),
+        (
+            "funnel cannot read panel document",
+            Method::GET,
+            "/openui/panel.html",
+            TAILNET_HOST.to_owned(),
+            vec![
+                ("origin", "null".to_owned()),
+                ("sec-fetch-site", "cross-site".to_owned()),
+                ("tailscale-funnel-request", "?1".to_owned()),
+            ],
+            StatusCode::FORBIDDEN,
+        ),
+    ];
+    for (case, method, path, host, headers, expected) in panel_refusals {
+        let headers: Vec<(&str, &str)> = headers.iter().map(|(n, v)| (*n, v.as_str())).collect();
+        let (status, _, _) = web.send(method, path, &host, &headers, None).await;
+        record(case, status);
+        assert_eq!(status, expected, "{case}");
+    }
+
+    let (status, _, _) = web
+        .send(
+            Method::POST,
+            "/openui/panel.html",
+            &web.local(),
+            &opaque,
+            Some(json!({})),
+        )
+        .await;
+    record("opaque iframe cannot POST panel document", status);
+    assert_eq!(status, StatusCode::FORBIDDEN);
 
     let (status, _, body) = web
         .send(Method::GET, "/api/config", TAILNET_HOST, &[], None)
