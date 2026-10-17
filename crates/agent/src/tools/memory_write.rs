@@ -143,6 +143,9 @@ impl Tool for MemoryWriteTool {
         })?;
         match args.get("file").and_then(Value::as_str) {
             Some(file) => self.write_main_file(file, content).await,
+            None if content.trim().is_empty() => Err(AppError::Validation(
+                "content is empty. Pass the fact or preference to remember.".to_owned(),
+            )),
             None => record_agent_note(&self.observations, content).await,
         }
     }

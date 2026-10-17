@@ -4,6 +4,7 @@
 //! - `memory_write` without `file:` overwrites MEMORY.md or writes a daily note instead of
 //!   appending one `agent` Observation scoped to the conversation's Project or global;
 //! - `file:` still reaches MEMORY.md or USER.md, or a team agent can still write SOUL.md;
+//! - a blank note is stored as an empty Observation;
 //! - onboarding can no longer write IDENTITY.md;
 //! - a new Observation is not retrievable by `memory_search` in the same session, is not marked
 //!   unconsolidated, or leaks from a Project into a global search;
@@ -159,6 +160,18 @@ async fn memory_write_appends_observations() {
         assert_eq!(std::fs::read_to_string(home.join(file)).unwrap(), original);
         steps.push(json!({"step": format!("refuse {file}"), "result": refused}));
     }
+
+    // A blank note is refused, not stored as an empty Observation.
+    let notes_before = observations(&pool).await.len();
+    api.turn(
+        "desktop",
+        &call("memory_write", json!({"content": " \n\t "})),
+    )
+    .await;
+    let blank = last_tool_result(&mock);
+    assert!(blank.contains("content is empty"), "{blank}");
+    assert_eq!(observations(&pool).await.len(), notes_before);
+    steps.push(json!({"step": "refuse blank", "result": blank}));
 
     // A team agent cannot use `file:`, but its notes append like Main's.
     for task in [
