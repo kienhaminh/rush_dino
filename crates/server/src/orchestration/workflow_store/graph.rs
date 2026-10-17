@@ -1,6 +1,7 @@
 //! Graph operations share Workflow state, command receipts, events and limits.
 mod commands;
 mod delivery;
+pub(crate) use delivery::{ReportRequest, WorkflowReport};
 mod dispatch;
 pub(crate) use dispatch::quote_found;
 mod kill_switch;

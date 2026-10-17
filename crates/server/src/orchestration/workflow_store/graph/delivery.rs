@@ -9,9 +9,37 @@ const VERIFIER_CRITERION_LIMIT: usize = 180;
 const VERIFIER_CRITERIA_LIMIT: usize = 8;
 pub(super) const RESULT_LIMIT: usize = 3_000;
 
+/// Dino's chat report for a completed Workflow, keyed by its transcript message ID.
+pub(crate) enum WorkflowReport {
+    Writing,
+    Written(String),
+    Unavailable,
+}
+
+/// A completed Workflow waiting for Dino to report it back to the user.
+pub(crate) struct ReportRequest {
+    pub key: String,
+    pub objective: String,
+    /// The plain result and review, which is posted if no report is written.
+    pub draft: String,
+    pub user_text: Option<String>,
+}
+
 impl WorkflowStore {
     /// Persist each meaningful lifecycle event once in its source transcript.
+    #[cfg(test)]
     pub(crate) async fn graph_publish(&self) -> Result<Vec<Value>, StoreError> {
+        Ok(self.graph_publish_with(None).await?.0)
+    }
+
+    /// Like `graph_publish`, but with `reports` a completed Workflow is posted
+    /// only once Dino's report is written or unavailable; until then it is
+    /// returned as a request.
+    pub(crate) async fn graph_publish_with(
+        &self,
+        reports: Option<&std::collections::HashMap<String, WorkflowReport>>,
+    ) -> Result<(Vec<Value>, Vec<ReportRequest>), StoreError> {
+        let mut requests = Vec::new();
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let rows=sqlx::query("SELECT e.work_id,e.cursor,e.payload_json,e.created_at AS event_created_at,w.conversation_id,g.revision_id,g.graph_json,json_extract(g.graph_json,'$.objective') AS objective FROM work_events e JOIN works w ON w.work_id=e.work_id JOIN conversations c ON c.id=w.conversation_id JOIN workflow_revisions g ON g.revision_id=json_extract(e.payload_json,'$.revisionId') WHERE w.reason <> 'deleted' AND e.event_type='workflow_state' AND json_extract(e.payload_json,'$.state') IN ('completed','failed','cancelled','unknown','waiting_for_input') AND NOT EXISTS (SELECT 1 FROM workflow_result_messages d WHERE d.work_id=e.work_id AND d.event_cursor=e.cursor) ORDER BY e.created_at,e.cursor LIMIT 100").fetch_all(&mut *tx).await?;
         let mut frames = Vec::new();
@@ -38,7 +66,7 @@ impl WorkflowStore {
             let at = now_rfc3339_millis();
             let content = match state {
                 "completed" => {
-                    let mut content = format!("{link}\n\nThis workflow completed successfully.");
+                    let mut content = String::new();
                     let event_created_at: String = row.get("event_created_at");
                     let graph_json: String = row.get("graph_json");
                     if let Some(result) =
@@ -54,7 +82,27 @@ impl WorkflowStore {
                         content.push_str("\n\nReview summary: ");
                         content.push_str(&summary);
                     }
-                    content
+                    let plain = format!("{link}\n\nThis workflow completed successfully.{content}");
+                    match reports.map(|reports| reports.get(&message)) {
+                        None | Some(Some(WorkflowReport::Unavailable)) => plain,
+                        Some(Some(WorkflowReport::Written(report))) => format!("{link}\n\n{report}"),
+                        Some(Some(WorkflowReport::Writing)) => continue,
+                        Some(None) => {
+                            let user_text: Option<String> = sqlx::query_scalar("SELECT content FROM messages WHERE conversation_id=? AND role='user' ORDER BY created_at DESC LIMIT 1")
+                                .bind(&conversation)
+                                .fetch_optional(&mut *tx)
+                                .await?;
+                            requests.push(ReportRequest {
+                                key: message,
+                                objective: row
+                                    .get::<Option<String>, _>("objective")
+                                    .unwrap_or_default(),
+                                draft: content.trim_start().to_owned(),
+                                user_text,
+                            });
+                            continue;
+                        }
+                    }
                 }
                 "failed" => {
                     let graph_json: String = row.get("graph_json");
@@ -112,7 +160,7 @@ impl WorkflowStore {
             frames.push(json!({"type":"assistant_message","message_id":message,"run_id":message,"conversation_id":conversation,"content":content,"workflow_id":work}));
         }
         tx.commit().await?;
-        Ok(frames)
+        Ok((frames, requests))
     }
 }
 

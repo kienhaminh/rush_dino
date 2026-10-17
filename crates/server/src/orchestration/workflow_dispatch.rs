@@ -21,7 +21,7 @@ use super::{
     activation::DispatchOwnership,
     workflow_service::store_error,
     workflow_store::{
-        graph::{GraphCandidate, GraphLaunch},
+        graph::{GraphCandidate, GraphLaunch, ReportRequest},
         StoreError, WorkflowStore,
     },
     workflow_trace::{self, AttemptEnd},
@@ -38,6 +38,7 @@ struct GraphDispatcher {
     home: std::path::PathBuf,
     commands: Option<Arc<crate::commands::CommandService>>,
     script_traces: Arc<rushdino_agent::tracing::TraceStore>,
+    reports: Arc<super::workflow_reports::ReportSlots>,
 }
 
 struct PreparingWorkflow {
@@ -104,6 +105,7 @@ impl OrchestrationService {
                 0,
                 128,
             ),
+            reports: Arc::default(),
         });
         tokio::spawn(dispatcher.run(runtime, ownership, broadcast));
         Ok(())
@@ -146,11 +148,11 @@ impl GraphDispatcher {
         let Some(dispatch_guard) = ownership.upgrade() else {
             return Tick::Stop;
         };
-        self.expire_and_publish(broadcast).await;
         let Some(state) = runtime.upgrade() else {
             return Tick::Stop;
         };
         let engine = state.engine_opt();
+        self.expire_and_publish(broadcast, engine.as_ref()).await;
         let choices = state.background_choices();
         drop(state);
         let traces = engine
@@ -272,18 +274,62 @@ impl GraphDispatcher {
             .map(|launch| (launch, choice)))
     }
 
-    async fn expire_and_publish(&self, broadcast: &broadcast::Sender<Value>) {
+    async fn expire_and_publish(
+        &self,
+        broadcast: &broadcast::Sender<Value>,
+        engine: Option<&Arc<AgentEngine>>,
+    ) {
         if let Err(error) = self.store.graph_expire().await {
             tracing::warn!("workflow deadline enforcement: {error}");
         }
-        match self.store.graph_publish().await {
-            Ok(frames) => {
+        let reports = engine.map(|_| self.reports.snapshot(Instant::now()));
+        match self.store.graph_publish_with(reports.as_ref()).await {
+            Ok((frames, requests)) => {
                 for frame in frames {
+                    if let Some(key) = frame["message_id"].as_str() {
+                        self.reports.delivered(key);
+                    }
                     let _ = broadcast.send(frame);
+                }
+                if let Some(engine) = engine {
+                    for request in requests {
+                        self.write_report(engine.clone(), request);
+                    }
                 }
             }
             Err(error) => tracing::warn!("workflow transcript delivery: {error}"),
         }
+    }
+
+    /// Has Dino write a short report of a completed Workflow in the background;
+    /// delivery posts the plain result if it fails or takes too long.
+    fn write_report(&self, engine: Arc<AgentEngine>, request: ReportRequest) {
+        self.reports.start(&request.key, Instant::now());
+        if self.safety.kill_switch.engaged() {
+            self.reports.finish(&request.key, None);
+            return;
+        }
+        let reports = self.reports.clone();
+        tokio::spawn(async move {
+            let report = tokio::time::timeout(
+                super::workflow_reports::REPORT_LIMIT,
+                engine.report_workflow(
+                    &request.objective,
+                    &request.draft,
+                    request.user_text.as_deref(),
+                ),
+            )
+            .await;
+            let report = match report {
+                Ok(Ok(report)) => Some(report),
+                Ok(Err(error)) => {
+                    tracing::warn!(key = %request.key, "workflow report: {error}");
+                    None
+                }
+                Err(_) => None,
+            };
+            reports.finish(&request.key, report);
+        });
     }
 
     async fn sweep_traces(

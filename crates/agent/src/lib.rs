@@ -82,6 +82,7 @@ pub mod tools;
 pub mod tracing;
 mod usage_accounting;
 pub mod usage_metrics_store;
+mod workflow_reports;
 pub mod workspace_fork;
 
 pub use agent_manager::{AgentManager, AgentTemplate};

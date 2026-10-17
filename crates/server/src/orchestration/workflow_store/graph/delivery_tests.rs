@@ -425,6 +425,71 @@ async fn delete_before_delivery_skips_workflow_receipt_and_keeps_existing_chat()
     );
 }
 
+async fn completed_workflow(store: &WorkflowStore) -> String {
+    let work = create_and_start(store, "Prepare a verified summary").await;
+    let verdict = json!({
+        "passed": true,
+        "summary": "Both criteria are supported.",
+        "criteria": [
+            {"criterion": "Mention the provided source", "passed": true, "evidence": [{"nodeId":"collect","quote":"useful notes"}]},
+            {"criterion": "Reach a supported conclusion", "passed": true, "evidence": [{"nodeId":"collect","quote":"useful notes"}]}
+        ]
+    });
+    finish_with_verdict(store, &work, verdict).await;
+    work
+}
+
+#[tokio::test]
+async fn completed_workflows_wait_for_dino_to_write_the_report() {
+    use super::WorkflowReport;
+    let (_home, pool, store) = setup().await;
+    sqlx::query("INSERT INTO messages (id,conversation_id,role,content,created_at) VALUES ('u1',?,'user','Tóm tắt giúp tôi nhé','2026-01-01T00:00:00.000Z')")
+        .bind(CONVERSATION)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let work = completed_workflow(&store).await;
+
+    let mut reports = std::collections::HashMap::new();
+    let (frames, requests) = store.graph_publish_with(Some(&reports)).await.unwrap();
+    assert!(frames.is_empty(), "nothing is posted before the report");
+    let request = &requests[0];
+    assert_eq!(request.objective, "Prepare a verified summary");
+    assert_eq!(request.user_text.as_deref(), Some("Tóm tắt giúp tôi nhé"));
+    assert!(request.draft.contains("The source provides useful notes."));
+    assert!(request.draft.contains("Both criteria are supported."));
+
+    reports.insert(request.key.clone(), WorkflowReport::Writing);
+    let (frames, requests) = store.graph_publish_with(Some(&reports)).await.unwrap();
+    assert!(frames.is_empty() && requests.is_empty());
+
+    reports.insert(
+        request.key.clone(),
+        WorkflowReport::Written("Xong rồi: nguồn có ghi chú hữu ích.".into()),
+    );
+    let (frames, _) = store.graph_publish_with(Some(&reports)).await.unwrap();
+    let content = content_for(&frames, &work).await;
+    assert!(content.starts_with("[Prepare a verified summary](rushdino://workflows/"));
+    assert!(content.ends_with("\n\nXong rồi: nguồn có ghi chú hữu ích."));
+    assert!(!content.contains("Result:"));
+}
+
+#[tokio::test]
+async fn an_unavailable_report_falls_back_to_the_plain_result() {
+    use super::WorkflowReport;
+    let (_home, _pool, store) = setup().await;
+    let work = completed_workflow(&store).await;
+    let (_, requests) = store
+        .graph_publish_with(Some(&Default::default()))
+        .await
+        .unwrap();
+    let reports =
+        std::collections::HashMap::from([(requests[0].key.clone(), WorkflowReport::Unavailable)]);
+    let (frames, _) = store.graph_publish_with(Some(&reports)).await.unwrap();
+    let content = content_for(&frames, &work).await;
+    assert!(content.contains("Result:\n\nThe source provides useful notes."));
+}
+
 #[test]
 fn result_text_shows_the_prose_of_a_structured_output() {
     use super::result_text;
