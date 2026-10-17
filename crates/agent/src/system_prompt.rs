@@ -139,7 +139,7 @@ fn build_safety_section() -> Vec<String> {
     ]
 }
 
-pub(crate) const DESTRUCTIVE_DATA_CONFIRMATION: &str = "Before deleting, overwriting or moving files or data, name the exact paths in chat and wait for the user's yes, even when they asked for it in general terms; an approval safeguard is a backstop, not the question. Prefer recoverable actions.";
+pub(crate) const DESTRUCTIVE_DATA_CONFIRMATION: &str = "Before deleting, overwriting or moving files or data, name the exact paths in chat and wait for the user's yes, even when they asked for it in general terms; an approval safeguard is a backstop, not the question. Prefer recoverable actions. Deleting a Project or a Project folder means unlinking it from the workspace with `project` remove or remove_folder; its files stay on disk. Delete files from disk only when the user explicitly says to delete them from the machine or disk.";
 
 /// An epoch frozen before the destructive-data rule keeps acting first and
 /// letting the approval safeguard ask; rebind it once, keeping history.
@@ -384,6 +384,8 @@ mod tests {
         let prompt = build_system_prompt(make_params());
         assert!(prompt.contains("Before deleting, overwriting or moving files or data, name the exact paths in chat and wait for the user's yes"));
         assert!(prompt.contains("an approval safeguard is a backstop, not the question"));
+        assert!(prompt.contains("Deleting a Project or a Project folder means unlinking it from the workspace with `project` remove or remove_folder; its files stay on disk"));
+        assert!(prompt.contains("Delete files from disk only when the user explicitly says to delete them from the machine"));
         assert!(prompt.contains("When the user declines a command, say they declined it"));
     }
 

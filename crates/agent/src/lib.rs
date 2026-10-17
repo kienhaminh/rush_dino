@@ -57,6 +57,7 @@ pub mod memory_bootstrap;
 pub mod model_choice;
 mod project_checkpoint;
 mod project_context;
+pub mod project_removal;
 pub mod project_requests;
 pub mod project_scope;
 pub mod project_team;

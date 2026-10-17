@@ -483,27 +483,7 @@ pub async fn delete_project(
     Path(id): Path<String>,
     State(state): State<AppState>,
 ) -> Result<Json<Value>> {
-    let pool = state.pool();
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let active: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM runtime_run_projects p JOIN runtime_runs r ON r.id=p.run_id WHERE p.project_id=? AND r.state NOT IN ('completed','failed','aborted') UNION ALL SELECT 1 FROM work_project_context p JOIN works w ON w.work_id=p.work_id WHERE p.project_id=? AND w.state NOT IN ('completed','failed','cancelled') UNION ALL SELECT 1 FROM tasks WHERE project_id=? AND state NOT IN ('completed','cancelled'))")
-        .bind(&id).bind(&id).bind(&id).fetch_one(&mut *tx).await?;
-    if active {
-        return Err(AppError::Conflict(
-            "Stop this Project's active Tasks and executions before deleting it".into(),
-        ));
-    }
-    let result = sqlx::query("DELETE FROM projects WHERE id = ?")
-        .bind(&id)
-        .execute(&mut *tx)
-        .await?;
-    if result.rows_affected() == 0 {
-        return Err(AppError::NotFound(format!("project {id} not found")));
-    }
-    sqlx::query("DELETE FROM library_fts WHERE project_id = ?")
-        .bind(&id)
-        .execute(&mut *tx)
-        .await?;
-    tx.commit().await?;
+    rushdino_agent::project_removal::remove_project(state.pool().as_ref(), &id).await?;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -623,17 +603,8 @@ pub async fn delete_project_folder(
     Path((id, folder_id)): Path<(String, String)>,
     State(state): State<AppState>,
 ) -> Result<Json<Value>> {
-    let pool = state.pool();
-    let res = sqlx::query("DELETE FROM project_folders WHERE project_id = ? AND id = ?")
-        .bind(&id)
-        .bind(&folder_id)
-        .execute(pool.as_ref())
+    rushdino_agent::project_removal::remove_project_folder(state.pool().as_ref(), &id, &folder_id)
         .await?;
-
-    if res.rows_affected() == 0 {
-        return Err(AppError::NotFound(format!("folder {folder_id} not found")));
-    }
-
     Ok(Json(json!({ "ok": true })))
 }
 
