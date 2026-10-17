@@ -2,7 +2,7 @@
 //! duplicate recurrence, cache stale after tool changes, unapproved guidance injection,
 //! Main-only guidance reaching workers, stale guidance after revoke, mutable historical Epochs,
 //! invalid approvals and concurrent guidance-budget overflow.
-use super::project_learning::{project_conversation, seed_run, setup, Mock};
+use crate::support::mock_provider::{project_conversation, seed_run, setup, Mock};
 use crate::support::{server::write_artifact, signed::Signed};
 use reqwest::{Method, StatusCode};
 use serde_json::{json, Value};

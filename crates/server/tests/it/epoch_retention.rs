@@ -12,12 +12,10 @@
 //! - a failed Epoch deletion prunes history or persists a cleanup summary despite transaction rollback.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/epoch_retention.json` for repeatable API evidence.
-use crate::{
-    project_learning::{project_conversation, setup, Mock},
-    support::{
-        server::{open_db, write_artifact},
-        signed::Signed,
-    },
+use crate::support::{
+    mock_provider::{project_conversation, setup, Mock},
+    server::{open_db, write_artifact},
+    signed::Signed,
 };
 use chrono::{Duration, Utc};
 use reqwest::{Method, StatusCode};

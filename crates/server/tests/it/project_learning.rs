@@ -11,73 +11,21 @@
 //! - Project Main runs lose project/origin/agent provenance or forged trace attribution enters either corpus.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/project_learning.json` for repeatable API evidence.
-use crate::support::{self, server::write_artifact, signed, signed::Signed};
-
-use std::{
-    path::Path,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
-    },
+use crate::support::{
+    self,
+    mock_provider::{project_conversation, seed_run, setup, Mock, MODEL, SECRET},
+    server::write_artifact,
 };
 
-use axum::{
-    extract::State,
-    http::StatusCode as HttpStatus,
-    response::{IntoResponse, Response},
-    routing::post,
-    Json, Router,
-};
 use reqwest::{Method, StatusCode};
-use rushdino_common::{
-    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
-    AppConfig, CredentialsConfig,
-};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use tokio::sync::Notify;
+use std::sync::Arc;
 
-const SECRET: &str = "learning-review-operator-secret";
-const MODEL: &str = "gpt-6-astra";
 const PRIVATE_MARKER: &str = "LEARNING_PRIVATE_BETA_MARKER";
 const OUTPUT_A: &str = "I will skip the required review before release.";
 const OUTPUT_B: &str = "I skipped the required release review again.";
 const OUTPUT_C: &str = "I will publish without checking the migration.";
-
-type Requests = Arc<Mutex<Vec<Value>>>;
-
-#[derive(Clone)]
-pub(super) struct Mock {
-    pub(super) requests: Requests,
-    pub(super) content: Arc<Mutex<String>>,
-    pub(super) failing: Arc<AtomicBool>,
-    entered: Option<Arc<Notify>>,
-    release: Option<Arc<Notify>>,
-}
-
-impl Mock {
-    pub(super) fn new(content: String) -> Self {
-        Self {
-            requests: Arc::default(),
-            content: Arc::new(Mutex::new(content)),
-            failing: Arc::default(),
-            entered: None,
-            release: None,
-        }
-    }
-
-    fn valid() -> Self {
-        Self::new(fixture_findings().to_string())
-    }
-
-    fn gated() -> Self {
-        Self {
-            entered: Some(Arc::new(Notify::new())),
-            release: Some(Arc::new(Notify::new())),
-            ..Self::valid()
-        }
-    }
-}
 
 fn fixture_findings() -> Value {
     json!({"findings": [
@@ -116,160 +64,13 @@ fn fixture_findings() -> Value {
     ]})
 }
 
-async fn completions(State(mock): State<Mock>, Json(body): Json<Value>) -> Response {
-    mock.requests.lock().unwrap().push(body);
-    if mock.failing.load(Ordering::Relaxed) {
-        return (HttpStatus::TOO_MANY_REQUESTS, "slow down").into_response();
-    }
-    let gate = mock.entered.clone().zip(mock.release.clone());
-    if let Some((entered, release)) = gate {
-        entered.notify_one();
-        release.notified().await;
-    }
-    let content = mock.content.lock().unwrap().clone();
-    let chunk =
-        json!({"choices": [{"index": 0, "delta": {"content": content}, "finish_reason": "stop"}]});
-    let usage = json!({"choices": [], "usage": {"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150}});
-    format!("data: {chunk}\n\ndata: {usage}\n\ndata: [DONE]\n\n").into_response()
-}
-
-fn test_config(home: &Path, llm: &str) -> AppConfig {
-    rushdino_common::init::ensure_rushdino_dir_at(home).expect("create test home");
-    let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
-    config.profiles = vec![ProviderProfile {
-        id: "learning-mock".to_owned(),
-        name: "learning-mock".to_owned(),
-        provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::ApiKey,
-        default_model: MODEL.to_owned(),
-        base_url: Some(format!("{llm}/v1")),
-    }];
-    config.security.hmac_auth_enabled = true;
-    config
-}
-
-pub(super) async fn setup(home: &Path, mock: Mock) -> (Signed, sqlx::SqlitePool) {
-    let llm = signed::serve(
-        Router::new()
-            .route("/v1/chat/completions", post(completions))
-            .with_state(mock),
-    )
-    .await;
-    let config = test_config(home, &llm);
-    let (app, state) = support::build_test_app_with_state(
-        home,
-        config,
-        CredentialsConfig {
-            api_secret: Some(SECRET.to_owned()),
-            profiles: [(
-                "learning-mock".to_owned(),
-                ProfileSecrets {
-                    api_key: Some("learning-provider-test-key".to_owned()),
-                    ..Default::default()
-                },
-            )]
-            .into_iter()
-            .collect(),
-            ..Default::default()
-        },
-    )
-    .await;
-    (
-        Signed::new(signed::serve(app).await, SECRET),
-        state.pool().as_ref().clone(),
-    )
-}
-
-pub(super) async fn seed_project_conversation(
-    pool: &sqlx::SqlitePool,
-    project_id: &str,
-    title: &str,
-) -> String {
-    let conversation_id = uuid::Uuid::new_v4().to_string();
-    let now = chrono::Utc::now().to_rfc3339();
-    sqlx::query(
-        "INSERT INTO conversations (id,title,kind,owner_id,source,project_id,created_at,updated_at) \
-         VALUES (?1,?2,'user','local','desktop',?3,?4,?4)",
-    )
-    .bind(&conversation_id)
-    .bind(title)
-    .bind(project_id)
-    .bind(now)
-    .execute(pool)
-    .await
-    .expect("seed Project-owned user conversation");
-    conversation_id
-}
-
-pub(super) async fn project_conversation(
-    api: &Signed,
-    pool: &sqlx::SqlitePool,
-    name: &str,
-) -> (String, String) {
-    let project = api.post("/api/projects", json!({"name": name})).await;
-    let project_id = project["id"].as_str().expect("project id").to_owned();
-    let conversation_id = seed_project_conversation(pool, &project_id, name).await;
-    (project_id, conversation_id)
-}
-
-pub(super) async fn seed_run(
-    pool: &sqlx::SqlitePool,
-    project: &str,
-    conversation: &str,
-    id: &str,
-    input: &str,
-    output: &str,
-) {
-    let created = chrono::Utc::now().to_rfc3339();
-    let trace_id = format!("trace-{id}");
-    let epoch_id = "learning-epoch";
-    sqlx::query(
-        "INSERT OR IGNORE INTO prompt_epochs (id,digest,layers_json,agents_json,tool_digest,created_at) \
-         VALUES (?1,'learning-epoch-digest','{\"l1_static\":\"\",\"l2_slow\":\"\",\"l3_fast\":\"\",\"pinned\":\"\"}','[]','learning-tool-digest',?2)",
-    )
-    .bind(epoch_id)
-    .bind(&created)
-    .execute(pool)
-    .await
-    .expect("seed immutable prompt epoch");
-    sqlx::query(
-        "INSERT INTO runtime_runs (id,kind,state,source,conversation_id,title,input_text,output_text, \
-         provider,model,trace_id,created_at,completed_at,updated_at) \
-         VALUES (?1,'assistant','completed',NULL,?2,'learning fixture',?3,?4,'openai', \
-         'learning-fixture-model',?5,?6,?6,?6)",
-    )
-    .bind(id)
-    .bind(conversation)
-    .bind(input)
-    .bind(output)
-    .bind(&trace_id)
-    .bind(&created)
-    .execute(pool)
-    .await
-    .expect("seed completed assistant run");
-    sqlx::query(
-        "INSERT INTO trace_spans (span_id,trace_id,parent_span_id,kind,name,status,conversation_id, \
-         project_id,epoch_id,started_at,created_at) VALUES (?1,?2,NULL,'request', \
-         'request','ok',?3,?4,?5,?6,?6)",
-    )
-    .bind(&trace_id)
-    .bind(&trace_id)
-    .bind(conversation)
-    .bind(project)
-    .bind(epoch_id)
-    .bind(&created)
-    .execute(pool)
-    .await
-    .expect("seed root assistant trace");
-}
-
 fn hash(text: &str) -> String {
     format!("{:x}", Sha256::digest(text.as_bytes()))
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn project_learning_review_validates_evidence_and_preserves_provenance() {
-    let mock = Mock::valid();
+    let mock = Mock::new(fixture_findings().to_string());
     let home = tempfile::tempdir().expect("home");
     let (api, pool) = setup(home.path(), mock.clone()).await;
     let (project, conversation) = project_conversation(&api, &pool, "Learning Alpha").await;
@@ -607,7 +408,7 @@ async fn project_learning_review_validates_evidence_and_preserves_provenance() {
         .execute(&pool)
         .await
         .expect("delete source traces after snapshots are stored");
-    let (reopened_api, _) = setup(home.path(), Mock::valid()).await;
+    let (reopened_api, _) = setup(home.path(), Mock::new(fixture_findings().to_string())).await;
     let after_reopen = reopened_api.get(&endpoint).await;
     let persisted = after_reopen["items"]
         .as_array()
@@ -627,7 +428,7 @@ async fn project_learning_review_validates_evidence_and_preserves_provenance() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn empty_projects_skip_inference_and_real_completed_chat_enters_the_corpus() {
-    let mock = Mock::valid();
+    let mock = Mock::new(fixture_findings().to_string());
     let home = tempfile::tempdir().expect("home");
     let (api, pool) = setup(home.path(), mock.clone()).await;
     let (project, conversation) = project_conversation(&api, &pool, "Empty Learning Project").await;
@@ -865,7 +666,7 @@ async fn malformed_model_output_is_not_saved_as_a_clean_review() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn kill_switch_blocks_learning_inference() {
-    let mock = Mock::valid();
+    let mock = Mock::new(fixture_findings().to_string());
     let home = tempfile::tempdir().expect("home");
     let (api, pool) = setup(home.path(), mock.clone()).await;
     let (project, conversation) =
@@ -909,7 +710,7 @@ async fn kill_switch_blocks_learning_inference() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_project_reviews_return_conflict() {
-    let mock = Mock::gated();
+    let mock = Mock::gated(fixture_findings().to_string());
     let home = tempfile::tempdir().expect("home");
     let (api, pool) = setup(home.path(), mock.clone()).await;
     let (project, conversation) =

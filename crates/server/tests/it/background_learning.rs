@@ -10,7 +10,7 @@
 //! - the analyzer is not told what the marker means.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/background_learning.json`.
-use super::project_learning::{setup, Mock};
+use crate::support::mock_provider::{setup, Mock};
 use crate::support::server::{wait_until, write_artifact};
 use reqwest::{Method, StatusCode};
 use serde_json::{json, Value};
