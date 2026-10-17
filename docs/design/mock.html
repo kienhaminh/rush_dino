@@ -207,7 +207,6 @@ box-shadow:0 0 0 1px rgba(255,255,255,.1),0 16px 48px rgba(0,0,0,.5)}
 .pt h1{margin:0;font-size:22px;font-weight:600;letter-spacing:-.3px;line-height:26px}
 .pt .path{display:flex;align-items:center;gap:6px;height:16px;margin-top:3px;font-size:12px;line-height:16px;color:var(--t3)}.pt .path svg{width:14.3px;height:14.3px;margin:.35px}
 .pt .sp{margin-left:auto;display:flex;align-items:center;gap:6px}
-.pdesc{margin:10px 0 -1px;max-width:580px;font-size:13px;line-height:19px;color:var(--t2)}
 .ptabs{margin:14px calc(-1 * var(--page-x)) 0;padding:0 var(--page-x) 11px;box-shadow:inset 0 -1px 0 var(--line)}
 .tabs .c{margin-left:6px;font-weight:400;color:var(--t3)}
 .pgrid{display:grid;grid-template-columns:minmax(0,1fr) 288px;gap:36px;flex:1;min-height:0;margin:0 calc(-1 * var(--page-x)) -16px;padding:16px var(--page-x) 24px;overflow-y:auto;align-content:start;align-items:start}
@@ -1536,7 +1535,7 @@ const pjTok=n=>n>=1e6?+(n/1e6).toFixed(1)+'M':n>=1e3?+(n/1e3).toFixed(1)+'K':Str
 const pjHead=P=>{const X=PJX();
  return `<div class="pt"><span class="ptile">${esc((X.ed.n.match(/[A-Za-z0-9]/)||['#'])[0].toUpperCase())}</span><div><h1>${esc(X.ed.n)}</h1><div class="path">${ic('folder')}<span class="mono">${esc(X.ed.p.replace(/^\/Users\/[^/]+/,'~'))}</span><span class="d">·</span><span class="pjpm"><svg viewBox="0 0 1024 1024"><path fill-rule="evenodd" d="${DINO_D}"/></svg></span><span>Main · team selected by role</span></div></div>
    <div class="sp"><button class="ibtn" data-pjr aria-label="Refresh project" data-hint="Refresh project">${pji('refresh')}</button><button class="ibtn" data-pjs="settings" aria-label="Project settings" data-hint="Project settings">${pji('sliders')}</button><button class="btn" data-pjs="link">Link Workflow</button><button class="btn pri" data-go="chat">${ic('chat')}Talk to Dino</button></div></div>
-  ${P.tab==='overview'?`<p class="pdesc">${esc(X.ed.d)}</p>`:''}`};
+`};
 const pjTabs=()=>{const P=S.proj,c={workflows:S.st==='empty'?0:WFR.length};return `<div class="tabs ptabs">${[['overview','Overview'],['workflows','Workflows'],['library','Library'],['activity','Activity']].map(([k,l])=>`<button data-ptab="${k}"${P.tab===k?' class="on"':''}>${l}${c[k]?`<span class="c">${c[k]}</span>`:''}</button>`).join('')}</div>`};
 const pjSpRank=s=>s.retired?2:1;
 const spTags=sp=>`${Object.values(sp.drift).length?`<span class="tg bad" data-hint="Runs failed this Spec’s criteria without a new revision">Drift ×${Object.values(sp.drift).reduce((a,b)=>a+b,0)}</span>`:''}${sp.retired?'<span class="tg pjt" data-hint="No longer available to new Workflows; reinstate it from the Spec">Retired</span>':''}${sp.note?`<span class="tg pjt">${sp.note}</span>`:''}`;
