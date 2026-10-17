@@ -771,14 +771,16 @@ impl crate::engine::AgentEngine {
             });
         }
 
+        let metadata = is_telegram_group
+            .then(|| serde_json::from_str::<serde_json::Value>(user_input).ok())
+            .flatten();
+        // A group message is a JSON envelope; its `text` is what the sender wrote.
+        let spoken = metadata
+            .as_ref()
+            .and_then(|value| value["text"].as_str())
+            .unwrap_or(user_input);
         {
-            let metadata = is_telegram_group
-                .then(|| serde_json::from_str::<serde_json::Value>(user_input).ok())
-                .flatten();
-            let recall_query = metadata
-                .as_ref()
-                .and_then(|value| value["text"].as_str())
-                .unwrap_or(user_input);
+            let recall_query = spoken;
             let (graph_context, memory_context) = tokio::join!(
                 self.build_graph_context_message(recall_query),
                 self.build_memory_context_message(recall_query)
@@ -805,7 +807,12 @@ impl crate::engine::AgentEngine {
             }
         }
 
-        let previous_reply = if background.is_none() && !is_telegram_group {
+        // In a group only the owner speaks for the user.
+        let speaks_for_user = !is_telegram_group
+            || metadata
+                .as_ref()
+                .is_some_and(|value| value["sender"]["owner"] == true);
+        let previous_reply = if background.is_none() && speaks_for_user {
             Box::pin(crate::follow_up_signals::previous_reply(
                 self.pool.as_ref(),
                 conversation_id,
@@ -826,7 +833,8 @@ impl crate::engine::AgentEngine {
                     conversation_id: conversation_id.to_owned(),
                     reply,
                     user_message_id: user_msg.id.clone(),
-                    user_text: user_input.to_owned(),
+                    user_text: spoken.to_owned(),
+                    in_group: is_telegram_group,
                 },
             ));
         }

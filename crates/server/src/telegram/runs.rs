@@ -366,6 +366,28 @@ impl TelegramGateway {
         .await
     }
 
+    /// Whether the sender of `update` is the paired or an allowed owner of this bot.
+    pub(super) async fn sender_is_owner(&self, update: &InboxRecord) -> Result<bool> {
+        let Ok((config, credentials)) = self.load_settings() else {
+            return Ok(false);
+        };
+        if config.telegram.allowed_user_ids.contains(&update.user_id) {
+            return Ok(true);
+        }
+        let token = credentials
+            .telegram_bot_token
+            .as_deref()
+            .unwrap_or_default();
+        let fingerprint = connection_fingerprint(token, &config.telegram.api_base_url);
+        pairing_storage::is_paired_user(
+            self.pool.as_ref(),
+            &fingerprint,
+            update.bot_id,
+            update.user_id,
+        )
+        .await
+    }
+
     pub(super) fn current_token(&self) -> Option<String> {
         CredentialsConfig::load_from_path(&self.credentials_path)
             .ok()

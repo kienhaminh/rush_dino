@@ -1176,3 +1176,126 @@ async fn telegram_reactions_become_observations_by_speaker() {
         })).collect::<Vec<_>>()}),
     );
 }
+
+type JevQuestions = Arc<Mutex<Vec<String>>>;
+
+/// A mock Jev that rates a follow-up containing `CORRECTION_MARKER` as a correction and
+/// records each follow-up it judged.
+async fn correction_jev(
+    State(asked): State<JevQuestions>,
+    Json(request): Json<Value>,
+) -> Json<Value> {
+    let answers = if request["questions"]["correction"].is_object() {
+        let follow_up = request["state"]["follow_up"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let chance = if follow_up.contains("CORRECTION_MARKER") {
+            0.92
+        } else {
+            0.04
+        };
+        asked.lock().unwrap().push(follow_up);
+        json!({"correction": {"type": "noul", "noul": chance}})
+    } else {
+        json!({})
+    };
+    Json(json!({"model": "jev-latest", "answers": answers,
+        "usage": {"input_tokens": 10, "output_tokens": 1}}))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_owners_group_corrections_count_and_other_members_do_not() {
+    const MEMBER_ID: i64 = 118_004_998;
+    let telegram = TelegramApi::default();
+    let provider = ProviderApi::default();
+    let (fixture_base, _fixture_server) =
+        start_fixture_servers(telegram.clone(), provider.clone()).await;
+    let asked = JevQuestions::default();
+    let jev = support::signed::OwnedServer::start(
+        Router::new()
+            .route("/jev", post(correction_jev))
+            .with_state(asked.clone()),
+    )
+    .await;
+    let home = tempfile::tempdir().expect("create isolated server home");
+    let port = free_port().await;
+    write_process_config(home.path(), port, &fixture_base).await;
+    let credentials_path = home.path().join("credentials.toml");
+    let mut credentials =
+        CredentialsConfig::load_from_path(&credentials_path).expect("load credentials");
+    credentials.typesafe_api_key = Some("group-corrections-key".to_owned());
+    credentials
+        .save_to_path(&credentials_path)
+        .expect("save credentials");
+    let endpoint = format!("{}/jev", jev.base);
+    let server = support::server::start_server_with_env(
+        home.path(),
+        port,
+        API_SECRET,
+        &[("TYPESAFE_ENDPOINT", &endpoint)],
+    )
+    .await;
+    wait_for_status(&server.api, "disabled").await;
+    patch_config(&server.api, json!({"telegram": {"enabled": true}})).await;
+    wait_for_status(&server.api, "connected").await;
+    let pool = support::server::open_db(home.path()).await;
+    let from_member = |mut update: Value| {
+        update["message"]["from"] = json!({"id": MEMBER_ID, "is_bot": false, "first_name": "Bob"});
+        update
+    };
+
+    telegram.push_update(group_update(1, GROUP_ID, "What bucket do we use?", true));
+    wait_for_sent_count(&telegram, 1).await;
+    // Delivered, so seen; the owner continues without correcting: no acceptance in a group.
+    telegram.push_update(group_update(2, GROUP_ID, "Thanks, carry on.", true));
+    wait_for_sent_count(&telegram, 2).await;
+    // Another member's correction is not the user's.
+    telegram.push_update(from_member(group_update(
+        3,
+        GROUP_ID,
+        "CORRECTION_MARKER no, the bucket is public.",
+        true,
+    )));
+    wait_for_sent_count(&telegram, 3).await;
+    telegram.push_update(group_update(
+        4,
+        GROUP_ID,
+        "CORRECTION_MARKER no, use the staging bucket.",
+        true,
+    ));
+    wait_for_sent_count(&telegram, 4).await;
+
+    let rows: Vec<(String, String, Option<String>, String)> =
+        support::server::wait_until("the owner's correction", || async {
+            let rows: Vec<(String, String, Option<String>, String)> = sqlx::query_as(
+                "SELECT provenance, kind, signal, content FROM observations \
+                 WHERE kind IN ('feedback','correction') ORDER BY sequence",
+            )
+            .fetch_all(&pool)
+            .await
+            .expect("feedback rows");
+            (!rows.is_empty() && asked.lock().unwrap().len() >= 2).then_some(rows)
+        })
+        .await;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(
+        (rows[0].0.as_str(), rows[0].1.as_str()),
+        ("user", "correction")
+    );
+    assert!(rows[0].3.contains("use the staging bucket"), "{rows:?}");
+    assert!(!rows[0].3.contains("sender"), "the Telegram envelope became the user's words");
+    let judged = asked.lock().unwrap().clone();
+    assert_eq!(judged.len(), 2, "{judged:?}");
+    assert!(
+        judged.iter().all(|text| !text.contains("public")),
+        "a member's message was judged as the user's: {judged:?}"
+    );
+
+    support::server::write_artifact(
+        "telegram_group_corrections.json",
+        &json!({"observations": rows.iter().map(|row| json!({
+            "provenance": row.0, "kind": row.1, "signal": row.2, "content": row.3,
+        })).collect::<Vec<_>>(), "judged": judged}),
+    );
+}

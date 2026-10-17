@@ -4,7 +4,7 @@
 //! is a retry of that reply; a follow-up that corrects the previous reply is the user's
 //! correction; one that does neither, after a reply the user saw and did not rate, counts as
 //! silent acceptance. Jev judges corrections; without Jev only retries are recorded, so no
-//! acceptance is ever guessed.
+//! acceptance is ever guessed. In a Telegram group only the owner's corrections count.
 use std::sync::Arc;
 
 use rushdino_common::{jev::JevClient, Result};
@@ -22,6 +22,8 @@ pub(crate) struct FollowUp {
     pub reply: PreviousReply,
     pub user_message_id: String,
     pub user_text: String,
+    /// A Telegram group, where others may be talking: only a correction is recorded.
+    pub in_group: bool,
 }
 
 pub(crate) struct PreviousReply {
@@ -32,7 +34,7 @@ pub(crate) struct PreviousReply {
 }
 
 /// The last final assistant reply in `conversation_id` when it is an operator conversation
-/// (desktop, mobile or private Telegram), where the next message speaks for the user.
+/// (desktop, mobile or Telegram), where the next message may speak for the user.
 pub(crate) async fn previous_reply(
     pool: &SqlitePool,
     conversation_id: &str,
@@ -127,6 +129,9 @@ async fn judge(pool: Arc<SqlitePool>, jev: &JevClient, follow_up: FollowUp) -> R
                 },
             })
             .await?;
+        return Ok(());
+    }
+    if follow_up.in_group {
         return Ok(());
     }
     let (seen, rated): (bool, bool) = sqlx::query_as(

@@ -467,6 +467,7 @@ impl ProjectRequests {
                     reply,
                     user_message_id: format!("project-user-{id}"),
                     user_text: task.to_owned(),
+                    in_group: false,
                 },
             ));
         }
