@@ -32,9 +32,9 @@ async fn recovery_cli_creates_reopens_and_guards_the_schema_baseline() {
             .fetch_all(&pool)
             .await
             .expect("versions");
-    assert_eq!(versions.len(), 43);
+    assert_eq!(versions.len(), 44);
     assert_eq!(versions.first(), Some(&20261005151800));
-    assert_eq!(versions.last(), Some(&20261018110000));
+    assert_eq!(versions.last(), Some(&20261018120000));
     let obsolete: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM sqlite_master WHERE name IN \
          ('command_approvals', 'sandbox_audit_log', 'idx_telegram_group_bindings_conversation', 'library_pins', \
@@ -142,7 +142,7 @@ async fn recovery_cli_creates_reopens_and_guards_the_schema_baseline() {
     .fetch_one(&pool)
     .await
     .expect("completed migrations");
-    assert_eq!(partial_result, (1, 43));
+    assert_eq!(partial_result, (1, 44));
     pool.close().await;
 
     let legacy = tempfile::tempdir().expect("legacy home");

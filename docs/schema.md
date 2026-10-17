@@ -1,6 +1,6 @@
 # Database schema
 
-The shared SQLite baseline contains 100 application tables in 20 feature migrations. Forward migrations rename Workflow metadata, remove Library pinning, add a derived message search index, compact message presentation payloads, remove the resource-budget tables, add panel interaction state, remove Learning reviews and lessons and add Observations; the current schema has 111 application tables, excluding SQLite-managed FTS shadow tables. SQLx applies the flat migration directory in timestamp order. Each file owns the feature's tables, indexes, triggers, views and seed rows.
+The shared SQLite baseline contains 100 application tables in 20 feature migrations. Forward migrations rename Workflow metadata, remove Library pinning, add a derived message search index, compact message presentation payloads, remove the resource-budget tables, add panel interaction state, remove Learning reviews and lessons and add Observations and seen output; the current schema has 112 application tables, excluding SQLite-managed FTS shadow tables. SQLx applies the flat migration directory in timestamp order. Each file owns the feature's tables, indexes, triggers, views and seed rows.
 
 [`db::open_and_migrate`](../crates/common/src/db.rs) creates or resumes the baseline. Databases older than its first version are backed up and rebuilt; unknown versions at or after it fail validation without a reset.
 
@@ -29,6 +29,7 @@ The shared SQLite baseline contains 100 application tables in 20 feature migrati
 
 ## Forward migrations
 
+- [Seen output](../crates/common/migrations/20261018120000_output_seen.sql): `output_seen` keeps one row per assistant reply the user saw: displayed on desktop (the client reports it) or delivered on Telegram (the last chunk of a run's result was sent). It cascades with the message. A neutral follow-up counts as silent acceptance only for a reply here. [feedback.rs](../crates/server/src/routes/feedback.rs) and [telegram/storage.rs](../crates/server/src/telegram/storage.rs) write it; [follow_up_signals.rs](../crates/agent/src/follow_up_signals.rs) reads it.
 - [Telegram reactions](../crates/common/migrations/20261018110000_telegram_reactions.sql): `telegram_outbox.telegram_message_id` keeps Telegram's id for each sent reply, indexed with bot and chat, so a `message_reaction` update maps back to the reply's update, conversation and run. Rows sent earlier keep NULL and their reactions are dropped. [telegram/reactions.rs](../crates/server/src/telegram/reactions.rs) reads it and appends feedback Observations.
 - [Observations](../crates/common/migrations/20261018100000_observations.sql): `observations` holds append-only Observations (ADR 0035): scope (`project_id`, NULL for global), provenance (`user`, `system`, `agent`, `third_party`), kind, optional signal, content, evidence references as JSON, and a monotonic `sequence` a dream checkpoint can resume after. `source_id` is unique, so reprocessing a source adds nothing. Triggers refuse every update and delete. `project_id` has no foreign key: deleting a Project neither deletes its Observations nor makes them global. [observations.rs](../crates/agent/src/observations.rs) owns reads and writes; `memory_write` appends and `memory_search` reads them.
 
@@ -79,7 +80,7 @@ The controller runs generated graphs through the existing dispatcher, with a pha
 
 ## Usage audit
 
-The table audit follows production SQL readers and writers to registered routes, CLI commands, agent tools, engine execution, startup recovery and background jobs. Trigger writes, foreign keys, FTS and configured features are included. The earlier audit covered 112 tables; `panel_states` adds a production reader/writer in the authenticated panel API and cascades on message deletion, the three Learning tables are dropped, and `observations` has a production writer (`memory_write`) and reader (`memory_search`).
+The table audit follows production SQL readers and writers to registered routes, CLI commands, agent tools, engine execution, startup recovery and background jobs. Trigger writes, foreign keys, FTS and configured features are included. The earlier audit covered 112 tables; `panel_states` adds a production reader/writer in the authenticated panel API and cascades on message deletion, the three Learning tables are dropped, `observations` has production writers (`memory_write`, feedback, Telegram reactions, follow-up signals) and a reader (`memory_search`), and `output_seen` is written by the seen endpoint and Telegram delivery and read by follow-up signals.
 
 - `command_events` is appended by command lifecycle triggers and read by the command event feed.
 - `telegram_connection_events` is appended when Telegram runtime state changes and read by channel metrics.

@@ -39,6 +39,7 @@ mod engine_workflow_nodes;
 mod engine_workflow_sessions;
 pub mod epoch;
 pub mod experiments;
+mod follow_up_signals;
 pub mod inbox_dispatcher;
 mod inbox_project;
 pub mod input_validation;

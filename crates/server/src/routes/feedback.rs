@@ -1,5 +1,6 @@
 //! Explicit feedback on one assistant response: 👍/👎 and an optional correction, stored as a
-//! `user` Observation in the conversation's scope (ADR 0035).
+//! `user` Observation in the response's scope, and reports that the client displayed a
+//! response, which lets silence after it count as acceptance (ADR 0035).
 use axum::{
     extract::{Path, State},
     Extension, Json,
@@ -7,7 +8,7 @@ use axum::{
 use rushdino_agent::{
     conversation::ConversationManager,
     observations::{
-        Evidence, NewObservation, Observation, ObservationKind, ObservationStore, Provenance,
+        self, Evidence, NewObservation, Observation, ObservationKind, ObservationStore, Provenance,
     },
 };
 use rushdino_common::{
@@ -15,6 +16,7 @@ use rushdino_common::{
     AppError, Result,
 };
 use serde::Deserialize;
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::{
@@ -68,7 +70,10 @@ async fn record(
     path: &FeedbackPath,
     request: FeedbackRequest,
 ) -> Result<Observation> {
-    let correction = request.correction.as_deref().map(split_quotes);
+    let correction = request
+        .correction
+        .as_deref()
+        .map(observations::split_quotes);
     if let Some(text) = &request.correction {
         if text.chars().count() > MAX_CORRECTION_CHARS {
             return Err(AppError::Validation(format!(
@@ -93,34 +98,13 @@ async fn record(
             ))
         }
     };
-    let conversations = ConversationManager::new(state.pool());
-    let conversation = conversations
-        .get_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, &path.conversation_id)
-        .await?;
-    let message = conversations
-        .get_owned_message(
-            LOCAL_CONVERSATION_OWNER_ID,
-            &path.conversation_id,
-            &path.message_id,
-        )
-        .await?;
-    if message.role != Role::Assistant {
-        return Err(AppError::NotFound("response not found".into()));
-    }
-    // A Project's acknowledgment or result shown in an operator conversation belongs to that
-    // Project, as the conversation view attributes it.
-    let project_id = match sqlx::query_scalar::<_, String>(
-        "SELECT project_id FROM runtime_run_projects WHERE origin_conversation_id=?1 \
-         AND ?2 IN ('project-ack-' || run_id, 'project-result-' || run_id)",
+    assistant_message(state, path).await?;
+    let project_id = observations::response_scope(
+        state.pool().as_ref(),
+        &path.conversation_id,
+        &path.message_id,
     )
-    .bind(&path.conversation_id)
-    .bind(&path.message_id)
-    .fetch_optional(state.pool().as_ref())
-    .await?
-    {
-        Some(project) => Some(project),
-        None => conversation.project_id,
-    };
+    .await?;
     let signal = request.rating.map(|rating| rating.signal());
     let correction_text = request.correction.as_deref().unwrap_or("");
     let source_id = format!(
@@ -151,16 +135,42 @@ async fn record(
         .await
 }
 
-/// Splits a correction into the user's own words and the `>` lines quoting someone else.
-fn split_quotes(text: &str) -> (String, Vec<String>) {
-    let mut own = Vec::new();
-    let mut quotes = Vec::new();
-    for line in text.lines() {
-        match line.trim_start().strip_prefix('>') {
-            Some(quoted) if !quoted.trim().is_empty() => quotes.push(quoted.trim().to_owned()),
-            Some(_) => {}
-            None => own.push(line),
-        }
+/// Records that the desktop client displayed this response. Repeated reports keep the first.
+pub async fn seen(
+    State(state): State<AppState>,
+    principal: Option<Extension<AuthenticatedOperator>>,
+    Path(path): Path<FeedbackPath>,
+) -> std::result::Result<Json<Value>, PilotApiError> {
+    state.orchestration.owner(principal)?;
+    assistant_message(&state, &path).await?;
+    sqlx::query(
+        "INSERT OR IGNORE INTO output_seen (message_id, conversation_id, channel, seen_at) \
+         VALUES (?1, ?2, 'desktop', ?3)",
+    )
+    .bind(&path.message_id)
+    .bind(&path.conversation_id)
+    .bind(chrono::Utc::now().to_rfc3339())
+    .execute(state.pool().as_ref())
+    .await
+    .map_err(AppError::from)?;
+    Ok(Json(json!({"messageId": path.message_id, "seen": true})))
+}
+
+/// Ensures `path` names an assistant response in an operator conversation.
+async fn assistant_message(state: &AppState, path: &FeedbackPath) -> Result<()> {
+    let conversations = ConversationManager::new(state.pool());
+    conversations
+        .get_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, &path.conversation_id)
+        .await?;
+    let message = conversations
+        .get_owned_message(
+            LOCAL_CONVERSATION_OWNER_ID,
+            &path.conversation_id,
+            &path.message_id,
+        )
+        .await?;
+    if message.role != Role::Assistant {
+        return Err(AppError::NotFound("response not found".into()));
     }
-    (own.join("\n").trim().to_owned(), quotes)
+    Ok(())
 }

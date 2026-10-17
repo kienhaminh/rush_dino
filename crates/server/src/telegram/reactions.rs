@@ -5,14 +5,14 @@
 use std::sync::Arc;
 
 use rushdino_agent::observations::{
-    Evidence, NewObservation, ObservationKind, ObservationStore, Provenance,
+    response_scope, Evidence, NewObservation, ObservationKind, ObservationStore, Provenance,
 };
 use rushdino_common::Result;
 use sqlx::SqlitePool;
 
 use super::{
-    client::TelegramMessageReaction, pairing_storage, valid_telegram_group_id,
-    valid_telegram_user_id,
+    client::TelegramMessageReaction, pairing_storage, storage::REPLY_OF_UPDATE,
+    valid_telegram_group_id, valid_telegram_user_id,
 };
 
 pub(super) struct ReactionContext<'a> {
@@ -54,20 +54,29 @@ pub(super) async fn record(
     if private && !owner {
         return Ok(());
     }
-    let reply: Option<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT u.conversation_id, u.run_id, c.project_id FROM telegram_outbox o \
-         LEFT JOIN telegram_updates u ON u.bot_id=o.bot_id AND u.update_id=o.update_id \
-         LEFT JOIN conversations c ON c.id=u.conversation_id \
-         WHERE o.bot_id=?1 AND o.chat_id=?2 AND o.telegram_message_id=?3 AND o.state='sent' \
-         ORDER BY o.sequence LIMIT 1",
-    )
+    let reply: Option<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as(&format!(
+        "SELECT u.conversation_id, u.run_id, \
+               (SELECT m.id FROM telegram_updates u {REPLY_OF_UPDATE} \
+                WHERE u.bot_id=o.bot_id AND u.update_id=o.update_id \
+                ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1) \
+             FROM telegram_outbox o \
+             LEFT JOIN telegram_updates u ON u.bot_id=o.bot_id AND u.update_id=o.update_id \
+             WHERE o.bot_id=?1 AND o.chat_id=?2 AND o.telegram_message_id=?3 AND o.state='sent' \
+             ORDER BY o.sequence LIMIT 1"
+    ))
     .bind(context.bot_id)
     .bind(chat.id)
     .bind(reaction.message_id)
     .fetch_optional(pool.as_ref())
     .await?;
-    let Some((conversation_id, run_id, project_id)) = reply else {
+    let Some((conversation_id, run_id, reply_id)) = reply else {
         return Ok(());
+    };
+    let project_id = match (&conversation_id, &reply_id) {
+        (Some(conversation), Some(reply)) => {
+            response_scope(pool.as_ref(), conversation, reply).await?
+        }
+        _ => None,
     };
     let emojis: Vec<&str> = reaction
         .new_reaction
@@ -110,7 +119,9 @@ pub(super) async fn record(
             evidence: Evidence {
                 conversation_id,
                 run_id,
-                message_id: Some(format!("telegram:{}:{}", chat.id, reaction.message_id)),
+                // The RushDino reply when its run is known, else Telegram's message.
+                message_id: reply_id
+                    .or_else(|| Some(format!("telegram:{}:{}", chat.id, reaction.message_id))),
                 ..Evidence::default()
             },
         })

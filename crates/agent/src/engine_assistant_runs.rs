@@ -805,10 +805,28 @@ impl crate::engine::AgentEngine {
             }
         }
 
+        let previous_reply = if background.is_none() && !is_telegram_group {
+            crate::follow_up_signals::previous_reply(self.pool.as_ref(), conversation_id).await?
+        } else {
+            None
+        };
         let user_msg = user_message(user_input);
         self.conversation
             .save_message(conversation_id, &user_msg)
             .await?;
+        if let Some((reply_id, reply_text)) = previous_reply {
+            tokio::spawn(crate::follow_up_signals::record(
+                self.pool.clone(),
+                self.jev.clone(),
+                crate::follow_up_signals::FollowUp {
+                    conversation_id: conversation_id.to_owned(),
+                    reply_id,
+                    reply_text,
+                    user_message_id: user_msg.id.clone(),
+                    user_text: user_input.to_owned(),
+                },
+            ));
+        }
         self.maybe_ingest_message("conversation_message", &user_msg)
             .await;
         let user_msg_id = user_msg.id.clone();

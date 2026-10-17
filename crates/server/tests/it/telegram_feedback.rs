@@ -10,7 +10,8 @@
 //! - pending operator input leaves typing active;
 //! - an owner's reaction to a bot reply is not stored as `user` feedback, another member's
 //!   reaction is not `third_party`, a redelivered reaction is stored twice, or reactions to
-//!   other messages or in unauthorized groups become Observations.
+//!   other messages or in unauthorized groups become Observations;
+//! - a delivered reply is not marked seen, or a reaction is not linked to the reply it rates.
 
 use crate::support;
 
@@ -1139,9 +1140,25 @@ async fn telegram_reactions_become_observations_by_speaker() {
     let evidence: Value = serde_json::from_str(&rows[0].5).unwrap();
     assert!(evidence["conversationId"].is_string(), "{evidence}");
     assert!(evidence["runId"].is_string(), "{evidence}");
-    assert_eq!(
-        evidence["messageId"],
-        format!("telegram:{OWNER_ID}:{private_reply}")
+    let private_reply_message: String = sqlx::query_scalar(
+        "SELECT m.id FROM messages m JOIN conversations c ON c.id=m.conversation_id \
+         WHERE c.id=? AND m.role='assistant' ORDER BY m.created_at DESC LIMIT 1",
+    )
+    .bind(evidence["conversationId"].as_str().unwrap())
+    .fetch_one(&pool)
+    .await
+    .expect("private reply message");
+    assert_eq!(evidence["messageId"], private_reply_message.as_str());
+    let delivered: Vec<(String, String)> =
+        sqlx::query_as("SELECT message_id, channel FROM output_seen ORDER BY seen_at")
+            .fetch_all(&pool)
+            .await
+            .expect("delivered replies");
+    assert!(
+        delivered
+            .iter()
+            .any(|(id, channel)| id == &private_reply_message && channel == "telegram"),
+        "a delivered Telegram reply is not marked seen: {delivered:?}"
     );
     let polled = telegram.allowed_updates.lock().unwrap().clone();
     assert!(

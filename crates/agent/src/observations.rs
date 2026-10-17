@@ -85,8 +85,12 @@ impl ObservationKind {
 pub struct Evidence {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversation_id: Option<String>,
+    /// The response or action the Observation evaluates.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message_id: Option<String>,
+    /// The user's message that carried the signal, when it is not `message_id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_message_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -242,6 +246,49 @@ impl ObservationStore {
             .map(|(_, observation)| observation)
             .collect())
     }
+}
+
+/// Splits a user's text into their own words and the `>` lines quoting someone else, which
+/// keep `third_party` provenance.
+pub fn split_quotes(text: &str) -> (String, Vec<String>) {
+    let mut own = Vec::new();
+    let mut quotes = Vec::new();
+    for line in text.lines() {
+        match line.trim_start().strip_prefix('>') {
+            Some(quoted) if !quoted.trim().is_empty() => quotes.push(quoted.trim().to_owned()),
+            Some(_) => {}
+            None => own.push(line),
+        }
+    }
+    (own.join("\n").trim().to_owned(), quotes)
+}
+
+/// The scope of an assistant response: the Project a Project acknowledgment or result shown in
+/// an operator conversation belongs to, as the conversation view attributes it, else the
+/// conversation's own Project.
+pub async fn response_scope(
+    pool: &SqlitePool,
+    conversation_id: &str,
+    message_id: &str,
+) -> Result<Option<String>> {
+    let attributed: Option<String> = sqlx::query_scalar(
+        "SELECT project_id FROM runtime_run_projects WHERE origin_conversation_id=?1 \
+         AND ?2 IN ('project-ack-' || run_id, 'project-result-' || run_id)",
+    )
+    .bind(conversation_id)
+    .bind(message_id)
+    .fetch_optional(pool)
+    .await?;
+    if attributed.is_some() {
+        return Ok(attributed);
+    }
+    Ok(
+        sqlx::query_scalar::<_, Option<String>>("SELECT project_id FROM conversations WHERE id=?")
+            .bind(conversation_id)
+            .fetch_optional(pool)
+            .await?
+            .flatten(),
+    )
 }
 
 fn search_terms(query: &str) -> Vec<String> {

@@ -439,7 +439,13 @@ turn's scope. `memory_write` appends one Observation
 [`observations`](crates/agent/src/observations.rs)); only Main may pass `file:`,
 for `SOUL.md` and `IDENTITY.md`. A 👍/👎 or correction posted to
 `/api/conversations/:id/messages/:message_id/feedback` appends a `user` Observation
-in the response's scope; `>` lines in a correction stay third-party quotes.
+in the response's scope; `>` lines in a correction stay third-party quotes. The
+client reports displayed replies to `.../seen`; Telegram marks a reply seen when
+it is delivered. When the user's next message in an operator conversation
+arrives, Jev judges whether it corrects the previous reply: a correction is a
+`user` Observation, otherwise a seen and unrated reply gets a `system` silent
+acceptance ([`follow_up_signals`](crates/agent/src/follow_up_signals.rs)). Without
+Jev nothing is inferred.
 
 PMs and specialists receive their own prompt, workspace and task log rather
 than Main's identity files, and report through Main or their PM.

@@ -436,7 +436,9 @@ Implementation must demonstrate these behaviors with repeatable E2E artifacts:
 
 The append-only Observation store exists: `memory_write` appends `agent`
 Observations, the desktop feedback endpoint and the owner's Telegram reactions
-append `user` ones (other group members' are `third_party`), and
+append `user` ones (other group members' are `third_party`), a follow-up Jev
+judges a correction appends a `user` correction, silence after a seen reply
+appends a `system` acceptance, and
 `memory_search` returns unconsolidated ones at once. The current
 implementation still needs durable source retention across compaction, unified
 graph Memory, per-memory usage accounting, feedback capture, Guidance items and

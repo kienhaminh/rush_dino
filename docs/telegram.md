@@ -111,6 +111,8 @@ recorded as such. The paired or allowed owner's reactions count as the user's;
 other members of an allowed group are third parties. Reactions to other messages,
 anonymous reactions and unauthorized chats are dropped, and a replayed update adds
 nothing. Telegram sends group reactions only when the bot is an administrator.
+A delivered reply counts as seen, so a private follow-up that does not correct it
+records silent acceptance; group silence never does.
 
 ## Channel metrics
 

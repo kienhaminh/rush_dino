@@ -81,6 +81,7 @@ mod runtime_clock;
 mod selected_skills;
 mod service_metrics;
 mod shell_unfenced;
+mod silent_acceptance;
 mod starter_team;
 mod subscription_metrics;
 mod system_smoke;

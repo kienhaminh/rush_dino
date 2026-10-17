@@ -656,13 +656,34 @@ pub(super) async fn mark_outbox_sent(
                AND COALESCE(outbox.message_thread_id,0)=telegram_group_bindings.thread_id)",
         )
         .bind(id)
-        .bind(now)
+        .bind(&now)
+        .execute(&mut *tx)
+        .await?;
+        // Delivering the last chunk of a run's result means the user saw that reply.
+        sqlx::query(&format!(
+            "INSERT OR IGNORE INTO output_seen (message_id, conversation_id, channel, seen_at) \
+             SELECT m.id, m.conversation_id, 'telegram', ?2 FROM telegram_outbox o \
+             JOIN telegram_updates u ON u.bot_id=o.bot_id AND u.update_id=o.update_id \
+             {REPLY_OF_UPDATE} \
+             WHERE o.id=?1 AND o.kind='result' AND NOT EXISTS (SELECT 1 FROM telegram_outbox p \
+               WHERE p.bot_id=o.bot_id AND p.update_id=o.update_id AND p.kind='result' \
+                 AND p.state='pending') \
+             ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1"
+        ))
+        .bind(id)
+        .bind(&now)
         .execute(&mut *tx)
         .await?;
     }
     tx.commit().await?;
     Ok(())
 }
+
+/// Joins the final assistant reply `m` of the run behind Telegram update `u`.
+pub(super) const REPLY_OF_UPDATE: &str = "JOIN runtime_runs r ON r.id=u.run_id \
+     JOIN trace_message_links l ON l.trace_id=r.trace_id AND l.conversation_id=u.conversation_id \
+     JOIN messages m ON m.id=l.message_id AND m.role='assistant' \
+       AND (m.tool_calls IS NULL OR m.tool_calls IN ('', '[]'))";
 
 pub(super) async fn retry_outbox(
     pool: &SqlitePool,
