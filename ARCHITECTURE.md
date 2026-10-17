@@ -435,7 +435,9 @@ reads current `MEMORY.md`, daily notes and the unconsolidated Observations of th
 turn's scope. `memory_write` appends one Observation
 ([ADR 0035](docs/adr/0035-dreaming-is-the-single-memory-writer.md),
 [`observations`](crates/agent/src/observations.rs)); only Main may pass `file:`,
-for `SOUL.md` and `IDENTITY.md`.
+for `SOUL.md` and `IDENTITY.md`. A 👍/👎 or correction posted to
+`/api/conversations/:id/messages/:message_id/feedback` appends a `user` Observation
+in the response's scope; `>` lines in a correction stay third-party quotes.
 
 PMs and specialists receive their own prompt, workspace and task log rather
 than Main's identity files, and report through Main or their PM.

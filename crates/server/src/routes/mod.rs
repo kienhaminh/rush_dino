@@ -13,6 +13,7 @@ pub mod dictation;
 pub mod epoch_retention;
 pub mod epochs;
 pub mod experiments;
+pub mod feedback;
 pub mod graph;
 pub mod health;
 pub mod input_requests;

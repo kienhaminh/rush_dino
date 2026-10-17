@@ -435,7 +435,8 @@ Implementation must demonstrate these behaviors with repeatable E2E artifacts:
 - Interrupted jobs, evaluator failures and capacity pressure preserve stored data.
 
 The append-only Observation store exists: `memory_write` appends `agent`
-Observations and `memory_search` returns unconsolidated ones at once. The current
+Observations, the desktop feedback endpoint appends `user` ones, and
+`memory_search` returns unconsolidated ones at once. The current
 implementation still needs durable source retention across compaction, unified
 graph Memory, per-memory usage accounting, feedback capture, Guidance items and
 nightly dreaming; Learning reviews and lessons are

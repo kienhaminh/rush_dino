@@ -299,6 +299,9 @@ api_routes! {
     "/api/conversations/:id" {
         GET routes::conversations::get_conversation => "Get a conversation",
     }
+    "/api/conversations/:conversation_id/messages/:message_id/feedback" {
+        POST routes::feedback::submit => "Rate a response or correct it, stored as a user Observation",
+    }
     "/api/conversations/:conversation_id/messages/:message_id/panels/:panel_id/state" {
         GET routes::panels::get_state => "Read saved panel controls",
         PUT routes::panels::save_state => "Save panel controls at an expected version",
