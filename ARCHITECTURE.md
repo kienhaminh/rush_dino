@@ -442,7 +442,7 @@ for `SOUL.md` and `IDENTITY.md`. A 👍/👎 or correction posted to
 in the response's scope; `>` lines in a correction stay third-party quotes. The
 client reports displayed replies to `.../seen`; Telegram marks a reply seen when
 it is delivered. When the user's next message in an operator conversation
-arrives, Jev judges whether it corrects the previous reply: a correction is a
+arrives, including one sent to a Project from Main, Jev judges whether it corrects the previous reply: a correction is a
 `user` Observation, otherwise a seen and unrated reply gets a `system` silent
 acceptance ([`follow_up_signals`](crates/agent/src/follow_up_signals.rs)). Without
 Jev nothing is inferred. Sending the message behind the previous reply again (Ask

@@ -27,9 +27,9 @@ use rushdino_common::{
 use serde_json::{json, Value};
 
 use crate::support::{
-    server::{open_db, start_server_with_env, wait_until, write_artifact},
+    server::{open_db, start_server_with_env, wait_until, write_artifact, ServerProcess},
     signed::{OwnedServer, Signed},
-    tool_llm::serve_llm,
+    tool_llm::{serve_llm, ToolHarness},
 };
 
 const SECRET: &str = "silent-acceptance-secret";
@@ -97,9 +97,16 @@ async fn feedback_rows(pool: &sqlx::SqlitePool) -> Vec<(String, String, Option<S
     .expect("feedback rows")
 }
 
-#[tokio::test]
-async fn silence_counts_only_for_seen_output() {
-    let home = tempfile::tempdir().expect("temp home");
+struct Env {
+    server: ServerProcess,
+    pool: sqlx::SqlitePool,
+    seen: Seen,
+    _jev: OwnedServer,
+    _llm: OwnedServer,
+}
+
+/// Starts the server on `home` with the recorded LLM and, when `with_jev`, a mock Jev.
+async fn start(home: &std::path::Path, with_jev: bool) -> Env {
     let (_llm, llm_server) = serve_llm().await;
     let seen = Seen::default();
     let jev_server = OwnedServer::start(
@@ -108,9 +115,8 @@ async fn silence_counts_only_for_seen_output() {
             .with_state(seen.clone()),
     )
     .await;
-    rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("home");
-    let mut config =
-        AppConfig::load_from_path(&home.path().join("config.toml")).expect("load config");
+    rushdino_common::init::ensure_rushdino_dir_at(home).expect("home");
+    let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
     config.profiles = vec![ProviderProfile {
         id: "recorded".to_owned(),
         name: "recorded".to_owned(),
@@ -129,44 +135,52 @@ async fn silence_counts_only_for_seen_output() {
     config.host = "127.0.0.1".to_owned();
     config.port = port;
     config
-        .save_to_path(&home.path().join("config.toml"))
+        .save_to_path(&home.join("config.toml"))
         .expect("save config");
     CredentialsConfig {
         api_secret: Some(SECRET.to_owned()),
-        typesafe_api_key: Some(JEV_KEY.to_owned()),
+        typesafe_api_key: with_jev.then(|| JEV_KEY.to_owned()),
         ..Default::default()
     }
-    .save_to_path(&home.path().join("credentials.toml"))
+    .save_to_path(&home.join("credentials.toml"))
     .expect("save credentials");
     let endpoint = format!("{}/jev", jev_server.base);
-    let server = start_server_with_env(
-        home.path(),
-        port,
-        SECRET,
-        &[("TYPESAFE_ENDPOINT", &endpoint)],
-    )
-    .await;
-    let api = &server.api;
-    let pool = open_db(home.path()).await;
+    let server =
+        start_server_with_env(home, port, SECRET, &[("TYPESAFE_ENDPOINT", &endpoint)]).await;
+    let pool = open_db(home).await;
+    Env {
+        server,
+        pool,
+        seen,
+        _jev: jev_server,
+        _llm: llm_server,
+    }
+}
+
+#[tokio::test]
+async fn silence_counts_only_for_seen_output() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = start(home.path(), true).await;
+    let (api, pool, seen) = (&env.server.api, &env.pool, &env.seen);
     let seen_path = |message: &str| format!("/api/conversations/desktop/messages/{message}/seen");
 
     // Never displayed: a neutral follow-up records nothing.
     api.turn("desktop", "What is the plan?").await;
     let unseen = last_assistant(api).await;
-    follow_up(api, &seen, "Thanks, next step please.").await;
+    follow_up(api, seen, "Thanks, next step please.").await;
 
     // Displayed (reported twice), then a neutral follow-up: silent acceptance.
     let accepted = last_assistant(api).await;
     api.post(&seen_path(&accepted), json!({})).await;
     api.post(&seen_path(&accepted), json!({})).await;
-    follow_up(api, &seen, "Sounds good, keep going.").await;
+    follow_up(api, seen, "Sounds good, keep going.").await;
 
     // Displayed, then corrected: a user correction, not acceptance.
     let corrected = last_assistant(api).await;
     api.post(&seen_path(&corrected), json!({})).await;
     follow_up(
         api,
-        &seen,
+        seen,
         "CORRECTION_MARKER no, use tabs here.\n> spaces are fine, says Bob",
     )
     .await;
@@ -179,7 +193,7 @@ async fn silence_counts_only_for_seen_output() {
         json!({"rating": "down"}),
     )
     .await;
-    follow_up(api, &seen, "Moving on to the next item.").await;
+    follow_up(api, seen, "Moving on to the next item.").await;
 
     // Displayed, then the same message sent again: a retry of that reply, not acceptance.
     let retried = last_assistant(api).await;
@@ -191,7 +205,7 @@ async fn silence_counts_only_for_seen_output() {
     let user_message: String = sqlx::query_scalar(
         "SELECT id FROM messages WHERE conversation_id='desktop' AND role='user' LIMIT 1",
     )
-    .fetch_one(&pool)
+    .fetch_one(pool)
     .await
     .unwrap();
     let (status, _) = api
@@ -200,14 +214,14 @@ async fn silence_counts_only_for_seen_output() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 
     let rows = wait_until("feedback Observations", || async {
-        let rows = feedback_rows(&pool).await;
+        let rows = feedback_rows(pool).await;
         (rows.len() >= 4).then_some(rows)
     })
     .await;
     // Let any late follow-up task land before checking nothing else was recorded.
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     let rows = {
-        let late = feedback_rows(&pool).await;
+        let late = feedback_rows(pool).await;
         assert_eq!(late, rows, "a late Observation arrived");
         late
     };
@@ -249,7 +263,7 @@ async fn silence_counts_only_for_seen_output() {
     );
     let correction: String =
         sqlx::query_scalar("SELECT content FROM observations WHERE kind='correction'")
-            .fetch_one(&pool)
+            .fetch_one(pool)
             .await
             .unwrap();
     assert!(correction.contains("use tabs here"), "{correction}");
@@ -257,17 +271,180 @@ async fn silence_counts_only_for_seen_output() {
     assert!(evidence[1]["userMessageId"].is_string(), "{evidence:?}");
     let seen_rows: Vec<(String, String)> =
         sqlx::query_as("SELECT message_id, channel FROM output_seen ORDER BY seen_at")
-            .fetch_all(&pool)
+            .fetch_all(pool)
             .await
             .unwrap();
     assert_eq!(seen_rows.len(), 4, "{seen_rows:?}");
     assert!(seen_rows.iter().all(|row| row.1 == "desktop"));
-    assert_eq!(correction_questions(&seen).len(), 4);
+    assert_eq!(correction_questions(seen).len(), 4);
 
     write_artifact(
         "silent_acceptance.json",
         &json!({"observations": rows.iter().zip(&evidence).map(|(row, evidence)| json!({
             "provenance": row.0, "kind": row.1, "signal": row.2, "evidence": evidence,
-        })).collect::<Vec<_>>(), "seen": seen_rows, "jevQuestions": correction_questions(&seen).len()}),
+        })).collect::<Vec<_>>(), "seen": seen_rows, "jevQuestions": correction_questions(seen).len()}),
     );
+}
+
+/// Sends `text` to `project` from Main, waits for the Project run and its result in `desktop`,
+/// and returns that result's message id.
+async fn project_turn(api: &Signed, pool: &sqlx::SqlitePool, project: &str, text: &str) -> String {
+    let ack = api
+        .turn_with("desktop", text, json!({"project_id": project}))
+        .await;
+    let run = ack["run_id"].as_str().expect("Project run id").to_owned();
+    let done = api
+        .get(&format!(
+            "/api/runs/{run}/wait?timeoutMs=30000&requireTerminal=true"
+        ))
+        .await;
+    assert_eq!(done["state"], "completed", "{done}");
+    let result = format!("project-result-{run}");
+    wait_until("the Project result in Main", || async {
+        let found: Option<String> = sqlx::query_scalar("SELECT id FROM messages WHERE id=?")
+            .bind(&result)
+            .fetch_optional(pool)
+            .await
+            .unwrap();
+        found
+    })
+    .await
+}
+
+type Signal = (
+    Option<String>,
+    String,
+    String,
+    Option<String>,
+    String,
+    String,
+);
+
+/// Waits for the newest Observation whose `source_id` starts with `source_prefix`; returns its
+/// scope, provenance, kind, signal, evaluated message and the user message carrying it.
+async fn observation(pool: &sqlx::SqlitePool, source_prefix: &str) -> Signal {
+    wait_until(source_prefix, || async {
+        let row: Option<Signal> = sqlx::query_as(
+            "SELECT project_id, provenance, kind, signal, \
+                   json_extract(evidence_json, '$.messageId'), \
+                   json_extract(evidence_json, '$.userMessageId') FROM observations \
+                 WHERE source_id LIKE ?1 || '%' ORDER BY sequence DESC LIMIT 1",
+        )
+        .bind(source_prefix)
+        .fetch_optional(pool)
+        .await
+        .unwrap();
+        row
+    })
+    .await
+}
+
+#[tokio::test]
+async fn project_retries_and_corrections_are_scored_in_their_project() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = start(home.path(), true).await;
+    let (api, pool) = (&env.server.api, &env.pool);
+    let project = api.post("/api/projects", json!({"name": "alpha"})).await;
+    let project_id = project["id"].as_str().unwrap().to_owned();
+
+    // Ask again on a Project result: a retry of that result, in its Project.
+    let first = project_turn(api, pool, &project_id, "Plan the alpha release.").await;
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    let second = project_turn(api, pool, &project_id, "Plan the alpha release.").await;
+    let user_message = |result: &str| result.replacen("project-result-", "project-user-", 1);
+    let retry = observation(pool, "retry:").await;
+    assert_eq!(
+        retry,
+        (
+            Some(project_id.clone()),
+            "system".to_owned(),
+            "feedback".to_owned(),
+            Some("retry".to_owned()),
+            first.clone(),
+            user_message(&second),
+        )
+    );
+
+    // A correcting follow-up to a Project result: the user's correction, in its Project.
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    let third = project_turn(
+        api,
+        pool,
+        &project_id,
+        "CORRECTION_MARKER no, alpha ships on Fridays.",
+    )
+    .await;
+    let correction = observation(pool, "correction:").await;
+    assert_eq!(
+        correction,
+        (
+            Some(project_id.clone()),
+            "user".to_owned(),
+            "correction".to_owned(),
+            None,
+            second.clone(),
+            user_message(&third),
+        )
+    );
+
+    write_artifact(
+        "project_follow_ups.json",
+        &json!({"projectId": project_id, "retry": format!("{retry:?}"),
+            "correction": format!("{correction:?}")}),
+    );
+}
+
+#[tokio::test]
+async fn a_project_dispatch_by_main_is_not_the_users_follow_up() {
+    let home = tempfile::tempdir().expect("temp home");
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let (project_id, _) = h.create_project("beta").await;
+    let run = |message: String| {
+        let api = &h.api;
+        async move {
+            let (status, run) = api
+                .call(
+                    Method::POST,
+                    "/api/runs",
+                    Some(json!({"message": message, "conversationId": "desktop"})),
+                )
+                .await;
+            assert!(status.is_success(), "{run}");
+            let id = run["id"].as_str().unwrap().to_owned();
+            let done = api
+                .get(&format!(
+                    "/api/runs/{id}/wait?timeoutMs=30000&requireTerminal=true"
+                ))
+                .await;
+            assert_eq!(done["state"], "completed", "{done}");
+            done
+        }
+    };
+    run("Plan the beta.".to_owned()).await;
+    // Main hands the same words to the Project as its own task, not as a user message.
+    let dispatch = json!({"steps": [[{"tool": "project", "args": {
+        "action": "dispatch", "project_id": project_id, "task": "Plan the beta.",
+    }}]]});
+    run(dispatch.to_string()).await;
+    let project_run: String = wait_until("the dispatched Project run", || async {
+        sqlx::query_scalar("SELECT run_id FROM runtime_run_projects WHERE project_id=?")
+            .bind(&project_id)
+            .fetch_optional(h.state.pool().as_ref())
+            .await
+            .unwrap()
+    })
+    .await;
+    let done = h
+        .api
+        .get(&format!(
+            "/api/runs/{project_run}/wait?timeoutMs=30000&requireTerminal=true"
+        ))
+        .await;
+    assert_eq!(done["state"], "completed", "{done}");
+    let signals: Vec<String> = sqlx::query_scalar("SELECT source_id FROM observations")
+        .fetch_all(h.state.pool().as_ref())
+        .await
+        .unwrap();
+    assert!(signals.is_empty(), "{signals:?}");
+    h.stop().await;
 }

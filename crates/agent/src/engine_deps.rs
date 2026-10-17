@@ -184,6 +184,7 @@ pub fn build_engine_deps(
         model_selection: config.model_selection,
         agents: agent_manager.clone(),
         safety: safety.clone(),
+        jev: jev.clone(),
     });
 
     // Clone all variables needed inside Arc::new_cyclic closures before they

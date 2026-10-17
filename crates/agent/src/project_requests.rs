@@ -39,6 +39,7 @@ pub struct ProjectRequests {
     pub model_selection: rushdino_common::config::ModelSelection,
     pub agents: Arc<crate::agent_manager::AgentManager>,
     pub safety: Arc<crate::safety::Safety>,
+    pub jev: Option<Arc<rushdino_common::jev::JevClient>>,
 }
 
 struct PreparedProjectRequest {
@@ -395,6 +396,11 @@ impl ProjectRequests {
                 "Could not bind Project Main conversation to Project".into(),
             ));
         }
+        let previous_reply = if save_user_message {
+            crate::follow_up_signals::previous_reply(self.pool.as_ref(), origin).await?
+        } else {
+            None
+        };
         let id = Uuid::new_v4().to_string();
         let message = Uuid::new_v4().to_string();
         let now = Utc::now().to_rfc3339();
@@ -452,6 +458,18 @@ impl ProjectRequests {
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
+        if let Some(reply) = previous_reply {
+            tokio::spawn(crate::follow_up_signals::record(
+                self.pool.clone(),
+                self.jev.clone(),
+                crate::follow_up_signals::FollowUp {
+                    conversation_id: origin.to_owned(),
+                    reply,
+                    user_message_id: format!("project-user-{id}"),
+                    user_text: task.to_owned(),
+                },
+            ));
+        }
         let _ = self.broadcast.send(json!({"type":"conversation_activity","conversation_id":origin,"source":origin_source,"activity":"user_message"}));
         self.notify.notify_one();
         self.runtime.get_run(&id).await

@@ -1,4 +1,5 @@
-//! Implicit feedback carried by the user's next message in an operator conversation (ADR 0035):
+//! Implicit feedback carried by the user's next message in an operator conversation, whether
+//! Main answers it or it goes to a Project (ADR 0035):
 //! sending the message that produced the previous reply again (the app's Ask again and Retry)
 //! is a retry of that reply; a follow-up that corrects the previous reply is the user's
 //! correction; one that does neither, after a reply the user saw and did not rate, counts as
