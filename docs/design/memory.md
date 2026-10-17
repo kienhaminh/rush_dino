@@ -184,8 +184,9 @@ but never writes these files.
 | Global | Main's conversations with the user, Observations raised by Projects | Global Memory, global Guidance |
 | Project (one session per Project) | That Project's work, traces, feedback and documents | That Project's Memory and Guidance; its managed Library |
 
-A Project dream runs when its Project has new activity since its checkpoint. It
-may raise Observations about the user to the global dream; only the global dream
+Every dream runs on the same periodic schedule, overnight or while idle, never
+continuously after each change. A Project with no new activity since its
+checkpoint is skipped, so idle Projects cost nothing. A Project dream may raise Observations about the user to the global dream; only the global dream
 turns them into global Memory. The global dream never edits Project documents.
 
 A Project dream reorganizes the RushDino-managed Library (notes, research,
