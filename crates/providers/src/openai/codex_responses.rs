@@ -119,6 +119,8 @@ impl CodexResponsesProvider {
             messages
         };
 
+        // `request.max_tokens` is not sent: the ChatGPT backend does not accept
+        // an output cap, so a connection test here is bounded only by its timeout.
         let mut body = json!({
             "model": model_id,
             "store": false,

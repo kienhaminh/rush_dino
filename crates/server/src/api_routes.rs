@@ -481,6 +481,9 @@ api_routes! {
     "/api/providers/:profile_id/verify" {
         GET routes::providers::verify_provider_connection => "Check a provider connection",
     }
+    "/api/providers/:profile_id/test-connection" {
+        POST routes::providers::test_provider_connection => "Send a short real inference request with a profile's default model",
+    }
     "/api/providers/:profile_id/connect-oauth/start" {
         POST routes::providers::connect_profile_oauth_start => "Start OAuth for a provider profile",
     }

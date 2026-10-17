@@ -195,10 +195,10 @@ export function TaskDetailPage() {
       <div className="feature-page-header">
         <Link
           className="inline-flex h-8 items-center gap-1 rounded-lg border bg-background px-3 text-sm font-medium outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
-          to="/tasks"
+          to="/inbox"
         >
           <ArrowLeft className="size-4" aria-hidden="true" />
-          Tasks
+          Agent inbox
         </Link>
         {detail ? (
           <>

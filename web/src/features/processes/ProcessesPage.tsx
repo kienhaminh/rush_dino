@@ -425,9 +425,9 @@ export function ProcessesPage() {
         </div>
         <Link
           className="rounded-md px-2 py-1 text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          to="/tasks"
+          to="/inbox"
         >
-          Back to Tasks
+          Back to Agent inbox
         </Link>
         <Button onClick={() => setEditing("new")}>New Workflow</Button>
       </div>

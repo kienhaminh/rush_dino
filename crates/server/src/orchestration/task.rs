@@ -239,6 +239,9 @@ impl OrchestrationService {
         .bind(id)
         .fetch_all(self.store.pool())
         .await?;
+        let started_at = phase_rows
+            .first()
+            .map(|phase| phase.get::<String, _>("created_at"));
         let mut phases = Vec::with_capacity(phase_rows.len());
         let mut current_process_name = None;
         for phase in phase_rows {
@@ -285,6 +288,7 @@ impl OrchestrationService {
             "result": row.get::<Option<String>,_>("result"),
             "currentProcessName": current_process_name,
             "phaseCount": phases.len(),
+            "startedAt": started_at,
             "createdAt": row.get::<String,_>("created_at"),
             "updatedAt": row.get::<String,_>("updated_at"),
             "phases": phases,

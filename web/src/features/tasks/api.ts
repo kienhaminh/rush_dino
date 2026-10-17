@@ -27,6 +27,7 @@ export type TaskSummary = {
   result: string | null;
   currentProcessName: string | null;
   phaseCount: number;
+  startedAt: string | null;
   createdAt: string;
   updatedAt: string;
 };

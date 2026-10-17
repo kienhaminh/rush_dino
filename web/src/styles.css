@@ -1839,41 +1839,6 @@
   font-size: 11px;
   white-space: nowrap;
 }
-.settings-column {
-  width: 100%;
-  max-width: 760px;
-  margin-inline: auto;
-}
-.settings-group {
-  gap: 0;
-  padding-block: 0;
-}
-.settings-group > [data-slot="card-header"] {
-  padding-block: 16px;
-  border-bottom: 1px solid var(--border);
-}
-.settings-group > [data-slot="card-header"] [data-slot="card-title"] {
-  font-size: 15px;
-  font-weight: 600;
-}
-.settings-control-row {
-  display: flex;
-  min-height: 72px;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px 24px;
-  padding: 16px;
-}
-.settings-group [data-slot="field"][data-orientation="horizontal"] {
-  gap: 16px;
-}
-.settings-group [data-slot="field-content"] {
-  min-width: 0;
-}
-.settings-group [data-slot="field-label"] {
-  line-height: 20px;
-}
 .chat-empty {
   min-height: 100%;
   padding: 32px 24px;
@@ -1937,29 +1902,6 @@
   }
   .chat-transcript [data-slot="message-footer"] {
     opacity: 1;
-  }
-}
-@media (max-width: 479px) {
-  .settings-control-row {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-  .settings-group [data-slot="field"][data-orientation="horizontal"] {
-    align-items: flex-start;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  .settings-group
-    [data-slot="field"][data-orientation="horizontal"]
-    > [data-slot="field-content"] {
-    flex-basis: 100%;
-  }
-  .provider-row > :first-child {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-  .provider-row > :first-child > :first-child {
-    width: 100%;
   }
 }
 @media (prefers-reduced-motion: reduce) {
