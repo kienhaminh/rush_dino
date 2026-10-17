@@ -62,9 +62,10 @@ impl TurnAck {
         }
     }
 
-    /// Shows the turn's first real tool step right away: with what Dino wrote,
-    /// or with a reply written for it. Writing starts at the first tool call,
-    /// even tool discovery, so the reply is ready sooner. A turn acknowledges once.
+    /// Shows the turn's first tool step that has text, or its first real one
+    /// with a reply written for it, right away. Writing starts at the first tool
+    /// call, even tool discovery, so the reply is ready sooner. A turn
+    /// acknowledges once.
     async fn acknowledge(&self, step: &Message, request: &str) -> Result<()> {
         let mut state = self.state.lock().await;
         let Some(calls) = step.tool_calls.as_deref() else {
@@ -73,24 +74,30 @@ impl TurnAck {
         if state.shown {
             return Ok(());
         }
-        let spoken = clean_ack(&step.content).filter(|_| acts(calls));
-        if state.writing.is_none() && spoken.is_none() {
+        let spoken = clean_ack(&step.content).is_some();
+        if state.writing.is_none() && !spoken {
             let writing = self.write(request, calls);
             state
                 .tasks
                 .extend(writing.as_ref().map(JoinHandle::abort_handle));
             state.writing = writing;
         }
-        if !acts(calls) {
+        if !spoken && !acts(calls) {
             return Ok(());
         }
         state.shown = true;
         state.step_id = Some(step.id.clone());
-        if let Some(text) = spoken {
+        if spoken {
             if let Some(writing) = state.writing.take() {
                 writing.abort();
             }
-            return save_step(&self.conversation, &self.conversation_id, step, &text).await;
+            return save_step(
+                &self.conversation,
+                &self.conversation_id,
+                step,
+                &step.content,
+            )
+            .await;
         }
         let Some(writing) = state.writing.take() else {
             return Ok(());

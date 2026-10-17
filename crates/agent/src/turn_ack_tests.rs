@@ -54,9 +54,9 @@ async fn the_first_tool_step_reaches_the_chat_before_the_turn_ends() {
 }
 
 #[tokio::test]
-async fn tool_discovery_is_not_shown_and_a_turn_acknowledges_once() {
+async fn silent_tool_discovery_is_not_shown_and_a_turn_acknowledges_once() {
     let ack = turn().await;
-    ack.acknowledge(&step("s1", "tool_search", "Tìm công cụ."), "")
+    ack.acknowledge(&step("s1", "tool_search", ""), "")
         .await
         .expect("discovery");
     assert!(stored(&ack).await.is_empty());
@@ -68,6 +68,24 @@ async fn tool_discovery_is_not_shown_and_a_turn_acknowledges_once() {
         .await
         .expect("later step");
     assert!(stored(&ack).await.is_empty());
+}
+
+#[tokio::test]
+async fn text_written_with_tool_discovery_is_the_acknowledgement() {
+    let ack = turn().await;
+    ack.acknowledge(
+        &step("s1", "tool_search", "Để mình tìm nhé. Rồi mình tóm tắt."),
+        "",
+    )
+    .await
+    .expect("discovery");
+    ack.acknowledge(&step("s2", "web_fetch", "Mình đọc trang này."), "")
+        .await
+        .expect("later step");
+
+    let messages = stored(&ack).await;
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].content, "Để mình tìm nhé. Rồi mình tóm tắt.");
 }
 
 #[tokio::test]

@@ -252,6 +252,7 @@ fn execution_runtime_reload_required_from_config(current: &AppConfig, updated: &
         || current.agent.tool_selection != updated.agent.tool_selection
         || current.agent.model_selection != updated.agent.model_selection
         || current.agent.thinking_level != updated.agent.thinking_level
+        || current.agent.acknowledge_tool_work != updated.agent.acknowledge_tool_work
         || current.knowledge_graph.enabled != updated.knowledge_graph.enabled
 }
 
