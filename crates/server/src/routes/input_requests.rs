@@ -6,8 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use rushdino_agent::{
-    danger,
-    observations::{self, Evidence, NewObservation, ObservationKind, ObservationStore, Provenance},
+    observations::{Evidence, NewObservation, ObservationKind, ObservationStore, Provenance},
     InputRequest, InputRequestResult, InputRequestStatus,
 };
 use rushdino_common::{AppError, Result};
@@ -93,34 +92,39 @@ pub async fn resolve_input_request(
     }))
 }
 
-/// The user's answer to an approval question that is not `allow` appends a `rejection`
-/// Observation (ADR 0035). Only the question's own title is stored as content, never the
-/// agent's command, so agent text cannot pass as the user's words.
+/// The user's answer to the shell Guard's approval question that is not `allow` appends a
+/// `system` rejection in the scope the command ran in (ADR 0035). The content is fixed, so
+/// neither the agent's command nor a question the agent wrote can pass as a signal.
 async fn record_rejection(
     state: &AppState,
     request: &InputRequest,
     result: &InputRequestResult,
 ) -> Result<()> {
-    let spec = &request.payload.spec;
+    let Some(approval) = &request.payload.approval else {
+        return Ok(());
+    };
     let allowed = result.status == InputRequestStatus::Submitted
         && result
             .values
             .as_ref()
             .and_then(|values| values["decision"].as_str())
             == Some("allow");
-    if !danger::is_approval(spec) || allowed {
+    if allowed {
         return Ok(());
     }
-    let project_id =
-        observations::conversation_scope(state.pool().as_ref(), &request.conversation_id).await?;
+    let project_id = approval
+        .scope
+        .as_ref()
+        .and_then(|scope| scope.project_id())
+        .map(str::to_owned);
     ObservationStore::new(state.pool())
         .append(NewObservation {
             source_id: format!("approval:{}", request.request_id),
             project_id,
-            provenance: Provenance::User,
+            provenance: Provenance::System,
             kind: ObservationKind::Rejection,
             signal: Some("approval_denied".to_owned()),
-            content: format!("The user denied this request: {}.", spec.title),
+            content: "The user did not allow a risky command.".to_owned(),
             evidence: Evidence {
                 conversation_id: Some(request.conversation_id.clone()),
                 run_id: request.run_id.clone(),

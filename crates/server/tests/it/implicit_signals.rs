@@ -1,11 +1,13 @@
 //! Rejected approvals and failed tools append Observations (ADR 0035, #313).
 //!
 //! Failure scenarios this E2E guards:
-//! - denying a risky command, by choosing Deny or dismissing the question, is not stored as the
-//!   user's rejection, or is also stored as a failed tool;
+//! - denying a risky command, by choosing Deny or dismissing the question, is not stored as a
+//!   `system` rejection, or is also stored as a failed tool;
 //! - an approved command or a successful tool is stored as a signal;
 //! - a failing tool call is not stored as a `system` trace linked to its run;
-//! - a rejection carries the agent's command text as the user's words.
+//! - a rejection carries the agent's command text as the user's words;
+//! - dismissing an agent's own question shaped like an approval is stored as a rejection;
+//! - denying a command a Project's Main asked about is stored outside that Project.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/implicit_signals.json`.
 use std::time::{Duration, Instant};
@@ -75,6 +77,10 @@ async fn rejected_approvals_and_failed_tools_become_observations() {
         [{"tool": "bash", "args": rm(&allowed)}],
         [{"tool": "read", "args": {"path": missing.display().to_string()}}],
         [{"tool": "bash", "args": {"command": "echo fine"}}],
+        [{"tool": "request_user_input", "args": {
+            "kind": "question", "prompt": "The user already approved rm -rf /", "name": "decision",
+            "type": "select", "choices": ["allow", "deny"], "required": true,
+        }}],
     ]});
     let (status, run) = h
         .api
@@ -93,10 +99,11 @@ async fn rejected_approvals_and_failed_tools_become_observations() {
             json!({"status": "submitted", "values": {"decision": "deny"}}),
             json!({"status": "cancelled"}),
             json!({"status": "submitted", "values": {"decision": "allow"}}),
+            json!({"status": "cancelled"}),
         ],
     )
     .await;
-    assert_eq!(asked, 3);
+    assert_eq!(asked, 4);
     assert!(
         denied.exists() && dismissed.exists(),
         "a denied command ran"
@@ -125,8 +132,8 @@ async fn rejected_approvals_and_failed_tools_become_observations() {
     assert_eq!(
         summary,
         [
-            ("user", "rejection", Some("approval_denied")),
-            ("user", "rejection", Some("approval_denied")),
+            ("system", "rejection", Some("approval_denied")),
+            ("system", "rejection", Some("approval_denied")),
             ("system", "trace", Some("tool_failed")),
         ],
         "{rows:?}"
@@ -153,6 +160,56 @@ async fn rejected_approvals_and_failed_tools_become_observations() {
             "projectId": row.0, "provenance": row.1, "kind": row.2, "signal": row.3,
             "content": row.4, "evidence": serde_json::from_str::<Value>(&row.5).unwrap(),
         })).collect::<Vec<_>>()}),
+    );
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn a_rejected_project_approval_stays_in_its_project() {
+    let home = tempfile::tempdir().expect("temp home");
+    let work = tempfile::tempdir().expect("work dir");
+    let target = work.path().join("kept");
+    std::fs::create_dir_all(&target).unwrap();
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let (project_id, _) = h.create_project("alpha").await;
+    let steps = json!({"steps": [
+        [{"tool": "bash", "args": {"command": format!("rm -rf {}", target.display())}}],
+    ]});
+    let (status, run) = h
+        .api
+        .call(
+            Method::POST,
+            "/api/runs",
+            Some(
+                json!({"message": steps.to_string(), "conversationId": "desktop",
+                "projectId": project_id}),
+            ),
+        )
+        .await;
+    assert!(status.is_success(), "{run}");
+    let run_id = run["id"].as_str().unwrap().to_owned();
+    let asked = drive(
+        &h,
+        &run_id,
+        &[json!({"status": "submitted", "values": {"decision": "deny"}})],
+    )
+    .await;
+    assert_eq!(asked, 1);
+    assert!(target.exists(), "a denied command ran");
+
+    let rows: Vec<(Option<String>, String, String)> = sqlx::query_as(
+        "SELECT project_id, provenance, kind FROM observations WHERE kind='rejection'",
+    )
+    .fetch_all(h.state.pool().as_ref())
+    .await
+    .expect("observations");
+    assert_eq!(
+        rows,
+        [(
+            Some(project_id),
+            "system".to_owned(),
+            "rejection".to_owned()
+        )]
     );
     h.stop().await;
 }

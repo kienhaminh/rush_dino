@@ -16,7 +16,7 @@ use uuid::Uuid;
 use crate::{
     agent_progress::humanize_agent_name,
     system_broker::{
-        InputFieldOption, InputFieldSpec, InputFieldType, InputRequest, InputRequestKind,
+        Approval, InputFieldOption, InputFieldSpec, InputFieldType, InputRequest, InputRequestKind,
         InputRequestPayload, InputRequestSpec, InputRequestStatus, SharedSystemBroker,
         ToolPermission,
     },
@@ -194,6 +194,9 @@ impl Guard {
                         }],
                         sections: Vec::new(),
                     },
+                    approval: Some(Approval {
+                        scope: crate::project_scope::current(),
+                    }),
                 },
                 created_at: Utc::now().to_rfc3339(),
             })
@@ -220,14 +223,6 @@ impl Guard {
 
 /// The refusal code of a command the user did not allow.
 pub const APPROVAL_REJECTED: &str = "approval_rejected";
-
-/// Whether `spec` is the approval question [`Guard::authorize`] asks: a `decision` field that
-/// offers `allow`. Any answer but `allow`, including dismissing it, rejects the command.
-pub fn is_approval(spec: &InputRequestSpec) -> bool {
-    spec.fields.iter().any(|field| {
-        field.name == "decision" && field.options.iter().any(|option| option.value == "allow")
-    })
-}
 
 /// Asks about the dangerous `Bash` calls of a coding agent; its other tools run.
 pub struct ShellPermission {

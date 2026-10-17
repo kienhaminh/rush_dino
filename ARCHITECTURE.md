@@ -447,7 +447,7 @@ arrives, Jev judges whether it corrects the previous reply: a correction is a
 acceptance ([`follow_up_signals`](crates/agent/src/follow_up_signals.rs)). Without
 Jev nothing is inferred. Sending the message behind the previous reply again (Ask
 again, Retry) is a `system` retry of that reply. Denying or dismissing a risky-command
-approval is a `user` rejection, and a tool call that fails (not one a policy or the
+approval is a `system` rejection, and a tool call that fails (not one a policy or the
 user refused) is a `system` trace; neither stores the agent's command or arguments.
 
 PMs and specialists receive their own prompt, workspace and task log rather

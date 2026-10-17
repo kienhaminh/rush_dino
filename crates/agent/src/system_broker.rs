@@ -162,6 +162,16 @@ fn default_input_columns() -> u8 {
 #[serde(rename_all = "camelCase")]
 pub struct InputRequestPayload {
     pub spec: InputRequestSpec,
+    /// Set only by the shell Guard; never sent or accepted over the wire.
+    #[serde(skip)]
+    pub approval: Option<Approval>,
+}
+
+/// Marks a question as the shell Guard's approval of a risky command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Approval {
+    /// The Project scope the command ran in when the Guard asked.
+    pub scope: Option<crate::project_scope::ProjectScope>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
