@@ -17,7 +17,7 @@
     "preview": "bun server.mjs",
     "lint": "eslint .",
     "typecheck": "tsc -b",
-    "test": "bun test server.test.mjs src/features/intelligent-ui/admission.test.mjs src/features/intelligent-ui/types.test.mjs",
+    "test": "bun test server.test.mjs src/features/chat/dinoStatus.test.mjs src/features/intelligent-ui/admission.test.mjs src/features/intelligent-ui/types.test.mjs",
     "format": "prettier --write src vite.config.ts eslint.config.js scripts",
     "format:check": "prettier --check src vite.config.ts eslint.config.js scripts",
     "test:e2e": "python3 scripts/smoke.py"

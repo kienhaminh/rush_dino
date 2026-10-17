@@ -14,6 +14,7 @@ import { AsyncContent } from "@/components/AsyncContent";
 import { request } from "@/lib/http";
 import { HostActivity } from "./HostActivity";
 import { ContextWindow } from "./ContextWindow";
+import { DinoStatusCard } from "./DinoStatusCard";
 import { BackgroundWorkDialog } from "../background-work/BackgroundWorkDialog";
 import type { Conversation } from "./api";
 
@@ -100,6 +101,7 @@ export function ChatInspector({
       className="min-h-0 flex-1 overflow-hidden"
       viewportProps={{ "aria-label": "Runtime status sections" }}
     >
+      <DinoStatusCard conversation={conversation} />
       <Accordion
         multiple
         value={expanded}
