@@ -116,7 +116,7 @@ export function IdentitySettings() {
         error={identity.error}
         retry={identity.refetch}
       >
-        <div className="grid grid-cols-2 gap-2 p-3">
+        <div className="settings-identity-grid">
           {identityFiles.map((item) => {
             const file = files.find((entry) => entry.name === item.file);
             const available = !!file;
@@ -125,7 +125,7 @@ export function IdentitySettings() {
                 key={item.file}
                 type="button"
                 variant="outline"
-                className="h-11 min-w-0 justify-between gap-2 bg-muted/20 px-2.5 text-xs"
+                className="h-11 min-w-0 justify-between gap-2 bg-muted px-3 text-xs"
                 aria-label={`Edit ${item.label}`}
                 title={`Edit ${item.label}`}
                 disabled={!available}

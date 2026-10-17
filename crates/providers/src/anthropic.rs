@@ -202,6 +202,7 @@ impl AnthropicProvider {
             let mut cache_write_tokens: Option<u32> = None;
             // Track time-to-first-token (ms from request sent to first text/tool delta received).
             let mut ttft_ms: Option<i64> = None;
+            let mut stopped = false;
 
             while let Some(item) = stream.next().await {
                 let chunk = match item {
@@ -242,6 +243,7 @@ impl AnthropicProvider {
                             let _ = tx.send(ChatChunk::failed(failure)).await;
                             return;
                         }
+                        "message_stop" => stopped = true,
                         "message_start" => {
                             if let Some(u) = value.pointer("/message/usage") {
                                 let (input, read, write) = anthropic_input_usage(u);
@@ -333,6 +335,12 @@ impl AnthropicProvider {
                         _ => {}
                     }
                 }
+            }
+
+            if !stopped {
+                let failure = ProviderFailure::stream("stream ended before message_stop");
+                let _ = tx.send(ChatChunk::failed(failure)).await;
+                return;
             }
 
             // Flush any remaining tool calls in case message_delta was not received.

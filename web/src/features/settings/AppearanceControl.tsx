@@ -1,5 +1,4 @@
 import { useSyncExternalStore } from "react";
-import { Monitor, Moon, Sun } from "lucide-react";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
   changeAppearance,
@@ -10,12 +9,14 @@ import type { Appearance } from "./appearance";
 
 const appearanceOptions = ["system", "light", "dark"] as const;
 
-export function AppearanceControl({ compact = false }: { compact?: boolean }) {
+export function AppearanceControl() {
   const appearance = useSyncExternalStore(subscribeAppearance, getAppearance);
   return (
     <ToggleGroup
       aria-label="Appearance"
-      variant="outline"
+      className="settings-appearance"
+      variant="default"
+      spacing={1}
       size="sm"
       value={[appearance]}
       onValueChange={(values) => {
@@ -24,16 +25,13 @@ export function AppearanceControl({ compact = false }: { compact?: boolean }) {
       }}
     >
       <ToggleGroupItem value="system" aria-label="System" title="System">
-        <Monitor data-icon="inline-start" />
-        {!compact ? "System" : null}
+        System
       </ToggleGroupItem>
       <ToggleGroupItem value="light" aria-label="Light" title="Light">
-        <Sun data-icon="inline-start" />
-        {!compact ? "Light" : null}
+        Light
       </ToggleGroupItem>
       <ToggleGroupItem value="dark" aria-label="Dark" title="Dark">
-        <Moon data-icon="inline-start" />
-        {!compact ? "Dark" : null}
+        Dark
       </ToggleGroupItem>
     </ToggleGroup>
   );

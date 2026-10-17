@@ -38,6 +38,10 @@ export async function request<T>(
 }
 
 function errorMessage(data: unknown, status: number): string {
+  return readableError(rawErrorMessage(data, status));
+}
+
+function rawErrorMessage(data: unknown, status: number): string {
   if (typeof data === "string" && data) return data;
   if (data && typeof data === "object") {
     const record = data as Record<string, unknown>;

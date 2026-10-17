@@ -50,7 +50,8 @@ export function SettingsForm({ config }: { config: Config }) {
   });
   return (
     <form
-      className="flex flex-col gap-0"
+      className="settings-form flex flex-col gap-0"
+      aria-label="Runtime settings"
       onSubmit={(event) => {
         event.preventDefault();
         setSavedRevision(null);
@@ -67,15 +68,15 @@ export function SettingsForm({ config }: { config: Config }) {
         setSavedRevision(null);
       }}
     >
-      <FieldGroup className="gap-0 divide-y divide-border px-4">
-        <Field className="min-h-14 py-2.5" orientation="horizontal">
+      <FieldGroup className="gap-0 divide-y divide-border">
+        <Field className="settings-field" orientation="horizontal">
           <FieldContent>
             <FieldLabel htmlFor="settings-failure-limit">
               Failures before auto-pause
             </FieldLabel>
           </FieldContent>
           <Input
-            className="w-36"
+            className="settings-value-input"
             id="settings-failure-limit"
             name="failureLimit"
             type="number"
@@ -84,12 +85,12 @@ export function SettingsForm({ config }: { config: Config }) {
             defaultValue={config.limits.consecutive_failures_before_pause}
           />
         </Field>
-        <Field className="min-h-14 py-2.5" orientation="horizontal">
+        <Field className="settings-field" orientation="horizontal">
           <FieldContent>
             <FieldLabel htmlFor="settings-log-level">Log level</FieldLabel>
           </FieldContent>
           <NativeSelect
-            className="w-36"
+            className="settings-value-input"
             id="settings-log-level"
             name="log_level"
             defaultValue={config.log_level}
@@ -103,7 +104,7 @@ export function SettingsForm({ config }: { config: Config }) {
         </Field>
       </FieldGroup>
       <ErrorNotice error={mutation.error} />
-      <div className="flex min-h-12 flex-wrap items-center gap-3 border-t bg-muted/20 px-4 py-2">
+      <div className="settings-save-row">
         <Button size="sm" type="submit" disabled={mutation.isPending}>
           {mutation.isPending ? "Saving…" : "Save settings"}
         </Button>

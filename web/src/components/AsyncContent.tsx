@@ -45,13 +45,17 @@ export function AsyncContent({
   error,
   retry,
   children,
+  pendingTitle = "Loading workspace…",
+  errorTitle = "Unable to load workspace",
 }: {
   pending: boolean;
   error: unknown;
   retry: () => unknown;
   children: ReactNode;
+  pendingTitle?: string;
+  errorTitle?: string;
 }) {
-  if (pending) return <ContentLoading />;
+  if (pending) return <ContentLoading label={pendingTitle} />;
   if (error)
     return (
       <Empty role="alert" className="content-state">
@@ -60,7 +64,7 @@ export function AsyncContent({
             <AlertCircle />
           </EmptyMedia>
           <EmptyTitle>
-            <h2>Unable to load workspace</h2>
+            <h2>{errorTitle}</h2>
           </EmptyTitle>
           <EmptyDescription>
             Check your local server connection and try again.

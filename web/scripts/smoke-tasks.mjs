@@ -135,6 +135,17 @@ try {
       5000,
     );
   };
+  const openTask = async (title) => {
+    const card = `[...document.querySelectorAll('.aic__card')].find(item=>item.querySelector('.aic__title')?.textContent.trim()===${JSON.stringify(title)})`;
+    await wait(
+      `(()=>{const node=${card};if(!node)return false;if(!node.hasAttribute('data-open'))node.querySelector('.aic__card-main').click();return true})()`,
+      `inbox card opens: ${title}`,
+    );
+    await wait(
+      `(()=>{const node=${card};const link=node?.hasAttribute('data-open')&&[...node.querySelectorAll('.aic__actions a')].find(item=>item.textContent.trim()==='Open');if(!link)return false;link.click();return true})()`,
+      `open Task detail: ${title}`,
+    );
+  };
   const input = async (selector, value) => {
     const activeRoot = `(()=>{const dialogs=[...document.querySelectorAll('[role="dialog"][data-open]')].filter(item=>item.checkVisibility());return dialogs.at(-1)??document})()`;
     await wait(
@@ -230,15 +241,15 @@ try {
   assert.equal(revisedProcess.instructions, editedInstructions);
   await screenshot("tasks-process-catalog-revision");
 
-  await send("Page.navigate", { url: `${base}/#/tasks` });
+  await send("Page.navigate", { url: `${base}/#/inbox` });
   await wait(
-    `document.body.innerText.includes('No tasks yet')`,
-    "Tasks route after navigation",
+    `document.body.innerText.includes('Your inbox is empty')`,
+    "Agent inbox route after navigation",
   );
   await send("Page.reload");
   await wait(
-    `document.body.innerText.includes('No tasks yet')`,
-    "empty Tasks board",
+    `document.body.innerText.includes('Your inbox is empty')`,
+    "empty Agent inbox",
   );
   await click("New task");
   await wait(
@@ -265,7 +276,7 @@ try {
   await click("Save draft");
   await wait(
     `!document.querySelector('[role="dialog"]')&&document.body.innerText.includes('Browser task draft')`,
-    "created Task draft appears on board",
+    "created Task draft appears in the Agent inbox",
   );
   let created = (
     await api(`/api/tasks?projectId=${encodeURIComponent(project.id)}`)
@@ -286,9 +297,9 @@ try {
     `document.body.innerText.includes('Browser task draft')`,
     "created draft survives browser reload",
   );
-  await click("Browser task draft");
+  await openTask("Browser task draft");
   await wait(
-    `location.hash.includes(${JSON.stringify(`/tasks/${created.id}`)})&&document.body.innerText.includes('Create a result that demonstrates dynamic Task planning.')`,
+    `location.hash.includes(${JSON.stringify(`/tasks/${created.id}`)})&&!document.querySelector('.aic')&&document.body.innerText.includes('Phase history')&&document.body.innerText.includes('Create a result that demonstrates dynamic Task planning.')`,
     "Task detail shows the saved request",
   );
   await click("Edit draft");
@@ -442,10 +453,10 @@ try {
   );
   await screenshot("tasks-desktop-completed");
 
-  await click("Tasks");
+  await click("Agent inbox");
   await wait(
-    `location.hash.endsWith('/tasks')&&document.body.innerText.includes('Browser task dynamic phase')`,
-    "return to Task board",
+    `location.hash.endsWith('/inbox')&&document.body.innerText.includes('Browser task dynamic phase')`,
+    "return to Agent inbox",
   );
   await click("New task");
   await wait(
@@ -468,6 +479,15 @@ try {
     `!document.querySelector('[role="dialog"]')&&document.body.innerText.includes('Browser task cancellation')`,
     "cancellation Task draft appears",
   );
+  await evaluate(
+    `[...document.querySelectorAll('.aic__card')].find(item=>item.querySelector('.aic__title')?.textContent.trim()==='Browser task dynamic phase')?.querySelector('.aic__card-main').click()`,
+  );
+  await wait(
+    `!!document.querySelector('.aic__card[data-status="done"][data-open] .aic__steps li')`,
+    "completed inbox card unfolds its phase timeline",
+  );
+  await pause(500);
+  await screenshot("tasks-inbox-board");
   const cancellation = (
     await api(`/api/tasks?projectId=${encodeURIComponent(project.id)}`)
   ).items.find((task) => task.title === "Browser task cancellation");
@@ -478,7 +498,7 @@ try {
     "Cancellation regression explicitly uses the legacy Analysis Workflow",
   );
   assert.equal(cancellation.workflowSelection, "auto");
-  await click("Browser task cancellation");
+  await openTask("Browser task cancellation");
   await wait(
     `location.hash.includes(${JSON.stringify(`/tasks/${cancellation.id}`)})`,
     "cancellation Task detail",
@@ -513,6 +533,52 @@ try {
   } finally {
     await releasePlanner();
   }
+
+  await click("Agent inbox");
+  await wait(
+    `location.hash.endsWith('/inbox')&&document.querySelectorAll('.aic__card').length>=2`,
+    "Agent inbox lists every Task",
+  );
+  const laneColumns = `getComputedStyle(document.querySelector('.aic__lanes')).gridTemplateColumns.split(' ').length`;
+  assert.equal(await evaluate(laneColumns), 3, "Board shows three lanes");
+  await click("List");
+  await wait(
+    `document.querySelector('.aic')?.dataset.view==='list'&&${laneColumns}===1`,
+    "List stacks the lanes",
+  );
+  await evaluate(
+    `[...document.querySelectorAll('.aic__card')].find(item=>item.dataset.status==='cancelled')?.querySelector('.aic__card-main').click()`,
+  );
+  await wait(
+    `!!document.querySelector('.aic__card[data-status="cancelled"][data-open]')`,
+    "cancelled inbox card unfolds",
+  );
+  await pause(500);
+  await screenshot("tasks-inbox-list");
+  await click("Board");
+  await wait(
+    `document.querySelector('.aic')?.dataset.view==='board'`,
+    "Board view restores",
+  );
+  await send("Emulation.setDeviceMetricsOverride", {
+    width: 390,
+    height: 800,
+    deviceScaleFactor: 1,
+    mobile: true,
+  });
+  await wait(
+    `${laneColumns}===1&&!document.querySelector('.aic__views').checkVisibility()`,
+    "narrow inbox forces a single list column",
+  );
+  await mobileNoOverflow("Agent inbox at 390x800");
+  await pause(500);
+  await screenshot("tasks-mobile-inbox");
+  await send("Emulation.setDeviceMetricsOverride", {
+    width: 1280,
+    height: 800,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
 
   assert.deepEqual(exceptions, []);
   await writeFile(

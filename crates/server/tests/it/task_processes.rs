@@ -766,6 +766,10 @@ async fn task_routes_by_phase_outcome_pins_process_snapshots_and_cancels_plannin
         "preferredProcessId": "analysis"
     })).await;
     assert_eq!(updated["version"], 1);
+    assert!(
+        updated["startedAt"].is_null(),
+        "draft has not started: {updated}"
+    );
     harness
         .mock
         .block_first_planner_for("dynamic outcome routing");
@@ -792,6 +796,10 @@ async fn task_routes_by_phase_outcome_pins_process_snapshots_and_cancels_plannin
     .forget();
     let detail_while_planning = harness.api.get(&format!("/api/tasks/{task_id}")).await;
     assert_eq!(detail_while_planning["phases"][0]["process"]["version"], 2);
+    assert_eq!(
+        detail_while_planning["startedAt"], detail_while_planning["phases"][0]["createdAt"],
+        "startedAt is the first phase start: {detail_while_planning}"
+    );
     let revised_analysis = harness
         .api
         .send(
@@ -814,6 +822,16 @@ async fn task_routes_by_phase_outcome_pins_process_snapshots_and_cancels_plannin
     let completed = wait_for_state(&harness.api, &task_id, "completed").await;
     assert_eq!(completed["phaseCount"], 2);
     assert_eq!(completed["phases"][0]["process"]["version"], 2);
+    assert_eq!(completed["startedAt"], detail_while_planning["startedAt"]);
+    let listed = harness
+        .api
+        .get(&format!("/api/tasks?projectId={project_id}"))
+        .await;
+    assert!(listed["items"]
+        .as_array()
+        .expect("task list")
+        .iter()
+        .any(|task| task["id"] == task_id.as_str() && task["startedAt"] == completed["startedAt"]));
     assert_eq!(completed["phases"][1]["process"]["id"], "implementation");
     assert!(completed["result"]
         .as_str()

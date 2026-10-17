@@ -1,63 +1,206 @@
-import { useMutation } from "@tanstack/react-query";
-import { Alert, AlertDescription } from "@/components/ui/alert";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import type { ReactNode } from "react";
+import { AlertCircle, MoreHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { ErrorNotice } from "../../components/AsyncContent";
-import { settingsApi } from "./api";
-import type { ProviderProfile } from "./api";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { ApiError } from "@/lib/http";
+import { providerConnectionSignature, settingsApi, settingsKeys } from "./api";
+import type {
+  ProviderConnectionCheck,
+  ProviderProfile,
+  ProviderVerification,
+} from "./api";
+import { ProviderModels } from "./ProviderModels";
+import {
+  readProviderConnectionCheck,
+  saveProviderConnectionCheck,
+} from "./connection-status";
+
+const RESTORED_FAILURE =
+  "The last connection test failed. Test again to see why.";
+const TRANSPORT_FAILURE =
+  "Couldn't reach RushDino. Check that the server is running, then test again.";
+
+// Lobe Icons marks; neutral ones are black and invert in dark appearance.
+const providerLogos: Record<string, { src: string; neutral?: boolean }> = {
+  anthropic: { src: "/providers/claude-color.svg" },
+  ollama: { src: "/providers/ollama.svg", neutral: true },
+  openai: { src: "/providers/openai.svg", neutral: true },
+  opencode: { src: "/coding-agents/opencode.svg", neutral: true },
+  openrouter: { src: "/providers/openrouter.svg", neutral: true },
+};
+
+export function ProviderLogo({ kind }: { kind: string }) {
+  const logo = providerLogos[kind];
+  return logo ? (
+    <img
+      className="settings-provider-logo"
+      src={logo.src}
+      data-neutral={logo.neutral || undefined}
+      width={20}
+      height={20}
+      alt=""
+    />
+  ) : null;
+}
+
+const isVerified = (check: ProviderVerification) =>
+  check.ok && check.remoteVerified && check.verification === "verified";
+
 export function ProviderRow({
   profile,
   onEdit,
+  menuItems,
+  children,
 }: {
   profile: ProviderProfile;
   onEdit: () => void;
+  menuItems?: ReactNode;
+  children?: ReactNode;
 }) {
-  const verification = useMutation({
-    mutationFn: () => settingsApi.verifyProfile(profile.id),
+  const [viewModels, setViewModels] = useState(false);
+  const client = useQueryClient();
+  const signature = providerConnectionSignature(profile);
+  // Restoring a badge reads local metadata and never probes the provider.
+  const lastCheck = useQuery<ProviderConnectionCheck | null>({
+    queryKey: settingsKeys.connection(profile.id),
+    queryFn: () => readProviderConnectionCheck(profile),
+    staleTime: 0,
+    retry: false,
+    gcTime: Infinity,
   });
+  const verification = useMutation({
+    mutationFn: (testedProfile: ProviderProfile) =>
+      settingsApi.testConnection(testedProfile.id),
+    // A request that never reached the provider says nothing about it, so
+    // only answered tests replace the saved status.
+    onSuccess: async (result, testedProfile) => {
+      const check = await saveProviderConnectionCheck(testedProfile, result);
+      const queryKey = settingsKeys.connection(testedProfile.id);
+      await client.cancelQueries({ queryKey });
+      client.setQueryData(queryKey, check);
+    },
+  });
+  const check = lastCheck.data?.signature === signature ? lastCheck.data : null;
+  const connected = check ? isVerified(check) : false;
+  // A restored check keeps only its status, so it explains itself generically.
+  const failedVerification =
+    verification.isPending || connected || !check
+      ? null
+      : {
+          message: check.message || RESTORED_FAILURE,
+          model: check.model,
+        };
+  const state = verification.isPending
+    ? "checking"
+    : connected
+      ? "connected"
+      : check
+        ? "failed"
+        : "unchecked";
+  const status = {
+    checking: "Checking…",
+    connected: "Connected",
+    failed: "Connection failed",
+    unchecked: "Not checked",
+  }[state];
+  // A test that never reached the server is about RushDino, not the provider.
+  const feedback = verification.error
+    ? verification.error instanceof ApiError
+      ? verification.error.message
+      : TRANSPORT_FAILURE
+    : failedVerification
+      ? failedVerification.model
+        ? `${failedVerification.message} · Model: ${failedVerification.model}`
+        : failedVerification.message
+      : null;
   return (
-    <div className="provider-row flex flex-col gap-2 px-4 py-3">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <strong className="text-sm font-medium">{profile.name}</strong>
-          <p className="break-words text-xs text-muted-foreground">
-            {profile.provider_kind} · {profile.default_model} ·{" "}
-            {profile.auth_method}
+    <div className="settings-provider" role="group" aria-label={profile.name}>
+      <div className="settings-row">
+        <ProviderLogo kind={profile.provider_kind} />
+        <div className="settings-row-content">
+          <strong className="settings-row-name">{profile.name}</strong>
+          <p className="settings-provider-detail">
+            <span className="sr-only">Default model: </span>
+            {profile.default_model}
+            {" · "}
+            <span
+              className="settings-provider-status"
+              data-state={state}
+              role="status"
+              title={
+                verification.isPending
+                  ? "Testing the saved provider connection."
+                  : check
+                    ? `Last checked ${new Date(check.checkedAt).toLocaleString()}. Test again to refresh.`
+                    : "Run Test to verify this provider."
+              }
+            >
+              {status}
+            </span>
           </p>
         </div>
-        <div className="flex shrink-0 flex-wrap gap-2">
+        <div className="settings-provider-actions">
           <Button
-            size="xs"
+            size="sm"
             type="button"
-            variant="outline"
+            variant="secondary"
             disabled={verification.isPending}
-            onClick={() => verification.mutate()}
+            onClick={() => verification.mutate(profile)}
           >
-            {verification.isPending ? "Checking catalog…" : "Check catalog"}
+            {verification.isPending ? "Testing…" : "Test"}
           </Button>
-          <Button size="xs" type="button" variant="outline" onClick={onEdit}>
-            Edit
-          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <Button
+                  size="icon-sm"
+                  type="button"
+                  variant="ghost"
+                  aria-label={`More actions for ${profile.name}`}
+                />
+              }
+            >
+              <MoreHorizontal />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent>
+              <DropdownMenuItem onClick={() => setViewModels(true)}>
+                View models
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={verification.isPending}
+                onClick={() => {
+                  verification.reset();
+                  onEdit();
+                }}
+              >
+                Edit…
+              </DropdownMenuItem>
+              {menuItems}
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </div>
-      <ErrorNotice error={verification.error} />
-      {verification.data ? (
-        <Alert
-          variant={
-            verification.data.verification === "not_performed" ||
-            verification.data.ok
-              ? "default"
-              : "destructive"
-          }
-          role="status"
-          className="py-2"
-        >
-          <AlertDescription className="text-xs">
-            {verification.data.verification === "not_performed"
-              ? "Catalog information only. "
-              : null}
-            {verification.data.message}
-          </AlertDescription>
-        </Alert>
+      <p
+        className="settings-provider-feedback"
+        role={verification.error ? "alert" : "status"}
+        hidden={!feedback}
+      >
+        <AlertCircle aria-hidden="true" />
+        <span>{feedback}</span>
+      </p>
+      {children}
+      {viewModels ? (
+        <ProviderModels
+          profile={profile}
+          onClose={() => setViewModels(false)}
+        />
       ) : null}
     </div>
   );

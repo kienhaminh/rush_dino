@@ -82,7 +82,11 @@ function WorkspaceShell() {
   const settingsSection =
     new URLSearchParams(location.search).get("section") === "providers"
       ? "providers"
-      : "general";
+      : new URLSearchParams(location.search).get("section") === "metrics"
+        ? "metrics"
+        : new URLSearchParams(location.search).get("section") === "agents"
+          ? "agents"
+          : "general";
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
@@ -165,6 +169,12 @@ function WorkspaceShell() {
                       <QuietIcon name="settings" />,
                       settingsSection === "general",
                     )}
+                    {nav(
+                      "/settings?section=metrics",
+                      "Metrics",
+                      <QuietIcon name="metrics" />,
+                      settingsSection === "metrics",
+                    )}
                   </SidebarMenu>
                 </SidebarGroupContent>
               </SidebarGroup>
@@ -177,6 +187,12 @@ function WorkspaceShell() {
                       "Providers",
                       <QuietIcon name="chip" />,
                       settingsSection === "providers",
+                    )}
+                    {nav(
+                      "/settings?section=agents",
+                      "Coding Agents",
+                      <QuietIcon name="term" />,
+                      settingsSection === "agents",
                     )}
                   </SidebarMenu>
                 </SidebarGroupContent>
@@ -200,10 +216,10 @@ function WorkspaceShell() {
                 <SidebarMenu>
                   {nav("/chat", "Dino", <MascotAvatar size={20} />)}
                   {nav(
-                    "/tasks",
-                    "Tasks",
-                    <QuietIcon name="workflows" />,
-                    page === "tasks" || page === "processes",
+                    "/inbox",
+                    "Agent inbox",
+                    <QuietIcon name="list" />,
+                    ["inbox", "tasks", "processes"].includes(page),
                   )}
                   {nav(
                     "/workflows",
@@ -283,40 +299,41 @@ function WorkspaceShell() {
             </>
           )}
         </SidebarContent>
-        <SidebarFooter>
-          <SidebarMenu>
-            <SidebarMenuItem>
-              <SidebarMenuButton
-                aria-label="Settings"
-                isActive={isSettings}
-                render={
-                  <Link to="/settings" onClick={() => setOpenMobile(false)} />
-                }
-              >
-                <QuietIcon name="settings" />
-                <span>Settings</span>
-                <span
-                  className="workspace-connection ml-auto flex shrink-0 items-center whitespace-nowrap font-normal text-muted-foreground"
-                  role="status"
-                  data-connection={
-                    health.isPending
-                      ? "connecting"
-                      : health.isSuccess
-                        ? "connected"
-                        : "offline"
+        {!isSettings && (
+          <SidebarFooter>
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  aria-label="Settings"
+                  render={
+                    <Link to="/settings" onClick={() => setOpenMobile(false)} />
                   }
                 >
-                  <span className="size-1.5 rounded-full" />
-                  {health.isPending
-                    ? "Connecting"
-                    : health.isSuccess
-                      ? "Connected"
-                      : "Offline"}
-                </span>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-          </SidebarMenu>
-        </SidebarFooter>
+                  <QuietIcon name="settings" />
+                  <span>Settings</span>
+                  <span
+                    className="workspace-connection ml-auto flex shrink-0 items-center whitespace-nowrap font-normal text-muted-foreground"
+                    role="status"
+                    data-connection={
+                      health.isPending
+                        ? "connecting"
+                        : health.isSuccess
+                          ? "connected"
+                          : "offline"
+                    }
+                  >
+                    <span className="size-1.5 rounded-full" />
+                    {health.isPending
+                      ? "Connecting"
+                      : health.isSuccess
+                        ? "Connected"
+                        : "Offline"}
+                  </span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </SidebarFooter>
+        )}
       </Sidebar>
       <SidebarInset
         id="workspace-content"
@@ -352,7 +369,8 @@ function WorkspaceShell() {
                     {
                       projects: "Projects",
                       workflows: "Workflows",
-                      tasks: "Tasks",
+                      inbox: "Agent inbox",
+                      tasks: "Agent inbox",
                       processes: "Phase guides",
                       agents: "Agents",
                       "team-activity": "Team Activity",
@@ -380,9 +398,23 @@ function WorkspaceShell() {
               </>
             ) : null}
             {isSettings && (
-              <span className="text-muted-foreground">
-                / {settingsSection === "providers" ? "Providers" : "General"}
-              </span>
+              <>
+                <span
+                  className="shrink-0 text-muted-foreground"
+                  aria-hidden="true"
+                >
+                  /
+                </span>
+                <span className="shrink-0 text-sm font-semibold">
+                  {settingsSection === "providers"
+                    ? "Providers"
+                    : settingsSection === "metrics"
+                      ? "Metrics"
+                      : settingsSection === "agents"
+                        ? "Coding Agents"
+                        : "General"}
+                </span>
+              </>
             )}
             <div className="workspace-toolbar-actions ml-auto flex items-center">
               {!isSettings && <WorkspaceControls />}
