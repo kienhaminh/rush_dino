@@ -11,6 +11,8 @@
 //!   quoted third-party text as the user's words;
 //! - a reply already rated 👎 is also recorded as accepted;
 //! - reporting a reply displayed twice stores it twice, or a user message can be marked seen;
+//! - resending the previous message after its reply (Ask again) is not a retry, or also counts
+//!   as acceptance;
 //! - Jev is never asked, so the acceptance path passes vacuously.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/silent_acceptance.json`.
@@ -179,6 +181,13 @@ async fn silence_counts_only_for_seen_output() {
     .await;
     follow_up(api, &seen, "Moving on to the next item.").await;
 
+    // Displayed, then the same message sent again: a retry of that reply, not acceptance.
+    let retried = last_assistant(api).await;
+    api.post(&seen_path(&retried), json!({})).await;
+    // The server limits WebSocket connects per second.
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    api.turn("desktop", "Moving on to the next item.").await;
+
     let user_message: String = sqlx::query_scalar(
         "SELECT id FROM messages WHERE conversation_id='desktop' AND role='user' LIMIT 1",
     )
@@ -192,7 +201,7 @@ async fn silence_counts_only_for_seen_output() {
 
     let rows = wait_until("feedback Observations", || async {
         let rows = feedback_rows(&pool).await;
-        (rows.len() >= 3).then_some(rows)
+        (rows.len() >= 4).then_some(rows)
     })
     .await;
     // Let any late follow-up task land before checking nothing else was recorded.
@@ -229,6 +238,7 @@ async fn silence_counts_only_for_seen_output() {
             ),
             ("user", "correction", None, corrected.as_str()),
             ("user", "feedback", Some("thumbs_down"), rated.as_str()),
+            ("system", "feedback", Some("retry"), retried.as_str()),
         ],
         "{rows:?}"
     );
@@ -250,7 +260,7 @@ async fn silence_counts_only_for_seen_output() {
             .fetch_all(&pool)
             .await
             .unwrap();
-    assert_eq!(seen_rows.len(), 3, "{seen_rows:?}");
+    assert_eq!(seen_rows.len(), 4, "{seen_rows:?}");
     assert!(seen_rows.iter().all(|row| row.1 == "desktop"));
     assert_eq!(correction_questions(&seen).len(), 4);
 

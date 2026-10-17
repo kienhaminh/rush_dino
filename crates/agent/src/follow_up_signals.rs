@@ -1,7 +1,9 @@
 //! Implicit feedback carried by the user's next message in an operator conversation (ADR 0035):
-//! a follow-up that corrects the previous reply is the user's correction; one that does not,
-//! after a reply the user saw and did not rate, counts as silent acceptance. Jev judges which;
-//! without Jev nothing is recorded, so no acceptance is ever guessed.
+//! sending the message that produced the previous reply again (the app's Ask again and Retry)
+//! is a retry of that reply; a follow-up that corrects the previous reply is the user's
+//! correction; one that does neither, after a reply the user saw and did not rate, counts as
+//! silent acceptance. Jev judges corrections; without Jev only retries are recorded, so no
+//! acceptance is ever guessed.
 use std::sync::Arc;
 
 use rushdino_common::{jev::JevClient, Result};
@@ -16,10 +18,16 @@ const CORRECTION_THRESHOLD: f64 = 0.5;
 
 pub(crate) struct FollowUp {
     pub conversation_id: String,
-    pub reply_id: String,
-    pub reply_text: String,
+    pub reply: PreviousReply,
     pub user_message_id: String,
     pub user_text: String,
+}
+
+pub(crate) struct PreviousReply {
+    pub id: String,
+    pub text: String,
+    /// The user message the reply answered.
+    pub prompt: Option<String>,
 }
 
 /// The last final assistant reply in `conversation_id` when it is an operator conversation
@@ -27,16 +35,21 @@ pub(crate) struct FollowUp {
 pub(crate) async fn previous_reply(
     pool: &SqlitePool,
     conversation_id: &str,
-) -> Result<Option<(String, String)>> {
-    Ok(sqlx::query_as(
-        "SELECT m.id, m.content FROM messages m JOIN conversations c ON c.id=m.conversation_id \
+) -> Result<Option<PreviousReply>> {
+    let row: Option<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT m.id, m.content, (SELECT u.content FROM messages u \
+           WHERE u.conversation_id=m.conversation_id AND u.role='user' \
+             AND (u.created_at < m.created_at OR (u.created_at = m.created_at AND u.rowid < m.rowid)) \
+           ORDER BY u.created_at DESC, u.rowid DESC LIMIT 1) \
+         FROM messages m JOIN conversations c ON c.id=m.conversation_id \
          WHERE m.conversation_id=?1 AND c.kind='user' AND c.source IN ('desktop','mobile','telegram') \
            AND m.role='assistant' AND (m.tool_calls IS NULL OR m.tool_calls IN ('', '[]')) \
          ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1",
     )
     .bind(conversation_id)
     .fetch_optional(pool)
-    .await?)
+    .await?;
+    Ok(row.map(|(id, text, prompt)| PreviousReply { id, text, prompt }))
 }
 
 /// Judges `follow_up` and appends at most one Observation; failures are logged, never raised.
@@ -45,20 +58,51 @@ pub(crate) async fn record(
     jev: Option<Arc<JevClient>>,
     follow_up: FollowUp,
 ) {
-    let Some(jev) = jev else {
+    let retried = follow_up
+        .reply
+        .prompt
+        .as_deref()
+        .is_some_and(|prompt| prompt.trim() == follow_up.user_text.trim());
+    let recorded = if retried {
+        record_retry(pool, follow_up).await
+    } else if let Some(jev) = jev {
+        judge(pool, &jev, follow_up).await
+    } else {
         tracing::debug!("no Jev; follow-up feedback is not recorded");
         return;
     };
-    if let Err(error) = judge(pool, &jev, follow_up).await {
+    if let Err(error) = recorded {
         tracing::warn!(error = %error, "follow-up feedback was not recorded");
     }
 }
 
+async fn record_retry(pool: Arc<SqlitePool>, follow_up: FollowUp) -> Result<()> {
+    let project_id = response_scope(&pool, &follow_up.conversation_id, &follow_up.reply.id).await?;
+    ObservationStore::new(pool)
+        .append(NewObservation {
+            source_id: format!("retry:{}", follow_up.user_message_id),
+            project_id,
+            provenance: Provenance::System,
+            kind: ObservationKind::Feedback,
+            signal: Some("retry".to_owned()),
+            content: "The user sent the same message again instead of accepting the reply."
+                .to_owned(),
+            evidence: Evidence {
+                conversation_id: Some(follow_up.conversation_id),
+                message_id: Some(follow_up.reply.id),
+                user_message_id: Some(follow_up.user_message_id),
+                ..Evidence::default()
+            },
+        })
+        .await?;
+    Ok(())
+}
+
 async fn judge(pool: Arc<SqlitePool>, jev: &JevClient, follow_up: FollowUp) -> Result<()> {
     let chance = jev
-        .correction_chance(&follow_up.reply_text, &follow_up.user_text)
+        .correction_chance(&follow_up.reply.text, &follow_up.user_text)
         .await?;
-    let project_id = response_scope(&pool, &follow_up.conversation_id, &follow_up.reply_id).await?;
+    let project_id = response_scope(&pool, &follow_up.conversation_id, &follow_up.reply.id).await?;
     let store = ObservationStore::new(pool.clone());
     if chance >= CORRECTION_THRESHOLD {
         let (own, quotes) = split_quotes(&follow_up.user_text);
@@ -75,7 +119,7 @@ async fn judge(pool: Arc<SqlitePool>, jev: &JevClient, follow_up: FollowUp) -> R
                 content: own,
                 evidence: Evidence {
                     conversation_id: Some(follow_up.conversation_id),
-                    message_id: Some(follow_up.reply_id),
+                    message_id: Some(follow_up.reply.id),
                     user_message_id: Some(follow_up.user_message_id),
                     third_party_quotes: quotes,
                     ..Evidence::default()
@@ -89,7 +133,7 @@ async fn judge(pool: Arc<SqlitePool>, jev: &JevClient, follow_up: FollowUp) -> R
          EXISTS(SELECT 1 FROM observations WHERE provenance='user' \
            AND json_extract(evidence_json, '$.messageId')=?1)",
     )
-    .bind(&follow_up.reply_id)
+    .bind(&follow_up.reply.id)
     .fetch_one(pool.as_ref())
     .await?;
     if !seen || rated {
@@ -97,7 +141,7 @@ async fn judge(pool: Arc<SqlitePool>, jev: &JevClient, follow_up: FollowUp) -> R
     }
     store
         .append(NewObservation {
-            source_id: format!("silent_acceptance:{}", follow_up.reply_id),
+            source_id: format!("silent_acceptance:{}", follow_up.reply.id),
             project_id,
             provenance: Provenance::System,
             kind: ObservationKind::Feedback,
@@ -105,7 +149,7 @@ async fn judge(pool: Arc<SqlitePool>, jev: &JevClient, follow_up: FollowUp) -> R
             content: "The user continued without correcting a reply they saw.".to_owned(),
             evidence: Evidence {
                 conversation_id: Some(follow_up.conversation_id),
-                message_id: Some(follow_up.reply_id),
+                message_id: Some(follow_up.reply.id),
                 user_message_id: Some(follow_up.user_message_id),
                 ..Evidence::default()
             },

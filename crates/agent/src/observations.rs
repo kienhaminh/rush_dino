@@ -95,6 +95,9 @@ pub struct Evidence {
     pub run_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_call_id: Option<String>,
+    /// The question the user answered, for a rejected approval.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_request_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub span_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

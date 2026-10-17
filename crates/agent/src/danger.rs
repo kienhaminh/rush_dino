@@ -8,7 +8,7 @@ use std::{
 
 use async_trait::async_trait;
 use chrono::Utc;
-use rushdino_common::{jev::JevClient, AppError, Result};
+use rushdino_common::{error::RefusalKind, jev::JevClient, AppError, Result};
 use rushdino_security::shell_danger::{dangerous, plain};
 use serde_json::Value;
 use uuid::Uuid;
@@ -204,16 +204,29 @@ impl Guard {
             }
             _ => None,
         };
-        match decision.as_deref() {
-            Some("allow") => Ok(()),
-            Some("deny") | None => Err(AppError::Agent(
-                "The user did not allow this command.".to_owned(),
-            )),
-            Some(instead) => Err(AppError::Agent(format!(
-                "The user did not allow this command and answered: {instead}"
-            ))),
-        }
+        let message = match decision.as_deref() {
+            Some("allow") => return Ok(()),
+            Some("deny") | None => "The user did not allow this command.".to_owned(),
+            Some(instead) => format!("The user did not allow this command and answered: {instead}"),
+        };
+        // A refusal, not a tool failure: the user's answer is recorded as a rejection.
+        Err(AppError::Refused {
+            kind: RefusalKind::Invalid,
+            code: APPROVAL_REJECTED,
+            message,
+        })
     }
+}
+
+/// The refusal code of a command the user did not allow.
+pub const APPROVAL_REJECTED: &str = "approval_rejected";
+
+/// Whether `spec` is the approval question [`Guard::authorize`] asks: a `decision` field that
+/// offers `allow`. Any answer but `allow`, including dismissing it, rejects the command.
+pub fn is_approval(spec: &InputRequestSpec) -> bool {
+    spec.fields.iter().any(|field| {
+        field.name == "decision" && field.options.iter().any(|option| option.value == "allow")
+    })
 }
 
 /// Asks about the dangerous `Bash` calls of a coding agent; its other tools run.

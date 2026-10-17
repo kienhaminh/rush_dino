@@ -80,7 +80,7 @@ The controller runs generated graphs through the existing dispatcher, with a pha
 
 ## Usage audit
 
-The table audit follows production SQL readers and writers to registered routes, CLI commands, agent tools, engine execution, startup recovery and background jobs. Trigger writes, foreign keys, FTS and configured features are included. The earlier audit covered 112 tables; `panel_states` adds a production reader/writer in the authenticated panel API and cascades on message deletion, the three Learning tables are dropped, `observations` has production writers (`memory_write`, feedback, Telegram reactions, follow-up signals) and a reader (`memory_search`), and `output_seen` is written by the seen endpoint and Telegram delivery and read by follow-up signals.
+The table audit follows production SQL readers and writers to registered routes, CLI commands, agent tools, engine execution, startup recovery and background jobs. Trigger writes, foreign keys, FTS and configured features are included. The earlier audit covered 112 tables; `panel_states` adds a production reader/writer in the authenticated panel API and cascades on message deletion, the three Learning tables are dropped, `observations` has production writers (`memory_write`, feedback, Telegram reactions, follow-up signals, rejected approvals, failed tool calls) and a reader (`memory_search`), and `output_seen` is written by the seen endpoint and Telegram delivery and read by follow-up signals.
 
 - `command_events` is appended by command lifecycle triggers and read by the command event feed.
 - `telegram_connection_events` is appended when Telegram runtime state changes and read by channel metrics.

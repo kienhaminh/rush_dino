@@ -36,6 +36,7 @@ mod experiment_trials;
 mod experiment_variants;
 mod feedback_observations;
 mod host_metrics;
+mod implicit_signals;
 mod jev_memory;
 mod jev_shell;
 mod kill_switch;

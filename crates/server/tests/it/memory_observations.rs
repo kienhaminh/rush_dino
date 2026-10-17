@@ -69,9 +69,11 @@ async fn project_turn(api: &Signed, project: &str, message: &str) {
     assert_eq!(done["state"], "completed", "{done}");
 }
 
+/// The notes `memory_write` appended; refused calls are failed-tool traces, not notes.
 async fn observations(pool: &sqlx::SqlitePool) -> Vec<Value> {
     let rows: Vec<(Option<String>, String, String, String, String)> = sqlx::query_as(
-        "SELECT project_id,provenance,kind,content,evidence_json FROM observations ORDER BY sequence",
+        "SELECT project_id,provenance,kind,content,evidence_json FROM observations \
+         WHERE kind='agent_note' ORDER BY sequence",
     )
     .fetch_all(pool)
     .await

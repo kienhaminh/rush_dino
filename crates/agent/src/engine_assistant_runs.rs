@@ -806,7 +806,11 @@ impl crate::engine::AgentEngine {
         }
 
         let previous_reply = if background.is_none() && !is_telegram_group {
-            crate::follow_up_signals::previous_reply(self.pool.as_ref(), conversation_id).await?
+            Box::pin(crate::follow_up_signals::previous_reply(
+                self.pool.as_ref(),
+                conversation_id,
+            ))
+            .await?
         } else {
             None
         };
@@ -814,14 +818,13 @@ impl crate::engine::AgentEngine {
         self.conversation
             .save_message(conversation_id, &user_msg)
             .await?;
-        if let Some((reply_id, reply_text)) = previous_reply {
+        if let Some(reply) = previous_reply {
             tokio::spawn(crate::follow_up_signals::record(
                 self.pool.clone(),
                 self.jev.clone(),
                 crate::follow_up_signals::FollowUp {
                     conversation_id: conversation_id.to_owned(),
-                    reply_id,
-                    reply_text,
+                    reply,
                     user_message_id: user_msg.id.clone(),
                     user_text: user_input.to_owned(),
                 },

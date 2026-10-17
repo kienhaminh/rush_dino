@@ -5,7 +5,11 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use rushdino_agent::{InputRequestResult, InputRequestStatus};
+use rushdino_agent::{
+    danger,
+    observations::{Evidence, NewObservation, ObservationKind, ObservationStore, Provenance},
+    InputRequest, InputRequestResult, InputRequestStatus,
+};
 use rushdino_common::{AppError, Result};
 
 use crate::state::AppState;
@@ -79,8 +83,55 @@ pub async fn resolve_input_request(
         )
         .await;
 
+    if let Err(error) = record_rejection(&state, &request, &result).await {
+        tracing::warn!(%error, "a rejected approval was not recorded");
+    }
+
     Ok(Json(InputRequestResponse {
         request_id,
         status: result.status,
     }))
+}
+
+/// The user's answer to an approval question that is not `allow` appends a `rejection`
+/// Observation (ADR 0035). Only the question's own title is stored as content, never the
+/// agent's command, so agent text cannot pass as the user's words.
+async fn record_rejection(
+    state: &AppState,
+    request: &InputRequest,
+    result: &InputRequestResult,
+) -> Result<()> {
+    let spec = &request.payload.spec;
+    let allowed = result.status == InputRequestStatus::Submitted
+        && result
+            .values
+            .as_ref()
+            .and_then(|values| values["decision"].as_str())
+            == Some("allow");
+    if !danger::is_approval(spec) || allowed {
+        return Ok(());
+    }
+    let project_id: Option<String> =
+        sqlx::query_scalar("SELECT project_id FROM conversations WHERE id=?")
+            .bind(&request.conversation_id)
+            .fetch_optional(state.pool().as_ref())
+            .await?
+            .flatten();
+    ObservationStore::new(state.pool())
+        .append(NewObservation {
+            source_id: format!("approval:{}", request.request_id),
+            project_id,
+            provenance: Provenance::User,
+            kind: ObservationKind::Rejection,
+            signal: Some("approval_denied".to_owned()),
+            content: format!("The user denied this request: {}.", spec.title),
+            evidence: Evidence {
+                conversation_id: Some(request.conversation_id.clone()),
+                run_id: request.run_id.clone(),
+                input_request_id: Some(request.request_id.clone()),
+                ..Evidence::default()
+            },
+        })
+        .await?;
+    Ok(())
 }

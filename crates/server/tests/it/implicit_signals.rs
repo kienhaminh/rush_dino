@@ -1,0 +1,158 @@
+//! Rejected approvals and failed tools append Observations (ADR 0035, #313).
+//!
+//! Failure scenarios this E2E guards:
+//! - denying a risky command, by choosing Deny or dismissing the question, is not stored as the
+//!   user's rejection, or is also stored as a failed tool;
+//! - an approved command or a successful tool is stored as a signal;
+//! - a failing tool call is not stored as a `system` trace linked to its run;
+//! - a rejection carries the agent's command text as the user's words.
+//!
+//! Writes `$CARGO_TARGET_TMPDIR/implicit_signals.json`.
+use std::time::{Duration, Instant};
+
+use reqwest::Method;
+use serde_json::{json, Value};
+
+use crate::support::{server::write_artifact, tool_llm::ToolHarness};
+
+/// Answers each question with the next response until the run ends; returns how many were asked.
+async fn drive(h: &ToolHarness, run: &str, responses: &[Value]) -> usize {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut asked = 0;
+    loop {
+        let pending = h.api.get("/api/input-requests").await;
+        if let Some(card) = pending["items"].as_array().and_then(|items| items.first()) {
+            let response = responses
+                .get(asked)
+                .unwrap_or_else(|| panic!("a question nobody expected: {card}"));
+            let (status, body) = h
+                .api
+                .call(
+                    Method::POST,
+                    &format!(
+                        "/api/input-requests/{}",
+                        card["requestId"].as_str().unwrap()
+                    ),
+                    Some(response.clone()),
+                )
+                .await;
+            assert!(status.is_success(), "{body}");
+            asked += 1;
+            continue;
+        }
+        let waited = h
+            .api
+            .get(&format!(
+                "/api/runs/{run}/wait?timeoutMs=200&requireTerminal=true"
+            ))
+            .await;
+        let state = waited["state"].as_str().unwrap_or_default().to_owned();
+        if matches!(state.as_str(), "completed" | "failed" | "aborted") {
+            assert_eq!(state, "completed", "run {run}");
+            return asked;
+        }
+        assert!(Instant::now() < deadline, "run {run} stuck in {state}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[tokio::test]
+async fn rejected_approvals_and_failed_tools_become_observations() {
+    let home = tempfile::tempdir().expect("temp home");
+    let work = tempfile::tempdir().expect("work dir");
+    let dir = |name: &str| {
+        let path = work.path().join(name);
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    };
+    let (denied, dismissed, allowed) = (dir("denied"), dir("dismissed"), dir("allowed"));
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let rm = |path: &std::path::Path| json!({"command": format!("rm -rf {}", path.display())});
+    let missing = work.path().join("missing.txt");
+    let steps = json!({"steps": [
+        [{"tool": "bash", "args": rm(&denied)}],
+        [{"tool": "bash", "args": rm(&dismissed)}],
+        [{"tool": "bash", "args": rm(&allowed)}],
+        [{"tool": "read", "args": {"path": missing.display().to_string()}}],
+        [{"tool": "bash", "args": {"command": "echo fine"}}],
+    ]});
+    let (status, run) = h
+        .api
+        .call(
+            Method::POST,
+            "/api/runs",
+            Some(json!({"message": steps.to_string(), "conversationId": "desktop"})),
+        )
+        .await;
+    assert!(status.is_success(), "{run}");
+    let run_id = run["id"].as_str().unwrap().to_owned();
+    let asked = drive(
+        &h,
+        &run_id,
+        &[
+            json!({"status": "submitted", "values": {"decision": "deny"}}),
+            json!({"status": "cancelled"}),
+            json!({"status": "submitted", "values": {"decision": "allow"}}),
+        ],
+    )
+    .await;
+    assert_eq!(asked, 3);
+    assert!(
+        denied.exists() && dismissed.exists(),
+        "a denied command ran"
+    );
+    assert!(!allowed.exists(), "the allowed command did not run");
+
+    let pool = h.state.pool();
+    let rows: Vec<(
+        Option<String>,
+        String,
+        String,
+        Option<String>,
+        String,
+        String,
+    )> = sqlx::query_as(
+        "SELECT project_id, provenance, kind, signal, content, evidence_json \
+             FROM observations ORDER BY sequence",
+    )
+    .fetch_all(pool.as_ref())
+    .await
+    .expect("observations");
+    let summary: Vec<(&str, &str, Option<&str>)> = rows
+        .iter()
+        .map(|row| (row.1.as_str(), row.2.as_str(), row.3.as_deref()))
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("user", "rejection", Some("approval_denied")),
+            ("user", "rejection", Some("approval_denied")),
+            ("system", "trace", Some("tool_failed")),
+        ],
+        "{rows:?}"
+    );
+    for row in &rows[..2] {
+        let evidence: Value = serde_json::from_str(&row.5).unwrap();
+        assert_eq!(evidence["conversationId"], "desktop", "{evidence}");
+        assert_eq!(evidence["runId"], run_id.as_str(), "{evidence}");
+        assert!(evidence["inputRequestId"].is_string(), "{evidence}");
+        assert!(
+            !row.4.contains("rm -rf"),
+            "agent text became user words: {}",
+            row.4
+        );
+    }
+    let failed: Value = serde_json::from_str(&rows[2].5).unwrap();
+    assert_eq!(failed["runId"], run_id.as_str(), "{failed}");
+    assert!(failed["toolCallId"].is_string(), "{failed}");
+    assert!(rows[2].4.contains("read"), "{}", rows[2].4);
+
+    write_artifact(
+        "implicit_signals.json",
+        &json!({"observations": rows.iter().map(|row| json!({
+            "projectId": row.0, "provenance": row.1, "kind": row.2, "signal": row.3,
+            "content": row.4, "evidence": serde_json::from_str::<Value>(&row.5).unwrap(),
+        })).collect::<Vec<_>>()}),
+    );
+    h.stop().await;
+}
