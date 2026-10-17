@@ -61,28 +61,38 @@ func renderLearningArtifact() throws {
         ("dark", ColorScheme.dark, NSAppearance.Name.darkAqua),
         ("light", ColorScheme.light, NSAppearance.Name.aqua),
     ] {
-        let content: AnyView
-        if let projectID = report.projectId {
-            content = AnyView(ProjectLearningSection(store: store, projectID: projectID))
-        } else {
-            content = AnyView(SystemLearningView(store: store).frame(height: 1000))
+        let opened = LearningPreview(
+            showsCoverage: true,
+            expandedFindingID: report.findings.first(where: { $0.eligible })?.id,
+            showsEvidence: true,
+            showsLessons: true
+        )
+        for (suffix, preview) in [("", LearningPreview?.none), ("expanded.", opened)] {
+            let content: AnyView
+            if let projectID = report.projectId {
+                content = preview == nil
+                    ? AnyView(ProjectLearningSection(store: store, projectID: projectID))
+                    : AnyView(LearningReportView(review: report, openTrace: { _ in }, preview: preview))
+            } else {
+                content = AnyView(SystemLearningView(store: store, preview: preview).frame(height: 1000))
+            }
+            let root = content
+                .padding(24)
+                .frame(width: 900, alignment: .topLeading)
+                .background(Theme.canvas)
+                .foregroundStyle(Theme.text)
+                .tint(Theme.accent)
+                .controlKit()
+                .environment(\.colorScheme, scheme)
+            let output = url.deletingPathExtension().appendingPathExtension("\(suffix)\(name).png")
+            try snapshot(root, appearance: appearance, size: nil, to: output)
+            print("smoke: learning review screenshot \(output.path)")
         }
-        let root = content
-            .padding(24)
-            .frame(width: 900, alignment: .topLeading)
-            .background(Theme.canvas)
-            .foregroundStyle(Theme.text)
-            .tint(Theme.accent)
-            .controlKit()
-            .environment(\.colorScheme, scheme)
-        let output = url.deletingPathExtension().appendingPathExtension("\(name).png")
-        try snapshot(root, appearance: appearance, size: nil, to: output)
-        print("smoke: learning review screenshot \(output.path)")
         if let finding = report.findings.first(where: { $0.eligible }) {
             let evidence = VStack(alignment: .leading, spacing: 12) {
                 Text(finding.title).font(.headline)
                 ForEach(Array(finding.evidence.enumerated()), id: \.offset) { _, item in
-                    LearningEvidenceView(evidence: item, openTrace: { _ in })
+                    LearningEvidenceView(evidence: item, showsSource: true, openTrace: { _ in })
                 }
             }
             .padding(24)

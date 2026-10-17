@@ -68,7 +68,7 @@ struct LearningLessonApprovalSheet: View {
                 VStack(alignment: .leading, spacing: 8) {
                     SectionTitle(text: "Source evidence", size: .panel, count: approval.finding.evidence.count)
                     if let first = approval.finding.evidence.first {
-                        LearningEvidenceView(evidence: first) { traceID in
+                        LearningEvidenceView(evidence: first, showsSource: true) { traceID in
                             store.openToolTrace(traceID, spanID: first.spanId)
                         }
                     }

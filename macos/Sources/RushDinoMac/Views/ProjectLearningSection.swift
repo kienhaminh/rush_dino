@@ -20,55 +20,31 @@ struct ProjectLearningSection: View {
         VStack(alignment: .leading, spacing: 10) {
             header
             if let error = state.error {
-                Label(error, systemImage: "exclamationmark.triangle.fill")
+                Label(state.reviews.isEmpty ? error : "\(error) Showing the last saved review.",
+                      systemImage: "exclamationmark.triangle.fill")
                     .font(.system(size: Theme.secondary))
                     .foregroundStyle(Theme.danger)
                     .fixedSize(horizontal: false, vertical: true)
-                if !state.reviews.isEmpty {
-                    Text("Showing the last saved review.")
-                        .font(.system(size: Theme.micro))
-                        .foregroundStyle(Theme.textMuted)
-                }
             }
 
             if let selectedReview {
                 if selectedReview.id != state.reviews.first?.id {
-                    HStack {
-                        Text("Review from \(selectedReview.formattedCreatedAt)")
-                            .font(.system(size: Theme.micro))
-                            .foregroundStyle(Theme.textMuted)
-                        Spacer()
-                        Button("Show latest") { selectedReviewID = nil }
-                            .controlSize(.small)
-                    }
+                    LearningOlderReviewBar(review: selectedReview) { selectedReviewID = nil }
                 }
-                ProjectLearningReportView(review: selectedReview) { traceID in
+                LearningReportView(review: selectedReview) { traceID in
                     store.openToolTrace(traceID, spanID: nil)
                 }
             } else if state.isLoading {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("Loading saved reviews…")
-                        .font(.system(size: Theme.secondary))
-                        .foregroundStyle(Theme.textMuted)
-                }
-                .padding(.vertical, 8)
+                ProgressView().controlSize(.small).padding(.vertical, 8)
             } else if store.api == nil {
-                Text("Learning review history appears when the server is connected.")
+                Text("Findings appear when the server is connected.")
                     .font(.system(size: Theme.secondary))
-                    .foregroundStyle(Theme.textMuted)
+                    .foregroundStyle(Theme.textSubtle)
             } else if state.error == nil && state.hasLoaded {
-                Text("No learning reviews yet. Analyze recent work to surface evidence-backed observations.")
+                Text("Analyze recent work to see what keeps going wrong in this project.")
                     .font(.system(size: Theme.secondary))
-                    .foregroundStyle(Theme.textMuted)
+                    .foregroundStyle(Theme.textSubtle)
                     .fixedSize(horizontal: false, vertical: true)
-            }
-
-            if state.reviews.count > 1 {
-                ProjectLearningHistory(
-                    reviews: Array(state.reviews.dropFirst()),
-                    selectedReviewID: $selectedReviewID
-                )
             }
         }
         .task(id: projectID) {
@@ -78,44 +54,34 @@ struct ProjectLearningSection: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            PageSectionHeader("Learning", count: state.reviews.isEmpty ? nil : state.reviews.count) {
-                Button {
-                    Task { await store.loadProjectLearningReviews(projectID, forceRefresh: true) }
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                }
-                .buttonStyle(.icon)
-                .controlSize(.small)
-                .help("Refresh learning review history")
-                .accessibilityLabel("Refresh learning review history")
-                .disabled(store.api == nil || state.isLoading || state.isAnalyzing)
+        PageSectionHeader("Learning") {
+            LearningReviewMenu(
+                reviews: state.reviews,
+                selectedReviewID: $selectedReviewID,
+                refresh: { Task { await store.loadProjectLearningReviews(projectID, forceRefresh: true) } },
+                refreshDisabled: store.api == nil || state.isLoading || state.isAnalyzing
+            )
+            .controlSize(.small)
 
-                Button {
-                    Task {
-                        await store.analyzeProjectLearning(projectID)
-                        selectedReviewID = nil
-                    }
-                } label: {
-                    if state.isAnalyzing {
-                        HStack(spacing: 7) {
-                            ProgressView().controlSize(.small)
-                            Text("Analyzing…")
-                        }
-                    } else {
-                        Label("Analyze recent work", systemImage: "sparkles")
-                    }
+            Button {
+                Task {
+                    await store.analyzeProjectLearning(projectID)
+                    selectedReviewID = nil
                 }
-                .controlSize(.small)
-                .help("Analyze recent work with the configured model. This does not change project instructions.")
-                .accessibilityIdentifier("project-learning-analyze-\(projectID)")
-                .disabled(store.api == nil || state.isLoading || state.isAnalyzing)
+            } label: {
+                if state.isAnalyzing {
+                    HStack(spacing: 7) {
+                        ProgressView().controlSize(.small)
+                        Text("Analyzing…")
+                    }
+                } else {
+                    Label("Analyze", systemImage: "sparkles")
+                }
             }
-
-            Text("Uses your configured model. Findings are advisory and will not change project instructions.")
-                .font(.system(size: 11.5))
-                .foregroundStyle(Theme.textSubtle)
-                .fixedSize(horizontal: false, vertical: true)
+            .controlSize(.small)
+            .help("Analyze recent work with the configured model. Findings are advisory and never change project instructions.")
+            .accessibilityIdentifier("project-learning-analyze-\(projectID)")
+            .disabled(store.api == nil || state.isLoading || state.isAnalyzing)
         }
     }
 }
