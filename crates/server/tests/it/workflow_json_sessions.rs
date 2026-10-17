@@ -34,6 +34,7 @@ const TEMPLATE_INPUT_SCHEMA: &str = r#"{
 }"#;
 const EVIDENCE: &str = "The fixture reports that recovery improved by 18 percent.";
 const REPORT: &str = "Done: recovery improved by 18 percent after the procedure.";
+const FAILED_REPORT: &str = "Workflow chưa chạy xong; mở nó để xem bước bị lỗi.";
 
 #[derive(Clone)]
 struct Mock {
@@ -158,6 +159,9 @@ async fn completion(State(mock): State<Mock>, Json(body): Json<Value>) -> String
         };
     }
     if user.starts_with("You are Dino, the user's assistant.") {
+        if user.contains("did not complete successfully") {
+            return content_reply(FAILED_REPORT);
+        }
         return content_reply(REPORT);
     }
     verification_reply(&user)
@@ -575,6 +579,11 @@ async fn workflow_sessions_map_typed_json_run_react_and_reject_invalid_output() 
             .as_str()
             .expect("invalid Workflow ID");
         let invalid = h.wait_for_state(invalid_id, "failed").await;
+        assert_eq!(
+            h.wait_for_result_message(invalid_id).await,
+            FAILED_REPORT,
+            "Dino reports the failed run"
+        );
         let invalid_session = sqlx::query(
             "SELECT status,error FROM workflow_attempts WHERE work_id=? AND node_id='session'",
         )
