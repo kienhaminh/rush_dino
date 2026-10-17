@@ -213,7 +213,7 @@ async fn folders_link_and_unlink_through_the_catalog_from_cli_and_agent() {
         .unwrap()
         .to_owned();
     let (_, http_folders) = http.get(&format!("/api/projects/{website}/folders")).await;
-    assert_eq!(paths(&http_folders), [site_path.clone()], "{http_folders}");
+    assert_eq!(paths(&http_folders), [site_path.as_str()], "{http_folders}");
 
     // P03: the CLI sees the same link; relinking returns it unchanged.
     let args = [
@@ -227,7 +227,7 @@ async fn folders_link_and_unlink_through_the_catalog_from_cli_and_agent() {
     let listed = cli(home, &args).await;
     evidence.cli("P03.list", &args, &listed);
     assert_eq!(listed.code, 0, "{}", listed.stderr);
-    assert_eq!(paths(&listed.envelope()), [site_path.clone()]);
+    assert_eq!(paths(&listed.envelope()), [site_path.as_str()]);
     let args = [
         "project",
         "folder",
