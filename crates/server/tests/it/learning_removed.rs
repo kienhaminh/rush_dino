@@ -8,12 +8,15 @@
 //!   frozen in it, or the provider request;
 //! - a conversation bound before the upgrade to an Epoch whose agent prompts carry the lesson
 //!   section keeps that Epoch, so a delegated team agent still receives the lesson;
+//! - an unfinished Workflow run bound before the upgrade to such an Epoch keeps it, so its next
+//!   node still sends the lesson to a team agent;
 //! - the upgrade deletes that historical Epoch instead of only unbinding it, or also unbinds a
-//!   conversation whose Epoch never carried a lesson.
+//!   conversation or unfinished Workflow run whose Epoch never carried a lesson, or a finished
+//!   Workflow run's record of the Epoch it ran under.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/learning_removed.json` for repeatable API evidence.
 use crate::support::{
-    mock_provider::{project_conversation, setup, Mock},
+    mock_provider::{project_conversation, setup_with_state, Mock},
     server::write_artifact,
 };
 use reqwest::{Method, StatusCode};
@@ -112,6 +115,32 @@ async fn seed_legacy_learning(home: &Path) {
             .await
             .expect("seed conversation bound to an Epoch without lessons");
     }
+    for (work, state, epoch) in [
+        ("paused-run", "waiting_for_input", LEGACY_EPOCH),
+        ("finished-run", "completed", LEGACY_EPOCH),
+        ("failed-run", "failed", LEGACY_EPOCH),
+        ("cancelled-run", "cancelled", LEGACY_EPOCH),
+        ("clean-run", "waiting_for_input", CLEAN_EPOCH),
+    ] {
+        sqlx::query(
+            "INSERT INTO works (work_id,owner_id,command_id,request,criteria_json,admission_json,budget_limits_json,deadline_at,state,reason,work_version,event_cursor,created_at,updated_at) VALUES (?1,'local',?1,'request','[]','{}','{\"id\":\"legacy-limits\"}',?3,?2,'legacy',1,1,?3,?3)",
+        )
+        .bind(work)
+        .bind(state)
+        .bind(&now)
+        .execute(&pool)
+        .await
+        .expect("seed Workflow run");
+        sqlx::query(
+            "INSERT INTO workflow_run_epochs (workflow_id,epoch_id,bound_at) VALUES (?1,?2,?3)",
+        )
+        .bind(work)
+        .bind(epoch)
+        .bind(&now)
+        .execute(&pool)
+        .await
+        .expect("bind Workflow run to its Epoch");
+    }
     pool.close().await;
     std::fs::write(home.join("IDENTITY.md"), "Name: Probe").expect("finish onboarding");
     std::fs::remove_file(home.join("BOOTSTRAP.md")).expect("finish onboarding");
@@ -129,7 +158,8 @@ async fn learning_routes_and_lessons_are_gone_after_upgrade() {
     let home = tempfile::tempdir().expect("home");
     seed_legacy_learning(home.path()).await;
     let mock = Mock::new("Verified completion.".to_owned());
-    let (api, pool) = setup(home.path(), mock.clone()).await;
+    let (api, state) = setup_with_state(home.path(), mock.clone()).await;
+    let pool = state.pool().as_ref().clone();
     let issues: Vec<(String, String)> = sqlx::query_as("SELECT id,kind FROM issues ORDER BY id")
         .fetch_all(&pool)
         .await
@@ -150,6 +180,34 @@ async fn learning_routes_and_lessons_are_gone_after_upgrade() {
         [("clean".to_owned(), CLEAN_EPOCH.to_owned())],
         "only the conversation bound to a lesson-free Epoch keeps its binding"
     );
+    let run_bindings: Vec<(String, String)> =
+        sqlx::query_as("SELECT workflow_id,epoch_id FROM workflow_run_epochs ORDER BY workflow_id")
+            .fetch_all(&pool)
+            .await
+            .expect("Workflow run bindings after upgrade");
+    assert_eq!(
+        run_bindings,
+        [
+            ("cancelled-run".to_owned(), LEGACY_EPOCH.to_owned()),
+            ("clean-run".to_owned(), CLEAN_EPOCH.to_owned()),
+            ("failed-run".to_owned(), LEGACY_EPOCH.to_owned()),
+            ("finished-run".to_owned(), LEGACY_EPOCH.to_owned()),
+        ],
+        "only the unfinished run bound to the lesson-bearing Epoch loses its binding"
+    );
+    let resumed = state
+        .engine_opt()
+        .expect("engine")
+        .workflow_run_epoch("paused-run")
+        .await
+        .expect("Epoch for the resumed Workflow run");
+    assert_ne!(resumed.id, LEGACY_EPOCH, "the paused run kept the lesson");
+    let resumed_agent = resumed
+        .require_agent_prompt(AGENT)
+        .expect("team agent in the resumed run's Epoch");
+    assert!(resumed_agent.contains(AGENT_PROMPT), "{resumed_agent}");
+    assert!(!resumed_agent.contains(LESSON_SECTION), "{resumed_agent}");
+    assert!(!resumed_agent.contains(LESSON), "{resumed_agent}");
     let (project_id, _) = project_conversation(&api, &pool, "legacy").await;
     let project_reviews = format!("/api/projects/{project_id}/learning-reviews");
 
@@ -238,6 +296,8 @@ async fn learning_routes_and_lessons_are_gone_after_upgrade() {
             "routes": statuses,
             "issuesAfterUpgrade": issues,
             "bindingsAfterUpgrade": bindings,
+            "workflowRunBindingsAfterUpgrade": run_bindings,
+            "resumedWorkflowRunEpoch": resumed.id,
             "mainEpochLayers": serde_json::from_str::<Value>(&layers).unwrap(),
             "teamAgents": agents.len(),
             "replacedEpoch": LEGACY_EPOCH,

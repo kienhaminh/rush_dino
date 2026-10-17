@@ -96,6 +96,12 @@ fn test_config(home: &Path, llm: &str) -> AppConfig {
 }
 
 pub async fn setup(home: &Path, mock: Mock) -> (Signed, sqlx::SqlitePool) {
+    let (api, state) = setup_with_state(home, mock).await;
+    (api, state.pool().as_ref().clone())
+}
+
+/// [`setup`] that also returns the server state, for tests that reach the engine.
+pub async fn setup_with_state(home: &Path, mock: Mock) -> (Signed, rushdino_server::AppState) {
     let llm = signed::serve(
         Router::new()
             .route("/v1/chat/completions", post(completions))
@@ -121,10 +127,7 @@ pub async fn setup(home: &Path, mock: Mock) -> (Signed, sqlx::SqlitePool) {
         },
     )
     .await;
-    (
-        Signed::new(signed::serve(app).await, SECRET),
-        state.pool().as_ref().clone(),
-    )
+    (Signed::new(signed::serve(app).await, SECRET), state)
 }
 
 pub async fn seed_project_conversation(
