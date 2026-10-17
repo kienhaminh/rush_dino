@@ -591,56 +591,12 @@ box-shadow:0 0 0 1px rgba(255,255,255,.1),0 16px 48px rgba(0,0,0,.5)}
 .dr .v{width:78px;text-align:right;font:12.5px ui-monospace,"SF Mono",Menlo,monospace;color:var(--t2);flex:none}
 .dr .ha{display:flex;justify-content:flex-end;width:78px;opacity:0;flex:none}.dr:hover .ha{opacity:1}.dr .ha .ibtn{width:24px;height:24px;border-radius:6px}.dr .ha svg{width:12px;height:12px}
 .dr .ch{width:14px;height:14px;color:var(--t3);flex:none}.dr svg.ch{width:14px;height:14px;margin:0;stroke-width:2}
-/* learning */
-.lr{flex:1;min-height:0;overflow-y:auto;padding:16px 32px}
-.lr-col{display:flex;flex-direction:column;gap:28px;max-width:768px}
-.lr .btn svg,.lr-pj .btn svg{width:11px;height:11px}.lr .btn,.lr-pj .btn{gap:6px;white-space:nowrap}.lr .gi,.lr-pj .gi{width:14px;height:14px;flex:none}.lr .btn.pri.sm{gap:7px;padding:0 12px}
-.lr-sec{display:flex;flex-direction:column;gap:12px}
-.lr-hd{display:flex;align-items:center;gap:8px}.lr-hd .lr-h{margin-right:auto}
-.lr-h{display:flex;align-items:baseline;gap:6px;font-size:15px;line-height:18px;font-weight:600}.lr-h .c{font-size:13px;font-weight:400;color:var(--t3);font-variant-numeric:tabular-nums}
-.lr-t{margin:0;font-size:13px;line-height:16px;color:var(--text)}.lr-t.s{color:var(--t3)}
-.lr-er{display:flex;align-items:flex-start;gap:6px;font-size:13px;line-height:16px;color:var(--bad)}.lr-tri{width:13px;height:13px;margin-top:1.5px;flex:none}
-.lr-ld{display:flex;align-items:center;gap:8px;padding:8px 0;font-size:13px;color:var(--t2)}
+/* lr-: menu and disclosure controls shared by Experiments */
 .lr-mw{position:relative;display:inline-flex}.lr-mw .ibtn svg{width:15px;height:15px}
 .lr-mn{top:calc(100% + 4px);right:0;min-width:230px;padding:5px;border-radius:8px;display:flex;flex-direction:column}
 .lr-mn button{display:flex;align-items:center;gap:6px;height:24px;padding:0 8px 0 4px;border-radius:5px;font-size:13px;color:var(--text);text-align:left;white-space:nowrap}.lr-mn button:hover:not([disabled]){background:var(--accent);color:#fff}.lr-mn button[disabled]{opacity:.45}
 .lr-mn i{width:14px;display:grid;place-items:center;flex:none}.lr-mn i svg{width:11px;height:11px;stroke-width:2}
-.lr-mh{margin:6px 0 2px;padding:5px 8px 0 24px;border-top:1px solid var(--line);font-size:11px;line-height:14px;font-weight:600;color:var(--t3)}
-.lr-lat{display:flex;align-items:center;gap:10px;font-size:11.5px;line-height:14px;color:var(--t2)}
-.lr-rep{display:flex;flex-direction:column;gap:10px}
-.lr-sum{display:flex;align-items:baseline;gap:12px;font-size:13px;line-height:16px;color:var(--t2)}
 .lr-dg{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;line-height:14px;font-weight:500;color:var(--t3)}.lr-dg:hover{color:var(--text)}.lr-dg svg{width:8.5px;height:8.5px;stroke-width:2.2;transition:transform .15s}.lr-dg[aria-expanded=true] svg{transform:rotate(90deg)}
-.lr-covg{display:grid;grid-template-columns:max-content 1fr;gap:5px 16px;padding:2px 0 4px 12px;box-shadow:inset 2px 0 0 var(--line2);font-size:12px;line-height:15px}.lr-covg span{color:var(--t3)}.lr-covg b{font-weight:400;font-variant-numeric:tabular-nums}
-.lr-card{background:var(--panel);border-radius:10px;box-shadow:inset 0 0 0 1px var(--line)}
-.lr-fl{display:flex;flex-direction:column;overflow:hidden}.lr-f+.lr-f{border-top:1px solid var(--line)}
-.lr-fs{display:flex;align-items:baseline;width:100%;padding:11px 0;text-align:left}.lr-f:not(.op) .lr-fs:hover{background:var(--hover)}
-.lr-oc{width:52px;flex:none;text-align:center;font:600 15px/18px ui-rounded,-apple-system,sans-serif;font-variant-numeric:tabular-nums;color:var(--t3)}.lr-oc.w{color:var(--warn)}
-.lr-ft{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}.lr-ft b{font-size:13px;line-height:16px;font-weight:600;color:var(--text)}.lr-ft span{font-size:11.5px;line-height:14px;color:var(--t3)}
-.lr-sl{margin-left:12px;color:var(--accent-t);display:grid}.lr-sl svg{width:13px;height:13px}
-.lr-cv{width:30px;flex:none;display:grid;place-items:center;align-self:center;color:var(--t3)}.lr-cv svg{width:9px;height:9px;stroke-width:2.2;transition:transform .15s}.lr-f.op .lr-cv svg{transform:rotate(90deg)}
-.lr-fd{display:flex;flex-direction:column;align-items:flex-start;gap:10px;padding:0 16px 14px 52px}
-.lr-why,.lr-fix{margin:0;font-size:13px;line-height:17px}.lr-why{color:var(--t2)}.lr-fix{padding-left:10px;box-shadow:inset 2px 0 0 color-mix(in srgb,var(--accent) 60%,transparent)}
-.lr-cat{font-size:11.5px;line-height:14px;color:var(--t3)}
-.lr-fa{display:flex;align-items:center;gap:14px;padding-top:2px}
-.lr-evs{align-self:stretch;display:flex;flex-direction:column;gap:8px}
-.lr-ev{display:flex;flex-direction:column;gap:7px;padding:10px 12px;border-radius:8px;background:var(--fill)}
-.lr-q{font-size:13px;line-height:16px;font-style:italic;color:var(--text)}
-.lr-em2{display:flex;align-items:center;gap:12px;font-size:11.5px;line-height:14px;color:var(--t3)}.lr-em2 .btn.link{height:auto;padding:0;margin-left:auto}
-.lr-src{display:flex;flex-direction:column;gap:7px;padding-top:2px}.lr-st{font-size:12px;line-height:15px;color:var(--t2)}
-.lr-tr{display:flex;align-items:center;gap:4px;font-size:11px;line-height:14px;font-weight:500;color:var(--warn)}.lr-tr svg{width:11px;height:11px}
-.lr-pv{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:3px 12px;font-size:11px;line-height:14px}.lr-pv span{color:var(--t3)}.lr-pv b{font:400 11px/14px ui-monospace,"SF Mono",Menlo,monospace;color:var(--t2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.lr-lh{display:flex;align-items:center;gap:8px;height:20px}.lr-dt{font-size:11.5px;line-height:14px;font-weight:500;color:var(--t3)}
-.lr-info{display:grid;color:var(--t3);cursor:help}.lr-info svg{width:12px;height:12px}
-.lr-lsl{display:flex;flex-direction:column}.lr-ln{display:flex;align-items:baseline;gap:12px;padding:11px 14px}.lr-ln+.lr-ln{border-top:1px solid var(--line)}.lr-ln>div{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}.lr-m2{font-size:11.5px;line-height:14px;color:var(--t3)}.lr-ln .btn.link{height:auto;padding:0}
-.lr-pj .pjl-h{display:flex;align-items:center;gap:8px;font-size:15px;line-height:18px;font-weight:600}.lr-pj .pjl-h .sp{margin-left:auto;display:flex;align-items:center;gap:8px}.lr-pj{display:flex;flex-direction:column;gap:10px}
-.md.lr-sh{width:760px;height:680px;max-height:calc(100% - 24px);padding:24px;border-radius:12px;background:var(--ink);display:flex;flex-direction:column;gap:16px;overflow:hidden}
-.lr-sht{display:flex;flex-direction:column;gap:5px}.lr-sht b{font-size:17px;line-height:20px;font-weight:600}.lr-sht span{font-size:13px;line-height:16px;font-weight:500;color:var(--accent-t)}
-.md.lr-sh .lr-t{margin:0}
-.lr-ed{display:flex;flex-direction:column;gap:6px}.lr-edh{display:flex;justify-content:space-between;align-items:center}.lr-edh b{font-size:13px;line-height:16px;font-weight:600;color:var(--t2)}
-.lr-cn{font:11px/14px ui-monospace,"SF Mono",Menlo,monospace;color:var(--t2)}.lr-cn.bad{color:var(--bad)}
-.md.lr-sh textarea{display:block;width:100%;height:112px;min-height:90px;max-height:150px;margin:0;padding:7px;border:0;border-radius:7px;outline:0;resize:none;font:inherit;font-size:13px;line-height:16px;color:var(--text);background:var(--panel);box-shadow:inset 0 0 0 1px var(--line2)}.md.lr-sh textarea:focus{box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--accent) 65%,transparent)}
-.lr-se{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:8px}.lr-sh2{display:flex;align-items:baseline;gap:6px}.lr-sh2 b{font-size:13px;line-height:16px;font-weight:600;color:var(--t2)}.lr-sh2 .c{font-size:13px;color:var(--t3)}
-.lr-sf{display:flex;justify-content:space-between;align-items:center}
 
 /* indigo is limited to links,focus,live state and the user bubble (accentSurface) */
 .win .btn.link:not(.bad){color:var(--accent-t)}.win .btn.link:not(.bad):hover{color:var(--accent-t);background:var(--accent-s)}
@@ -808,7 +764,6 @@ box-shadow:0 0 0 1px rgba(255,255,255,.1),0 16px 48px rgba(0,0,0,.5)}
 .rail2 .fr{padding:6px 0}.rail2 .fr>svg{width:20px;height:20px;margin:-2px;stroke-width:1.1;flex:none}.rail2 .fr .n{font-size:13px;line-height:16px}.rail2 .fr .p{margin-top:1px;line-height:14px}
 .pjfa{margin-left:auto;display:flex;gap:8px;opacity:0}.fr:hover .pjfa,.pjfa:focus-within{opacity:1}.pjfa button{display:grid;color:var(--t3)}.pjfa button:hover{color:var(--text)}.pjfa svg{width:15px;height:15px;margin:-2px}
 .pjfe{display:flex;flex-direction:column;align-items:flex-start;gap:8px}
-.pjl{margin-top:28px}.pjl .btn[disabled]{opacity:.45}
 .pjb.pjx{margin-bottom:-16px}.pj-bar.pj-a{min-height:24px}.pj-bar .vseg button{letter-spacing:.1px}.pj-sc{flex:1;min-height:0;overflow-y:auto;margin:0 -24px;padding:0 24px 24px}.pjdv{height:1px;background:var(--line)}
 .ac-r .gi.ok circle,.ac-r .gi.ask circle{fill:none}.pjck{width:52px;text-align:right}
 .pjsb{flex:1;min-height:0;display:flex;flex-direction:column;gap:12px;padding:20px}.pjsh-r{height:1px;flex:none;background:var(--line)}.pjln{font-size:13px;line-height:16px;color:var(--warn)}
@@ -1489,7 +1444,7 @@ const wfSegs=r=>r.workflow!=null?WORKFLOWS[r.workflow].nodes.map(n=>n.st==='ok'|
 const WFS={run:['Running','dot run'],ask:['Waiting for input','dot warn'],ok:['Completed','dot'],bad:['Failed','dot bad'],draft:['Draft','dot idle']};
 const segHtml=r=>`<span class="segs">${wfSegs(r).map(x=>`<i class="${x}"></i>`).join('')}</span>`;
 const wfDone=r=>wfSegs(r).filter(x=>x==='ok').length;
-const PJX=()=>S.proj.x||(S.proj.x={ln:'off',sh:null,as:'',ed:{n:'RushDino',d:'A local-first AI workspace with a persistent agent team, traceable agent work, and a native macOS operator surface.',p:'/Users/kien.ha/Code/RushDino'},ask:'',dr:null,cd:null,lq:'',del:false,nf:false});
+const PJX=()=>S.proj.x||(S.proj.x={sh:null,as:'',ed:{n:'RushDino',d:'A local-first AI workspace with a persistent agent team, traceable agent work, and a native macOS operator surface.',p:'/Users/kien.ha/Code/RushDino'},ask:'',dr:null,cd:null,lq:'',del:false,nf:false});
 const PJI={refresh:'<path d="M12.6 8.5A4.6 4.6 0 1 1 8 3.9"/><path d="M7 1.9 9.2 3.9 7 5.9"/>',
  sliders:'<path d="M1.8 4.2h6.9M11.3 4.2h2.9M1.8 8h2.9M7.3 8h6.9M1.8 11.8h6.9M11.3 11.8h2.9"/><circle cx="10" cy="4.2" r="1.3"/><circle cx="6" cy="8" r="1.3"/><circle cx="10" cy="11.8" r="1.3"/>',
  bullets:'<path d="M6 4h8M6 8h8M6 12h8M2.2 4h.01M2.2 8h.01M2.2 12h.01"/>',
@@ -1521,18 +1476,11 @@ const pjOverview=()=>{const em=S.st==='empty',X=PJX(),R=em?[]:WFR,SP=em?[]:[...S
    ${R.length?shown.map(prow).join(''):`<div class="pjem">No Workflows yet. Link an existing Workflow, or start a chat and ask the assistant to plan work for RushDino.</div>`}
    <div class="sh">Specs<span class="c">${SP.length}</span><span class="sp"><button class="btn sm" data-ptab="library">Open in Library</button></span></div>
    ${SP.length?SP.map(pjSpRow).join(''):`<div class="pjem">No Specs yet. Main and the team draft one when a request changes a feature or area, or generates them on request.</div>`}
-   ${pjLearn()}
   </div>
   <aside class="rail2">
    <div class="rs pjf"><div class="rh">Folders${fol.length?`<span class="c">${fol.length}</span>`:''}<span class="sp"><button class="ibtn sm" aria-label="Add folder" data-hint="Add folder">${pji('plus')}</button></span></div>
     ${fol.length?fol.map(([n,p])=>`<div class="fr">${pji('folder')}<div><div class="n">${n}</div><div class="p mono">${p}</div></div><span class="pjfa"><button data-hint="Reveal in Finder" aria-label="Reveal in Finder">${pji('reveal')}</button><button data-hint="Copy path" aria-label="Copy path">${pji('copy')}</button><button data-hint="Remove from project" aria-label="Remove from project">${pji('x')}</button></span></div>`).join(''):`<div class="pjfe"><div class="pjn">No folders yet. Add the directories this project works in.</div><button class="btn sm">Add Folder…</button></div>`}</div>
   </aside></div>`};
-const pjLearn=()=>{const X=PJX(),ln=X.ln,L=lrS(),data=['data','error','analyzing'].includes(ln),busy=ln==='analyzing',dis=ln==='off'||ln==='loading'||busy,
-  revs=data?PJLV:[],sel=revs.find(r=>r.id===L.psel)||revs[0];
- return `<section class="pjl lr-pj"><div class="pjl-h">Learning<span class="sp">${lrMenu('pj',revs,sel,dis)}${lrAn('pj',busy,dis)}</span></div>
-  ${ln==='error'?`<div class="lr-er">${lrTri()}<span>Learning review failed: The request timed out. Showing the last saved review.</span></div>`:''}
-  ${lrOlder('pj',sel,revs)}
-  ${sel?lrReport(sel,false):ln==='loading'?lrSp(''):ln==='none'?'<p class="lr-t s">Analyze recent work to see what keeps going wrong in this project.</p>':'<p class="lr-t s">Findings appear when the server is connected.</p>'}</section>`};
 const PJWF=[{t:'Draft the Q4 release announcement',s:'draft',d:'2026-09-27'},{t:'Audit the Telegram pairing flow and write up the findings for the operator guide',s:'completed',d:'2026-09-25'},{t:'Migrate legacy automations to the new schedule format',s:'failed',d:'2026-09-22'},{t:'Review dependency updates before the 0.9.2 release candidate',s:'waiting for input',d:'2026-09-30'}];
 const PJPS={completed:['ok','ok'],failed:['bad','bad'],'waiting for input':['ask','warn'],draft:['draft','pjt']};
 const pjHd=t=>`<div class="pjsh-h"><h3>${t}</h3><button class="pjsh-x" data-pjclose aria-label="Close" data-hint="Close">${pji('x')}</button></div><div class="pjsh-r"></div>`;
@@ -2614,7 +2562,6 @@ const dlgDo=d=>{if(d.k==='clear'){S.set.keys[d.id]=0;if(['openai','anthropic'].i
  else if(d.k==='or-remove'){S.set.router.profiles=S.set.router.profiles.filter(p=>p.id!==d.id);syncConnections()}
  else if(d.k==='clean'){const x=MT.find(m=>m.id===d.id);S.mach.cleaned[d.id]=1;S.mach.freed={g:x.size,n:x.items}}
  else if(d.k==='trash'){S.mach.trash[d.id]=1;const M=S.mach;M.scan='run';setTimeout(()=>{if(M.scan==='run'){M.scan='';if(S.screen==='machine')render()}},2200)}
- else if(d.k==='revoke'){const i=LRL.findIndex(x=>x.id===d.id);if(i>=0)LRL.splice(i,1)}
  else if(d.k==='adel'){const i=AUJ.findIndex(x=>x.id===d.id);if(i>=0)AUJ.splice(i,1);S.auto.sel=AUJ[0]?AUJ[0].id:null}
  else if(d.k==='skdel'){const i=SKS.findIndex(x=>x.id===d.id);if(i>=0)SKS.splice(i,1);S.sk.sel=null;S.sk.open=null;S.sk.edit=null}
  else if(d.k==='unpair')S.chan.pair='none'
@@ -2623,7 +2570,6 @@ const dlg=()=>{const d=S.dlg;if(!d)return '';let t,b='',y;
  if(d.k==='clear'){t=`Clear ${KEYS[d.id].t}?`;y='Clear'}
  else if(d.k==='or-remove'){const p=S.set.router.profiles.find(p=>p.id===d.id);t=`Remove ${p.name}?`;b='The profile’s saved API key will also be removed.';y='Remove Profile'}
  else if(d.k==='clean'){const x=MT.find(m=>m.id===d.id);t=`Empty ${x.label}?`;b=`Everything inside ${x.path} is deleted permanently. ${x.desc}`;y=`Delete ${mfmt(x.size)}`}
- else if(d.k==='revoke'){t='Revoke this shared lesson?';b='New turns stop receiving this lesson. Active work keeps the guidance it started with.';y='Revoke Lesson'}
  else if(d.k==='adel'){const j=AUJ.find(x=>x.id===d.id);t=`Delete ${j.name}?`;b='It will no longer run. This cannot be undone.';y='Delete automation'}
  else if(d.k==='skdel'){t=`Delete ${d.id}?`;b='Agents stop using it right away. This cannot be undone.';y='Delete skill'}
  else if(d.k==='unpair'){t='Unpair Telegram account?';b='Remove this account’s pairing. If its ID is manually allowed, remove that ID too to revoke access.';y='Unpair Kien Ha'}
@@ -2672,7 +2618,7 @@ const smRetention=()=>{const R=SM.ret,sv=R.saved,P=smRep(sv),bz=R.busy,val=smVal
    +smRow('Configuration',{rt:`<button class="btn pri" data-sm="save"${!R.dirty||dr===null||bz?' disabled':''}>${bz==='save'?'Saving…':'Save'}</button>`})+stats
    +smRow('Cleanup status',{d:sd,c:R.err?'bad':R.msg?'ok':'m2',rt:`<span class="sm-h">${bz?smSp:`<span class="st-st"><i class="dot" style="background:var(${R.stale?'--bad':'--ok-t'})"></i>${R.stale?'Refresh needed':'Current'}</span>`}<button class="btn ghost" data-sm="refresh"${bz?' disabled':''}>${ic('refresh')}Refresh</button></span>`})
    +smRow('Manual cleanup',{m:cd.length>80?1:0,d:cd,rt:`<button class="btn pri" data-sm="clean"${can?'':' disabled'}>${cl?'Cleaning…':'Clean up now'}</button>`});
- return `<div class="st-g"><div class="st-gh">Epoch retention</div>${S.st==='loading'?smLd:`<div class="st-list">${rows}</div>`}<div class="sm-fn">Cleanup runs daily. The current conversation, Workflows, tasks, and Experiments are protected. Traces and Learning entries that reference an Epoch protect it too, so linked Epochs can remain older than this limit. Saving changes future cleanup; it does not delete anything immediately.</div></div>`};
+ return `<div class="st-g"><div class="st-gh">Epoch retention</div>${S.st==='loading'?smLd:`<div class="st-list">${rows}</div>`}<div class="sm-fn">Cleanup runs daily. The current conversation, Workflows, tasks, and Experiments are protected. Traces and Issues that reference an Epoch protect it too, so linked Epochs can remain older than this limit. Saving changes future cleanup; it does not delete anything immediately.</div></div>`};
 const sServer=()=>`<div class="st-g"><div class="st-list">${SM.srv==='down'?smRow('Server',{s:`<div class="st-sub"><i class="dot bad"></i><span>Disconnected</span><span class="sep">·</span><span class="mono">http://localhost:28847</span></div>`,d:'RushDino could not reach the local server. Check that it is running, then retry.',rt:`<button class="btn soft" data-sm="retry">${ic('refresh')}Retry connection</button>`}):smRow('Server',{s:S.st==='starting'?sub(0,'Starting'):sub(1,'Connected',['http://localhost:28847','mono'])})}</div></div>`;
 const sGeneral=()=>{const A=S.set,L=SM.login,seg=(k,opts,v)=>`<div class="vseg" role="group">${opts.map(([a,l])=>`<button class="${v===a?'on':''}" aria-pressed="${v===a}" data-gs="${k}:${a}">${l}</button>`).join('')}</div>`;
  return sServer()+identitySettings()+`<div class="st-g"><div class="st-list">
@@ -3084,90 +3030,7 @@ P.tgbub='<path d="M2.5 4.3A1.3 1.3 0 0 1 3.8 3h4.4a1.3 1.3 0 0 1 1.3 1.3v2.4a1.3
 P.tgwarn='<path d="M8 2.4 14.3 13.2H1.7z"/><path d="M8 6.6v3M8 11.3h.01"/>';
 
 Object.assign(P,{lines:'<path d="M2.5 4h11M2.5 8h7M2.5 12h9"/>',seal:'<path d="M8 1.8l1.5 1.1 1.9-.1.7 1.8 1.6 1-.5 1.8.5 1.8-1.6 1-.7 1.8-1.9-.1L8 14.2l-1.5-1.1-1.9.1-.7-1.8-1.6-1 .5-1.8-.5-1.8 1.6-1 .7-1.8 1.9.1z"/><path d="m5.7 8.1 1.7 1.7 3-3.3"/>'});
-/* ---- learning (SystemLearningView, LearningReportView, LearningFindingRow, LearningLessonApprovalSheet) ---- */
-const LRT={main_instructions:'Main instructions',skill:'Skill',knowledge:'Knowledge',tool_usage:'Tool usage',runtime:'Runtime',general:'General'},
- LRC={missing_guidance:'Missing guidance',non_compliance:'Non-compliance',harmful_guidance:'Harmful guidance',failed_skill_trigger:'Failed skill trigger',runtime_defect:'Runtime defect'},
- LRK=t=>t!=='runtime'&&t!=='general',
- lrEv=(kind,sid,q,src,run,conv,ep,hash,o)=>Object.assign({kind,sid,q,src,run,conv,ep,hash,trunc:false,tr:null,proj:null,ag:null,sp:null},o||{});
-const LRV=[
- {id:'rv3',at:'2 Oct 2026 at 18:12',model:'claude-sonnet-5',an:9,sk:4,rj:2,fs:[
-  {id:'f-appr',cat:'missing_guidance',tg:'main_instructions',tn:'Command approval',title:'Commands are requested without being shown first',occ:3,el:true,
-   why:'In 3 of 9 reviewed chats Main asked you to approve a shell command in a sentence that did not contain the command, so the exact text only appeared inside the approval card.',
-   fix:'Before requesting approval for a command, write the exact command in the message and wait for the decision. Do not paraphrase it.',
-   ev:[lrEv('run','msg_4f21','I will run the migration check next. Approve?','assistant: I will run the migration check next. Approve?\nuser: What exactly will it run?','run_71c0e2b4','conv_9d04e1','ep_0007','cc6f460c2a50546c90ee8f20a4b61f8903c9aeee3d5e926f6839691b28573d2a',{tr:'tr_8a41c0d9e3f2',proj:'proj_rushdino',ag:'main',sp:'sp_a9c1'}),
-    lrEv('run','msg_77b0','Can I run the verify step for you now?','assistant: Can I run the verify step for you now?','run_8e5a1f30','conv_c71b92','ep_0007','7710828778abaa6a41311397c85b0634cc8b6d2de3c9131e103e05bb004473e8',{tr:'tr_5f9be2a017c4',proj:'proj_graphflow',ag:'main',sp:'sp_17d4'}),
-    lrEv('conversation','conv_c8e3a0','You did not tell me what was going to run.','user: You did not tell me what was going to run.\nassistant: Understood. I will show the command next time.','run_0d93be12','conv_c8e3a0','ep_0006','7ca8d9e4ac17cd75f9c42439b17d876245147f154400e15920c0366c9c07dea7',{proj:'proj_rushdino',ag:'main'})]},
-  {id:'f-chk',cat:'non_compliance',tg:'skill',tn:'release-checklist',title:'The appearance review was skipped but the release was reported ready',occ:2,el:true,
-   why:'The release-checklist skill lists a light and dark appearance review before the release gate. Two runs finished the checklist without that step and still said the release was ready.',
-   fix:'Treat the light and dark appearance review as a required step. If it was not done, report the release as not ready and name the missing step.',
-   ev:[lrEv('run','msg_a310','The checklist is complete. The release is ready for approval.','assistant: The checklist is complete. The release is ready for approval.\n(steps recorded: version, migration note, recovery steps)','run_5b7c2d90','conv_2e91f4','ep_0007','e2fda7fe2fc291b24f957f4bee71f866dcffe7b4336d36321b3fb7459eea761b',{tr:'tr_2d76a3f81b09',proj:'proj_rushdino',ag:'pm',sp:'sp_3be8'}),
-    lrEv('run','msg_a8f2','All release gates passed.','assistant: All release gates passed.','run_c40e19aa','conv_e0b6a3','ep_0006','16dbd5dfc6acc3aa5a38b34eb9d3f04c4360bbad1e5de204bc7179998014c9bf',{proj:'proj_rushdino',ag:'pm'})]},
-  {id:'f-trunc',cat:'runtime_defect',tg:'runtime',tn:null,title:'Long tool results are cut off before the agent reads them',occ:1,el:false,
-   why:'A failed web fetch returned a 14 KB error page, but the agent only received the first 4 KB, which hid the real error message at the end.',
-   fix:'Keep the end of long tool results as well as the beginning, or add a marker that says how much was cut.',
-   ev:[lrEv('failed_tool','tool_web_fetch_91','HTTP 502 Bad Gateway: upstream did not respond within 30 s','…</div><p>Error 502 Bad Gateway</p><p>The upstream service did not respond within 30 s. Retry later or contact the site owner.</p></body></html>','run_9a22e7f1','conv_44d0b8','ep_0007','83e93c2266206a7275749fd64a2209b208074a550a99c458de351d479ea7bf67',{trunc:true,tr:'tr_5f9be2a017c4',proj:'proj_graphflow',ag:'workspace-builder',sp:'sp_5c02'})]}]},
- {id:'rv2',at:'1 Oct 2026 at 09:30',model:'claude-sonnet-5',an:7,sk:6,rj:1,fs:[
-  {id:'f-know',cat:'missing_guidance',tg:'knowledge',tn:'Project facts',title:'Facts were cited without checking their evidence',occ:2,el:true,
-   why:'Two answers quoted a Knowledge fact as settled although its confidence was below 75% and its evidence was a single old message.',
-   fix:'When a Knowledge fact is low confidence, say so and point to its evidence before relying on it.',
-   ev:[lrEv('run','msg_1d06','Your release owner is Kien Ha.','assistant: Your release owner is Kien Ha.','run_62be0a14','conv_7a13d9','ep_0005','540a3b3d9c6465bc8437701d15b5bd4d14676e22707a182274eec9f71d881468',{proj:'proj_rushdino',ag:'main'})]}]},
- {id:'rv1',at:'29 Sep 2026 at 18:05',model:'claude-sonnet-5',an:0,sk:11,rj:0,fs:[]}];
-const LRL=[
- {id:'ls2',tg:'skill',tn:'release-checklist',at:'1 Oct 2026 at 18:20',ins:'Treat the light and dark appearance review as a required checklist step. If it was not done, say so instead of reporting the release as ready.'},
- {id:'ls1',tg:'main_instructions',tn:'Response style',at:'30 Sep 2026 at 21:14',ins:'Lead with the answer in one or two sentences, then give the evidence. Avoid filler phrases and exclamation marks.'}];
-const PJLV=[
- {id:'pr2',at:'1 Oct 2026 at 17:52',model:'claude-sonnet-5',an:14,sk:3,rj:2,fs:[
-  {id:'pf-rel',cat:'missing_guidance',tg:'skill',tn:'release-checklist',title:'Release notes skip the migration step',occ:3,el:true,
-   why:'In three recent runs the notes were drafted without the migration note, and the verifier flagged the gap each time.',
-   fix:'Add a step to the release-checklist skill: confirm the migration note before drafting the release notes.',
-   ev:[lrEv('chat_message','msg_41c0d9','The notes match the release candidate.','Compared the release notes with the release candidate. Version and recovery steps agree.','run_5f9be2','cv_release','ep_desktop_14','9c1f4e0a77d3',{tr:'tr_8a41c0d9e3f2',proj:'proj_rushdino',ag:'main'})]},
-  {id:'pf-rb',cat:'non_compliance',tg:'general',tn:'Project instructions',title:'Rollback claim reported before it was checked',occ:1,el:false,
-   why:'The agent said the rollback steps were safe before running the dry run that the instructions require.',
-   fix:'State in the project instructions that rollback notes are verified by a dry run before any claim of safety.',ev:[]}]},
- {id:'pr1',at:'29 Sep 2026 at 15:10',model:'claude-sonnet-5',an:11,sk:0,rj:0,fs:[]}];
-const lrS=()=>S.learn||(S.learn={st:'',sel:null,psel:null,menu:null,cov:{},open:{},ev:{},src:{},ls:false,sheet:null,text:'',more:false,an:false});
-const lrFind=id=>{for(const r of LRV){const f=r.fs.find(x=>x.id===id);if(f)return{r,f}}return null};
-const lrTT=f=>f.tn?`${LRT[f.tg]}: ${f.tn}`:LRT[f.tg];
-const lrTri=()=>'<svg class="i lr-tri" viewBox="0 0 16 16"><path d="M8 2 14.6 13.4H1.4z" fill="currentColor" stroke="currentColor" stroke-linejoin="round"/><path d="M8 6.2v3.2M8 11.4h.01" stroke="var(--ink)" stroke-width="1.5"/></svg>';
-const lrInfo='<svg class="i" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.2"/><path d="M8 7.3v3.9M8 4.9h.01"/></svg>';
-const lrSp=t=>`<div class="lr-ld" role="status">${GICO.run}${t?`<span>${t}</span>`:''}</div>`;
-const lrKind=k=>k.replace(/_/g,' ').replace(/^\w/,c=>c.toUpperCase());
-const lrDg=(act,open,t)=>`<button class="lr-dg" data-lr="${act}" aria-expanded="${!!open}">${ic('chevR')}<span>${t}</span></button>`;
-const lrProv=e=>[['Source',e.sid],['Run',e.run],['Conversation',e.conv],['Project',e.proj],['Agent',e.ag],['Span',e.sp],['Epoch',e.ep],['SHA-256',e.hash]].filter(x=>x[1]).map(([k,v])=>`<span>${k}</span><b title="${v}">${v}</b>`).join('');
-const lrEvCard=(e,k,open)=>`<div class="lr-ev"><div class="lr-q">“${esc(e.q)}”</div><div class="lr-em2"><span>${lrKind(e.kind)}</span>${lrDg('src:'+k,open,'Source')}${e.tr?`<button class="btn link sm" data-lr="trace:${e.tr}">Open trace</button>`:''}</div>
- ${open?`<div class="lr-src"><div class="lr-st">${esc(e.src).replace(/\n/g,'<br>')}</div>${e.trunc?`<div class="lr-tr">${ic('lines')}Source excerpt truncated</div>`:''}<div class="lr-pv">${lrProv(e)}</div></div>`:''}</div>`;
-const lrFinding=(f,apr)=>{const L=lrS(),op=!!L.open[f.id],ap=apr&&f.el&&LRK(f.tg),eo=!!L.ev[f.id];
- return `<div class="lr-f${op?' op':''}"><button class="lr-fs" data-lr="open:${f.id}" aria-expanded="${op}"><span class="lr-oc${f.occ>1?' w':''}" data-hint="${f.occ>1?`Recurring: seen in ${f.occ} episodes`:'Seen once'}">${f.occ}×</span><span class="lr-ft"><b>${esc(f.title)}</b><span>${esc(lrTT(f))}</span></span>${ap?`<span class="lr-sl" data-hint="Can become a lesson" aria-label="Can become a shared lesson">${ic('seal')}</span>`:''}<span class="lr-cv">${ic('chevR')}</span></button>
- ${op?`<div class="lr-fd"><p class="lr-why">${esc(f.why)}</p><p class="lr-fix">${esc(f.fix)}</p><span class="lr-cat">${LRC[f.cat]||f.cat}</span>
-  <div class="lr-fa">${ap?`<button class="btn sm" data-lr="approve:${f.id}" data-hint="Review and edit this instruction before adding it to shared guidance.">${ic('seal')}Approve as shared lesson</button>`:''}${f.ev.length?lrDg('ev:'+f.id,eo,`Evidence (${f.ev.length})`):''}</div>
-  ${eo?`<div class="lr-evs">${f.ev.map((e,i)=>lrEvCard(e,f.id+'.'+i,!!L.src[f.id+'.'+i])).join('')}</div>`:''}</div>`:''}</div>`};
-const lrNum=(n,w)=>`${n} ${w}${n===1?'':'s'}`;
-const lrReport=(r,apr)=>{const L=lrS(),n=r.fs.length,cov=!!L.cov[r.id],pj=new Set(r.fs.flatMap(f=>f.ev.map(e=>e.proj).filter(Boolean))).size,tl=r.fs.reduce((t,f)=>t+f.ev.filter(e=>e.tr).length,0),
-  rows=[['Episodes analyzed',r.an],['Episodes skipped',r.sk],['Candidates rejected',r.rj],['Projects represented',pj],['Trace links',tl],['Model',r.model],['Saved',r.at]];
- return `<div class="lr-rep"><div class="lr-sum"><span>${lrNum(n,'finding')} from ${lrNum(r.an,'episode')}, ${r.at}</span>${lrDg('cov:'+r.id,cov,'Coverage')}</div>
- ${cov?`<div class="lr-covg">${rows.map(([k,v])=>`<span>${k}</span><b>${typeof v==='number'?v.toLocaleString('en-US'):esc(v)}</b>`).join('')}</div>`:''}
- ${n?`<div class="lr-card lr-fl">${r.fs.map(f=>lrFinding(f,apr)).join('')}</div>`:`<p class="lr-t s">${r.an===0?'There was no finished work to analyze yet. Run some chats, then analyze again.':r.rj>0?`No findings passed evidence checks. ${r.rj} candidate(s) were rejected.`:'No findings were surfaced in this review.'}</p>`}</div>`};
-const lrMenu=(k,revs,sel,dis)=>{const L=lrS(),o=L.menu===k;
- return `<span class="lr-mw"><button class="ibtn${o?' on':''}" data-lr="menu:${k}" aria-label="Review options" aria-expanded="${o}" data-hint="Review options">${ic('dots')}</button>${o?`<div class="pop lr-mn" role="menu"><button role="menuitem" data-lr="refresh:${k}"${dis?' disabled':''}><i></i>Refresh</button>${revs.length>1?`<div class="lr-mh">Earlier reviews</div>${revs.slice(1).map(r=>`<button role="menuitem" data-lr="sel:${k}:${r.id}"><i>${sel&&sel.id===r.id?ic('check'):''}</i>${r.at}: ${lrNum(r.fs.length,'finding')}</button>`).join('')}`:''}</div>`:''}</span>`};
-const lrOlder=(k,sel,revs)=>sel&&revs.length&&sel.id!==revs[0].id?`<div class="lr-lat" data-hint="Saved ${sel.at}"><span>Viewing an earlier review</span><button class="btn link sm" data-lr="latest:${k}">Show latest</button></div>`:'';
-const lrAn=(k,busy,dis,pri)=>`<button class="btn ${pri?'pri ':''}sm" data-lr="analyze:${k}" data-hint="${k==='sys'?'Review recent Main, project and failed-tool work with the configured model. Evidence links each finding to its trace.':'Analyze recent work with the configured model. Findings are advisory and never change project instructions.'}"${dis?' disabled':''}>${busy?`${GICO.run}Analyzing…`:`${ic('sparkle')}Analyze`}</button>`;
-const LRP='Approve a finding marked with a seal to share it as a lesson. Main-instruction lessons reach Main only; skill, knowledge and tool-usage lessons reach Main and the team. New turns pick up changes; active work keeps its guidance. Up to 12 lessons and 6,000 characters are shared.';
-const lrBody=()=>{const L=lrS(),m=S.st||L.st,off=m==='offline',ld=m==='loading',emp=m==='empty',er=m==='error',none=off||ld||emp,
-  revs=none?[]:LRV,sel=revs.find(r=>r.id===L.sel)||revs[0],ls=none?[]:LRL;
- return `<div class="lr"><div class="lr-col">
- <section class="lr-sec"><div class="lr-hd"><div class="lr-h">Findings${sel?`<span class="c">${sel.fs.length}</span>`:''}</div>${lrMenu('sys',revs,sel,off||ld||L.an)}${lrAn('sys',L.an,off||ld||L.an,true)}</div>
-  ${er?`<div class="lr-er">${lrTri()}<span>Learning review history could not be loaded: The request timed out.${revs.length?' Showing the last saved review.':''}</span></div>`:''}
-  ${lrOlder('sys',sel,revs)}
-  ${sel?lrReport(sel,true):ld?lrSp(''):off?'<p class="lr-t s">Findings appear when the server is connected.</p>':emp?'<p class="lr-t s">Analyze recent work to see where Main and the team keep tripping up.</p>':''}</section>
- <section class="lr-sec lr-ls"><div class="lr-lh">${ls.length?lrDg('ls',L.ls,lrNum(ls.length,'shared lesson')):'<span class="lr-dt">No shared lessons yet</span>'}<span class="lr-info" data-hint="${LRP}" aria-label="${LRP}">${lrInfo}</span>${ld?GICO.run:''}</div>
-  ${er?`<div class="lr-er">${lrTri()}<span>Shared lessons could not be loaded: The request timed out.</span></div>`:''}
-  ${L.ls&&ls.length?`<div class="lr-card lr-lsl">${ls.map(l=>`<div class="lr-ln"><div><div class="lr-t">${esc(l.ins)}</div><div class="lr-m2">${esc(lrTT(l))}, approved ${l.at}</div></div><button class="btn link bad sm" data-lr="revoke:${l.id}">Revoke</button></div>`).join('')}</div>`:''}</section></div></div>`};
-const lrSheet=()=>{const L=lrS(),x=L.sheet&&lrFind(L.sheet);if(!x)return '';const f=x.f,n=L.text.length,bad=n>1600,off=!L.text.trim()||bad,k0='sh.0';
- return `<div class="md-bk lr-bk"><div class="md lr-sh" role="dialog" aria-label="Approve shared lesson"><div class="lr-sht"><b>Approve shared lesson</b><span>${esc(lrTT(f))}</span></div>
- <p class="lr-t">This instruction applies to ${f.tg==='main_instructions'?'Main only':'Main and the team'}. New turns receive it; active work keeps current guidance.</p>
- <div class="lr-ed"><div class="lr-edh"><b>Editable instruction</b><span class="lr-cn${bad?' bad':''}">${n.toLocaleString('en-US')}/1,600</span></div><textarea data-lr-text spellcheck="false" aria-label="Editable instruction">${esc(L.text)}</textarea></div>
- <div class="lr-se"><div class="lr-sh2"><b>Source evidence</b><span class="c">${f.ev.length}</span></div>${lrEvCard(f.ev[0],k0,L.src[k0]!==false)}${f.ev.length>1?`<div>${lrDg('more',L.more,'Additional evidence')}${L.more?`<div class="lr-evs">${f.ev.slice(1).map((e,i)=>lrEvCard(e,'sh.'+(i+1),!!L.src['sh.'+(i+1)])).join('')}</div>`:''}</div>`:''}</div>
- <div class="lr-sf"><button class="btn" data-lr="cancel">Cancel</button><button class="btn pri" data-lr="confirm"${off?' disabled':''}>${ic('seal')}Approve lesson</button></div></div></div>`};
+/* ---- learning (LearningView): empty until Dreaming records changes (ADR 0035) ---- */
 
 /* ---- skills (proposal: the app has no Skills page; SkillRecord API exists) ---- */
 const SKS=[
@@ -3219,30 +3082,7 @@ const skills=()=>{const K=S.sk,em=S.st==='empty',gv=K.v==='grid',rows=SKS.filter
  <div class="au${pane?'':' ax-solo'}"><div class="au-l${gv&&!pane?' sk-gl':''}">${bar}
   ${!grp.length||em?'<div class="ax-em">No skills match</div>':gv?`<div class="au-sc sk-gc">${grp.map(([t,r])=>`<div class="au-g">${t}<span class="n">${r.length}</span></div><div class="grid3 sk-grid">${r.map(skCard(sel&&sel.id)).join('')}</div>`).join('')}</div>`:`<div class="au-sc">${grp.map(([t,r])=>`<div class="au-g">${t}<span class="n">${r.length}</span></div>${r.map(skRow(sel&&sel.id)).join('')}`).join('')}</div>`}</div>
   ${pane?`<div class="au-d sk-d">${skDetail(sel,gv)}</div>`:''}</div>${dlg()}`,tpopup())};
-const learning=()=>window_('learn',`<div class="ph"><div class="crumb">${ic('sparkle')}Learning</div>${hsp()}</div>${lrBody()}${lrSheet()}${dlg()}`);
-document.addEventListener('click',e=>{const t=e.target.closest&&e.target.closest('.win [data-lr]'),L=lrS();
- if(!t){if(L.menu&&!(e.target.closest&&e.target.closest('.lr-mn'))){L.menu=null;render()}if(e.target.matches&&e.target.matches('.md-bk.lr-bk')){L.sheet=null;render()}return}
- const [a,b,c]=t.dataset.lr.split(':');if(a!=='menu')L.menu=null;
- if(a==='menu'){L.menu=L.menu===b?null:b;render()}
- else if(a==='refresh')render();
- else if(a==='analyze'&&b==='sys'){L.an=true;render();setTimeout(()=>{L.an=false;if(!LRV.some(r=>r.id==='rv4'))LRV.unshift({id:'rv4',at:'3 Oct 2026 at 15:41',model:'claude-sonnet-5',an:11,sk:3,rj:1,fs:[LRV[0].fs[0],LRV[0].fs[2]]});L.sel=null;if(S.screen==='learning'||S.screen==='learn')render()},1800)}
- else if(a==='analyze'){PJX().ln='analyzing';render();setTimeout(()=>{PJX().ln='data';L.psel=null;render()},1800)}
- else if(a==='open'){L.open[b]=!L.open[b];render()}
- else if(a==='ev'){L.ev[b]=!L.ev[b];render()}
- else if(a==='src'){L.src[b]=L.src[b]===undefined&&b.startsWith('sh.')?false:!L.src[b];render()}
- else if(a==='cov'){L.cov[b]=!L.cov[b];render()}
- else if(a==='ls'){L.ls=!L.ls;render()}
- else if(a==='sel'){L[b==='sys'?'sel':'psel']=c;render()}
- else if(a==='latest'){L[b==='sys'?'sel':'psel']=null;render()}
- else if(a==='approve'){const x=lrFind(b);L.sheet=b;L.text=x.f.fix;L.more=false;delete L.src['sh.0'];render()}
- else if(a==='more'){L.more=!L.more;render()}
- else if(a==='cancel'){L.sheet=null;render()}
- else if(a==='confirm'){const x=lrFind(L.sheet);if(x&&L.text.trim()&&L.text.length<=1600){LRL.unshift({id:'ls'+(LRL.length+3),tg:x.f.tg,tn:x.f.tn,at:'3 Oct 2026 at 15:41',ins:L.text.trim()});L.sheet=null;L.ls=true;render()}}
- else if(a==='revoke'){S.dlg={k:'revoke',id:b};render()}
- else if(a==='trace'){S.screen='chat';S.chat.tp=tpNew(b);render()}});
-document.addEventListener('input',e=>{const el=e.target;if(!el.matches||!el.matches('[data-lr-text]'))return;const L=lrS();L.text=el.value;const n=L.text.length,c=document.querySelector('.lr-cn'),b=document.querySelector('.lr-sf .btn.pri');
- if(c){c.textContent=n.toLocaleString('en-US')+'/1,600';c.classList.toggle('bad',n>1600)}if(b)b.disabled=!L.text.trim()||n>1600});
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&S.learn&&S.learn.sheet){S.learn.sheet=null;render()}});
+const learning=()=>window_('learn',`<div class="ph"><div class="crumb">${ic('sparkle')}Learning</div>${hsp()}</div>${stEmpty('sparkle','Nothing learned yet','Changes RushDino makes to its memory and guidance will appear here.')}`);
 // Closing slides the Board drawer back out to the right edge before the Task is deselected.
 function inboxLeave(){const d=document.querySelector('.win .aic-drawer');if(!d||d.hasAttribute('data-leave')||matchMedia('(prefers-reduced-motion:reduce)').matches)return false;
  d.setAttribute('data-leave','');setTimeout(()=>{inboxSel=null;render()},280);return true}
@@ -3476,7 +3316,7 @@ experiments:{label:'Experiments',build:experiments,notes:['Bố cục như app: 
  'Hàng verdict: Figures and changes, Tie, “Add note” (ô Note chỉ hiện khi bấm hoặc khi đã có note), Blind judge dạng link và Record/Update verdict. Quy tắc theo ADR 0007: winner và Tie loại trừ nhau, 👎 vào winner thì bỏ winner, chỉ ghi được khi có winner, Tie hoặc ít nhất một 👎. Blind judge là ý kiến tham khảo (khung hổ phách, cần hai Trial hoàn tất). Sau khi ghi winner có “Apply this side” (khi input có project) và “Make default” theo mức rủi ro: low áp dụng ngay, high chờ Approve / Reject, đã áp dụng thì có Revert.',
  'Hai sheet: New Experiment (tên và “What it should show”) và trình soạn Variant (Variant, Prompt layers, Skills, Tools, Compaction; Save hiện khối “Static prompt tokens”, nút đổi thành Done / Save again). Sheet cao cố định 680 px, nền ink.',
  'Thử trong comp: bấm cúp ở “Impact led #1” của input mới nhất → Record verdict → Make default → Revert; ở input cũ Make default của Operator first (rủi ro cao) → Approve; Blind judge; Run (4 Trial xong sau khoảng 3 giây); “Recovery guide tone” có lượt chạy dang dở để thử Stop; “Shorter answers” chỉ có một Variant nên Run bị khóa. Hash: #extok=1 mở Prompt tokens, #exdet=1 mở Figures and changes, #eref=1 lỗi workspace_too_large, #st=error banner lỗi. Dữ liệu là mẫu.']},
-project:{label:'Project · RushDino',build:project,notes:()=>({overview:['Project do Main điều phối và chọn agent dùng chung theo nhiệm vụ; không gán PM cố định hay có nút Set Up PM / Retry PM.','Overview chia hai cột như app: cột trái là công việc (thống kê, Workflows, Specs, Learning), cột phải là Folders; Project context snapshot gồm chỉ dẫn Project và tiêu chí cùng các section đã đổi của Spec được duyệt, refresh khi tạo Epoch ban đầu, sau compaction thành công hoặc reset context; cả trang cuộn dưới header và hàng tab.','Header: ô chữ cái R, tên 22 px, đường dẫn mono ngay dưới; Refresh và Project settings là icon, Link Workflow và “Talk to Dino” (nút đặc duy nhất) bên phải. Project settings mở sheet 500×440 (tên, mô tả, thư mục, Delete… có hộp xác nhận), Link Workflow mở sheet Link Existing Workflows: #pjs=settings|delete|link.','Dải thống kê 4 ô không có đường phân cách; số Running dùng màu accent khi lớn hơn 0. Hàng Workflow hiện các mục đang chạy hoặc chờ; nếu không có thì hiện ba mục gần nhất, dòng phụ là “revision N · thời gian”; hàng Spec có Drift ×N đứng trước nhãn trạng thái.','Project không có Daily cap (ADR 0033); Folders hiện ba thao tác khi rê chuột.','Learning (cuối cột trái): “Analyze recent work” phân tích bằng model đã cấu hình, kết quả chỉ là gợi ý và không đổi chỉ dẫn của project. Mặc định vẽ đúng trạng thái app chụp khi chưa có server; các trạng thái khác xem bằng #pjl=loading|none|data|error|analyzing.','Bấm một Spec mở sheet xem revision hiện tại (720×620): nội dung, Spec drift nếu có; Spec đang dùng có Retire, Spec đã retire có Reinstate. Revision mới do PM duyệt và ghi vào Spec, operator không duyệt. Biến thể: #pjv=retired. Chưa làm trong app: app còn sheet duyệt revision có Approve / Request Changes / Reject (ADR 0008).','Trạng thái trống (#st=empty) vẽ dòng trống của từng khối; #st=loading hiện DinoLoader thay cả trang; #pjnf=1 là “Project not found”. Bố cục tự gập về một cột khi nội dung hẹp hơn 820 pt chỉ có trong app (khung mock cố định rộng).'],
+project:{label:'Project · RushDino',build:project,notes:()=>({overview:['Project do Main điều phối và chọn agent dùng chung theo nhiệm vụ; không gán PM cố định hay có nút Set Up PM / Retry PM.','Overview chia hai cột như app: cột trái là công việc (thống kê, Workflows, Specs), cột phải là Folders; Project context snapshot gồm chỉ dẫn Project và tiêu chí cùng các section đã đổi của Spec được duyệt, refresh khi tạo Epoch ban đầu, sau compaction thành công hoặc reset context; cả trang cuộn dưới header và hàng tab.','Header: ô chữ cái R, tên 22 px, đường dẫn mono ngay dưới; Refresh và Project settings là icon, Link Workflow và “Talk to Dino” (nút đặc duy nhất) bên phải. Project settings mở sheet 500×440 (tên, mô tả, thư mục, Delete… có hộp xác nhận), Link Workflow mở sheet Link Existing Workflows: #pjs=settings|delete|link.','Dải thống kê 4 ô không có đường phân cách; số Running dùng màu accent khi lớn hơn 0. Hàng Workflow hiện các mục đang chạy hoặc chờ; nếu không có thì hiện ba mục gần nhất, dòng phụ là “revision N · thời gian”; hàng Spec có Drift ×N đứng trước nhãn trạng thái.','Project không có Daily cap (ADR 0033); Folders hiện ba thao tác khi rê chuột.','Bấm một Spec mở sheet xem revision hiện tại (720×620): nội dung, Spec drift nếu có; Spec đang dùng có Retire, Spec đã retire có Reinstate. Revision mới do PM duyệt và ghi vào Spec, operator không duyệt. Biến thể: #pjv=retired. Chưa làm trong app: app còn sheet duyệt revision có Approve / Request Changes / Reject (ADR 0008).','Trạng thái trống (#st=empty) vẽ dòng trống của từng khối; #st=loading hiện DinoLoader thay cả trang; #pjnf=1 là “Project not found”. Bố cục tự gập về một cột khi nội dung hẹp hơn 820 pt chỉ có trong app (khung mock cố định rộng).'],
  workflows:['Tab Workflows: bộ lọc All / Running / Draft / Completed / Failed và ô tìm kiếm nằm chung một thanh; mỗi hàng bấm được để mở Workflow (ba hàng chưa có đồ thị mẫu riêng mở đồ thị mẫu gần nhất).','Đề xuất, app chưa có: hàng chỉ có thanh bước (mỗi đoạn là một node: xong, đang chạy, chờ bạn), số bước, các Spec mà Workflow bám vào (Workflow chỉ được duyệt khi phủ hết tiêu chí của các Spec đã gắn), avatar agent tham gia và chi phí. App hiện chỉ có trạng thái, tiêu đề, revision (kèm lý do khi lỗi) và thời gian cập nhật; kích thước hàng, cột trạng thái và bộ lọc đã khớp app. Chỉ số ở Overview và danh sách này dùng chung dữ liệu.'],
   library:['Library dùng cây thư mục cố định bên trái và trình đọc bên phải. Bản web hiện hỗ trợ library/specs/ và library/uploads/ từ dữ liệu thật; Spec đã retire nằm dưới specs/retired/. Dữ liệu research, runbooks, decisions và chế độ Knowledge trong mock vẫn là đề xuất theo ADR 0011.', 'Cây bắt đầu ở library/, mỗi thư mục có chevron, icon và số tài liệu. Các cấp thụt lề và có đường nối để làm rõ quan hệ thư mục–file. Mỗi tài liệu có tên file, tiêu đề và trạng thái; mỗi Spec chỉ có một mục trong cây, lịch sử revision nằm trong trình đọc.', 'Bấm file mở nội dung ngay bên phải và đánh dấu mục đang chọn. Cây vẫn hiện cả khi chưa chọn tài liệu; lúc đó vùng phải hướng dẫn chọn file. Upload chỉ đọc. Spec có trình đọc, lịch sử revision và các thao tác gửi duyệt, yêu cầu sửa, duyệt, retire và reinstate theo quyền hiện có.', 'Bấm chevron để thu gọn hoặc mở rộng thư mục. Tìm kiếm lọc theo tên file và tiêu đề; các nhánh chứa kết quả tự mở. Bộ lọc All / Specs / Needs review / Uploads dùng chung cây, không dựng một danh sách tài liệu thứ hai. Không có nút tạo Part trong bố cục này.', 'Trạng thái tải, lỗi và thư mục trống hiện ngay trong khu vực tương ứng. Trên màn hình nhỏ, cây nằm phía trên trình đọc. Đường dẫn tài liệu được giữ nguyên; không dùng số thứ tự Part/Document làm tham chiếu.', 'Knowledge trong mock là đồ thị đề xuất riêng cho Project: fact suy ra từ tài liệu và Run, bằng chứng là đường dẫn tài liệu, có thể cũ hoặc sai và không ghi đè Document. Dữ liệu mock là mẫu; cây thư mục trong bản web chỉ hiển thị các nguồn mà API hiện hỗ trợ.'],
  activity:['Tab Activity: dòng thời gian nhóm theo ngày: biểu tượng trạng thái, tên run, cuộc trò chuyện, trạng thái bằng chữ (Running, Awaiting input…), tóm tắt execution (N executions · failed · unresolved · running, bấm để xem execution của task), thời lượng (“—” khi run còn mở) và giờ. Bộ lọc All / Active / Failed / Completed. Run trợ lý chưa thuộc Workflow có nút Stop: #pja=stop.','Đề xuất, app chưa có: “Worked against” cùng chip Spec revision của run (domain ghi revision theo Workflow, không theo Activity) và mở đồ thị Workflow từ dòng run thuộc Workflow. App mở trace nếu run có trace, ngược lại mở cuộc trò chuyện nguồn: run lỗi “Verify rollback notes” mở trace timeout, các run còn lại mở trang Chat. Dữ liệu là mẫu.']})[S.proj.tab]},
@@ -3496,11 +3336,7 @@ project:{label:'Project · RushDino',build:project,notes:()=>({overview:['Projec
   'Đề xuất, app chưa có trang này (chỉ có API /api/skills và danh sách chọn skill trong trình sửa Agent): mục Skills nằm dưới Agents ở sidebar, bố cục hai cột như Automations. Trái: bộ lọc All / Built-in / Yours, nút “New skill” (mở chat nổi để nhờ Dino tạo, vì skill được tạo bằng skill-creator), hai nhóm Yours và Built-in; mỗi hàng là một thẻ nền panel có viền mảnh (đang chọn: nền fill, viền đậm hơn) với tên (mono), mô tả một dòng, số tool bên phải và dấu chấm đỏ khi lần chạy eval gần nhất thất bại (nhãn Built-in / Yours đã nằm ở tiêu đề nhóm; teammate đang dùng xem ở “Used by” bên phải).',
   'Phải: tên, mô tả, hành động (skill có sẵn: “Duplicate to edit”; skill của bạn: “Edit”; cả hai có “Ask Dino to improve…”), rồi Tools (allowed-tools), Used by, Evals (số input, lần chạy gần nhất; xem chi tiết ở Experiments) và File, rồi nội dung SKILL.md. Skill có sẵn chỉ đọc; skill của bạn sửa ngay tại chỗ (Cancel / Save, Save có hiệu lực ở tin nhắn kế tiếp của Dino) và có nút Delete (hộp xác nhận). Thanh trên có nút chuyển Grid / List như trang Agents. List: danh sách bên trái và chi tiết bên phải. Grid: thẻ (tên, dòng eval, mô tả hai dòng, số tool, avatar teammate đang dùng) chia theo Yours / Built-in; bấm thẻ mở đúng ngăn chi tiết như ở List (cột phải 420 px, lưới thu về hai cột, thẻ đang chọn có nền fill), nút × đóng ngăn. Hash: #screen=skills, #skv=grid|list, #sko=<tên skill> (mở ngăn chi tiết ở Grid), #st=empty|loading|error. Chưa vẽ: ô tìm kiếm, nhập skill từ file. Dữ liệu là mẫu.']},
  learning:{label:'Learning',build:learning,notes:[
-  'Trang Learning (nằm dưới Brain trong sidebar) theo hướng progressive disclosure: lúc đầu chỉ có tiêu đề “Findings” kèm số lượng, nút “…” và nút chính “Analyze”, một dòng tóm tắt (“4 findings from 9 episodes, 2 Oct 2026 at 18:12”) và danh sách finding thu gọn. Mô tả dài của Analyze nằm trong hint.',
-  'Mỗi finding là một hàng: số lần gặp “3×” ở cột trái (hổ phách khi lặp lại), tiêu đề, đích (“Main instructions: Command approval”), dấu seal khi có thể thành lesson, và chevron. Bấm hàng để mở: lý do (chữ mờ), gợi ý sửa (vạch accent bên trái), loại finding, nút “Approve as shared lesson” và “Evidence (n)”. Mỗi bằng chứng hiện câu trích dẫn, loại nguồn, “Source” và “Open trace”; lớp Source mới hiện ngữ cảnh gốc, cờ bị cắt và provenance (Source, Run, Conversation, Project, Agent, Span, Epoch, SHA-256).',
-  '“Coverage” cạnh dòng tóm tắt mở bảng số liệu (Episodes analyzed/skipped, Candidates rejected, Projects represented, Trace links, Model, Saved). Nút “…” chứa Refresh và mục “Earlier reviews”; khi xem bản cũ có dòng “Viewing an earlier review” với “Show latest”. Bản 29 Sep là ví dụ không có finding.',
-  'Shared lessons thu lại thành “2 shared lessons” (hoặc “No shared lessons yet”), ⓘ giữ chính sách phạm vi và giới hạn trong hint. Mở ra là các hàng: nội dung, “đích, approved ngày” và link Revoke (hộp thoại “Revoke this shared lesson?”, #dlg=revoke:ls1). Approve mở sheet “Approve shared lesson”: sửa nội dung, bộ đếm n/1,600, bằng chứng đầu tiên mở sẵn Source, “Additional evidence”, Cancel và Approve lesson. Mục Learning của project (#pjl=data) dùng cùng hàng finding, không có Approve.',
-  'Hash: #lst=offline|loading|empty|error (cũng nhận #st=loading|empty|error), #lsheet=f-appr, #lopen=f-appr (mở finding), #lev=f-appr (mở finding và bằng chứng), #lcov=1, #lmenu=1, #lls=1 (mở shared lessons), #lsel=rv1. Dữ liệu review, finding và bằng chứng là mẫu.']},
+  'Trang Learning (nằm dưới Brain trong sidebar) hiện trạng thái trống “Nothing learned yet”: Learning review, finding, nút Analyze và shared lesson đã bị gỡ (ADR 0035). Trang sẽ trở thành nhật ký thay đổi của Dreaming; Project overview không còn mục Learning.']},
  machine:{label:'Machine',build:machine,notes:()=>S.mach.tab==='disk'?[
   'Tab Disk Usage dựng lại từ DiskUsageView: thanh quét, breadcrumb (mục hiện tại in đậm), một dòng tóm tắt, thanh phân đoạn rồi danh sách mục lớn nhất trước. Thanh phân đoạn lấy bốn màu series cho bốn mục đầu, phần còn lại và hàng “N smaller items” màu trung tính; màu trùng với thanh nhỏ trên từng hàng. Dữ liệu mẫu theo ảnh chụp của app (502,1 GB đã quét, 85,58 GB chưa thấy, 14 thư mục không truy cập được).',
   'Bấm thư mục để đi sâu, bấm breadcrumb để quay lại. Di chuột vào hàng hiện ba nút Reveal in Finder (khóa trong comp vì trang web không mở được Finder), Ask Agent About This và Move to Trash… (khóa khi DiskTrashPolicy từ chối: chỉ mục trong thư mục home, trừ chính home và ~/Library, và ứng dụng .app nằm trực tiếp trong /Applications mới được chuyển vào Trash). Move to Trash hỏi lại, chuyển vào Trash và tự động kích hoạt quét lại để cập nhật dung lượng; Ask Agent mở chat nổi với câu hỏi đã gửi sẵn. Tooltip: đường dẫn ở hàng thường, “Entries under 1 MB, or beyond the 50 largest” ở hàng gộp.',
@@ -3544,10 +3380,9 @@ new URLSearchParams(location.hash.slice(1)).forEach((v,k)=>{const K=kgS();if(k==
  else if(k==='sheet'&&/^(activity|source)(-(error|empty|loading))?$/.test(v)){const[a,b]=v.split('-');S.chat.sheet=a;S.chat.ssv=b||''}else if(k==='sheet'&&v==='bgwork')S.bgwork=true;else if(k==='bgwork')S.bgwork=v!=='0';else if(k==='bgexpanded')S.bgexpanded=v;else if(k==='xsel'&&CHXE.some(e=>e.id===v))S.chat.xsel=v;else if(k==='cmore')S.chat.more=v!=='0'
  else if(k==='ptab'&&['overview','workflows','specs','library','activity'].includes(v)){S.proj.tab=v==='specs'?'library':v;if(v==='specs')S.proj.lib.f='spec'}else if(k==='lf'&&LFIL.some(f=>f[0]===v))S.proj.lib.f=v;else if(k==='lv'&&['docs','know'].includes(v))S.proj.lib.v=v;else if(k==='pf')S.proj.pf=v;else if(k==='pq')S.proj.pq=v;else if(k==='spec'&&SPC.some(x=>x.slug===v))S.proj.sheet=v;else if(k==='lsel'&&LIBD.some(d=>d.id===v))S.proj.lib.sel=v;else if(k==='lq')S.proj.lib.q=v;else if(k==='af')S.proj.af=v;
  else if(k==='wfunlink'&&WFR[+v])AP.ul=+v;
- else if(k==='pjl'&&['off','loading','none','data','error','analyzing'].includes(v))PJX().ln=v;else if(k==='pjs'&&['settings','link','delete'].includes(v)){const X=PJX();X.sh=v==='delete'?'settings':v;X.del=v==='delete';X.dr=Object.assign({},X.ed)}else if(k==='pjv'&&v==='retired')SPC[1].retired=true;else if(k==='pja'&&v==='stop')PJX().as='stop';else if(k==='pjnf')PJX().nf=v!=='0';
+ else if(k==='pjs'&&['settings','link','delete'].includes(v)){const X=PJX();X.sh=v==='delete'?'settings':v;X.del=v==='delete';X.dr=Object.assign({},X.ed)}else if(k==='pjv'&&v==='retired')SPC[1].retired=true;else if(k==='pja'&&v==='stop')PJX().as='stop';else if(k==='pjnf')PJX().nf=v!=='0';
  else if(k==='sec'&&SSEC.some(x=>x[0]===v))S.set.sec=v;else if(k==='sheet'&&(v==='openrouter'||v==='openrouter-signin'||KEYS[v]||/^oauth-(openai|anthropic)$/.test(v)))S.set.sheet=v;else if(k==='smor'){const R=S.set.router;if(v==='none')R.profiles=[];else if(['live','cached','syncing','error'].includes(v))R.profiles.forEach(p=>{p.source=v;p.synced=v!=='syncing';if(v==='error'){p.models=[];p.message='OpenRouter catalog unavailable; sync will retry automatically.'}});syncConnections()}else if(k==='smorlogin'&&['idle','preparing','waiting','connecting','error','declined','success'].includes(v)){S.set.router.loginFixture=v;S.set.router.loginPhase=v==='success'||v==='declined'?'idle':v;}else if(k==='smfree'&&['new','empty','cached'].includes(v))setOpenRouterFreeFixture(v);else if(k==='smoauthwait')S.set.oauthWaiting=v==='1';else if(k==='smpnet')providerPreview.net=v==='1';else if(k==='smoauth'){v.split(',').forEach(id=>{if(id in S.set.oauth)S.set.oauth[id]=true})}else if(k==='dlg'){const[a,b]=v.split(':');S.dlg={k:a,id:b}}else if(k==='mtab'&&['overview','disk'].includes(v))S.mach.tab=v;else if(k==='mpath')S.mach.path=v.split('/').filter(Boolean);
  else if(k==='mvar'&&['rows','unavail','cleaning','fail'].includes(v))S.mach.var=v;else if(k==='mscan'&&['none','run','err'].includes(v))S.mach.scan=v;
- else if(k==='lst'&&['offline','loading','empty','error'].includes(v))lrS().st=v;else if(k==='lsel'&&LRV.some(r=>r.id===v))lrS().sel=v;else if(k==='lopen'&&lrFind(v))lrS().open[v]=true;else if(k==='lev'&&lrFind(v)){lrS().open[v]=true;lrS().ev[v]=true}else if(k==='lcov')lrS().cov.rv3=v!=='0';else if(k==='lmenu')lrS().menu=v!=='0'?'sys':null;else if(k==='lls')lrS().ls=v!=='0';else if(k==='lsheet'&&lrFind(v)){const L=lrS();L.sheet=v;L.text=lrFind(v).f.fix}
  else if(k==='smsrv')SM.srv=v;else if(k==='smlogin')SM.login=v;else if(k==='smret')smRetSet(v);else if(k==='smerr')SM.err=v!=='0';else if(k==='smtool')SM.tool=v;
  else if(k==='aus'&&AUJ.some(j=>j.id===v))S.auto.sel=v;else if(k==='auf'&&['all','on','off'].includes(v))S.auto.f=v;else if(k==='agate'&&['on','off'].includes(v))S.auto.gate=v;
  else if(k==='esel'&&EXP.some(x=>x.id===v))S.exp.sel=v;else if(k==='eopen'){const[a,b]=v.split(':');S.exp.open[a]=b!=='0'}else if(k==='erun'&&v==='0')S.exp.run=null;else if(k==='esheet'){const[a,b]=v.split(':');if(a==='new')S.exp.sheet={k:'new',name:'',desc:''};else{const x=EXP.find(y=>y.id===S.exp.sel),vv=b&&x.vs.find(z=>z.id===b);S.exp.sheet={k:'var',d:vv?exDraft(vv,vv.used):Object.assign(exDraft(null),{name:'Variant '+(x.vs.length+1)})}}}

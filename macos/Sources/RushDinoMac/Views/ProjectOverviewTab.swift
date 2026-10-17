@@ -70,8 +70,6 @@ struct ProjectOverviewTab: View {
                 ProjectSpecsList(store: store, projectID: project.id)
             }
             .padding(.top, 28)
-            ProjectLearningSection(store: store, projectID: project.id)
-                .padding(.top, 28)
         }
     }
 
