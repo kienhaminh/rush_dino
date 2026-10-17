@@ -509,6 +509,11 @@ versioned envelope and admission path. Per-task Supervisors own Seatbelt
 `sandbox_unavailable`. Domains reach only their task's commands through fd 3,
 without credentials in environment/arguments. See
 [ADR 0006](docs/adr/0006-headless-runtime-and-agent-command-interface.md).
+Operations on RushDino itself (projects and folders, settings, schedules, runs)
+are documented commands in
+[`catalog.json`](crates/common/src/commands/catalog.json); the
+[CLI](crates/cli/src/commands/scoped.rs) and the agent's `command` tool are
+generated from it, so add new operations there.
 
 Command lifecycle changes append cursor-ordered `command_events` in the same
 transaction and project command/script/process/verification Spans; check
