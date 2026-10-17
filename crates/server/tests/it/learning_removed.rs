@@ -8,7 +8,7 @@
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/learning_removed.json` for repeatable API evidence.
 use crate::support::{
-    mock_provider::{setup, Mock},
+    mock_provider::{project_conversation, setup, Mock},
     server::write_artifact,
 };
 use reqwest::{Method, StatusCode};
@@ -75,17 +75,15 @@ async fn learning_routes_and_lessons_are_gone_after_upgrade() {
     seed_legacy_learning(home.path()).await;
     let mock = Mock::new("Verified completion.".to_owned());
     let (api, pool) = setup(home.path(), mock.clone()).await;
+    let (project_id, _) = project_conversation(&api, &pool, "legacy").await;
+    let project_reviews = format!("/api/projects/{project_id}/learning-reviews");
 
     let mut statuses = Vec::new();
     for (method, path, body) in [
         (Method::GET, "/api/learning-reviews", None),
         (Method::POST, "/api/learning-reviews", Some(json!({}))),
-        (Method::GET, "/api/projects/legacy/learning-reviews", None),
-        (
-            Method::POST,
-            "/api/projects/legacy/learning-reviews",
-            Some(json!({})),
-        ),
+        (Method::GET, project_reviews.as_str(), None),
+        (Method::POST, project_reviews.as_str(), Some(json!({}))),
         (Method::GET, "/api/learning-lessons", None),
         (
             Method::POST,
