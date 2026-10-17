@@ -30,6 +30,7 @@ Gaps we shipped with on purpose. Each entry says what is missing, why it matters
 
 ## Agent runs
 
+- **agent-cli still hand-documents older CLI commands.** `crates/common/src/skills/agent-cli/SKILL.md` sends agents to `catalog.list`/`catalog.describe` for `project.*`, but sessions, cron, workflow, agents, skills, config, runs and `projects create|update|delete` stay in a hand-written table until those scopes reach the catalog; it can drift from the CLI.
 - **A streamed turn drops the text the model writes before a tool call.** `stream_reply` in `crates/agent/src/react_loop/model_turn.rs` clears that text when the first tool call arrives (sending `AssistantReset` so the app retracts it) and ignores text after it, so the saved assistant message carrying the tool calls has no content. The blocking path keeps the provider's text. The retraction dates from the first streamed loop (`a436c9f5`); no test or ADR says history should lose the text. Keep it in `response.content` and retract only the display.
 
 ## Providers and auth

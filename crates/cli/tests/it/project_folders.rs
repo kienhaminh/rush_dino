@@ -315,6 +315,24 @@ async fn folders_link_and_unlink_through_the_catalog_from_cli_and_agent() {
     .await;
     evidence.record("P05.own_read", "tool", own.clone());
     assert_eq!(own["status"], "succeeded", "{own}");
+    let seen = agent_call(
+        &http,
+        &requests,
+        bound.clone(),
+        command("project.list", json!({})),
+    )
+    .await;
+    evidence.record("P05.list", "tool", seen.clone());
+    assert_eq!(
+        seen["data"]["items"].as_array().map(Vec::len),
+        Some(1),
+        "{seen}"
+    );
+    assert_eq!(
+        seen["data"]["items"][0]["projectId"],
+        other.as_str(),
+        "{seen}"
+    );
     let widen = agent_call(
         &http,
         &requests,
