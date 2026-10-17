@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 
 use rushdino_agent::{
     danger,
-    observations::{Evidence, NewObservation, ObservationKind, ObservationStore, Provenance},
+    observations::{self, Evidence, NewObservation, ObservationKind, ObservationStore, Provenance},
     InputRequest, InputRequestResult, InputRequestStatus,
 };
 use rushdino_common::{AppError, Result};
@@ -111,12 +111,8 @@ async fn record_rejection(
     if !danger::is_approval(spec) || allowed {
         return Ok(());
     }
-    let project_id: Option<String> =
-        sqlx::query_scalar("SELECT project_id FROM conversations WHERE id=?")
-            .bind(&request.conversation_id)
-            .fetch_optional(state.pool().as_ref())
-            .await?
-            .flatten();
+    let project_id =
+        observations::conversation_scope(state.pool().as_ref(), &request.conversation_id).await?;
     ObservationStore::new(state.pool())
         .append(NewObservation {
             source_id: format!("approval:{}", request.request_id),
