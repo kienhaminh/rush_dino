@@ -166,7 +166,7 @@ evidence. Dreaming replaces the operator-run Learning review and lesson approval
 ```text
 Observations and aging memory since the last checkpoint
   -> group by Issue, target and entity
-  -> propose bounded operations: add, merge, rephrase, retire, flag_conflict
+  -> propose bounded operations from the closed set below
   -> validate structure, meaning, comprehension and affected queries
   -> apply reversible changes (or queue team-wide ones for approval)
   -> measure effect in later dreams; retire or revert
@@ -176,6 +176,44 @@ Each dream works from its checkpoint on what changed, never rewriting a whole
 store. Hand-authored files (SOUL.md, IDENTITY.md, USER.md, AGENTS.md, SKILL.md)
 stay with the user and Main; Dreaming may propose an AGENTS.md edit for approval
 but never writes these files.
+
+### Cleanup
+
+A dream gathers its input: new Observations, records whose evidence changed,
+records due a tier review and Guidance due measurement. It groups them by Issue,
+target and entity, finds duplicates, bundled claims and contradictions within
+each group, and proposes only these operations:
+
+| Operation | When | Result |
+| --- | --- | --- |
+| `add` | Observations support a claim not yet recorded | New record citing those Observations |
+| `merge` | Records state the same claim | One record carrying all their evidence; inputs marked superseded by it |
+| `split` | A record bundles several claims | One record per claim, each with its own evidence |
+| `rephrase` | Wording is unclear, too long or failed the comprehension test | New version; earlier wording stays in history |
+| `retire` | Contradicted by newer evidence, unused, or Guidance with no effect | Inactive; still searchable and restorable |
+| `flag_conflict` | Records disagree and evidence cannot settle it | Both kept; Main asks the user when the conflict next matters |
+| `reclassify` | Usage changed | Moved between short-term and long-term |
+
+Nothing is deleted. Every operation writes new versions linked to its inputs, so
+undo restores the inputs exactly. Records not touched by an operation are never
+rewritten. Each dream applies a bounded number of operations; the rest waits for
+the next dream, so one dream cannot reshape all of Memory.
+
+### Rewriting
+
+Any operation that produces new text (`add`, `merge`, `split`, `rephrase`)
+writes it from the original sources, not from earlier derived text, so wording
+errors never compound into summaries of summaries. The new text:
+
+- states one claim and names its subject; no "it", "they" or "as discussed";
+- keeps every condition, negation, scope and time qualifier from its sources,
+  and keeps the original wording when a shorter form would lose one;
+- uses absolute dates and named Projects, never "yesterday" or "this project";
+- adds nothing its sources do not say, and cites the sources it rests on;
+- for Guidance, follows the fixed form below.
+
+A rewrite that fails the meaning check against its sources is dropped, and the
+existing record stays as it was.
 
 ### Global and Project dreams
 
@@ -190,7 +228,10 @@ checkpoint is skipped, so idle Projects cost nothing. A Project dream may raise 
 turns them into global Memory. The global dream never edits Project documents.
 
 A Project dream reorganizes the RushDino-managed Library (notes, research,
-runbooks) itself, versioned with undo. Files the user authored or that live in
+runbooks) itself, versioned with undo: it merges duplicate notes, splits notes
+that cover several topics, moves them into the Library structure, marks notes
+whose content newer work contradicts as outdated, and updates links to anything
+it moved. Each change is one managed Git commit with the same rewriting rules. Files the user authored or that live in
 the repository — its AGENTS.md, approved Specs, READMEs — only receive proposed
 edits that wait for the user's approval.
 
