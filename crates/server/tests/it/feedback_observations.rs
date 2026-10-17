@@ -6,7 +6,8 @@
 //! - text the user quoted from someone else is stored as the user's own words;
 //! - resending the same feedback appends a second Observation;
 //! - feedback on a Project conversation lands in global scope;
-//! - feedback on a user message, an unknown message or with an empty body is accepted;
+//! - feedback on a user message, an unknown message or with an empty body is accepted, or a
+//!   correction of only quoted text is refused as if no correction was sent;
 //! - a correction is not retrievable by `memory_search` in the same session.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/feedback_observations.json`.
@@ -109,6 +110,19 @@ async fn feedback_is_stored_as_user_observations() {
         assert_eq!(got, status, "{body}: {response}");
         refusals.push(json!({"target": target, "status": got.as_u16()}));
     }
+    // Only quoted text: refused for what it is, not as a missing correction.
+    let (got, response) = api
+        .call(
+            Method::POST,
+            &path,
+            Some(json!({"correction": "> spaces are fine, says Bob"})),
+        )
+        .await;
+    assert_eq!(got, StatusCode::BAD_REQUEST, "{response}");
+    assert!(
+        response.to_string().contains("only quoted text"),
+        "{response}"
+    );
     let (got, _) = api
         .call(Method::POST, &path, Some(json!({"rating": "sideways"})))
         .await;

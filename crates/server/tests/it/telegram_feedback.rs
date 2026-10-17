@@ -1284,7 +1284,10 @@ async fn the_owners_group_corrections_count_and_other_members_do_not() {
         ("user", "correction")
     );
     assert!(rows[0].3.contains("use the staging bucket"), "{rows:?}");
-    assert!(!rows[0].3.contains("sender"), "the Telegram envelope became the user's words");
+    assert!(
+        !rows[0].3.contains("sender"),
+        "the Telegram envelope became the user's words"
+    );
     let judged = asked.lock().unwrap().clone();
     assert_eq!(judged.len(), 2, "{judged:?}");
     assert!(

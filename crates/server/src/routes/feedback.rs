@@ -92,6 +92,11 @@ async fn record(
         (_, Some(own)) => own.clone(),
         (Some(Rating::Up), None) => "The user rated this response 👍.".to_owned(),
         (Some(Rating::Down), None) => "The user rated this response 👎.".to_owned(),
+        (None, None) if correction.is_some() => {
+            return Err(AppError::Validation(
+                "The correction contains only quoted text; add your own words or a rating.".into(),
+            ))
+        }
         (None, None) => {
             return Err(AppError::Validation(
                 "Send a rating (up or down) or a correction.".into(),
