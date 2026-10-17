@@ -334,6 +334,10 @@ impl AgentRuntime {
         Ok(snapshot)
     }
 
+    pub async fn set_summary(&self, run_id: &str, summary: &str) -> Result<()> {
+        self.store.set_summary(run_id, summary).await
+    }
+
     pub async fn mark_completed(&self, run_id: &str, output_text: &str) -> Result<RunSnapshot> {
         let current = self.store.get_run(run_id).await?;
         let snapshot = self

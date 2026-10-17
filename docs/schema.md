@@ -29,6 +29,8 @@ The shared SQLite baseline contains 100 application tables in 20 feature migrati
 
 ## Forward migrations
 
+- [Run summaries](../crates/common/migrations/20261017090000_run_summaries.sql): adds the nullable `runtime_runs.summary`. `POST /api/runs/:id/summary` titles a completed run once, in at most six words in the request's language, with a side model call (`run_title` purpose); later calls return the stored title. Dino's card asks for its three latest completed runs, so runs nobody views cost no call. Run snapshots expose it as `summary`.
+
 - [Panel interaction state](../crates/common/migrations/20261016145000_panel_state.sql): `panel_states` stores the local operator's filter, sort and reviewed controls per message/panel/source hash. Writes compare an expected version; another client's changes return 409 rather than being overwritten. Message deletion cascades to its controls. The immutable OpenUI document remains in `messages.rich_content`: a `json` payload retains legacy formatted-text blocks and an `openuiPanels` extension. Current readers restore the typed block; older servers ignore the extension and still decode the complete text fallback. The public HTTP/WS representation remains `type:openui` with a `panel` document.
 
 - [Task USD budget](../crates/common/migrations/20261016090000_task_budget_usd.sql): added the optional `tasks.budget_usd`, which let the spend ledger deny a priced call once the Task's planner calls and the Workflows of its phases and batches would exceed it (ADR 0030). A Workflow's own budget was stored as `max_cost_usd` in `works.budget_limits_json`. Superseded by the two migrations below.

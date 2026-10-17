@@ -18,6 +18,7 @@ pub enum Purpose {
     TrialJudge,
     LearningReview,
     Drift,
+    RunTitle,
 }
 
 impl Purpose {
@@ -38,6 +39,7 @@ impl Purpose {
             Self::TrialJudge => "trial_judge",
             Self::LearningReview => "learning_review",
             Self::Drift => "drift",
+            Self::RunTitle => "run_title",
         }
     }
 
@@ -51,6 +53,7 @@ impl Purpose {
                 | Self::WebFetch
                 | Self::TrialJudge
                 | Self::LearningReview
+                | Self::RunTitle
         )
     }
 }

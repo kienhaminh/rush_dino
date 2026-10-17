@@ -1,21 +1,44 @@
+import { useRef } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { LottieAvatar } from "../agents/AgentAvatar";
 import mascotAnimation from "../../../../docs/brand/mascot/pocket-rex.lottie.json";
 import { dinoStatus } from "./dinoStatus";
-import type { Conversation } from "./api";
+import { chatApi, chatKeys, type Conversation } from "./api";
 
-/** Dino's profile in the runtime panel: what it is doing now and what it
- * was asked recently. */
+/** Dino's profile in the runtime panel: what it is doing now and short
+ * titles of what it did recently. */
 export function DinoStatusCard({
   conversation,
+  enabled,
 }: {
   conversation?: Conversation;
+  enabled: boolean;
 }) {
   const status = dinoStatus(conversation?.activeRun);
-  const recent =
-    conversation?.messages
-      .filter((message) => message.role === "user" && message.content.trim())
-      .slice(-3)
-      .reverse() ?? [];
+  // Runs whose title failed are not asked again, so a failing model is not
+  // called on every refresh.
+  const untitled = useRef(new Set<string>());
+  const runs = useQuery({
+    queryKey: chatKeys.recentRuns,
+    queryFn: async ({ signal }) => {
+      const { items } = await chatApi.recentRuns(signal);
+      return Promise.all(
+        items.map(async (run) => {
+          if (run.summary || untitled.current.has(run.id)) return run;
+          try {
+            return { ...run, ...(await chatApi.summarizeRun(run.id)) };
+          } catch {
+            untitled.current.add(run.id);
+            return run;
+          }
+        }),
+      );
+    },
+    enabled,
+    refetchInterval: enabled ? 5000 : false,
+    refetchIntervalInBackground: false,
+  });
+  const recent = (runs.data ?? []).filter((run) => run.summary);
   return (
     <section className="dino-card" aria-label="Dino status">
       <div className="dino-card-head">
@@ -35,9 +58,9 @@ export function DinoStatusCard({
         <div className="dino-card-recent">
           <h3>Recent activity</h3>
           <ul>
-            {recent.map((message) => (
-              <li key={message.id} title={message.content}>
-                {message.content}
+            {recent.map((run) => (
+              <li key={run.id} title={run.summary ?? undefined}>
+                {run.summary}
               </li>
             ))}
           </ul>

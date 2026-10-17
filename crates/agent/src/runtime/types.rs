@@ -133,6 +133,9 @@ pub struct RunSnapshot {
     pub parent_run_id: Option<String>,
     #[serde(default)]
     pub parent_title: Option<String>,
+    /// A few words on what the run did, written after it completes.
+    #[serde(default)]
+    pub summary: Option<String>,
     #[serde(default)]
     pub selected_skills: Vec<SelectedSkillProvenance>,
 }

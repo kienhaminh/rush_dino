@@ -101,7 +101,7 @@ export function ChatInspector({
       className="min-h-0 flex-1 overflow-hidden"
       viewportProps={{ "aria-label": "Runtime status sections" }}
     >
-      <DinoStatusCard conversation={conversation} />
+      <DinoStatusCard conversation={conversation} enabled={open} />
       <Accordion
         multiple
         value={expanded}
