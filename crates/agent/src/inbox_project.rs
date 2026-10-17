@@ -291,6 +291,7 @@ impl InboxDispatcher {
         let epoch = if !started
             && old.as_ref().is_some_and(|binding| {
                 crate::system_prompt::needs_main_response_upgrade(&binding.epoch.snapshot.layers)
+                    || crate::system_prompt::needs_safety_upgrade(&binding.epoch.snapshot.layers)
                     || crate::project_context::needs_instruction_upgrade(
                         &binding.epoch.snapshot.layers.project_context,
                     )

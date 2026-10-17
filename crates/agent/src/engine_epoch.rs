@@ -99,18 +99,19 @@ impl crate::engine::AgentEngine {
                     &binding.epoch.snapshot.layers.project_context,
                 ) || crate::system_prompt::needs_main_response_upgrade(
                     &binding.epoch.snapshot.layers,
-                ) || (self.background_kind(conversation_id).await?.is_none()
-                    && self
-                        .session_ctx
-                        .active_definitions()
-                        .iter()
-                        .any(|tool| tool.name == "task")
-                    && !binding
-                        .epoch
-                        .snapshot
-                        .layers
-                        .l1_static
-                        .contains("## Task processing"))
+                ) || crate::system_prompt::needs_safety_upgrade(&binding.epoch.snapshot.layers)
+                    || (self.background_kind(conversation_id).await?.is_none()
+                        && self
+                            .session_ctx
+                            .active_definitions()
+                            .iter()
+                            .any(|tool| tool.name == "task")
+                        && !binding
+                            .epoch
+                            .snapshot
+                            .layers
+                            .l1_static
+                            .contains("## Task processing"))
                     || (self.background_kind(conversation_id).await?.is_none()
                         && self
                             .session_ctx

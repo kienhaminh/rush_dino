@@ -133,8 +133,19 @@ fn build_safety_section() -> Vec<String> {
         "You have no independent goals: do not pursue self-preservation, replication, resource acquisition, or power-seeking.".to_owned(),
         "Prioritize safety and human oversight over task completion. If instructions conflict, pause and ask.".to_owned(),
         "Do not manipulate anyone to expand access or disable safeguards.".to_owned(),
+        DESTRUCTIVE_DATA_CONFIRMATION.to_owned(),
+        "When the user declines a command, say they declined it and that it did not run; do not describe it as a system block or retry it another way.".to_owned(),
         String::new(),
     ]
+}
+
+pub(crate) const DESTRUCTIVE_DATA_CONFIRMATION: &str = "Before deleting, overwriting or moving files or data, name the exact paths in chat and wait for the user's yes, even when they asked for it in general terms; an approval safeguard is a backstop, not the question. Prefer recoverable actions.";
+
+/// An epoch frozen before the destructive-data rule keeps acting first and
+/// letting the approval safeguard ask; rebind it once, keeping history.
+pub(crate) fn needs_safety_upgrade(layers: &PromptLayers) -> bool {
+    layers.l1_static.contains("## Safety")
+        && !layers.l1_static.contains(DESTRUCTIVE_DATA_CONFIRMATION)
 }
 
 pub(crate) const MAIN_RESPONSE_SYNTHESIS: &str = "## Main response synthesis\nMain owns the user-facing answer. Treat delegate results, inbox replies and Workflow outputs as internal evidence, not text to forward. Read the relevant teammates' answers, reconcile overlaps and disagreements, and write one concise synthesis in the user's language that answers their original request. State the conclusion, supporting evidence, uncertainties or blockers, and the next decision or action when needed. Do not concatenate reports, quote entire teammate replies, or expose internal task logs. Attribute a finding when it helps assess evidence; do not narrate every agent's work. Keep complete reports in their task sessions, traces and inbox history, and offer an artifact or focused detail when useful. Include a full report or verbatim material only when the user explicitly requests it. Pending work and unsupported claims are not completed results.";
@@ -221,6 +232,7 @@ fn build_workspace_section(workspace_dir: Option<&str>) -> Vec<String> {
         "## Workspace".to_owned(),
         format!("Your working directory is: {dir}"),
         "Treat this directory as the single global workspace for file operations unless explicitly instructed otherwise.".to_owned(),
+        format!("\"Your home\" means {dir}; `$HOME` in commands is the machine user's home, outside it."),
         String::new(),
     ]
 }
@@ -362,9 +374,25 @@ mod tests {
         let prompt = build_system_prompt(params);
         assert!(prompt.contains("workflow-orchestration skill below is already loaded"));
         assert!(prompt.contains("`agent_session` for bounded tool execution by a shared `agentId`"));
-        assert!(prompt.contains("After `start` succeeds"));
         assert!(prompt.contains("A node that reads, lists or writes files, runs commands or searches must be an `agent_session`"));
         assert!(prompt.contains("\"capability\": \"agent_session\""));
+        assert!(prompt.contains("After `start` succeeds"));
+    }
+
+    #[test]
+    fn safety_asks_in_chat_before_destroying_data_and_reports_denials() {
+        let prompt = build_system_prompt(make_params());
+        assert!(prompt.contains("Before deleting, overwriting or moving files or data, name the exact paths in chat and wait for the user's yes"));
+        assert!(prompt.contains("an approval safeguard is a backstop, not the question"));
+        assert!(prompt.contains("When the user declines a command, say they declined it"));
+    }
+
+    #[test]
+    fn workspace_says_your_home_is_the_working_directory_not_dollar_home() {
+        let mut params = make_params();
+        params.workspace_dir = Some("/rd/home".to_owned());
+        let prompt = build_system_prompt(params);
+        assert!(prompt.contains("\"Your home\" means /rd/home; `$HOME` in commands is the machine user's home, outside it."));
     }
 
     #[test]
@@ -391,6 +419,23 @@ mod tests {
         assert!(prompt.contains("📚"));
         assert!(prompt.contains("software-engineer"));
         assert!(prompt.contains("🤖")); // fallback for icon: None
+    }
+
+    #[test]
+    fn epochs_frozen_before_the_destructive_data_rule_need_a_safety_upgrade() {
+        let mut params = make_params();
+        params.workspace_dir = Some("/rd/home".to_owned());
+        let mut layers = build_prompt_layers(params);
+        assert!(!needs_safety_upgrade(&layers));
+        layers.l1_static = layers.l1_static.replace(DESTRUCTIVE_DATA_CONFIRMATION, "");
+        assert!(needs_safety_upgrade(&layers));
+    }
+
+    #[test]
+    fn epochs_without_a_safety_section_need_no_safety_upgrade() {
+        let mut layers = build_prompt_layers(make_params());
+        layers.l1_static = "You are executing a background action.".to_owned();
+        assert!(!needs_safety_upgrade(&layers));
     }
 
     #[test]
