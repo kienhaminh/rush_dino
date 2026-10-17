@@ -162,7 +162,14 @@ The user and agent environment in which information applies, including its Proje
 The short-term Memory supplied for the current conversation scope, retained until compaction or reset; global Memory is always included and Project Memory follows the active or requested Project (planned).
 
 **Dreaming**:
-Periodic overnight organization and streamlining of Memory and its short-term or long-term classification, preserving evidence and history; its changes are evaluated and traceable to later feedback (planned).
+Periodic overnight or idle background pass, the only writer of derived Memory and Guidance items: it distills Observations, organizes Memory and its short-term or long-term classification, preserves evidence and history, and measures, retires or reverts its own changes (planned).
+
+**Observation**:
+An immutable, append-only record of what an agent noticed, a user's feedback or correction, or a finished trace, linked to its evidence; foreground work writes only Observations (planned).
+
+**Guidance item**:
+One learned instruction in the form "when ‹condition›, ‹action›" with a target, evidence and Issue, written and measured by Dreaming within a shared prompt budget; replaces Learning lessons (planned).
+_Avoid_: Lesson (for the planned model)
 
 ### Quality and improvement
 
