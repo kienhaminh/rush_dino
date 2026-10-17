@@ -1,6 +1,6 @@
 # Database schema
 
-The shared SQLite baseline contains 100 application tables in 20 feature migrations. Forward migrations rename Workflow metadata, remove Library pinning, add a derived message search index, compact message presentation payloads, remove the resource-budget tables, add panel interaction state and remove Learning reviews and lessons; the current schema has 110 application tables, excluding SQLite-managed FTS shadow tables. SQLx applies the flat migration directory in timestamp order. Each file owns the feature's tables, indexes, triggers, views and seed rows.
+The shared SQLite baseline contains 100 application tables in 20 feature migrations. Forward migrations rename Workflow metadata, remove Library pinning, add a derived message search index, compact message presentation payloads, remove the resource-budget tables, add panel interaction state, remove Learning reviews and lessons and add Observations; the current schema has 111 application tables, excluding SQLite-managed FTS shadow tables. SQLx applies the flat migration directory in timestamp order. Each file owns the feature's tables, indexes, triggers, views and seed rows.
 
 [`db::open_and_migrate`](../crates/common/src/db.rs) creates or resumes the baseline. Databases older than its first version are backed up and rebuilt; unknown versions at or after it fail validation without a reset.
 
@@ -28,6 +28,8 @@ The shared SQLite baseline contains 100 application tables in 20 feature migrati
 | [telegram](../crates/common/migrations/20261005151819_telegram.sql) | `telegram_bot_state`, `telegram_runtime_status`, `telegram_chat_bindings`, `telegram_updates`, `telegram_outbox`, `telegram_group_bindings`, `telegram_pairing_sessions`, `telegram_paired_users`, `telegram_connection_events` | [telegram](../crates/server/src/telegram) |
 
 ## Forward migrations
+
+- [Observations](../crates/common/migrations/20261018100000_observations.sql): `observations` holds append-only Observations (ADR 0035): scope (`project_id`, NULL for global), provenance (`user`, `system`, `agent`, `third_party`), kind, optional signal, content, evidence references as JSON, and a monotonic `sequence` a dream checkpoint can resume after. `source_id` is unique, so reprocessing a source adds nothing. Triggers refuse every update and delete. `project_id` has no foreign key: deleting a Project neither deletes its Observations nor makes them global. [observations.rs](../crates/agent/src/observations.rs) owns reads and writes; `memory_write` appends and `memory_search` reads them.
 
 - [Remove Learning](../crates/common/migrations/20261018090000_remove_learning.sql): drops `learning_lessons`, `learning_issue_occurrences` and `learning_reviews`, deletes `issues` rows of kind `learning_review` and drops their `idx_global_learning_issue_key` index (ADR 0035). Nothing is migrated: lessons, reviews and their history are removed. `spec_drift` Issues are unchanged and still protect the Epochs they cite. Frozen Epochs keep their stored JSON: decoding ignores an old `learning` or `team_learning` layer. Team agent prompts in `agents_json` carried the lesson section too, so conversations bound to such an Epoch are unbound from `conversation_epochs` and capture a clean Epoch on their next turn; the Epoch rows and `conversation_epoch_history` are kept. Unfinished Workflow runs bound to such an Epoch in `workflow_run_epochs` are unbound too and bind a clean Epoch when their next node launches; completed, failed and cancelled runs keep their row. A rebound run uses the current team prompts and tools, not the roster captured at admission, so a node whose agent was renamed or removed since then fails to launch. The migration keeps the Epoch rows themselves.
 
@@ -76,7 +78,7 @@ The controller runs generated graphs through the existing dispatcher, with a pha
 
 ## Usage audit
 
-The table audit follows production SQL readers and writers to registered routes, CLI commands, agent tools, engine execution, startup recovery and background jobs. Trigger writes, foreign keys, FTS and configured features are included. The earlier audit covered 112 tables; `panel_states` adds a production reader/writer in the authenticated panel API and cascades on message deletion, and the three Learning tables are dropped.
+The table audit follows production SQL readers and writers to registered routes, CLI commands, agent tools, engine execution, startup recovery and background jobs. Trigger writes, foreign keys, FTS and configured features are included. The earlier audit covered 112 tables; `panel_states` adds a production reader/writer in the authenticated panel API and cascades on message deletion, the three Learning tables are dropped, and `observations` has a production writer (`memory_write`) and reader (`memory_search`).
 
 - `command_events` is appended by command lifecycle triggers and read by the command event feed.
 - `telegram_connection_events` is appended when Telegram runtime state changes and read by channel metrics.

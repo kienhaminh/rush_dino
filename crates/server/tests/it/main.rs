@@ -43,6 +43,7 @@ mod loop_stall;
 mod mcp_rediscovery;
 mod mcp_tool_failures;
 mod mcp_tools_epoch;
+mod memory_observations;
 mod metrics;
 mod metrics_bottlenecks;
 mod metrics_compare;

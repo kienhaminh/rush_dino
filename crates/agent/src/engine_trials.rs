@@ -18,6 +18,7 @@ use crate::{
         trial_tools::{trial_tools, ConfinedShell, TrialEnv, WebCache},
         workspace_limits, Trial, TrialDir, TrialHome, TrialInput, TrialStore, VariantView,
     },
+    observations::ObservationStore,
     react_loop::run_react_loop,
     tool_registry::Tool,
     tools::bash::{with_tool_execution_context, ToolExecutionContext},
@@ -368,8 +369,16 @@ impl crate::engine::AgentEngine {
             ),
         };
         let tools: [Arc<dyn Tool>; 5] = [
-            Arc::new(MemoryWriteTool::new(home.memory.clone(), None)),
-            Arc::new(MemorySearchTool::new(home.memory.clone(), self.jev.clone())),
+            Arc::new(MemoryWriteTool::new(
+                home.memory.clone(),
+                ObservationStore::new(home.pool.clone()),
+                None,
+            )),
+            Arc::new(MemorySearchTool::new(
+                home.memory.clone(),
+                ObservationStore::new(home.pool.clone()),
+                self.jev.clone(),
+            )),
             Arc::new(cron_list_tool(home.cron.clone())),
             Arc::new(cron_manage_tool(
                 home.cron.clone(),

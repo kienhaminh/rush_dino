@@ -10,9 +10,9 @@
 //!   BOOTSTRAP.md, and includes shared MEMORY.md and daily memory;
 //! - group tools are limited to conversation_history, memory_search,
 //!   memory_write, and enabled knowledge_graph, with no general file or action
-//!   tools; memory writes are confined to shared memory and daily notes;
+//!   tools; memory writes only append global Observations and cannot target files;
 //! - a shared note written in topic A is searchable from topic B and desktop,
-//!   and appears in the desktop's shared-memory view;
+//!   and is stored as one global `agent` Observation;
 //! - group agents can query the global knowledge graph, passive accepted group
 //!   text contributes source evidence when graph extraction is enabled, and
 //!   prompt-injection text does not contribute facts;
@@ -349,16 +349,22 @@ fn requested_memory_write_file(messages: &[Value], file: &str) -> bool {
 
 fn has_memory_search_result(messages: &[Value], marker: &str) -> bool {
     tool_outputs(messages).into_iter().any(|output| {
-        serde_json::from_str::<Value>(output)
-            .ok()
-            .and_then(|result| result["results"].as_array().cloned())
-            .is_some_and(|results| {
-                results.iter().any(|result| {
-                    result["snippet"]
-                        .as_str()
-                        .is_some_and(|snippet| snippet.contains(marker))
-                })
-            })
+        let Ok(result) = serde_json::from_str::<Value>(output) else {
+            return false;
+        };
+        let snippets = result["results"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|hit| hit["snippet"].as_str());
+        let observations = result["observations"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|hit| hit["content"].as_str());
+        snippets
+            .chain(observations)
+            .any(|text| text.contains(marker))
     })
 }
 
@@ -504,8 +510,7 @@ async fn recorded_completions(
             tool_call(
                 "memory_write",
                 json!({
-                    "content": format!("{GROUP_SHARED_MEMORY_WRITE_MARKER} durable note from topic A"),
-                    "daily": true
+                    "content": format!("{GROUP_SHARED_MEMORY_WRITE_MARKER} durable note from topic A")
                 }),
             )
         } else {
@@ -1487,17 +1492,14 @@ async fn telegram_groups_isolate_topics_privacy_and_group_delivery() {
         user_message_count(&memory_write_detail, "GROUP_MEMORY_WRITE_MARKER"),
         1
     );
-    let shared_memory_state = server.api.get("/api/system/soul-memory").await;
-    let shared_memory_read_visible =
-        shared_memory_state["dailyFiles"]
-            .as_array()
-            .is_some_and(|files| {
-                files.iter().any(|file| {
-                    file["content"]
-                        .as_str()
-                        .is_some_and(|content| content.contains(GROUP_SHARED_MEMORY_WRITE_MARKER))
-                })
-            });
+    let shared_observations: Vec<(Option<String>, String)> = sqlx::query_as(
+        "SELECT project_id,provenance FROM observations WHERE instr(content, ?1) > 0",
+    )
+    .bind(GROUP_SHARED_MEMORY_WRITE_MARKER)
+    .fetch_all(&db)
+    .await
+    .expect("shared Observations");
+    let shared_memory_read_visible = shared_observations == [(None, "agent".to_owned())];
     assert!(shared_memory_read_visible);
 
     telegram.push_update(group_update(
@@ -1589,9 +1591,15 @@ async fn telegram_groups_isolate_topics_privacy_and_group_delivery() {
             request["messages"].as_array().is_some_and(|messages| {
                 requested_memory_write_file(messages, &traversal_path)
                     && requested_memory_write_file(messages, "USER.md")
-                    && tool_outputs(messages).iter().filter(|output| {
-                        output.contains("group memory writes are limited to shared MEMORY.md and daily notes")
-                    }).count() >= 2
+                    && tool_outputs(messages)
+                        .iter()
+                        .filter(|output| {
+                            output.contains(
+                                "group memory writes can only append Observations to shared memory",
+                            )
+                        })
+                        .count()
+                        >= 2
             })
         })
         .expect("group memory_write should reject arbitrary paths and owner preference files");

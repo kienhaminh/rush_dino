@@ -203,33 +203,6 @@ impl MemoryManager {
         Ok(path)
     }
 
-    pub fn write_memory(&self, content: &str, daily: bool) -> Result<PathBuf> {
-        let path = if daily {
-            let today = Utc::now().date_naive();
-            self.root
-                .join("memory")
-                .join("daily")
-                .join(format!("{today}.md"))
-        } else {
-            self.canonical_memory_path()
-        };
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        if daily {
-            // Append to daily notes so multiple writes accumulate rather than overwrite.
-            use std::io::Write;
-            let mut file = fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&path)?;
-            file.write_all(content.as_bytes())?;
-        } else {
-            fs::write(&path, content)?;
-        }
-        Ok(path)
-    }
-
     fn canonical_memory_path(&self) -> PathBuf {
         self.root.join("MEMORY.md")
     }
@@ -302,23 +275,6 @@ mod tests {
 
     fn temp_root() -> PathBuf {
         std::env::temp_dir().join(format!("rushdino-memory-{}", uuid::Uuid::new_v4()))
-    }
-
-    #[test]
-    fn write_memory_daily_appends_not_overwrites() {
-        let dir = tempfile::tempdir().unwrap();
-        let mm = MemoryManager::new(dir.path().to_owned());
-        mm.write_memory("first\n", true).unwrap();
-        mm.write_memory("second\n", true).unwrap();
-        let today = chrono::Utc::now().date_naive();
-        let path = dir
-            .path()
-            .join("memory")
-            .join("daily")
-            .join(format!("{today}.md"));
-        let content = std::fs::read_to_string(&path).unwrap();
-        assert!(content.contains("first"));
-        assert!(content.contains("second"));
     }
 
     #[test]

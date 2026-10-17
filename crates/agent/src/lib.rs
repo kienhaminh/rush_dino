@@ -47,6 +47,7 @@ pub mod library;
 pub mod memory;
 pub mod memory_bootstrap;
 pub mod model_choice;
+pub mod observations;
 mod project_checkpoint;
 mod project_context;
 pub mod project_requests;

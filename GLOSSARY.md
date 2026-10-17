@@ -171,7 +171,7 @@ An explicit user instruction or correction that reaches briefs and Main's contex
 A Project whose dream raises no Observations about the user to global Memory (planned).
 
 **Observation**:
-An immutable, append-only record of what an agent noticed, a user's feedback or correction, or a finished trace, linked to its evidence; foreground work writes only Observations (planned).
+An immutable, append-only record of what an agent noticed, a user's feedback or correction, or a finished trace, linked to its evidence and its provenance by speaker; foreground work writes only Observations. `memory_write` appends one; Dreaming, which consolidates them, is planned.
 
 **Guidance item**:
 One learned instruction in the form "when ‹condition›, ‹action›" with a target, evidence and Issue, written and measured by Dreaming within a shared prompt budget; replaces Learning lessons, which have been removed (planned).

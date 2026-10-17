@@ -6,7 +6,7 @@
 //! - on macOS the fork is an APFS clone and `bash` writes inside the copy but
 //!   is denied in `$HOME` and `/tmp`; elsewhere the fork is a Git worktree
 //!   and `bash` is blocked;
-//!   `memory_write` lands in the Trial home, where `memory_search` finds it;
+//!   `memory_write` appends its Observation in the Trial home, where `memory_search` finds it;
 //! - applying Trial B writes exactly B's changes; a file the operator edited
 //!   during the Trial is a conflict and keeps the operator's content; a second
 //!   apply changes nothing;
@@ -406,12 +406,21 @@ async fn trials_fork_capture_apply_and_clean_up() {
     let _ = std::fs::remove_file(&home_probe);
     let _ = std::fs::remove_file(&tmp_probe);
     assert_eq!(escaped, (false, false), "bash wrote outside the copy");
-    let trial_home = home.path().join("trials").join(id_a).join("home");
     assert!(
         results_a
             .iter()
-            .any(|r| r.starts_with("written: ") && r.contains(trial_home.to_str().unwrap())),
+            .any(|r| r.starts_with("Recorded Observation")),
         "{results_a:?}"
+    );
+    let live_observations: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM observations WHERE instr(content, ?1) > 0")
+            .bind(&probe)
+            .fetch_one(&support::server::open_db(home.path()).await)
+            .await
+            .expect("live Observations");
+    assert_eq!(
+        live_observations, 0,
+        "the Trial's note reached the live home"
     );
     assert!(
         results_a

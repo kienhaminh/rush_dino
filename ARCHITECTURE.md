@@ -430,8 +430,12 @@ profile/model at creation; an unavailable bound provider fails with
 Main loads `BOOTSTRAP.md` initially or `AGENTS.md`, plus `SOUL.md`, `IDENTITY.md`
 and `USER.md`. Its prompt persists across turns/restarts and refreshes for the
 next turn after successful compaction or context reset
-([ADR 0005](docs/adr/0005-cache-stable-prompts-and-epoch-updates.md)). Memory
-tools read current `MEMORY.md` and daily notes independently and write those files.
+([ADR 0005](docs/adr/0005-cache-stable-prompts-and-epoch-updates.md)). `memory_search`
+reads current `MEMORY.md`, daily notes and the unconsolidated Observations of the
+turn's scope. `memory_write` appends one Observation
+([ADR 0035](docs/adr/0035-dreaming-is-the-single-memory-writer.md),
+[`observations`](crates/agent/src/observations.rs)); only Main may pass `file:`,
+for `SOUL.md` and `IDENTITY.md`.
 
 PMs and specialists receive their own prompt, workspace and task log rather
 than Main's identity files, and report through Main or their PM.

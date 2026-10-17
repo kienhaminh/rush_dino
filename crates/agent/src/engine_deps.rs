@@ -281,8 +281,17 @@ pub fn build_engine_deps(
             (*pool_c).clone(),
             home_c.clone(),
         ))));
-        r.register(MemorySearchTool::new(memory_c.clone(), jev_c));
-        r.register(MemoryWriteTool::new(memory_c, graph_c.clone()));
+        let observations = crate::observations::ObservationStore::new(pool_c.clone());
+        r.register(MemorySearchTool::new(
+            memory_c.clone(),
+            observations.clone(),
+            jev_c,
+        ));
+        r.register(MemoryWriteTool::new(
+            memory_c,
+            observations,
+            graph_c.clone(),
+        ));
         r.register(WorkflowTool::new(system_broker_c.clone()));
         r.register(TaskTool::new(system_broker_c.clone()));
         r.register(CodingAgentTool::new(guard.clone()));

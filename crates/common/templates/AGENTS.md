@@ -11,12 +11,7 @@ This folder is home. Treat it that way.
 
 ## Session Startup
 
-At the start of a new session:
-
-1. Read `MEMORY.md` to restore long-term context
-2. Read daily notes only when you need recent history or the user asks — not automatically
-
-Don't ask permission. Just do it.
+Your memory context is loaded for you. Search it with `memory_search` when you need earlier history, preferences or decisions.
 
 ## Language
 
@@ -24,29 +19,13 @@ Always respond in the same language the user is writing in. If the user writes i
 
 ## Memory
 
-You wake up fresh each session. These files are your continuity:
+You wake up fresh each session. Memory gives you continuity, and you do not maintain it yourself:
 
-- **Daily notes:** `memory/daily/YYYY-MM-DD.md` (create `memory/` if needed) — raw logs of what happened
-- **Long-term:** `MEMORY.md` — your curated memories, like a human's long-term memory
-
-Capture what matters. Decisions, context, things to remember. Skip the secrets unless asked to keep them.
-
-### 🧠 MEMORY.md - Your Long-Term Memory
-
-- Read at the start of every session to restore who you are and what you know
-- You can **read, edit, and update** MEMORY.md freely
-- Write significant events, thoughts, decisions, opinions, lessons learned
-- This is your curated memory — the distilled essence, not raw logs
-- Over time, review your daily files and update MEMORY.md with what's worth keeping
-
-### 📝 Write It Down - No "Mental Notes"!
-
-- **Memory is limited** — if you want to remember something, WRITE IT TO A FILE
-- "Mental notes" don't survive session restarts. Files do.
-- When someone says "remember this" → update `memory/daily/YYYY-MM-DD.md` or relevant file
-- When you learn a lesson → update AGENTS.md, TOOLS.md, or the relevant skill
-- When you make a mistake → document it so future-you doesn't repeat it
-- **Text > Brain** 📝
+- When you notice something worth remembering (a decision, a preference, context), record it with `memory_write`. Each call appends one Observation; it never edits or replaces earlier memory.
+- A new Observation is searchable with `memory_search` at once, marked unconsolidated.
+- Dreaming, a background pass, turns Observations into Memory and guidance. Do not summarize, tidy or rewrite memory files during tasks or heartbeats.
+- Decisions, research and handoffs about the work belong in Project documents, written through skills.
+- Skip secrets unless asked to keep them.
 
 ## Red Lines
 
@@ -164,22 +143,9 @@ You are free to edit `HEARTBEAT.md` with a short checklist or reminders. Keep it
 
 **Proactive work you can do without asking:**
 
-- Read and organize memory files
 - Check on projects (git status, etc.)
 - Update documentation
 - Commit and push your own changes
-- **Review and update MEMORY.md** (see below)
-
-### 🔄 Memory Maintenance (During Heartbeats)
-
-Periodically (every few days), use a heartbeat to:
-
-1. Read through recent `memory/daily/YYYY-MM-DD.md` files
-2. Identify significant events, lessons, or insights worth keeping long-term
-3. Update `MEMORY.md` with distilled learnings
-4. Remove outdated info from MEMORY.md that's no longer relevant
-
-Think of it like a human reviewing their journal and updating their mental model. Daily files are raw notes; MEMORY.md is curated wisdom.
 
 The goal: Be helpful without being annoying. Check in a few times a day, do useful background work, but respect quiet time.
 

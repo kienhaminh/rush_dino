@@ -215,8 +215,8 @@ async fn mock_completions(State(mock): State<Mock>, Json(body): Json<Value>) -> 
             "chat",
             String::new(),
             Some((
-                "memory_write",
-                json!({"file": "USER.md", "content": format!("{PREFERENCE_MARKER}: likes terse answers.")}),
+                "write",
+                json!({"path": "USER.md", "content": format!("{PREFERENCE_MARKER}: likes terse answers.")}),
             )),
         )
     } else if last["role"] == "user" && last_user == "read large file" {

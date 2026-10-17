@@ -1,0 +1,277 @@
+//! Observations: immutable, append-only records of what foreground work noticed (ADR 0035).
+//! A record's scope is its Project, or global when `project_id` is `None`. Appending is
+//! idempotent on `source_id`: reprocessing a source returns the record it already produced.
+//! No dream has consolidated anything yet, so every record counts as unconsolidated.
+
+use std::sync::Arc;
+
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
+use uuid::Uuid;
+
+use rushdino_common::{AppError, Result};
+
+/// Who said it, by speaker rather than channel. Only `User` and `System` may support Guidance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Provenance {
+    User,
+    System,
+    Agent,
+    ThirdParty,
+}
+
+impl Provenance {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::System => "system",
+            Self::Agent => "agent",
+            Self::ThirdParty => "third_party",
+        }
+    }
+
+    fn parse(value: &str) -> Result<Self> {
+        Ok(match value {
+            "user" => Self::User,
+            "system" => Self::System,
+            "agent" => Self::Agent,
+            "third_party" => Self::ThirdParty,
+            other => return Err(AppError::Agent(format!("unknown provenance {other}"))),
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ObservationKind {
+    Feedback,
+    Correction,
+    Trace,
+    AgentNote,
+    QuestionAnswer,
+    Rejection,
+}
+
+impl ObservationKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Feedback => "feedback",
+            Self::Correction => "correction",
+            Self::Trace => "trace",
+            Self::AgentNote => "agent_note",
+            Self::QuestionAnswer => "question_answer",
+            Self::Rejection => "rejection",
+        }
+    }
+
+    fn parse(value: &str) -> Result<Self> {
+        Ok(match value {
+            "feedback" => Self::Feedback,
+            "correction" => Self::Correction,
+            "trace" => Self::Trace,
+            "agent_note" => Self::AgentNote,
+            "question_answer" => Self::QuestionAnswer,
+            "rejection" => Self::Rejection,
+            other => return Err(AppError::Agent(format!("unknown observation kind {other}"))),
+        })
+    }
+}
+
+/// References to the sources an Observation rests on.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Evidence {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_call_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub span_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub document_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    /// Text the speaker quoted from someone else; it keeps `third_party` provenance.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub third_party_quotes: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewObservation {
+    pub source_id: String,
+    pub project_id: Option<String>,
+    pub provenance: Provenance,
+    pub kind: ObservationKind,
+    pub signal: Option<String>,
+    pub content: String,
+    pub evidence: Evidence,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Observation {
+    pub id: String,
+    pub sequence: i64,
+    pub source_id: String,
+    pub project_id: Option<String>,
+    pub provenance: Provenance,
+    pub kind: ObservationKind,
+    pub signal: Option<String>,
+    pub content: String,
+    pub evidence: Evidence,
+    pub created_at: String,
+}
+
+const COLUMNS: &str =
+    "id,sequence,source_id,project_id,provenance,kind,signal,content,evidence_json,created_at";
+const SEARCH_CANDIDATES: i64 = 200;
+
+#[derive(Clone)]
+pub struct ObservationStore {
+    pool: Arc<SqlitePool>,
+}
+
+impl ObservationStore {
+    pub fn new(pool: Arc<SqlitePool>) -> Self {
+        Self { pool }
+    }
+
+    /// Appends `observation`, or returns the record its `source_id` already produced.
+    pub async fn append(&self, observation: NewObservation) -> Result<Observation> {
+        let evidence = serde_json::to_string(&observation.evidence)
+            .map_err(|error| AppError::Agent(error.to_string()))?;
+        sqlx::query(
+            "INSERT OR IGNORE INTO observations \
+             (id,source_id,project_id,provenance,kind,signal,content,evidence_json,created_at) \
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+        )
+        .bind(Uuid::new_v4().to_string())
+        .bind(&observation.source_id)
+        .bind(&observation.project_id)
+        .bind(observation.provenance.as_str())
+        .bind(observation.kind.as_str())
+        .bind(&observation.signal)
+        .bind(&observation.content)
+        .bind(evidence)
+        .bind(Utc::now().to_rfc3339())
+        .execute(self.pool.as_ref())
+        .await?;
+        let row = sqlx::query(&format!(
+            "SELECT {COLUMNS} FROM observations WHERE source_id=?1"
+        ))
+        .bind(&observation.source_id)
+        .fetch_one(self.pool.as_ref())
+        .await?;
+        map_row(&row)
+    }
+
+    /// Records of one scope appended after `after_sequence`, oldest first.
+    pub async fn list_since(
+        &self,
+        project_id: Option<&str>,
+        after_sequence: i64,
+        limit: i64,
+    ) -> Result<Vec<Observation>> {
+        sqlx::query(&format!(
+            "SELECT {COLUMNS} FROM observations \
+             WHERE project_id IS ?1 AND sequence > ?2 ORDER BY sequence LIMIT ?3"
+        ))
+        .bind(project_id)
+        .bind(after_sequence)
+        .bind(limit)
+        .fetch_all(self.pool.as_ref())
+        .await?
+        .iter()
+        .map(map_row)
+        .collect()
+    }
+
+    /// Unconsolidated records of one scope sharing a query term, most matching terms first.
+    pub async fn search_unconsolidated(
+        &self,
+        project_id: Option<&str>,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<Observation>> {
+        let terms = search_terms(query);
+        if terms.is_empty() {
+            return Ok(Vec::new());
+        }
+        let matches = vec!["instr(lower(content), ?) > 0"; terms.len()].join(" OR ");
+        let sql = format!(
+            "SELECT {COLUMNS} FROM observations WHERE project_id IS ? AND ({matches}) \
+             ORDER BY sequence DESC LIMIT ?"
+        );
+        let mut statement = sqlx::query(&sql).bind(project_id);
+        for term in &terms {
+            statement = statement.bind(term);
+        }
+        let rows = statement
+            .bind(SEARCH_CANDIDATES)
+            .fetch_all(self.pool.as_ref())
+            .await?;
+        let mut scored: Vec<(usize, Observation)> = rows
+            .iter()
+            .map(map_row)
+            .collect::<Result<Vec<_>>>()?
+            .into_iter()
+            .map(|observation| {
+                let content = observation.content.to_lowercase();
+                let score = terms
+                    .iter()
+                    .filter(|term| content.contains(term.as_str()))
+                    .count();
+                (score, observation)
+            })
+            .collect();
+        scored.sort_by(|left, right| {
+            right
+                .0
+                .cmp(&left.0)
+                .then(right.1.sequence.cmp(&left.1.sequence))
+        });
+        Ok(scored
+            .into_iter()
+            .take(limit)
+            .map(|(_, observation)| observation)
+            .collect())
+    }
+}
+
+fn search_terms(query: &str) -> Vec<String> {
+    let mut terms: Vec<String> = query
+        .to_lowercase()
+        .split(|ch: char| !ch.is_alphanumeric())
+        .filter(|term| term.chars().count() >= 3)
+        .map(str::to_owned)
+        .collect();
+    terms.sort();
+    terms.dedup();
+    terms
+}
+
+fn map_row(row: &SqliteRow) -> Result<Observation> {
+    let evidence: String = row.try_get("evidence_json")?;
+    Ok(Observation {
+        id: row.try_get("id")?,
+        sequence: row.try_get("sequence")?,
+        source_id: row.try_get("source_id")?,
+        project_id: row.try_get("project_id")?,
+        provenance: Provenance::parse(row.try_get::<&str, _>("provenance")?)?,
+        kind: ObservationKind::parse(row.try_get::<&str, _>("kind")?)?,
+        signal: row.try_get("signal")?,
+        content: row.try_get("content")?,
+        evidence: serde_json::from_str(&evidence).unwrap_or_default(),
+        created_at: row.try_get("created_at")?,
+    })
+}
+
+#[cfg(test)]
+#[path = "observations_tests.rs"]
+mod tests;

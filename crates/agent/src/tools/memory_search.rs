@@ -11,6 +11,8 @@ use serde_json::{json, Value};
 use rushdino_common::{jev::JevClient, AppError, Result};
 
 use crate::memory::MemoryManager;
+use crate::observations::ObservationStore;
+use crate::project_scope;
 use crate::tool_registry::Tool;
 
 const DEFAULT_MAX_RESULTS: usize = 10;
@@ -18,12 +20,43 @@ const SNIPPET_CONTEXT_LINES: usize = 2;
 
 pub struct MemorySearchTool {
     memory: Arc<MemoryManager>,
+    observations: ObservationStore,
     jev: Option<Arc<JevClient>>,
 }
 
 impl MemorySearchTool {
-    pub fn new(memory: Arc<MemoryManager>, jev: Option<Arc<JevClient>>) -> Self {
-        Self { memory, jev }
+    pub fn new(
+        memory: Arc<MemoryManager>,
+        observations: ObservationStore,
+        jev: Option<Arc<JevClient>>,
+    ) -> Self {
+        Self {
+            memory,
+            observations,
+            jev,
+        }
+    }
+
+    /// Unconsolidated Observations of the running turn's scope that share a query term.
+    async fn observations(&self, query: &str, limit: usize) -> Result<Vec<Value>> {
+        let scope = project_scope::current();
+        let project_id = scope.as_ref().and_then(|scope| scope.project_id());
+        Ok(self
+            .observations
+            .search_unconsolidated(project_id, query, limit)
+            .await?
+            .into_iter()
+            .map(|observation| {
+                json!({
+                    "id": observation.id,
+                    "content": observation.content,
+                    "provenance": observation.provenance,
+                    "kind": observation.kind,
+                    "createdAt": observation.created_at,
+                    "unconsolidated": true
+                })
+            })
+            .collect())
     }
 }
 
@@ -88,7 +121,7 @@ impl Tool for MemorySearchTool {
     }
 
     fn description(&self) -> &str {
-        "Search root MEMORY.md and memory/daily/*.md files for relevant snippets before answering questions about prior work, decisions, preferences, or todos. Returns top matching excerpts with file path and line number."
+        "Search memory before answering questions about prior work, decisions, preferences, or todos. Returns matching excerpts of MEMORY.md and memory/daily/*.md with file path and line number, and matching unconsolidated Observations recorded with memory_write."
     }
 
     fn parameters(&self) -> Value {
@@ -121,6 +154,7 @@ impl Tool for MemorySearchTool {
             .map(|n| n as usize)
             .unwrap_or(DEFAULT_MAX_RESULTS)
             .clamp(1, 50);
+        let observations = self.observations(query, max_results).await?;
 
         if let Some(jev) = &self.jev {
             match self.memory.select_relevant(jev, query, max_results).await {
@@ -139,7 +173,8 @@ impl Tool for MemorySearchTool {
                     return serde_json::to_string_pretty(&json!({
                         "query": query,
                         "count": results.len(),
-                        "results": results
+                        "results": results,
+                        "observations": observations
                     }))
                     .map_err(|err| AppError::Agent(err.to_string()));
                 }
@@ -202,7 +237,8 @@ impl Tool for MemorySearchTool {
         let result = json!({
             "query": query,
             "count": results.len(),
-            "results": results
+            "results": results,
+            "observations": observations
         });
 
         serde_json::to_string_pretty(&result).map_err(|e| AppError::Agent(e.to_string()))

@@ -434,8 +434,10 @@ Implementation must demonstrate these behaviors with repeatable E2E artifacts:
 - Feedback traces to the responsible change; targeted repair preserves newer work.
 - Interrupted jobs, evaluator failures and capacity pressure preserve stored data.
 
-The current implementation still needs durable source retention across compaction,
-unified graph Memory, per-memory usage accounting, Observations, feedback
-capture, Guidance items and nightly dreaming; Learning reviews and lessons are
+The append-only Observation store exists: `memory_write` appends `agent`
+Observations and `memory_search` returns unconsolidated ones at once. The current
+implementation still needs durable source retention across compaction, unified
+graph Memory, per-memory usage accounting, feedback capture, Guidance items and
+nightly dreaming; Learning reviews and lessons are
 removed without migration (ADR 0035). This
 document describes the target behavior, not completed runtime work.
