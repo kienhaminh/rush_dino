@@ -264,6 +264,7 @@ async fn completed_verification_summary_is_delivered_once_without_mutating_event
     let frames = store.graph_publish().await.unwrap();
     let content = content_for(&frames, &work).await;
     assert!(content.contains("completed successfully"));
+    assert!(content.contains("Result:\n\nThe source provides useful notes."));
     assert!(content.contains("Both criteria are supported by cited source notes."));
     assert!(store.graph_publish().await.unwrap().is_empty());
 
@@ -422,4 +423,33 @@ async fn delete_before_delivery_skips_workflow_receipt_and_keeps_existing_chat()
         .unwrap(),
         0
     );
+}
+
+#[test]
+fn result_text_shows_the_prose_of_a_structured_output() {
+    use super::result_text;
+    assert_eq!(result_text("Plain notes."), "Plain notes.");
+    assert_eq!(result_text("\"Quoted notes.\""), "Quoted notes.");
+    assert_eq!(
+        result_text(&json!({"findings": "- one\n- two"}).to_string()),
+        "- one\n- two"
+    );
+    assert_eq!(
+        result_text(&json!({"answer": "Use WAL.", "sources": ["https://a"]}).to_string()),
+        "answer: Use WAL.\n\nsources:\nhttps://a"
+    );
+    assert_eq!(
+        result_text(&json!({"recommendations": ["- one", "- two"]}).to_string()),
+        "- one\n- two"
+    );
+}
+
+#[test]
+fn long_results_are_cut_and_point_to_the_workflow() {
+    use super::{bounded_result, RESULT_LIMIT};
+    let long = "word ".repeat(RESULT_LIMIT);
+    let bounded = bounded_result(&long);
+    assert!(bounded.chars().count() < RESULT_LIMIT + 80);
+    assert!(bounded.ends_with("Open the workflow for the full result."));
+    assert_eq!(bounded_result("short"), "short");
 }
