@@ -500,8 +500,8 @@ its kill switch works with the server down. Workflow/session/agent/cron commands
 support app-unavailable operation; `health`, `status` and `doctor` need a server.
 `projects`, `skills`, `config` and `runs` commands give agents the same reach
 over `bash` with signed requests. The bash danger detector asks the user before
-an agent deletes a project or skill, changes a `security` setting, releases the
-kill switch, or resets or uninstalls RushDino.
+an agent deletes a project or skill, unlinks a Project folder, changes a
+`security` setting, releases the kill switch, or resets or uninstalls RushDino.
 
 Documented CLI, `/api/commands/v1/*` and agent `command` calls share one catalog,
 versioned envelope and admission path. Per-task Supervisors own Seatbelt
@@ -516,6 +516,12 @@ processes sit under verification. Trace loss/retention cannot erase the journal.
 Activity reads by cursor; task credentials cannot read the feed. `machine.status`
 and `machine.usage` serve app/Agent reviews; disk-wide `machine.scan` and
 `machine.cleanup` are operator-only.
+`project.list`, `project.get` and `project.folder.list` are task-grantable reads
+limited to the caller's bound Project. `project.folder.link` and
+`project.folder.unlink` share the folder logic of `/api/projects/:id/folders`;
+only an unbound agent run or the operator holds them, so no task grant can
+widen its own Project's folders. The `agent-cli` skill points agents to
+`catalog.list`/`catalog.describe` for these and documents only older CLI commands.
 
 ### Safety
 

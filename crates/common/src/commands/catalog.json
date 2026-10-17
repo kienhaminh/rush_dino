@@ -163,7 +163,7 @@
     },
     {
       "id": "project",
-      "purpose": "Read project context and manage project metadata or bindings.",
+      "purpose": "Read projects and manage the folders linked to them.",
       "resourceBoundary": "Authorized project IDs; folder and membership changes require separate authority.",
       "delivery": "workflow_playbook",
       "neighbors": [
@@ -173,7 +173,7 @@
         },
         {
           "scope": "files",
-          "distinction": "files reads project content; project manages its metadata."
+          "distinction": "files reads and edits project content; project links and unlinks the folders it lives in."
         }
       ],
       "routingExamples": [
@@ -183,6 +183,10 @@
         },
         {
           "request": "List my projects",
+          "scope": "project"
+        },
+        {
+          "request": "Link ~/code/site to my Website project",
           "scope": "project"
         }
       ]
@@ -3520,6 +3524,572 @@
         {
           "description": "List this task's artifacts",
           "arguments": {}
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "project.get",
+        "project.folder.list"
+      ],
+      "id": "project.list",
+      "scope": "project",
+      "purpose": "List the projects the caller can reach, with how many folders each links.",
+      "fits": [
+        "You need a project's id before reading or changing it.",
+        "The user names a project and you need to find it."
+      ],
+      "doesNotFit": [
+        "You need a project's folders; use project.folder.list or project.get.",
+        "You need a project's files; use files."
+      ],
+      "effects": [
+        "observation"
+      ],
+      "requiredCapabilities": [
+        "project.read"
+      ],
+      "resources": [
+        {
+          "resource": "project",
+          "selector": "every project, or only the project the caller is bound to"
+        }
+      ],
+      "preconditions": [
+        "none"
+      ],
+      "authority": "none; a caller bound to a project sees only that project",
+      "idempotency": "repeatable observation; any fresh requestId is accepted",
+      "recovery": "Retry; an empty list means no project exists yet, which the user creates in the app or with rushdino projects create.",
+      "completionSignals": [
+        "status succeeded with data.items"
+      ],
+      "artifactPolicy": "Output is bounded inline; one summary per project.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "projectId": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "folderCount": {
+                  "type": "integer"
+                },
+                "updatedAt": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "invalid_arguments",
+          "when": "any argument is given"
+        }
+      ],
+      "examples": [
+        {
+          "description": "List projects",
+          "arguments": {}
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "project.folder.link"
+      ],
+      "id": "project.get",
+      "scope": "project",
+      "purpose": "Read one project's name, description and linked folders.",
+      "fits": [
+        "You need a project's details and the folders it links."
+      ],
+      "doesNotFit": [
+        "You only need project ids; use project.list.",
+        "You need the project's Workflows or chats; open the project in the app."
+      ],
+      "effects": [
+        "observation"
+      ],
+      "requiredCapabilities": [
+        "project.read"
+      ],
+      "resources": [
+        {
+          "resource": "project",
+          "selector": "projectId"
+        }
+      ],
+      "preconditions": [
+        "the project exists",
+        "the caller is not bound to another project"
+      ],
+      "authority": "none",
+      "idempotency": "repeatable observation; any fresh requestId is accepted",
+      "recovery": "On not_found, list projects with project.list and use one of their ids.",
+      "completionSignals": [
+        "status succeeded with data.projectId"
+      ],
+      "artifactPolicy": "Output is bounded inline.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "description": "Project id from project.list"
+          }
+        },
+        "required": [
+          "projectId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "folders": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "folderId": {
+                  "type": "string"
+                },
+                "projectId": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "createdAt": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "invalid_arguments",
+          "when": "projectId is missing"
+        },
+        {
+          "code": "not_found",
+          "when": "the project does not exist"
+        },
+        {
+          "code": "project_mismatch",
+          "when": "the caller is bound to another project"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Read a project",
+          "arguments": {
+            "projectId": "proj_0123456789abcdef"
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "project.folder.link",
+        "project.folder.unlink"
+      ],
+      "id": "project.folder.list",
+      "scope": "project",
+      "purpose": "List the folders linked to one project.",
+      "fits": [
+        "You need to check whether a folder is linked to a project.",
+        "You need a folderId to unlink."
+      ],
+      "doesNotFit": [
+        "You need the files inside a folder; use files.find."
+      ],
+      "effects": [
+        "observation"
+      ],
+      "requiredCapabilities": [
+        "project.read"
+      ],
+      "resources": [
+        {
+          "resource": "project",
+          "selector": "projectId"
+        }
+      ],
+      "preconditions": [
+        "the project exists",
+        "the caller is not bound to another project"
+      ],
+      "authority": "none",
+      "idempotency": "repeatable observation; any fresh requestId is accepted",
+      "recovery": "On not_found, list projects with project.list and use one of their ids.",
+      "completionSignals": [
+        "status succeeded with data.items"
+      ],
+      "artifactPolicy": "Output is bounded inline.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "description": "Project id from project.list"
+          }
+        },
+        "required": [
+          "projectId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "folderId": {
+                  "type": "string"
+                },
+                "projectId": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "createdAt": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "invalid_arguments",
+          "when": "projectId is missing"
+        },
+        {
+          "code": "not_found",
+          "when": "the project does not exist"
+        },
+        {
+          "code": "project_mismatch",
+          "when": "the caller is bound to another project"
+        }
+      ],
+      "examples": [
+        {
+          "description": "List a project's folders",
+          "arguments": {
+            "projectId": "proj_0123456789abcdef"
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "project.folder.list"
+      ],
+      "id": "project.folder.link",
+      "scope": "project",
+      "purpose": "Link an existing folder on this machine to a project so its files join the project's Library and workspaces.",
+      "fits": [
+        "The user asked to add, link or connect a folder to a project."
+      ],
+      "doesNotFit": [
+        "The folder does not exist yet; create it first.",
+        "You run inside a project's task or chat; ask Dino in the main chat, because a task cannot widen its own project's folders.",
+        "You only need to read a file once; use files."
+      ],
+      "effects": [
+        "project_modification"
+      ],
+      "requiredCapabilities": [
+        "project.folder.link"
+      ],
+      "resources": [
+        {
+          "resource": "project",
+          "selector": "projectId"
+        },
+        {
+          "resource": "folder",
+          "selector": "path: an absolute path to an existing, readable folder"
+        }
+      ],
+      "preconditions": [
+        "the project exists",
+        "path is absolute and names an existing folder the server can read",
+        "the caller runs outside any task"
+      ],
+      "authority": "the user's request to link this folder; the capability is held only outside tasks, so a task's grant never widens itself",
+      "idempotency": "linking an already linked path returns the existing link with created false",
+      "recovery": "On invalid_arguments, check the path is absolute and the folder exists; on unknown_command, ask the user to link it from the main chat or the app.",
+      "completionSignals": [
+        "status succeeded with data.folder.folderId",
+        "project.folder.list includes the path"
+      ],
+      "artifactPolicy": "Output is bounded inline; the Library is re-indexed before the command returns.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "description": "Project id from project.list"
+          },
+          "path": {
+            "type": "string",
+            "description": "Absolute path to an existing folder"
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name; defaults to the folder's name"
+          }
+        },
+        "required": [
+          "projectId",
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "folder": {
+            "type": "object",
+            "properties": {
+              "folderId": {
+                "type": "string"
+              },
+              "projectId": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "createdAt": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          "created": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "invalid_arguments",
+          "when": "path is empty, relative, missing, a file, or unreadable"
+        },
+        {
+          "code": "not_found",
+          "when": "the project does not exist"
+        },
+        {
+          "code": "project_mismatch",
+          "when": "the caller is bound to another project"
+        },
+        {
+          "code": "unknown_command",
+          "when": "the caller runs inside a task or a delegated run, which cannot see folder changes"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Link a folder to a project",
+          "arguments": {
+            "projectId": "proj_0123456789abcdef",
+            "path": "/Users/me/code/site"
+          }
+        }
+      ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "project.folder.list"
+      ],
+      "id": "project.folder.unlink",
+      "scope": "project",
+      "purpose": "Unlink one folder from a project; its files stay on disk and leave the project's Library.",
+      "fits": [
+        "The user explicitly asked to remove or unlink a folder from a project."
+      ],
+      "doesNotFit": [
+        "The user did not ask for it; ask first with request_user_input.",
+        "You want to delete files; unlinking never touches them."
+      ],
+      "effects": [
+        "project_modification"
+      ],
+      "requiredCapabilities": [
+        "project.folder.unlink"
+      ],
+      "resources": [
+        {
+          "resource": "project",
+          "selector": "projectId"
+        },
+        {
+          "resource": "folder",
+          "selector": "folderId or path of a linked folder"
+        }
+      ],
+      "preconditions": [
+        "the project exists",
+        "the folder is linked to it",
+        "the user approved this unlink in the chat",
+        "the caller runs outside any task"
+      ],
+      "authority": "the user's explicit OK for this folder; ask with request_user_input unless the user's own message asked for it",
+      "idempotency": "not repeatable: a second unlink of the same folder answers not_found",
+      "recovery": "On not_found, list the project's folders with project.folder.list; the folder may already be unlinked.",
+      "completionSignals": [
+        "status succeeded with data.keptOnDisk true",
+        "project.folder.list no longer includes the path"
+      ],
+      "artifactPolicy": "Output is bounded inline.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "description": "Project id from project.list"
+          },
+          "folderId": {
+            "type": "string",
+            "description": "folderId from project.folder.list"
+          },
+          "path": {
+            "type": "string",
+            "description": "Linked path, instead of folderId"
+          }
+        },
+        "required": [
+          "projectId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "folderId": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "keptOnDisk": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "errors": [
+        {
+          "code": "invalid_arguments",
+          "when": "neither or both of folderId and path are given"
+        },
+        {
+          "code": "not_found",
+          "when": "the project does not exist or the folder is not linked to it"
+        },
+        {
+          "code": "project_mismatch",
+          "when": "the caller is bound to another project"
+        },
+        {
+          "code": "unknown_command",
+          "when": "the caller runs inside a task or a delegated run, which cannot see folder changes"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Unlink a folder by path",
+          "arguments": {
+            "projectId": "proj_0123456789abcdef",
+            "path": "/Users/me/code/site"
+          }
         }
       ]
     },

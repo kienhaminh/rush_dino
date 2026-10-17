@@ -5,7 +5,7 @@ use rushdino_common::commands::Catalog;
 use sqlx::Row;
 
 use super::{
-    artifact, catalog_commands, events, files, machine, process, reconciliation, script,
+    artifact, catalog_commands, events, files, machine, process, project, reconciliation, script,
     system_commands, task, verify, workflow, workspace, ArtifactStore, Backends, Caller,
     CommandHandler, Observations, Registry, TaskStore, AGENT_CAPABILITIES,
 };
@@ -26,6 +26,8 @@ pub struct RuntimeFacts {
     pub machine_scan_root: std::path::PathBuf,
     /// Persistent snapshot file for the last whole-disk scan.
     pub machine_snapshot_path: Option<std::path::PathBuf>,
+    /// The data folder the Project Library index lives in.
+    pub data_dir: std::path::PathBuf,
 }
 
 pub struct CommandService {
@@ -61,6 +63,11 @@ impl CommandService {
             Arc::new(machine::Cleanup),
             Arc::new(machine::Usage(scanner.clone())),
             Arc::new(machine::Scan(scanner)),
+            Arc::new(project::List),
+            Arc::new(project::Get),
+            Arc::new(project::FolderList),
+            Arc::new(project::FolderLink),
+            Arc::new(project::FolderUnlink),
             Arc::new(task::commands::Task),
             Arc::new(artifact::commands::Put),
             Arc::new(artifact::commands::Get),
