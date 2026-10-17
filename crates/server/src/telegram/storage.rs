@@ -631,15 +631,20 @@ pub(super) async fn cancel_outbox(pool: &SqlitePool, id: &str, reason: &str) -> 
     Ok(())
 }
 
-pub(super) async fn mark_outbox_sent(pool: &SqlitePool, id: &str) -> Result<()> {
+pub(super) async fn mark_outbox_sent(
+    pool: &SqlitePool,
+    id: &str,
+    telegram_message_id: Option<i64>,
+) -> Result<()> {
     let mut tx = pool.begin().await?;
     let now = Utc::now().to_rfc3339();
     let sent = sqlx::query(
-        "UPDATE telegram_outbox SET state='sent', last_error=NULL, updated_at=?2, sent_at=?2 \
-         WHERE id=?1 AND state='pending'",
+        "UPDATE telegram_outbox SET state='sent', last_error=NULL, updated_at=?2, sent_at=?2, \
+         telegram_message_id=?3 WHERE id=?1 AND state='pending'",
     )
     .bind(id)
     .bind(&now)
+    .bind(telegram_message_id)
     .execute(&mut *tx)
     .await?;
     if sent.rows_affected() > 0 {

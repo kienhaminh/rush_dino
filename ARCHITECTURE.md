@@ -327,7 +327,9 @@ and restricted prompts/tools. They can access topic history and shared memory
 and Knowledge, including extraction and memory writes, but receive no general
 file, execution or action tools. Selective participation permits silence and
 uses a persistent cooldown. All admitted turns use the queued main-agent runtime
-and input gate and deliver responses to their source chat. See
+and input gate and deliver responses to their source chat. Reactions to sent
+replies become feedback Observations: the owner's as `user`, other members' as
+`third_party`. See
 [Telegram](docs/telegram.md) for configuration and delivery contracts.
 
 ### Token analytics

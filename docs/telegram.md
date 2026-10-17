@@ -101,6 +101,17 @@ time out after two seconds and respect Telegram's rate-limit delay. Disabling th
 gateway, revoking access or changing the connection stops its effects. They are
 neither stored messages nor metric replies.
 
+### Reactions as feedback
+
+The gateway also polls `message_reaction` updates. A reaction to one of the bot's
+sent replies becomes a feedback Observation for Dreaming
+([ADR 0035](adr/0035-dreaming-is-the-single-memory-writer.md)), linked to the
+reply's conversation and run: 👍 and 👎 are ratings, other emoji and removals are
+recorded as such. The paired or allowed owner's reactions count as the user's;
+other members of an allowed group are third parties. Reactions to other messages,
+anonymous reactions and unauthorized chats are dropped, and a replayed update adds
+nothing. Telegram sends group reactions only when the bot is an administrator.
+
 ## Channel metrics
 
 **Channels → Telegram → Overview** shows the last 24 hours, 7 days or 30 days by

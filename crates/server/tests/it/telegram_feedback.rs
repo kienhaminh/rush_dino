@@ -7,7 +7,10 @@
 //! - best-effort effect failures prevent normal Telegram reply delivery;
 //! - revoked destinations keep receiving effects while a run is active;
 //! - passive or unauthorized group messages receive reactions or typing;
-//! - pending operator input leaves typing active.
+//! - pending operator input leaves typing active;
+//! - an owner's reaction to a bot reply is not stored as `user` feedback, another member's
+//!   reaction is not `third_party`, a redelivered reaction is stored twice, or reactions to
+//!   other messages or in unauthorized groups become Observations.
 
 use crate::support;
 
@@ -64,6 +67,7 @@ struct TelegramApi {
     action_entered: Arc<Notify>,
     action_release: Arc<Notify>,
     update_changed: Arc<Notify>,
+    allowed_updates: Arc<Mutex<Vec<Value>>>,
 }
 
 impl TelegramApi {
@@ -212,6 +216,12 @@ async fn telegram_get_updates_json(
     State(fixture): State<FixtureState>,
     Json(body): Json<Value>,
 ) -> impl IntoResponse {
+    fixture
+        .telegram
+        .allowed_updates
+        .lock()
+        .unwrap()
+        .push(body["allowed_updates"].clone());
     telegram_updates_response(&fixture.telegram, body["offset"].as_i64()).await
 }
 
@@ -1003,4 +1013,149 @@ async fn telegram_feedback_tracks_accepted_runs_without_blocking_replies() {
 
     server.kill().await;
     fixture_server.abort();
+}
+
+fn reaction_update(
+    update_id: i64,
+    chat: Value,
+    user_id: i64,
+    message_id: i64,
+    emoji: &str,
+) -> Value {
+    json!({
+        "update_id": update_id,
+        "message_reaction": {
+            "chat": chat,
+            "message_id": message_id,
+            "user": {"id": user_id, "is_bot": false, "first_name": "Member"},
+            "date": 1_790_000_100,
+            "old_reaction": [],
+            "new_reaction": [{"type": "emoji", "emoji": emoji}]
+        }
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn telegram_reactions_become_observations_by_speaker() {
+    const MEMBER_ID: i64 = 118_004_999;
+    let telegram = TelegramApi::default();
+    let provider = ProviderApi::default();
+    let (fixture_base, _fixture_server) =
+        start_fixture_servers(telegram.clone(), provider.clone()).await;
+    let home = tempfile::tempdir().expect("create isolated server home");
+    let port = free_port().await;
+    write_process_config(home.path(), port, &fixture_base).await;
+    let server = support::server::start_server(home.path(), port, API_SECRET).await;
+    wait_for_status(&server.api, "disabled").await;
+    patch_config(&server.api, json!({"telegram": {"enabled": true}})).await;
+    wait_for_status(&server.api, "connected").await;
+    let pool = support::server::open_db(home.path()).await;
+
+    telegram.push_update(private_update(1, "REACTION_PRIVATE_MARKER"));
+    wait_for_sent_count(&telegram, 1).await;
+    telegram.push_update(group_update(2, GROUP_ID, "REACTION_GROUP_MARKER", true));
+    let sent = wait_for_sent_count(&telegram, 2).await;
+    // The fixture numbers sent messages from 1 in send order.
+    let private_reply = 1 + sent.iter().position(|m| m["chat_id"] == OWNER_ID).unwrap() as i64;
+    let group_reply = 1 + sent.iter().position(|m| m["chat_id"] == GROUP_ID).unwrap() as i64;
+    support::server::wait_until("Telegram message ids on sent replies", || async {
+        let ids: Vec<i64> = sqlx::query_scalar(
+            "SELECT telegram_message_id FROM telegram_outbox \
+             WHERE state='sent' AND telegram_message_id IS NOT NULL ORDER BY telegram_message_id",
+        )
+        .fetch_all(&pool)
+        .await
+        .expect("outbox message ids");
+        (ids.len() >= 2).then_some(ids)
+    })
+    .await;
+
+    let private = json!({"id": OWNER_ID, "type": "private"});
+    let group = json!({"id": GROUP_ID, "type": "supergroup", "title": "Feedback E2E"});
+    let other_group = json!({"id": UNAUTHORIZED_GROUP_ID, "type": "supergroup", "title": "Other"});
+    telegram.push_duplicate_update(reaction_update(
+        10,
+        private.clone(),
+        OWNER_ID,
+        private_reply,
+        "👎",
+    ));
+    telegram.push_update(reaction_update(
+        11,
+        group.clone(),
+        MEMBER_ID,
+        group_reply,
+        "👍",
+    ));
+    telegram.push_update(reaction_update(12, group, OWNER_ID, group_reply, "👍"));
+    telegram.push_update(reaction_update(13, private, OWNER_ID, 999, "👍"));
+    telegram.push_update(reaction_update(
+        14,
+        other_group,
+        OWNER_ID,
+        group_reply,
+        "👍",
+    ));
+    support::server::wait_until("reaction updates are consumed", || async {
+        let last: Option<i64> =
+            sqlx::query_scalar("SELECT MAX(update_id) FROM telegram_updates WHERE bot_id=?")
+                .bind(BOT_ID)
+                .fetch_one(&pool)
+                .await
+                .expect("last update");
+        (last == Some(14)).then_some(())
+    })
+    .await;
+
+    let rows: Vec<(
+        String,
+        Option<String>,
+        String,
+        String,
+        Option<String>,
+        String,
+    )> = sqlx::query_as(
+        "SELECT source_id, project_id, provenance, kind, signal, evidence_json \
+             FROM observations WHERE source_id LIKE 'telegram:%' ORDER BY sequence",
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("reaction observations");
+    let summary: Vec<(&str, &str, Option<&str>)> = rows
+        .iter()
+        .map(|row| (row.0.as_str(), row.2.as_str(), row.4.as_deref()))
+        .collect();
+    let source = |update: i64| format!("telegram:{BOT_ID}:{update}");
+    assert_eq!(
+        summary,
+        [
+            (source(10).as_str(), "user", Some("thumbs_down")),
+            (source(11).as_str(), "third_party", Some("thumbs_up")),
+            (source(12).as_str(), "user", Some("thumbs_up")),
+        ],
+        "{rows:?}"
+    );
+    assert!(rows.iter().all(|row| row.3 == "feedback"), "{rows:?}");
+    let evidence: Value = serde_json::from_str(&rows[0].5).unwrap();
+    assert!(evidence["conversationId"].is_string(), "{evidence}");
+    assert!(evidence["runId"].is_string(), "{evidence}");
+    assert_eq!(
+        evidence["messageId"],
+        format!("telegram:{OWNER_ID}:{private_reply}")
+    );
+    let polled = telegram.allowed_updates.lock().unwrap().clone();
+    assert!(
+        polled
+            .iter()
+            .all(|allowed| allowed == &json!(["message", "message_reaction"])),
+        "{polled:?}"
+    );
+
+    support::server::write_artifact(
+        "telegram_reactions.json",
+        &json!({"observations": rows.iter().map(|row| json!({
+            "sourceId": row.0, "projectId": row.1, "provenance": row.2, "kind": row.3,
+            "signal": row.4, "evidence": serde_json::from_str::<Value>(&row.5).unwrap(),
+        })).collect::<Vec<_>>()}),
+    );
 }

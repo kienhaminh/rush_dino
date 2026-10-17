@@ -99,7 +99,9 @@ impl TelegramGateway {
                 )
                 .await
             {
-                Ok(()) => storage::mark_outbox_sent(self.pool.as_ref(), &item.id).await?,
+                Ok(message_id) => {
+                    storage::mark_outbox_sent(self.pool.as_ref(), &item.id, message_id).await?
+                }
                 Err(failure) => {
                     let attempt = item.attempts.saturating_add(1);
                     let safe_error = status_error(failure.category);
