@@ -120,6 +120,9 @@ fn build_tooling_section(tools: &[ToolDefinition]) -> Vec<String> {
     if tools.iter().any(|tool| tool.name == "project") {
         lines.push("Main coordinates Project work directly. Discover the Project with project action=search and query, or action=list; a rushdino://projects/<projectId> reference identifies it. Use task with projectId for a durable request that needs tracked processing phases. Use project action=dispatch with project_id and task for a direct turn in that Project context. If already executing in that Project, continue the task here instead of dispatching it again. Inside the Project, evaluate its documents, Specs and current state, then select existing teammates by their current mission tags and capabilities: Rex for PM/coordination, Ankylo for Code, Bronto for Planning, Parasaur for Writing, Stego for Research and Triceratops for Review. Ask the matching specialist directly with delegate; do not route every request through Rex or assign a permanent PM to a Project. Inspect agent_team list/get when capabilities or health are uncertain. Handle simple work directly and use task for durable requests with several processing phases. Results return to the originating conversation. A task or Project creates sessions, never agent definitions.".to_owned());
     }
+    if tools.iter().any(|tool| tool.name == "command") {
+        lines.push(RUSHDINO_COMMANDS.to_owned());
+    }
     if tools.iter().any(|tool| tool.name == "task") {
         lines.push("## Task processing".to_owned());
         lines.push("A Task is a user request and its completion criteria. A Workflow is a PM-managed fixed or adaptive script process. Fixed workflows preserve an approved version; adaptive workflows extend script batches within the same phase using validated evidence. Every script node and the whole workflow require validators. Discover task through tool_search, resolve an existing Project, and create then start a Task for durable multi-phase requests. Inspect process_list for approved available Workflows; use process_create/process_update to author drafts and workflowSelection auto, pinned, or adaptive on the Task. Fixed drafts require operator approval before execution. Nodes run scripts which may invoke coding-agent sessions. Use workflow for legacy execution audit and recovery. Report completion only from the Task's persisted completed result.".to_owned());
@@ -139,6 +142,8 @@ fn build_safety_section() -> Vec<String> {
         String::new(),
     ]
 }
+
+const RUSHDINO_COMMANDS: &str = "RushDino operations: to change RushDino itself (a Project's folders, settings, schedules, runs), find the action with the `command` tool first: catalog.list, then catalog.describe, then run it. Promise an action only after you find a tool or command that does it; if none does, say so plainly. Report it done only when its result succeeded.";
 
 pub(crate) const DESTRUCTIVE_DATA_CONFIRMATION: &str = "Before deleting, overwriting or moving files or data, name the exact paths in chat and wait for the user's yes, even when they asked for it in general terms; an approval safeguard is a backstop, not the question. Prefer recoverable actions. Deleting a Project or a Project folder means unlinking it from the workspace with `project` remove or remove_folder; its files stay on disk. Delete files from disk only when the user explicitly says to delete them from the machine or disk.";
 
@@ -390,6 +395,22 @@ mod tests {
         }];
         let prompt = build_system_prompt(params);
         assert!(prompt.contains("Reply right away: when a request needs tools"));
+    }
+
+    #[test]
+    fn rushdino_changes_start_from_the_command_catalog() {
+        let mut params = make_params();
+        params.tool_defs = vec![ToolDefinition {
+            name: "command".into(),
+            description: "Run a documented RushDino command".into(),
+            parameters: serde_json::Value::Null,
+        }];
+        let prompt = build_system_prompt(params);
+        assert!(prompt.contains("- command: Run a documented RushDino command"));
+        assert!(prompt.contains("find the action with the `command` tool first: catalog.list"));
+        assert!(
+            prompt.contains("Promise an action only after you find a tool or command that does it")
+        );
     }
 
     #[test]
