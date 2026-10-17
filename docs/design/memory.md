@@ -48,11 +48,13 @@ Content lives by its subject, not by who wrote it:
 | Content | Home | Why |
 | --- | --- | --- |
 | The work: decisions, architecture, conventions, status, runbooks, research | Project documents (Library, Specs) | Readable and versioned for people and other tools; useful without RushDino |
-| The user: preferences, working style | Global Memory | Applies across Projects |
+| The user: preferences, working style | Global Memory; Project Memory while seen in one Project only | Applies across Projects once it holds in more than one |
 | How the team should behave in this Project | Project Guidance items | Short, measured, injected only into that Project's context |
 
 Project Memory holds references and evidence pointing into Project documents,
-never copies of their content.
+never copies of their content. A work fact learned from traces that no Document
+states yet may stay in Project Memory as a short claim with its trace reference,
+until the Project dream proposes a Library note for it.
 
 ## Context, time and evidence
 
@@ -97,18 +99,24 @@ Work session -> task + relevant memory -> independent scoped search as needed
 Foreground work writes only Observations: immutable, append-only records of what
 an agent noticed, a user's feedback or correction, or a finished trace, each
 linked to its evidence. Agent tools never overwrite, summarize or merge derived
-Memory or Guidance; that is Dreaming's job alone.
+Memory or Guidance; that is Dreaming's job alone. Library Documents that agents
+write through skills are Documents, not derived Memory, and remain allowed.
 
-Each Observation records its provenance: the user in a private channel, a system
-signal (Verifier, failed tool, rejected approval), an agent's own output, or
-third-party content (tool output, web pages, documents, group chats). Only user
-and system Observations may support Guidance; third-party content may support
-facts, never instructions.
+Each Observation records its provenance by speaker, not channel: the user (in
+any channel, including allowed groups), a system signal (Verifier, failed tool,
+rejected approval), an agent's own output, or third-party content (tool output,
+web pages, documents, other group members). Third-party text quoted inside a
+user message stays third-party. An answer Main gives from Memory inherits the
+provenance of the sources it cites. Only user and system provenance may support
+Guidance; third-party content may support facts, never instructions.
 
-An explicit user instruction or correction is pinned at once: it appears
-verbatim in briefs and Main's context from the next turn, before any dream.
-Dreaming may flag a conflict with a pinned item but never rephrases, merges or
-retires it; only the user can.
+An explicit user instruction or correction becomes a **Pinned instruction** at
+once, scoped to the Project where it was given or global when given in Main. It
+reaches the next brief and the current Main conversation as a context message,
+not the cache-stable system prefix, and the Epoch at its next refresh. Pinned
+instructions have a small budget of their own; a newer one on the same claim key
+supersedes the older. Dreaming may flag a conflict with one but never rephrases,
+merges or retires it; only the user can.
 
 Save sources before extraction; failed extraction remains retryable. Reprocessing
 the same source must not multiply evidence or usage. Explicit corrections become
@@ -134,6 +142,7 @@ Team agents learn about the user through Main, in three layers:
    the task, so most questions never arise.
 2. An agent with a remaining question asks Main. Main searches Memory and answers
    with its sources; only when Memory has no answer does Main ask the user.
+   Main's answer carries the provenance of what it cites.
 3. Each question and answer is recorded as an Observation. Dreams turn recurring
    questions into Guidance, so the same question stops being asked.
 
@@ -165,7 +174,7 @@ There is no automatic deletion or expiry. Tier changes reduce active context and
 processing, not retained storage. Numeric scores and transition thresholds will
 be calibrated against observed behavior rather than fixed by this design.
 
-## Nightly dreaming
+## Dreaming
 
 Dreaming runs periodically overnight or while the machine is idle, organizing and
 streamlining Memory, distilling Guidance and reassessing tiers. It is the only
@@ -227,7 +236,7 @@ At `add`, the dream also extracts the claim's qualifiers (conditions, negations,
 scope, dates, entities), verifies them against the sources once and stores them
 on the record. Later edits start from the current text, the new evidence and
 those qualifiers, and a deterministic check confirms every qualifier survives.
-Evidence cited by a record is pinned against retention sweeps.
+Retention sweeps keep evidence that a record cites.
 
 A rewrite that fails the meaning or qualifier check is dropped, and the
 existing record stays as it was.
@@ -237,7 +246,8 @@ existing record stays as it was.
 Each claim has a key: subject, attribute and scope, such as (user, commit
 message language, global). Scope is structured (global, a Project id or a
 Guidance target), not text. Attributes come from a registry with aliases; the
-dream picks an existing attribute or proposes a new one with a reason. Before
+dream picks an existing attribute or proposes a new one with a reason, after
+comparing it against the registry. Before
 `add`, a dream looks up records with the same key or a close semantic match and
 judges how the new evidence relates. Evidence attaches or merges only when
 polarity, conditions and scope are equal; near-collisions are logged.
@@ -250,33 +260,36 @@ polarity, conditions and scope are equal; near-collisions are logged.
 | Different claim | `add` a new record |
 
 Repetition therefore strengthens evidence instead of producing new text. Edits
-change only the words the new evidence requires, and a record stays within 200
-characters; a claim that no longer fits is split rather than lengthened.
+change only the words the new evidence requires. Guidance text stays within its
+hard limit; a Memory record should stay short, but only independent claims are
+split, never the parts of one conditional.
 
 ### Global and Project dreams
 
 | Dream | Reads | Writes |
 | --- | --- | --- |
-| Global | Main's conversations with the user, Observations raised by Projects | Global Memory, global Guidance |
-| Project (one session per Project) | That Project's work, traces, feedback and documents | That Project's Memory and Guidance; its managed Library |
+| Global | Main's global conversation with the user, Observations raised by Projects | Global Memory, global Guidance |
+| Project (one session per Project) | That Project's scoped Main session, work, traces, feedback and documents | That Project's Memory and Guidance; outdated marks, link repairs and proposals in its Library |
 
 Every dream runs on the same periodic schedule, overnight or while idle, never
 continuously after each change. A Project with no new activity since its
 checkpoint is skipped, so idle Projects cost nothing.
 
 A Project dream may raise Observations about the user to the global dream, with
-Project entities removed. They stay Project-scoped until the user states the
-claim in Main or the same key appears in two Projects; only then does the
-global dream write global Memory, labeled with the Projects it came from. A
-Project marked isolated raises nothing. The global dream never edits Project
+Project entities removed. They stay in Project Memory until the user states
+the claim in Main or the same subject and attribute, with equal polarity and
+conditions, appear under two Project scopes; only then does the global dream
+write global Memory, labeled with the Projects it came from. An **Isolated
+Project** raises nothing. The global dream never edits Project
 documents.
 
 In the managed Library, a Project dream itself only marks notes that newer work
-contradicts as outdated and repairs broken links. Merging, splitting and moving
-notes are proposals, applied through the operator's Library outline and DB
-document versions ([ADR 0011](../adr/0011-library-outline-as-db-metadata.md)).
-A document with any human edit, changed in the last 72 hours, or living in the
-repository (its AGENTS.md, approved Specs, READMEs) only receives proposed edits.
+contradicts as outdated, as DB metadata rather than file content, and repairs
+broken links. Merging, splitting and moving notes are proposals that the user or
+PM applies through the outline tool and DB document versions of
+[ADR 0011](../adr/0011-library-outline-as-db-metadata.md). A document with any
+human edit, changed recently, or living in the repository (its AGENTS.md,
+approved Specs, READMEs) only receives proposed edits.
 
 ### Guidance items
 
@@ -286,7 +299,7 @@ instruction in a fixed form an agent can follow without interpretation:
 | Field | Rule |
 | --- | --- |
 | Text | "When ‹condition›, ‹action›."; imperative, one idea, at most 200 characters |
-| Target | Main, team, a skill, a tool, user preferences or a Project |
+| Target | Main, team, a skill, a tool, user preferences, a Project, or a shared Agent within one Project |
 | Evidence | Observations and trace quotes that motivated it |
 | Issue | The recurring problem it addresses |
 | Version | Prior wording, the dream that changed it and why |
@@ -299,11 +312,13 @@ Guidance reaches only that Project's context.
 ### Comprehension test
 
 Before applying a new or rephrased item, Dreaming gives the runtime model the
-assembled Epoch prompt with the item and asks what the agent would do in:
+assembled Epoch prompt with the item (for a Project item, the PM's Epoch and
+one affected Agent's) and asks what the agent would do in:
 
 - a held-out evidence episode the item was not written from (so an item needs at
   least two), with the outcome and any user correction removed;
-- at least one near-miss scenario where the item must not apply.
+- at least one near-miss drawn from a real trace of the same Issue where the
+  item's condition did not apply.
 
 A wrong prediction in either means the wording is unclear: rephrase at most
 twice, then drop the item. Passing cases join a regression suite rerun when the
@@ -316,18 +331,22 @@ The gate follows the target and keeps ADR 0004's high-risk list:
 
 | Applies with undo | Waits for approval |
 | --- | --- |
-| Project Memory, Guidance targeted at one Project, tier changes, outdated marks and link repairs | Guidance for Main, the PM, a shared Agent, a skill or a tool; global Memory not stated by the user; AGENTS.md edits; Library moves, merges and splits |
+| Project Memory; Guidance for a Project, or for a shared Agent, skill or tool within one Project; tier changes; outdated marks and link repairs | Guidance for Main, the PM, the team, or a shared Agent, skill or tool across Projects; user preferences and global Memory not stated by the user; AGENTS.md edits; Library moves, merges and splits |
 
-Skills, tools and Agents are shared across Projects, so their Guidance counts as
-reaching the whole team. Guidance text containing a command, URL or a
+Skills, tools and Agents are shared across Projects, so cross-Project Guidance
+for them reaches the whole team. This tightens ADR 0004's low-risk tier for
+cross-Project prompt changes only. Guidance text containing a command, URL or a
 permission or credential verb always waits for approval. Changes to models,
 tools or compaction are suggested as an Experiment, never promoted by Dreaming.
 New Guidance reaches conversations at their next Epoch, as Learning lessons do
 today; pinned user instructions reach them sooner.
 
 Every applied change has a changelog entry and one-click undo. An undo or a
-rejected proposal records a rejection Observation on the claim key: dreams do
-not propose that key again without evidence dated after the rejection.
+rejected proposal records a rejection Observation with a reason (wrong, unclear
+or not now) on the claim key and its Issue. Neither is proposed again until two
+distinct root runs after the rejection support it, or the user states it. A
+pending proposal blocks new proposals for its Issue and, unanswered for the
+expiry period, counts as "not now".
 
 ### Measurement and retirement
 
@@ -339,10 +358,15 @@ records, from traces:
 - compliance: whether the agent then took its action;
 - harm: negative feedback or a Verifier failure on such a turn.
 
+Jev judges opportunity and compliance, checked against a periodic hand-labeled
+sample. Harm counts against an item only when it is the sole newly admitted
+complied item on that turn; otherwise the turn is flagged for review.
+
 Below a minimum number of opportunities the verdict is "insufficient data" and
-the item stays. An item is reverted only for harm attributed through traces and
-retired for persistently low compliance, repeated negative feedback or, under
-budget pressure, weakest evidence first. A dream admits at most one new item per
+the item stays. An item is reverted for harm on at least two complied
+opportunities without counter-evidence, or a Verifier failure traced to its
+action. It is retired for persistently low compliance or, under budget pressure,
+weakest evidence first. A dream admits at most one new item per
 Issue per Epoch so effects stay attributable. Retired items remain in history
 and can return when their Issue recurs.
 
@@ -359,7 +383,8 @@ resumable without duplicate effects. If semantic evaluation is unavailable, defe
 those changes and preserve existing memory. Scheduling and resource budgets are
 implementation parameters.
 
-Dreaming, evaluation and repair are silent. Logs retain change ids, before/after
+Dreaming, evaluation and repair are silent, except approvals: they appear on
+the Learning page and are batched into one notification per dream. Logs retain change ids, before/after
 versions, evidence, model/policy versions, check results and costs. Answer and
 retrieval traces identify the memory versions used.
 
