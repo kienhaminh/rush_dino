@@ -1,5 +1,6 @@
 use super::super::WorkflowStore;
 use super::*;
+use rushdino_agent::WorkflowOutcome;
 use serde_json::json;
 use sqlx::Row;
 
@@ -9,18 +10,19 @@ const VERIFIER_CRITERION_LIMIT: usize = 180;
 const VERIFIER_CRITERIA_LIMIT: usize = 8;
 pub(super) const RESULT_LIMIT: usize = 3_000;
 
-/// Dino's chat report for a completed Workflow, keyed by its transcript message ID.
+/// Dino's chat report for a finished or stopped Workflow, keyed by its transcript message ID.
 pub(crate) enum WorkflowReport {
     Writing,
     Written(String),
     Unavailable,
 }
 
-/// A completed Workflow waiting for Dino to report it back to the user.
+/// A finished or stopped Workflow waiting for Dino to report it back to the user.
 pub(crate) struct ReportRequest {
     pub key: String,
+    pub outcome: WorkflowOutcome,
     pub objective: String,
-    /// The plain result and review, which is posted if no report is written.
+    /// The result, or what is known about the outcome, without the link card.
     pub draft: String,
     pub user_text: Option<String>,
 }
@@ -32,9 +34,9 @@ impl WorkflowStore {
         Ok(self.graph_publish_with(None).await?.0)
     }
 
-    /// Like `graph_publish`, but with `reports` a completed Workflow is posted
-    /// only once Dino's report is written or unavailable; until then it is
-    /// returned as a request.
+    /// Like `graph_publish`, but with `reports` each outcome is posted only
+    /// once Dino's report is written or unavailable; until then it is returned
+    /// as a request. Without a report the English template is posted.
     pub(crate) async fn graph_publish_with(
         &self,
         reports: Option<&std::collections::HashMap<String, WorkflowReport>>,
@@ -64,7 +66,7 @@ impl WorkflowStore {
             // This deterministic message ID is persisted and deduplicates replayed delivery.
             let message = format!("plan-result-{work}-{cursor}");
             let at = now_rfc3339_millis();
-            let content = match state {
+            let (outcome, plain, draft) = match state {
                 "completed" => {
                     let mut content = String::new();
                     let event_created_at: String = row.get("event_created_at");
@@ -82,28 +84,11 @@ impl WorkflowStore {
                         content.push_str("\n\nReview summary: ");
                         content.push_str(&summary);
                     }
-                    let plain = format!("{link}\n\nThis workflow completed successfully.{content}");
-                    match reports.map(|reports| reports.get(&message)) {
-                        None | Some(Some(WorkflowReport::Unavailable)) => plain,
-                        // A report reads as an ordinary chat message, without the link card.
-                        Some(Some(WorkflowReport::Written(report))) => report.clone(),
-                        Some(Some(WorkflowReport::Writing)) => continue,
-                        Some(None) => {
-                            let user_text: Option<String> = sqlx::query_scalar("SELECT content FROM messages WHERE conversation_id=? AND role='user' ORDER BY created_at DESC LIMIT 1")
-                                .bind(&conversation)
-                                .fetch_optional(&mut *tx)
-                                .await?;
-                            requests.push(ReportRequest {
-                                key: message,
-                                objective: row
-                                    .get::<Option<String>, _>("objective")
-                                    .unwrap_or_default(),
-                                draft: content.trim_start().to_owned(),
-                                user_text,
-                            });
-                            continue;
-                        }
-                    }
+                    (
+                        WorkflowOutcome::Completed,
+                        format!("{link}\n\nThis workflow completed successfully.{content}"),
+                        content.trim_start().to_owned(),
+                    )
                 }
                 "failed" => {
                     let graph_json: String = row.get("graph_json");
@@ -116,10 +101,10 @@ impl WorkflowStore {
                         &event_created_at,
                     )
                     .await?;
-                    match report {
+                    let body = match report {
                         Some(report) => {
                             let mut content = format!(
-                                "{link}\n\nThe final review could not confirm success. Open the workflow to review what happened.\n\nReview summary: {}",
+                                "The final review could not confirm success. Open the workflow to review what happened.\n\nReview summary: {}",
                                 report.summary
                             );
                             if !report.unmet_criteria.is_empty() {
@@ -139,17 +124,58 @@ impl WorkflowStore {
                             }
                             content
                         }
-                        None => generic_failure_report(&link),
-                    }
+                        None => GENERIC_FAILURE.to_owned(),
+                    };
+                    (WorkflowOutcome::Failed, format!("{link}\n\n{body}"), body)
                 }
-                "cancelled" => format!("{link}\n\nThis workflow was cancelled."),
-                "unknown" => format!(
-                    "{link}\n\nThe workflow outcome is uncertain. Open the workflow to review the latest state."
-                ),
-                "waiting_for_input" => format!(
-                    "{link}\n\nThis workflow is paused and needs attention. Open it to review what is needed."
-                ),
+                "cancelled" => {
+                    let body = "This workflow was cancelled.";
+                    (
+                        WorkflowOutcome::Cancelled,
+                        format!("{link}\n\n{body}"),
+                        body.to_owned(),
+                    )
+                }
+                "unknown" => {
+                    let body = "The workflow outcome is uncertain. Open the workflow to review the latest state.";
+                    (
+                        WorkflowOutcome::Uncertain,
+                        format!("{link}\n\n{body}"),
+                        body.to_owned(),
+                    )
+                }
+                "waiting_for_input" => {
+                    let body = "This workflow is paused and needs attention. Open it to review what is needed.";
+                    let reason = pause_reason(payload["reason"].as_str().unwrap_or(""));
+                    (
+                        WorkflowOutcome::Paused,
+                        format!("{link}\n\n{body}"),
+                        format!("{body} {reason}").trim_end().to_owned(),
+                    )
+                }
                 _ => continue,
+            };
+            let content = match reports.map(|reports| reports.get(&message)) {
+                None | Some(Some(WorkflowReport::Unavailable)) => plain,
+                // A report reads as an ordinary chat message, without the link card.
+                Some(Some(WorkflowReport::Written(report))) => report.clone(),
+                Some(Some(WorkflowReport::Writing)) => continue,
+                Some(None) => {
+                    let user_text: Option<String> = sqlx::query_scalar("SELECT content FROM messages WHERE conversation_id=? AND role='user' ORDER BY created_at DESC LIMIT 1")
+                        .bind(&conversation)
+                        .fetch_optional(&mut *tx)
+                        .await?;
+                    requests.push(ReportRequest {
+                        key: message,
+                        outcome,
+                        objective: row
+                            .get::<Option<String>, _>("objective")
+                            .unwrap_or_default(),
+                        draft,
+                        user_text,
+                    });
+                    continue;
+                }
             };
             sqlx::query("INSERT INTO messages (id,conversation_id,role,content,created_at) VALUES (?,?,'assistant',?,?)").bind(&message).bind(&conversation).bind(&content).bind(&at).execute(&mut *tx).await?;
             sqlx::query("UPDATE conversations SET updated_at=? WHERE id=?")
@@ -358,10 +384,18 @@ fn parse_summary(output: &str) -> Option<String> {
         .filter(|summary| !summary.trim().is_empty())
 }
 
-fn generic_failure_report(link: &str) -> String {
-    format!(
-        "{link}\n\nThe workflow did not complete successfully. Open the workflow to review what happened."
-    )
+const GENERIC_FAILURE: &str =
+    "The workflow did not complete successfully. Open the workflow to review what happened.";
+
+/// Why a Workflow paused, for Dino's report; never a provider error.
+fn pause_reason(reason: &str) -> &'static str {
+    match reason {
+        "paused" => "It was paused on request.",
+        "budget_exhausted" => "It reached its spending budget.",
+        "kill_switch" => "The safety stop paused all background work.",
+        "auto_paused_failures" => "It paused itself after repeated failures.",
+        _ => "",
+    }
 }
 
 fn workflow_label(objective: Option<&str>) -> String {
