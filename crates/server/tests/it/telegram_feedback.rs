@@ -10,7 +10,8 @@
 //! - pending operator input leaves typing active;
 //! - an owner's reaction to a bot reply is not stored as `user` feedback, another member's
 //!   reaction is not `third_party`, a redelivered reaction is stored twice, or reactions to
-//!   other messages or in unauthorized groups become Observations;
+//!   other messages or in unauthorized groups become Observations, or a removed, other or
+//!   custom reaction is stored as a rating or with the wrong description;
 //! - a delivered reply is not marked seen, or a reaction is not linked to the reply it rates.
 
 use crate::support;
@@ -1088,8 +1089,15 @@ async fn telegram_reactions_become_observations_by_speaker() {
         group_reply,
         "👍",
     ));
-    telegram.push_update(reaction_update(12, group, OWNER_ID, group_reply, "👍"));
-    telegram.push_update(reaction_update(13, private, OWNER_ID, 999, "👍"));
+    telegram.push_update(reaction_update(
+        12,
+        group.clone(),
+        OWNER_ID,
+        group_reply,
+        "👍",
+    ));
+    telegram.push_update(reaction_update(13, private.clone(), OWNER_ID, 999, "👍"));
+    let group_chat = group;
     telegram.push_update(reaction_update(
         14,
         other_group,
@@ -1097,6 +1105,20 @@ async fn telegram_reactions_become_observations_by_speaker() {
         group_reply,
         "👍",
     ));
+    let mut cleared = reaction_update(15, private.clone(), OWNER_ID, private_reply, "👍");
+    cleared["message_reaction"]["new_reaction"] = json!([]);
+    telegram.push_update(cleared);
+    telegram.push_update(reaction_update(
+        16,
+        private.clone(),
+        OWNER_ID,
+        private_reply,
+        "🔥",
+    ));
+    let mut custom = reaction_update(17, group_chat.clone(), MEMBER_ID, group_reply, "👍");
+    custom["message_reaction"]["new_reaction"] =
+        json!([{"type": "custom_emoji", "custom_emoji_id": "5368324170671202286"}]);
+    telegram.push_update(custom);
     support::server::wait_until("reaction updates are consumed", || async {
         let last: Option<i64> =
             sqlx::query_scalar("SELECT MAX(update_id) FROM telegram_updates WHERE bot_id=?")
@@ -1104,7 +1126,7 @@ async fn telegram_reactions_become_observations_by_speaker() {
                 .fetch_one(&pool)
                 .await
                 .expect("last update");
-        (last == Some(14)).then_some(())
+        (last == Some(17)).then_some(())
     })
     .await;
 
@@ -1115,8 +1137,9 @@ async fn telegram_reactions_become_observations_by_speaker() {
         String,
         Option<String>,
         String,
+        String,
     )> = sqlx::query_as(
-        "SELECT source_id, project_id, provenance, kind, signal, evidence_json \
+        "SELECT source_id, project_id, provenance, kind, signal, evidence_json, content \
              FROM observations WHERE source_id LIKE 'telegram:%' ORDER BY sequence",
     )
     .fetch_all(&pool)
@@ -1133,8 +1156,20 @@ async fn telegram_reactions_become_observations_by_speaker() {
             (source(10).as_str(), "user", Some("thumbs_down")),
             (source(11).as_str(), "third_party", Some("thumbs_up")),
             (source(12).as_str(), "user", Some("thumbs_up")),
+            (source(15).as_str(), "user", Some("reaction_cleared")),
+            (source(16).as_str(), "user", Some("emoji_reaction")),
+            (source(17).as_str(), "third_party", Some("emoji_reaction")),
         ],
         "{rows:?}"
+    );
+    let contents: Vec<&str> = rows[3..].iter().map(|row| row.6.as_str()).collect();
+    assert_eq!(
+        contents,
+        [
+            "The user removed their reaction from a Telegram reply.",
+            "The user reacted 🔥 to a Telegram reply.",
+            "A group member reacted to a Telegram reply.",
+        ]
     );
     assert!(rows.iter().all(|row| row.3 == "feedback"), "{rows:?}");
     let evidence: Value = serde_json::from_str(&rows[0].5).unwrap();
@@ -1173,6 +1208,7 @@ async fn telegram_reactions_become_observations_by_speaker() {
         &json!({"observations": rows.iter().map(|row| json!({
             "sourceId": row.0, "projectId": row.1, "provenance": row.2, "kind": row.3,
             "signal": row.4, "evidence": serde_json::from_str::<Value>(&row.5).unwrap(),
+            "content": row.6,
         })).collect::<Vec<_>>()}),
     );
 }

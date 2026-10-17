@@ -174,6 +174,7 @@ async fn silence_counts_only_for_seen_output() {
     api.post(&seen_path(&accepted), json!({})).await;
     api.post(&seen_path(&accepted), json!({})).await;
     follow_up(api, seen, "Sounds good, keep going.").await;
+    observation(pool, &format!("silent_acceptance:{accepted}")).await;
 
     // Displayed, then corrected: a user correction, not acceptance.
     let corrected = last_assistant(api).await;
@@ -184,6 +185,7 @@ async fn silence_counts_only_for_seen_output() {
         "CORRECTION_MARKER no, use tabs here.\n> spaces are fine, says Bob",
     )
     .await;
+    observation(pool, "correction:").await;
 
     // Displayed and rated 👎: the explicit rating wins over silence.
     let rated = last_assistant(api).await;
@@ -201,6 +203,15 @@ async fn silence_counts_only_for_seen_output() {
     // The server limits WebSocket connects per second.
     tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
     api.turn("desktop", "Moving on to the next item.").await;
+    observation(pool, "retry:").await;
+
+    // A last seen reply accepted in silence: its row, written after every earlier follow-up
+    // was judged, closes the window in which a wrong late row could still arrive.
+    let closing = last_assistant(api).await;
+    api.post(&seen_path(&closing), json!({})).await;
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    follow_up(api, seen, "All clear, thanks.").await;
+    observation(pool, &format!("silent_acceptance:{closing}")).await;
 
     let user_message: String = sqlx::query_scalar(
         "SELECT id FROM messages WHERE conversation_id='desktop' AND role='user' LIMIT 1",
@@ -213,18 +224,7 @@ async fn silence_counts_only_for_seen_output() {
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    let rows = wait_until("feedback Observations", || async {
-        let rows = feedback_rows(pool).await;
-        (rows.len() >= 4).then_some(rows)
-    })
-    .await;
-    // Let any late follow-up task land before checking nothing else was recorded.
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-    let rows = {
-        let late = feedback_rows(pool).await;
-        assert_eq!(late, rows, "a late Observation arrived");
-        late
-    };
+    let rows = feedback_rows(pool).await;
     let evidence: Vec<Value> = rows
         .iter()
         .map(|row| serde_json::from_str(&row.3).unwrap())
@@ -253,6 +253,12 @@ async fn silence_counts_only_for_seen_output() {
             ("user", "correction", None, corrected.as_str()),
             ("user", "feedback", Some("thumbs_down"), rated.as_str()),
             ("system", "feedback", Some("retry"), retried.as_str()),
+            (
+                "system",
+                "feedback",
+                Some("silent_acceptance"),
+                closing.as_str()
+            ),
         ],
         "{rows:?}"
     );
@@ -274,9 +280,9 @@ async fn silence_counts_only_for_seen_output() {
             .fetch_all(pool)
             .await
             .unwrap();
-    assert_eq!(seen_rows.len(), 4, "{seen_rows:?}");
+    assert_eq!(seen_rows.len(), 5, "{seen_rows:?}");
     assert!(seen_rows.iter().all(|row| row.1 == "desktop"));
-    assert_eq!(correction_questions(seen).len(), 4);
+    assert_eq!(correction_questions(seen).len(), 5);
 
     write_artifact(
         "silent_acceptance.json",
@@ -447,4 +453,58 @@ async fn a_project_dispatch_by_main_is_not_the_users_follow_up() {
         .unwrap();
     assert!(signals.is_empty(), "{signals:?}");
     h.stop().await;
+}
+
+#[tokio::test]
+async fn without_jev_only_retries_are_recorded() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = start(home.path(), false).await;
+    let (api, pool) = (&env.server.api, &env.pool);
+    let seen_path = |message: &str| format!("/api/conversations/desktop/messages/{message}/seen");
+    let pause = || tokio::time::sleep(std::time::Duration::from_millis(1100));
+
+    api.turn("desktop", "What is the plan?").await;
+    let neutral = last_assistant(api).await;
+    api.post(&seen_path(&neutral), json!({})).await;
+    pause().await;
+    // Seen, then a neutral follow-up: no acceptance is guessed without Jev.
+    api.turn("desktop", "Sounds good, keep going.").await;
+    let corrected = last_assistant(api).await;
+    api.post(&seen_path(&corrected), json!({})).await;
+    pause().await;
+    // Seen, then a correcting follow-up: nothing judges it a correction.
+    api.turn("desktop", "CORRECTION_MARKER no, use tabs here.")
+        .await;
+    let retried = last_assistant(api).await;
+    pause().await;
+    api.turn("desktop", "CORRECTION_MARKER no, use tabs here.")
+        .await;
+    observation(pool, "retry:").await;
+
+    let rows = feedback_rows(pool).await;
+    let signals: Vec<(&str, Option<&str>, String)> = rows
+        .iter()
+        .map(|row| {
+            let evidence: Value = serde_json::from_str(&row.3).unwrap();
+            (
+                row.1.as_str(),
+                row.2.as_deref(),
+                evidence["messageId"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        signals,
+        [("feedback", Some("retry"), retried.clone())],
+        "{rows:?}"
+    );
+    assert!(env.seen.lock().unwrap().is_empty(), "Jev was called");
+
+    write_artifact(
+        "follow_ups_without_jev.json",
+        &json!({"signals": format!("{signals:?}")}),
+    );
 }
