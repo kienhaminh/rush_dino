@@ -215,6 +215,23 @@ errors never compound into summaries of summaries. The new text:
 A rewrite that fails the meaning check against its sources is dropped, and the
 existing record stays as it was.
 
+### Duplicates
+
+Each claim has a key: subject, attribute and scope, such as (user, commit
+message language, global). Before `add`, a dream looks up records with the same
+key or a close semantic match and judges how the new evidence relates:
+
+| Relation | Action |
+| --- | --- |
+| Same claim | Attach the evidence; leave the text unchanged |
+| Adds a condition or detail | Minimal edit of the existing text to include it |
+| Newer claim replaces it | Supersede the record; the old one stays in history |
+| Different claim | `add` a new record |
+
+Repetition therefore strengthens evidence instead of producing new text. Edits
+change only the words the new evidence requires, and a record stays within 200
+characters; a claim that no longer fits is split rather than lengthened.
+
 ### Global and Project dreams
 
 | Dream | Reads | Writes |
