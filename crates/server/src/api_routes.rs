@@ -240,21 +240,6 @@ api_routes! {
     "/api/projects/:id/library/documents/text" {
         GET routes::library::document_text => "Extracted text of a library document",
     }
-    "/api/learning-lessons" {
-        GET routes::learning_reviews::lessons => "List learned lessons",
-        POST routes::learning_reviews::approve_lesson => "Approve a lesson",
-    }
-    "/api/learning-lessons/:id" {
-        DELETE routes::learning_reviews::revoke_lesson => "Revoke a lesson",
-    }
-    "/api/learning-reviews" {
-        GET routes::learning_reviews::list_system => "List system learning reviews",
-        POST routes::learning_reviews::analyze_system => "Run a system learning review",
-    }
-    "/api/projects/:id/learning-reviews" {
-        GET routes::learning_reviews::list => "List a project's learning reviews",
-        POST routes::learning_reviews::analyze => "Run a project learning review",
-    }
     "/api/projects/:id/specs" {
         GET routes::specs::list => "List a project's specs",
     }

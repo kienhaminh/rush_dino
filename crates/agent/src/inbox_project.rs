@@ -551,14 +551,6 @@ impl InboxDispatcher {
             crate::epoch::PromptVariant::Operator,
         )
         .await;
-        if let Err(error) = self
-            .turn
-            .epochs
-            .with_learning(&mut snapshot, crate::epoch::PromptVariant::Operator)
-            .await
-        {
-            tracing::warn!(%error, "Project Main learning guidance unavailable");
-        }
         snapshot.layers.project_context =
             crate::project_context::snapshot(&requests.pool, &self.home_dir, &binding.project_id)
                 .await?;

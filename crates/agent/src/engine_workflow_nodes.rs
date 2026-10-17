@@ -19,10 +19,7 @@ impl crate::AgentEngine {
         let mut role = if let Some(id) = &node.agent_id {
             epoch.require_agent_prompt(id)?.to_owned()
         } else {
-            format!(
-                "You are a RushDino workflow agent.\n\n{}",
-                epoch.snapshot.layers.team_learning
-            )
+            "You are a RushDino workflow agent.".to_owned()
         };
         if !epoch.snapshot.layers.project_context.trim().is_empty() {
             role.push_str("\n\n");

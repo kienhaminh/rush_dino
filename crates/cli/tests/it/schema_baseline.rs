@@ -32,12 +32,13 @@ async fn recovery_cli_creates_reopens_and_guards_the_schema_baseline() {
             .fetch_all(&pool)
             .await
             .expect("versions");
-    assert_eq!(versions.len(), 40);
+    assert_eq!(versions.len(), 41);
     assert_eq!(versions.first(), Some(&20261005151800));
-    assert_eq!(versions.last(), Some(&20261016145000));
+    assert_eq!(versions.last(), Some(&20261018090000));
     let obsolete: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM sqlite_master WHERE name IN \
-         ('command_approvals', 'sandbox_audit_log', 'idx_telegram_group_bindings_conversation', 'library_pins')",
+         ('command_approvals', 'sandbox_audit_log', 'idx_telegram_group_bindings_conversation', 'library_pins', \
+         'learning_reviews', 'learning_issue_occurrences', 'learning_lessons', 'idx_global_learning_issue_key')",
     )
     .fetch_one(&pool)
     .await
@@ -141,7 +142,7 @@ async fn recovery_cli_creates_reopens_and_guards_the_schema_baseline() {
     .fetch_one(&pool)
     .await
     .expect("completed migrations");
-    assert_eq!(partial_result, (1, 40));
+    assert_eq!(partial_result, (1, 41));
     pool.close().await;
 
     let legacy = tempfile::tempdir().expect("legacy home");
@@ -381,8 +382,6 @@ async fn workflow_name_upgrade_preserves_legacy_runtime_data_and_frozen_epochs()
         serde_json::from_str(&frozen.0).expect("decode frozen Epoch layers");
     assert_eq!(frozen_layers.l1_static, "old prefix");
     assert_eq!(frozen_layers.project_context, "frozen project files");
-    assert_eq!(frozen_layers.learning, "old learning");
-    assert_eq!(frozen_layers.team_learning, "old team learning");
     let budget_json: String =
         sqlx::query_scalar("SELECT budget_limits_json FROM works WHERE work_id='legacy-workflow'")
             .fetch_one(&pool)

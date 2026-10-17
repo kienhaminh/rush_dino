@@ -28,7 +28,6 @@ mod engine_cron;
 pub mod engine_deps;
 mod engine_epoch;
 mod engine_experiments;
-mod engine_learning_reviews;
 mod engine_project_results;
 mod engine_promotions;
 mod engine_skills;
@@ -44,13 +43,6 @@ pub mod inbox_dispatcher;
 mod inbox_project;
 pub mod input_validation;
 pub mod knowledge_graph;
-pub mod learning_lessons;
-mod learning_review_budget;
-mod learning_review_sources;
-pub mod learning_review_store;
-mod learning_review_validation;
-pub mod learning_reviews;
-mod learning_tool_sources;
 pub mod library;
 pub mod memory;
 pub mod memory_bootstrap;
@@ -101,7 +93,6 @@ pub use engine_trial_workspace::{sweep_trials, TRIAL_DISCARDED, TRIAL_INTERRUPTE
 pub use engine_trials::TrialRun;
 pub use engine_workflow_sessions::{WorkflowSessionOutput, WorkflowSessionRequest};
 pub use knowledge_graph::KnowledgeGraphAccess;
-pub use learning_reviews::{LearningEvidence, LearningFinding, LearningReview, LearningReviewList};
 pub use runtime::{
     AbortRunOutcome, AgentRuntime, RunCounts, RunDetail, RunEventRecord, RunKind, RunListFilter,
     RunOriginMetadata, RunPolicySnapshot, RunSnapshot, RunState,

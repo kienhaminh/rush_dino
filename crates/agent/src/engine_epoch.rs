@@ -31,7 +31,7 @@ impl crate::engine::AgentEngine {
         tools: &SessionToolContext,
         agents: Vec<AgentTemplate>,
     ) -> EpochSnapshot {
-        let mut snapshot = prompt_snapshot(
+        prompt_snapshot(
             &self.config,
             self.memory.as_ref(),
             self.skill_manager.as_ref(),
@@ -39,11 +39,7 @@ impl crate::engine::AgentEngine {
             agents,
             variant,
         )
-        .await;
-        if let Err(error) = self.epochs.with_learning(&mut snapshot, variant).await {
-            tracing::warn!("learning guidance unavailable: {error}");
-        }
-        snapshot
+        .await
     }
 
     /// The prompt a conversation's next Epoch would freeze, with its Project's

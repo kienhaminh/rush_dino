@@ -155,7 +155,6 @@ pub fn diff(a: &Epoch, b: &Epoch) -> EpochDiff {
         layer("l2Slow", &la.l2_slow, &lb.l2_slow),
         layer("l3Fast", &la.l3_fast, &lb.l3_fast),
         layer("project_context", &la.project_context, &lb.project_context),
-        layer("learning", &la.learning, &lb.learning),
     ];
     let skills = named(
         la.skill_index().into_iter().collect(),

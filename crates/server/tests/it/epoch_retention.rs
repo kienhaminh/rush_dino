@@ -4,7 +4,7 @@
 //! - retention defaults to disabled, accepts 0..=36500, persists changes, and rejects negative, fractional, or excessive values;
 //! - the cleanup route ignores stale on-disk defaults after a config patch, or preview mutates the database;
 //! - the age cutoff uses last use, while a reused digest refreshes last_used_at;
-//! - old current bindings, recent history, Workflow/task/Variant/trace references, and nested learning evidence fail to protect their Epoch;
+//! - old current bindings, recent history, Workflow/task/Variant/trace references, and nested Issue evidence fail to protect their Epoch;
 //! - stale history remains after cleanup, an expired orphan survives, or a second cleanup is not idempotent;
 //! - status totals, unique protection counts, or logical snapshot byte counts diverge from the database;
 //! - status does not reflect deletions, GET rewrites the last-cleanup summary, or disabled cleanup overwrites it;
@@ -36,8 +36,6 @@ const PLAN_REFERENCE: &str = "retention-workflow-reference";
 const TASK_REFERENCE: &str = "retention-task-reference";
 const VARIANT_REFERENCE: &str = "retention-variant-reference";
 const TRACE_REFERENCE: &str = "retention-trace-reference";
-const REVIEW_REFERENCE: &str = "retention-review-reference";
-const OCCURRENCE_REFERENCE: &str = "retention-occurrence-reference";
 const ISSUE_REFERENCE: &str = "retention-issue-reference";
 
 fn timestamp_days_ago(days: i64) -> String {
@@ -161,8 +159,6 @@ async fn seed_references(pool: &sqlx::SqlitePool, project: &str, conversation: &
         TASK_REFERENCE,
         VARIANT_REFERENCE,
         TRACE_REFERENCE,
-        REVIEW_REFERENCE,
-        OCCURRENCE_REFERENCE,
         ISSUE_REFERENCE,
     ] {
         seed_epoch(pool, id, 90, 90).await;
@@ -242,28 +238,13 @@ async fn seed_references(pool: &sqlx::SqlitePool, project: &str, conversation: &
     .await
     .expect("seed trace reference");
     sqlx::query(
-        "INSERT INTO learning_reviews (id,project_id,created_at,analyzed_episodes,skipped_episodes,rejected_findings,corpus_hash,findings_json) VALUES ('retention-review',?1,?2,1,0,0,'fixture','[{\"evidence\":[{\"epochId\":\"retention-review-reference\"}]}]')",
+        "INSERT INTO issues (id,project_id,kind,key,occurrences,last_evidence_json,first_seen_at,last_seen_at) VALUES ('retention-issue',?1,'spec_drift','retention-spec#retention-key',1,'[{\"epochId\":\"retention-issue-reference\"}]',?2,?2)",
     )
     .bind(project)
     .bind(&old)
     .execute(pool)
     .await
-    .expect("seed learning review evidence reference");
-    sqlx::query(
-        "INSERT INTO issues (id,project_id,kind,key,occurrences,last_evidence_json,first_seen_at,last_seen_at) VALUES ('retention-issue',?1,'learning_review','retention-key',1,'[{\"epochId\":\"retention-issue-reference\"}]',?2,?2)",
-    )
-    .bind(project)
-    .bind(&old)
-    .execute(pool)
-    .await
-    .expect("seed learning issue evidence reference");
-    sqlx::query(
-        "INSERT INTO learning_issue_occurrences (issue_id,run_id,evidence_json,created_at) VALUES ('retention-issue','retention-run','[{\"epochId\":\"retention-occurrence-reference\"}]',?1)",
-    )
-    .bind(old)
-    .execute(pool)
-    .await
-    .expect("seed issue occurrence evidence reference");
+    .expect("seed Issue evidence reference");
 }
 
 fn reusable_snapshot() -> EpochSnapshot {
@@ -273,8 +254,6 @@ fn reusable_snapshot() -> EpochSnapshot {
             l2_slow: String::new(),
             l3_fast: String::new(),
             project_context: String::new(),
-            learning: String::new(),
-            team_learning: String::new(),
         },
         agents: Vec::new(),
         tool_digest: "retention capture tool digest".to_owned(),
@@ -411,7 +390,7 @@ async fn epoch_retention_config_preview_cleanup_and_protection_contract() {
     assert_eq!(preview["historyEntriesDeleted"], 0);
     assert_eq!(preview["status"]["eligibleEpochs"], 2);
     assert_eq!(preview["status"]["eligibleHistoryEntries"], 1);
-    assert_eq!(preview["status"]["protectedEpochs"], 9);
+    assert_eq!(preview["status"]["protectedEpochs"], 7);
     assert_eq!(preview["lastCleanup"], Value::Null);
     assert_status_matches_database(&pool, &preview["status"]).await;
     let eligible_snapshot_bytes = snapshot_bytes_for(&pool, &[EXPIRED_ORPHAN, STALE_HISTORY]).await;
@@ -455,7 +434,7 @@ async fn epoch_retention_config_preview_cleanup_and_protection_contract() {
         cleanup["status"]["snapshotBytes"].as_i64(),
         Some(preview_snapshot_bytes - eligible_snapshot_bytes)
     );
-    assert_eq!(cleanup["status"]["protectedEpochs"], 9);
+    assert_eq!(cleanup["status"]["protectedEpochs"], 7);
     assert_eq!(cleanup["status"]["eligibleEpochs"], 0);
     assert_eq!(cleanup["status"]["eligibleHistoryEntries"], 0);
     assert_eq!(cleanup["status"]["eligibleSnapshotBytes"], 0);
@@ -471,8 +450,6 @@ async fn epoch_retention_config_preview_cleanup_and_protection_contract() {
         TASK_REFERENCE,
         VARIANT_REFERENCE,
         TRACE_REFERENCE,
-        REVIEW_REFERENCE,
-        OCCURRENCE_REFERENCE,
         ISSUE_REFERENCE,
     ] {
         assert!(
@@ -625,7 +602,7 @@ async fn epoch_retention_config_preview_cleanup_and_protection_contract() {
             "zeroRowCleanup": second_cleanup,
             "failedCleanup": {"status": failed_status.as_u16(), "body": failed_body},
             "afterFailureGet": after_failure_get,
-            "retainedEpochs": [CURRENT_BINDING, RECENT_HISTORY, RECENTLY_USED, captured.id.as_str(), PLAN_REFERENCE, TASK_REFERENCE, VARIANT_REFERENCE, TRACE_REFERENCE, REVIEW_REFERENCE, OCCURRENCE_REFERENCE, ISSUE_REFERENCE],
+            "retainedEpochs": [CURRENT_BINDING, RECENT_HISTORY, RECENTLY_USED, captured.id.as_str(), PLAN_REFERENCE, TASK_REFERENCE, VARIANT_REFERENCE, TRACE_REFERENCE, ISSUE_REFERENCE],
         }),
     );
 }

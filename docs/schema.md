@@ -1,6 +1,6 @@
 # Database schema
 
-The shared SQLite baseline contains 100 application tables in 20 feature migrations. Forward migrations rename Workflow metadata, remove Library pinning, add a derived message search index, compact message presentation payloads, remove the resource-budget tables and add panel interaction state; the current schema has 113 application tables, excluding SQLite-managed FTS shadow tables. SQLx applies the flat migration directory in timestamp order. Each file owns the feature's tables, indexes, triggers, views and seed rows.
+The shared SQLite baseline contains 100 application tables in 20 feature migrations. Forward migrations rename Workflow metadata, remove Library pinning, add a derived message search index, compact message presentation payloads, remove the resource-budget tables, add panel interaction state and remove Learning reviews and lessons; the current schema has 110 application tables, excluding SQLite-managed FTS shadow tables. SQLx applies the flat migration directory in timestamp order. Each file owns the feature's tables, indexes, triggers, views and seed rows.
 
 [`db::open_and_migrate`](../crates/common/src/db.rs) creates or resumes the baseline. Databases older than its first version are backed up and rebuilt; unknown versions at or after it fail validation without a reset.
 
@@ -24,10 +24,12 @@ The shared SQLite baseline contains 100 application tables in 20 feature migrati
 | [command_journal](../crates/common/migrations/20261005151815_command_journal.sql) | `command_events` | [events.rs](../crates/server/src/commands/events.rs) |
 | [project_library](../crates/common/migrations/20261005151816_project_library.sql) | `kg_sources`, `kg_entities`, `kg_relations`, `kg_relation_evidence`, `library_files`, `library_fts` | [src](../crates/knowledge-graph/src), [library](../crates/agent/src/library) |
 | [specs](../crates/common/migrations/20261005151817_specs.sql) | `specs`, `spec_revisions`, `issues` | [specs](../crates/agent/src/specs), [workflow_specs.rs](../crates/server/src/orchestration/workflow_specs.rs) |
-| [learning](../crates/common/migrations/20261005151818_learning.sql) | `learning_reviews`, `learning_issue_occurrences`, `learning_lessons` | [learning_review_store.rs](../crates/agent/src/learning_review_store.rs), [learning_lessons.rs](../crates/agent/src/learning_lessons.rs) |
+| [learning](../crates/common/migrations/20261005151818_learning.sql) | ~~`learning_reviews`~~, ~~`learning_issue_occurrences`~~, ~~`learning_lessons`~~ (dropped) | none |
 | [telegram](../crates/common/migrations/20261005151819_telegram.sql) | `telegram_bot_state`, `telegram_runtime_status`, `telegram_chat_bindings`, `telegram_updates`, `telegram_outbox`, `telegram_group_bindings`, `telegram_pairing_sessions`, `telegram_paired_users`, `telegram_connection_events` | [telegram](../crates/server/src/telegram) |
 
 ## Forward migrations
+
+- [Remove Learning](../crates/common/migrations/20261018090000_remove_learning.sql): drops `learning_lessons`, `learning_issue_occurrences` and `learning_reviews`, deletes `issues` rows of kind `learning_review` and drops their `idx_global_learning_issue_key` index (ADR 0035). Nothing is migrated: lessons, reviews and their history are removed. `spec_drift` Issues are unchanged and still protect the Epochs they cite. Frozen Epochs keep their stored JSON: decoding ignores an old `learning` or `team_learning` layer, while agent prompts frozen in `agents_json` stay as stored.
 
 - [Panel interaction state](../crates/common/migrations/20261016145000_panel_state.sql): `panel_states` stores the local operator's filter, sort and reviewed controls per message/panel/source hash. Writes compare an expected version; another client's changes return 409 rather than being overwritten. Message deletion cascades to its controls. The immutable OpenUI document remains in `messages.rich_content`: a `json` payload retains legacy formatted-text blocks and an `openuiPanels` extension. Current readers restore the typed block; older servers ignore the extension and still decode the complete text fallback. The public HTTP/WS representation remains `type:openui` with a `panel` document.
 
@@ -74,7 +76,7 @@ The controller runs generated graphs through the existing dispatcher, with a pha
 
 ## Usage audit
 
-The table audit follows production SQL readers and writers to registered routes, CLI commands, agent tools, engine execution, startup recovery and background jobs. Trigger writes, foreign keys, FTS and configured features are included. The earlier audit covered 112 tables; `panel_states` adds a production reader/writer in the authenticated panel API and cascades on message deletion.
+The table audit follows production SQL readers and writers to registered routes, CLI commands, agent tools, engine execution, startup recovery and background jobs. Trigger writes, foreign keys, FTS and configured features are included. The earlier audit covered 112 tables; `panel_states` adds a production reader/writer in the authenticated panel API and cascades on message deletion, and the three Learning tables are dropped.
 
 - `command_events` is appended by command lifecycle triggers and read by the command event feed.
 - `telegram_connection_events` is appended when Telegram runtime state changes and read by channel metrics.

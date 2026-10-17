@@ -17,7 +17,6 @@ pub mod graph;
 pub mod health;
 pub mod input_requests;
 pub mod kill_switch;
-pub mod learning_reviews;
 pub mod library;
 pub mod logs;
 pub mod mcp;

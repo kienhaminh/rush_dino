@@ -16,7 +16,6 @@ pub enum Purpose {
     Cron,
     Inbox,
     TrialJudge,
-    LearningReview,
     Drift,
 }
 
@@ -36,7 +35,6 @@ impl Purpose {
             Self::Cron => "cron",
             Self::Inbox => "inbox",
             Self::TrialJudge => "trial_judge",
-            Self::LearningReview => "learning_review",
             Self::Drift => "drift",
         }
     }
@@ -50,7 +48,6 @@ impl Purpose {
                 | Self::KgExtraction
                 | Self::WebFetch
                 | Self::TrialJudge
-                | Self::LearningReview
         )
     }
 }

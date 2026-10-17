@@ -18,7 +18,7 @@ those sources of truth.
 | macOS app | Operator interaction, server launch, authenticated transport |
 | Local web app | React operator interaction; the server's web listener or the loopback dev gateway admits same-origin requests as the operator without exposing HMAC credentials to browser code |
 | Server | HTTP/WebSocket adapters, provider resolution, Workflow dispatch/store, Telegram gateway |
-| Agent runtime | Turns, conversation completion, queues, cron lifecycle, Epochs, kill switch, tools, Library, Specs, learning and Trials |
+| Agent runtime | Turns, conversation completion, queues, cron lifecycle, Epochs, kill switch, tools, Library, Specs and Trials |
 | Providers | LLM transports, model catalog/tiers and subscription quotas |
 | Security | Authentication, policy, path confinement and task grants |
 | Supervisor | Confined process execution, journaling and recovery |
@@ -340,20 +340,16 @@ and service usage have separate views. See
 [prompt-cache metrics](docs/prompt-cache-metrics.md) and
 [cost metrics](docs/metrics-costs.md).
 
-### System and Project learning
+### Learning
 
-Learning reviews analyze bounded, redacted run/tool evidence against recorded
-Epochs, including completed and failed background sessions. Findings preserve
-source snapshots and attribution; recurrence counts independent root runs.
-The analyzer has no tools and stops on the kill switch.
-Operators can adopt eligible system findings as reviewed, revocable shared
-lessons; Main-specific lessons stay with Main. Fresh Epochs capture guidance
-after successful compaction or context reset. Learning does not mutate skills,
-Knowledge, code or permissions. See [Learning reviews](docs/learning-reviews.md).
+Learning reviews and lessons are removed: Epochs carry no learned-guidance
+section and the Learning page shows an empty state. Dreaming
+([ADR 0035](docs/adr/0035-dreaming-is-the-single-memory-writer.md),
+[memory design](docs/design/memory.md)) replaces them.
 
 `prompt.epoch_retention_days` controls daily pruning by last use (`0` keeps
 forever). Current bindings, Workflow/task/Variant references, retained traces and
-saved Learning evidence protect Epochs. Preview and cleanup use the same rules;
+Issue evidence protect Epochs. Preview and cleanup use the same rules;
 selection, deletion and persisted results are atomic. Settings exposes counts,
 retention and manual cleanup; cleanup returns updated state.
 

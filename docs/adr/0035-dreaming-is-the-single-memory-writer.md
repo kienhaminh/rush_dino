@@ -6,7 +6,7 @@ Status: accepted design; implementation pending.
 
 Memory and learned guidance drift because many writers rewrite them inside foreground turns. `memory_write` replaces MEMORY.md while describing itself as an append, so the model restates the whole file; the agent template asks for daily notes after every task and for tidying memory during heartbeats; per-agent task logs grow without bound and are injected each dispatch; compaction re-summarizes earlier summaries; the same preference can live in USER.md, MEMORY.md, daily notes, graph facts and lessons. Nothing consolidates, retires or measures what was written, and no user feedback is captured.
 
-Learning ([learning reviews](../learning-reviews.md)) adds a second, operator-driven path: the user starts a review, reads findings and hand-approves lessons into a 12-lesson budget. Lessons are never measured after approval and accumulate until the budget is full.
+Learning (learning reviews, since removed) adds a second, operator-driven path: the user starts a review, reads findings and hand-approves lessons into a 12-lesson budget. Lessons are never measured after approval and accumulate until the budget is full.
 
 ## Decision
 
