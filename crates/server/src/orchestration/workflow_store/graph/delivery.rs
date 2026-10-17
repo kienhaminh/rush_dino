@@ -85,7 +85,8 @@ impl WorkflowStore {
                     let plain = format!("{link}\n\nThis workflow completed successfully.{content}");
                     match reports.map(|reports| reports.get(&message)) {
                         None | Some(Some(WorkflowReport::Unavailable)) => plain,
-                        Some(Some(WorkflowReport::Written(report))) => format!("{link}\n\n{report}"),
+                        // A report reads as an ordinary chat message, without the link card.
+                        Some(Some(WorkflowReport::Written(report))) => report.clone(),
                         Some(Some(WorkflowReport::Writing)) => continue,
                         Some(None) => {
                             let user_text: Option<String> = sqlx::query_scalar("SELECT content FROM messages WHERE conversation_id=? AND role='user' ORDER BY created_at DESC LIMIT 1")

@@ -11,6 +11,7 @@ fn the_prompt_carries_the_request_the_goal_and_the_result() {
     assert!(prompt.contains("Bun hay Node?"));
     assert!(prompt.contains("- Bun khởi động nhanh"));
     assert!(prompt.contains("same language as the user's latest message"));
+    assert!(prompt.contains("include it itself rather than saying it was written"));
 }
 
 #[test]

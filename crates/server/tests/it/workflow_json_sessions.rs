@@ -425,15 +425,7 @@ async fn workflow_sessions_map_typed_json_run_react_and_reject_invalid_output() 
     let good_id = good_run["workflowId"].as_str().expect("Workflow ID");
     let good = h.wait_for_state(good_id, "completed").await;
     let report = h.wait_for_result_message(good_id).await;
-    assert!(
-        report.starts_with("[") && report.contains(&format!("(rushdino://workflows/{good_id})")),
-        "{report}"
-    );
-    assert!(
-        report.ends_with(REPORT),
-        "Dino reports the result: {report}"
-    );
-    assert!(!report.contains("Supporting evidence."), "{report}");
+    assert_eq!(report, REPORT, "Dino reports the result as a plain message");
     let successful_attempts = sqlx::query(
         "SELECT attempt_id,node_id,status,input_json,output,error FROM workflow_attempts WHERE work_id=? ORDER BY node_id",
     )

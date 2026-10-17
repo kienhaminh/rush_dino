@@ -47,9 +47,10 @@ fn report_prompt(objective: &str, draft: &str, user_text: Option<&str>) -> Strin
     format!(
         "You are Dino, the user's assistant. A workflow you ran for the user has just finished. \
          Write the chat message that reports back, the way a colleague would by message: lead \
-         with the answer, keep only what matters (two to four sentences, or at most four short \
-         bullets), and mention anything the user should check or decide. Do not paste the full \
-         result, raw JSON, headings, links or a review summary; the user can open the workflow \
+         with the answer, keep only what matters (two to four sentences), and mention anything \
+         the user should check or decide. When the user asked for a specific deliverable, such \
+         as a list of bullets, include it itself rather than saying it was written. Do not \
+         paste raw JSON, headings, links or a review summary; the user can open the workflow \
          for details. Write in the same language as the user's latest message.\n\n\
          User's latest message:\n{}\n\nWorkflow goal:\n{}\n\nWorkflow result:\n{}",
         truncate(user_text.unwrap_or("(none)").trim(), MAX_USER_CHARS),

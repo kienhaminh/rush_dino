@@ -469,8 +469,7 @@ async fn completed_workflows_wait_for_dino_to_write_the_report() {
     );
     let (frames, _) = store.graph_publish_with(Some(&reports)).await.unwrap();
     let content = content_for(&frames, &work).await;
-    assert!(content.starts_with("[Prepare a verified summary](rushdino://workflows/"));
-    assert!(content.ends_with("\n\nXong rồi: nguồn có ghi chú hữu ích."));
+    assert_eq!(content, "Xong rồi: nguồn có ghi chú hữu ích.");
     assert!(!content.contains("Result:"));
 }
 
