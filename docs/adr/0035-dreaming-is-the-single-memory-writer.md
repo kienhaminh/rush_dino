@@ -36,7 +36,7 @@ Foreground work only records **Observations**; one background **Dreamer** owns e
 ## Consequences
 
 - The Learning page becomes a journal of Dreamer changes with undo, each item's measured effect and the pending team-wide approvals. The Analyze action, review history and per-finding approval are removed.
-- Existing active lessons migrate to Guidance items; `learning_reviews` findings become Observations and Issues.
+- Learning reviews and lessons are removed outright, with their tables, endpoints, Epoch section and UI; nothing migrates. Until Dreaming applies its first Guidance, prompts carry no learned guidance beyond Pinned instructions.
 - Per-message feedback capture is a prerequisite. Until it exists, Verifier results, rejected approvals and user corrections in chat are the only signals, as ADR 0004 allows.
 - The Dreamer's own model calls are traced with purpose `dreaming` and stop on the kill switch; interrupted dreams resume from their checkpoint without duplicate effects.
 - This refines ADR 0004's memory and preference tiers and ADR 0022's nightly dreaming; their evidence-retention rules are unchanged. It tightens ADR 0004's low-risk tier: cross-Project prompt changes for shared Agents now wait for approval, while the same change scoped to one Project still applies with undo.

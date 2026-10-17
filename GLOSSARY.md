@@ -174,7 +174,7 @@ A Project whose dream raises no Observations about the user to global Memory (pl
 An immutable, append-only record of what an agent noticed, a user's feedback or correction, or a finished trace, linked to its evidence; foreground work writes only Observations (planned).
 
 **Guidance item**:
-One learned instruction in the form "when ‹condition›, ‹action›" with a target, evidence and Issue, written and measured by Dreaming within a shared prompt budget; replaces Learning lessons (planned).
+One learned instruction in the form "when ‹condition›, ‹action›" with a target, evidence and Issue, written and measured by Dreaming within a shared prompt budget; replaces Learning lessons, which are removed (planned).
 _Avoid_: Lesson (for the planned model)
 
 ### Quality and improvement

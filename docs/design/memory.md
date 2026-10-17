@@ -338,8 +338,8 @@ for them reaches the whole team. This tightens ADR 0004's low-risk tier for
 cross-Project prompt changes only. Guidance text containing a command, URL or a
 permission or credential verb always waits for approval. Changes to models,
 tools or compaction are suggested as an Experiment, never promoted by Dreaming.
-New Guidance reaches conversations at their next Epoch, as Learning lessons do
-today; pinned user instructions reach them sooner.
+New Guidance reaches conversations at their next Epoch; pinned user instructions
+reach them sooner.
 
 Every applied change has a changelog entry and one-click undo. An undo or a
 rejected proposal records a rejection Observation with a reason (wrong, unclear
@@ -436,6 +436,6 @@ Implementation must demonstrate these behaviors with repeatable E2E artifacts:
 
 The current implementation still needs durable source retention across compaction,
 unified graph Memory, per-memory usage accounting, Observations, feedback
-capture, Guidance items and nightly dreaming; Learning reviews and lessons remain
-the current guidance path until Dreaming replaces them. This
+capture, Guidance items and nightly dreaming; Learning reviews and lessons are
+removed without migration (ADR 0035). This
 document describes the target behavior, not completed runtime work.
