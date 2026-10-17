@@ -47,6 +47,8 @@ pub struct AgentConfig {
     /// Identical tool calls in a row that stop the turn as a loop stall.
     pub repeated_tool_calls: usize,
     pub compaction: rushdino_common::config::CompactionConfig,
+    /// Write a one-line reply when a chat turn starts tool work silently.
+    pub acknowledge_tool_work: bool,
 }
 
 impl Default for AgentConfig {
@@ -66,6 +68,7 @@ impl Default for AgentConfig {
             turn_delay_ms: 500,
             repeated_tool_calls: 3,
             compaction: Default::default(),
+            acknowledge_tool_work: true,
         }
     }
 }

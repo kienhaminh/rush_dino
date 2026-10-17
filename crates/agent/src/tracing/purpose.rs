@@ -20,6 +20,7 @@ pub enum Purpose {
     Drift,
     RunTitle,
     WorkflowReport,
+    TurnAck,
 }
 
 impl Purpose {
@@ -42,6 +43,7 @@ impl Purpose {
             Self::Drift => "drift",
             Self::RunTitle => "run_title",
             Self::WorkflowReport => "workflow_report",
+            Self::TurnAck => "turn_ack",
         }
     }
 
@@ -57,6 +59,7 @@ impl Purpose {
                 | Self::LearningReview
                 | Self::RunTitle
                 | Self::WorkflowReport
+                | Self::TurnAck
         )
     }
 }

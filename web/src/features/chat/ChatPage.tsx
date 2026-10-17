@@ -401,12 +401,11 @@ export function ChatPage() {
                             onCopyToComposer={pickDraft}
                             onSendAgain={handleSendAgain}
                           />
-                          {activeRun &&
-                            lastUserIndex === messages.length - 1 && (
-                              <MessageScrollerItem messageId="working">
-                                <WorkingBubble />
-                              </MessageScrollerItem>
-                            )}
+                          {activeRun && (
+                            <MessageScrollerItem messageId="working">
+                              <WorkingBubble />
+                            </MessageScrollerItem>
+                          )}
                           {!activeRun && latest?.state === "failed" && (
                             <MessageScrollerItem messageId="failure">
                               <FailureBubble

@@ -596,6 +596,21 @@ impl crate::engine::AgentEngine {
         } else {
             (self.tool_registry.clone(), self.session_ctx.clone())
         };
+        let ack = (synthesis.is_none() && !is_telegram_group && background.is_none()).then(|| {
+            let writer =
+                effective_config
+                    .acknowledge_tool_work
+                    .then(|| crate::turn_ack::AckWriter {
+                        provider: provider.clone(),
+                        model: Some(model.to_owned()),
+                        trace: Some(trace.clone()),
+                    });
+            Arc::new(crate::turn_ack::TurnAck::new(
+                self.conversation.clone(),
+                conversation_id.clone(),
+                writer,
+            ))
+        });
         let model_call = crate::model_choice::with_provider(
             Some(provider.clone()),
             crate::model_choice::with_thinking_level(
@@ -637,12 +652,18 @@ impl crate::engine::AgentEngine {
         );
         let result = if synthesis.is_some() {
             self.safety.kill_switch.guard(model_call).await
+        } else if let Some(ack) = &ack {
+            crate::turn_ack::within(ack.clone(), model_call).await
         } else {
             model_call.await
         };
 
+        if let Some(ack) = &ack {
+            ack.finish().await;
+        }
         if let Err(error) = &result {
             trace.finish_error(Some(&error.to_string()));
+            retract_ack(ack.as_deref()).await;
         }
         if synthesis.is_none() {
             self.tracer
@@ -678,6 +699,7 @@ impl crate::engine::AgentEngine {
             Ok(stored) => stored,
             Err(error) => {
                 trace.finish_error(Some(&error.to_string()));
+                retract_ack(ack.as_deref()).await;
                 return Err(error);
             }
         };
@@ -820,6 +842,14 @@ impl crate::engine::AgentEngine {
             is_telegram_group,
             background,
         })
+    }
+}
+
+async fn retract_ack(ack: Option<&crate::turn_ack::TurnAck>) {
+    if let Some(ack) = ack {
+        if let Err(error) = ack.retract().await {
+            tracing::warn!(error = %error, "turn acknowledgement was not removed");
+        }
     }
 }
 

@@ -312,13 +312,14 @@ impl ToolHarness {
             base_url: Some(llm_server.base.clone()),
         }];
         config.security.hmac_auth_enabled = true;
+        config.agent.acknowledge_tool_work = false;
         configure(&mut config);
         let mut secrets = CredentialsConfig {
             api_secret: Some(SECRET.to_owned()),
             ..Default::default()
         };
         credentials(&mut secrets);
-        let (app, state) = super::build_test_app_with_state(home, config, secrets).await;
+        let (app, state) = super::build_configured_test_app(home, config, secrets).await;
         let app_server = OwnedServer::start(app).await;
         Self {
             api: Signed::new(app_server.base.clone(), SECRET),

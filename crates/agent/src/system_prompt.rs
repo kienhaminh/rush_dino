@@ -102,6 +102,7 @@ fn build_tooling_section(tools: &[ToolDefinition]) -> Vec<String> {
     let mut lines = vec![
         "## Tooling".to_owned(),
         "Tool schemas are loaded on demand. Relevant schemas may already be loaded for this turn. Use tool_search with an exact tool name or English capability keywords when a needed schema is absent. Matched schemas appear on the next request; discovery resets each turn. Only tools in your scope can be found.".to_owned(),
+        "Reply right away: when a request needs tools, put one short sentence in the user's language saying what you are about to do (for example \"Để mình tìm trên web nhé.\") in the same response as your first tool call, so the user hears back at once. Skip it for answers that need no tools, and do not repeat it on later steps.".to_owned(),
         format!(
             "Tool name index: {}",
             tools.iter().map(|tool| tool.name.as_str()).collect::<Vec<_>>().join(", ")
@@ -377,6 +378,18 @@ mod tests {
         assert!(prompt.contains("A node that reads, lists or writes files, runs commands or searches must be an `agent_session`"));
         assert!(prompt.contains("\"capability\": \"agent_session\""));
         assert!(prompt.contains("After `start` succeeds"));
+    }
+
+    #[test]
+    fn replies_right_away_before_tool_work() {
+        let mut params = make_params();
+        params.tool_defs = vec![ToolDefinition {
+            name: "web_search".into(),
+            description: "Search the web".into(),
+            parameters: serde_json::Value::Null,
+        }];
+        let prompt = build_system_prompt(params);
+        assert!(prompt.contains("Reply right away: when a request needs tools"));
     }
 
     #[test]

@@ -243,6 +243,11 @@ async fn drive(
         });
         crate::project_checkpoint::flush(&messages).await?;
         crate::engine_workflow_sessions::flush_session_checkpoint(&messages).await?;
+        crate::turn_ack::acknowledge(
+            &messages[messages.len() - 1],
+            tool_selection_query(&messages).unwrap_or_default(),
+        )
+        .await;
 
         if let Some(observer) = tool_observer.as_mut() {
             session_ctx.refresh_tool_observer(observer);

@@ -258,6 +258,14 @@ callers append their records. The current turn keeps its original Epoch; Workflo
 runs keep their bound Epoch. Interrupted Project turns keep their checkpoint without
 refreshing the prompt.
 
+[`turn_ack.rs`](crates/agent/src/turn_ack.rs) saves the first real tool step
+of an ordinary chat turn as soon as it is made, so Dino's one-sentence "on it"
+reply reaches the chat before the tools finish. When the model wrote no text with
+that step and `agent.acknowledge_tool_work` is on, a short side call writes the
+sentence, started at the turn's first tool call and dropped once the turn has its
+answer. Completion skips the already-saved step; a failed turn deletes it so no
+tool call is left without results.
+
 ### History storage
 
 SQLite keeps authoritative message text once and a derived external-content FTS

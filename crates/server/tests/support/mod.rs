@@ -54,6 +54,17 @@ pub async fn build_test_app_with_state(
     mut config: AppConfig,
     credentials: CredentialsConfig,
 ) -> (axum::Router, rushdino_server::AppState) {
+    // Scripted providers answer requests in order; an extra acknowledgement call would shift them.
+    config.agent.acknowledge_tool_work = false;
+    build_configured_test_app(home, config, credentials).await
+}
+
+/// Like `build_test_app_with_state`, keeping every setting of `config`.
+pub async fn build_configured_test_app(
+    home: &Path,
+    mut config: AppConfig,
+    credentials: CredentialsConfig,
+) -> (axum::Router, rushdino_server::AppState) {
     init::ensure_rushdino_dir_at(home).expect("create rushdino home");
     rushdino_common::starter_team::ensure_shared_pm(home).expect("shared PM upgrade");
     config.data_dir = home.to_path_buf();

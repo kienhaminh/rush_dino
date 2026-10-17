@@ -101,6 +101,7 @@ mod trace_rollups;
 mod traces;
 mod trial_results;
 mod trial_workspace;
+mod turn_acknowledgements;
 mod usage_cache_metrics;
 mod variant_promotion;
 mod web_host;
