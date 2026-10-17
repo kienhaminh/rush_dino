@@ -67,6 +67,8 @@ Not worth porting: the approval and Decisions screens, `AppIcon`, the 3D knowled
 
 - **JSON contracts use a bounded subset of JSON Schema.** Unsupported keywords are rejected at admission; references and combinators require a deliberate validator extension and compatibility tests.
 - **Registered functions are read-only.** `json.identity`, `library.read` and `library.search` are available. Managed-document writes and arbitrary custom function registration need their own effect/recovery contract before admission.
+- **Main may still author a tool-less graph for tool work.** The workflow skill, tool description and graph schema now say file, command and search nodes must be schemaVersion 3 `agent_session` nodes with an `agentId`, and a clean rerun of "list the Project and write SUMMARY.md" chose that shape and passed. The choice is still the model's: a schemaVersion 2 graph for the same request is admitted and its nodes answer without tools. Reject or warn on v2 graphs whose instructions name file or command work, or admit tool work only through `agent_session`.
+- **The final Verifier sees node outputs, not effects.** An `agent_session` node that says it wrote a file passes if its output quotes the path and content; nothing reads the file back. Add a read-back node or a `files.read` function the Verifier can cite.
 
 ## Project document visibility
 

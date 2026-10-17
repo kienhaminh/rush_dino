@@ -740,7 +740,7 @@ fn format_diagnostics(
 ) -> String {
     let listed = diagnostics
         .iter()
-        .map(|diagnostic| format!("{} at {}", diagnostic.code, diagnostic.path))
+        .map(ToString::to_string)
         .collect::<Vec<_>>();
     format!("{prefix}: {}", listed.join("; "))
 }

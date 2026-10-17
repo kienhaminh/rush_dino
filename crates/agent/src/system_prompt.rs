@@ -363,6 +363,8 @@ mod tests {
         assert!(prompt.contains("workflow-orchestration skill below is already loaded"));
         assert!(prompt.contains("`agent_session` for bounded tool execution by a shared `agentId`"));
         assert!(prompt.contains("After `start` succeeds"));
+        assert!(prompt.contains("A node that reads, lists or writes files, runs commands or searches must be an `agent_session`"));
+        assert!(prompt.contains("\"capability\": \"agent_session\""));
     }
 
     #[test]

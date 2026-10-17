@@ -221,6 +221,56 @@ fn v3_admission_rejects_unsupported_schemas_and_inconsistent_mappings() {
     }
 }
 
+#[test]
+fn v3_legacy_io_diagnostic_explains_the_typed_dataflow_repair() {
+    let mut legacy_io = typed_graph();
+    legacy_io["nodes"][0]["outputs"] = json!(["value"]);
+
+    let diagnostics = parse_workflow_graph(legacy_io.to_string().as_bytes()).unwrap_err();
+    let rendered: Vec<String> = diagnostics.iter().map(ToString::to_string).collect();
+
+    assert!(
+        rendered.iter().any(|message| {
+            message.starts_with("legacy_io_requires_v2 at graph.nodes[0]")
+                && message.contains("`inputs: []` and `outputs: []`")
+                && message.contains("edges")
+        }),
+        "{rendered:?}"
+    );
+}
+
+#[test]
+fn diagnostics_without_a_repair_hint_render_code_and_path() {
+    let mut unsupported_schema = typed_graph();
+    unsupported_schema["nodes"][0]["inputSchema"]["pattern"] = json!("^value");
+
+    let diagnostics = parse_workflow_graph(unsupported_schema.to_string().as_bytes()).unwrap_err();
+
+    assert!(diagnostics.iter().any(|diagnostic| diagnostic.to_string()
+        == "schema_keyword_unsupported at graph.nodes[0].inputSchema.pattern"));
+}
+
+#[test]
+fn workflow_skill_tool_work_example_is_an_admissible_agent_session_graph() {
+    let skill = crate::skills::WORKFLOW_ORCHESTRATION_SKILL;
+    let section = skill
+        .split_once("## Graph shape: tool work by teammates")
+        .expect("tool work section")
+        .1;
+    let example = section
+        .split_once("```json\n")
+        .and_then(|(_, rest)| rest.split_once("\n```"))
+        .expect("json example")
+        .0;
+
+    let graph = parse_workflow_graph(example.as_bytes()).unwrap();
+
+    assert_eq!(graph.schema_version, 3);
+    assert!(graph.nodes.iter().all(|node| {
+        node.capability == super::WorkflowGraphCapability::AgentSession && node.agent_id.is_some()
+    }));
+}
+
 fn script_graph() -> Value {
     json!({
         "schemaVersion": 4,
@@ -398,4 +448,44 @@ fn v4_typed_scripts_validate_object_dataflow_and_old_schemas_forbid_new_fields()
         schema["oneOf"][2]["properties"]["schemaVersion"]["const"],
         4
     );
+}
+
+#[test]
+fn graph_schema_states_which_capabilities_run_tools() {
+    let schema = super::workflow_graph_schema();
+    let description = |value: &Value| value["description"].as_str().unwrap_or_default().to_owned();
+
+    let v2 = &schema["oneOf"][0]["properties"];
+    assert!(description(&v2["schemaVersion"]).contains("schemaVersion 3"));
+    assert!(
+        description(&v2["nodes"]["items"]["properties"]["capability"]).contains("without tools")
+    );
+
+    let session = schema["oneOf"][1]["properties"]["nodes"]["items"]["oneOf"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|branch| branch["properties"]["capability"]["const"] == "agent_session")
+        .unwrap();
+    assert!(description(&session["properties"]["capability"]).contains("agentId"));
+}
+
+#[test]
+fn typed_nodes_may_omit_their_always_empty_legacy_io_lists() {
+    for mut graph in [typed_graph(), script_graph()] {
+        for node in graph["nodes"].as_array_mut().unwrap() {
+            let node = node.as_object_mut().unwrap();
+            node.remove("inputs");
+            node.remove("outputs");
+        }
+
+        let parsed = parse(&graph);
+
+        assert!(parsed
+            .nodes
+            .iter()
+            .all(|node| node.inputs.is_empty() && node.outputs.is_empty()));
+        let reserialized = serde_json::to_value(&parsed).unwrap();
+        assert_eq!(reserialized["nodes"][0]["inputs"], json!([]));
+    }
 }

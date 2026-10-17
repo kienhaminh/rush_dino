@@ -37,6 +37,32 @@ impl WorkflowGraphDiagnostic {
             path: path.into(),
         }
     }
+
+    /// Repair guidance for codes whose fix is not evident from the code alone.
+    fn hint(&self) -> Option<&'static str> {
+        match self.code {
+            "legacy_io_requires_v2" => Some(
+                "schemaVersion 3 and 4 nodes keep `inputs: []` and `outputs: []`; pass data through `edges` mappings and declare `inputSchema`/`outputSchema`",
+            ),
+            "capability_requires_v3" => Some(
+                "schemaVersion 2 nodes support only `agent`; use schemaVersion 3 for `function` and `agent_session`",
+            ),
+            "node_input_schema_required" | "node_output_schema_required" => Some(
+                "schemaVersion 3 nodes declare object `inputSchema` and `outputSchema`",
+            ),
+            _ => None,
+        }
+    }
+}
+
+impl std::fmt::Display for WorkflowGraphDiagnostic {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} at {}", self.code, self.path)?;
+        if let Some(hint) = self.hint() {
+            write!(f, " ({hint})")?;
+        }
+        Ok(())
+    }
 }
 
 /// Immutable revision content for workflow graph schema versions 2, 3 and 4.
@@ -210,7 +236,10 @@ pub struct WorkflowNode {
     pub agent_id: Option<String>,
     pub instructions: String,
     pub depends_on: Vec<String>,
+    /// Version 2 data references; always empty, and so optional, in versions 3 and 4.
+    #[serde(default)]
     pub inputs: Vec<String>,
+    #[serde(default)]
     pub outputs: Vec<String>,
     pub timeout_seconds: u64,
     pub max_attempts: u32,
@@ -1554,7 +1583,7 @@ pub fn workflow_graph_schema() -> Value {
         "covers": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_.-]*#AC-[0-9]+$"}}
     });
     let mut v2_node_properties = common_node_properties.clone();
-    v2_node_properties["capability"] = json!({"const": "agent"});
+    v2_node_properties["capability"] = json!({"const": "agent", "description": "Runs without tools: transforms only the text in its instructions and upstream outputs."});
     v2_node_properties["instructions"] =
         json!({"type": "string", "minLength": 1, "maxLength": MAX_WORKFLOW_GRAPH_TEXT_BYTES});
     let v2_node = json!({
@@ -1573,11 +1602,11 @@ pub fn workflow_graph_schema() -> Value {
     v3_node_properties["arguments"] = json!({});
     let v3_node = json!({
         "type": "object", "additionalProperties": false,
-        "required": ["id", "capability", "instructions", "dependsOn", "inputs", "outputs", "inputSchema", "outputSchema", "timeoutSeconds", "maxAttempts"],
+        "required": ["id", "capability", "instructions", "dependsOn", "inputSchema", "outputSchema", "timeoutSeconds", "maxAttempts"],
         "properties": v3_node_properties,
         "oneOf": [
             {"properties": {"capability": {"const": "function"}, "function": id, "instructions": {"const": ""}}, "required": ["function"], "not": {"required": ["agentId"]}},
-            {"properties": {"capability": {"const": "agent_session"}, "instructions": {"type": "string", "minLength": 1}}, "not": {"required": ["function"]}},
+            {"properties": {"capability": {"const": "agent_session", "description": "Runs the `agentId` teammate with its tools inside the bound Project and returns one JSON value matching `outputSchema`. Use for reading, listing or writing files, commands and search."}, "instructions": {"type": "string", "minLength": 1}}, "required": ["agentId"], "not": {"required": ["function"]}},
             {"properties": {"capability": {"const": "agent"}, "instructions": {"type": "string", "minLength": 1}}, "not": {"required": ["function"]}}
         ]
     });
@@ -1616,12 +1645,12 @@ pub fn workflow_graph_schema() -> Value {
     v4_node_properties["arguments"] = json!({"type": "object"});
     let v4_node = json!({
         "type": "object", "additionalProperties": false,
-        "required": ["id", "capability", "script", "validator", "instructions", "dependsOn", "inputs", "outputs", "inputSchema", "outputSchema", "timeoutSeconds", "maxAttempts"],
+        "required": ["id", "capability", "script", "validator", "instructions", "dependsOn", "inputSchema", "outputSchema", "timeoutSeconds", "maxAttempts"],
         "properties": v4_node_properties,
         "not": {"required": ["agentId"]}
     });
     let mut v2_properties = common_properties.clone();
-    v2_properties["schemaVersion"] = json!({"const": 2});
+    v2_properties["schemaVersion"] = json!({"const": 2, "description": "Content-only graphs whose nodes have no tools; use schemaVersion 3 `agent_session` nodes for file, command or search work."});
     v2_properties["nodes"] = json!({"type": "array", "minItems": 1, "maxItems": MAX_WORKFLOW_GRAPH_NODES, "items": v2_node});
     let v2 = json!({
         "type": "object", "additionalProperties": false,
