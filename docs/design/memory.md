@@ -99,6 +99,17 @@ an agent noticed, a user's feedback or correction, or a finished trace, each
 linked to its evidence. Agent tools never overwrite, summarize or merge derived
 Memory or Guidance; that is Dreaming's job alone.
 
+Each Observation records its provenance: the user in a private channel, a system
+signal (Verifier, failed tool, rejected approval), an agent's own output, or
+third-party content (tool output, web pages, documents, group chats). Only user
+and system Observations may support Guidance; third-party content may support
+facts, never instructions.
+
+An explicit user instruction or correction is pinned at once: it appears
+verbatim in briefs and Main's context from the next turn, before any dream.
+Dreaming may flag a conflict with a pinned item but never rephrases, merges or
+retires it; only the user can.
+
 Save sources before extraction; failed extraction remains retryable. Reprocessing
 the same source must not multiply evidence or usage. Explicit corrections become
 available to queries immediately.
@@ -212,14 +223,24 @@ errors never compound into summaries of summaries. The new text:
 - adds nothing its sources do not say, and cites the sources it rests on;
 - for Guidance, follows the fixed form below.
 
-A rewrite that fails the meaning check against its sources is dropped, and the
+At `add`, the dream also extracts the claim's qualifiers (conditions, negations,
+scope, dates, entities), verifies them against the sources once and stores them
+on the record. Later edits start from the current text, the new evidence and
+those qualifiers, and a deterministic check confirms every qualifier survives.
+Evidence cited by a record is pinned against retention sweeps.
+
+A rewrite that fails the meaning or qualifier check is dropped, and the
 existing record stays as it was.
 
 ### Duplicates
 
 Each claim has a key: subject, attribute and scope, such as (user, commit
-message language, global). Before `add`, a dream looks up records with the same
-key or a close semantic match and judges how the new evidence relates:
+message language, global). Scope is structured (global, a Project id or a
+Guidance target), not text. Attributes come from a registry with aliases; the
+dream picks an existing attribute or proposes a new one with a reason. Before
+`add`, a dream looks up records with the same key or a close semantic match and
+judges how the new evidence relates. Evidence attaches or merges only when
+polarity, conditions and scope are equal; near-collisions are logged.
 
 | Relation | Action |
 | --- | --- |
@@ -241,16 +262,21 @@ characters; a claim that no longer fits is split rather than lengthened.
 
 Every dream runs on the same periodic schedule, overnight or while idle, never
 continuously after each change. A Project with no new activity since its
-checkpoint is skipped, so idle Projects cost nothing. A Project dream may raise Observations about the user to the global dream; only the global dream
-turns them into global Memory. The global dream never edits Project documents.
+checkpoint is skipped, so idle Projects cost nothing.
 
-A Project dream reorganizes the RushDino-managed Library (notes, research,
-runbooks) itself, versioned with undo: it merges duplicate notes, splits notes
-that cover several topics, moves them into the Library structure, marks notes
-whose content newer work contradicts as outdated, and updates links to anything
-it moved. Each change is one managed Git commit with the same rewriting rules. Files the user authored or that live in
-the repository — its AGENTS.md, approved Specs, READMEs — only receive proposed
-edits that wait for the user's approval.
+A Project dream may raise Observations about the user to the global dream, with
+Project entities removed. They stay Project-scoped until the user states the
+claim in Main or the same key appears in two Projects; only then does the
+global dream write global Memory, labeled with the Projects it came from. A
+Project marked isolated raises nothing. The global dream never edits Project
+documents.
+
+In the managed Library, a Project dream itself only marks notes that newer work
+contradicts as outdated and repairs broken links. Merging, splitting and moving
+notes are proposals, applied through the operator's Library outline and DB
+document versions ([ADR 0011](../adr/0011-library-outline-as-db-metadata.md)).
+A document with any human edit, changed in the last 72 hours, or living in the
+repository (its AGENTS.md, approved Specs, READMEs) only receives proposed edits.
 
 ### Guidance items
 
@@ -273,26 +299,52 @@ Guidance reaches only that Project's context.
 ### Comprehension test
 
 Before applying a new or rephrased item, Dreaming gives the runtime model the
-item and a scenario drawn from its evidence, withholding the expected outcome,
-and asks what the agent would do. A prediction that does not match the intended
-action means the wording is unclear: rephrase and retest, or drop the item. The
-test checks wording, not truth; source validation below still applies.
+assembled Epoch prompt with the item and asks what the agent would do in:
+
+- a held-out evidence episode the item was not written from (so an item needs at
+  least two), with the outcome and any user correction removed;
+- at least one near-miss scenario where the item must not apply.
+
+A wrong prediction in either means the wording is unclear: rephrase at most
+twice, then drop the item. Passing cases join a regression suite rerun when the
+runtime model changes and checked for interference with other items. The test
+checks wording, not truth; source validation below still applies.
 
 ### Apply, approve and undo
 
-Dreaming applies changes itself with a changelog entry and one-click undo. A
-change that reaches the whole team, or proposes an AGENTS.md edit, waits for the
-user's approval. Changes to models, tools or compaction are suggested as an
-Experiment, never promoted by Dreaming. New Guidance reaches conversations at
-their next Epoch, as Learning lessons do today.
+The gate follows the target and keeps ADR 0004's high-risk list:
+
+| Applies with undo | Waits for approval |
+| --- | --- |
+| Project Memory, Guidance targeted at one Project, tier changes, outdated marks and link repairs | Guidance for Main, the PM, a shared Agent, a skill or a tool; global Memory not stated by the user; AGENTS.md edits; Library moves, merges and splits |
+
+Skills, tools and Agents are shared across Projects, so their Guidance counts as
+reaching the whole team. Guidance text containing a command, URL or a
+permission or credential verb always waits for approval. Changes to models,
+tools or compaction are suggested as an Experiment, never promoted by Dreaming.
+New Guidance reaches conversations at their next Epoch, as Learning lessons do
+today; pinned user instructions reach them sooner.
+
+Every applied change has a changelog entry and one-click undo. An undo or a
+rejected proposal records a rejection Observation on the claim key: dreams do
+not propose that key again without evidence dated after the rejection.
 
 ### Measurement and retirement
 
-Each Guidance item records the Epochs that carried it. Later dreams compare its
-Issue's recurrence, feedback and Verifier results before and after adoption,
-reporting sample sizes. After its observation window, an item with no measurable
-effect is retired; an item with a worse result is reverted. Retired items remain
-in history and can return when their Issue recurs.
+One user's volume is too low for before/after comparison alone, and a working
+preventive item leaves no recurrences to count. Each Guidance item therefore
+records, from traces:
+
+- opportunities: turns where its condition applied;
+- compliance: whether the agent then took its action;
+- harm: negative feedback or a Verifier failure on such a turn.
+
+Below a minimum number of opportunities the verdict is "insufficient data" and
+the item stays. An item is reverted only for harm attributed through traces and
+retired for persistently low compliance, repeated negative feedback or, under
+budget pressure, weakest evidence first. A dream admits at most one new item per
+Issue per Epoch so effects stay attributable. Retired items remain in history
+and can return when their Issue recurs.
 
 Validation precedes application:
 
@@ -345,8 +397,15 @@ Implementation must demonstrate these behaviors with repeatable E2E artifacts:
 - Dreaming preserves information and detects source-backed query regressions.
 - Foreground tools only append Observations; concurrent dreams and user edits
   never lose a write.
-- Guidance stays within budget; unclear wording fails the comprehension test.
-- An ineffective item retires and a harmful one reverts, with undo intact.
+- A pinned correction reaches the next turn; an undone change is not relearned.
+- Injected third-party instructions never become Guidance.
+- Opposite or differently scoped claims never merge; qualifiers survive edits.
+- Guidance stays within budget; unclear or over-triggering wording fails the
+  comprehension test.
+- A low-compliance item retires and a harmful one reverts, with undo intact;
+  items with too few opportunities stay.
+- A labeled Observation corpus scores claim precision, qualifier preservation,
+  wrong merges and injection acceptance before Dreamer prompt or model changes.
 - Feedback traces to the responsible change; targeted repair preserves newer work.
 - Interrupted jobs, evaluator failures and capacity pressure preserve stored data.
 
