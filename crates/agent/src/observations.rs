@@ -137,7 +137,6 @@ pub struct Observation {
 
 const COLUMNS: &str =
     "id,sequence,source_id,project_id,provenance,kind,signal,content,evidence_json,created_at";
-const SEARCH_CANDIDATES: i64 = 200;
 
 #[derive(Clone)]
 pub struct ObservationStore {
@@ -210,44 +209,23 @@ impl ObservationStore {
         if terms.is_empty() {
             return Ok(Vec::new());
         }
-        let matches = vec!["instr(lower(content), ?) > 0"; terms.len()].join(" OR ");
+        let score = vec!["(instr(lower(content), ?) > 0)"; terms.len()].join(" + ");
         let sql = format!(
-            "SELECT {COLUMNS} FROM observations WHERE project_id IS ? AND ({matches}) \
-             ORDER BY sequence DESC LIMIT ?"
+            "SELECT {COLUMNS} FROM (SELECT *, {score} AS score FROM observations \
+             WHERE project_id IS ?) WHERE score > 0 ORDER BY score DESC, sequence DESC LIMIT ?"
         );
-        let mut statement = sqlx::query(&sql).bind(project_id);
+        let mut statement = sqlx::query(&sql);
         for term in &terms {
             statement = statement.bind(term);
         }
-        let rows = statement
-            .bind(SEARCH_CANDIDATES)
+        statement
+            .bind(project_id)
+            .bind(i64::try_from(limit).unwrap_or(i64::MAX))
             .fetch_all(self.pool.as_ref())
-            .await?;
-        let mut scored: Vec<(usize, Observation)> = rows
+            .await?
             .iter()
             .map(map_row)
-            .collect::<Result<Vec<_>>>()?
-            .into_iter()
-            .map(|observation| {
-                let content = observation.content.to_lowercase();
-                let score = terms
-                    .iter()
-                    .filter(|term| content.contains(term.as_str()))
-                    .count();
-                (score, observation)
-            })
-            .collect();
-        scored.sort_by(|left, right| {
-            right
-                .0
-                .cmp(&left.0)
-                .then(right.1.sequence.cmp(&left.1.sequence))
-        });
-        Ok(scored
-            .into_iter()
-            .take(limit)
-            .map(|(_, observation)| observation)
-            .collect())
+            .collect()
     }
 }
 
@@ -299,8 +277,17 @@ async fn conversation_scope(pool: &SqlitePool, conversation_id: &str) -> Result<
     )
 }
 
+/// The query's words; a query of only short words ("Go", "CI") is matched literally.
 fn search_terms(query: &str) -> Vec<String> {
     let mut terms = crate::memory::query_terms(query);
+    if terms.is_empty() {
+        let literal = query.trim().to_lowercase();
+        return if literal.is_empty() {
+            Vec::new()
+        } else {
+            vec![literal]
+        };
+    }
     terms.sort();
     terms.dedup();
     terms

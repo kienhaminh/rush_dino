@@ -1,6 +1,7 @@
 //! Failure modes: a reprocessed source adds a second record; a stored record can be edited or
 //! deleted; one scope's records leak into another's list or search; search returns records
-//! that share no query term.
+//! that share no query term, loses an older full match behind many newer partial ones, or
+//! finds nothing for a query of only short words.
 use std::sync::Arc;
 
 use rushdino_common::db::run_migrations;
@@ -97,6 +98,57 @@ async fn search_needs_a_shared_term() {
     assert!(found[0].content.contains("tabs"));
     assert!(store
         .search_unconsolidated(None, "kubernetes", 10)
+        .await
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn an_older_record_matching_every_term_outranks_many_newer_partial_matches() {
+    let store = store().await;
+    let full = store
+        .append(note(
+            "full",
+            None,
+            "Staging deploys need the release checklist",
+        ))
+        .await
+        .unwrap();
+    for index in 0..250 {
+        store
+            .append(note(&format!("n{index}"), None, "staging is warm"))
+            .await
+            .unwrap();
+    }
+    let found = store
+        .search_unconsolidated(None, "staging release checklist", 5)
+        .await
+        .unwrap();
+    assert_eq!(
+        found.first().map(|hit| hit.id.as_str()),
+        Some(full.id.as_str())
+    );
+    assert_eq!(found.len(), 5);
+}
+
+#[tokio::test]
+async fn a_query_of_only_short_words_matches_it_literally() {
+    let store = store().await;
+    store.append(note("go", None, "Use Go")).await.unwrap();
+    store
+        .append(note("ci", None, "CI runs on every push"))
+        .await
+        .unwrap();
+    let found = store.search_unconsolidated(None, "Go", 10).await.unwrap();
+    assert_eq!(
+        found
+            .iter()
+            .map(|hit| hit.source_id.as_str())
+            .collect::<Vec<_>>(),
+        ["go"]
+    );
+    assert!(store
+        .search_unconsolidated(None, "  ", 10)
         .await
         .unwrap()
         .is_empty());
