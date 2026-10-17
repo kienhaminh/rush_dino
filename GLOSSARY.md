@@ -162,7 +162,7 @@ The user and agent environment in which information applies, including its Proje
 The short-term Memory supplied for the current conversation scope, retained until compaction or reset; global Memory is always included and Project Memory follows the active or requested Project (planned).
 
 **Dreaming**:
-Periodic overnight or idle background pass, the only writer of derived Memory and Guidance items: it distills Observations, organizes Memory and its short-term or long-term classification, preserves evidence and history, and measures, retires or reverts its own changes (planned).
+Periodic overnight or idle background pass, the only writer of derived Memory and Guidance items: it distills Observations, organizes Memory and its short-term or long-term classification, preserves evidence and history, and measures, retires or reverts its own changes (planned). A global dream owns global Memory and Guidance; each Project has its own dream that owns its Project Memory, Guidance and managed Library.
 
 **Observation**:
 An immutable, append-only record of what an agent noticed, a user's feedback or correction, or a finished trace, linked to its evidence; foreground work writes only Observations (planned).

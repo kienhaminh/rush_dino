@@ -41,6 +41,19 @@ Referenced revisions must remain reachable. Memory does not duplicate full
 Document history; an unavailable source is reported as unavailable rather than
 substituted with the current file.
 
+## Where Project knowledge lives
+
+Content lives by its subject, not by who wrote it:
+
+| Content | Home | Why |
+| --- | --- | --- |
+| The work: decisions, architecture, conventions, status, runbooks, research | Project documents (Library, Specs) | Readable and versioned for people and other tools; useful without RushDino |
+| The user: preferences, working style | Global Memory | Applies across Projects |
+| How the team should behave in this Project | Project Guidance items | Short, measured, injected only into that Project's context |
+
+Project Memory holds references and evidence pointing into Project documents,
+never copies of their content.
+
 ## Context, time and evidence
 
 The graph connects entities, interactions, claims, context and sources:
@@ -67,8 +80,9 @@ unknown. Corrections retain earlier interpretations and their evidence so querie
 can recover both past decisions and current understanding.
 
 Access scope is enforced during search, traversal and evidence reads. Main can
-work across Projects; Project sessions see their own and permitted global Memory.
-Mentioning a Project does not itself grant access.
+work across Projects; Project sessions see their own Project Memory and receive
+global Memory about the user through Main. Mentioning a Project does not itself
+grant access.
 
 ## Write and query flow
 
@@ -102,6 +116,15 @@ in the current conversation. When another Project is mentioned or requested,
 query only what the task needs within a context budget; do not append its entire
 snapshot. Main passes relevant memory and constraints to work sessions, which may
 retrieve additional evidence within their authorized scope.
+
+Team agents learn about the user through Main, in three layers:
+
+1. Main's delegation brief carries the preferences and constraints relevant to
+   the task, so most questions never arise.
+2. An agent with a remaining question asks Main. Main searches Memory and answers
+   with its sources; only when Memory has no answer does Main ask the user.
+3. Each question and answer is recorded as an Observation. Dreams turn recurring
+   questions into Guidance, so the same question stops being asked.
 
 Agents search when the current context lacks needed history, preferences,
 decisions, explanations or evidence. Search covers both memory tiers and returns
@@ -153,6 +176,22 @@ Each dream works from its checkpoint on what changed, never rewriting a whole
 store. Hand-authored files (SOUL.md, IDENTITY.md, USER.md, AGENTS.md, SKILL.md)
 stay with the user and Main; Dreaming may propose an AGENTS.md edit for approval
 but never writes these files.
+
+### Global and Project dreams
+
+| Dream | Reads | Writes |
+| --- | --- | --- |
+| Global | Main's conversations with the user, Observations raised by Projects | Global Memory, global Guidance |
+| Project (one session per Project) | That Project's work, traces, feedback and documents | That Project's Memory and Guidance; its managed Library |
+
+A Project dream runs when its Project has new activity since its checkpoint. It
+may raise Observations about the user to the global dream; only the global dream
+turns them into global Memory. The global dream never edits Project documents.
+
+A Project dream reorganizes the RushDino-managed Library (notes, research,
+runbooks) itself, versioned with undo. Files the user authored or that live in
+the repository — its AGENTS.md, approved Specs, READMEs — only receive proposed
+edits that wait for the user's approval.
 
 ### Guidance items
 
