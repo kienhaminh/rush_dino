@@ -3,6 +3,7 @@
 //! Failure scenarios this E2E guards:
 //! - a learning review or lesson route still answers after the upgrade;
 //! - the upgrade fails on a database that already holds reviews, issue occurrences and an active lesson;
+//! - `learning_review` Issues survive the upgrade, or the cleanup also deletes `spec_drift` Issues;
 //! - a lesson saved before the upgrade still reaches the next Main Epoch, the team agent prompts
 //!   frozen in it, or the provider request.
 //!
@@ -50,6 +51,7 @@ async fn seed_legacy_learning(home: &Path) {
     for statement in [
         "INSERT INTO learning_reviews (id,project_id,created_at,analyzed_episodes,skipped_episodes,rejected_findings,corpus_hash,findings_json) VALUES ('legacy-review',NULL,?1,2,0,0,'legacy','[{\"id\":\"legacy-finding\"}]')",
         "INSERT INTO issues (id,project_id,kind,key,occurrences,last_evidence_json,first_seen_at,last_seen_at) VALUES ('legacy-issue',NULL,'learning_review','legacy-key',2,'[]',?1,?1)",
+        "INSERT INTO issues (id,project_id,kind,key,occurrences,last_evidence_json,first_seen_at,last_seen_at) VALUES ('legacy-drift',NULL,'spec_drift','legacy-drift-key',1,'[]',?1,?1)",
         "INSERT INTO learning_issue_occurrences (issue_id,run_id,evidence_json,created_at) VALUES ('legacy-issue','legacy-run','[]',?1)",
     ] {
         sqlx::query(statement)
@@ -75,6 +77,15 @@ async fn learning_routes_and_lessons_are_gone_after_upgrade() {
     seed_legacy_learning(home.path()).await;
     let mock = Mock::new("Verified completion.".to_owned());
     let (api, pool) = setup(home.path(), mock.clone()).await;
+    let issues: Vec<(String, String)> = sqlx::query_as("SELECT id,kind FROM issues ORDER BY id")
+        .fetch_all(&pool)
+        .await
+        .expect("Issues after upgrade");
+    assert_eq!(
+        issues,
+        [("legacy-drift".to_owned(), "spec_drift".to_owned())],
+        "only the spec_drift Issue survives"
+    );
     let (project_id, _) = project_conversation(&api, &pool, "legacy").await;
     let project_reviews = format!("/api/projects/{project_id}/learning-reviews");
 
@@ -145,6 +156,7 @@ async fn learning_routes_and_lessons_are_gone_after_upgrade() {
         "learning_removed.json",
         &json!({
             "routes": statuses,
+            "issuesAfterUpgrade": issues,
             "mainEpochLayers": serde_json::from_str::<Value>(&layers).unwrap(),
             "teamAgents": agents.len(),
             "lessonInProviderRequest": false,
