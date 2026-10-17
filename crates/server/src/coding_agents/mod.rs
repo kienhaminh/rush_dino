@@ -3,6 +3,8 @@
 mod claude_code;
 mod claude_hooks;
 mod detect;
+#[cfg(all(test, unix))]
+mod fake_cli;
 mod folders;
 mod pi;
 mod stream;

@@ -1,7 +1,6 @@
 use super::*;
 
 use std::{
-    os::unix::fs::PermissionsExt,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -53,11 +52,7 @@ fn task(cwd: &Path, events: Option<Arc<dyn CodingAgentEventSink>>) -> CodingAgen
 }
 
 fn fake_pi(dir: &Path, source: &str) -> PathBuf {
-    let binary = dir.join("pi");
-    std::fs::write(&binary, source).expect("write fake Pi CLI");
-    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755))
-        .expect("make fake Pi executable");
-    binary
+    crate::coding_agents::fake_cli::install(dir, "pi", source)
 }
 
 fn read(path: &Path, name: &str) -> String {
