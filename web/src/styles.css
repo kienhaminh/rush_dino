@@ -206,15 +206,13 @@
     @apply animate-spin;
   }
   .rich-text {
-    @apply flex flex-col gap-3;
+    @apply flex flex-col gap-2.5;
   }
   .rich-text p {
     @apply m-0 whitespace-pre-wrap;
   }
-  .rich-text h1,
-  .rich-text h2,
-  .rich-text h3 {
-    @apply font-semibold;
+  .md-heading {
+    @apply m-0 mt-1 text-[1.0625em] leading-snug font-semibold tracking-tight first:mt-0;
   }
   .md-code-block {
     @apply relative my-3 overflow-hidden rounded-lg border bg-background;
@@ -232,16 +230,34 @@
     @apply text-xs text-muted-foreground;
   }
   .md-inline-code {
-    @apply rounded bg-card px-1 py-0.5 font-mono text-xs text-primary;
+    @apply rounded-[5px] px-[0.35em] py-[0.1em] font-mono text-[0.86em] text-foreground;
+    background: color-mix(in srgb, var(--foreground) 7%, transparent);
+    box-decoration-break: clone;
   }
   .md-list {
-    @apply list-disc pl-5;
+    @apply m-0 flex flex-col gap-1.5 pl-[1.35em];
+  }
+  ul.md-list {
+    @apply list-disc;
+  }
+  ol.md-list {
+    @apply list-decimal;
   }
   .md-list li {
-    @apply my-1;
+    @apply pl-0.5;
+  }
+  .md-list li::marker {
+    @apply text-muted-foreground tabular-nums;
+  }
+  .md-strong {
+    @apply font-semibold;
   }
   .md-link {
-    @apply underline underline-offset-4;
+    @apply font-medium text-primary underline decoration-1 underline-offset-[3px];
+    text-decoration-color: color-mix(in srgb, var(--primary) 35%, transparent);
+  }
+  .md-link:hover {
+    text-decoration-color: currentColor;
   }
   .md-project-badge {
     @apply inline-flex items-center rounded-md border px-2 py-0.5 text-xs;

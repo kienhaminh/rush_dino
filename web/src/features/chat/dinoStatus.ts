@@ -7,40 +7,49 @@ type RunLike = {
   abortRequested?: boolean;
 };
 
-const toolLabels: [string[], string][] = [
-  [
-    [
-      "web_search",
-      "web_fetch",
-      "grep",
-      "glob",
-      "library_search",
-      "memory_search",
-      "knowledge_graph",
-      "conversation_history",
-      "skill_search",
-      "tool_search",
-    ],
-    "Searching",
-  ],
-  [["read", "skill_load"], "Reading"],
-  [["write", "edit"], "Writing files"],
-  [["bash", "command", "coding_agent"], "Running a command"],
-  [
-    [
-      "delegate",
-      "agent_team",
-      "spawn_agents",
-      "session_send",
-      "session_manage",
-      "agent_inbox",
-      "message",
-    ],
-    "Working with teammates",
-  ],
-  [["memory_write"], "Remembering"],
-  [["request_user_input"], "Waiting for you"],
-];
+const toolLabels: Record<string, string> = {
+  web_search: "Searching the web",
+  web_fetch: "Reading a web page",
+  grep: "Searching files",
+  glob: "Searching files",
+  library_search: "Searching the library",
+  memory_search: "Searching memory",
+  knowledge_graph: "Checking the knowledge graph",
+  conversation_history: "Looking back at the chat",
+  skill_search: "Looking for a skill",
+  skill_load: "Loading a skill",
+  tool_search: "Looking for a tool",
+  read: "Reading a file",
+  write: "Writing a file",
+  edit: "Editing a file",
+  bash: "Running a command",
+  command: "Running a command",
+  coding_agent: "Running a coding agent",
+  delegate: "Handing off to a teammate",
+  spawn_agents: "Starting teammates",
+  agent_team: "Coordinating the team",
+  session_send: "Messaging a teammate",
+  message: "Messaging a teammate",
+  session_manage: "Managing sessions",
+  agent_inbox: "Checking the inbox",
+  agent_delete: "Removing an agent",
+  memory_write: "Saving to memory",
+  workflow: "Setting up a workflow",
+  project: "Updating projects",
+  spec: "Writing a spec",
+  task: "Planning a task",
+  image: "Working on an image",
+  request_user_input: "Waiting for you",
+};
+
+function toolLabel(tool: string): string {
+  const known = toolLabels[tool];
+  if (known) return known;
+  // Connector tools are named `<server>__<tool>`.
+  const [server, name] = tool.split("__");
+  if (server && name) return `Calling ${server}`;
+  return `Using ${tool.replaceAll("_", " ")}`;
+}
 
 /** What Dino is doing now, from the conversation's active run. */
 export function dinoStatus(run: RunLike | null | undefined): DinoStatus {
@@ -58,7 +67,6 @@ export function dinoStatus(run: RunLike | null | undefined): DinoStatus {
   }
   const tool = run.activeTool;
   if (!tool) return { label: "Thinking", tone: "working" };
-  const label = toolLabels.find(([names]) => names.includes(tool))?.[1];
-  if (label === "Waiting for you") return { label, tone: "waiting" };
-  return { label: label ?? `Using ${tool}`, tone: "working" };
+  const label = toolLabel(tool);
+  return { label, tone: tool === "request_user_input" ? "waiting" : "working" };
 }

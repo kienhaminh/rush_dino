@@ -11,20 +11,40 @@ describe("dinoStatus", () => {
       tone: "working",
     });
   });
-  test("names the kind of tool work", () => {
-    expect(dinoStatus({ state: "running", activeTool: "web_search" }).label).toBe("Searching");
-    expect(dinoStatus({ state: "running", activeTool: "bash" }).label).toBe("Running a command");
-    expect(dinoStatus({ state: "running", activeTool: "delegate" }).label).toBe("Working with teammates");
-    expect(dinoStatus({ state: "running", activeTool: "project" }).label).toBe("Using project");
+  test("says what the tool is doing", () => {
+    const label = (activeTool) =>
+      dinoStatus({ state: "running", activeTool }).label;
+    expect(label("web_search")).toBe("Searching the web");
+    expect(label("web_fetch")).toBe("Reading a web page");
+    expect(label("bash")).toBe("Running a command");
+    expect(label("delegate")).toBe("Handing off to a teammate");
+    expect(label("workflow")).toBe("Setting up a workflow");
+    expect(label("memory_write")).toBe("Saving to memory");
+    expect(label("write")).toBe("Writing a file");
+  });
+  test("names the server of a connector tool", () => {
+    expect(
+      dinoStatus({ state: "running", activeTool: "notion__search" }).label,
+    ).toBe("Calling notion");
+  });
+  test("falls back to the tool name in words", () => {
+    expect(dinoStatus({ state: "running", activeTool: "new_tool" }).label).toBe(
+      "Using new tool",
+    );
   });
   test("waits on the user", () => {
     expect(dinoStatus({ state: "awaiting_approval" })).toEqual({
       label: "Waiting for your approval",
       tone: "waiting",
     });
-    expect(dinoStatus({ state: "running", activeTool: "request_user_input" }).tone).toBe("waiting");
+    expect(
+      dinoStatus({ state: "running", activeTool: "request_user_input" }).tone,
+    ).toBe("waiting");
   });
   test("stopping wins over the run state", () => {
-    expect(dinoStatus({ state: "running", activeTool: "bash", abortRequested: true }).label).toBe("Stopping");
+    expect(
+      dinoStatus({ state: "running", activeTool: "bash", abortRequested: true })
+        .label,
+    ).toBe("Stopping");
   });
 });
