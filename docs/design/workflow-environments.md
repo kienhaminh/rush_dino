@@ -155,6 +155,14 @@ run = ["bun run db:drop-local"]
 ttl_hours = 72
 ```
 
+Trước `[setup] run`, server chuẩn bị worktree như `scripts/worktree/create.sh`:
+copy các file vừa khớp `.worktreeinclude` ở gốc checkout người dùng vừa bị
+gitignore (không lấy từ worktree anh em trong `.rushdino/worktrees/`), rồi chạy
+`.rushdino/hooks/worktree-setup` đã commit trong worktree (nếu có) với
+`RUSHDINO_WORKTREE` và `RUSHDINO_WORKTREE_SOURCE`, cùng fence, timeout và log
+với setup. Đây là nơi khai báo file như `.env.local`; khóa `copy_from_source`
+chưa làm.
+
 Khi repo chưa có file này, PM/agent có thể **đề xuất** một bản
 `environment.toml`, người dùng duyệt rồi mới commit — không tự suy đoán lệnh và
 chạy ngầm.

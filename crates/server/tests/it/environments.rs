@@ -305,6 +305,136 @@ async fn environment_serves_its_worktree_through_the_proxy_until_removed() {
     );
 }
 
+const HOOK_SPEC: &str = r#"version = 1
+
+[setup]
+run = ["cp hook-ran.txt built.txt"]
+
+[[services]]
+name = "web"
+run = "exec python3 -m http.server $PORT --bind 127.0.0.1"
+ready = { http = "/", timeout_s = 20 }
+"#;
+
+#[tokio::test]
+async fn environment_worktrees_get_included_files_and_the_setup_hook() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = tempfile::tempdir().expect("home");
+    let (app, _state) = app(home.path()).await;
+    let work = tempfile::tempdir().expect("projects");
+    let repo = work.path().join("shop");
+    let hooks = repo.join(".rushdino/hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    std::fs::write(repo.join(".gitignore"), ".env\n").unwrap();
+    std::fs::write(repo.join(".worktreeinclude"), ".env\n.env.*\n").unwrap();
+    let hook = hooks.join("worktree-setup");
+    std::fs::write(
+        &hook,
+        "#!/bin/sh\nset -eu\ntest -f .env\nprintf '%s\\n%s\\n%s\\n' \"$RUSHDINO_WORKTREE\" \"$RUSHDINO_WORKTREE_SOURCE\" \"$PWD\" > hook-ran.txt\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    repository(&repo, Some(HOOK_SPEC));
+    std::fs::write(repo.join(".env"), "SECRET=hunter2\n").unwrap();
+    std::fs::write(repo.join(".env.local"), "matched but not ignored\n").unwrap();
+    let project_id = project(&app, "Shop", &repo).await;
+
+    let (status, created) = send(
+        &app,
+        Method::POST,
+        "/api/environments",
+        json!({ "project_id": project_id }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    assert_eq!(created["state"], "ready", "{created}");
+    let id = created["id"].as_str().unwrap().to_owned();
+    let worktree = repo.join(".rushdino/worktrees").join(&id);
+    assert_eq!(
+        std::fs::read_to_string(worktree.join(".env")).unwrap(),
+        "SECRET=hunter2\n",
+        "the gitignored included file is copied"
+    );
+    assert!(
+        !worktree.join(".env.local").exists(),
+        "an included file that is not gitignored is not copied"
+    );
+    let ran = std::fs::read_to_string(worktree.join("built.txt")).expect("hook ran before setup");
+    let ran: Vec<_> = ran
+        .lines()
+        .map(|line| Path::new(line).canonicalize().unwrap())
+        .collect();
+    let worktree = worktree.canonicalize().unwrap();
+    assert_eq!(
+        ran,
+        [
+            worktree.clone(),
+            repo.canonicalize().unwrap(),
+            worktree.clone()
+        ],
+        "RUSHDINO_WORKTREE, RUSHDINO_WORKTREE_SOURCE and the working directory"
+    );
+
+    let (_, second) = send(
+        &app,
+        Method::POST,
+        "/api/environments",
+        json!({ "project_id": project_id }),
+    )
+    .await;
+    assert_eq!(second["state"], "ready", "{second}");
+    let second = Path::new(second["worktree"].as_str().unwrap()).to_path_buf();
+    assert!(
+        !second.join(".rushdino/worktrees").exists(),
+        "included files are not copied out of sibling worktrees"
+    );
+
+    let (_, logs) = send(
+        &app,
+        Method::GET,
+        &format!("/api/environments/{id}/logs?service=setup"),
+        Value::Null,
+    )
+    .await;
+    let (_, listed) = send(&app, Method::GET, "/api/environments", Value::Null).await;
+    for text in [created.to_string(), logs.to_string(), listed.to_string()] {
+        assert!(!text.contains("hunter2"), "the secret stays out: {text}");
+    }
+
+    git(
+        &repo,
+        &[
+            "update-index",
+            "--chmod=-x",
+            ".rushdino/hooks/worktree-setup",
+        ],
+    );
+    git(
+        &repo,
+        &["commit", "--quiet", "-m", "hook loses its executable bit"],
+    );
+    let (status, refused) = send(
+        &app,
+        Method::POST,
+        "/api/environments",
+        json!({ "project_id": project_id }),
+    )
+    .await;
+    assert!(status.is_client_error(), "{status} {refused}");
+    assert!(
+        refused["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("worktree-setup is not executable"),
+        "{refused}"
+    );
+    support::server::write_artifact(
+        "environment_worktree_setup.json",
+        &json!({ "created": created, "logs": logs, "refused": refused }),
+    );
+}
+
 #[tokio::test]
 async fn unsupported_declarations_and_folders_are_refused_before_any_worktree() {
     let home = tempfile::tempdir().expect("home");
