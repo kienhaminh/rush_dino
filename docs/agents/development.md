@@ -2,18 +2,20 @@
 
 ## Worktrees and build isolation
 
-- Keep at most five active worktrees. Remove each merged checkout with `git worktree remove .worktrees/<topic>`.
-- Give every checkout its own `target/`; parallel builds cannot share one because they overwrite workspace-crate artifacts. The local, gitignored `.cargo/config.toml` uses `sccache` as `rustc-wrapper`; install `sccache` before building and copy that config into new worktrees.
-- From the main checkout, create and prepare a worktree with:
+- Keep at most five active worktrees. Give every checkout its own `target/`; parallel builds cannot share one because they overwrite workspace-crate artifacts. The local, gitignored `.cargo/config.toml` uses `sccache` as `rustc-wrapper`; install `sccache` before building.
+- Manage worktrees with `scripts/worktree/`. They live in `.rushdino/worktrees/<name>`, beside the server's environments, and every script also works from inside a worktree:
 
   ```sh
-  git worktree add .worktrees/<topic> -b <type>/<topic> dev
-  mkdir -p .worktrees/<topic>/.cargo
-  cp .cargo/config.toml .worktrees/<topic>/.cargo/
-  cp -c -R target .worktrees/<topic>/target
+  scripts/worktree/create.sh <type>/<topic> --base origin/dev  # create or reopen; prints the path
+  scripts/worktree/setup.sh <path>                             # rerun the setup hook
+  scripts/worktree/start.sh <configuration> --worktree <path>  # run a .claude/launch.json server
+  scripts/worktree/status.sh                                   # name, branch, clean, merged, owner
+  scripts/worktree/remove.sh <type>/<topic>                    # refuses uncommitted work; keeps the branch
+  scripts/worktree/gc.sh --into dev                            # remove clean worktrees whose commits are in dev
   ```
 
-  `cp -c -R` reuses existing artifacts through APFS copy-on-write while keeping each checkout's output separate.
+- `create.sh` copies the gitignored files listed in `.worktreeinclude` (the cargo config and `.env` files), then runs `.rushdino/hooks/worktree-setup`. The hook clones `target/` through APFS copy-on-write, keeping each checkout's output separate, and installs `web/` dependencies. Claude Code reads the same `.worktreeinclude` and `.claude/launch.json`.
+- `remove.sh` and `gc.sh` touch only worktrees `create.sh` made; remove an environment with `rushdino env rm`. Branches stay unless `--delete-branch`/`--delete-branches`, which delete only branches merged into `--into`.
 
 ## Dependencies and build output
 

@@ -53,7 +53,8 @@ yarn-error.log*
 # Agent and tool state
 /plans/
 /tasks/
-.claude
+.claude/*
+!.claude/launch.json
 .opencode
 .gemini
 .agent

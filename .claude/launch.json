@@ -1,0 +1,71 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "landing",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "landing",
+        "run",
+        "start",
+        "--",
+        "-p",
+        "3107"
+      ],
+      "port": 3107
+    },
+    {
+      "name": "landing-dev",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "landing",
+        "run",
+        "dev",
+        "--",
+        "-p",
+        "3107"
+      ],
+      "port": 3107
+    },
+    {
+      "name": "design-mock",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "3109",
+        "--bind",
+        "127.0.0.1",
+        "--directory",
+        "docs/design"
+      ],
+      "port": 3109
+    },
+    {
+      "name": "web",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "RUSHDINO_WEB_PORT=3001",
+        "bun",
+        "--cwd",
+        "web",
+        "server.mjs"
+      ],
+      "port": 3001
+    },
+    {
+      "name": "design-mock-repo",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "3110",
+        "--bind",
+        "127.0.0.1"
+      ],
+      "port": 3110
+    }
+  ]
+}
