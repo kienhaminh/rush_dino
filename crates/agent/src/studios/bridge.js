@@ -91,7 +91,6 @@
     }
   });
 
-  // Apps that never ask for readiness should not see it rejected.
   const open = () => {
     const opening = new Promise((resolve, reject) => {
       opened = post("bridge.ready");
