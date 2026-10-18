@@ -361,7 +361,7 @@ mod tests {
         }];
         let prompt = build_system_prompt(params);
         assert!(prompt.contains("workflow-orchestration skill below is already loaded"));
-        assert!(prompt.contains("`agent_session` for bounded tool execution by a shared `agentId`"));
+        assert!(prompt.contains("Graph schema versions\n2 and 3"));
         assert!(prompt.contains("After `start` succeeds"));
     }
 

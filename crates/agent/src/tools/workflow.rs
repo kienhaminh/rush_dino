@@ -47,7 +47,7 @@ impl Tool for WorkflowTool {
     }
 
     fn description(&self) -> &str {
-        "Create, inspect, control, and save versioned reusable Workflow templates through the orchestration system. Keep graph.objective and template names concise; put detailed scope in node instructions and completion conditions in criteria. For a Project Workflow created from desktop Main, resolve the Project with the project list/search tool and pass its projectId to create. Only claim the Workflow is assigned after create succeeds and returns that projectId with its workflowId. Template runs require a templateId and immutable version. For an explicit user deletion request, find the Workflow with list/get, resolve an ambiguous name before acting, then use delete with workflowId and its current expectedVersion. Delete accepts only idle drafts or settled terminal runs and retains files, chat and accounting history. Do not cancel running work unless the user authorizes stopping it. Only report deletion after the tool confirms deleted=true. Use the workflow-orchestration skill for naming, planning, and graph examples."
+        "Create, inspect and control Workflows through the orchestration system. Keep graph.objective concise; put detailed scope in node instructions and completion conditions in criteria. Graphs use schemaVersion 4 script nodes only; versions 2 and 3 are retired. A Workflow runs its scripts in a Project workspace, so create requires a projectId: resolve the Project with the project list/search tool first. Only claim the Workflow is assigned after create succeeds and returns that projectId with its workflowId. Graph templates are retired: template_list and template_get read saved templates, template_save and template_run are refused; use a fixed script process from the task tool for reusable work. For an explicit user deletion request, find the Workflow with list/get, resolve an ambiguous name before acting, then use delete with workflowId and its current expectedVersion. Delete accepts only idle drafts or settled terminal runs and retains files, chat and accounting history. Do not cancel running work unless the user authorizes stopping it. Only report deletion after the tool confirms deleted=true. Use the workflow-orchestration skill for naming, planning, and graph examples."
     }
 
     fn parameters(&self) -> Value {
@@ -57,7 +57,7 @@ impl Tool for WorkflowTool {
             json!({
                 "type": "string",
                 "enum": ["create", "get", "list", "nodes", "node_attempts", "events", "start", "revise", "pause", "resume", "cancel", "retry", "delete", "template_save", "template_list", "template_get", "template_run"],
-                "description": "Operation to perform. create may include projectId to bind a desktop Main Workflow to an existing Project. template_save requires name, expectedVersion (0 to create), graph and inputSchema; template_list accepts limit; template_get requires templateId and may accept version; template_run requires templateId and immutable version and accepts JSON input."
+                "description": "Operation to perform. create requires graph and the projectId of an existing Project. template_list accepts limit; template_get requires templateId and may accept version; template_save and template_run are retired."
             }),
         );
         properties.insert(
@@ -181,15 +181,11 @@ fn validate_arguments(args: &Value) -> Result<()> {
     match action {
         "create" => {
             require_graph(object)?;
-            if let Some(project_id) = object.get("projectId") {
-                match project_id.as_str() {
-                    Some(project_id) if !project_id.trim().is_empty() => Ok(()),
-                    _ => Err(AppError::Validation(
-                        "projectId must be a non-empty string".to_owned(),
-                    )),
-                }
-            } else {
-                Ok(())
+            match object.get("projectId").and_then(Value::as_str) {
+                Some(project_id) if !project_id.trim().is_empty() => Ok(()),
+                _ => Err(AppError::Validation(
+                    "create requires the projectId of an existing Project".to_owned(),
+                )),
             }
         }
         "get" => require_workflow_id(object),
@@ -344,3 +340,7 @@ fn require_graph(object: &Map<String, Value>) -> Result<()> {
         _ => Err(AppError::Validation("graph is required".to_owned())),
     }
 }
+
+#[cfg(test)]
+#[path = "workflow_tests.rs"]
+mod tests;

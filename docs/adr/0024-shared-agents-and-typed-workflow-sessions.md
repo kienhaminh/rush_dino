@@ -1,6 +1,6 @@
 # Shared agents, Project sessions and typed Workflow execution
 
-Status: accepted; Project PM ownership superseded by [ADR 0026](0026-main-selects-teammates-by-role.md); supersedes the agent-ownership parts of ADR 0010 and the node-capability proposal in ADR 0012.
+Status: accepted; Workflow execution (version 3 graphs and `agent_session` nodes) superseded by [ADR 0036](0036-retire-graph-schema-v2-v3.md); Project PM ownership superseded by [ADR 0026](0026-main-selects-teammates-by-role.md); supersedes the agent-ownership parts of ADR 0010 and the node-capability proposal in ADR 0012.
 
 ## Decision
 

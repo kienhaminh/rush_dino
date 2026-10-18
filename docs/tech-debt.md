@@ -104,7 +104,8 @@ Not worth porting: the approval and Decisions screens, `AppIcon`, the 3D knowled
 - **Web Workflow revision does not author graph topology or contracts.** It preserves the complete existing graph while exposing objective, criteria and agent instructions. Template forms now support schema-defined nested objects and arrays, including optional groups, defaults and item limits; ambiguous multi-type schemas and arbitrary new object keys still need dedicated form controls.
 
 - **JSON contracts use a bounded subset of JSON Schema.** Unsupported keywords are rejected at admission; references and combinators require a deliberate validator extension and compatibility tests.
-- **Registered functions are read-only.** `json.identity`, `library.read` and `library.search` are available. Managed-document writes and arbitrary custom function registration need their own effect/recovery contract before admission.
+- **Retired graph capabilities have no script replacement yet (ADR 0036).** Graph schema versions 2 and 3 are refused, so Workflows lost model-only nodes, shared-teammate (`agentId`) sessions, the `library.read`/`library.search` functions, graph templates and per-node model profiles. Add `rd.call` commands for Library reads/search and a bounded teammate or model call when a script needs them.
+- **Retired graph executors are still compiled (ADR 0036).** The version 2/3 executors, template store and legacy Task router are unreachable from admission but not yet deleted; list/get still fail a whole page on one unreadable stored graph. Remove them and filter list queries to schemaVersion 4.
 
 ## Project document visibility
 

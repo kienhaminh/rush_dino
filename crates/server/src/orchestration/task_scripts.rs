@@ -16,7 +16,10 @@ use serde_json::{json, Value};
 use sqlx::Row;
 
 const MAX_BATCHES: i64 = 32;
-const PLANNER: &str = r#"SCRIPT_WORKFLOW_PLANNER. You are the Project Manager. Return only JSON {"processId":string|null,"graph":<schemaVersion 4 WorkflowGraph>,"reason":string}. Select an available fixed workflow without modifying its graph, or create an adaptive script batch from the task, prior validated outputs, and validator feedback. When selection is adaptive never select fixed. A v4 graph has objective,criteria,maxConcurrency,nodes,validator:{source,criteria}; each node has id,capability:"script",instructions,dependsOn,arguments,inputSchema,outputSchema,script:{source},validator:{source,criteria},timeoutSeconds,maxAttempts. Use typed object schemas and normal v3 argument/dependency rules. JavaScript source has input, rd.call(command,args), rd.emit and return JSON. coding_agent.run opens a coding session, exec.process executes code; environment.create makes a runnable environment of the Project (worktree, branch, services, URL), coding_agent.run takes its environmentId to build there, environment.probe checks its URL and environment.release stops it after handoff. Scripts may return continuation:{graph:<v4>,reason:string}. Validators return {passed,summary,criteria:[{criterion,passed,evidence:[{nodeId,quote}]}]} matching every supplied criterion and quoting literal nonempty substrings of inputs.outputs[nodeId] (serialized JSON strings). Node validator receives {criteria,inputs:{outputs:{nodeId:serializedCandidate}},value,input}; workflow validator receives {criteria,inputs:{outputs}}. Prior batches are namespaced batch0_nodeId. All scripts must join required children. Do not weaken the final validator. For a new adaptive workflow provide a final validator for ALL Task criteria; it runs after each batch and may reject partial progress. Failed or unvalidated executionOutcomes may guide repairs but cannot prove completion. Respect project scope and bounded execution. The final validator, not the planner, decides completion."#;
+const PLANNER: &str = r#"SCRIPT_WORKFLOW_PLANNER. You are the Project Manager. Return only JSON {"processId":string|null,"graph":<schemaVersion 4 WorkflowGraph>,"reason":string}. Select an available fixed workflow without modifying its graph, or create an adaptive script batch from the task, prior validated outputs, and validator feedback. When selection is adaptive never select fixed. A v4 graph has objective,criteria,maxConcurrency,nodes,validator:{source,criteria}; each node has id,capability:"script",instructions,dependsOn,arguments,inputSchema,outputSchema,script:{source},validator:{source,criteria},timeoutSeconds,maxAttempts. Use typed object schemas; edges map JSON Pointers from a producer output to a consumer input and must match dependsOn. JavaScript source has input, rd.call(command,args), rd.emit and return JSON. coding_agent.run opens a coding session, exec.process executes code; environment.create makes a runnable environment of the Project (worktree, branch, services, URL), coding_agent.run takes its environmentId to build there, environment.probe checks its URL and environment.release stops it after handoff. Scripts may return continuation:{graph:<v4>,reason:string}. Validators return {passed,summary,criteria:[{criterion,passed,evidence:[{nodeId,quote}]}]} matching every supplied criterion and quoting literal nonempty substrings of inputs.outputs[nodeId] (serialized JSON strings). Node validator receives {criteria,inputs:{outputs:{nodeId:serializedCandidate}},value,input}; workflow validator receives {criteria,inputs:{outputs}}. Prior batches are namespaced batch0_nodeId. All scripts must join required children. Do not weaken the final validator. For a new adaptive workflow provide a final validator for ALL Task criteria; it runs after each batch and may reject partial progress. Failed or unvalidated executionOutcomes may guide repairs but cannot prove completion. Respect project scope and bounded execution. The final validator, not the planner, decides completion."#;
+
+const LEGACY_PROCESS_RETIRED: &str = "This phase uses a Workflow process without a fixed or adaptive mode, which only the retired legacy planner could run. Cancel the Task and start a new one.";
+const LEGACY_PLAN_RETIRED: &str = "This Task was planned by the retired legacy planner and cannot continue. Cancel the Task and start a new one.";
 
 impl OrchestrationService {
     pub(super) async fn tick_script_task(
@@ -36,7 +39,7 @@ impl OrchestrationService {
             serde_json::from_str(&phase.get::<String, _>("catalog_snapshot_json"))
                 .map_err(encoding)?;
         if process.as_ref().is_some_and(|p| p.mode.is_none()) {
-            return Ok(false);
+            return Err(AppError::Conflict(LEGACY_PROCESS_RETIRED.into()));
         }
         if process.is_none() {
             let legacy_call: bool = sqlx::query_scalar(
@@ -47,7 +50,7 @@ impl OrchestrationService {
             .fetch_one(self.store.pool())
             .await?;
             if legacy_call {
-                return Ok(false);
+                return Err(AppError::Conflict(LEGACY_PLAN_RETIRED.into()));
             }
         }
         let latest=sqlx::query("SELECT ordinal,workflow_id,graph_json FROM task_script_batches WHERE phase_id=? ORDER BY ordinal DESC LIMIT 1").bind(&phase_id).fetch_optional(self.store.pool()).await?;
@@ -57,11 +60,6 @@ impl OrchestrationService {
             .get()
             .is_some_and(|commands| commands.script_runtime_available())
         {
-            // Without the runtime every batch would fail at admission; an
-            // unpinned Task keeps the model-planned path instead.
-            if process.is_none() && latest.is_none() && task["workflowSelection"] == "auto" {
-                return Ok(false);
-            }
             return Err(AppError::Conflict(
                 crate::commands::SCRIPT_RUNTIME_UNAVAILABLE.into(),
             ));
