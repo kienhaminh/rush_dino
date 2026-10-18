@@ -26,13 +26,13 @@ pub(super) fn is_environment_function(function: &str) -> bool {
 }
 
 /// The Workflow node a function runs for.
-pub(super) struct Caller<'a> {
+pub(crate) struct Caller<'a> {
     pub workflow_id: &'a str,
     pub node_id: &'a str,
     pub project: Option<&'a str>,
 }
 
-pub(super) async fn execute(
+pub(crate) async fn execute(
     environments: Option<&EnvironmentService>,
     pool: &SqlitePool,
     caller: &Caller<'_>,
@@ -129,7 +129,7 @@ pub(super) async fn session_workspace(
 }
 
 /// The compact output of `environment.create`, which later nodes take through edges.
-fn summary(environments: &EnvironmentService, record: &EnvironmentRecord) -> Value {
+pub(crate) fn summary(environments: &EnvironmentService, record: &EnvironmentRecord) -> Value {
     let view = environments.view(record);
     json!({
         "id": record.id,
@@ -154,21 +154,37 @@ async fn owned(
         .as_str()
         .filter(|id| !id.is_empty())
         .ok_or_else(|| AppError::Validation("input requires environment.id".into()))?;
-    let refused = || AppError::Validation(format!("environment {id} belongs to another Workflow"));
-    let record = environments.get(id).await.map_err(|_| refused())?;
+    usable(environments, pool, caller, id)
+        .await?
+        .ok_or_else(|| {
+            AppError::Validation(format!("environment {id} belongs to another Workflow"))
+        })
+}
+
+/// Environment `id`, when it is in the caller's Project and its Workflow or Task created it;
+/// `None` for one the caller may not use, or that does not exist.
+pub(crate) async fn usable(
+    environments: &EnvironmentService,
+    pool: &SqlitePool,
+    caller: &Caller<'_>,
+    id: &str,
+) -> Result<Option<EnvironmentRecord>> {
+    let Ok(record) = environments.get(id).await else {
+        return Ok(None);
+    };
     if caller.project != Some(record.project_id.as_str()) {
-        return Err(refused());
+        return Ok(None);
     }
     if record.owner.workflow_id.as_deref() == Some(caller.workflow_id) {
-        return Ok(record);
+        return Ok(Some(record));
     }
     let task = task_phase(pool, caller.workflow_id)
         .await?
         .map(|(task, _)| task);
-    match (&record.owner.task_id, task) {
-        (Some(owner), Some(task)) if *owner == task => Ok(record),
-        _ => Err(refused()),
-    }
+    Ok(match (&record.owner.task_id, task) {
+        (Some(owner), Some(task)) if *owner == task => Some(record),
+        _ => None,
+    })
 }
 
 /// The Task and phase a Workflow runs for, if it runs for one.

@@ -235,6 +235,7 @@ impl ServerServices {
             config.commands.process.clone(),
         ));
         orchestration.set_environments(environments.clone());
+        commands.set_environments(environments.clone());
         orchestration
             .start_graph_dispatch(Arc::downgrade(&runtime_state), chat_broadcast.sender())
             .await?;

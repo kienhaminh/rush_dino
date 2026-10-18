@@ -701,6 +701,11 @@ impl EnvironmentService {
         }
     }
 
+    /// The `RUSHDINO_ENV_*` variables a session working in the environment receives.
+    pub fn session_vars(&self, record: &EnvironmentRecord) -> Vec<(String, String)> {
+        environment_vars(record, self.url(record), None)
+    }
+
     fn environment_vars(
         &self,
         record: &EnvironmentRecord,

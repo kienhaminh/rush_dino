@@ -7,7 +7,7 @@ pub(crate) mod task;
 mod task_dispatch;
 mod task_scripts;
 mod workflow_dispatch;
-mod workflow_environment_functions;
+pub(crate) mod workflow_environment_functions;
 mod workflow_functions;
 mod workflow_service;
 mod workflow_specs;

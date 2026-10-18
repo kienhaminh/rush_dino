@@ -122,6 +122,7 @@ impl Tool for CodingAgentTool {
                 events: events.as_ref().map(|sink| {
                     sink.clone() as Arc<dyn crate::coding_events::CodingAgentEventSink>
                 }),
+                env: Vec::new(),
             })
             .await;
         if let Some(events) = &events {

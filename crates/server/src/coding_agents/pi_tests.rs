@@ -49,6 +49,7 @@ fn task(cwd: &Path, events: Option<Arc<dyn CodingAgentEventSink>>) -> CodingAgen
         run_id: None,
         permission: None,
         events,
+        env: Vec::new(),
     }
 }
 

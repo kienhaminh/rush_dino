@@ -26,7 +26,7 @@ use super::{
     Caller, CommandHandler, CommandService, Invocation,
 };
 
-const WORKFLOW_CAPABILITIES: [&str; 11] = [
+const WORKFLOW_CAPABILITIES: [&str; 13] = [
     "catalog.read",
     "exec.script",
     "exec.process",
@@ -38,8 +38,10 @@ const WORKFLOW_CAPABILITIES: [&str; 11] = [
     "files.write",
     "workspace.read",
     "coding_agent.run",
+    "environment.read",
+    "environment.manage",
 ];
-const VALIDATOR_CAPABILITIES: [&str; 9] = [
+const VALIDATOR_CAPABILITIES: [&str; 10] = [
     "catalog.read",
     "exec.script",
     "exec.process",
@@ -49,6 +51,7 @@ const VALIDATOR_CAPABILITIES: [&str; 9] = [
     "artifact.write",
     "files.read",
     "workspace.read",
+    "environment.read",
 ];
 pub(crate) const SCRIPT_RUNTIME_UNAVAILABLE: &str =
     "Enable and qualify the confined Supervisor process backend before running script Workflows.";
@@ -79,7 +82,9 @@ pub(crate) struct WorkflowScriptRequest<'a> {
 struct CodingAgentArgs {
     agent: String,
     prompt: String,
-    workspace_id: String,
+    workspace_id: Option<String>,
+    /// An environment of the Workflow or Task; the session works in its worktree.
+    environment_id: Option<String>,
     cwd: Option<String>,
     resume_session_id: Option<String>,
     timeout_secs: Option<u64>,
@@ -1516,6 +1521,11 @@ impl CommandHandler for CodingAgentRun {
                 "resumeSessionId must contain 1-256 bytes",
             ));
         }
+        if args.workspace_id.is_some() == args.environment_id.is_some() {
+            return Err(CommandError::invalid(
+                "pass exactly one of workspaceId and environmentId",
+            ));
+        }
         let timeout_secs = args.timeout_secs.unwrap_or(1800);
         if !(1..=1800).contains(&timeout_secs) {
             return Err(CommandError::invalid("timeoutSecs must be 1-1800"));
@@ -1576,10 +1586,17 @@ impl CommandHandler for CodingAgentRun {
             )
         })?;
         let (_, mut cancellation) = service.workflow_cancellation_channel(&task.task_id);
-        let (_workspace, cwd, _) = call
-            .processes
-            .resolve(task, &args.workspace_id, args.cwd.as_deref())
-            .await?;
+        let (cwd, env) = match (&args.workspace_id, &args.environment_id) {
+            (Some(workspace), _) => {
+                let (_workspace, cwd, _) = call
+                    .processes
+                    .resolve(task, workspace, args.cwd.as_deref())
+                    .await?;
+                (cwd, Vec::new())
+            }
+            (None, Some(id)) => environment_cwd(call, id, args.cwd.as_deref()).await?,
+            (None, None) => unreachable!("one of them was required above"),
+        };
         let permission = Arc::new(WorkflowPermission {
             cwd: cwd.clone(),
             sandboxed: rushdino_agent::seatbelt::available(),
@@ -1595,6 +1612,7 @@ impl CommandHandler for CodingAgentRun {
             run_id: Some(task.run_id.clone()),
             permission: Some(permission),
             events: None,
+            env,
         };
         let run = broker.run_workflow_coding_agent(coding_task, workflow_id, attempt_id);
         let outcome = tokio::select! {
@@ -1626,6 +1644,57 @@ impl CommandHandler for CodingAgentRun {
             "activity": outcome.activity,
         }))
     }
+}
+
+/// The working directory and `RUSHDINO_ENV_*` variables of a session in a ready environment
+/// of the calling stage's Workflow or Task; `cwd` is relative to its worktree.
+async fn environment_cwd(
+    call: &Invocation<'_>,
+    id: &str,
+    cwd: Option<&str>,
+) -> std::result::Result<(PathBuf, Vec<(String, String)>), CommandError> {
+    let stage = super::environment::stage(call).await?;
+    let environments = super::environment::environments(call)?;
+    let record = super::environment::usable(call, &environments, &stage, id).await?;
+    if record.state != crate::environments::EnvironmentState::Ready {
+        return Err(CommandError::new(
+            ErrorCode::TaskInactive,
+            format!(
+                "environment {id} is {}; start it before a session",
+                record.state.as_str()
+            ),
+        ));
+    }
+    let root = record
+        .worktree
+        .canonicalize()
+        .map_err(|error| CommandError::new(ErrorCode::ExecutionFailed, error.to_string()))?;
+    let dir = match cwd {
+        None => root.clone(),
+        Some(relative) => {
+            let relative = Path::new(relative);
+            if relative.is_absolute()
+                || relative
+                    .components()
+                    .any(|part| !matches!(part, Component::Normal(_)))
+            {
+                return Err(CommandError::new(
+                    ErrorCode::PathDenied,
+                    "cwd must be a relative path inside the environment",
+                ));
+            }
+            root.join(relative).canonicalize().map_err(|error| {
+                CommandError::invalid(format!("cwd is not a directory: {error}"))
+            })?
+        }
+    };
+    if !dir.starts_with(&root) || !dir.is_dir() {
+        return Err(CommandError::new(
+            ErrorCode::PathDenied,
+            "cwd must stay inside the environment",
+        ));
+    }
+    Ok((dir, environments.session_vars(&record)))
 }
 
 struct WorkflowPermission {
