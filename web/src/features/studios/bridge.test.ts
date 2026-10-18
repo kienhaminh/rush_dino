@@ -3,9 +3,11 @@ import {
   actionEvent,
   BridgeDocument,
   leave,
+  MAX_PROJECT_FILE_BYTES,
   MAX_REQUEST_BYTES,
+  missingPermission,
   parseBridgeRequest,
-  permissionFor,
+  projectFilePathProblem,
   receive,
   reply,
   storageKeyProblem,
@@ -36,6 +38,13 @@ describe("studio bridge requests", () => {
       ["storage.list", {}],
       ["state.publish", { summary: { tracks: [] } }],
       ["agent.send", { text: "add a bass track" }],
+      ["files.list", {}],
+      ["files.read", { path: "notes/set-list.md" }],
+      ["files.write", { path: "notes/set-list.md", content: "# Set" }],
+      [
+        "files.write",
+        { path: "a.md", content: "", baseDigest: "a".repeat(64) },
+      ],
       ["actions.result", { callId: "c1", ok: true, result: { id: 2 } }],
       ["actions.result", { callId: "c1", ok: false, error: "no name" }],
     ] as const) {
@@ -65,6 +74,12 @@ describe("studio bridge requests", () => {
       request(1, "actions.result", { callId: "c", ok: false }),
       request(1.5, "storage.list", {}),
       request(1, "storage.list", []),
+      request(1, "files.read", {}),
+      request(1, "files.read", { path: 3 }),
+      request(1, "files.write", { path: "a.md" }),
+      request(1, "files.write", { path: "a.md", content: 1 }),
+      request(1, "files.write", { path: "a.md", content: "", baseDigest: "x" }),
+      request(1, "files.list", { path: "a" }),
       request(1, "storage.list", {}, "short"),
       request(1, "storage.list", {}, "not/a-token"),
       { rushdinoStudio: 1, id: 1, method: "storage.list", params: {} },
@@ -81,22 +96,102 @@ describe("studio bridge requests", () => {
     ).not.toBeNull();
   });
 
-  test("oversized messages are dropped", () => {
+  test("oversized requests get a refusal instead of silence", () => {
     const big = "x".repeat(MAX_REQUEST_BYTES);
     expect(
       parseBridgeRequest(
         request(1, "storage.set", { key: "a", value: big }),
         0,
       ),
+    ).toEqual({ id: 1, doc: DOC, refused: expect.stringContaining("at most") });
+    expect(
+      parseBridgeRequest(
+        request(2, "files.write", {
+          path: "a.md",
+          content: "é".repeat(MAX_PROJECT_FILE_BYTES / 2 + 1),
+        }),
+        1,
+      ),
+    ).toEqual({
+      id: 2,
+      doc: DOC,
+      refused: expect.stringContaining("Project file"),
+    });
+  });
+
+  test("content that cannot be encoded is refused with a reply", () => {
+    expect(
+      parseBridgeRequest(
+        request(1, "files.write", { path: "a.md", content: "half \ud800" }),
+        0,
+      ),
+    ).toEqual({
+      id: 1,
+      doc: DOC,
+      refused: expect.stringContaining("lone surrogate"),
+    });
+    expect(
+      parseBridgeRequest(
+        request(2, "files.write", { path: "a.md", content: "pair \u{1f3b5}" }),
+        1,
+      ),
+    ).toMatchObject({ id: 2, method: "files.write" });
+    expect(
+      parseBridgeRequest(request(3, "storage.set", { key: "a", value: 1n }), 2),
+    ).toEqual({ id: 3, doc: DOC, refused: expect.stringContaining("JSON") });
+  });
+
+  test("a 1 MiB file write fits however JSON escapes it", () => {
+    const content = "\n".repeat(MAX_PROJECT_FILE_BYTES);
+    expect(
+      parseBridgeRequest(
+        request(1, "files.write", { path: "a.md", content }),
+        0,
+      ),
+    ).toEqual({
+      id: 1,
+      doc: DOC,
+      method: "files.write",
+      params: { path: "a.md", content },
+    });
+  });
+
+  test("methods need their permission", () => {
+    const none = { network: [] };
+    expect(missingPermission("storage.set", none)).toBe("storage");
+    expect(missingPermission("storage.list", { ...none, storage: true })).toBe(
+      null,
+    );
+    expect(missingPermission("agent.send", none)).toBe("agent");
+    expect(missingPermission("state.publish", none)).toBeNull();
+    expect(missingPermission("bridge.ready", none)).toBeNull();
+    expect(missingPermission("files.list", none)).toBe("projectFiles");
+    const read = { ...none, projectFiles: "read" as const };
+    expect(missingPermission("files.read", read)).toBeNull();
+    expect(missingPermission("files.list", read)).toBeNull();
+    expect(missingPermission("files.write", read)).toBe(
+      "projectFiles readwrite",
+    );
+    expect(
+      missingPermission("files.write", {
+        ...none,
+        projectFiles: "readwrite",
+      }),
     ).toBeNull();
   });
 
-  test("methods map to the permission they need", () => {
-    expect(permissionFor("storage.set")).toBe("storage");
-    expect(permissionFor("storage.list")).toBe("storage");
-    expect(permissionFor("agent.send")).toBe("agent");
-    expect(permissionFor("state.publish")).toBeNull();
-    expect(permissionFor("bridge.ready")).toBeNull();
+  test("project file paths stay relative", () => {
+    for (const path of ["a.md", "notes/set-list.md", "specs/x.draft.md"])
+      expect(projectFilePathProblem(path)).toBeNull();
+    for (const path of [
+      "",
+      "/etc/hosts",
+      "../x",
+      "a/../../x",
+      "a//b",
+      "x".repeat(1025),
+    ])
+      expect(projectFilePathProblem(path)).toContain("Project file path");
   });
 
   test("storage keys are one safe segment", () => {
@@ -300,5 +395,68 @@ describe("bridge host", () => {
     frame.offer(call("in the new document"));
     expect(leave(frame)).toEqual(["in the new document"]);
     expect(frame.doc).toBeNull();
+  });
+
+  test("a files.read pending across a Project switch never answers the new frame", async () => {
+    const frame = new BridgeDocument();
+    const h = host();
+    let finishRead: (value: unknown) => void = () => {};
+    const slow = {
+      ...h,
+      handle: () =>
+        new Promise((resolve) => {
+          finishRead = resolve;
+        }),
+    };
+    receive(frame, request(1, "bridge.ready", {}), h);
+    const pending = receive(
+      frame,
+      request(2, "files.read", { path: "a.md" }),
+      slow,
+    );
+    // Project B: the host leaves the session and the new frame starts over.
+    leave(frame);
+    await receive(frame, request(1, "bridge.ready", {}, "doc0second"), h);
+    h.posted.length = 0;
+    finishRead({ content: "from Project A" });
+    await pending;
+    expect(h.posted).toEqual([]);
+    await receive(
+      frame,
+      request(2, "files.read", { path: "a.md" }, "doc0second"),
+      h,
+    );
+    expect(h.posted).toEqual([
+      reply(2, "doc0second", { ok: true, result: "ok" }),
+    ]);
+  });
+
+  test("refusals and failures are replied to and reported", async () => {
+    const frame = new BridgeDocument();
+    const errors: string[] = [];
+    const h = { ...host(), onError: (e: string) => errors.push(e) };
+    await receive(frame, request(1, "bridge.ready", {}), h);
+    await receive(
+      frame,
+      request(2, "files.write", {
+        path: "a.md",
+        content: "x".repeat(MAX_PROJECT_FILE_BYTES + 1),
+      }),
+      h,
+    );
+    // A refused request still uses up its id, so it cannot be replayed.
+    expect(receive(frame, request(2, "storage.list", {}), h)).toBeNull();
+    await receive(frame, request(3, "files.list", {}), {
+      ...h,
+      handle: async () => {
+        throw new Error("no Project");
+      },
+    });
+    expect(h.posted.slice(1)).toEqual([
+      reply(2, DOC, { ok: false, error: errors[0] }),
+      reply(3, DOC, { ok: false, error: "no Project" }),
+    ]);
+    expect(errors[0]).toContain("Project file");
+    expect(receive(frame, { hello: 1 }, h)).toBeNull();
   });
 });

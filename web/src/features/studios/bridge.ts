@@ -4,9 +4,15 @@
  * protocol; anything else is dropped. The server checks every permission
  * again, so this validation is defence in depth.
  */
+import type { StudioPermissions } from "./api";
+
 export const PROTOCOL = 1;
+/** Every request but the content of `files.write`, which is capped on its own. */
 export const MAX_REQUEST_BYTES = 600 * 1024;
+/** UTF-8 bytes of one Project file; the server applies the same cap. */
+export const MAX_PROJECT_FILE_BYTES = 1024 * 1024;
 const MAX_MESSAGE_CHARS = 8000;
+const MAX_PATH_CHARS = 1024;
 
 /** The random token one document's SDK sends with every request. */
 const DOCUMENT_TOKEN = /^[A-Za-z0-9]{8,64}$/;
@@ -19,6 +25,12 @@ export type BridgeRequest = { id: number; doc: string } & (
   | { method: "storage.list"; params: Record<string, never> }
   | { method: "state.publish"; params: { summary: unknown } }
   | { method: "agent.send"; params: { text: string } }
+  | { method: "files.list"; params: Record<string, never> }
+  | { method: "files.read"; params: { path: string } }
+  | {
+      method: "files.write";
+      params: { path: string; content: string; baseDigest?: string };
+    }
   | {
       method: "actions.result";
       params: { callId: string; ok: boolean; result?: unknown; error?: string };
@@ -45,7 +57,19 @@ function validParams(method: string, params: Record<string, unknown>): boolean {
     case "bridge.ready":
     case "bridge.closing":
     case "storage.list":
+    case "files.list":
       return exactKeys(params, []);
+    case "files.read":
+      return exactKeys(params, ["path"]) && typeof params.path === "string";
+    case "files.write":
+      return (
+        (exactKeys(params, ["path", "content"]) ||
+          (exactKeys(params, ["path", "content", "baseDigest"]) &&
+            typeof params.baseDigest === "string" &&
+            /^[0-9a-f]{64}$/.test(params.baseDigest))) &&
+        typeof params.path === "string" &&
+        typeof params.content === "string"
+      );
     case "storage.get":
       return exactKeys(params, ["key"]) && typeof params.key === "string";
     case "storage.set":
@@ -73,36 +97,80 @@ function validParams(method: string, params: Record<string, unknown>): boolean {
   }
 }
 
-/** The request in `value`, or null unless it is a well-formed v1 request with an id after `lastId`. */
+/** A request refused before it reaches the server; the frame still gets a reply. */
+export type BridgeRefusal = { id: number; doc: string; refused: string };
+
+/** UTF-8 size of `value` as JSON, leaving out a `files.write` content. */
+function envelopeBytes(value: Record<string, unknown>): number {
+  const params = value.params;
+  const trimmed =
+    value.method === "files.write" &&
+    isRecord(params) &&
+    typeof params.content === "string"
+      ? { ...value, params: { ...params, content: "" } }
+      : value;
+  return new TextEncoder().encode(JSON.stringify(trimmed)).byteLength;
+}
+
+/** Why `content` cannot be written as a Project file, or null. */
+export function projectFileContentProblem(content: string): string | null {
+  if (/\p{Cs}/u.test(content))
+    return "A Project file must be valid Unicode text; this one has a lone surrogate.";
+  const bytes =
+    content.length > MAX_PROJECT_FILE_BYTES
+      ? content.length
+      : new TextEncoder().encode(content).byteLength;
+  return bytes > MAX_PROJECT_FILE_BYTES
+    ? `A Project file is at most ${MAX_PROJECT_FILE_BYTES} bytes of UTF-8 text; this one is larger.`
+    : null;
+}
+
+/**
+ * The request in `value`; a refusal for a well-addressed request that is too
+ * large; or null unless it is a v1 message from a document with an id after
+ * `lastId`.
+ */
 export function parseBridgeRequest(
   value: unknown,
   lastId: number,
-): BridgeRequest | null {
+): BridgeRequest | BridgeRefusal | null {
   if (!isRecord(value)) return null;
-  try {
-    if (
-      new TextEncoder().encode(JSON.stringify(value)).byteLength >
-      MAX_REQUEST_BYTES
-    )
-      return null;
-  } catch {
-    return null;
-  }
   if (
     !exactKeys(value, ["rushdinoStudio", "id", "doc", "method", "params"]) ||
     value.rushdinoStudio !== PROTOCOL ||
     typeof value.doc !== "string" ||
     !DOCUMENT_TOKEN.test(value.doc) ||
     !Number.isSafeInteger(value.id) ||
-    (value.id as number) <= lastId ||
+    (value.id as number) <= lastId
+  )
+    return null;
+  const id = value.id as number;
+  const doc = value.doc;
+  let bytes: number;
+  try {
+    bytes = envelopeBytes(value);
+  } catch {
+    return { id, doc, refused: "The request could not be encoded as JSON." };
+  }
+  if (bytes > MAX_REQUEST_BYTES)
+    return {
+      id,
+      doc,
+      refused: `A bridge request is at most ${MAX_REQUEST_BYTES} bytes besides file content.`,
+    };
+  if (
     typeof value.method !== "string" ||
     !isRecord(value.params) ||
     !validParams(value.method, value.params)
   )
     return null;
+  if (value.method === "files.write") {
+    const problem = projectFileContentProblem(value.params.content as string);
+    if (problem) return { id, doc, refused: problem };
+  }
   return {
-    id: value.id as number,
-    doc: value.doc,
+    id,
+    doc,
     method: value.method,
     params: value.params,
   } as BridgeRequest;
@@ -117,11 +185,30 @@ export function storageKeyProblem(key: string): string | null {
     : `Storage key "${key.slice(0, 40)}" must be 1 to 128 letters, digits, ".", "_" or "-", not starting with ".".`;
 }
 
-export function permissionFor(
+/** Why `path` is not a Project file path, or null; the server walks it again without following links. */
+export function projectFilePathProblem(path: string): string | null {
+  const segments = path.split("/");
+  return path.length > 0 &&
+    path.length <= MAX_PATH_CHARS &&
+    segments.every((part) => part !== "" && part !== "." && part !== "..")
+    ? null
+    : `Project file path "${path.slice(0, 40)}" must be relative, without empty, "." or ".." segments.`;
+}
+
+/** The permission `method` needs that `permissions` lacks, or null. */
+export function missingPermission(
   method: BridgeMethod,
-): "storage" | "agent" | null {
-  if (method.startsWith("storage.")) return "storage";
-  if (method === "agent.send") return "agent";
+  permissions: StudioPermissions,
+): string | null {
+  if (method.startsWith("storage."))
+    return permissions.storage ? null : "storage";
+  if (method === "agent.send") return permissions.agent ? null : "agent";
+  if (method === "files.write")
+    return permissions.projectFiles === "readwrite"
+      ? null
+      : "projectFiles readwrite";
+  if (method.startsWith("files."))
+    return permissions.projectFiles ? null : "projectFiles";
   return null;
 }
 
@@ -175,9 +262,11 @@ export class BridgeDocument<Call extends { id: string } = { id: string }> {
   private inFlight = new Set<string>();
 
   /** The request in `value` for this document, starting a new one on `bridge.ready`. */
-  accept(value: unknown): { request: BridgeRequest; lost: string[] } | null {
+  accept(
+    value: unknown,
+  ): { request: BridgeRequest | BridgeRefusal; lost: string[] } | null {
     const opening = parseBridgeRequest(value, 0);
-    if (opening?.method === "bridge.ready") {
+    if (opening && "method" in opening && opening.method === "bridge.ready") {
       const lost = opening.doc === this.doc ? this.hide() : this.reset();
       this.doc = opening.doc;
       this.lastId = opening.id;
@@ -187,6 +276,7 @@ export class BridgeDocument<Call extends { id: string } = { id: string }> {
     const request = parseBridgeRequest(value, this.lastId);
     if (!request || request.doc !== this.doc) return null;
     this.lastId = request.id;
+    if ("refused" in request) return { request, lost: [] };
     if (request.method === "bridge.closing")
       return { request, lost: this.hide() };
     return { request, lost: [] };
@@ -249,7 +339,8 @@ export class BridgeDocument<Call extends { id: string } = { id: string }> {
 /**
  * Handles one message from the Studio frame: fails the calls a document
  * change lost, answers requests through `handle`, and replies only while the
- * same document generation is current. `bridge.closing` gets no reply.
+ * same document generation is current. `bridge.closing` gets no reply; a
+ * refused request gets an error reply. Null when `value` is not for the frame.
  */
 export function receive<Call extends { id: string }>(
   frameDoc: BridgeDocument<Call>,
@@ -260,24 +351,29 @@ export function receive<Call extends { id: string }>(
     fail: (callIds: string[]) => void;
     onError?: (message: string) => void;
   },
-): void {
+): Promise<void> | null {
   const accepted = frameDoc.accept(value);
-  if (!accepted) return;
+  if (!accepted) return null;
   const { request, lost } = accepted;
   if (lost.length) host.fail(lost);
-  if (request.method === "bridge.closing") return;
   const generation = frameDoc.generation;
   const finish = (outcome: Reply) => {
     if (frameDoc.isCurrent(generation))
       host.post(reply(request.id, request.doc, outcome));
   };
-  host.handle(request).then(
+  const failWith = (text: string) => {
+    host.onError?.(text);
+    finish({ ok: false, error: text });
+  };
+  if ("refused" in request) {
+    failWith(request.refused);
+    return Promise.resolve();
+  }
+  if (request.method === "bridge.closing") return Promise.resolve();
+  return host.handle(request).then(
     (result) => finish({ ok: true, result }),
-    (error: unknown) => {
-      const text = error instanceof Error ? error.message : String(error);
-      host.onError?.(text);
-      finish({ ok: false, error: text });
-    },
+    (error: unknown) =>
+      failWith(error instanceof Error ? error.message : String(error)),
   );
 }
 

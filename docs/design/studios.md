@@ -1,9 +1,8 @@
 # Studio: app do agent dựng, chạy trong RushDino
 
 Ngày: 2026-10-18. Trạng thái: **đã chấp nhận, đang triển khai; xem [ADR 0035](../adr/0035-studios-are-sandboxed-agent-built-apps.md)**.
-Slice 1, 2, 3 và phần frame của slice 4 đã có code (xem
-[Đã triển khai](#đã-triển-khai)); Project files qua bridge, bridge trên macOS và
-export/import chưa có.
+Slice 1, 2, 3 (cả Project files) và phần frame của slice 4 đã có code (xem
+[Đã triển khai](#đã-triển-khai)); bridge trên macOS và export/import chưa có.
 
 ## Mục tiêu
 
@@ -82,7 +81,8 @@ agent sửa code thành revision mới.
   revision `ready` (bundle không được chứa file cùng tên). Trang host
   ([`useStudioBridge`](../../web/src/features/studios/useStudioBridge.ts)) chỉ
   nhận message có `event.source === frame.contentWindow` và origin `null`, đúng
-  khoá, id tăng dần, tối đa 600 KiB, rồi gọi API với revision của frame; server
+  khoá, id tăng dần, tối đa 600 KiB (riêng nội dung `files.write` tính
+  theo byte UTF-8, tối đa 1 MiB; request quá cỡ nhận lỗi, không bị bỏ im), rồi gọi API với revision của frame; server
   kiểm tra quyền lần nữa. Protocol: app gửi `{rushdinoStudio:1, id, doc,
   method, params}`, host trả `{rushdinoStudio:1, re, doc, ok, result|error}` và
   đẩy sự kiện `{rushdinoStudio:1, event: "action"|"agent.message", doc, data}`.
@@ -91,6 +91,22 @@ agent sửa code thành revision mới.
 - **Storage**: `studios/<id>/data/<key>`, khoá là một đoạn `[A-Za-z0-9._-]`
   (không bắt đầu bằng `.`, tối đa 128 ký tự), mỗi giá trị JSON tối đa 512 KiB,
   cả Studio tối đa 8 MiB. Ghi qua file tạm rồi rename; `null` xoá khoá.
+- **Project files**: `permissions.projectFiles` là `"read"` hoặc
+  `"readwrite"`; thứ tự không có < `read` < `readwrite`, nên lên `readwrite`
+  cũng phải chờ duyệt. `files.list/read/write` chỉ chạy trong session gắn
+  Project (session không gắn Project bị từ chối với `studio_session_unbound`) và
+  chỉ trong managed folder `projects/<id>/library/` của Project đó, không chạm
+  linked folder; managed folder hay thư mục cha nào là symlink thì bị từ chối.
+  Đường dẫn đi qua `WorkspaceRoot` (từng đoạn, `O_NOFOLLOW`): `..`,
+  đường tuyệt đối, symlink, `.git`, `.env*` bị từ chối. Chỉ văn bản UTF-8, tối đa
+  1 MiB mỗi file; danh sách tối đa 2.000 mục (`truncated`). Ghi là atomic (file
+  tạm rồi rename, so digest lúc áp dụng). `files.write(path, text,
+  {baseDigest})` chỉ ghi khi file vẫn mang digest đã `read`, nếu không (kể cả
+  khi file đã bị xoá) trả 409 `studio_project_file_changed` kèm digest hiện tại
+  nếu biết; không có `baseDigest` thì ghi đè (thử lại một lần nếu đua). Spec đã
+  duyệt và `uploads/` chỉ đọc (`studio_project_file_read_only`), như với file
+  tools của agent; tên thư mục được so sau khi fold hoa thường Unicode như APFS
+  (`ſpecs` là `specs`). Ghi chưa tạo document version vì Library chưa có bảng đó (ADR 0011).
 - **Studio session**: bảng `studio_sessions`, một conversation (`source =
   'studio'`) cho mỗi Studio + Project hoặc Studio không gắn Project. State
   publish tối đa 16 KiB, lưu trên session. Run trong session gắn Project chạy
@@ -127,9 +143,12 @@ agent sửa code thành revision mới.
 - **API bridge** (operator, HMAC): `GET .../storage?revision=n`,
   `GET|PUT .../storage/:key`, `POST .../sessions`, `PUT .../sessions/:c/state`,
   `POST .../sessions/:c/messages`, `GET|DELETE .../sessions/:c/actions?host=`,
-  `POST .../sessions/:c/actions/:call`.
+  `POST .../sessions/:c/actions/:call`, `GET .../sessions/:c/files?revision=n`,
+  `GET|PUT .../sessions/:c/files/*path` (PUT nhận nội dung thô,
+  `?revision=n[&baseDigest=…]`).
 - **Web**: trang Studio có tab Session (chọn Project, chat của session, trạng
-  thái bridge) và Revisions. Thẻ duyệt hiện cả quyền bridge.
+  thái bridge) và Revisions. Thẻ duyệt hiện cả quyền bridge. Đổi Project thì
+  frame nạp lại trong session mới, nên `ready()` luôn báo đúng Project.
 - **Không bí mật**: bundle là code đọc được bởi trang local bất kỳ có quyền gọi
   web host, giống asset của panel. Đừng để agent đặt secret vào Studio.
 
@@ -182,7 +201,8 @@ v1 chỉ nhận đúng các trường dưới đây; trường lạ bị từ ch
 Slice 3 nhận thêm `permissions.storage`, `permissions.agent` (bool, mặc định
 `false`, bật lên là mở rộng quyền nên phải chờ duyệt) và `actions` (tối đa 40;
 tên bắt đầu bằng chữ, gồm chữ, số, `_`, `-`, tối đa 64 ký tự; `input` là JSON
-Schema kiểu object, tối đa 8 KiB). Khai báo action không cần duyệt. Các khóa
+Schema kiểu object, tối đa 8 KiB). Khai báo action không cần duyệt.
+`permissions.projectFiles` (`"read"` | `"readwrite"`) cũng đã được nhận. Các khóa
 còn lại dưới đây vẫn chưa được nhận:
 
 ```json
@@ -210,7 +230,8 @@ render cuối do agent chạy ffmpeg trên host qua `sessionTools: ["bash"]`.
 | --- | --- | --- |
 | `ready()` | luôn có | Trả studio, revision, quyền, action, Project đang gắn |
 | `storage.get/set/list` | `storage` | Chỉ trong `data/` của Studio, 8 MiB mỗi Studio |
-| `files.read/write/list` | `projectFiles` | Chưa có (để sau slice 3) |
+| `files.list/read` | `projectFiles` | Managed folder của Project gắn với session; văn bản UTF-8, 1 MiB |
+| `files.write(path, text, {baseDigest}?)` | `projectFiles: "readwrite"` | Atomic; `baseDigest` cũ → 409; Spec đã duyệt và `uploads/` chỉ đọc |
 | `agent.send(text)` | `agent` | Admit một Run bình thường trong Studio session; tối đa 8000 ký tự |
 | `agent.onMessage` | `agent` | Nhận các tin trả lời có nội dung của agent (chưa có tiến trình) |
 | `state.publish(summary)` | luôn có | Bản tóm tắt có giới hạn, agent đọc được |
@@ -243,8 +264,8 @@ stateDiagram-v2
 1. Operator mở Music studio và gắn Project "Album 2027".
 2. App publish state: danh sách track, tempo, key.
 3. Operator chat "thêm một track bass theo nhịp 4/4": Run trong Studio session.
-4. Agent đọc state, gọi `addTrack({name:"Bass"})`, rồi ghi `songs/a/bass.mid`
-   qua file tools của Project; app nhận thay đổi và cập nhật ngay.
+4. Agent đọc state, gọi `addTrack({name:"Bass"})`, rồi ghi `songs/a/bass.md`
+   qua file tools của Project; app đọc lại bằng `files.read` và cập nhật.
 5. Operator: "thêm nút export WAV". Agent sửa code, publish revision mới với
    quyền không đổi, và app reload với nút mới.
 
@@ -269,7 +290,7 @@ stateDiagram-v2
    iframe sandbox trên web. Sidebar có mục Studios.
 2. **Authoring** (xong). Tool `studio`, revision, thẻ duyệt quyền, rollback, reload.
 3. **Bridge v1** (xong). Storage, `agent.send`, state, Studio actions và tool
-   `studio_action` trong Studio session. Project files để sau.
+   `studio_action` trong Studio session, Project files trong managed folder.
 4. **macOS.** WKWebView với scheme handler (xong); bridge trên macOS chưa có.
 5. **Network allowlist, session tools, export/import.**
 

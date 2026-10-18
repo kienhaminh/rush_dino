@@ -89,6 +89,7 @@ fn publish_note(revision: &RevisionView) -> String {
 }
 
 fn asked_permissions(permissions: &crate::studios::manifest::Permissions) -> String {
+    use crate::studios::manifest::ProjectFiles;
     let mut asked = Vec::new();
     if !permissions.network.is_empty() {
         asked.push(format!(
@@ -101,6 +102,11 @@ fn asked_permissions(permissions: &crate::studios::manifest::Permissions) -> Str
     }
     if permissions.agent {
         asked.push("sending messages to its session's agents".to_owned());
+    }
+    match permissions.project_files {
+        Some(ProjectFiles::Read) => asked.push("reading Project files".to_owned()),
+        Some(ProjectFiles::ReadWrite) => asked.push("reading and writing Project files".to_owned()),
+        None => {}
     }
     asked.join(", ")
 }
@@ -115,7 +121,8 @@ impl Tool for StudioTool {
         "Build and change Studios: small web apps (HTML, JS, CSS) that run sandboxed inside \
          RushDino for the operator to work in. A bundle needs `studio.json` \
          {\"schema\": 1, \"name\", \"description\"?, \"entry\": \"index.html\", \"permissions\": \
-         {\"network\": [\"cdn.example.com\"], \"storage\": bool, \"agent\": bool}, \"actions\"?: \
+         {\"network\": [\"cdn.example.com\"], \"storage\": bool, \"agent\": bool, \
+         \"projectFiles\"?: \"read\" | \"readwrite\"}, \"actions\"?: \
          [{\"name\", \"description\"?, \"input\"?: object JSON Schema}]} and the entry file. Apps \
          cannot call RushDino or any host outside `permissions.network`; load libraries from an \
          allowed host or inline them. The app reaches RushDino only through the bridge: add \
@@ -124,14 +131,20 @@ impl Tool for StudioTool {
          removes), `storage.list()` with `storage: true` (keys are letters, digits, '.', '_', \
          '-'; 512 KiB per value, 8 MiB in all); `state.publish(summary)` (JSON up to 16 KiB that \
          agents read with `studio_action`); `agent.send(text)` and `agent.onMessage(fn)` with \
-         `agent: true`; `actions.handle(name, async input => result)` for each declared action (results up to \
+         `agent: true`; `files.list()`, `files.read(path)` and, with \"readwrite\", \
+         `files.write(path, text, {baseDigest})` on UTF-8 text up to 1 MiB in the managed Library \
+         folder of the Project the session is bound to (refused in a session with no Project; \
+         approved Specs and uploads are read-only; pass the digest `read` returned as \
+         `baseDigest` to refuse overwriting a change made since); \
+         `actions.handle(name, async input => result)` for each declared action (results up to \
          64 KiB), which agents call with `studio_action`; register handlers on load. Keep app state in storage: the app reloads on \
          every new revision. Actions: `list`; `get` {studio} returns the Studio, its revisions \
          and the latest file paths; `read` {studio, path, revision?} returns one file; `publish` \
          {studio, files?: {path: text}, delete?: [path]} creates the next revision from the \
          latest one plus your changes (a new id creates the Studio); `rollback` {studio, \
          revision} makes an earlier ready revision live. Code changes go live at once; a \
-         revision that adds network hosts, storage or agent waits for the operator's approval. \
+         revision that adds network hosts, storage, agent or Project files \
+         access waits for the operator's approval. \
          Ids use lowercase letters, digits and dashes; paths are relative, without hidden \
          segments."
     }
