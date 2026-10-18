@@ -230,6 +230,8 @@ pub struct ShellPermission {
     agent: String,
     chat: Option<Chat>,
     workspace: PathBuf,
+    /// The Project scope of the turn that built this; the agent's callbacks run outside it.
+    scope: Option<crate::project_scope::ProjectScope>,
 }
 
 impl ShellPermission {
@@ -244,6 +246,7 @@ impl ShellPermission {
             agent: context.map_or_else(|| "main".to_owned(), |ctx| ctx.actor_id.clone()),
             chat: context.and_then(Chat::of),
             workspace,
+            scope: crate::project_scope::current(),
         })
     }
 }
@@ -255,13 +258,13 @@ impl ToolPermission for ShellPermission {
             return Ok(());
         }
         let command = input["command"].as_str().unwrap_or_default();
-        self.guard
-            .authorize(
-                &self.agent,
-                self.chat.as_ref(),
-                command,
-                Some(&self.workspace),
-            )
+        let asked = self.guard.authorize(
+            &self.agent,
+            self.chat.as_ref(),
+            command,
+            Some(&self.workspace),
+        );
+        crate::project_scope::within(self.scope.clone(), asked)
             .await
             .map_err(|error| error.to_string())
     }

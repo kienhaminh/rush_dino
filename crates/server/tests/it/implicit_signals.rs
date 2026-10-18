@@ -7,7 +7,8 @@
 //! - a failing tool call is not stored as a `system` trace linked to its run;
 //! - a rejection carries the agent's command text as the user's words;
 //! - dismissing an agent's own question shaped like an approval is stored as a rejection;
-//! - denying a command a Project's Main asked about is stored outside that Project.
+//! - denying a command a Project's Main asked about is stored outside that Project;
+//! - denying a coding agent's command inside a Project is stored outside that Project.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/implicit_signals.json`.
 use std::time::{Duration, Instant};
@@ -213,6 +214,80 @@ async fn a_rejected_project_approval_stays_in_its_project() {
     );
     write_artifact(
         "project_approval_rejection.json",
+        &json!({"projectId": project_id, "rejections": rows.iter().map(|row| json!({
+            "projectId": row.0, "provenance": row.1, "kind": row.2,
+        })).collect::<Vec<_>>()}),
+    );
+    h.stop().await;
+}
+
+/// A `claude` that asks to run one dangerous `Bash` command and reports whether it was allowed.
+const ASKING_CLAUDE: &str = r#"#!/bin/sh
+read -r prompt
+echo '{"type":"system","subtype":"init","session_id":"fake-session"}'
+printf '{"type":"control_request","request_id":"req-1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"rm -rf build-output"}}}\n'
+read -r reply
+echo '{"type":"result","subtype":"success","is_error":false,"result":"done","session_id":"fake-session"}'
+read -r _
+exit 0
+"#;
+
+#[tokio::test]
+async fn a_rejected_coding_agent_command_stays_in_its_project() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = tempfile::tempdir().expect("temp home");
+    let bin = tempfile::tempdir().expect("bin dir");
+    let work = tempfile::tempdir().expect("work dir");
+    let claude = bin.path().join("claude");
+    std::fs::write(&claude, ASKING_CLAUDE).unwrap();
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let bin_dir = bin.path().to_path_buf();
+    let h = ToolHarness::start(home.path(), move |config| {
+        config.coding_agents.bin_dirs = vec![bin_dir];
+    })
+    .await;
+    let (project_id, _) = h.create_project("gamma").await;
+    let steps = json!({"steps": [[{"tool": "coding_agent", "args": {
+        "agent": "claude-code", "prompt": "clean up", "cwd": work.path().display().to_string(),
+    }}]]});
+    let (status, run) = h
+        .api
+        .call(
+            Method::POST,
+            "/api/runs",
+            Some(
+                json!({"message": steps.to_string(), "conversationId": "desktop",
+                "projectId": project_id}),
+            ),
+        )
+        .await;
+    assert!(status.is_success(), "{run}");
+    let run_id = run["id"].as_str().unwrap().to_owned();
+    let asked = drive(
+        &h,
+        &run_id,
+        &[json!({"status": "submitted", "values": {"decision": "deny"}})],
+    )
+    .await;
+    assert_eq!(asked, 1);
+
+    let rows: Vec<(Option<String>, String, String)> = sqlx::query_as(
+        "SELECT project_id, provenance, kind FROM observations WHERE kind='rejection'",
+    )
+    .fetch_all(h.state.pool().as_ref())
+    .await
+    .expect("observations");
+    assert_eq!(
+        rows,
+        [(
+            Some(project_id.clone()),
+            "system".to_owned(),
+            "rejection".to_owned()
+        )]
+    );
+    write_artifact(
+        "coding_agent_rejection.json",
         &json!({"projectId": project_id, "rejections": rows.iter().map(|row| json!({
             "projectId": row.0, "provenance": row.1, "kind": row.2,
         })).collect::<Vec<_>>()}),
