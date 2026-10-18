@@ -128,7 +128,7 @@ struct ChatTranscriptView: View {
         else { return nil }
         return ReplyFeedback(
             messageID: messageID,
-            rating: store.responseRatings[messageID],
+            rating: store.responseFeedback.ratings[messageID],
             seen: { store.reportResponseSeen(conversationID: conversationID, messageID: messageID) },
             rate: { rating, correction in
                 store.rateResponse(
