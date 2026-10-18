@@ -187,8 +187,13 @@ impl WorkspaceRoot {
     /// folders are created when `create` is set, a racing creator included;
     /// otherwise a missing folder is `None`.
     pub fn open_below(base: &Path, parts: &[&str], create: bool) -> FsResult<Option<Self>> {
-        let mut dir = rustix::fs::open(base, dir_flags(), Mode::empty())
-            .map_err(|_| FsError::NotFound("the base folder is not a directory".into()))?;
+        let mut dir =
+            rustix::fs::open(base, dir_flags(), Mode::empty()).map_err(|errno| match errno {
+                Errno::NOENT | Errno::NOTDIR => {
+                    FsError::NotFound("the base folder is not a directory".into())
+                }
+                errno => errno.into(),
+            })?;
         let mut path = base.to_path_buf();
         for &part in parts {
             if part.is_empty() || part == "." || part == ".." || part.contains('/') {

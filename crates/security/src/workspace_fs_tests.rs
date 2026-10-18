@@ -81,3 +81,15 @@ fn concurrent_open_below_calls_share_the_new_folders() {
         assert!(thread.join().unwrap().unwrap());
     }
 }
+
+#[test]
+fn open_below_needs_a_base_folder() {
+    let (_dir, base) = base();
+    std::fs::write(base.join("file"), b"").unwrap();
+    for missing in [base.join("absent"), base.join("file")] {
+        assert!(matches!(
+            WorkspaceRoot::open_below(&missing, &["a"], true),
+            Err(FsError::NotFound(_))
+        ));
+    }
+}
