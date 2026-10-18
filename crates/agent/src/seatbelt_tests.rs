@@ -37,3 +37,18 @@ async fn cancelling_shell_run_kills_its_process_group() {
         "a descendant must not outlive a cancelled shell run"
     );
 }
+
+#[test]
+fn package_manager_caches_stay_writable_under_the_fence() {
+    let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else {
+        return;
+    };
+    let workspace = tempfile::tempdir().unwrap();
+    let fence = super::Fence::for_workspace(workspace.path(), workspace.path(), &[]);
+    for cache in [".bun/install/cache", ".npm", "Library/pnpm", ".yarn/berry"] {
+        assert!(
+            fence.writable.contains(&home.join(cache)),
+            "{cache} is writable"
+        );
+    }
+}

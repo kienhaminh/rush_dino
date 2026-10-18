@@ -1,6 +1,6 @@
 # Môi trường chạy thử cho từng Workflow run
 
-Ngày: 2026-10-18. Trạng thái: **đề xuất thiết kế, đã chốt hướng chính (xem cuối tài liệu)**. Đợt 0 (spike) đã triển khai: `rushdino env` và `/api/environments` tạo worktree có branch, chạy setup và service dưới shell fence, định tuyến `*.localhost` qua proxy riêng (cổng 28849). Giới hạn của spike nằm trong [tech-debt](../tech-debt.md#runnable-environments-spike).
+Ngày: 2026-10-18. Trạng thái: **đợt 0–4 đã triển khai; đợt 5 (mở rộng) chưa làm** (hướng chính đã chốt ở cuối tài liệu). Đợt 0 (spike) và đợt 1 (runtime): `rushdino env` và `/api/environments` tạo worktree có branch, lưu Environment trong bảng `workflow_environments`, chạy setup dưới shell fence và chạy service như launch `service` của Supervisor (`Network::HttpsAndLoopback`, không deadline, mỗi service một domain), dọn service mồ côi khi server khởi động lại, và định tuyến `*.localhost` qua listener web (`shared`) hoặc proxy riêng cổng 28849 (`dedicated`). Environment chạy service bằng Supervisor bất kể `commands.process.enabled`, nên cần macOS 26 trên Apple silicon và `rushdino-supervisor` đã ký. Đợt 2 (Workflow) đã triển khai: graph v3 có hàm `environment.create|probe|release` và session làm việc trong worktree theo environment ID (thư mục Project đóng với shell của nó); v4 có scope lệnh `environment.*` (`environment.read` cho validator, `environment.manage` cho script) và `coding_agent.run` nhận `environmentId` cùng biến `RUSHDINO_ENV_*`; repo RushDino có `.rushdino/environment.toml` của chính nó; template Delivery của Software Factory tạo Environment thay vì tự `git worktree add`. Đợt 3 (dữ liệu) đã triển khai: `[data] strategy = "sqlite-copy"` chép file SQLite của repo vào worktree bằng `VACUUM INTO` (đọc nguồn read-only); `"postgres-template"` chạy `createdb -T <source> rushdino_env_<id>` trên Postgres loopback của `DATABASE_ADMIN_URL` (biến môi trường của server) và đưa URL vào `DATABASE_URL` (đổi tên bằng `url_env`) cùng `RUSHDINO_ENV_DATABASE_URL`; `remove` (cả collector) chạy `dropdb --if-exists` trước khi xóa worktree và giữ Environment nếu drop lỗi; `seed` là lệnh shell chạy một lần sau setup; setup và seed chỉ nhận PATH/HOME/… cùng biến `RUSHDINO_ENV_*`, không nhận biến của server. Đợt 4 (UI) đã triển khai: Task detail có thẻ **Prototype** (trạng thái, URL, commit và base, log service, Start/Stop/Restart, cảnh báo stale/worktree bẩn) và hộp thoại bàn giao qua `GET|POST /api/environments/:id/handoff` (chỉ operator): tạo PR **draft** bằng `gh` (không có `gh` thì push và trả compare URL), merge cục bộ, hoặc bỏ; merge và bỏ đưa Environment về `handed_off`/`discarded`, dọn worktree và DB nhưng giữ dòng 30 ngày làm dấu vết. Giới hạn còn lại nằm trong [tech-debt](../tech-debt.md#runnable-environments).
 
 Mục tiêu: khi giao một yêu cầu, ngoài diff/PR, người dùng nhận được một **bản
 prototype chạy độc lập** — mở URL, bấm thử bằng tay, rồi quyết định nhận, sửa
@@ -148,7 +148,7 @@ proxy = "auto"               # auto | shared | dedicated; xem mục 4
 [data]
 strategy = "sqlite-copy"     # none | sqlite-copy | postgres-template | supabase-branch | container
 source = "data/dev.sqlite"
-seed = "scripts/seed.ts"     # chạy một lần sau setup
+seed = "bun run db:seed"     # lệnh shell, chạy một lần sau setup
 
 [teardown]
 run = ["bun run db:drop-local"]
@@ -204,12 +204,12 @@ Mặc định an toàn: **không bao giờ trỏ prototype vào dữ liệu đan
 | Chiến lược | Khi nào | Cơ chế |
 | --- | --- | --- |
 | `none` | App tĩnh, CLI | — |
-| `sqlite-copy` | App dùng SQLite | clonefile file DB vào worktree |
-| `postgres-template` | Postgres cục bộ | `CREATE DATABASE env_<id> TEMPLATE <seed_db>`; drop khi teardown |
+| `sqlite-copy` | App dùng SQLite | `VACUUM INTO` file DB (`source`, tương đối trong repo) vào cùng đường dẫn trong worktree; `RUSHDINO_ENV_DATABASE_PATH` |
+| `postgres-template` | Postgres cục bộ | `createdb -T <source> rushdino_env_<id>` qua `DATABASE_ADMIN_URL`; URL vào `url_env` (mặc định `DATABASE_URL`) và `RUSHDINO_ENV_DATABASE_URL`; `dropdb` khi remove |
 | `supabase-branch` / `neon-branch` | DB cloud | branch per Environment qua API; credentials riêng |
 | `container` | Cần service khác (Redis, queue) | về sau: Docker/OrbStack/Apple `container` |
 
-Seed chạy một lần sau setup (theo Heroku `postdeploy`, Supabase `seed.sql`).
+Seed là một lệnh shell chạy một lần sau setup, dưới cùng fence và log (theo Heroku `postdeploy`, Supabase `seed.sql`); `start` không chạy lại.
 
 ### 6. Secrets
 
@@ -253,12 +253,42 @@ Ba lựa chọn ở cuối, người dùng chọn trên UI:
 Không dùng `workspace.integrate` cho trường hợp này: nó áp diff vào folder
 không có commit, mất danh tính git.
 
+Đã triển khai (đợt 4) qua `POST /api/environments/:id/handoff`, giữ khóa của
+Environment nên bấm hai lần trả lại kết quả cũ:
+
+- **PR**: kiểm tra `origin` và `gh auth status`; nếu `gh pr list --head <branch>`
+  đã có PR thì lưu `pr_url` và trả về, nếu không thì push và
+  `gh pr create --draft --base <base>`. Không có `gh` thì push và trả compare
+  URL. Environment vẫn chạy để tiếp tục sửa. Node `draft_pr` của Delivery truyền
+  `prUrl` vào `environment.release` để lưu lên Environment.
+- **Merge**: base phải là branch cục bộ và đang được checkout, thư mục Project và
+  worktree sạch; merge base vào worktree trước (conflict thì abort ở đó), rồi
+  `merge --no-ff` branch vào thư mục Project. Hook git (post-merge…) chạy ngoài
+  fence. Kết thúc ở `handed_off`.
+- **Bỏ**: kết thúc ở `discarded`, giữ branch; chỉ khi branch đã merge vào base
+  mới có tùy chọn xóa bằng `git branch -d`.
+- Merge và bỏ dừng service, xóa DB và worktree, giữ dòng với `expires_at` = 30
+  ngày để collector dọn. Node retry gặp Environment đã kết thúc thì tách node
+  khỏi dòng cũ (`node_id = NULL`) và tạo Environment mới: quyết định của operator
+  vẫn đứng. Kill switch không chặn bàn giao vì đây là thao tác của operator.
+- `base_ref` lấy từ `base` khi tạo, nếu không thì branch đang checkout; HEAD tách
+  rời để trống và UI hỏi base.
+
 ### 9. Hợp đồng với agent và validator
 
 - Script nhận `RUSHDINO_ENV_ID`, `RUSHDINO_ENV_URL`, `RUSHDINO_ENV_WORKSPACE`.
-- `coding_agent.run` chạy với `cwd` = worktree của Environment.
+  Đã làm: setup, service và phiên `coding_agent.run` có `environmentId` nhận các
+  biến này.
+- `coding_agent.run` chạy với `cwd` = worktree của Environment. Đã làm cho v4
+  (`environmentId`, loại trừ với `workspaceId`); v3 truyền environment ID qua
+  edge vào input của node `agent_session`.
 - Validator được gọi HTTP tới URL của Environment, chạy smoke test, chụp ảnh
   bằng trình duyệt headless; ảnh/log thành artifact gắn `candidate_commit`.
+  Đã làm phần gọi HTTP: lệnh và hàm `environment.probe` gọi service chính qua
+  loopback của server (không mở loopback cho domain `exec`), trả status, body có
+  giới hạn và `stale` khi HEAD khác `candidate_commit`. Chưa có ảnh và artifact.
+- Một Workflow hoặc Task chỉ dùng được Environment mà nó tạo; node tạo lại
+  (retry) dùng lại Environment của chính node đó.
 - Workflow validator coi "Environment `ready` + smoke test đạt trên đúng
   candidate" là một tiêu chí bàn giao khi Task yêu cầu prototype.
 
@@ -267,7 +297,8 @@ không có commit, mất danh tính git.
 Task detail có thẻ **Prototype**: trạng thái, URL (mở trong trình duyệt/app),
 commit đang chạy, log từng service, ảnh validator, nút Start/Stop/Restart,
 "Mở trong terminal/IDE", và hành động bàn giao "Tạo PR / Merge / Bỏ". Khi triển
-khai UI phải cập nhật [mock.html](mock.html).
+khai UI phải cập nhật [mock.html](mock.html). Đã triển khai ở đợt 4 (trừ ảnh validator và "Mở trong
+terminal/IDE"); [mock.html](mock.html) có thẻ và hộp thoại bàn giao.
 
 ## Schema dự kiến (planned)
 
@@ -284,9 +315,9 @@ nhật [schema.md](../schema.md).
 | --- | --- | --- |
 | 0 — Spike | Worktree có branch + một service loopback + URL `*.localhost`, gọi tay qua CLI | Một repo web mẫu chạy được bằng URL; dừng/dọn sạch process và worktree |
 | 1 — Runtime | Bảng Environment, service launch trong Supervisor, cấp port, proxy, reconcile khi restart, GC | Restart server không để lại process mồ côi; hai Environment song song không đụng port |
-| 2 — Workflow | Capability `environment.*`, `coding_agent.run` nhận env ID, biến `RUSHDINO_ENV_*`, validator gọi URL | Template Delivery của factory tạo Environment thay vì tự tạo worktree bằng instructions |
-| 3 — Dữ liệu | `sqlite-copy`, `postgres-template`, seed | Prototype không đọc/ghi DB thật; teardown xóa DB |
-| 4 — UI | Thẻ Prototype, bàn giao PR/merge/bỏ | Người dùng thử, chọn bàn giao mà không mở terminal |
+| 2 — Workflow (đã xong 2026-10-18) | Capability `environment.*`, `coding_agent.run` nhận env ID, biến `RUSHDINO_ENV_*`, validator gọi URL | Template Delivery của factory tạo Environment thay vì tự tạo worktree bằng instructions |
+| 3 — Dữ liệu (đã xong 2026-10-18) | `sqlite-copy`, `postgres-template`, seed | Prototype không đọc/ghi DB thật; teardown xóa DB |
+| 4 — UI (đã xong 2026-10-18) | Thẻ Prototype, bàn giao PR/merge/bỏ | Người dùng thử, chọn bàn giao mà không mở terminal |
 | 5 — Mở rộng | Container/Apple `container`, branch Supabase/Neon, tailscale publish, cache setup | Theo nhu cầu |
 
 ## Quyết định đã chốt (2026-10-18)

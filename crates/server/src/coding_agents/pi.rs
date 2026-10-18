@@ -161,6 +161,7 @@ pub(super) async fn run(
     }
     command
         .current_dir(cwd)
+        .envs(task.env.iter().map(|(name, value)| (name, value)))
         .env("PATH", child_path)
         .env("PI_CODING_AGENT_DIR", &pi_agent_dir)
         .env("PI_OFFLINE", "1")

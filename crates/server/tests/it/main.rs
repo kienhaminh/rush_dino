@@ -107,6 +107,7 @@ mod usage_cache_metrics;
 mod variant_promotion;
 mod web_host;
 mod web_search_failures;
+mod workflow_environments;
 mod workflow_json_sessions;
 mod workflow_run_admission_epoch;
 mod workflow_templates;

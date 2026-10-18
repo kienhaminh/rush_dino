@@ -86,7 +86,8 @@ impl Supervisor {
             "cwd": request.cwd,
             "envNames": request.env.keys().collect::<Vec<_>>(),
             "timeoutMs": request.timeout_ms,
-            "deadlineMs": now_ms() + request.timeout_ms,
+            "deadlineMs": (!request.service).then(|| now_ms() + request.timeout_ms),
+            "service": request.service,
             "session": request.session,
             "script": request.script,
             "channel": channel.is_some(),
@@ -114,6 +115,7 @@ impl Supervisor {
             label,
             session: None,
             idle_since: None,
+            service: request.service,
         };
         match child {
             Some(mut child) => {
@@ -193,6 +195,7 @@ impl Supervisor {
             .arg("drain")
             .arg(dir)
             .arg(request.output_max.to_string())
+            .args(request.service.then_some("keep"))
             .env_clear()
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -282,6 +285,9 @@ struct Launch {
     profile: String,
     session: bool,
     script: bool,
+    /// A long-lived service: no deadline, and output past the bound is discarded rather than
+    /// stopping it.
+    service: bool,
 }
 
 impl Launch {
@@ -298,19 +304,26 @@ impl Launch {
             .collect::<Option<_>>()?;
         let cwd = PathBuf::from(message["cwd"].as_str()?);
         let domain = message["domain"].as_str()?.to_owned();
+        let service = message["service"].as_bool().unwrap_or(false);
         let launch = Self {
             domain,
             argv,
             cwd,
             env,
-            timeout_ms: message["timeout_ms"].as_u64().filter(|t| *t > 0)?,
+            timeout_ms: if service {
+                0
+            } else {
+                message["timeout_ms"].as_u64().filter(|t| *t > 0)?
+            },
             output_max: message["output_max"].as_u64().filter(|m| *m > 0)?,
             profile: message["profile"].as_str()?.to_owned(),
             session: message["session"].as_bool().unwrap_or(false),
             script: message["script"].as_bool().unwrap_or(false),
+            service,
         };
         let valid = launch.argv.is_empty() == launch.script
             && !(launch.script && launch.session)
+            && !(launch.service && (launch.script || launch.session))
             && launch.argv.len() <= MAX_ARGV
             && launch.argv.iter().all(|a| !a.contains('\0'))
             && launch.cwd.is_absolute()

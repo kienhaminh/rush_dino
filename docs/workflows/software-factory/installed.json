@@ -13,7 +13,8 @@
       "templateId": "wftpl_3f587256dd454ef6bb6ecc0cc8c40873",
       "name": "Software Factory · 02 Build to Draft PR",
       "version": 2,
-      "nodes": 8
+      "nodes": 8,
+      "note": "The repository file now builds in a runnable environment (environment.create/probe/release, 10 nodes) and has not been saved to this instance; save it with expectedVersion 2."
     }
   ],
   "verification": {

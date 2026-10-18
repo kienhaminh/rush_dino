@@ -259,6 +259,7 @@ fn task(
         run_id: None,
         permission: None,
         events,
+        env: Vec::new(),
     }
 }
 

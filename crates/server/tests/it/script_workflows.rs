@@ -1800,3 +1800,255 @@ async fn adaptive_batch_with_an_unadmitted_script_is_not_replanned() {
     );
     h.stop().await;
 }
+
+const ENVIRONMENT_CRITERION: &str =
+    "The prototype runs in its own environment and the parent checkout stays untouched.";
+const ENVIRONMENT_SPEC: &str = r#"version = 1
+
+[[services]]
+name = "web"
+run = "exec python3 -m http.server $PORT --bind 127.0.0.1"
+ready = { http = "/", timeout_s = 20 }
+"#;
+/// Writes the prototype where it runs and reports the environment it was given.
+const FAKE_ENVIRONMENT_CLAUDE: &str = r#"#!/bin/sh
+set -eu
+IFS= read -r prompt || true
+printf '%s' "$RUSHDINO_ENV_ID" > prototype.txt
+printf '%s\n' '{"type":"system","subtype":"init","session_id":"environment-session"}'
+printf '{"type":"result","subtype":"success","is_error":false,"result":"%s %s","session_id":"environment-session"}\n' "$RUSHDINO_ENV_ID" "$RUSHDINO_ENV_URL"
+"#;
+
+fn environment_graph() -> Value {
+    let id = json!({"environmentId": {"type": "string"}});
+    let prototype = "const created = await rd.call('environment.create', {}); \
+        if (created.status !== 'succeeded') throw new Error('environment.create: ' + JSON.stringify(created)); \
+        const environment = created.data; \
+        const run = await rd.call('coding_agent.run', {agent: 'claude-code', prompt: 'Build the prototype.', environmentId: environment.id, timeoutSecs: 10}); \
+        if (run.status !== 'succeeded') throw new Error('coding_agent.run: ' + JSON.stringify(run)); \
+        return {environmentId: environment.id, worktree: environment.worktree, url: environment.url, result: run.data.result};";
+    let prototype_validator = format!(
+        "const probe = await rd.call('environment.probe', {{environmentId: input.value.environmentId, path: '/'}}); \
+         const passed = probe.status === 'succeeded' && probe.data.status === 200 && probe.data.body.includes('prototype.txt') && !probe.data.stale \
+           && input.value.result.startsWith(input.value.environmentId + ' '); \
+         return {{passed, summary: passed ? 'The prototype is served from its environment.' : 'Probe: ' + JSON.stringify(probe), \
+           criteria: input.criteria.map(criterion => ({{criterion, passed, evidence: [{{nodeId: 'prototype', quote: input.value.environmentId}}]}}))}};"
+    );
+    let release = "const released = await rd.call('environment.release', {environmentId: input.environmentId, ttlHours: 1}); \
+        if (released.status !== 'succeeded') throw new Error('environment.release: ' + JSON.stringify(released)); \
+        return {state: released.data.state, expiresAt: released.data.expiresAt};";
+    json!({
+        "schemaVersion": 4,
+        "objective": "Build a prototype in a runnable environment and release it",
+        "criteria": [ENVIRONMENT_CRITERION],
+        "maxConcurrency": 1,
+        "nodes": [
+            {
+                "id": "prototype",
+                "capability": "script",
+                "instructions": "Create an environment and build the prototype in it.",
+                "dependsOn": [],
+                "inputs": [],
+                "outputs": [],
+                "timeoutSeconds": 60,
+                "maxAttempts": 1,
+                "script": {"source": prototype},
+                "validator": {"source": prototype_validator, "criteria": [ENVIRONMENT_CRITERION]},
+                "inputSchema": closed_object(json!({}), &[]),
+                "outputSchema": closed_object(
+                    json!({
+                        "environmentId": {"type": "string"},
+                        "worktree": {"type": "string"},
+                        "url": {"type": ["string", "null"]},
+                        "result": {"type": "string"}
+                    }),
+                    &["environmentId", "worktree", "url", "result"]
+                )
+            },
+            {
+                "id": "release",
+                "capability": "script",
+                "instructions": "Release the prototype environment.",
+                "dependsOn": ["prototype"],
+                "inputs": [],
+                "outputs": [],
+                "timeoutSeconds": 60,
+                "maxAttempts": 1,
+                "script": {"source": release},
+                "validator": node_validator("release", ENVIRONMENT_CRITERION, "candidate.state === 'stopped' && typeof candidate.expiresAt === 'string'", "'stopped'"),
+                "inputSchema": closed_object(id, &["environmentId"]),
+                "outputSchema": closed_object(
+                    json!({"state": {"type": "string"}, "expiresAt": {"type": "string"}}),
+                    &["state", "expiresAt"]
+                )
+            }
+        ],
+        "edges": [{
+            "from": "prototype",
+            "to": "release",
+            "mappings": [{"fromPointer": "/environmentId", "toPointer": "/environmentId"}]
+        }],
+        "validator": {
+            "source": "const passed = input.inputs.outputs.release.includes('stopped'); return {passed, summary: passed ? 'The environment was released.' : 'The environment was not released.', criteria: input.criteria.map(criterion => ({criterion, passed, evidence: [{nodeId: 'release', quote: 'stopped'}]}))};",
+            "criteria": [ENVIRONMENT_CRITERION]
+        }
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn workflow_script_builds_probes_and_releases_its_own_environment() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let agent_bin = tempfile::tempdir().expect("fake coding-agent bin directory");
+    let claude = agent_bin.path().join("claude");
+    std::fs::write(&claude, FAKE_ENVIRONMENT_CLAUDE).expect("write fake Claude CLI");
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755))
+        .expect("make fake Claude CLI executable");
+    let mut h =
+        Harness::start_with_coding_agent_bin_dirs(vec![agent_bin.path().to_path_buf()]).await;
+    h.state.environments.set_proxy_port(38898);
+    let mut evidence = Evidence::new(
+        "script_workflows_environment",
+        "script_workflows::workflow_script_builds_probes_and_releases_its_own_environment",
+    );
+    let repo = h._workspace.path().to_path_buf();
+    std::fs::create_dir_all(repo.join(".rushdino")).expect("spec directory");
+    std::fs::write(repo.join(".rushdino/environment.toml"), ENVIRONMENT_SPEC).expect("spec");
+    std::fs::write(repo.join("hello.txt"), "hello from main\n").expect("hello");
+    for args in [
+        &["init", "--quiet", "-b", "main"][..],
+        &["add", "-A"],
+        &["commit", "--quiet", "-m", "init"],
+    ] {
+        let status = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+            .args(args)
+            .status()
+            .expect("git");
+        assert!(status.success(), "git {args:?}");
+    }
+    let project_id = h.project("Workflow environment project").await;
+
+    let (create_status, process) = h
+        .api
+        .call(
+            Method::POST,
+            "/api/processes",
+            Some(process_body(0, environment_graph(), ENVIRONMENT_CRITERION)),
+        )
+        .await;
+    assert_eq!(create_status, StatusCode::OK, "{process}");
+    let process_id = process["id"].as_str().expect("environment process ID");
+    let (approval_status, approved) = h
+        .api
+        .call(
+            Method::POST,
+            &format!("/api/processes/{process_id}/approve"),
+            Some(json!({"expectedVersion":1})),
+        )
+        .await;
+    assert_eq!(approval_status, StatusCode::OK, "{approved}");
+    let task = h
+        .api
+        .post(
+            "/api/tasks",
+            json!({
+                "commandId": "environment-create",
+                "expectedVersion": 0,
+                "title": "Build a prototype in its own environment",
+                "request": "Build the prototype in a runnable environment and release it.",
+                "criteria": [ENVIRONMENT_CRITERION],
+                "projectId": project_id,
+                "workflowSelection": "pinned",
+                "preferredProcessId": process_id
+            }),
+        )
+        .await;
+    let task_id = task["id"].as_str().expect("environment Task ID").to_owned();
+    let (start_status, started) = h
+        .api
+        .call(
+            Method::POST,
+            &format!("/api/tasks/{task_id}/commands"),
+            Some(json!({"commandId":"environment-start","expectedVersion":0,"action":"start"})),
+        )
+        .await;
+    assert!(start_status.is_success(), "{started}");
+
+    let terminal = wait_for_task_terminal(&h.api, &task_id).await;
+    let workflow_id = terminal["phases"][0]["workflowId"]
+        .as_str()
+        .expect("environment Workflow ID")
+        .to_owned();
+    let workflow = h.api.get(&format!("/api/workflows/{workflow_id}")).await;
+    evidence.record(
+        "environment_workflow_terminal_diagnostics",
+        json!({
+            "task": &terminal,
+            "workflow": &workflow,
+            "scriptAudit": coding_agent_script_audit(&h, &workflow_id).await
+        }),
+    );
+    assert_eq!(terminal["state"], "completed", "{terminal}");
+    let prototype = attempt(&workflow, "prototype");
+    assert_eq!(prototype["nodeValidation"]["passed"], true, "{prototype}");
+    let output: Value =
+        serde_json::from_str(prototype["output"].as_str().expect("prototype output"))
+            .expect("prototype JSON output");
+    let environment_id = output["environmentId"].as_str().expect("environment ID");
+    let worktree = PathBuf::from(output["worktree"].as_str().expect("worktree"));
+    assert_eq!(
+        std::fs::read_to_string(worktree.join("prototype.txt")).expect("prototype in worktree"),
+        environment_id
+    );
+    assert!(
+        !repo.join("prototype.txt").exists(),
+        "the coding agent must not work in the parent checkout"
+    );
+    let record = h
+        .state
+        .environments
+        .get(environment_id)
+        .await
+        .expect("environment record");
+    assert_eq!(record.state.as_str(), "stopped");
+    assert!(record.expires_at.is_some());
+    assert_eq!(
+        record.owner.workflow_id.as_deref(),
+        Some(workflow_id.as_str())
+    );
+    assert_eq!(record.owner.node_id.as_deref(), Some("prototype"));
+    assert_eq!(record.owner.task_id.as_deref(), Some(task_id.as_str()));
+    let calls: Vec<String> = sqlx::query_scalar(
+        "SELECT c.command_id FROM command_script_calls c \
+         JOIN workflow_script_bindings b ON b.execution_id = c.execution_id \
+         WHERE b.work_id = ? AND c.status = 'succeeded' ORDER BY c.rowid",
+    )
+    .bind(&workflow_id)
+    .fetch_all(h.state.pool().as_ref())
+    .await
+    .expect("environment script calls");
+    assert_eq!(
+        calls,
+        [
+            "environment.create",
+            "coding_agent.run",
+            "environment.probe",
+            "environment.release"
+        ]
+    );
+    evidence.record(
+        "environment_script_calls_settled_and_environment_released",
+        json!({
+            "environmentId": environment_id,
+            "state": record.state.as_str(),
+            "expiresAt": record.expires_at,
+            "calls": calls,
+            "parentCheckoutUntouched": true
+        }),
+    );
+    evidence.snapshot(h.state.pool().as_ref()).await;
+    h.stop().await;
+}
