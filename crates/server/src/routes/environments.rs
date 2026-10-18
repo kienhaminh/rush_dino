@@ -53,6 +53,7 @@ pub async fn create_environment(
             project_id: request.project_id,
             folder_id: request.folder_id,
             base: request.base,
+            owner: Default::default(),
             proxy: request
                 .proxy
                 .as_deref()

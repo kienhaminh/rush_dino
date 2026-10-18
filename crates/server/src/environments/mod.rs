@@ -9,6 +9,7 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::{Arc, Mutex as StdMutex, OnceLock},
+    time::Duration,
 };
 
 use serde::Serialize;
@@ -124,6 +125,35 @@ impl ServiceRecord {
     }
 }
 
+/// The Workflow node that created an environment; empty for operator-created ones. A run
+/// without a Task leaves `task_id` and `phase_id` empty.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Owner {
+    pub task_id: Option<String>,
+    pub phase_id: Option<String>,
+    pub workflow_id: Option<String>,
+    /// One environment per attempt: creating again with the same attempt returns it.
+    pub attempt_id: Option<String>,
+}
+
+/// One HTTP GET against an environment's primary service, tied to the commit it serves.
+#[derive(Debug, Clone, Serialize)]
+pub struct Probe {
+    pub status: u16,
+    pub body: String,
+    pub truncated: bool,
+    /// The worktree HEAD the services started from.
+    pub candidate_commit: Option<String>,
+    /// The worktree HEAD at the probe.
+    pub head_commit: String,
+    /// The worktree has moved past the running candidate; restart before trusting the answer.
+    pub stale: bool,
+}
+
+/// Body bytes a probe returns.
+const PROBE_BODY_MAX: usize = 64 << 10;
+const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
+
 /// What the API returns, before `view` adds URLs.
 #[derive(Debug, Clone, Serialize)]
 pub struct EnvironmentRecord {
@@ -134,11 +164,15 @@ pub struct EnvironmentRecord {
     pub worktree: PathBuf,
     pub branch: String,
     pub base_commit: String,
+    pub candidate_commit: Option<String>,
+    pub owner: Owner,
     pub proxy: ProxyMode,
     pub state: EnvironmentState,
     pub services: Vec<ServiceRecord>,
     pub error: Option<String>,
     pub created_at: String,
+    /// When set, the environment is removed once this time passes.
+    pub expires_at: Option<String>,
 }
 
 pub struct CreateRequest {
@@ -147,6 +181,7 @@ pub struct CreateRequest {
     pub base: Option<String>,
     /// Overrides the declaration's `[access] proxy`.
     pub proxy: Option<ProxyRequest>,
+    pub owner: Owner,
 }
 
 pub struct EnvironmentService {
@@ -230,22 +265,26 @@ impl EnvironmentService {
         }
     }
 
+    /// The `*.localhost` URL of an environment, whether or not it is running.
+    pub fn url(&self, record: &EnvironmentRecord) -> Option<String> {
+        let port = match record.proxy {
+            ProxyMode::Shared => self.shared_port.get(),
+            ProxyMode::Dedicated => self.proxy_port.get(),
+        }?;
+        Some(format!(
+            "http://{}.{}.localhost:{port}/",
+            record.id, record.project_slug
+        ))
+    }
+
     /// The API view of a record: adds the proxy and direct URLs.
     pub fn view(&self, record: &EnvironmentRecord) -> serde_json::Value {
         let mut value = serde_json::to_value(record).unwrap_or_default();
         let primary = record.services.iter().find(|s| s.primary);
         let ready = record.state == EnvironmentState::Ready;
-        let listener = match record.proxy {
-            ProxyMode::Shared => self.shared_port.get(),
-            ProxyMode::Dedicated => self.proxy_port.get(),
-        };
-        value["url"] = match (ready, listener) {
-            (true, Some(port)) => format!(
-                "http://{}.{}.localhost:{port}/",
-                record.id, record.project_slug
-            )
-            .into(),
-            _ => serde_json::Value::Null,
+        value["url"] = match ready.then(|| self.url(record)).flatten() {
+            Some(url) => url.into(),
+            None => serde_json::Value::Null,
         };
         value["direct_url"] = match (ready, primary.and_then(|s| s.port)) {
             (true, Some(port)) => format!("http://127.0.0.1:{port}/").into(),
@@ -279,7 +318,25 @@ impl EnvironmentService {
 
     /// Creates the worktree, runs setup and starts the services. A failure after the worktree
     /// exists keeps it, `failed`, for inspection; `remove` cleans it up.
+    /// With an `owner.attempt_id` that already created one, returns that environment, started
+    /// again if it was stopped.
     pub async fn create(&self, request: CreateRequest) -> Result<EnvironmentRecord> {
+        if let Some(attempt) = &request.owner.attempt_id {
+            if let Some(existing) = store::by_attempt(&self.pool, attempt).await? {
+                return match existing.state {
+                    EnvironmentState::Ready => Ok(existing),
+                    EnvironmentState::Stopped => self.start(&existing.id).await,
+                    EnvironmentState::Provisioning | EnvironmentState::Failed => {
+                        Err(AppError::Conflict(format!(
+                            "attempt {attempt} already has environment {} in state {}: {}",
+                            existing.id,
+                            existing.state.as_str(),
+                            existing.error.as_deref().unwrap_or("still being set up")
+                        )))
+                    }
+                };
+            }
+        }
         if let Some(refusal) = supervised::unavailable(self.backend()) {
             return Err(refusal);
         }
@@ -308,6 +365,8 @@ impl EnvironmentService {
             worktree: worktree.clone(),
             branch: branch.clone(),
             base_commit: base_commit.clone(),
+            candidate_commit: None,
+            owner: request.owner,
             proxy,
             state: EnvironmentState::Provisioning,
             services: spec
@@ -325,6 +384,7 @@ impl EnvironmentService {
                 .collect(),
             error: None,
             created_at: chrono::Utc::now().to_rfc3339(),
+            expires_at: None,
         };
         let lock = self.lock(&id)?;
         let _guard = lock.lock().await;
@@ -348,7 +408,7 @@ impl EnvironmentService {
                         run,
                         worktree: &worktree,
                         log: &log,
-                        env: environment_vars(&record, None),
+                        env: self.environment_vars(&record, None),
                     },
                     spec.setup_timeout,
                 )
@@ -523,6 +583,7 @@ impl EnvironmentService {
     }
 
     async fn start_services(&self, record: &mut EnvironmentRecord, spec: &Spec) -> Result<()> {
+        record.candidate_commit = Some(git::resolve_commit(&record.worktree, "HEAD").await?);
         let mut ports = Vec::with_capacity(spec.services.len());
         for service in &spec.services {
             ports.push(match service.port {
@@ -537,7 +598,7 @@ impl EnvironmentService {
         }
         for (service, port) in spec.services.iter().zip(ports) {
             let (execution, domain) = supervised::new_ids();
-            let env = environment_vars(record, Some(port));
+            let env = self.environment_vars(record, Some(port));
             let Some(index) = record.services.iter().position(|s| s.name == service.name) else {
                 return Err(AppError::Validation(format!(
                     "service {} is not declared at the environment's base commit",
@@ -638,6 +699,110 @@ impl EnvironmentService {
         }
     }
 
+    fn environment_vars(
+        &self,
+        record: &EnvironmentRecord,
+        port: Option<u16>,
+    ) -> Vec<(String, String)> {
+        environment_vars(record, self.url(record), port)
+    }
+
+    /// GETs `path` from the ready primary service over loopback and reports whether the
+    /// worktree still sits on the commit the services started from.
+    pub async fn probe(&self, id: &str, path: &str) -> Result<Probe> {
+        if !path.starts_with('/') || path.chars().any(|c| c.is_control() || c == ' ') {
+            return Err(AppError::Validation(
+                "a probe path starts with / and has no spaces or control characters".into(),
+            ));
+        }
+        let record = self.get(id).await?;
+        let port = record
+            .services
+            .iter()
+            .find(|s| s.primary)
+            .filter(|s| record.state == EnvironmentState::Ready && s.running)
+            .and_then(|s| s.port)
+            .ok_or_else(|| {
+                AppError::Conflict(format!(
+                    "environment {id} is {}; start it before probing",
+                    record.state.as_str()
+                ))
+            })?;
+        let head_commit = git::resolve_commit(&record.worktree, "HEAD").await?;
+        let client = reqwest::Client::builder()
+            .timeout(PROBE_TIMEOUT)
+            .redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
+            .build()
+            .map_err(|e| AppError::Agent(e.to_string()))?;
+        let mut response = client
+            .get(format!("http://127.0.0.1:{port}{path}"))
+            .send()
+            .await
+            .map_err(|e| AppError::Validation(format!("environment {id} did not answer: {e}")))?;
+        let status = response.status().as_u16();
+        let mut body = Vec::new();
+        let mut truncated = false;
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|e| AppError::Validation(format!("environment {id} body: {e}")))?
+        {
+            let room = PROBE_BODY_MAX - body.len();
+            if chunk.len() > room {
+                body.extend_from_slice(&chunk[..room]);
+                truncated = true;
+                break;
+            }
+            body.extend_from_slice(&chunk);
+        }
+        let stale = record.candidate_commit.as_deref() != Some(head_commit.as_str());
+        Ok(Probe {
+            status,
+            body: String::from_utf8_lossy(&body).into_owned(),
+            truncated,
+            candidate_commit: record.candidate_commit,
+            head_commit,
+            stale,
+        })
+    }
+
+    /// Stops the services and schedules removal after `ttl`; the worktree and branch stay
+    /// until then. A released environment can still be started again.
+    pub async fn release(&self, id: &str, ttl: Duration) -> Result<EnvironmentRecord> {
+        let lock = self.lock(id)?;
+        let _guard = lock.lock().await;
+        let mut record = self.get(id).await?;
+        let stopped = self.stop_services(&mut record, "released").await;
+        if record.state != EnvironmentState::Failed {
+            record.state = EnvironmentState::Stopped;
+        }
+        let ttl = chrono::Duration::from_std(ttl).unwrap_or(chrono::Duration::MAX);
+        record.expires_at = chrono::Utc::now().checked_add_signed(ttl).map(timestamp);
+        store::save(&self.pool, &record).await?;
+        stopped?;
+        Ok(record)
+    }
+
+    /// Removes every environment whose `expires_at` passed; returns how many went.
+    pub async fn collect_expired(&self) -> usize {
+        let ids = match store::expired(&self.pool, &timestamp(chrono::Utc::now())).await {
+            Ok(ids) => ids,
+            Err(error) => {
+                tracing::warn!(%error, "expired environments were not listed");
+                return 0;
+            }
+        };
+        let mut removed = 0;
+        for id in ids {
+            match self.remove(&id).await {
+                Ok(_) => removed += 1,
+                Err(error) => tracing::warn!(%error, %id, "expired environment not removed"),
+            }
+        }
+        removed
+    }
+
     async fn project_folder(&self, request: &CreateRequest) -> Result<(String, PathBuf)> {
         let name: Option<String> = sqlx::query_scalar("SELECT name FROM projects WHERE id = ?")
             .bind(&request.project_id)
@@ -680,7 +845,12 @@ impl EnvironmentService {
     }
 }
 
-fn environment_vars(record: &EnvironmentRecord, port: Option<u16>) -> Vec<(String, String)> {
+/// `RUSHDINO_ENV_*` for setup and services; `PORT` is the service's own port.
+fn environment_vars(
+    record: &EnvironmentRecord,
+    url: Option<String>,
+    port: Option<u16>,
+) -> Vec<(String, String)> {
     let mut vars = vec![
         ("RUSHDINO_ENV_ID".to_owned(), record.id.clone()),
         (
@@ -688,6 +858,9 @@ fn environment_vars(record: &EnvironmentRecord, port: Option<u16>) -> Vec<(Strin
             record.worktree.display().to_string(),
         ),
     ];
+    if let Some(url) = url {
+        vars.push(("RUSHDINO_ENV_URL".to_owned(), url));
+    }
     for service in &record.services {
         if let Some(port) = service.port {
             vars.push((
@@ -720,6 +893,32 @@ async fn git_show(root: &Path, commit: &str, path: &str) -> Result<String> {
     }
     String::from_utf8(output.stdout)
         .map_err(|_| AppError::Validation(format!("{path} is not UTF-8")))
+}
+
+/// How often released environments past their `expires_at` are removed.
+const COLLECT_EVERY: Duration = Duration::from_secs(600);
+
+/// Removes expired environments every `COLLECT_EVERY` until the service is dropped.
+pub fn spawn_collector(environments: std::sync::Weak<EnvironmentService>) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(COLLECT_EVERY);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tick.tick().await;
+            let Some(environments) = environments.upgrade() else {
+                return;
+            };
+            let removed = environments.collect_expired().await;
+            if removed > 0 {
+                tracing::info!(removed, "removed expired environments");
+            }
+        }
+    });
+}
+
+/// A fixed-width UTC time, so `expires_at` compares as text.
+fn timestamp(at: chrono::DateTime<chrono::Utc>) -> String {
+    at.to_rfc3339_opts(chrono::SecondsFormat::Micros, true)
 }
 
 /// A DNS label from a project name.

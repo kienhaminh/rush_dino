@@ -5,7 +5,7 @@ use sqlx::{Row, SqlitePool};
 
 use rushdino_common::{AppError, Result};
 
-use super::{EnvironmentRecord, EnvironmentState, ProxyMode, ServiceRecord, ServiceState};
+use super::{EnvironmentRecord, EnvironmentState, Owner, ProxyMode, ServiceRecord, ServiceState};
 
 fn parse_state(text: &str) -> Result<EnvironmentState> {
     Ok(match text {
@@ -39,11 +39,16 @@ pub(super) async fn insert(
 ) -> Result<()> {
     let mut tx = pool.begin().await?;
     sqlx::query(
-        "INSERT INTO workflow_environments (id, project_id, project_slug, source_folder_id, \
-         repository, worktree_path, branch, base_commit, spec_hash, proxy_mode, state, error, \
-         created_at, last_active_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO workflow_environments (id, task_id, phase_id, workflow_id, attempt_id, \
+         project_id, project_slug, source_folder_id, repository, worktree_path, branch, \
+         base_commit, spec_hash, proxy_mode, state, error, created_at, last_active_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&record.id)
+    .bind(&record.owner.task_id)
+    .bind(&record.owner.phase_id)
+    .bind(&record.owner.workflow_id)
+    .bind(&record.owner.attempt_id)
     .bind(&record.project_id)
     .bind(&record.project_slug)
     .bind(folder_id)
@@ -83,10 +88,13 @@ pub(super) async fn insert(
 pub(super) async fn save(pool: &SqlitePool, record: &EnvironmentRecord) -> Result<()> {
     let mut tx = pool.begin().await?;
     sqlx::query(
-        "UPDATE workflow_environments SET state = ?, error = ?, last_active_at = ? WHERE id = ?",
+        "UPDATE workflow_environments SET state = ?, error = ?, candidate_commit = ?, \
+         expires_at = ?, last_active_at = ? WHERE id = ?",
     )
     .bind(record.state.as_str())
     .bind(&record.error)
+    .bind(&record.candidate_commit)
+    .bind(&record.expires_at)
     .bind(chrono::Utc::now().to_rfc3339())
     .bind(&record.id)
     .execute(&mut *tx)
@@ -118,23 +126,51 @@ pub(super) async fn delete(pool: &SqlitePool, id: &str) -> Result<()> {
 }
 
 pub(super) async fn load(pool: &SqlitePool, id: &str) -> Result<Option<EnvironmentRecord>> {
-    let rows = select(pool, Some(id)).await?;
+    let rows = select(pool, Some(id), None).await?;
     Ok(rows.into_iter().next())
+}
+
+/// The environment a Workflow attempt created, if any.
+pub(super) async fn by_attempt(
+    pool: &SqlitePool,
+    attempt_id: &str,
+) -> Result<Option<EnvironmentRecord>> {
+    let rows = select(pool, None, Some(attempt_id)).await?;
+    Ok(rows.into_iter().next())
+}
+
+/// Environments whose `expires_at` has passed.
+pub(super) async fn expired(pool: &SqlitePool, now: &str) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT id FROM workflow_environments WHERE expires_at IS NOT NULL AND expires_at <= ? \
+         ORDER BY expires_at",
+    )
+    .bind(now)
+    .fetch_all(pool)
+    .await?)
 }
 
 /// Every environment, newest first.
 pub(super) async fn list(pool: &SqlitePool) -> Result<Vec<EnvironmentRecord>> {
-    select(pool, None).await
+    select(pool, None, None).await
 }
 
-async fn select(pool: &SqlitePool, id: Option<&str>) -> Result<Vec<EnvironmentRecord>> {
+async fn select(
+    pool: &SqlitePool,
+    id: Option<&str>,
+    attempt_id: Option<&str>,
+) -> Result<Vec<EnvironmentRecord>> {
     let rows = sqlx::query(
-        "SELECT id, project_id, project_slug, repository, worktree_path, branch, base_commit, \
-         proxy_mode, state, error, created_at FROM workflow_environments \
-         WHERE ? IS NULL OR id = ? ORDER BY created_at DESC, id",
+        "SELECT id, task_id, phase_id, workflow_id, attempt_id, project_id, project_slug, \
+         repository, worktree_path, branch, base_commit, candidate_commit, proxy_mode, state, \
+         error, created_at, expires_at FROM workflow_environments \
+         WHERE (? IS NULL OR id = ?) AND (? IS NULL OR attempt_id = ?) \
+         ORDER BY created_at DESC, id",
     )
     .bind(id)
     .bind(id)
+    .bind(attempt_id)
+    .bind(attempt_id)
     .fetch_all(pool)
     .await?;
     let mut records = Vec::with_capacity(rows.len());
@@ -171,11 +207,19 @@ async fn select(pool: &SqlitePool, id: Option<&str>) -> Result<Vec<EnvironmentRe
             worktree: PathBuf::from(row.try_get::<String, _>("worktree_path")?),
             branch: row.try_get("branch")?,
             base_commit: row.try_get("base_commit")?,
+            candidate_commit: row.try_get("candidate_commit")?,
+            owner: Owner {
+                task_id: row.try_get("task_id")?,
+                phase_id: row.try_get("phase_id")?,
+                workflow_id: row.try_get("workflow_id")?,
+                attempt_id: row.try_get("attempt_id")?,
+            },
             proxy: ProxyMode::parse(&row.try_get::<String, _>("proxy_mode")?)?,
             state: parse_state(&row.try_get::<String, _>("state")?)?,
             services,
             error: row.try_get("error")?,
             created_at: row.try_get("created_at")?,
+            expires_at: row.try_get("expires_at")?,
         });
     }
     Ok(records)

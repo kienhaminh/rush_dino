@@ -657,3 +657,95 @@ async fn shared_environments_route_on_the_web_listener_without_operator_admissio
         &json!({ "shared": shared, "dedicated": dedicated }),
     );
 }
+
+#[tokio::test]
+async fn owned_environments_are_reused_probed_for_staleness_and_collected_after_release() {
+    use rushdino_server::environments::{CreateRequest, Owner, ProxyRequest};
+
+    let home = tempfile::tempdir().expect("home");
+    let work = tempfile::tempdir().expect("projects");
+    let (app, state) = app(home.path()).await;
+    let repo = work.path().join("shop");
+    repository(
+        &repo,
+        Some(&SPEC.replace(
+            "echo built > built.txt",
+            "printf %s \\\"$RUSHDINO_ENV_URL\\\" > url.txt",
+        )),
+    );
+    let project_id = project(&app, "Shop", &repo).await;
+    state.environments.set_proxy_port(28999);
+    let owner = Owner {
+        workflow_id: Some("work_delivery".into()),
+        attempt_id: Some("attempt_prepare".into()),
+        ..Owner::default()
+    };
+    let request = || CreateRequest {
+        project_id: project_id.clone(),
+        folder_id: None,
+        base: None,
+        proxy: Some(ProxyRequest::Dedicated),
+        owner: owner.clone(),
+    };
+    let created = state.environments.create(request()).await.expect("create");
+    let again = state.environments.create(request()).await.expect("reuse");
+    assert_eq!(again.id, created.id, "an attempt creates one environment");
+    assert_eq!(created.owner.workflow_id.as_deref(), Some("work_delivery"));
+    assert_eq!(
+        created.candidate_commit.as_deref(),
+        Some(created.base_commit.as_str())
+    );
+    let url = format!("http://{}.shop.localhost:28999/", created.id);
+    assert_eq!(
+        std::fs::read_to_string(created.worktree.join("url.txt")).expect("url"),
+        url,
+        "setup sees RUSHDINO_ENV_URL"
+    );
+
+    let probe = state
+        .environments
+        .probe(&created.id, "/hello.txt")
+        .await
+        .expect("probe");
+    assert_eq!(
+        (probe.status, probe.body.as_str()),
+        (200, "hello from main\n")
+    );
+    assert!(!probe.stale && !probe.truncated);
+
+    std::fs::write(
+        created.worktree.join("hello.txt"),
+        "hello from the change\n",
+    )
+    .unwrap();
+    git(&created.worktree, &["commit", "--quiet", "-am", "change"]);
+    let probe = state
+        .environments
+        .probe(&created.id, "/hello.txt")
+        .await
+        .expect("probe after commit");
+    assert!(probe.stale, "a commit after start makes the evidence stale");
+    assert_ne!(probe.head_commit, created.base_commit);
+
+    let port = created.services[0].port.unwrap();
+    let released = state
+        .environments
+        .release(&created.id, std::time::Duration::ZERO)
+        .await
+        .expect("release");
+    assert_eq!(serde_json::to_value(released.state).unwrap(), "stopped");
+    assert!(released.expires_at.is_some());
+    assert!(!accepting(port).await, "release stops the services");
+    assert!(state.environments.probe(&created.id, "/").await.is_err());
+
+    assert_eq!(state.environments.collect_expired().await, 1);
+    assert!(state.environments.get(&created.id).await.is_err());
+    assert!(
+        !created.worktree.exists(),
+        "collection removes the worktree"
+    );
+    support::server::write_artifact(
+        "environments_owned_e2e.json",
+        &json!({ "created": state.environments.view(&created), "probe": serde_json::to_value(&probe).unwrap() }),
+    );
+}

@@ -244,6 +244,7 @@ impl ServerServices {
             mcp_manager: mcp_manager.clone(),
         });
         state.environments.recover().await;
+        crate::environments::spawn_collector(Arc::downgrade(&state.environments));
         crate::telegram::spawn(
             state.pool(),
             state.runtime.clone(),
