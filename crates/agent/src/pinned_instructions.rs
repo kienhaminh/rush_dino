@@ -146,19 +146,18 @@ impl PinnedInstructions {
     }
 
     /// Replaces an active pin's text and, when given, its attribute; a changed key supersedes
-    /// the pin active on it. The edited pin counts as given now.
+    /// the pin active on it. The edited pin counts as given now. The pin is read in the write
+    /// transaction, so a concurrent edit of the other field is kept.
     pub async fn edit(
         &self,
         id: &str,
         text: Option<&str>,
         attribute: Option<&str>,
     ) -> Result<PinnedInstruction> {
-        let current = self.active_pin(id).await?;
-        let text = match text {
-            Some(text) => self.checked_text(text)?,
-            None => current.text.clone(),
-        };
+        let text = text.map(|text| self.checked_text(text)).transpose()?;
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let current = active_in(&mut *tx, id).await?;
+        let text = text.unwrap_or_else(|| current.text.clone());
         let attribute = match attribute {
             Some(attribute) => resolve_attribute(&mut tx, attribute, &text).await?,
             None => current.attribute.clone(),
@@ -349,17 +348,25 @@ impl PinnedInstructions {
     }
 
     async fn active_pin(&self, id: &str) -> Result<PinnedInstruction> {
-        sqlx::query(&format!(
-            "SELECT {COLUMNS} FROM pinned_instructions WHERE id=?1 AND {ACTIVE}"
-        ))
-        .bind(id)
-        .fetch_optional(self.pool.as_ref())
-        .await?
-        .as_ref()
-        .map(map_row)
-        .transpose()?
-        .ok_or_else(not_found)
+        active_in(self.pool.as_ref(), id).await
     }
+}
+
+/// The active pin `id`, read through `executor`, such as the transaction about to change it.
+async fn active_in<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    id: &str,
+) -> Result<PinnedInstruction> {
+    sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM pinned_instructions WHERE id=?1 AND {ACTIVE}"
+    ))
+    .bind(id)
+    .fetch_optional(executor)
+    .await?
+    .as_ref()
+    .map(map_row)
+    .transpose()?
+    .ok_or_else(not_found)
 }
 
 /// The heading pinned instructions go under, in a brief and in Main's prompt.

@@ -12,6 +12,7 @@
 //! - an edit or removal is not applied, or a superseded or removed pin can still be edited;
 //! - an attribute edit onto an occupied key (named by an alias) leaves the pin there active,
 //!   or displaces a pin of another scope;
+//! - a text-only and an attribute-only edit sent together lose one of the two changes;
 //! - an unsigned request lists, creates, edits or removes pins;
 //! - blank text, text over the budget or an unknown Project is accepted.
 //!
@@ -286,9 +287,35 @@ async fn the_user_manages_pins_and_newer_pins_supersede() {
         "{last}"
     );
 
+    // A text-only and an attribute-only edit of one pin, sent together, both apply.
+    let mut raced = Vec::new();
+    for round in 0..20 {
+        let racing = api
+            .post(
+                PINS,
+                json!({"text": format!("Race {round}."), "attribute": format!("race {round}")}),
+            )
+            .await;
+        let path = format!("{PINS}/{}", id(&racing));
+        let text = format!("Race {round}, edited.");
+        let attribute = format!("race {round} moved");
+        let _ = tokio::join!(
+            api.send(Method::PATCH, &path, json!({"text": text})),
+            api.send(Method::PATCH, &path, json!({"attribute": attribute})),
+        );
+        let after_race = api.get(PINS).await;
+        let pin = active(&after_race)
+            .into_iter()
+            .find(|pin| pin.0.starts_with(&format!("Race {round}")))
+            .expect("the raced pin");
+        assert_eq!((pin.0, pin.2), (text, attribute), "round {round}");
+        raced.push(round);
+    }
+
     write_artifact(
         "pinned_instructions.json",
         &json!({"listed": listed, "afterEdit": after, "refused": refused,
-                "moved": moved, "fallback": fallback, "final": last}),
+                "moved": moved, "fallback": fallback, "final": last,
+                "racedRounds": raced.len()}),
     );
 }

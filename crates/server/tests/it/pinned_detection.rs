@@ -292,8 +292,7 @@ async fn explicit_instructions_in_follow_ups_become_pins_in_their_scope() {
     follow_up(&env, slow, None).await;
     follow_up(&env, latest, None).await;
     wait_until("the latest pin", || async {
-        (pins(api, "scope=global").await == [pin(latest, "response language", None)])
-            .then_some(())
+        (pins(api, "scope=global").await == [pin(latest, "response language", None)]).then_some(())
     })
     .await;
     let db = open_db(home.path()).await;
