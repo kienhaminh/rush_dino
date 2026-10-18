@@ -154,9 +154,15 @@ export const studiosApi = {
       method: "POST",
       body,
     }),
-  pendingActions: (id: string, conversationId: string, signal?: AbortSignal) =>
+  /** Page `host`'s heartbeat; claims the calls no page has taken yet. */
+  pendingActions: (
+    id: string,
+    conversationId: string,
+    host: string,
+    signal?: AbortSignal,
+  ) =>
     request<{ calls: StudioActionCall[] }>(
-      `${sessionPath(id, conversationId)}/actions`,
+      `${sessionPath(id, conversationId)}/actions?host=${segment(host)}`,
       { signal },
     ),
   projectFilesList: (id: string, conversationId: string, revision: number) =>
@@ -186,11 +192,17 @@ export const studiosApi = {
       }`,
       { method: "PUT", text: content },
     ),
-  /** The page hosting the session closed; waiting calls fail at once. */
-  closeActions: (id: string, conversationId: string) =>
-    request<void>(`${sessionPath(id, conversationId)}/actions`, {
-      method: "DELETE",
-    }),
+  /** Page `host` closed; the calls it took fail at once. */
+  closeActions: (
+    id: string,
+    conversationId: string,
+    host: string,
+    keepalive = false,
+  ) =>
+    request<void>(
+      `${sessionPath(id, conversationId)}/actions?host=${segment(host)}`,
+      { method: "DELETE", keepalive },
+    ),
   resolveAction: (
     id: string,
     conversationId: string,
@@ -220,7 +232,13 @@ export function studioFrameSource(
   return `/studio-frame/${segment(id)}/${revision}/${segment(key)}/${path}`;
 }
 
-/** Bridge capabilities a revision asks for beyond what the operator approved. */
+/** Every bridge capability a revision asks for. */
+export function bridgePermissions(
+  revision: StudioRevision,
+): BridgePermission[] {
+  return requestedBridge(revision, { network: [] });
+}
+
 export function requestedBridge(
   revision: StudioRevision,
   approved: StudioPermissions,
@@ -234,6 +252,22 @@ export function requestedBridge(
   else if (files === "read" && !approved.projectFiles)
     asked.push("projectFilesRead");
   return asked;
+}
+
+/**
+ * The revision awaiting approval the banner shows: the one the operator chose,
+ * else the newest. Revisions arrive newest first.
+ */
+export function revisionToReview(
+  revisions: StudioRevision[],
+  chosen: number | undefined,
+): StudioRevision | undefined {
+  const awaiting = revisions.filter(
+    (revision) => revision.status === "awaiting_approval",
+  );
+  return (
+    awaiting.find((revision) => revision.revision === chosen) ?? awaiting[0]
+  );
 }
 
 /** Network domains a revision asks for beyond what the operator approved. */

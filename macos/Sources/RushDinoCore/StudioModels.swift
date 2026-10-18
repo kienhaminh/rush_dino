@@ -21,6 +21,10 @@ public enum StudioRevisionStatus: String, Codable, Sendable {
     }
 }
 
+public enum StudioDecision: String, Sendable {
+    case approve, reject
+}
+
 public struct StudioSummary: Decodable, Identifiable, Equatable, Sendable {
     public let id: String
     public let name: String
@@ -54,6 +58,10 @@ public struct StudioRevision: Decodable, Identifiable, Equatable, Sendable {
 
     /// Rollback may switch to any ready revision that is not already running.
     public var canActivate: Bool { status == .ready && !active }
+    /// `agent:main` reads as "Agent main"; operators keep their own name.
+    public var authorLabel: String {
+        author.hasPrefix("agent:") ? "Agent \(author.dropFirst("agent:".count))" : author
+    }
 
     /// Network domains this revision asks for beyond what the operator approved.
     public func requestedDomains(beyond approved: StudioPermissions) -> [String] {

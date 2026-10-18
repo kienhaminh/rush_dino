@@ -36,12 +36,12 @@ fn bundle(permissions: Value) -> Value {
     }})
 }
 
-/// Polls as the open page until an action call arrives; returns its id.
-async fn claim(api: &crate::support::signed::Signed, actions: &str) -> String {
+/// Polls as page `page` until an action call arrives and returns it.
+async fn claim(api: &crate::support::signed::Signed, actions: &str) -> Value {
     for _ in 0..400 {
-        let pending = api.get(actions).await;
+        let pending = api.get(&format!("{actions}?host=page")).await;
         if let Some(call) = pending["calls"].as_array().and_then(|c| c.first()) {
-            return call["id"].as_str().expect("call id").to_owned();
+            return call.clone();
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
@@ -197,30 +197,48 @@ async fn studio_bridge_reaches_storage_state_actions_and_the_session() {
 
     // Open: the page claims the call, runs it and posts the result.
     let actions = format!("/api/studios/music/sessions/{conversation}/actions");
-    h.api.get(&actions).await;
+    let (status, _) = h
+        .api
+        .call(Method::GET, &format!("{actions}?host=../x"), None)
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "host ids are checked");
+    let (status, _) = h.api.call(Method::GET, &actions, None).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "pages from before host ids still poll"
+    );
+    let (status, _) = h.api.call(Method::DELETE, &actions, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    // Pages without host ids share one host, so a closed one may poll again.
+    let (status, _) = h.api.call(Method::GET, &actions, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(h
+        .state
+        .engine()
+        .expect("engine")
+        .studio_actions
+        .is_open(&conversation));
+    let (status, _) = h.api.call(Method::DELETE, &actions, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    h.api.get(&format!("{actions}?host=page")).await;
     let page = {
         let api = h.api.clone();
         let actions = actions.clone();
         tokio::spawn(async move {
-            for _ in 0..400 {
-                let pending = api.get(&actions).await;
-                if let Some(call) = pending["calls"].as_array().and_then(|c| c.first()) {
-                    assert_eq!(call["name"], "addTrack");
-                    assert_eq!(call["input"], json!({"name": "Bass"}));
-                    let id = call["id"].as_str().expect("call id");
-                    let (status, _) = api
-                        .call(
-                            Method::POST,
-                            &format!("{actions}/{id}"),
-                            Some(json!({"ok": true, "result": {"trackId": 2}})),
-                        )
-                        .await;
-                    assert_eq!(status, StatusCode::NO_CONTENT);
-                    return call.clone();
-                }
-                tokio::time::sleep(Duration::from_millis(25)).await;
-            }
-            panic!("the action call never reached the page");
+            let call = claim(&api, &actions).await;
+            assert_eq!(call["name"], "addTrack");
+            assert_eq!(call["input"], json!({"name": "Bass"}));
+            let id = call["id"].as_str().expect("call id");
+            let (status, _) = api
+                .call(
+                    Method::POST,
+                    &format!("{actions}/{id}"),
+                    Some(json!({"ok": true, "result": {"trackId": 2}})),
+                )
+                .await;
+            assert_eq!(status, StatusCode::NO_CONTENT);
+            call
         })
     };
     let call_open = json!({"tool": "studio_action", "args": {
@@ -244,7 +262,8 @@ async fn studio_bridge_reaches_storage_state_actions_and_the_session() {
         let api = h.api.clone();
         let actions = actions.clone();
         tokio::spawn(async move {
-            let id = claim(&api, &actions).await;
+            let call = claim(&api, &actions).await;
+            let id = call["id"].as_str().expect("call id");
             let (status, _) = api
                 .call(
                     Method::POST,
@@ -279,13 +298,52 @@ async fn studio_bridge_reaches_storage_state_actions_and_the_session() {
     assert!(!capped.contains(&"e".repeat(2_001)), "error is cut");
     evidence.push(json!({"case": "result_limits", "errorChars": capped.matches('e').count()}));
 
+    // Another tab on the same session leaving does not fail this page's call.
+    h.api.get(&format!("{actions}?host=other")).await;
+    let page = {
+        let api = h.api.clone();
+        let actions = actions.clone();
+        tokio::spawn(async move {
+            let call = claim(&api, &actions).await;
+            let (status, _) = api
+                .call(Method::DELETE, &format!("{actions}?host=other"), None)
+                .await;
+            assert_eq!(status, StatusCode::NO_CONTENT, "another page leaving");
+            let id = call["id"].as_str().expect("call id");
+            let (status, _) = api
+                .call(
+                    Method::POST,
+                    &format!("{actions}/{id}"),
+                    Some(json!({"ok": true, "result": {"trackId": 5}})),
+                )
+                .await;
+            assert_eq!(status, StatusCode::NO_CONTENT);
+        })
+    };
+    let call_shared = json!({"tool": "studio_action", "args": {
+        "action": "call", "name": "addTrack", "input": {"name": "Shared"}
+    }, "n": 5})
+    .to_string();
+    run_turn(
+        &h,
+        &format!("/api/studios/music/sessions/{conversation}/messages"),
+        json!({"message": call_shared}),
+    )
+    .await;
+    page.await.expect("page");
+    let shared: Value = serde_json::from_str(&tool_result(&h, &call_shared)).expect("result");
+    assert_eq!(shared["result"], json!({"trackId": 5}));
+    evidence.push(json!({"case": "other_page_left", "returned": shared}));
+
     // A page that closes fails the waiting call at once.
     let page = {
         let api = h.api.clone();
         let actions = actions.clone();
         tokio::spawn(async move {
             claim(&api, &actions).await;
-            let (status, _) = api.call(Method::DELETE, &actions, None).await;
+            let (status, _) = api
+                .call(Method::DELETE, &format!("{actions}?host=page"), None)
+                .await;
             assert_eq!(status, StatusCode::NO_CONTENT);
         })
     };
@@ -376,7 +434,7 @@ async fn studio_bridge_reaches_storage_state_actions_and_the_session() {
         .api
         .call(
             Method::GET,
-            &format!("/api/studios/other/sessions/{conversation}/actions"),
+            &format!("/api/studios/other/sessions/{conversation}/actions?host=page"),
             None,
         )
         .await;

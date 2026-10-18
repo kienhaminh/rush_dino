@@ -14,29 +14,28 @@ export const MAX_PROJECT_FILE_BYTES = 1024 * 1024;
 const MAX_MESSAGE_CHARS = 8000;
 const MAX_PATH_CHARS = 1024;
 
-export type BridgeRequest =
-  | { id: number; method: "bridge.ready"; params: Record<string, never> }
-  | { id: number; method: "storage.get"; params: { key: string } }
+/** The random token one document's SDK sends with every request. */
+const DOCUMENT_TOKEN = /^[A-Za-z0-9]{8,64}$/;
+
+export type BridgeRequest = { id: number; doc: string } & (
+  | { method: "bridge.ready"; params: Record<string, never> }
+  | { method: "bridge.closing"; params: Record<string, never> }
+  | { method: "storage.get"; params: { key: string } }
+  | { method: "storage.set"; params: { key: string; value: unknown } }
+  | { method: "storage.list"; params: Record<string, never> }
+  | { method: "state.publish"; params: { summary: unknown } }
+  | { method: "agent.send"; params: { text: string } }
+  | { method: "files.list"; params: Record<string, never> }
+  | { method: "files.read"; params: { path: string } }
   | {
-      id: number;
-      method: "storage.set";
-      params: { key: string; value: unknown };
-    }
-  | { id: number; method: "storage.list"; params: Record<string, never> }
-  | { id: number; method: "state.publish"; params: { summary: unknown } }
-  | { id: number; method: "agent.send"; params: { text: string } }
-  | { id: number; method: "files.list"; params: Record<string, never> }
-  | { id: number; method: "files.read"; params: { path: string } }
-  | {
-      id: number;
       method: "files.write";
       params: { path: string; content: string; baseDigest?: string };
     }
   | {
-      id: number;
       method: "actions.result";
       params: { callId: string; ok: boolean; result?: unknown; error?: string };
-    };
+    }
+);
 
 export type BridgeMethod = BridgeRequest["method"];
 
@@ -56,6 +55,7 @@ function exactKeys(record: Record<string, unknown>, keys: string[]): boolean {
 function validParams(method: string, params: Record<string, unknown>): boolean {
   switch (method) {
     case "bridge.ready":
+    case "bridge.closing":
     case "storage.list":
     case "files.list":
       return exactKeys(params, []);
@@ -98,7 +98,7 @@ function validParams(method: string, params: Record<string, unknown>): boolean {
 }
 
 /** A request refused before it reaches the server; the frame still gets a reply. */
-export type BridgeRefusal = { id: number; refused: string };
+export type BridgeRefusal = { id: number; doc: string; refused: string };
 
 /** UTF-8 size of `value` as JSON, leaving out a `files.write` content. */
 function envelopeBytes(value: Record<string, unknown>): number {
@@ -127,7 +127,8 @@ export function projectFileContentProblem(content: string): string | null {
 
 /**
  * The request in `value`; a refusal for a well-addressed request that is too
- * large; or null unless it is a v1 message with an id after `lastId`.
+ * large; or null unless it is a v1 message from a document with an id after
+ * `lastId`.
  */
 export function parseBridgeRequest(
   value: unknown,
@@ -135,22 +136,26 @@ export function parseBridgeRequest(
 ): BridgeRequest | BridgeRefusal | null {
   if (!isRecord(value)) return null;
   if (
-    !exactKeys(value, ["rushdinoStudio", "id", "method", "params"]) ||
+    !exactKeys(value, ["rushdinoStudio", "id", "doc", "method", "params"]) ||
     value.rushdinoStudio !== PROTOCOL ||
+    typeof value.doc !== "string" ||
+    !DOCUMENT_TOKEN.test(value.doc) ||
     !Number.isSafeInteger(value.id) ||
     (value.id as number) <= lastId
   )
     return null;
   const id = value.id as number;
+  const doc = value.doc;
   let bytes: number;
   try {
     bytes = envelopeBytes(value);
   } catch {
-    return { id, refused: "The request could not be encoded as JSON." };
+    return { id, doc, refused: "The request could not be encoded as JSON." };
   }
   if (bytes > MAX_REQUEST_BYTES)
     return {
       id,
+      doc,
       refused: `A bridge request is at most ${MAX_REQUEST_BYTES} bytes besides file content.`,
     };
   if (
@@ -161,9 +166,14 @@ export function parseBridgeRequest(
     return null;
   if (value.method === "files.write") {
     const problem = projectFileContentProblem(value.params.content as string);
-    if (problem) return { id, refused: problem };
+    if (problem) return { id, doc, refused: problem };
   }
-  return { id, method: value.method, params: value.params } as BridgeRequest;
+  return {
+    id,
+    doc,
+    method: value.method,
+    params: value.params,
+  } as BridgeRequest;
 }
 
 const STORAGE_KEY = /^(?!\.)[A-Za-z0-9._-]{1,128}$/;
@@ -202,24 +212,38 @@ export function missingPermission(
   return null;
 }
 
-export function reply(id: number, outcome: Reply) {
-  return { rushdinoStudio: PROTOCOL, re: id, ...outcome };
+/** A reply to request `id` of document `doc`; other documents ignore it. */
+export function reply(id: number, doc: string, outcome: Reply) {
+  return { rushdinoStudio: PROTOCOL, re: id, doc, ...outcome };
 }
 
-export function event(name: "action" | "agent.message", data: unknown) {
-  return { rushdinoStudio: PROTOCOL, event: name, data };
+export function event(
+  name: "action" | "agent.message",
+  doc: string,
+  data: unknown,
+) {
+  return { rushdinoStudio: PROTOCOL, event: name, doc, data };
 }
 
 /**
  * The bridge state of the document now in the Studio frame. Each document's
- * SDK opens with `bridge.ready`, which starts a new generation: request ids
- * restart, and calls the previous document never answered are handed back
- * so the host can fail them. Work finishing for an older generation must
- * not reach the new document.
+ * SDK names itself with a random token, opens with `bridge.ready` and says
+ * `bridge.closing` when the browser hides it. A new document starts a new
+ * generation, so work finishing for the old one never reaches it. A hidden
+ * document takes no actions: the ones it held are handed back for the host
+ * to fail, and new ones wait for the next `bridge.ready`. Its other requests
+ * still count, so an app can save from its own `pagehide`. The same document
+ * shown again from the back/forward cache opens again in its generation.
+ * Requests from any other document are dropped, and the SDK drops replies
+ * and events not meant for it.
  */
 export class BridgeDocument<Call extends { id: string } = { id: string }> {
   generation = 0;
   ready = false;
+  /** The current document's token, once it opened. */
+  doc: string | null = null;
+  /** The id of the `bridge.ready` that last opened it; actions carry it. */
+  opened: number | null = null;
   private lastId = 0;
   private queued: Call[] = [];
   private inFlight = new Set<string>();
@@ -230,13 +254,18 @@ export class BridgeDocument<Call extends { id: string } = { id: string }> {
   ): { request: BridgeRequest | BridgeRefusal; lost: string[] } | null {
     const opening = parseBridgeRequest(value, 0);
     if (opening && "method" in opening && opening.method === "bridge.ready") {
-      const lost = this.reset();
+      const lost = opening.doc === this.doc ? this.hide() : this.reset();
+      this.doc = opening.doc;
       this.lastId = opening.id;
+      this.opened = opening.id;
       return { request: opening, lost };
     }
     const request = parseBridgeRequest(value, this.lastId);
-    if (!request) return null;
+    if (!request || request.doc !== this.doc) return null;
     this.lastId = request.id;
+    if ("refused" in request) return { request, lost: [] };
+    if (request.method === "bridge.closing")
+      return { request, lost: this.hide() };
     return { request, lost: [] };
   }
 
@@ -244,10 +273,23 @@ export class BridgeDocument<Call extends { id: string } = { id: string }> {
   reset(): string[] {
     this.generation += 1;
     this.lastId = 0;
+    this.doc = null;
+    this.opened = null;
+    return this.hide();
+  }
+
+  /** Stops giving actions to the document; returns the ones it held. */
+  private hide(): string[] {
     this.ready = false;
     const lost = [...this.inFlight];
     this.inFlight.clear();
     return lost;
+  }
+
+  /** This page let go of the session: forgets every call it was given. */
+  release() {
+    this.queued = [];
+    this.inFlight.clear();
   }
 
   /** Marks the document ready; returns the calls that waited for it. */
@@ -271,9 +313,9 @@ export class BridgeDocument<Call extends { id: string } = { id: string }> {
     return this.inFlight.delete(callId);
   }
 
-  /** Drops queued calls, e.g. when the session changes. */
-  clearQueue() {
-    this.queued = [];
+  /** Drops queued calls, e.g. when the session changes; returns their ids. */
+  clearQueue(): string[] {
+    return this.queued.splice(0).map((call) => call.id);
   }
 
   isCurrent(generation: number) {
@@ -281,44 +323,50 @@ export class BridgeDocument<Call extends { id: string } = { id: string }> {
   }
 }
 
-export type ServeHooks = {
-  post: (message: ReturnType<typeof reply>) => void;
-  /** Action calls the previous document never answered. */
-  onLost: (callIds: string[]) => void;
-  onError: (text: string) => void;
-};
-
 /**
- * Accepts `value` for `doc` and runs it through `handle`, posting the reply
- * only while the document that asked is current: a session change resets
- * `doc`, so a late answer never reaches the next frame. Null when `value`
- * is not a request for `doc`.
+ * Handles one message from the Studio frame: fails the calls a document
+ * change lost, answers requests through `handle`, and replies only while the
+ * same document generation is current. `bridge.closing` gets no reply; a
+ * refused request gets an error reply. Null when `value` is not for the frame.
  */
-export function serveRequest<Call extends { id: string }>(
-  doc: BridgeDocument<Call>,
+export function receive<Call extends { id: string }>(
+  frameDoc: BridgeDocument<Call>,
   value: unknown,
-  handle: (request: BridgeRequest) => Promise<unknown>,
-  { post, onLost, onError }: ServeHooks,
+  host: {
+    handle: (request: BridgeRequest) => Promise<unknown>;
+    post: (message: unknown) => void;
+    fail: (callIds: string[]) => void;
+    onError?: (message: string) => void;
+  },
 ): Promise<void> | null {
-  const accepted = doc.accept(value);
+  const accepted = frameDoc.accept(value);
   if (!accepted) return null;
   const { request, lost } = accepted;
-  onLost(lost);
-  const generation = doc.generation;
+  if (lost.length) host.fail(lost);
+  const generation = frameDoc.generation;
   const finish = (outcome: Reply) => {
-    if (doc.isCurrent(generation)) post(reply(request.id, outcome));
+    if (frameDoc.isCurrent(generation))
+      host.post(reply(request.id, request.doc, outcome));
   };
-  const fail = (text: string) => {
-    onError(text);
+  const failWith = (text: string) => {
+    host.onError?.(text);
     finish({ ok: false, error: text });
   };
   if ("refused" in request) {
-    fail(request.refused);
+    failWith(request.refused);
     return Promise.resolve();
   }
-  return handle(request).then(
+  if (request.method === "bridge.closing") return Promise.resolve();
+  return host.handle(request).then(
     (result) => finish({ ok: true, result }),
     (error: unknown) =>
-      fail(error instanceof Error ? error.message : String(error)),
+      failWith(error instanceof Error ? error.message : String(error)),
   );
+}
+
+/** The frame's session or revision changed: the calls to fail. */
+export function leave<Call extends { id: string }>(
+  frameDoc: BridgeDocument<Call>,
+): string[] {
+  return [...frameDoc.reset(), ...frameDoc.clearQueue()];
 }

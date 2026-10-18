@@ -69,6 +69,8 @@ enum Command {
     Cron(commands::cron::CronArgs),
     /// List, create, change and delete projects
     Projects(commands::projects::ProjectsArgs),
+    /// Run a project branch in its own worktree and reach it at a *.localhost URL
+    Env(commands::env::EnvArgs),
     /// List, install and remove skills
     Skills(commands::skills::SkillsArgs),
     /// Read or change one config.toml value on the running server
@@ -118,6 +120,7 @@ async fn run() -> Result<()> {
         Command::Workflow(args) => commands::workflow::run(args).await,
         Command::Cron(args) => commands::cron::run(args).await,
         Command::Projects(args) => commands::projects::run(args).await,
+        Command::Env(args) => commands::env::run(args).await,
         Command::Skills(args) => commands::skills::run(args).await,
         Command::Config(args) => commands::config::run(args).await,
         Command::Runs(args) => commands::runs::run(args).await,

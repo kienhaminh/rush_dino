@@ -13,11 +13,13 @@ type RequestOptions = {
   /** A raw UTF-8 body, sent instead of `body` as JSON. */
   text?: string;
   signal?: AbortSignal;
+  /** Lets the request finish after the page unloads. */
+  keepalive?: boolean;
 };
 
 export async function request<T>(
   path: string,
-  { method = "GET", body, text: raw, signal }: RequestOptions = {},
+  { method = "GET", body, text: raw, signal, keepalive }: RequestOptions = {},
 ): Promise<T> {
   const sent =
     raw !== undefined
@@ -28,6 +30,7 @@ export async function request<T>(
   const response = await fetch(path, {
     method,
     signal,
+    keepalive,
     cache: "no-store",
     headers: sent && { "Content-Type": sent.type },
     body: sent?.data,

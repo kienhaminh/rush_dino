@@ -253,6 +253,24 @@ async fn invalid_bundles_are_refused_without_a_revision() {
             ]),
             "differ only in letter case",
         ),
+        (
+            files(&[
+                ("studio.json", &manifest(&[])),
+                ("index.html", "x"),
+                ("Lib/a.js", "a"),
+                ("lib/b.js", "b"),
+            ]),
+            "Lib and lib differ only in letter case",
+        ),
+        (
+            files(&[
+                ("studio.json", &manifest(&[])),
+                ("index.html", "x"),
+                ("lib", "a"),
+                ("lib/b.js", "b"),
+            ]),
+            "lib is both a file and a directory",
+        ),
         (too_many, "at most 200 files"),
         (oversized_file, "big.js is larger than"),
         (oversized_bundle, "bundle may hold at most"),
@@ -322,38 +340,6 @@ async fn delete_removes_rows_and_files() {
 }
 
 #[tokio::test]
-async fn approving_an_older_revision_keeps_the_newer_active_one() {
-    let (_home, store) = store().await;
-    store
-        .publish(publish(
-            "music",
-            files(&[("studio.json", &manifest(&[])), ("index.html", "v1")]),
-        ))
-        .await
-        .unwrap();
-    store
-        .publish(publish(
-            "music",
-            files(&[("studio.json", &manifest(&["cdn.jsdelivr.net"]))]),
-        ))
-        .await
-        .unwrap();
-    let mut back = publish("music", files(&[("studio.json", &manifest(&[]))]));
-    back.files.insert("index.html".into(), "v3".into());
-    assert!(store.publish(back).await.unwrap().active);
-
-    let approved = store
-        .decide("music", 2, Decision::Approve, "operator")
-        .await
-        .unwrap();
-    assert_eq!(approved.status, "ready");
-    assert!(!approved.active, "revision 3 is newer and stays live");
-    let detail = store.detail("music").await.unwrap();
-    assert_eq!(detail.active_revision, Some(3));
-    assert_eq!(detail.approved_permissions.network, ["cdn.jsdelivr.net"]);
-}
-
-#[tokio::test]
 async fn detail_keeps_pending_and_active_revisions_beyond_the_window() {
     let (_home, store) = store().await;
     store
@@ -370,12 +356,14 @@ async fn detail_keeps_pending_and_active_revisions_beyond_the_window() {
         ))
         .await
         .unwrap();
+    // Code changes on top of a pending revision keep waiting too.
     for n in 0..LISTED_REVISIONS {
-        let mut code = publish("music", files(&[("index.html", &n.to_string())]));
-        code.files.insert("studio.json".into(), manifest(&[]));
-        store.publish(code).await.unwrap();
+        let pending = store
+            .publish(publish("music", files(&[("index.html", &n.to_string())])))
+            .await
+            .unwrap();
+        assert_eq!(pending.status, "awaiting_approval");
     }
-    store.activate("music", 1).await.unwrap();
 
     let revisions: Vec<i64> = store
         .detail("music")
@@ -385,9 +373,8 @@ async fn detail_keeps_pending_and_active_revisions_beyond_the_window() {
         .iter()
         .map(|revision| revision.revision)
         .collect();
-    let latest = LISTED_REVISIONS + 2;
     assert_eq!(revisions.len() as i64, LISTED_REVISIONS + 2);
-    assert_eq!(revisions[0], latest);
+    assert_eq!(revisions[0], LISTED_REVISIONS + 2);
     assert_eq!(&revisions[revisions.len() - 2..], [2, 1]);
 }
 
@@ -446,4 +433,190 @@ async fn every_ready_revision_serves_the_bridge_sdk_with_its_policy() {
         .publish(publish("music", files(&[(BRIDGE_FILE, "evil()")])))
         .await;
     assert!(shadowed.is_err(), "a bundle cannot replace the bridge SDK");
+}
+
+#[tokio::test]
+async fn an_interrupted_delete_is_settled_by_the_next_reader() {
+    let (home, store) = store().await;
+    store
+        .publish(publish(
+            "music",
+            files(&[("studio.json", &manifest(&[])), ("index.html", "v1")]),
+        ))
+        .await
+        .unwrap();
+    // The delete moved the files aside, then stopped before its commit.
+    let studios = home.path().join("studios");
+    std::fs::rename(studios.join("music"), studios.join(".deleted-music")).unwrap();
+    assert_eq!(
+        store.file("music", 1, "index.html").await.unwrap().bytes,
+        b"v1"
+    );
+    assert!(!studios.join(".deleted-music").exists());
+
+    // A delete that committed but stopped before cleanup leaves no row.
+    store.delete("music").await.unwrap();
+    std::fs::create_dir_all(studios.join(".deleted-music/revisions/1")).unwrap();
+    store
+        .publish(publish(
+            "music",
+            files(&[("studio.json", &manifest(&[])), ("index.html", "new")]),
+        ))
+        .await
+        .unwrap();
+    assert!(!studios.join(".deleted-music").exists());
+    assert_eq!(
+        store.bundle("music", None).await.unwrap().files["index.html"],
+        b"new"
+    );
+}
+
+#[tokio::test]
+async fn approving_supersedes_older_revisions_awaiting_approval() {
+    let (_home, store) = store().await;
+    store
+        .publish(publish(
+            "music",
+            files(&[("studio.json", &manifest(&[])), ("index.html", "v1")]),
+        ))
+        .await
+        .unwrap();
+    store
+        .publish(publish(
+            "music",
+            files(&[("studio.json", &manifest(&["cdn.jsdelivr.net"]))]),
+        ))
+        .await
+        .unwrap();
+    let iterated = store
+        .publish(publish("music", files(&[("index.html", "v3")])))
+        .await
+        .unwrap();
+    assert_eq!(iterated.status, "awaiting_approval");
+
+    store
+        .decide("music", 3, Decision::Approve, "operator")
+        .await
+        .unwrap();
+    let detail = store.detail("music").await.unwrap();
+    assert_eq!(detail.active_revision, Some(3));
+    let older = detail.revisions.iter().find(|r| r.revision == 2).unwrap();
+    assert_eq!(older.status, "rejected");
+    assert!(detail
+        .revisions
+        .iter()
+        .all(|revision| revision.status != "awaiting_approval"));
+}
+
+#[tokio::test]
+async fn delete_cleanup_never_removes_files_of_a_live_studio() {
+    // Two connections to one database, so a second delete can hold the lock.
+    let home = tempfile::tempdir().unwrap();
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(2)
+        .connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(home.path().join("db.sqlite"))
+                .create_if_missing(true),
+        )
+        .await
+        .unwrap();
+    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let store = StudioStore::new(pool.clone(), home.path().to_path_buf());
+    let studios = home.path().join("studios");
+    store
+        .publish(publish(
+            "music",
+            files(&[("studio.json", &manifest(&[])), ("index.html", "v1")]),
+        ))
+        .await
+        .unwrap();
+    // Delete A commits; the id is published again before A's cleanup.
+    store.delete_row("music").await.unwrap();
+    store
+        .publish(publish(
+            "music",
+            files(&[("studio.json", &manifest(&[])), ("index.html", "new")]),
+        ))
+        .await
+        .unwrap();
+    // Delete B moves the new files aside and holds the lock while A's
+    // cleanup runs, then rolls back.
+    let later = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    std::fs::rename(studios.join("music"), studios.join(".deleted-music")).unwrap();
+    let cleanup = {
+        let store = StudioStore::new(pool.clone(), home.path().to_path_buf());
+        tokio::spawn(async move { store.recover_deleted("music").await })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(!cleanup.is_finished(), "cleanup must wait for the lock");
+    later.rollback().await.unwrap();
+    cleanup.await.unwrap().unwrap();
+    assert_eq!(
+        store.bundle("music", None).await.unwrap().files["index.html"],
+        b"new"
+    );
+
+    // Readers through `bundle` restore files too.
+    std::fs::rename(studios.join("music"), studios.join(".deleted-music")).unwrap();
+    assert_eq!(store.bundle("music", None).await.unwrap().revision, 1);
+
+    // A delete retried after one that stopped before its commit keeps the
+    // files recoverable until it commits.
+    std::fs::rename(studios.join("music"), studios.join(".deleted-music")).unwrap();
+    store.delete_row("music").await.unwrap();
+    assert!(studios
+        .join(".deleted-music/revisions/1/index.html")
+        .is_file());
+    store
+        .publish(publish(
+            "music",
+            files(&[("studio.json", &manifest(&[])), ("index.html", "new")]),
+        ))
+        .await
+        .unwrap();
+
+    // A delete that finds an earlier delete's files aside still removes all.
+    std::fs::create_dir_all(studios.join(".deleted-music/revisions/9")).unwrap();
+    store.delete("music").await.unwrap();
+    assert_eq!(std::fs::read_dir(&studios).unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn a_ready_revision_supersedes_older_pending_ones() {
+    let (_home, store) = store().await;
+    store
+        .publish(publish(
+            "music",
+            files(&[("studio.json", &manifest(&[])), ("index.html", "v1")]),
+        ))
+        .await
+        .unwrap();
+    store
+        .publish(publish(
+            "music",
+            files(&[("studio.json", &manifest(&["cdn.jsdelivr.net"]))]),
+        ))
+        .await
+        .unwrap();
+    let narrowed = store
+        .publish(publish("music", files(&[("studio.json", &manifest(&[]))])))
+        .await
+        .unwrap();
+    assert!(narrowed.active);
+    let detail = store.detail("music").await.unwrap();
+    let pending = detail.revisions.iter().find(|r| r.revision == 2).unwrap();
+    assert_eq!(pending.status, "rejected");
+    assert_eq!(pending.decided_by.as_deref(), Some("agent:main"));
+}
+
+#[tokio::test]
+async fn listing_settles_files_left_aside_by_any_delete() {
+    let (home, store) = store().await;
+    let studios = home.path().join("studios");
+    std::fs::create_dir_all(studios.join(".deleted-gone/revisions/1")).unwrap();
+    std::fs::create_dir_all(studios.join(".trash-old/revisions/1")).unwrap();
+    std::fs::write(studios.join(".deleted-file"), "x").unwrap();
+    assert!(store.list().await.unwrap().is_empty());
+    assert_eq!(std::fs::read_dir(&studios).unwrap().count(), 0);
 }

@@ -1,19 +1,27 @@
 import { describe, expect, test } from "bun:test";
 import {
-  MAX_PROJECT_FILE_BYTES,
   BridgeDocument,
+  leave,
+  MAX_PROJECT_FILE_BYTES,
   MAX_REQUEST_BYTES,
-  parseBridgeRequest,
   missingPermission,
+  parseBridgeRequest,
   projectFilePathProblem,
+  receive,
   reply,
-  serveRequest,
   storageKeyProblem,
 } from "./bridge";
 
-const request = (id: number, method: string, params: unknown) => ({
+const DOC = "doc0first";
+const request = (
+  id: number,
+  method: string,
+  params: unknown,
+  doc: string = DOC,
+) => ({
   rushdinoStudio: 1,
   id,
+  doc,
   method,
   params,
 });
@@ -22,6 +30,7 @@ describe("studio bridge requests", () => {
   test("accepts each v1 method with exact params", () => {
     for (const [method, params] of [
       ["bridge.ready", {}],
+      ["bridge.closing", {}],
       ["storage.get", { key: "song" }],
       ["storage.set", { key: "song", value: { tempo: 120 } }],
       ["storage.set", { key: "song", value: null }],
@@ -40,6 +49,7 @@ describe("studio bridge requests", () => {
     ] as const) {
       expect(parseBridgeRequest(request(1, method, params), 0)).toEqual({
         id: 1,
+        doc: DOC,
         method,
         params,
       } as never);
@@ -69,6 +79,9 @@ describe("studio bridge requests", () => {
       request(1, "files.write", { path: "a.md", content: 1 }),
       request(1, "files.write", { path: "a.md", content: "", baseDigest: "x" }),
       request(1, "files.list", { path: "a" }),
+      request(1, "storage.list", {}, "short"),
+      request(1, "storage.list", {}, "not/a-token"),
+      { rushdinoStudio: 1, id: 1, method: "storage.list", params: {} },
     ]) {
       expect(parseBridgeRequest(value, 0)).toBeNull();
     }
@@ -89,7 +102,7 @@ describe("studio bridge requests", () => {
         request(1, "storage.set", { key: "a", value: big }),
         0,
       ),
-    ).toEqual({ id: 1, refused: expect.stringContaining("at most") });
+    ).toEqual({ id: 1, doc: DOC, refused: expect.stringContaining("at most") });
     expect(
       parseBridgeRequest(
         request(2, "files.write", {
@@ -98,7 +111,11 @@ describe("studio bridge requests", () => {
         }),
         1,
       ),
-    ).toEqual({ id: 2, refused: expect.stringContaining("Project file") });
+    ).toEqual({
+      id: 2,
+      doc: DOC,
+      refused: expect.stringContaining("Project file"),
+    });
   });
 
   test("content that cannot be encoded is refused with a reply", () => {
@@ -107,7 +124,11 @@ describe("studio bridge requests", () => {
         request(1, "files.write", { path: "a.md", content: "half \ud800" }),
         0,
       ),
-    ).toEqual({ id: 1, refused: expect.stringContaining("lone surrogate") });
+    ).toEqual({
+      id: 1,
+      doc: DOC,
+      refused: expect.stringContaining("lone surrogate"),
+    });
     expect(
       parseBridgeRequest(
         request(2, "files.write", { path: "a.md", content: "pair \u{1f3b5}" }),
@@ -116,7 +137,7 @@ describe("studio bridge requests", () => {
     ).toMatchObject({ id: 2, method: "files.write" });
     expect(
       parseBridgeRequest(request(3, "storage.set", { key: "a", value: 1n }), 2),
-    ).toEqual({ id: 3, refused: expect.stringContaining("JSON") });
+    ).toEqual({ id: 3, doc: DOC, refused: expect.stringContaining("JSON") });
   });
 
   test("a 1 MiB file write fits however JSON escapes it", () => {
@@ -128,6 +149,7 @@ describe("studio bridge requests", () => {
       ),
     ).toEqual({
       id: 1,
+      doc: DOC,
       method: "files.write",
       params: { path: "a.md", content },
     });
@@ -178,10 +200,11 @@ describe("studio bridge requests", () => {
       expect(storageKeyProblem(key)).toContain("Storage key");
   });
 
-  test("replies carry the request id", () => {
-    expect(reply(4, { ok: true, result: 1 })).toEqual({
+  test("replies carry the request id and its document", () => {
+    expect(reply(4, DOC, { ok: true, result: 1 })).toEqual({
       rushdinoStudio: 1,
       re: 4,
+      doc: DOC,
       ok: true,
       result: 1,
     });
@@ -209,10 +232,14 @@ describe("bridge document lifecycle", () => {
     frame.offer(call("c1"));
     expect(frame.accept(request(5, "storage.list", {}))).not.toBeNull();
     // The app navigated: its new SDK starts again at id 1.
-    const reopened = frame.accept(request(1, "bridge.ready", {}));
+    const reopened = frame.accept(request(1, "bridge.ready", {}, "doc0second"));
     expect(reopened?.lost).toEqual(["c1"]);
     expect(frame.ready).toBe(false);
-    expect(frame.accept(request(2, "storage.list", {}))).not.toBeNull();
+    expect(frame.doc).toBe("doc0second");
+    expect(frame.accept(request(6, "storage.list", {}))).toBeNull();
+    expect(
+      frame.accept(request(2, "storage.list", {}, "doc0second")),
+    ).not.toBeNull();
     expect(frame.answer("c1")).toBe(false);
   });
 
@@ -227,42 +254,6 @@ describe("bridge document lifecycle", () => {
     expect(frame.isCurrent(sent)).toBe(false);
   });
 
-  test("a files.read pending across a Project switch never answers the new frame", () => {
-    const frame = new BridgeDocument();
-    frame.accept(request(1, "bridge.ready", {}));
-    const pending = frame.accept(
-      request(2, "files.read", { path: "notes/a.md" }),
-    );
-    expect(pending?.request).toMatchObject({ id: 2, method: "files.read" });
-    const inProjectA = frame.generation;
-    // Switching Project opens a new session: the hook resets, and the new
-    // frame's SDK starts again and reuses id 2.
-    frame.reset();
-    frame.accept(request(1, "bridge.ready", {}));
-    const fresh = frame.accept(
-      request(2, "files.read", { path: "notes/a.md" }),
-    );
-    expect(fresh?.request.id).toBe(2);
-    expect(frame.isCurrent(inProjectA)).toBe(false);
-    expect(frame.isCurrent(frame.generation)).toBe(true);
-  });
-
-  test("an oversized request in a document still gets its id", () => {
-    const frame = new BridgeDocument();
-    frame.accept(request(1, "bridge.ready", {}));
-    const big = frame.accept(
-      request(2, "files.write", {
-        path: "a.md",
-        content: "x".repeat(MAX_PROJECT_FILE_BYTES + 1),
-      }),
-    );
-    expect(big?.request).toEqual({
-      id: 2,
-      refused: expect.stringContaining("Project file"),
-    });
-    expect(frame.accept(request(2, "storage.list", {}))).toBeNull();
-  });
-
   test("a session change drops queued calls and fails delivered ones", () => {
     const frame = new BridgeDocument();
     frame.offer(call("queued"));
@@ -271,110 +262,192 @@ describe("bridge document lifecycle", () => {
     frame.offer(call("delivered"));
     frame.offer(call("later"));
     expect(frame.reset().sort()).toEqual(["delivered", "later"]);
-    frame.clearQueue();
+    frame.offer(call("waiting"));
+    expect(frame.clearQueue()).toEqual(["waiting"]);
     frame.accept(request(1, "bridge.ready", {}));
     expect(frame.open()).toEqual([]);
   });
 
-  test("a late reply from the old Project never reaches the new frame", async () => {
+  test("a hidden document holds new actions but can still save", () => {
     const frame = new BridgeDocument();
-    const posted: unknown[] = [];
-    const hooks = {
-      post: (message: unknown) => posted.push(message),
-      onLost: () => {},
-      onError: () => {},
-    };
-    let finishRead: (value: unknown) => void = () => {};
-    const slowRead = () =>
-      new Promise((resolve) => {
-        finishRead = resolve;
-      });
-    serveRequest(
-      frame,
-      request(1, "bridge.ready", {}),
-      async () => ({}),
-      hooks,
-    );
-    const pending = serveRequest(
-      frame,
-      request(2, "files.read", { path: "a.md" }),
-      slowRead,
-      hooks,
-    );
-    // Project B: the hook resets the document and the new frame starts over.
+    frame.accept(request(1, "bridge.ready", {}));
+    frame.open();
+    frame.offer(call("taken"));
+    const before = frame.generation;
+    // Another document cannot close this one.
+    expect(
+      frame.accept(request(2, "bridge.closing", {}, "doc0other")),
+    ).toBeNull();
+    const closing = frame.accept(request(2, "bridge.closing", {}));
+    expect(closing?.lost).toEqual(["taken"]);
+    expect(frame.isCurrent(before)).toBe(true);
+    expect(frame.offer(call("during reload"))).toBe(false);
+    // The app's own pagehide may still write.
+    expect(
+      frame.accept(request(3, "storage.set", { key: "a", value: 1 })),
+    ).not.toBeNull();
+    // A new document starts over and gets the held action.
+    frame.accept(request(1, "bridge.ready", {}, "doc0second"));
+    expect(frame.isCurrent(before)).toBe(false);
+    expect(frame.accept(request(4, "storage.list", {}))).toBeNull();
+    expect(frame.open()).toEqual([call("during reload")]);
+  });
+
+  test("the same document shown again opens in its generation", () => {
+    const frame = new BridgeDocument();
+    frame.accept(request(1, "bridge.ready", {}));
+    frame.open();
+    const before = frame.generation;
+    frame.accept(request(2, "bridge.closing", {}));
+    frame.offer(call("held"));
+    const reopened = frame.accept(request(3, "bridge.ready", {}));
+    expect(reopened?.lost).toEqual([]);
+    expect(frame.isCurrent(before)).toBe(true);
+    expect(frame.open()).toEqual([call("held")]);
+  });
+
+  test("actions are stamped with the opening they are sent under", () => {
+    const frame = new BridgeDocument();
+    expect(frame.opened).toBeNull();
+    frame.accept(request(1, "bridge.ready", {}));
+    expect(frame.opened).toBe(1);
+    frame.accept(request(2, "bridge.closing", {}));
+    frame.accept(request(3, "bridge.ready", {}));
+    expect(frame.opened).toBe(3);
     frame.reset();
-    await serveRequest(
-      frame,
-      request(1, "bridge.ready", {}),
-      async () => ({}),
-      hooks,
-    );
-    posted.length = 0;
-    finishRead({ path: "a.md", content: "from Project A" });
-    await pending;
-    expect(posted).toEqual([]);
-    await serveRequest(
+    expect(frame.opened).toBeNull();
+  });
+
+  test("letting go of the session forgets every call", () => {
+    const frame = new BridgeDocument();
+    frame.offer(call("queued"));
+    frame.accept(request(1, "bridge.ready", {}));
+    frame.release();
+    expect(frame.open()).toEqual([]);
+    frame.offer(call("given"));
+    frame.release();
+    expect(frame.answer("given")).toBe(false);
+  });
+});
+
+describe("bridge host", () => {
+  const call = (id: string) => ({ id });
+  const host = () => {
+    const posted: Record<string, unknown>[] = [];
+    const failed: string[][] = [];
+    const handled: string[] = [];
+    return {
+      posted,
+      failed,
+      handled,
+      handle: async (r: { method: string }) => {
+        handled.push(r.method);
+        return "ok";
+      },
+      post: (m: unknown) => posted.push(m as Record<string, unknown>),
+      fail: (ids: string[]) => failed.push(ids),
+    };
+  };
+  const settle = () => new Promise((done) => setTimeout(done, 0));
+
+  test("bridge.closing fails held actions and gets no reply", async () => {
+    const frame = new BridgeDocument();
+    const h = host();
+    receive(frame, request(1, "bridge.ready", {}), h);
+    frame.open();
+    frame.offer(call("taken"));
+    await settle();
+    receive(frame, request(2, "bridge.closing", {}), h);
+    await settle();
+    expect(h.failed).toEqual([["taken"]]);
+    expect(h.handled).toEqual(["bridge.ready"]);
+    expect(h.posted.map((m) => m.re)).toEqual([1]);
+  });
+
+  test("a reply finishing after a session switch is not posted", async () => {
+    const frame = new BridgeDocument();
+    const h = host();
+    receive(frame, request(1, "bridge.ready", {}), h);
+    receive(frame, request(2, "storage.list", {}), h);
+    leave(frame);
+    await settle();
+    expect(h.posted).toEqual([]);
+  });
+
+  test("switching session or revision fails delivered and queued calls", () => {
+    const frame = new BridgeDocument();
+    frame.accept(request(1, "bridge.ready", {}));
+    frame.open();
+    frame.offer(call("delivered"));
+    frame.accept(request(2, "bridge.closing", {}));
+    frame.offer(call("queued"));
+    // The closing handed "delivered" back already; it is failed there.
+    expect(leave(frame)).toEqual(["queued"]);
+    frame.accept(request(1, "bridge.ready", {}, "doc0second"));
+    frame.open();
+    frame.offer(call("in the new document"));
+    expect(leave(frame)).toEqual(["in the new document"]);
+    expect(frame.doc).toBeNull();
+  });
+
+  test("a files.read pending across a Project switch never answers the new frame", async () => {
+    const frame = new BridgeDocument();
+    const h = host();
+    let finishRead: (value: unknown) => void = () => {};
+    const slow = {
+      ...h,
+      handle: () =>
+        new Promise((resolve) => {
+          finishRead = resolve;
+        }),
+    };
+    receive(frame, request(1, "bridge.ready", {}), h);
+    const pending = receive(
       frame,
       request(2, "files.read", { path: "a.md" }),
-      async () => ({ content: "from Project B" }),
-      hooks,
+      slow,
     );
-    expect(posted).toEqual([
-      reply(2, { ok: true, result: { content: "from Project B" } }),
+    // Project B: the host leaves the session and the new frame starts over.
+    leave(frame);
+    await receive(frame, request(1, "bridge.ready", {}, "doc0second"), h);
+    h.posted.length = 0;
+    finishRead({ content: "from Project A" });
+    await pending;
+    expect(h.posted).toEqual([]);
+    await receive(
+      frame,
+      request(2, "files.read", { path: "a.md" }, "doc0second"),
+      h,
+    );
+    expect(h.posted).toEqual([
+      reply(2, "doc0second", { ok: true, result: "ok" }),
     ]);
   });
 
   test("refusals and failures are replied to and reported", async () => {
     const frame = new BridgeDocument();
-    const posted: unknown[] = [];
     const errors: string[] = [];
-    const serve = (value: unknown, handle = async () => ({})) =>
-      serveRequest(frame, value, handle, {
-        post: (m) => posted.push(m),
-        onLost: () => {},
-        onError: (e) => errors.push(e),
-      });
-    await serve(request(1, "bridge.ready", {}));
-    await serve(
+    const h = { ...host(), onError: (e: string) => errors.push(e) };
+    await receive(frame, request(1, "bridge.ready", {}), h);
+    await receive(
+      frame,
       request(2, "files.write", {
         path: "a.md",
         content: "x".repeat(MAX_PROJECT_FILE_BYTES + 1),
       }),
+      h,
     );
-    await serve(request(3, "files.list", {}), async () => {
-      throw new Error("no Project");
+    await receive(frame, request(3, "files.list", {}), {
+      ...h,
+      handle: async () => {
+        throw new Error("no Project");
+      },
     });
-    expect(posted.slice(1)).toEqual([
-      reply(2, { ok: false, error: errors[0] }),
-      reply(3, { ok: false, error: "no Project" }),
+    expect(h.posted.slice(1)).toEqual([
+      reply(2, DOC, { ok: false, error: errors[0] }),
+      reply(3, DOC, { ok: false, error: "no Project" }),
     ]);
     expect(errors[0]).toContain("Project file");
-    expect(serve({ hello: 1 })).toBeNull();
-  });
-
-  test("a second bridge.ready reports the calls the old document lost", async () => {
-    const frame = new BridgeDocument();
-    const lost: string[][] = [];
-    const hooks = {
-      post: () => {},
-      onLost: (ids: string[]) => lost.push(ids),
-      onError: () => {},
-    };
-    await serveRequest(
-      frame,
-      request(1, "bridge.ready", {}),
-      async () => ({}),
-      hooks,
-    );
-    frame.open();
-    frame.offer({ id: "call-1" });
-    frame.offer({ id: "call-2" });
-    await serveRequest(
-      frame,
-      request(1, "bridge.ready", {}),
-      async () => ({}),
-      hooks,
-    );
-    expect(lost).toEqual([[], ["call-1", "call-2"]]);
+    expect(receive(frame, { hello: 1 }, h)).toBeNull();
   });
 });

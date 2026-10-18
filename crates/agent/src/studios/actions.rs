@@ -16,10 +16,10 @@ use rushdino_common::{AppError, Result};
 
 /// Prefix of the error an agent gets when no page hosts the session.
 pub const UNAVAILABLE: &str = "studio_unavailable";
+/// The host shared by pages loaded before host ids existed. It is never
+/// remembered as closed, since its next page polls with the same id.
+pub const LEGACY_HOST: &str = "legacy-page";
 /// A page that has not polled for this long no longer hosts the session.
-/// Browsers throttle timers in background tabs to about once a minute, so a
-/// shorter window would close Studios the operator only switched away from.
-/// A page that closes normally says so through [`StudioActionGate::close`].
 const OPEN_FOR: Duration = Duration::from_secs(75);
 const ANSWER_WITHIN: Duration = Duration::from_secs(60);
 
@@ -31,19 +31,43 @@ pub struct ActionCall {
     pub input: Value,
 }
 
-type Outcome = std::result::Result<Value, String>;
+/// What the app answered for one call.
+pub type Outcome = std::result::Result<Value, String>;
 
+enum Answer {
+    App(Outcome),
+    /// The page that held the call closed before the app answered.
+    Closed,
+}
+
+struct Waiter {
+    /// The page that claimed the call, once one has.
+    host: Option<String>,
+    answer: oneshot::Sender<Answer>,
+}
+
+/// One Studio session's calls. Several pages may host the same session (two
+/// tabs on the same Studio and Project); each polls with its own host id.
 #[derive(Default)]
 struct Session {
-    seen: Option<Instant>,
+    hosts: HashMap<String, Instant>,
     queued: Vec<ActionCall>,
-    waiting: HashMap<String, oneshot::Sender<Outcome>>,
+    waiting: HashMap<String, Waiter>,
+}
+
+impl Session {
+    fn is_open(&self, open_for: Duration) -> bool {
+        self.hosts.values().any(|seen| seen.elapsed() < open_for)
+    }
 }
 
 pub struct StudioActionGate {
     open_for: Duration,
     answer_within: Duration,
     sessions: Mutex<HashMap<String, Session>>,
+    /// Hosts that said they closed, by conversation and host, so a poll
+    /// already in flight cannot reopen them. Locked after `sessions`.
+    closed: Mutex<HashMap<(String, String), Instant>>,
 }
 
 impl Default for StudioActionGate {
@@ -58,6 +82,7 @@ impl StudioActionGate {
             open_for,
             answer_within,
             sessions: Mutex::new(HashMap::new()),
+            closed: Mutex::new(HashMap::new()),
         }
     }
 
@@ -65,31 +90,75 @@ impl StudioActionGate {
         self.sessions.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// The hosting page's heartbeat: marks the session open and hands over
-    /// calls not yet delivered.
-    pub fn poll(&self, conversation: &str) -> Vec<ActionCall> {
+    fn closed(&self) -> std::sync::MutexGuard<'_, HashMap<(String, String), Instant>> {
+        self.closed.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Page `host`'s heartbeat: marks the session open and hands it the calls
+    /// no page has claimed yet. A host that closed stays closed.
+    pub fn poll(&self, conversation: &str, host: &str) -> Vec<ActionCall> {
         let mut sessions = self.sessions();
+        let key = (conversation.to_owned(), host.to_owned());
+        if self
+            .closed()
+            .get(&key)
+            .is_some_and(|at| at.elapsed() < self.open_for)
+        {
+            return Vec::new();
+        }
         let session = sessions.entry(conversation.to_owned()).or_default();
-        session.seen = Some(Instant::now());
-        std::mem::take(&mut session.queued)
+        let open_for = self.open_for;
+        session.hosts.retain(|_, seen| seen.elapsed() < open_for);
+        session.hosts.insert(host.to_owned(), Instant::now());
+        let claimed = std::mem::take(&mut session.queued);
+        for call in &claimed {
+            if let Some(waiter) = session.waiting.get_mut(&call.id) {
+                waiter.host = Some(host.to_owned());
+            }
+        }
+        claimed
     }
 
     pub fn is_open(&self, conversation: &str) -> bool {
         self.sessions()
             .get(conversation)
-            .and_then(|session| session.seen)
-            .is_some_and(|seen| seen.elapsed() < self.open_for)
+            .is_some_and(|session| session.is_open(self.open_for))
     }
 
-    /// The hosting page closed: calls waiting on it fail at once.
-    pub fn close(&self, conversation: &str) {
-        let Some(session) = self.sessions().remove(conversation) else {
+    /// Page `host` closed: the calls it claimed fail at once, and so do
+    /// unclaimed ones when no other page still hosts the session.
+    pub fn close(&self, conversation: &str, host: &str) {
+        let mut sessions = self.sessions();
+        if host != LEGACY_HOST {
+            let mut closed = self.closed();
+            let open_for = self.open_for;
+            closed.retain(|_, at| at.elapsed() < open_for);
+            closed.insert((conversation.to_owned(), host.to_owned()), Instant::now());
+        }
+        let Some(session) = sessions.get_mut(conversation) else {
             return;
         };
-        for (_, waiter) in session.waiting {
-            let _ = waiter.send(Err(format!(
-                "{UNAVAILABLE}: the Studio was closed before it answered"
-            )));
+        session.hosts.remove(host);
+        let open = session.is_open(self.open_for);
+        if !open {
+            session.queued.clear();
+        }
+        let failed: Vec<String> = session
+            .waiting
+            .iter()
+            .filter(|(_, waiter)| match &waiter.host {
+                Some(claimer) => claimer == host,
+                None => !open,
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in failed {
+            if let Some(waiter) = session.waiting.remove(&id) {
+                let _ = waiter.answer.send(Answer::Closed);
+            }
+        }
+        if session.hosts.is_empty() && session.waiting.is_empty() {
+            sessions.remove(conversation);
         }
     }
 
@@ -101,7 +170,7 @@ impl StudioActionGate {
             let mut sessions = self.sessions();
             let session = sessions
                 .get_mut(conversation)
-                .filter(|session| session.seen.is_some_and(|s| s.elapsed() < self.open_for))
+                .filter(|session| session.is_open(self.open_for))
                 .ok_or_else(|| {
                     AppError::Validation(format!(
                         "{UNAVAILABLE}: the Studio is not open, so its actions cannot run. Ask \
@@ -113,7 +182,13 @@ impl StudioActionGate {
                 name: name.to_owned(),
                 input,
             });
-            session.waiting.insert(id.clone(), tx);
+            session.waiting.insert(
+                id.clone(),
+                Waiter {
+                    host: None,
+                    answer: tx,
+                },
+            );
         }
         // Forgets the call however this future ends, including a cancelled Run.
         let _forget = Forget {
@@ -121,14 +196,13 @@ impl StudioActionGate {
             conversation,
             id: &id,
         };
-        let outcome = tokio::time::timeout(self.answer_within, rx).await;
-        match outcome {
-            Ok(Ok(Ok(value))) => Ok(value),
-            Ok(Ok(Err(message))) if message.starts_with(UNAVAILABLE) => {
-                Err(AppError::Validation(message))
-            }
-            Ok(Ok(Err(message))) => Err(AppError::Validation(format!(
+        match tokio::time::timeout(self.answer_within, rx).await {
+            Ok(Ok(Answer::App(Ok(value)))) => Ok(value),
+            Ok(Ok(Answer::App(Err(message)))) => Err(AppError::Validation(format!(
                 "Studio action {name} failed: {message}"
+            ))),
+            Ok(Ok(Answer::Closed)) => Err(AppError::Validation(format!(
+                "{UNAVAILABLE}: the Studio was closed before it answered action {name}"
             ))),
             Ok(Err(_)) | Err(_) => Err(AppError::Validation(format!(
                 "{UNAVAILABLE}: the Studio did not answer action {name} in time"
@@ -143,7 +217,7 @@ impl StudioActionGate {
             .get_mut(conversation)
             .and_then(|session| session.waiting.remove(id))
             .ok_or_else(|| AppError::NotFound(format!("studio action call {id}")))?;
-        let _ = waiter.send(outcome);
+        let _ = waiter.answer.send(Answer::App(outcome));
         Ok(())
     }
 }

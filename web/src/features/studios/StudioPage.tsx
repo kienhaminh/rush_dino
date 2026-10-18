@@ -15,8 +15,10 @@ import { QuietIcon } from "@/components/QuietIcon";
 import { Modal } from "@/components/Modal";
 import { AsyncContent, ErrorNotice } from "../../components/AsyncContent";
 import {
+  bridgePermissions,
   requestedBridge,
   requestedDomains,
+  revisionToReview,
   studioFrameSource,
   studioKeys,
   studiosApi,
@@ -152,7 +154,7 @@ function RevisionList({
             revision.permissions.agent ||
             revision.permissions.projectFiles ? (
               <p className="text-xs text-muted-foreground">
-                {requestedBridge(revision, { network: [] })
+                {bridgePermissions(revision)
                   .map((permission) => bridgeLabel[permission])
                   .join(" · ")}
               </p>
@@ -244,12 +246,7 @@ function StudioView({ studio }: { studio: StudioDetail }) {
   const [params, setParams] = useSearchParams();
   const projectId = params.get("project") || null;
   const frame = useRef<HTMLIFrameElement>(null);
-  const awaiting = studio.revisions.filter(
-    (revision) => revision.status === "awaiting_approval",
-  );
-  // The newest revision awaiting approval, unless the operator picked another.
-  const pending =
-    awaiting.find((revision) => revision.revision === chosen) ?? awaiting[0];
+  const pending = revisionToReview(studio.revisions, chosen);
   const active = studio.activeRevision;
   const activePermissions = studio.activePermissions ?? { network: [] };
   const session = useQuery({

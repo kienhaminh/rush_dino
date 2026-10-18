@@ -9,8 +9,14 @@ struct StudioFrame: NSViewRepresentable {
     let api: APIClient
     let entry: StudioAddress
     var onFailure: (String) -> Void = { _ in }
+    /// Called with each navigation the frame cancels; the smoke test observes it.
+    var onRefusedNavigation: (URL) -> Void = { _ in }
+    /// Called with each document the frame commits; the smoke test observes it.
+    var onCommit: (URL) -> Void = { _ in }
 
-    func makeCoordinator() -> Coordinator { Coordinator(entry: entry, onFailure: onFailure) }
+    func makeCoordinator() -> Coordinator {
+        Coordinator(entry: entry, onFailure: onFailure, onRefusedNavigation: onRefusedNavigation, onCommit: onCommit)
+    }
 
     func makeNSView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
@@ -29,6 +35,8 @@ struct StudioFrame: NSViewRepresentable {
 
     func updateNSView(_ view: WKWebView, context: Context) {
         context.coordinator.onFailure = onFailure
+        context.coordinator.onRefusedNavigation = onRefusedNavigation
+        context.coordinator.onCommit = onCommit
     }
 
     static func dismantleNSView(_ view: WKWebView, coordinator: Coordinator) {
@@ -41,10 +49,23 @@ struct StudioFrame: NSViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         let entry: StudioAddress
         var onFailure: (String) -> Void
+        var onRefusedNavigation: (URL) -> Void
+        var onCommit: (URL) -> Void
 
-        init(entry: StudioAddress, onFailure: @escaping (String) -> Void) {
+        init(
+            entry: StudioAddress,
+            onFailure: @escaping (String) -> Void,
+            onRefusedNavigation: @escaping (URL) -> Void,
+            onCommit: @escaping (URL) -> Void
+        ) {
             self.entry = entry
             self.onFailure = onFailure
+            self.onRefusedNavigation = onRefusedNavigation
+            self.onCommit = onCommit
+        }
+
+        func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            if let url = webView.url { onCommit(url) }
         }
 
         /// The frame only ever shows its own revision's documents.
@@ -56,6 +77,7 @@ struct StudioFrame: NSViewRepresentable {
             let address = navigationAction.request.url.flatMap(StudioAddress.init(url:))
             let allowed = navigationAction.targetFrame?.isMainFrame == true
                 && address.map { $0.isSameRevision(as: entry) } == true
+            if !allowed, let url = navigationAction.request.url { onRefusedNavigation(url) }
             decisionHandler(allowed ? .allow : .cancel)
         }
 
@@ -99,21 +121,27 @@ final class StudioSchemeHandler: NSObject, WKURLSchemeHandler {
         }
         guard ["GET", "HEAD"].contains(request.httpMethod ?? "GET"),
               let address = StudioAddress(url: url), address.isSameRevision(as: scope) else {
-            Self.answer(urlSchemeTask, url: url, status: 403, body: Data(), contentType: "text/plain", policy: nil)
+            Self.answer(urlSchemeTask, url: url, Answer(status: 403, body: Data(), contentType: "text/plain", policy: nil))
             return
         }
         let key = ObjectIdentifier(urlSchemeTask)
         let api = api
+        // The entry document; when it fails the navigation fails, rather than rendering an empty page.
+        let isEntry = request.mainDocumentURL == url && address == scope
         loads[key] = Task { [weak self] in
-            let answer: (Int, Data, String, String?)
+            let answer: Answer
             do {
                 let file = try await api.getStudioFile(address)
-                answer = (200, file.bytes, file.contentType, file.contentSecurityPolicy)
+                answer = Answer(status: 200, body: file.bytes, contentType: file.contentType, policy: file.contentSecurityPolicy)
             } catch {
-                answer = ((error as? APIError)?.statusCode ?? 502, Data(), "text/plain", nil)
+                answer = Answer(status: (error as? APIError)?.statusCode ?? 502, body: Data(), contentType: "text/plain", policy: nil)
             }
             guard let self, self.loads.removeValue(forKey: key) != nil else { return }
-            Self.answer(urlSchemeTask, url: url, status: answer.0, body: answer.1, contentType: answer.2, policy: answer.3)
+            if isEntry && answer.status != 200 {
+                urlSchemeTask.didFailWithError(URLError(.resourceUnavailable))
+                return
+            }
+            Self.answer(urlSchemeTask, url: url, answer)
         }
     }
 
@@ -121,22 +149,27 @@ final class StudioSchemeHandler: NSObject, WKURLSchemeHandler {
         loads.removeValue(forKey: ObjectIdentifier(urlSchemeTask))?.cancel()
     }
 
-    private static func answer(
-        _ task: any WKURLSchemeTask, url: URL, status: Int, body: Data, contentType: String, policy: String?
-    ) {
+    private struct Answer {
+        let status: Int
+        let body: Data
+        let contentType: String
+        let policy: String?
+    }
+
+    private static func answer(_ task: any WKURLSchemeTask, url: URL, _ answer: Answer) {
         let headers = [
-            "Content-Type": contentType,
-            "Content-Length": String(body.count),
-            "Content-Security-Policy": policy ?? StudioAddress.fallbackPolicy,
+            "Content-Type": answer.contentType,
+            "Content-Length": String(answer.body.count),
+            "Content-Security-Policy": answer.policy ?? StudioAddress.fallbackPolicy,
             "Cache-Control": "no-store",
             "X-Content-Type-Options": "nosniff",
         ]
-        guard let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers) else {
+        guard let response = HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: "HTTP/1.1", headerFields: headers) else {
             task.didFailWithError(URLError(.cannotParseResponse))
             return
         }
         task.didReceive(response)
-        if task.request.httpMethod != "HEAD" { task.didReceive(body) }
+        if task.request.httpMethod != "HEAD" { task.didReceive(answer.body) }
         task.didFinish()
     }
 }

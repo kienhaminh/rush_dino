@@ -18,14 +18,14 @@ struct StudiosView: View {
         PageScaffold(store: store, symbol: Destination.studios.symbol, title: Destination.studios.title) {
             Group {
                 if model.list.isEmpty {
-                    if model.loaded || model.error != nil || store.api == nil { empty } else { ProgressView().controlSize(.small) }
+                    if model.loaded || store.api == nil { empty } else { ProgressView().controlSize(.small) }
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 14) {
                             Text("Apps \(Mascot.name) builds for your work, running in a sandbox.")
                                 .font(.system(size: Theme.secondary))
                                 .foregroundStyle(Theme.textMuted)
-                            if let error = model.error { StudioNotice(text: error) }
+                            if let error = model.listError { StudioNotice(text: error) }
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: 250), spacing: 12)], spacing: 12) {
                                 ForEach(model.list) { studio in
                                     StudioCard(studio: studio) { open(studio.id) }
@@ -50,7 +50,7 @@ struct StudiosView: View {
     private var empty: some View {
         LabEmptyState(
             symbol: Destination.studios.symbol, title: "No studios yet",
-            message: model.error ?? "Ask \(Mascot.name) to build one in chat, such as a music studio or a video-editing studio."
+            message: model.listError ?? "Ask \(Mascot.name) to build one in chat, such as a music studio or a video-editing studio."
         ) {
             Button { store.revealMainChat() } label: { Text("Open chat") }
                 .buttonStyle(.secondary)
@@ -113,7 +113,7 @@ struct StudioDetailView: View {
         ) {
             if let studio = model.detail {
                 content(studio)
-            } else if let error = model.error {
+            } else if let error = model.detailError {
                 LabEmptyState(symbol: Destination.studios.symbol, title: "Studio unavailable", message: error) {
                     Button("All studios") { model.close() }.buttonStyle(.secondary)
                 }
@@ -122,7 +122,6 @@ struct StudioDetailView: View {
             }
         }
         .task(id: model.openID) {
-            // Mirrors the web page: new revisions appear without a manual refresh.
             while !Task.isCancelled {
                 if let api = store.api { await model.loadDetail(api: api) }
                 try? await Task.sleep(for: .seconds(4))
@@ -145,11 +144,11 @@ struct StudioDetailView: View {
     private func content(_ studio: StudioDetail) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             bar(studio)
-            if let error = model.error { StudioNotice(text: error) }
+            if let error = model.actionError ?? model.detailError { StudioNotice(text: error) }
             if let pending = studio.pendingRevision {
-                StudioApprovalBanner(studio: studio, revision: pending, busy: model.busy) { approve in
+                StudioApprovalBanner(studio: studio, revision: pending, busy: model.busy) { decision in
                     guard let api = store.api else { return }
-                    Task { await model.decide(pending, approve: approve, api: api) }
+                    Task { await model.decide(pending, decision, api: api) }
                 }
             }
             HStack(alignment: .top, spacing: 12) {
@@ -236,17 +235,13 @@ struct StudioApprovalBanner: View {
     let studio: StudioDetail
     let revision: StudioRevision
     let busy: Bool
-    let decide: (Bool) -> Void
-
-    private var author: String {
-        revision.author.hasPrefix("agent:") ? "Agent \(revision.author.dropFirst("agent:".count))" : revision.author
-    }
+    let decide: (StudioDecision) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Revision \(revision.revision) needs your approval")
                 .font(.system(size: 13, weight: .semibold))
-            Text("\(author) asks this studio to reach:")
+            Text("\(revision.authorLabel) asks this studio to reach:")
                 .font(.system(size: 12.5))
                 .foregroundStyle(Theme.textMuted)
             VStack(alignment: .leading, spacing: 3) {
@@ -258,8 +253,8 @@ struct StudioApprovalBanner: View {
                 .font(.system(size: 12.5))
                 .foregroundStyle(Theme.textMuted)
             HStack(spacing: 8) {
-                Button("Approve") { decide(true) }.buttonStyle(.primary)
-                Button("Reject") { decide(false) }.buttonStyle(.secondary)
+                Button("Approve") { decide(.approve) }.buttonStyle(.primary)
+                Button("Reject") { decide(.reject) }.buttonStyle(.secondary)
             }
             .disabled(busy)
             .padding(.top, 2)
@@ -309,7 +304,7 @@ struct StudioRevisionList: View {
                     TagLabel(text: revision.status.title, tone: revision.status == .awaitingApproval ? .attention : .neutral)
                 }
             }
-            Text("\(revision.author) · \(revision.fileCount) files · \(created(revision))")
+            Text("\(revision.authorLabel) · \(revision.fileCount) files · \(created(revision))")
                 .font(.system(size: 11.5))
                 .foregroundStyle(Theme.textSubtle)
             if !revision.permissions.network.isEmpty {

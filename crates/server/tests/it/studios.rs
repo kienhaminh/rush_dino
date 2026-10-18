@@ -293,6 +293,13 @@ async fn studio_frames_are_sandboxed_with_their_revision_policy() {
             vec![("sec-fetch-dest", "document"), ("sec-fetch-site", "none")],
             StatusCode::FORBIDDEN,
         ),
+        (
+            "file route opened as a top-level page",
+            Method::GET,
+            "/api/studios/music/revisions/2/files/index.html",
+            vec![("sec-fetch-dest", "document"), ("sec-fetch-site", "none")],
+            StatusCode::FORBIDDEN,
+        ),
     ];
     for (case, method, path, headers, expected) in refusals {
         let (status, _, _) = web(method, path, &headers, None).await;
