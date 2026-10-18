@@ -3,11 +3,13 @@ import XCTest
 @testable import RushDinoCore
 
 final class StudioModelsTests: XCTestCase {
-    private func revision(_ network: [String], status: StudioRevisionStatus = .awaitingApproval) -> StudioRevision {
+    private func revision(
+        _ network: [String], status: StudioRevisionStatus = .awaitingApproval, author: String = "agent:main"
+    ) -> StudioRevision {
         StudioRevision(
             studioId: "music", revision: 2, status: status, active: false,
             permissions: StudioPermissions(network: network), fileCount: 2, byteSize: 10,
-            bundleHash: "abc", author: "agent:main", decidedBy: nil, decidedAt: nil,
+            bundleHash: "abc", author: author, decidedBy: nil, decidedAt: nil,
             createdAt: "2026-10-18T00:00:00Z"
         )
     }
@@ -47,6 +49,11 @@ final class StudioModelsTests: XCTestCase {
         XCTAssertTrue(revision([], status: .ready).canActivate)
         XCTAssertFalse(revision([], status: .awaitingApproval).canActivate)
         XCTAssertFalse(revision([], status: .rejected).canActivate)
+    }
+
+    func testAgentAuthorsReadAsAgentNames() {
+        XCTAssertEqual(revision([]).authorLabel, "Agent main")
+        XCTAssertEqual(revision([], author: "kien").authorLabel, "kien")
     }
 
     func testAddressRoundTripsBetweenFrameURLAndFileRoute() throws {

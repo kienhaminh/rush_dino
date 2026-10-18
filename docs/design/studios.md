@@ -58,7 +58,9 @@ agent sửa code thành revision mới.
   rollback và xoá. Trang làm mới mỗi 4 giây để nạp revision mới.
 - **macOS**: trang Studios và trang Studio trong app native
   ([`StudiosView`](../../macos/Sources/RushDinoMac/Views/StudiosView.swift)) có cùng
-  thẻ duyệt quyền, danh sách revision, rollback, xoá và làm mới 4 giây.
+  thẻ duyệt quyền, danh sách revision, rollback và xoá. Như web, trang Studio
+  làm mới mỗi 4 giây; danh sách Studios chỉ nạp khi mở. Lỗi của một thao tác
+  giữ nguyên tới thao tác kế tiếp và không theo sang Studio khác.
   [`StudioFrame`](../../macos/Sources/RushDinoMac/Views/StudioFrame.swift) là
   WKWebView với `WKWebsiteDataStore.nonPersistent()` và scheme
   `rushdino-studio://<id>/<n>/<path>`. Scheme handler chỉ phục vụ đúng revision
@@ -66,9 +68,12 @@ agent sửa code thành revision mới.
   `Content-Security-Policy` (thiếu policy thì `sandbox; default-src 'none'`).
   Frame chỉ điều hướng trong revision đó và không mở cửa sổ mới.
   `./scripts/build-and-run.sh studio-smoke` publish một Studio mẫu lên server
-  thật, approve domain của nó, mở trang Studio và kiểm tra từ bên trong frame:
-  script chạy, origin opaque, không storage/cookie, fetch tới `/api/*` và host
-  chưa duyệt bị CSP chặn; kết quả ở `dist/studio-smoke/`.
+  thật, approve domain của nó, publish revision 2 rồi rollback về 1, mở trang
+  Studio và kiểm tra từ bên trong frame: script chạy, origin opaque, không
+  storage/cookie, fetch tới `/api/*` và host chưa duyệt bị CSP chặn, file của
+  revision 2 (CSP cho phép) bị scheme handler từ chối, điều hướng ra ngoài bị
+  huỷ và entry không phục vụ được hiện thông báo lỗi; kết quả ở
+  `dist/studio-smoke/`.
 - **Tool `studio`** cho agent: `list`, `get`, `read`, `publish`, `rollback`.
   Agent đọc được revision đang chờ duyệt của chính mình; approve/reject và xoá
   chỉ operator làm được. Tác giả ghi là `agent:<actor>`. Tool bị chặn trong
