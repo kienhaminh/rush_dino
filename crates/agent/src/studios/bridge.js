@@ -15,8 +15,7 @@
   ).join("");
   let next = 0;
   // The id of the `bridge.ready` that opened this document now, or null
-  // while it is hidden. The host stamps each action with the opening it
-  // was sent under; actions from an earlier opening were already failed.
+  // while it is hidden. Only actions stamped with it run.
   let opened = null;
 
   function post(method, params) {
@@ -28,9 +27,12 @@
     return id;
   }
 
-  function request(method, params) {
+  /** Posts a request; `sent` gets its id. */
+  function request(method, params, sent) {
     return new Promise((resolve, reject) => {
-      pending.set(post(method, params), { resolve, reject });
+      const id = post(method, params);
+      pending.set(id, { resolve, reject });
+      if (sent) sent(id);
     });
   }
 
@@ -94,10 +96,7 @@
   });
 
   const open = () => {
-    const opening = new Promise((resolve, reject) => {
-      opened = post("bridge.ready");
-      pending.set(opened, { resolve, reject });
-    });
+    const opening = request("bridge.ready", {}, (id) => (opened = id));
     opening.catch(() => {});
     return opening;
   };

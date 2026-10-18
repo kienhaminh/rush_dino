@@ -244,3 +244,22 @@ test("an action still running when the page hides sends no result", async () => 
   await settle();
   expect(sdk.results()).toHaveLength(0);
 });
+
+test("an action that arrives while the page is hidden never runs", async () => {
+  const sdk = load();
+  const opened = sdk.posted[0].id;
+  let runs = 0;
+  sdk.studio.actions.handle("addNote", () => (runs += 1));
+  sdk.fire("pagehide");
+  for (const stamp of [opened, undefined])
+    sdk.fromHost({
+      rushdinoStudio: 1,
+      event: "action",
+      data: { callId: `c-${stamp}`, name: "addNote", input: {}, opened: stamp },
+    });
+  sdk.fire("pageshow", { persisted: true });
+  sdk.runTimers();
+  await settle();
+  expect(runs).toBe(0);
+  expect(sdk.results()).toHaveLength(0);
+});

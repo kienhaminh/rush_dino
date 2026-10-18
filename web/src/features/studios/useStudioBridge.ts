@@ -10,6 +10,7 @@ import type {
   StudioSession,
 } from "./api";
 import {
+  actionEvent,
   BridgeDocument,
   event,
   leave,
@@ -78,15 +79,7 @@ export function useStudioBridge({
 
   const deliver = useCallback(
     (call: StudioActionCall) => {
-      if (frameDoc.offer(call))
-        post(
-          event("action", frameDoc.doc ?? "", {
-            callId: call.id,
-            name: call.name,
-            input: call.input,
-            opened: frameDoc.opened,
-          }),
-        );
+      if (frameDoc.offer(call)) post(actionEvent(frameDoc, call));
     },
     [frameDoc, post],
   );

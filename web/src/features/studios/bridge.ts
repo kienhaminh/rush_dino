@@ -225,6 +225,19 @@ export function event(
   return { rushdinoStudio: PROTOCOL, event: name, doc, data };
 }
 
+/** The event delivering `call` to the document that `frameDoc` last opened. */
+export function actionEvent(
+  frameDoc: BridgeDocument<{ id: string }>,
+  call: { id: string; name: string; input: unknown },
+) {
+  return event("action", frameDoc.doc ?? "", {
+    callId: call.id,
+    name: call.name,
+    input: call.input,
+    opened: frameDoc.opened,
+  });
+}
+
 /**
  * The bridge state of the document now in the Studio frame. Each document's
  * SDK names itself with a random token, opens with `bridge.ready` and says
