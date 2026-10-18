@@ -159,7 +159,7 @@ async fn bridge_permissions_also_wait_for_the_operator() {
                 "schema": 1,
                 "name": "Music studio",
                 "entry": "index.html",
-                "permissions": {"storage": true, "agent": true},
+                "permissions": {"storage": true, "agent": true, "projectFiles": "readwrite"},
                 "actions": [{"name": "addTrack"}],
             }).to_string(),
         }}),
@@ -169,6 +169,7 @@ async fn bridge_permissions_also_wait_for_the_operator() {
     let note = widened["note"].as_str().unwrap();
     assert!(note.contains("storage"), "{note}");
     assert!(note.contains("agents"), "{note}");
+    assert!(note.contains("reading and writing Project files"), "{note}");
 
     let actions_only = call(
         &tool,

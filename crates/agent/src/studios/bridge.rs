@@ -12,7 +12,10 @@ use uuid::Uuid;
 
 use rushdino_common::{error::RefusalKind, AppError, Result};
 
-use super::{manifest::Manifest, not_found, permissions, validate_id, StudioStore};
+use super::{
+    manifest::{Manifest, ProjectFiles},
+    not_found, permissions, validate_id, StudioStore,
+};
 
 pub const MAX_STORAGE_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_STORAGE_VALUE_BYTES: usize = 512 * 1024;
@@ -29,6 +32,7 @@ static STORAGE_WRITES: Mutex<()> = Mutex::const_new(());
 pub enum Bridge {
     Storage,
     Agent,
+    ProjectFiles(ProjectFiles),
 }
 
 impl Bridge {
@@ -36,6 +40,8 @@ impl Bridge {
         match self {
             Self::Storage => "storage",
             Self::Agent => "agent",
+            Self::ProjectFiles(ProjectFiles::Read) => "projectFiles read",
+            Self::ProjectFiles(ProjectFiles::ReadWrite) => "projectFiles readwrite",
         }
     }
 }
@@ -128,6 +134,7 @@ impl StudioStore {
         let allowed = match bridge {
             Bridge::Storage => granted.storage,
             Bridge::Agent => granted.agent,
+            Bridge::ProjectFiles(access) => granted.project_files >= Some(access),
         };
         if allowed {
             Ok(())

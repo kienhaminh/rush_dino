@@ -11,8 +11,10 @@ use axum::{
 use rushdino_agent::{
     runtime::RunSnapshot,
     studios::{
-        actions::ActionCall, Bridge, Decision, Publish, RevisionView, StorageEntry, StudioDetail,
-        StudioSession, StudioStore, StudioSummary,
+        actions::ActionCall,
+        project_files::{ProjectFile, ProjectFileListing, ProjectFileWritten},
+        Bridge, Decision, Publish, RevisionView, StorageEntry, StudioDetail, StudioSession,
+        StudioStore, StudioSummary,
     },
 };
 use rushdino_common::AppError;
@@ -220,6 +222,13 @@ pub struct SessionMessage {
     revision: Option<i64>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProjectFileWrite {
+    revision: i64,
+    content: String,
+}
+
 #[derive(Serialize)]
 pub struct PendingActions {
     calls: Vec<ActionCall>,
@@ -382,4 +391,52 @@ pub async fn resolve_action(
         .studio_actions
         .resolve(&conversation, &call, outcome)?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn project_files_list(
+    State(state): State<AppState>,
+    principal: Option<Extension<AuthenticatedOperator>>,
+    Path((id, conversation)): Path<(String, String)>,
+    Query(query): Query<RevisionQuery>,
+) -> ApiResult<Json<ProjectFileListing>> {
+    state.orchestration.owner(principal)?;
+    Ok(Json(
+        store(&state)
+            .project_files_list(&id, &conversation, query.revision)
+            .await?,
+    ))
+}
+
+pub async fn project_file_read(
+    State(state): State<AppState>,
+    principal: Option<Extension<AuthenticatedOperator>>,
+    Path((id, conversation, path)): Path<(String, String, String)>,
+    Query(query): Query<RevisionQuery>,
+) -> ApiResult<Json<ProjectFile>> {
+    state.orchestration.owner(principal)?;
+    Ok(Json(
+        store(&state)
+            .project_file_read(&id, &conversation, query.revision, &path)
+            .await?,
+    ))
+}
+
+pub async fn project_file_write(
+    State(state): State<AppState>,
+    principal: Option<Extension<AuthenticatedOperator>>,
+    Path((id, conversation, path)): Path<(String, String, String)>,
+    Json(request): Json<ProjectFileWrite>,
+) -> ApiResult<Json<ProjectFileWritten>> {
+    state.orchestration.owner(principal)?;
+    Ok(Json(
+        store(&state)
+            .project_file_write(
+                &id,
+                &conversation,
+                request.revision,
+                &path,
+                &request.content,
+            )
+            .await?,
+    ))
 }

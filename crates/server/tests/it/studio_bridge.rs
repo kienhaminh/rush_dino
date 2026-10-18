@@ -303,3 +303,149 @@ async fn studio_bridge_reaches_storage_state_actions_and_the_session() {
     write_artifact("studio_bridge.json", &json!({"cases": evidence}));
     h.stop().await;
 }
+
+/// Failure modes: `files.*` reach a Project the session is not bound to, work
+/// in an unbound session, write under `read`, leave the managed folder, or
+/// write an upload.
+#[tokio::test]
+async fn studio_project_files_stay_in_the_bound_projects_managed_folder() {
+    let home = tempfile::tempdir().expect("home");
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let mut evidence = Vec::new();
+
+    let read = h
+        .api
+        .post(
+            "/api/studios/music/revisions",
+            bundle(json!({"projectFiles": "read"})),
+        )
+        .await;
+    assert_eq!(read["status"], "awaiting_approval", "{read}");
+    h.api
+        .post(
+            "/api/studios/music/revisions/1/decision",
+            json!({"decision": "approve"}),
+        )
+        .await;
+    let readwrite = h
+        .api
+        .post(
+            "/api/studios/music/revisions",
+            bundle(json!({"projectFiles": "readwrite"})),
+        )
+        .await;
+    assert_eq!(
+        readwrite["status"], "awaiting_approval",
+        "read to readwrite widens: {readwrite}"
+    );
+    h.api
+        .post(
+            "/api/studios/music/revisions/2/decision",
+            json!({"decision": "approve"}),
+        )
+        .await;
+
+    let (project, _) = h.create_project("Album 2027").await;
+    let bound = h
+        .api
+        .post("/api/studios/music/sessions", json!({"projectId": project}))
+        .await;
+    let files = format!(
+        "/api/studios/music/sessions/{}/files",
+        bound["conversationId"].as_str().unwrap()
+    );
+    let unbound = h.api.post("/api/studios/music/sessions", json!({})).await;
+    let unbound_files = format!(
+        "/api/studios/music/sessions/{}/files",
+        unbound["conversationId"].as_str().unwrap()
+    );
+
+    let (status, refused) = h
+        .api
+        .call(Method::GET, &format!("{unbound_files}?revision=2"), None)
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert!(
+        refused.to_string().contains("studio_session_unbound"),
+        "{refused}"
+    );
+    evidence.push(json!({"case": "unbound session", "status": status.as_u16()}));
+
+    let (status, refused) = h
+        .api
+        .call(
+            Method::PUT,
+            &format!("{files}/notes/set-list.md"),
+            Some(json!({"revision": 1, "content": "# Set\n"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert!(
+        refused.to_string().contains("studio_permission_missing"),
+        "{refused}"
+    );
+    evidence.push(json!({"case": "write under read", "status": status.as_u16()}));
+
+    let (status, written) = h
+        .api
+        .call(
+            Method::PUT,
+            &format!("{files}/notes/set-list.md"),
+            Some(json!({"revision": 2, "content": "# Set\n"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{written}");
+    assert_eq!(written["created"], true);
+    let on_disk = home
+        .path()
+        .join(format!("projects/{project}/library/notes/set-list.md"));
+    assert_eq!(std::fs::read_to_string(&on_disk).unwrap(), "# Set\n");
+    evidence.push(json!({"case": "readwrite writes", "written": written}));
+
+    let got = h
+        .api
+        .get(&format!("{files}/notes/set-list.md?revision=1"))
+        .await;
+    assert_eq!(got["content"], "# Set\n");
+    assert_eq!(got["digest"], written["digest"]);
+    let listed = h.api.get(&format!("{files}?revision=1")).await;
+    assert_eq!(
+        listed["entries"],
+        json!([{"path": "notes/set-list.md", "bytes": 6}])
+    );
+    evidence.push(json!({"case": "read and list under read", "listed": listed}));
+
+    for (path, code) in [
+        ("..%2F..%2Fsecret.md", "refused"),
+        ("uploads/rider.txt", "studio_project_file_read_only"),
+        ("specs/tour.md", "studio_project_file_read_only"),
+    ] {
+        let (status, refused) = h
+            .api
+            .call(
+                Method::PUT,
+                &format!("{files}/{path}"),
+                Some(json!({"revision": 2, "content": "x"})),
+            )
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}: {refused}");
+        assert!(refused.to_string().contains(code), "{path}: {refused}");
+        evidence.push(json!({"case": "refused write", "path": path, "status": status.as_u16()}));
+    }
+    assert!(!home.path().join("projects/secret.md").exists());
+
+    let (status, _) = h
+        .api
+        .call(
+            Method::GET,
+            &format!(
+                "/api/studios/other/sessions/{}/files?revision=2",
+                bound["conversationId"].as_str().unwrap()
+            ),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    write_artifact("studio_project_files.json", &json!({"cases": evidence}));
+}
