@@ -27,6 +27,10 @@ pub enum EnvAction {
         /// Commit, branch or tag to start from; defaults to HEAD
         #[arg(long)]
         base: Option<String>,
+        /// Serve the URL on the web listener (`shared`) or the environment proxy
+        /// (`dedicated`); overrides the declaration's `[access] proxy`
+        #[arg(long, value_parser = ["auto", "shared", "dedicated"])]
+        proxy: Option<String>,
         #[arg(long)]
         json: bool,
     },
@@ -76,6 +80,7 @@ pub async fn run(args: EnvArgs) -> Result<()> {
             project,
             folder,
             base,
+            proxy,
             json,
         } => {
             if !json {
@@ -84,7 +89,12 @@ pub async fn run(args: EnvArgs) -> Result<()> {
                     "…".dimmed()
                 );
             }
-            let body = json!({ "project_id": project, "folder_id": folder, "base": base });
+            let body = json!({
+                "project_id": project,
+                "folder_id": folder,
+                "base": base,
+                "proxy": proxy,
+            });
             (client.post("/api/environments", body).await?, json)
         }
         EnvAction::List { json } => {
@@ -172,6 +182,7 @@ fn print_detail(item: &Value) {
         "      base      {}",
         item["base_commit"].as_str().unwrap_or("-")
     );
+    println!("      proxy     {}", item["proxy"].as_str().unwrap_or("-"));
     if let Some(url) = item["direct_url"].as_str() {
         println!("      direct    {url}");
     }
