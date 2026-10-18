@@ -15,8 +15,7 @@
   ).join("");
   let next = 0;
   // The id of the `bridge.ready` that opened this document now, or null
-  // while it is hidden. The host stamps each action with the opening it
-  // was sent under; actions from an earlier opening were already failed.
+  // while it is hidden. Only actions stamped with it run.
   let opened = null;
 
   function post(method, params) {

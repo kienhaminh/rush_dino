@@ -17,7 +17,7 @@ use rushdino_common::{AppError, Result};
 /// Prefix of the error an agent gets when no page hosts the session.
 pub const UNAVAILABLE: &str = "studio_unavailable";
 /// The host shared by pages loaded before host ids existed. It is never
-/// remembered as closed, since its next page polls with the same id.
+/// remembered as closed.
 pub const LEGACY_HOST: &str = "legacy-page";
 /// A page that has not polled for this long no longer hosts the session.
 const OPEN_FOR: Duration = Duration::from_secs(75);
