@@ -2,14 +2,15 @@
 """Exercise production OpenUI delivery and lifecycle in Chromium.
 
 This crosses the real agent message tool, server snapshot/state/action APIs,
-web gateway, built OpenUI iframe, and browser sheet. It intentionally does not
-construct a PanelDocument in the test browser.
+web gateway, built OpenUI iframe, and the inline transcript panel. It
+intentionally does not construct a PanelDocument in the test browser.
 """
 
 import argparse
 import hashlib
 import importlib.util
 import json
+import math
 import os
 from pathlib import Path
 import signal
@@ -54,6 +55,11 @@ INVALID_SOURCES = {
     "expression": 'root = Panel([Metrics("projects" + "other")])',
 }
 FALLBACK_PREFIX = "OpenUI browser fixture"
+TRANSCRIPT_MESSAGES = 50
+# Mirrors PanelHost's UNMOUNT_MARGIN: panels stay mounted within this distance.
+UNMOUNT_MARGIN_PX = 800
+PANEL = 'section[aria-label="Interactive panel"]'
+FRAME = 'iframe[title="Interactive snapshot"]'
 
 
 class OpenUIProvider(fixture.MockUpstreamHandler):
@@ -345,9 +351,7 @@ def send_panel_prompt(page, marker, expected_panel_count):
         arg=f"panel-case:{marker}",
         timeout=90_000,
     )
-    expect(page.get_by_role("button", name="Open interactive view")).to_have_count(
-        expected_panel_count, timeout=30_000
-    )
+    expect(page.locator(PANEL)).to_have_count(expected_panel_count, timeout=30_000)
 
 
 def panel_metadata(page, marker):
@@ -404,7 +408,7 @@ def wait_panel_values(page, meta, expected, output, diagnostics):
     if result["body"]["values"] != expected:
         page.screenshot(path=str(output / "panel-state-mismatch.png"), full_page=True)
         try:
-            controls = page.frame_locator('iframe[title="Interactive snapshot"]').locator("body").evaluate(
+            controls = page.frame_locator(FRAME).first.locator("body").evaluate(
                 """body => ({
                   selects: [...body.querySelectorAll('select')].map(node => ({label: node.getAttribute('aria-label'), value: node.value})),
                   reviewed: body.querySelector('input[type=checkbox]')?.checked
@@ -428,12 +432,38 @@ def wait_panel_values(page, meta, expected, output, diagnostics):
     return result["body"]
 
 
-def open_panel(page, index=-1):
-    button = page.get_by_role("button", name="Open interactive view").nth(index)
-    button.scroll_into_view_if_needed()
-    button.click()
-    expect(page.get_by_role("heading", name="Interactive view")).to_be_visible()
-    return page.frame_locator('iframe[title="Interactive snapshot"]')
+def panel_section(page, index):
+    return page.locator(PANEL).nth(index)
+
+
+def show_panel(page, index, output, diagnostics):
+    """Scroll an inline panel into view and wait for its renderer to mount."""
+    section = panel_section(page, index)
+    section.scroll_into_view_if_needed()
+    wait_panel_ready(page, section, output, diagnostics)
+    return section.frame_locator(FRAME)
+
+
+def transcript_viewport(page):
+    return page.locator(f'[data-slot="scroll-area-viewport"]:has({PANEL})').first
+
+
+def scroll_transcript(page, position):
+    """Scroll the chat viewport to 'top', 'bottom' or a pixel offset and settle."""
+    viewport = transcript_viewport(page)
+    viewport.evaluate(
+        """(element, position) => {
+          const top = position === 'top' ? 0
+            : position === 'bottom' ? element.scrollHeight : position;
+          element.scrollTo({top, behavior: 'instant'});
+        }""",
+        position,
+    )
+    page.wait_for_timeout(400)
+
+
+def mounted_frames(page):
+    return page.locator(FRAME).count()
 
 
 def assert_long_label_row_fits(frame, label, status):
@@ -488,9 +518,9 @@ def assert_long_label_row_fits(frame, label, status):
     return metrics
 
 
-def wait_panel_ready(page, output, diagnostics):
+def wait_panel_ready(page, section, output, diagnostics):
     try:
-        expect(page.get_by_text("Panel ready", exact=True)).to_be_visible(timeout=15_000)
+        expect(section.get_by_text("Panel ready", exact=True)).to_be_visible(timeout=15_000)
     except Exception:
         # Capture while Playwright is still active; the outer failure handler runs
         # after its context has closed and cannot take a useful screenshot.
@@ -504,7 +534,7 @@ def wait_panel_ready(page, output, diagnostics):
             "diagnostics": diagnostics,
             "testMessages": page.evaluate("window.__openuiTestMessages ?? []"),
         }
-        iframe_locator = page.locator('iframe[title="Interactive snapshot"]')
+        iframe_locator = section.locator(FRAME)
         if iframe_locator.count():
             try:
                 handle = iframe_locator.element_handle(timeout=1_000)
@@ -524,11 +554,6 @@ def wait_panel_ready(page, output, diagnostics):
                 snapshot["iframeEvaluationError"] = str(error)
         (output / "panel-not-ready.json").write_text(json.dumps(snapshot, indent=2) + "\n")
         raise
-
-
-def close_panel(page):
-    page.get_by_role("button", name="Close", exact=True).last.click()
-    expect(page.locator('iframe[title="Interactive snapshot"]')).to_have_count(0)
 
 
 def openui_frame_requests(records):
@@ -714,8 +739,13 @@ def main():
                 "actionCount": len(panel["actions"]),
             }
 
-            frame = open_panel(page, 0)
-            wait_panel_ready(page, output, browser_diagnostics)
+            # The panel renders inline under the agent text without any click.
+            first = panel_section(page, 0)
+            expect(page.get_by_role("button", name="Open interactive view")).to_have_count(0)
+            explanation = page.get_by_text(f"{FALLBACK_PREFIX}: valid", exact=True)
+            expect(explanation).to_be_visible()
+            assert explanation.bounding_box()["y"] < first.bounding_box()["y"], "Agent text is not above its panel"
+            frame = show_panel(page, 0, output, browser_diagnostics)
             expect(frame.get_by_role("heading", name="Projects").first).to_be_visible()
             expect(frame.get_by_role("table")).to_be_visible()
             displayed_counts = frame.locator("dl.panel-metrics").evaluate(
@@ -750,13 +780,18 @@ def main():
                 "element => element.scrollTo(0, 0)"
             )
             page.screenshot(path=str(output / "desktop-panel.png"), full_page=True)
+            report["checks"]["inlineMount"] = {
+                "passed": True,
+                "openButtons": 0,
+                "mountedWithoutClick": True,
+            }
 
-            frame_handle = page.locator('iframe[title="Interactive snapshot"]').element_handle()
+            frame_handle = first.locator(FRAME).element_handle()
             assert frame_handle is not None
             iframe_frame = frame_handle.content_frame()
             assert iframe_frame is not None
             assert iframe_frame.evaluate("self.origin") == "null"
-            assert page.locator('iframe[title="Interactive snapshot"]').get_attribute("sandbox") == "allow-scripts"
+            assert first.locator(FRAME).get_attribute("sandbox") == "allow-scripts"
             blocked_fetch = iframe_frame.evaluate(
                 """async () => {
                   try { await fetch('/api/projects'); return false; }
@@ -773,30 +808,18 @@ def main():
                 "apiRequestsFromPanel": 0,
             }
 
-            close_panel(page)
-            frame = open_panel(page, 0)
-            wait_panel_ready(page, output, browser_diagnostics)
-            assert frame.get_by_label("Filter Projects by status").input_value() == "active"
-            assert frame.get_by_label("Sort Projects").input_value() == "status"
-            expect(frame.get_by_role("checkbox", name="I reviewed this snapshot", exact=True)).to_be_checked()
-            close_panel(page)
-            report["checks"]["closeAndReopenPersistence"] = {"passed": True, "version": saved["version"]}
-
             page.reload(wait_until="domcontentloaded")
             wait_chat(page)
-            frame = open_panel(page, 0)
-            wait_panel_ready(page, output, browser_diagnostics)
+            frame = show_panel(page, 0, output, browser_diagnostics)
             assert frame.get_by_label("Filter Projects by status").input_value() == "active"
             assert frame.get_by_label("Sort Projects").input_value() == "status"
             expect(frame.get_by_role("checkbox", name="I reviewed this snapshot", exact=True)).to_be_checked()
-            close_panel(page)
 
             stop_process(backend)
             backend = start_backend(binary, home, backend_port, upstream, backend_log, processes)
             page.reload(wait_until="domcontentloaded")
             wait_chat(page)
-            frame = open_panel(page, 0)
-            wait_panel_ready(page, output, browser_diagnostics)
+            frame = show_panel(page, 0, output, browser_diagnostics)
             assert frame.get_by_label("Filter Projects by status").input_value() == "active"
             assert frame.get_by_label("Sort Projects").input_value() == "status"
             expect(frame.get_by_role("checkbox", name="I reviewed this snapshot", exact=True)).to_be_checked()
@@ -807,40 +830,119 @@ def main():
                 "sort": "status",
                 "reviewed": True,
             }
-            close_panel(page)
             report["checks"]["browserReloadAndBackendRestartPersistence"] = {
                 "passed": True,
                 "version": state_after_restart["body"]["version"],
             }
 
-            panel_buttons = page.get_by_role("button", name="Open interactive view")
             for case in INVALID_SOURCES:
-                send_panel_prompt(page, case, panel_buttons.count() + 1)
-                button = page.get_by_role("button", name="Open interactive view").last
-                button.scroll_into_view_if_needed()
+                send_panel_prompt(page, case, page.locator(PANEL).count() + 1)
+                section = page.locator(PANEL).last
+                section.scroll_into_view_if_needed()
                 fallback_started = time.monotonic()
-                button.click()
-                expect(page.get_by_role("alert").filter(has_text="Interactive view unavailable")).to_be_visible()
-                fallback = page.get_by_label("Interactive panel summary", exact=True).get_by_text(
-                    f"{FALLBACK_PREFIX}: {case}", exact=False
+                expect(
+                    section.get_by_role("alert").filter(has_text="Interactive view unavailable")
+                ).to_be_visible(timeout=12_000)
+                expect(section.get_by_label("Interactive panel summary", exact=True)).to_contain_text(
+                    seeded_names[0]
                 )
-                expect(fallback).to_be_visible(timeout=12_000)
+                expect(page.get_by_text(f"{FALLBACK_PREFIX}: {case}", exact=True)).to_be_visible()
                 fallback_seconds = round(time.monotonic() - fallback_started, 3)
-                expect(page.locator('iframe[title="Interactive snapshot"]')).to_have_count(0)
+                expect(section.locator(FRAME)).to_have_count(0)
+                expect(section.get_by_role("button", name="Try again")).to_be_visible()
                 page.screenshot(path=str(output / f"fallback-{case}.png"), full_page=True)
-                close = page.get_by_role("button", name="Try again")
-                expect(close).to_be_visible()
-                page.get_by_role("button", name="Close", exact=True).last.click()
                 report["checks"].setdefault("invalidSourceFallback", {})[case] = {
                     "passed": True,
                     "fallbackVisible": True,
                     "elapsedSeconds": fallback_seconds,
                 }
 
-            # Restore the valid panel and place both clients on the same saved version.
+            # Long transcript: renderers mount near the viewport and unmount far away.
+            transcript_started = time.monotonic()
+            filler_turns = 0
+            while (
+                page.evaluate(
+                    "async () => (await (await fetch('/api/conversations/desktop')).json()).messages.length"
+                )
+                < TRANSCRIPT_MESSAGES
+            ):
+                send_panel_prompt(page, "valid", page.locator(PANEL).count() + 1)
+                filler_turns += 1
+            message_count = page.evaluate(
+                "async () => (await (await fetch('/api/conversations/desktop')).json()).messages.length"
+            )
+            panel_count = page.locator(PANEL).count()
+            scroll_transcript(page, "top")
+            frame = show_panel(page, 0, output, browser_diagnostics)
+            first_height = first.evaluate("element => element.getBoundingClientRect().height")
+            panel_height = min(
+                page.locator(PANEL).evaluate_all(
+                    "nodes => nodes.map(node => node.getBoundingClientRect().height)"
+                )
+            )
+            viewport_height = transcript_viewport(page).evaluate("element => element.clientHeight")
+            renderer_cap = math.ceil((viewport_height + 2 * UNMOUNT_MARGIN_PX) / panel_height) + 1
+            scroll_height = transcript_viewport(page).evaluate("element => element.scrollHeight")
+            samples = []
+            offset = 0
+            while offset <= scroll_height:
+                scroll_transcript(page, offset)
+                samples.append(mounted_frames(page))
+                offset += viewport_height // 2
+            scroll_transcript(page, "bottom")
+            page.wait_for_timeout(600)
+            samples.append(mounted_frames(page))
+            assert max(samples) <= renderer_cap, {"samples": samples, "cap": renderer_cap}
+            assert first.locator(FRAME).count() == 0, "Scrolled-away panel kept its renderer"
+            first_reserved = first.evaluate("element => element.getBoundingClientRect().height")
+            assert first_reserved >= first_height - 1, {
+                "mounted": first_height,
+                "unmounted": first_reserved,
+            }
+            expect(first.get_by_label("Interactive panel summary", exact=True)).to_contain_text(
+                seeded_names[0]
+            )
+            # Wheel input over a mounted panel still reaches the transcript.
+            last_valid = page.locator(PANEL).last
+            show_panel(page, panel_count - 1, output, browser_diagnostics)
+            box = last_valid.bounding_box()
+            before_wheel = transcript_viewport(page).evaluate("element => element.scrollTop")
+            page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+            for _ in range(10):
+                page.mouse.wheel(0, -400)
+                page.wait_for_timeout(50)
+            page.wait_for_timeout(400)
+            after_wheel = transcript_viewport(page).evaluate("element => element.scrollTop")
+            assert after_wheel < before_wheel, {"before": before_wheel, "after": after_wheel}
+            scroll_transcript(page, "top")
+            frame = show_panel(page, 0, output, browser_diagnostics)
+            assert frame.get_by_label("Filter Projects by status").input_value() == "active"
+            assert frame.get_by_label("Sort Projects").input_value() == "status"
+            expect(frame.get_by_role("checkbox", name="I reviewed this snapshot", exact=True)).to_be_checked()
+            remount = page.evaluate(
+                """() => (window.__openuiTestMessages ?? [])
+                  .filter(entry => entry.data?.__openuiTestDiagnostic?.type === 'mountReceived')
+                  .map(entry => entry.data.__openuiTestDiagnostic.panelId)"""
+            )
+            assert remount.count(panel["panelId"]) >= 2, remount
+            page.screenshot(path=str(output / "long-transcript-top.png"), full_page=True)
+            report["checks"]["longTranscriptRenderers"] = {
+                "passed": True,
+                "messages": message_count,
+                "panels": panel_count,
+                "fillerTurns": filler_turns,
+                "seconds": round(time.monotonic() - transcript_started, 3),
+                "viewportHeight": viewport_height,
+                "minPanelHeight": panel_height,
+                "rendererCap": renderer_cap,
+                "mountedRendererSamples": samples,
+                "unmountedPanelKeepsHeight": {"mounted": first_height, "unmounted": first_reserved},
+                "remountRestoredSavedState": True,
+                "wheelOverPanelScrollsTranscript": {"before": before_wheel, "after": after_wheel},
+            }
+
+            # Place both clients on the same saved version of the first panel.
             page.set_viewport_size({"width": 1280, "height": 850})
-            frame = open_panel(page, 0)
-            wait_panel_ready(page, output, browser_diagnostics)
             context2 = browser.new_context(viewport={"width": 1280, "height": 850})
             context2.add_init_script(
                 """window.__openuiTestMount = null;
@@ -874,8 +976,9 @@ def main():
             )
             page2.goto(base + "/#/chat", wait_until="domcontentloaded")
             wait_chat(page2)
-            frame2 = open_panel(page2, 0)
-            wait_panel_ready(page2, output, page2_diagnostics)
+            expect(page2.locator(PANEL)).to_have_count(panel_count, timeout=30_000)
+            scroll_transcript(page2, "top")
+            frame2 = show_panel(page2, 0, output, page2_diagnostics)
             assert frame2.get_by_label("Filter Projects by status").input_value() == "active"
             assert frame2.get_by_label("Sort Projects").input_value() == "status"
             expect(frame2.get_by_role("checkbox", name="I reviewed this snapshot", exact=True)).to_be_checked()
@@ -891,7 +994,7 @@ def main():
             assert newest["version"] > state_after_restart["body"]["version"]
             frame2.get_by_role("checkbox", name="I reviewed this snapshot", exact=True).uncheck()
             expect(
-                page2.get_by_text(
+                panel_section(page2, 0).get_by_text(
                     "This panel changed in another window. Loaded its saved state.",
                     exact=True,
                 )
@@ -932,10 +1035,24 @@ def main():
             assert invalid_action == 404, f"Unknown action was not rejected: HTTP {invalid_action}"
             url_before_forgery = page2.url
             action_requests_before_forgery = len(page2_actions)
+            bridge_generations = """() => {
+              const entries = window.__openuiTestMessages ?? [];
+              return {
+                ready: entries.filter(entry => entry.data?.type === 'ready').map(entry => entry.data.generationId),
+                mountReceived: entries
+                  .filter(entry => entry.data?.__openuiTestDiagnostic?.type === 'mountReceived')
+                  .map(entry => entry.data.__openuiTestDiagnostic.generationId),
+              };
+            }"""
+            generations_before_forgery = page2.evaluate(bridge_generations)
+            frames_before_forgery = mounted_frames(page2)
             mount = frame2.locator("body").evaluate(
                 """async () => {
+                  for (let i = 0; i < 100 && !window.__openuiTestMount; i++)
+                    await new Promise(resolve => setTimeout(resolve, 50));
                   const mount = window.__openuiTestMount;
-                  if (!mount) throw new Error('Panel mount was not delivered');
+                  if (!mount) return {missing: true, readyState: document.readyState,
+                    text: document.body.innerText.slice(0, 200)};
                   parent.postMessage({
                     protocolVersion:1, panelId:mount.panel.panelId,
                     generationId:mount.generationId, eventId:1000000,
@@ -943,9 +1060,19 @@ def main():
                   }, '*');
                   await new Promise(requestAnimationFrame);
                   await new Promise(requestAnimationFrame);
-                  return {panelId:mount.panel.panelId, origin:self.origin};
+                  return {panelId:mount.panel.panelId, origin:self.origin,
+                    generationId:mount.generationId};
                 }"""
             )
+            report["diagnostics"] = {
+                "secondClientBridge": {
+                    "beforeForgery": generations_before_forgery,
+                    "afterForgery": page2.evaluate(bridge_generations),
+                    "mountedFramesBeforeForgery": frames_before_forgery,
+                    "frameMount": mount,
+                }
+            }
+            assert not mount.get("missing"), report["diagnostics"]
             assert mount["panelId"] == panel["panelId"]
             assert mount["origin"] == "null"
             assert len(page2_actions) == action_requests_before_forgery, page2_actions
@@ -959,21 +1086,10 @@ def main():
                 "navigationUnchanged": True,
             }
 
-            # Short mobile height: both fixed close controls remain visible while the
-            # panel body scrolls, and Escape tears down the iframe.
+            # Short mobile viewport: the inline panel fits the transcript width.
             page.set_viewport_size({"width": 390, "height": 560})
-            close_controls = page.get_by_role("button", name="Close", exact=True)
-            boxes = close_controls.evaluate_all(
-                "nodes => nodes.map(node => { const r=node.getBoundingClientRect(); return {top:r.top,bottom:r.bottom,left:r.left,right:r.right}; })"
-            )
-            assert len(boxes) == 2 and all(
-                box["top"] >= 0
-                and box["bottom"] <= 560
-                and box["left"] >= 0
-                and box["right"] <= 390
-                for box in boxes
-            ), boxes
-            mobile_frame = page.frame_locator('iframe[title="Interactive snapshot"]')
+            scroll_transcript(page, "top")
+            mobile_frame = show_panel(page, 0, output, browser_diagnostics)
             mobile_long_row = assert_long_label_row_fits(
                 mobile_frame, long_label, long_status
             )
@@ -984,32 +1100,25 @@ def main():
             no_page_overflow = page.evaluate(
                 "document.documentElement.scrollWidth <= window.innerWidth"
             )
-            mobile_frame_handle = page.locator(
-                'iframe[title="Interactive snapshot"]'
-            ).element_handle()
+            mobile_frame_handle = first.locator(FRAME).element_handle()
             mobile_content_frame = mobile_frame_handle.content_frame() if mobile_frame_handle else None
             assert mobile_content_frame is not None
             no_panel_overflow = mobile_content_frame.evaluate(
                 "document.documentElement.scrollWidth <= document.documentElement.clientWidth"
             )
-            assert no_page_overflow, "Mobile sheet caused horizontal page overflow"
+            panel_fits = first.evaluate(
+                "element => element.getBoundingClientRect().right <= window.innerWidth"
+            )
+            assert no_page_overflow, "Inline panel caused horizontal page overflow"
             assert no_panel_overflow, "Panel document caused horizontal overflow"
+            assert panel_fits, "Inline panel is wider than the mobile viewport"
             page.screenshot(path=str(output / "mobile-panel.png"), full_page=True)
-            close_controls.first.focus()
-            page.keyboard.press("Escape")
-            expect(page.locator('iframe[title="Interactive snapshot"]')).to_have_count(0)
-            frame = open_panel(page, 0)
-            wait_panel_ready(page, output, browser_diagnostics)
-            page.get_by_role("button", name="Close", exact=True).last.click()
-            expect(page.locator('iframe[title="Interactive snapshot"]')).to_have_count(0)
-            report["checks"]["mobileSheetAndKeyboard"] = {
+            report["checks"]["mobileInline"] = {
                 "passed": True,
                 "viewport": {"width": 390, "height": 560},
-                "bothCloseControlsReachable": True,
                 "noPageHorizontalOverflow": no_page_overflow,
                 "noPanelHorizontalOverflow": no_panel_overflow,
-                "escapeUnmountsPanel": True,
-                "footerCloseUnmountsPanel": True,
+                "panelWithinViewport": panel_fits,
             }
             report["checks"]["longLabelColumns"] = {
                 "passed": True,
@@ -1021,9 +1130,10 @@ def main():
             }
 
             # The valid project row's server response is the prerequisite for host navigation.
+            page.set_viewport_size({"width": 1280, "height": 850})
             before_action_count = len(action_requests)
-            frame = open_panel(page, 0)
-            wait_panel_ready(page, output, browser_diagnostics)
+            scroll_transcript(page, "top")
+            frame = show_panel(page, 0, output, browser_diagnostics)
             project = next(project for project in seeded if project["name"] == "Alpha OpenUI Fixture")
             with page.expect_response(
                 lambda response: response.request.method == "POST"
@@ -1084,7 +1194,8 @@ def main():
                 "openuiProposals": upstream.proposals,
                 "unexpectedRequests": upstream.unhandled,
             }
-            assert len(upstream.proposals) == 1 + len(INVALID_SOURCES), upstream.proposals
+            filler = report["checks"]["longTranscriptRenderers"]["fillerTurns"]
+            assert len(upstream.proposals) == 1 + len(INVALID_SOURCES) + filler, upstream.proposals
             assert not upstream.unhandled, upstream.unhandled
 
         report["status"] = "passed"

@@ -4,38 +4,190 @@ import RushDinoCore
 import SwiftUI
 import WebKit
 
-struct OpenUIPanelButton: View {
+/// Renders a message's panel inline, mounting its WKWebView only near the viewport.
+struct OpenUIInlinePanel: View {
     let store: AppStore
     let conversationID: String
     let messageID: String
     let panel: PanelDocument
-    @State private var showingPanel = false
 
     var body: some View {
-        if panel.supportsNativeRenderer, !messageID.isEmpty {
-            Button { showingPanel = true } label: {
-                Label("Open interactive view", systemImage: "rectangle.and.hand.point.up.left")
-            }
-                .controlSize(.small)
-                .accessibilityLabel("Open interactive view")
-                .sheet(isPresented: $showingPanel) {
-                    if let api = store.api {
-                        OpenUIPanelSheet(
-                            api: api,
-                            conversationID: conversationID,
-                            messageID: messageID,
-                            panel: panel,
-                            store: store
-                        )
-                        .frame(minWidth: 760, idealWidth: 960, minHeight: 500, idealHeight: 700)
-                        .controlKit()
-                        .hintHost()
-                    } else {
-                        ContentUnavailableView("Panel unavailable", systemImage: "exclamationmark.triangle")
-                            .frame(width: 500, height: 300)
-                    }
+        if panel.supportsNativeRenderer, !messageID.isEmpty, let api = store.api {
+            OpenUIInlinePanelView(
+                api: api,
+                conversationID: conversationID,
+                messageID: messageID,
+                panel: panel,
+                onOpenEntity: { store.openPanelEntity($0) }
+            )
+        }
+    }
+}
+
+struct OpenUIInlinePanelView: View {
+    static let rendererHeight: CGFloat = 380
+    // Separate enter/leave distances keep a panel on the boundary from remounting.
+    static let mountMargin: CGFloat = 300
+    static let unmountMargin: CGFloat = 600
+
+    @State private var session: OpenUIPanelSession
+    @State private var reservedHeight: CGFloat?
+    let onOpenEntity: (PanelActionResponse) -> Void
+    @Environment(\.colorScheme) private var colorScheme
+
+    init(
+        api: APIClient,
+        conversationID: String,
+        messageID: String,
+        panel: PanelDocument,
+        onOpenEntity: @escaping (PanelActionResponse) -> Void
+    ) {
+        self.init(
+            session: OpenUIPanelSession(
+                api: api, conversationID: conversationID, messageID: messageID, panel: panel
+            ),
+            onOpenEntity: onOpenEntity
+        )
+    }
+
+    init(session: OpenUIPanelSession, onOpenEntity: @escaping (PanelActionResponse) -> Void) {
+        _session = State(initialValue: session)
+        self.onOpenEntity = onOpenEntity
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            Rectangle().fill(Theme.border).frame(height: 1)
+            content
+            Rectangle().fill(Theme.border).frame(height: 1)
+            footer
+        }
+        .background(Theme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.lg))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.lg).strokeBorder(Theme.border))
+        .frame(minHeight: session.ready ? nil : reservedHeight, alignment: .top)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+            if session.ready { reservedHeight = height }
+        }
+        .background { visibilityProbes }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Interactive panel")
+        .task { await session.loadState() }
+        .onDisappear { session.unmount() }
+    }
+
+    /// Invisible frames taller than the panel report when it nears or leaves the viewport.
+    private var visibilityProbes: some View {
+        ZStack {
+            Color.clear
+                .frame(height: Self.rendererHeight + 2 * Self.mountMargin)
+                .onScrollVisibilityChange(threshold: 0.01) { near in
+                    if near { session.mount() }
+                }
+            Color.clear
+                .frame(height: Self.rendererHeight + 2 * Self.unmountMargin)
+                .onScrollVisibilityChange(threshold: 0.01) { near in
+                    if !near { session.unmount() }
                 }
         }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "rectangle.and.hand.point.up.left")
+                .font(.system(size: 13))
+                .foregroundStyle(Theme.accent)
+                .accessibilityHidden(true)
+            Text("Interactive view")
+                .font(.system(size: Theme.secondary, weight: .semibold))
+                .accessibilityAddTraits(.isHeader)
+            Text("Read-only")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Theme.textMuted)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Theme.fill, in: Capsule())
+            Spacer(minLength: 8)
+            Text(snapshotLabel)
+                .font(.system(size: 11.5))
+                .monospacedDigit()
+                .foregroundStyle(Theme.textMuted)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: 36)
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if session.rendererFailed {
+            VStack(alignment: .leading, spacing: 8) {
+                Label("Interactive view unavailable", systemImage: "exclamationmark.triangle")
+                    .font(.system(size: Theme.secondary, weight: .semibold))
+                summary
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            ZStack {
+                if session.mounted, session.loadedState, let url = session.assetURL {
+                    PanelRendererWebView(
+                        session: session,
+                        assetURL: url,
+                        dark: colorScheme == .dark,
+                        onOpenEntity: { actionID in
+                            Task {
+                                guard let response = await session.performAction(actionID) else { return }
+                                onOpenEntity(response)
+                            }
+                        }
+                    )
+                    .id(session.generationId)
+                    .opacity(session.ready ? 1 : 0)
+                }
+                if !session.ready {
+                    ScrollView { summary.padding(12) }
+                        .accessibilityLabel("Interactive panel summary")
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: Self.rendererHeight)
+        }
+    }
+
+    private var summary: some View {
+        Text(session.panel.fallbackText)
+            .font(.system(size: Theme.secondary))
+            .foregroundStyle(Theme.textMuted)
+            .lineSpacing(3)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var footer: some View {
+        HStack(spacing: 6) {
+            if session.ready, session.notice == nil {
+                Image(systemName: "checkmark").accessibilityHidden(true)
+            }
+            Text(session.notice ?? (session.ready
+                ? "Panel ready"
+                : session.mounted && !session.rendererFailed ? "Preparing interactive view…" : "Read-only snapshot"))
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .font(.system(size: 11.5))
+        .foregroundStyle(Theme.textMuted)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .frame(minHeight: 32)
+    }
+
+    private var snapshotLabel: String {
+        guard let date = ServerDate.parse(session.panel.snapshotAt) else { return "Saved snapshot" }
+        return "Snapshot \(ServerDate.dateTime(date))"
     }
 }
 
@@ -52,6 +204,7 @@ final class OpenUIPanelSession {
     var loadedState = false
     var loadingState = false
     var ready = false
+    var mounted = false
     var rendererFailed = false
     var lastEventId = 0
     @ObservationIgnored private var writer: PanelStateWriteQueue?
@@ -158,8 +311,24 @@ final class OpenUIPanelSession {
         }
     }
 
+    /// Mounts a fresh renderer generation with the current saved controls.
+    func mount() {
+        guard !closed, !mounted else { return }
+        generationId = UUID().uuidString
+        lastEventId = 0
+        ready = false
+        mounted = true
+    }
+
+    /// Drops the renderer but keeps the write queue, so pending saves still land.
+    func unmount() {
+        mounted = false
+        ready = false
+    }
+
     func close() {
         closed = true
+        mounted = false
         writer = nil
     }
 
@@ -221,125 +390,6 @@ final class OpenUIPanelSession {
             notice = "This item could not be opened. Refresh the conversation and try again."
             return nil
         }
-    }
-}
-
-private struct OpenUIPanelSheet: View {
-    @State private var session: OpenUIPanelSession
-    let store: AppStore
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorScheme) private var colorScheme
-
-    init(api: APIClient, conversationID: String, messageID: String, panel: PanelDocument, store: AppStore) {
-        let session = OpenUIPanelSession(
-            api: api, conversationID: conversationID, messageID: messageID, panel: panel
-        )
-        _session = State(initialValue: session)
-        self.store = store
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Image(systemName: "rectangle.and.hand.point.up.left")
-                    .font(.system(size: 17))
-                    .foregroundStyle(Theme.icon)
-                    .frame(width: 32, height: 32)
-                    .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Interactive view")
-                        .font(.system(size: Theme.headline, weight: .semibold))
-                        .accessibilityAddTraits(.isHeader)
-                    Text(snapshotLabel)
-                        .font(.system(size: Theme.secondary))
-                        .foregroundStyle(Theme.textMuted)
-                }
-                Spacer()
-                Button("Done") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-            }
-            .padding(.horizontal, 24)
-            .frame(height: 72)
-
-            Rectangle().fill(Theme.border).frame(height: 1)
-
-            if let notice = session.notice {
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "info.circle")
-                    Text(notice).fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
-                }
-                .font(.system(size: Theme.secondary))
-                .foregroundStyle(Theme.textMuted)
-                .padding(.horizontal, 24)
-                .padding(.vertical, 12)
-                .background(Theme.fill)
-                .accessibilityElement(children: .combine)
-            }
-
-            if session.rendererFailed {
-                fallback
-            } else if session.loadedState, let url = session.assetURL {
-                ZStack {
-                    PanelRendererWebView(
-                        session: session,
-                        assetURL: url,
-                        dark: colorScheme == .dark,
-                        onOpenEntity: { actionID in
-                            Task {
-                                guard let response = await session.performAction(actionID) else { return }
-                                dismiss()
-                                store.openPanelEntity(response)
-                            }
-                        }
-                    )
-                    .id(session.generationId)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                    if !session.ready {
-                        ProgressView("Preparing interactive view…")
-                            .padding(24)
-                            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.lg))
-                            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.lg).strokeBorder(Theme.border))
-                    }
-                }
-            } else {
-                VStack(spacing: 12) {
-                    ProgressView()
-                    Text("Loading saved view…")
-                        .font(.system(size: 13))
-                        .foregroundStyle(Theme.textMuted)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
-        .background(Theme.canvas)
-        .foregroundStyle(Theme.text)
-        .task { await session.loadState() }
-        .onDisappear { session.close() }
-    }
-
-    private var snapshotLabel: String {
-        guard let date = ServerDate.parse(session.panel.snapshotAt) else { return "Saved snapshot" }
-        return "Snapshot · \(ServerDate.dateTime(date))"
-    }
-
-    private var fallback: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                Label("Text summary", systemImage: "text.alignleft")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Theme.textMuted)
-                Text(session.panel.fallbackText)
-                    .font(.system(size: Theme.body))
-                    .lineSpacing(4)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(24)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
