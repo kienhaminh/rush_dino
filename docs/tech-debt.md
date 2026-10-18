@@ -32,6 +32,10 @@ Gaps we shipped with on purpose. Each entry says what is missing, why it matters
 
 - **A streamed turn drops the text the model writes before a tool call.** `stream_reply` in `crates/agent/src/react_loop/model_turn.rs` clears that text when the first tool call arrives (sending `AssistantReset` so the app retracts it) and ignores text after it, so the saved assistant message carrying the tool calls has no content. The blocking path keeps the provider's text. The retraction dates from the first streamed loop (`a436c9f5`); no test or ADR says history should lose the text. Keep it in `response.content` and retract only the display.
 
+## Memory (ADR 0035)
+
+- **Observations have no consolidation checkpoint yet.** #311 lists a consolidation checkpoint on each Observation record, but `observations` (`crates/common/migrations/20261018100000_observations.sql`) stores only the monotonic `sequence`, and `crates/agent/src/observations.rs` counts every record as unconsolidated because no dream runs. When the Dreamer lands (slice 4), add a new migration with a per-scope dream checkpoint (the last consolidated `sequence`) or a nullable `consolidated_by` column, and let `memory_search` tell consolidated records apart.
+
 ## Providers and auth
 
 - **Codex subscription calls ignore the output cap.** `openai/codex_responses.rs` never sends `max_tokens`, because the ChatGPT backend does not accept one, so Test connection on a ChatGPT/Codex profile is bounded only by its timeout. It costs subscription quota, not money. Send the cap if the backend starts accepting `max_output_tokens`.
