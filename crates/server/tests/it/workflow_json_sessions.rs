@@ -12,6 +12,7 @@ use std::{
     time::Duration,
 };
 
+use crate::support::text_of;
 use crate::support::{
     self,
     server::write_artifact,
@@ -40,23 +41,12 @@ struct Mock {
     reject_output: Arc<AtomicBool>,
 }
 
-fn content_of(message: &Value) -> String {
-    match &message["content"] {
-        Value::String(text) => text.clone(),
-        Value::Array(parts) => parts
-            .iter()
-            .filter_map(|part| part["text"].as_str())
-            .collect(),
-        _ => String::new(),
-    }
-}
-
 fn latest_user(messages: &[Value]) -> String {
     messages
         .iter()
         .rev()
         .find(|message| message["role"] == "user")
-        .map(content_of)
+        .map(text_of)
         .unwrap_or_default()
 }
 
@@ -127,7 +117,7 @@ async fn completion(State(mock): State<Mock>, Json(body): Json<Value>) -> String
     if !tools.is_empty() {
         if messages
             .iter()
-            .any(|message| message["role"] == "tool" && content_of(message).contains(EVIDENCE))
+            .any(|message| message["role"] == "tool" && text_of(message).contains(EVIDENCE))
         {
             let topic = user_json
                 .as_ref()
@@ -383,7 +373,7 @@ fn session_request(request: &Value, workflow_id: &str) -> bool {
         .flatten()
         .filter(|message| message["role"] == "user")
         .any(|message| {
-            serde_json::from_str::<Value>(&content_of(message))
+            serde_json::from_str::<Value>(&text_of(message))
                 .ok()
                 .is_some_and(|input| {
                     input["workflowId"] == workflow_id && input["nodeId"] == "session"
@@ -477,9 +467,9 @@ async fn workflow_sessions_map_typed_json_run_react_and_reject_invalid_output() 
             request["messages"].as_array().is_some_and(|messages| {
                 messages.iter().any(|message| {
                     message["role"] == "assistant" && message.get("tool_calls").is_some()
-                }) && messages.iter().any(|message| {
-                    message["role"] == "tool" && content_of(message).contains(EVIDENCE)
-                })
+                }) && messages
+                    .iter()
+                    .any(|message| message["role"] == "tool" && text_of(message).contains(EVIDENCE))
             })
         }),
         "provider did not receive the assistant tool call and read result"

@@ -14,6 +14,7 @@
 //! - a deleted profile keeps being used, or breaks background work, instead of falling back;
 //! - health still reports a separate background readiness.
 use crate::support;
+use crate::support::text_of;
 
 use std::{
     collections::HashMap,
@@ -66,17 +67,6 @@ impl Fixture {
             .filter(|(_, body)| system(body).contains("isolated workflow node"))
             .map(|(label, _)| label.clone())
             .collect()
-    }
-}
-
-fn text_of(message: &Value) -> String {
-    match &message["content"] {
-        Value::String(text) => text.clone(),
-        Value::Array(parts) => parts
-            .iter()
-            .filter_map(|part| part["text"].as_str())
-            .collect(),
-        _ => String::new(),
     }
 }
 

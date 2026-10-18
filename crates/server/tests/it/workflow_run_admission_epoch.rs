@@ -16,6 +16,7 @@
 //! - a missing agent fails with a generic validation error;
 //! - scheduled Runs start without an Epoch.
 use crate::support;
+use crate::support::text_of;
 use crate::support::{signed, signed::serve};
 
 use std::{
@@ -56,17 +57,6 @@ impl Mock {
             .filter(|(l, _)| l == label)
             .map(|(_, body)| body.clone())
             .collect()
-    }
-}
-
-fn text_of(message: &Value) -> String {
-    match &message["content"] {
-        Value::String(text) => text.clone(),
-        Value::Array(parts) => parts
-            .iter()
-            .filter_map(|part| part["text"].as_str())
-            .collect(),
-        _ => String::new(),
     }
 }
 

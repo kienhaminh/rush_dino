@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use reqwest::{Method, StatusCode};
 use serde_json::{json, Value};
 
+use crate::support::text_of;
 use crate::support::{
     project_evidence::wait_for_project_results, server::write_artifact, tool_llm::ToolHarness,
 };
@@ -26,17 +27,6 @@ const PINS: &str = "/api/pinned-instructions";
 const GLOBAL: &str = "Answer in Vietnamese.";
 const ATLAS: &str = "Atlas: run cargo fmt before every commit.";
 const BOREALIS: &str = "Borealis: never use unsafe blocks.";
-
-fn text_of(message: &Value) -> String {
-    match &message["content"] {
-        Value::String(text) => text.clone(),
-        Value::Array(parts) => parts
-            .iter()
-            .filter_map(|part| part["text"].as_str())
-            .collect(),
-        _ => String::new(),
-    }
-}
 
 /// Starts a run of `message` in `desktop`, for `project` when given, and waits for it.
 async fn run(h: &ToolHarness, message: &str, project: Option<&str>) {

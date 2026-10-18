@@ -1,18 +1,6 @@
 //! A two-node Workflow (part A, then part B) and the mock verifier's reply for it.
 use serde_json::{json, Value};
 
-pub fn text_of(message: &Value) -> String {
-    match &message["content"] {
-        Value::String(text) => text.clone(),
-        Value::Array(parts) => parts
-            .iter()
-            .filter_map(|part| part["text"].as_str())
-            .collect::<Vec<_>>()
-            .join(""),
-        _ => String::new(),
-    }
-}
-
 pub fn workflow_graph() -> Value {
     json!({
         "schemaVersion": 2,

@@ -23,6 +23,7 @@
 //! - kill-switch blocks count as cron failures;
 //! - auto-pause never triggers, triggers early, or resume keeps the counter.
 use crate::support;
+use crate::support::text_of;
 
 use std::{
     convert::Infallible,
@@ -80,18 +81,6 @@ struct CancelGuard(Arc<Mock>);
 impl Drop for CancelGuard {
     fn drop(&mut self) {
         self.0.cancelled.fetch_add(1, Ordering::SeqCst);
-    }
-}
-
-fn text_of(message: &Value) -> String {
-    match &message["content"] {
-        Value::String(text) => text.clone(),
-        Value::Array(parts) => parts
-            .iter()
-            .filter_map(|part| part["text"].as_str())
-            .collect::<Vec<_>>()
-            .join(""),
-        _ => String::new(),
     }
 }
 

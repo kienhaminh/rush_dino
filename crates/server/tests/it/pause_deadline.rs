@@ -33,7 +33,8 @@ use rushdino_common::{
 use serde_json::{json, Value};
 use support::{
     signed::{serve, Signed},
-    two_part_workflow::{text_of, verification, workflow_graph},
+    text_of,
+    two_part_workflow::{verification, workflow_graph},
 };
 
 const MODEL: &str = "gpt-6-astra";

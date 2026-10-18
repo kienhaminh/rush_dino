@@ -28,6 +28,18 @@ where
     value
 }
 
+/// The text of a provider request message: its string content or its text parts joined.
+pub fn text_of(message: &serde_json::Value) -> String {
+    match &message["content"] {
+        serde_json::Value::String(text) => text.clone(),
+        serde_json::Value::Array(parts) => parts
+            .iter()
+            .filter_map(|part| part["text"].as_str())
+            .collect(),
+        _ => String::new(),
+    }
+}
+
 pub fn is_runtime_context(message: &serde_json::Value) -> bool {
     let content = &message["content"];
     let text = content.as_str().or_else(|| {

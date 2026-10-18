@@ -16,6 +16,7 @@
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/memory_observations.json`.
 
+use crate::support::text_of;
 use crate::support::{
     mock_provider::{setup, Mock},
     server::write_artifact,
@@ -35,17 +36,6 @@ fn call(tool: &str, args: Value) -> String {
     format!("call {tool} {args}")
 }
 
-fn text(message: &Value) -> String {
-    match &message["content"] {
-        Value::String(text) => text.clone(),
-        Value::Array(parts) => parts
-            .iter()
-            .filter_map(|part| part["text"].as_str())
-            .collect(),
-        _ => String::new(),
-    }
-}
-
 /// The output of the last `tool` message the mock has seen.
 fn last_tool_result(mock: &Mock) -> String {
     mock.requests
@@ -59,7 +49,7 @@ fn last_tool_result(mock: &Mock) -> String {
                 .iter()
                 .rev()
                 .find(|message| message["role"] == "tool")
-                .map(text)
+                .map(text_of)
         })
         .unwrap_or_default()
 }
@@ -186,7 +176,7 @@ async fn memory_write_writes_no_memory_and_search_reads_observations() {
                 .iter()
                 .find(|message| message["role"] == "tool")
                 .filter(|_| messages[0].to_string().contains("You research."))
-                .map(text)
+                .map(text_of)
         })
         .collect();
     assert!(

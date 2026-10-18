@@ -26,6 +26,7 @@
 //! - the desktop path compacts again on every turn and rebinds its Epoch each time.
 //! - a storage failure publishes a compacted cursor or refreshed Epoch without the reply.
 use crate::support;
+use crate::support::text_of;
 use crate::support::{signed, signed::serve};
 
 use std::{
@@ -85,18 +86,6 @@ impl Mock {
             .filter(|(l, _)| l == label)
             .map(|(_, body)| body.clone())
             .collect()
-    }
-}
-
-fn text_of(message: &Value) -> String {
-    match &message["content"] {
-        Value::String(text) => text.clone(),
-        Value::Array(parts) => parts
-            .iter()
-            .filter_map(|part| part["text"].as_str())
-            .collect::<Vec<_>>()
-            .join(""),
-        _ => String::new(),
     }
 }
 

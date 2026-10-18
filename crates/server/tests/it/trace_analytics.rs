@@ -21,6 +21,7 @@
 //! Writes `trace_purposes.json`, `trace_prompt_breakdown.json`, and
 //! `trace_breakdown_unscaled.json` to `$CARGO_TARGET_TMPDIR`.
 use crate::support;
+use crate::support::text_of;
 use crate::support::{
     server::{open_db, wait_until, write_artifact},
     signed::serve,
@@ -72,18 +73,6 @@ impl Mock {
 
     fn served(&self) -> usize {
         self.requests.lock().unwrap().len()
-    }
-}
-
-fn text_of(message: &Value) -> String {
-    match &message["content"] {
-        Value::String(text) => text.clone(),
-        Value::Array(parts) => parts
-            .iter()
-            .filter_map(|part| part["text"].as_str())
-            .collect::<Vec<_>>()
-            .join(""),
-        _ => String::new(),
     }
 }
 
