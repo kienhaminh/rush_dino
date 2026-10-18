@@ -1,8 +1,9 @@
 # Studio: app do agent dựng, chạy trong RushDino
 
 Ngày: 2026-10-18. Trạng thái: **đã chấp nhận, đang triển khai; xem [ADR 0035](../adr/0035-studios-are-sandboxed-agent-built-apps.md)**.
-Slice 1, 2 và 3 đã có code (xem [Đã triển khai](#đã-triển-khai)); Project
-files qua bridge, macOS và export/import chưa có.
+Slice 1, 2, 3 và phần frame của slice 4 đã có code (xem
+[Đã triển khai](#đã-triển-khai)); Project files qua bridge, bridge trên macOS và
+export/import chưa có.
 
 ## Mục tiêu
 
@@ -46,6 +47,19 @@ agent sửa code thành revision mới.
 - **Web**: trang Studios (`/studios`) và trang Studio (`/studios/:id`) với
   `<iframe sandbox="allow-scripts">`, thẻ duyệt quyền, danh sách revision,
   rollback và xoá. Trang làm mới mỗi 4 giây để nạp revision mới.
+- **macOS**: trang Studios và trang Studio trong app native
+  ([`StudiosView`](../../macos/Sources/RushDinoMac/Views/StudiosView.swift)) có cùng
+  thẻ duyệt quyền, danh sách revision, rollback, xoá và làm mới 4 giây.
+  [`StudioFrame`](../../macos/Sources/RushDinoMac/Views/StudioFrame.swift) là
+  WKWebView với `WKWebsiteDataStore.nonPersistent()` và scheme
+  `rushdino-studio://<id>/<n>/<path>`. Scheme handler chỉ phục vụ đúng revision
+  của frame, lấy file qua route file đã ký và trả `x-rushdino-studio-csp` làm
+  `Content-Security-Policy` (thiếu policy thì `sandbox; default-src 'none'`).
+  Frame chỉ điều hướng trong revision đó và không mở cửa sổ mới.
+  `./scripts/build-and-run.sh studio-smoke` publish một Studio mẫu lên server
+  thật, approve domain của nó, mở trang Studio và kiểm tra từ bên trong frame:
+  script chạy, origin opaque, không storage/cookie, fetch tới `/api/*` và host
+  chưa duyệt bị CSP chặn; kết quả ở `dist/studio-smoke/`.
 - **Tool `studio`** cho agent: `list`, `get`, `read`, `publish`, `rollback`.
   Agent đọc được revision đang chờ duyệt của chính mình; approve/reject và xoá
   chỉ operator làm được. Tác giả ghi là `agent:<actor>`. Tool bị chặn trong
@@ -216,7 +230,7 @@ stateDiagram-v2
 2. **Authoring** (xong). Tool `studio`, revision, thẻ duyệt quyền, rollback, reload.
 3. **Bridge v1** (xong). Storage, `agent.send`, state, Studio actions và tool
    `studio_action` trong Studio session. Project files để sau.
-4. **macOS.** WKWebView với scheme handler và bridge giống web.
+4. **macOS.** WKWebView với scheme handler (xong); bridge trên macOS chưa có.
 5. **Network allowlist, session tools, export/import.**
 
 Ngoài phạm vi v1: marketplace, ký gói, nhiều người dùng cùng lúc, app chạy nền

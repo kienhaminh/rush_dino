@@ -351,6 +351,40 @@ public final class APIClient: Sendable {
         return try JSONDecoder().decode(AgentSummary.self, from: data)
     }
 
+    public func getStudios() async throws -> StudioListResponse {
+        try await get("/api/studios")
+    }
+
+    public func getStudio(_ id: String) async throws -> StudioDetail {
+        try await get("/api/studios/\(Self.pathSegment(id))")
+    }
+
+    /// `decision` is `approve` or `reject`.
+    public func decideStudioRevision(_ id: String, revision: Int, decision: String) async throws {
+        _ = try await send(
+            "POST", "/api/studios/\(Self.pathSegment(id))/revisions/\(revision)/decision",
+            body: .object(["decision": .string(decision)])
+        )
+    }
+
+    public func activateStudioRevision(_ id: String, revision: Int) async throws {
+        _ = try await send("POST", "/api/studios/\(Self.pathSegment(id))/revisions/\(revision)/activate", body: .object([:]))
+    }
+
+    public func deleteStudio(_ id: String) async throws {
+        _ = try await request("DELETE", "/api/studios/\(Self.pathSegment(id))", body: nil)
+    }
+
+    /// One file of a ready revision with the policy the frame must apply.
+    public func getStudioFile(_ address: StudioAddress) async throws -> StudioFile {
+        let (data, response) = try await exchange("GET", address.apiPath, body: nil)
+        return StudioFile(
+            bytes: data,
+            contentType: response.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream",
+            contentSecurityPolicy: response.value(forHTTPHeaderField: StudioFile.policyHeader)
+        )
+    }
+
     public static func pathSegment(_ value: String) -> String {
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-._~")
@@ -359,6 +393,12 @@ public final class APIClient: Sendable {
     }
 
     private func request(_ method: String, _ path: String, body: Data?, timeout: TimeInterval = 30) async throws -> Data {
+        try await exchange(method, path, body: body, timeout: timeout).0
+    }
+
+    private func exchange(
+        _ method: String, _ path: String, body: Data?, timeout: TimeInterval = 30
+    ) async throws -> (Data, HTTPURLResponse) {
         guard let url = URL(string: baseURL + path) else {
             throw APIError(message: "Invalid URL \(baseURL)\(path)")
         }
@@ -374,8 +414,9 @@ public final class APIClient: Sendable {
             forHTTPHeaderField: "Authorization"
         )
         let (data, response) = try await session.data(for: request)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard (200..<300).contains(status) else {
+        let http = response as? HTTPURLResponse
+        let status = http?.statusCode ?? 0
+        guard let http, (200..<300).contains(status) else {
             // Response bodies can contain provider, workspace, or user data;
             // only command errors and a refused workspace keep their message.
             let parsed = JSONValue.parse(data)
@@ -388,7 +429,7 @@ public final class APIClient: Sendable {
                 : "Server returned HTTP \(status)"
             throw APIError(message: message, statusCode: status, code: code)
         }
-        return data
+        return (data, http)
     }
 }
 
