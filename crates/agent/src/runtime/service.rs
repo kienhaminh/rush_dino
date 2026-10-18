@@ -198,31 +198,30 @@ impl AgentRuntime {
         RunStore::insert_run_in(conn, &assistant_record(run_id, p)).await
     }
 
-    /// Enters `run_id` in its lane; `source` is the one its caller inserted
-    /// the run with.
+    /// Enters `run_id` in its lane. `source` is the one its caller inserted
+    /// the run with; it decides the run's fate only when the row cannot be
+    /// read.
     pub async fn start_admitted_run(
         &self,
         run_id: &str,
         conversation_id: &str,
         source: Option<&str>,
     ) -> Result<(RunSnapshot, bool)> {
-        // Outside a lane, a run is failed, except a Project synthesis: it
-        // stays queued for the next dispatch pass.
-        let project_synthesis = source == Some(PROJECT_SYNTHESIS_SOURCE);
         // Lane changes and their run rows move together under the lanes lock,
         // so a session reset never lands between them.
         let mut lanes = self.lanes.lock().await;
-        if let Err(error) = self.store.get_run(run_id).await {
-            if !project_synthesis {
-                self.fail_unadmitted(run_id).await;
+        let run = match self.store.get_run(run_id).await {
+            Ok(run) => run,
+            Err(error) => {
+                // Outside a lane, a run is failed, except a Project synthesis:
+                // it stays queued for the next dispatch pass.
+                if source != Some(PROJECT_SYNTHESIS_SOURCE) {
+                    self.fail_unadmitted(run_id).await;
+                }
+                return Err(error);
             }
-            return Err(error);
-        }
-        let lane_id = if source == Some("command_task") {
-            format!("command-task:{run_id}")
-        } else {
-            conversation_id.to_owned()
         };
+        let lane_id = lane_id(run.source.as_deref(), conversation_id, run_id);
         let (start_now, queue_position) = enqueue_run(&mut lanes, &lane_id, run_id);
         let next = if start_now {
             self.mark_running(run_id, "Run entered active execution.")
@@ -258,7 +257,7 @@ impl AgentRuntime {
                         lanes.remove(&lane_id);
                     }
                 }
-                if !project_synthesis {
+                if !run.is_project_synthesis() {
                     self.fail_unadmitted(run_id).await;
                 }
                 return Err(error);
@@ -528,11 +527,7 @@ impl AgentRuntime {
             return Ok(None);
         };
 
-        let lane_id = if current.source.as_deref() == Some("command_task") {
-            format!("command-task:{run_id}")
-        } else {
-            conversation_id.to_owned()
-        };
+        let lane_id = lane_id(current.source.as_deref(), conversation_id, run_id);
         let next_run = self.advance_lane(&lane_id, run_id).await?;
         self.notify_run(run_id).await;
         Ok(next_run)
@@ -549,11 +544,7 @@ impl AgentRuntime {
 
         if snapshot.state == RunState::Queued {
             let removed = if let Some(conversation_id) = snapshot.conversation_id.as_deref() {
-                let lane_id = if snapshot.source.as_deref() == Some("command_task") {
-                    format!("command-task:{run_id}")
-                } else {
-                    conversation_id.to_owned()
-                };
+                let lane_id = lane_id(snapshot.source.as_deref(), conversation_id, run_id);
                 self.remove_queued_run(&lane_id, run_id).await?
             } else {
                 false
@@ -884,6 +875,15 @@ fn enqueue_run(
     }
     lane.queue.push_back(run_id.to_owned());
     (false, lane.queue.len())
+}
+
+/// The lane a run enters: its own for a command task, else its conversation's.
+fn lane_id(source: Option<&str>, conversation_id: &str, run_id: &str) -> String {
+    if source == Some("command_task") {
+        format!("command-task:{run_id}")
+    } else {
+        conversation_id.to_owned()
+    }
 }
 
 fn row_missing(error: &rushdino_common::AppError) -> bool {
