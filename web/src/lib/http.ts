@@ -19,22 +19,18 @@ export async function request<T>(
   path: string,
   { method = "GET", body, text: raw, signal }: RequestOptions = {},
 ): Promise<T> {
+  const sent =
+    raw !== undefined
+      ? { type: "text/plain; charset=utf-8", data: raw }
+      : body !== undefined
+        ? { type: "application/json", data: JSON.stringify(body) }
+        : undefined;
   const response = await fetch(path, {
     method,
     signal,
     cache: "no-store",
-    headers:
-      raw !== undefined
-        ? { "Content-Type": "text/plain; charset=utf-8" }
-        : body === undefined
-          ? undefined
-          : { "Content-Type": "application/json" },
-    body:
-      raw !== undefined
-        ? raw
-        : body === undefined
-          ? undefined
-          : JSON.stringify(body),
+    headers: sent && { "Content-Type": sent.type },
+    body: sent?.data,
   });
   const text = await response.text();
   let data: unknown;
