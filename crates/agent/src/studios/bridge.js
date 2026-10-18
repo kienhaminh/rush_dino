@@ -1,0 +1,88 @@
+// RushDino Studio bridge v1 (ADR 0035). Served at `rushdino-bridge.js` beside
+// every Studio revision; load it with <script src="rushdino-bridge.js">.
+(() => {
+  "use strict";
+  const PROTOCOL = 1;
+  const pending = new Map();
+  const handlers = new Map();
+  const listeners = new Set();
+  let next = 0;
+
+  function request(method, params) {
+    const id = ++next;
+    return new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject });
+      window.parent.postMessage(
+        { rushdinoStudio: PROTOCOL, id, method, params: params ?? {} },
+        "*",
+      );
+    });
+  }
+
+  async function runAction(call) {
+    const handler = handlers.get(call.name);
+    try {
+      if (!handler) throw new Error(`no handler for action ${call.name}`);
+      const result = await handler(call.input);
+      await request("actions.result", {
+        callId: call.callId,
+        ok: true,
+        result: result === undefined ? null : result,
+      });
+    } catch (error) {
+      await request("actions.result", {
+        callId: call.callId,
+        ok: false,
+        error: String((error && error.message) || error),
+      }).catch(() => {});
+    }
+  }
+
+  window.addEventListener("message", (event) => {
+    if (event.source !== window.parent) return;
+    const message = event.data;
+    if (!message || message.rushdinoStudio !== PROTOCOL) return;
+    if (typeof message.re === "number") {
+      const waiter = pending.get(message.re);
+      if (!waiter) return;
+      pending.delete(message.re);
+      if (message.ok) waiter.resolve(message.result);
+      else waiter.reject(new Error(String(message.error)));
+    } else if (message.event === "action") {
+      void runAction(message.data);
+    } else if (message.event === "agent.message") {
+      for (const listener of listeners) listener(message.data);
+    }
+  });
+
+  const ready = request("bridge.ready");
+
+  window.rushdino = Object.freeze({
+    studio: Object.freeze({
+      /** Resolves with {studio, revision, permissions, actions, projectId}. */
+      ready: () => ready,
+      storage: Object.freeze({
+        get: (key) => request("storage.get", { key }),
+        /** `null` or `undefined` removes the key. */
+        set: (key, value) =>
+          request("storage.set", { key, value: value === undefined ? null : value }),
+        list: () => request("storage.list"),
+      }),
+      state: Object.freeze({
+        publish: (summary) => request("state.publish", { summary }),
+      }),
+      agent: Object.freeze({
+        send: (text) => request("agent.send", { text }),
+        onMessage: (listener) => {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+      }),
+      actions: Object.freeze({
+        handle: (name, handler) => {
+          handlers.set(name, handler);
+        },
+      }),
+    }),
+  });
+})();

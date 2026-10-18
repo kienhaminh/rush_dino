@@ -115,15 +115,25 @@ impl Tool for StudioTool {
         "Build and change Studios: small web apps (HTML, JS, CSS) that run sandboxed inside \
          RushDino for the operator to work in. A bundle needs `studio.json` \
          {\"schema\": 1, \"name\", \"description\"?, \"entry\": \"index.html\", \"permissions\": \
-         {\"network\": [\"cdn.example.com\"]}} and the entry file. Apps cannot call RushDino or \
-         any host outside `permissions.network`; load libraries from an allowed host or inline \
-         them. Actions: `list`; `get` {studio} returns the Studio, its revisions and the latest \
-         file paths; `read` {studio, path, revision?} returns one file; `publish` {studio, \
-         files?: {path: text}, delete?: [path]} creates the next revision from the latest one \
-         plus your changes (a new id creates the Studio); `rollback` {studio, revision} makes an \
-         earlier ready revision live. Code changes go live at once; a revision that adds network \
-         hosts waits for the operator's approval. Ids use lowercase letters, digits and dashes; \
-         paths are relative, without hidden segments."
+         {\"network\": [\"cdn.example.com\"], \"storage\": bool, \"agent\": bool}, \"actions\"?: \
+         [{\"name\", \"description\"?, \"input\"?: object JSON Schema}]} and the entry file. Apps \
+         cannot call RushDino or any host outside `permissions.network`; load libraries from an \
+         allowed host or inline them. The app reaches RushDino only through the bridge: add \
+         <script src=\"rushdino-bridge.js\"></script> (served for you) and use \
+         `rushdino.studio`: `ready()`; `storage.get(key)`, `storage.set(key, value)` (null \
+         removes), `storage.list()` with `storage: true` (keys are letters, digits, '.', '_', \
+         '-'; 512 KiB per value, 8 MiB in all); `state.publish(summary)` (JSON up to 16 KiB that \
+         agents read with `studio_action`); `agent.send(text)` and `agent.onMessage(fn)` with \
+         `agent: true`; `actions.handle(name, async input => result)` for each declared action, \
+         which agents call with `studio_action`. Keep app state in storage: the app reloads on \
+         every new revision. Actions: `list`; `get` {studio} returns the Studio, its revisions \
+         and the latest file paths; `read` {studio, path, revision?} returns one file; `publish` \
+         {studio, files?: {path: text}, delete?: [path]} creates the next revision from the \
+         latest one plus your changes (a new id creates the Studio); `rollback` {studio, \
+         revision} makes an earlier ready revision live. Code changes go live at once; a \
+         revision that adds network hosts, storage or agent waits for the operator's approval. \
+         Ids use lowercase letters, digits and dashes; paths are relative, without hidden \
+         segments."
     }
 
     fn parameters(&self) -> Value {
