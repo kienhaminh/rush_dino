@@ -55,6 +55,13 @@ Gaps we shipped with on purpose. Each entry says what is missing, why it matters
 - **Auto adds up to two seconds to each Main chat message.** Jev's tier choice was checked on four messages with the real API (greetings to `fast`/`low`, hard tasks to `deep`/`high`); how it splits the middle between `balanced` and the ends is unmeasured. Add cases to `jev_calibration::jev_routes_easy_and_hard_messages_to_different_tiers` and read `jev_routing.json`.
 - **The missing-key warning is untested in the app.** `hasTypeSafeKey` is compiled but no test or smoke step asserts the picker or the panel text.
 
+## Studios (ADR 0035)
+
+- **Runs in a Project-bound Studio session skip PM and team selection.** `admit_assistant_run` admits source `studio` conversations directly in Project scope, so they get the Project's tools and profile but not ADR 0026 teammates. Route them through the Project's PM once a Studio session can carry a mission.
+- **The bridge has no Project files.** `files.read/write/list` and `permissions.projectFiles` are not accepted yet; agents reach Project files only through their own tools. Add them over the Library's managed folder with the same widening rule.
+- **Action calls reach the page by polling.** The open page claims calls every second; a page that vanishes without saying so (killed tab) counts as open for 75 seconds, because background tabs only run timers about once a minute. Move delivery to the runtime WebSocket when the web app subscribes to it.
+- **Runs do not record the Studio revision** they ran against, so a session's history cannot say which app version the agent saw.
+
 ## Agent runs
 
 - **A streamed turn drops the text the model writes before a tool call.** `stream_reply` in `crates/agent/src/react_loop/model_turn.rs` clears that text when the first tool call arrives (sending `AssistantReset` so the app retracts it) and ignores text after it, so the saved assistant message carrying the tool calls has no content. The blocking path keeps the provider's text. The retraction dates from the first streamed loop (`a436c9f5`); no test or ADR says history should lose the text. Keep it in `response.content` and retract only the display.
@@ -160,6 +167,7 @@ adapters currently support Claude Code and Pi; other CLIs require an adapter.
 - **Browser coverage of the frame lives in the bridge smoke.** `web/scripts/smoke-studios.mjs` (slice 3) drives a real iframe; slice 1 and 2 have unit, gateway and integration tests only.
 - **Older ready revisions fall out of the Studio page.** Detail returns the latest 50 revisions plus those awaiting approval and the active one; an older ready revision is still reachable through the `studio` tool's `rollback` but has no "Use this revision" button. Page older revisions if Studios grow that long.
 - **Nothing tests that Studio files are removed outside the write lock.** `remove_trash` runs after each commit in `crates/agent/src/studios`; moving it back inside the transaction passes every test. Add a timing check if deletes of large Studios start blocking writers.
+- **Studio action polls without `host` share one legacy host.** Pages loaded before host ids existed keep working across a server upgrade by sharing `legacy-page`, which is never remembered as closed, so a poll in flight when such a page closes can still reopen it. Make `host` required once no such page can still be open.
 - **Small cleanups.** `status` is a `String` rather than an enum, `content_type` is duplicated between the store and the route, test helpers duplicate `manifest()`, and the Studio integration test imports fixtures from `web_host`.
 
 ## Server API

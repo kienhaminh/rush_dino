@@ -241,6 +241,7 @@ final class AppStore {
     @ObservationIgnored var needsDiskRescan = false
     let tokenAnalytics = TokenAnalytics()
     let experiments = Experiments()
+    let studios = Studios()
 
     var projects: [ProjectSummary] = []
     var selectedProjectID: String?
@@ -453,6 +454,10 @@ final class AppStore {
             return
         }
         if destination == .automations { return }
+        if destination == .studios {
+            studios.close()
+            return
+        }
         if destination == .chat {
             selectConversation(id: Self.defaultDesktopConversationID, navigate: false)
             if !isSending { Task { await reloadHistory() } }

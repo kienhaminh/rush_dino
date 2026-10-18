@@ -184,6 +184,30 @@ async fn rollback_activates_an_earlier_ready_revision() {
 }
 
 #[tokio::test]
+async fn detail_reports_the_active_revisions_own_permissions() {
+    let (_home, store) = store().await;
+    for network in [&[][..], &["cdn.example.com"][..]] {
+        store
+            .publish(publish(
+                "music",
+                files(&[("studio.json", &manifest(network)), ("index.html", "x")]),
+            ))
+            .await
+            .unwrap();
+    }
+    store
+        .decide("music", 2, Decision::Approve, "operator")
+        .await
+        .unwrap();
+    let active = store.detail("music").await.unwrap().active_permissions;
+    assert_eq!(active.unwrap().network, ["cdn.example.com"]);
+    store.activate("music", 1).await.unwrap();
+    let detail = store.detail("music").await.unwrap();
+    assert!(detail.active_permissions.unwrap().network.is_empty());
+    assert_eq!(detail.approved_permissions.network, ["cdn.example.com"]);
+}
+
+#[tokio::test]
 async fn invalid_bundles_are_refused_without_a_revision() {
     let (home, store) = store().await;
     let entry = || ("studio.json".to_owned(), manifest(&[]));
@@ -385,6 +409,30 @@ async fn bundle_reads_any_revision_for_authoring() {
     assert!(!first.files.contains_key("app.js"));
     assert!(store.bundle("music", Some(9)).await.is_err());
     assert!(store.bundle("other", None).await.is_err());
+}
+
+#[tokio::test]
+async fn every_ready_revision_serves_the_bridge_sdk_with_its_policy() {
+    let (_home, store) = store().await;
+    store
+        .publish(publish(
+            "music",
+            files(&[("studio.json", &manifest(&[])), ("index.html", "x")]),
+        ))
+        .await
+        .unwrap();
+    let sdk = store.file("music", 1, BRIDGE_FILE).await.unwrap();
+    let text = String::from_utf8(sdk.bytes).unwrap();
+    assert!(text.contains("rushdinoStudio"), "{text}");
+    assert!(sdk
+        .content_security_policy
+        .starts_with("sandbox allow-scripts;"));
+    assert!(store.file("music", 2, BRIDGE_FILE).await.is_err());
+
+    let shadowed = store
+        .publish(publish("music", files(&[(BRIDGE_FILE, "evil()")])))
+        .await;
+    assert!(shadowed.is_err(), "a bundle cannot replace the bridge SDK");
 }
 
 #[tokio::test]

@@ -52,6 +52,7 @@ use crate::{
         spawn_agent::SpawnAgentTool,
         spec::SpecTool,
         studio::StudioTool,
+        studio_action::StudioActionTool,
         task::TaskTool,
         web_fetch::WebFetchTool,
         web_search::WebSearchTool,
@@ -104,6 +105,7 @@ pub struct EngineDeps {
     pub turn_ctx: AgentTurnCtx,
     pub project_team: Arc<crate::project_team::ProjectTeam>,
     pub project_requests: Arc<crate::project_requests::ProjectRequests>,
+    pub studio_actions: Arc<crate::studios::actions::StudioActionGate>,
 }
 
 pub fn build_engine_deps(
@@ -157,6 +159,8 @@ pub fn build_engine_deps(
         SkillManager::new(home_dir.join("skills")).with_disabled(capabilities.disabled_skills),
     );
     let cron_manager = Arc::new(CronManager::new(pool.clone()));
+    let studio_actions = Arc::new(crate::studios::actions::StudioActionGate::default());
+    let studio_actions_c = studio_actions.clone();
     let task_memory = Arc::new(AgentTaskMemory::new(home_dir.clone()));
     let message_notify = runtime.inbox_notify();
     let message_store = Arc::new(AgentMessageStore::with_notify(
@@ -286,6 +290,10 @@ pub fn build_engine_deps(
             (*pool_c).clone(),
             home_c.clone(),
         )));
+        r.register(StudioActionTool::new(
+            crate::studios::StudioStore::new((*pool_c).clone(), home_c.clone()),
+            studio_actions_c,
+        ));
         r.register(MemorySearchTool::new(memory_c.clone(), jev_c));
         r.register(MemoryWriteTool::new(memory_c, graph_c.clone()));
         r.register(WorkflowTool::new(system_broker_c.clone()));
@@ -408,5 +416,6 @@ pub fn build_engine_deps(
         turn_ctx: turn_out.expect("session context built"),
         project_team,
         project_requests,
+        studio_actions,
     })
 }
