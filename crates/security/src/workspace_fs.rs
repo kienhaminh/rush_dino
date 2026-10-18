@@ -181,6 +181,42 @@ impl WorkspaceRoot {
         Self::open_checked(root, protected_dirs, false)
     }
 
+    /// Opens the runtime-owned folder `parts` below the trusted `base`, one
+    /// name at a time from `base`'s descriptor without following links, so
+    /// no link can be swapped in between a check and the open. Missing
+    /// folders are created when `create` is set, a racing creator included;
+    /// otherwise a missing folder is `None`.
+    pub fn open_below(base: &Path, parts: &[&str], create: bool) -> FsResult<Option<Self>> {
+        let mut dir = rustix::fs::open(base, dir_flags(), Mode::empty())
+            .map_err(|_| FsError::NotFound("the base folder is not a directory".into()))?;
+        let mut path = base.to_path_buf();
+        for &part in parts {
+            if part.is_empty() || part == "." || part == ".." || part.contains('/') {
+                return Err(FsError::Invalid(format!("{part:?} is not a folder name")));
+            }
+            let opened = match rustix::fs::openat(&dir, part, dir_flags(), Mode::empty()) {
+                Err(Errno::NOENT) if create => {
+                    match rustix::fs::mkdirat(&dir, part, Mode::from_raw_mode(0o755)) {
+                        Ok(()) | Err(Errno::EXIST) => {}
+                        Err(errno) => return Err(errno.into()),
+                    }
+                    rustix::fs::openat(&dir, part, dir_flags(), Mode::empty())
+                }
+                Err(Errno::NOENT) => return Ok(None),
+                opened => opened,
+            };
+            dir = opened.map_err(|errno| Self::explain(&dir, part, errno, "a folder"))?;
+            path.push(part);
+        }
+        let identity = Identity::of(&rustix::fs::fstat(&dir)?);
+        Ok(Some(Self {
+            fd: dir,
+            path,
+            identity,
+            protected: Vec::new(),
+        }))
+    }
+
     fn open_checked(
         root: &Path,
         protected_dirs: &[PathBuf],
@@ -605,3 +641,7 @@ fn file_lock(key: LockKey) -> Arc<Mutex<()>> {
     locks.retain(|_, lock| Arc::strong_count(lock) > 1);
     locks.entry(key).or_default().clone()
 }
+
+#[cfg(test)]
+#[path = "workspace_fs_tests.rs"]
+mod tests;
