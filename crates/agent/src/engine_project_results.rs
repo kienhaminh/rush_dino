@@ -127,7 +127,7 @@ impl crate::engine::AgentEngine {
                     model,
                     fallback_profile_id: choice.profile_id.as_deref(),
                     origin: RunOriginMetadata {
-                        source: Some("project_synthesis".into()),
+                        source: Some(crate::runtime::PROJECT_SYNTHESIS_SOURCE.into()),
                     },
                     parent_session_id: None,
                     parent_run_id: Some(&project_run),
