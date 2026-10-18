@@ -4,7 +4,7 @@
 #   scripts/worktree/gc.sh [--into <ref>] [--dry-run] [--delete-branches]
 #
 # Dirty, unmerged and server-owned worktrees are left alone. --into defaults to the main
-# checkout's HEAD. --delete-branches also deletes each merged branch with `git branch -d`.
+# checkout's HEAD. --delete-branches also deletes each merged branch.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 

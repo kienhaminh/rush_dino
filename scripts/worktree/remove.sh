@@ -4,8 +4,8 @@
 #   scripts/worktree/remove.sh <name|branch> [--force] [--delete-branch] [--into <ref>]
 #
 # Refuses a worktree with uncommitted or untracked changes unless --force, and a server
-# environment always (use `rushdino env rm`). --delete-branch uses `git branch -d`, so it refuses
-# a branch not merged into --into (default: the main checkout's HEAD) before removing anything.
+# environment always (use `rushdino env rm`). --delete-branch deletes the branch only when it is
+# merged into --into (default: the main checkout's HEAD), and refuses before removing anything.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -27,6 +27,7 @@ if ((!force)) && is_dirty "$path"; then
   die "$path has uncommitted changes; commit them or pass --force"
 fi
 branch="$(git -C "$path" symbolic-ref --quiet --short HEAD || true)"
+head="$(git -C "$path" rev-parse HEAD)"
 if ((delete_branch)); then
   [[ -n "$branch" ]] || die "$path has a detached HEAD; no branch to delete"
   into="$(resolve_into "$root" "$into")"
@@ -37,5 +38,8 @@ git -C "$root" worktree remove --force "$path"
 git -C "$root" worktree prune
 log "removed $path"
 if ((delete_branch)); then
-  git -C "$root" branch -d "$branch" >&2
+  # Like `git branch -d`, but checked against --into rather than the main checkout's HEAD; the
+  # old value guards against the branch moving since the check.
+  git -C "$root" update-ref -d "refs/heads/$branch" "$head"
+  log "deleted branch $branch (was ${head:0:9})"
 fi

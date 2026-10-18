@@ -212,6 +212,12 @@ fn start_runs_a_launch_configuration_in_the_worktree_on_a_free_port() {
                     "env": {"GREETING": "hi"}
                 },
                 {
+                    "name": "hardcoded",
+                    "runtimeExecutable": "sh",
+                    "runtimeArgs": ["-c", format!("echo {busy_port} > hardcoded.txt")],
+                    "port": busy_port
+                },
+                {
                     "name": "fixed",
                     "runtimeExecutable": "sh",
                     "runtimeArgs": ["-c", "true"],
@@ -238,6 +244,13 @@ fn start_runs_a_launch_configuration_in_the_worktree_on_a_free_port() {
         !fixed.status.success(),
         "autoPort false refuses a busy port"
     );
+    let hardcoded = repo.run(&root, "start.sh", &["hardcoded", "--worktree", &path_text]);
+    assert!(
+        !hardcoded.status.success(),
+        "a hard-coded busy port is refused"
+    );
+    assert!(String::from_utf8_lossy(&hardcoded.stderr).contains("PORT"));
+    assert!(!path.join("hardcoded.txt").exists(), "nothing ran");
     let missing = repo.run(&root, "start.sh", &["nope", "--worktree", &path_text]);
     assert!(!missing.status.success());
     drop(busy);
@@ -339,6 +352,23 @@ fn remove_and_gc_only_touch_clean_script_worktrees_and_keep_branches() {
             &["branch", "--format=%(refname:short)", "--list", "feat/open"]
         ),
         "feat/open"
+    );
+
+    let side = repo.create("feat/side");
+    repo.commit_in(&side, "side.txt");
+    repo.git(&repo.root, &["branch", "integration", "feat/side"]);
+    repo.ok(
+        "remove.sh",
+        &["feat/side", "--delete-branch", "--into", "integration"],
+    );
+    assert!(!side.exists());
+    assert_eq!(
+        repo.git(
+            &repo.root,
+            &["branch", "--format=%(refname:short)", "--list", "feat/side"]
+        ),
+        "",
+        "merged into --into, even though the main checkout's HEAD lacks it"
     );
 
     repo.ok("remove.sh", &["feat-dirty", "--force"]);

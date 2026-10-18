@@ -4,8 +4,8 @@
 #   scripts/worktree/start.sh <configuration> [--worktree <path>]
 #
 # Reads launch.json from the worktree, else from the main checkout. PORT is the configuration's
-# port; when that port is busy, a free one is used unless "autoPort" is false. A command with a
-# port in its arguments ignores PORT. The worktree defaults to the current checkout.
+# port; when that port is busy, a free one is used unless "autoPort" is false or the port is
+# written into runtimeArgs, which would ignore PORT. The worktree defaults to the current checkout.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -52,6 +52,8 @@ port = int(config.get("port", 3000))
 if not free(port):
     if config.get("autoPort") is False:
         sys.exit(f"worktree: port {port} is busy and {name!r} sets autoPort false")
+    if any(str(port) in str(arg) for arg in config.get("runtimeArgs", [])):
+        sys.exit(f"worktree: port {port} is busy and {name!r} hard-codes it; read $PORT instead")
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
