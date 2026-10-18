@@ -513,6 +513,21 @@ async fn delete_cleanup_never_removes_files_of_a_live_studio() {
     std::fs::rename(studios.join("music"), studios.join(".deleted-music")).unwrap();
     assert_eq!(store.bundle("music", None).await.unwrap().revision, 1);
 
+    // A delete retried after one that stopped before its commit keeps the
+    // files recoverable until it commits.
+    std::fs::rename(studios.join("music"), studios.join(".deleted-music")).unwrap();
+    store.delete_row("music").await.unwrap();
+    assert!(studios
+        .join(".deleted-music/revisions/1/index.html")
+        .is_file());
+    store
+        .publish(publish(
+            "music",
+            files(&[("studio.json", &manifest(&[])), ("index.html", "new")]),
+        ))
+        .await
+        .unwrap();
+
     // A delete that finds an earlier delete's files aside still removes all.
     std::fs::create_dir_all(studios.join(".deleted-music/revisions/9")).unwrap();
     store.delete("music").await.unwrap();

@@ -601,9 +601,11 @@ impl StudioStore {
         if deleted == 0 {
             return Err(not_found(id));
         }
-        // An earlier delete of this id may have left its files aside; with
-        // the row gone they go to the trash.
-        let trash = self.settle_aside(id, false).await?;
+        // An earlier delete of this id may have left its files aside. Until
+        // this delete commits the row still counts as live, so files missing
+        // from the Studio directory come back and move aside again below; a
+        // rollback then leaves them recoverable.
+        let trash = self.settle_aside(id, true).await?;
         let dir = self.studio_dir(id);
         if dir.exists() {
             tokio::fs::rename(&dir, self.deleted_dir(id)).await?;
