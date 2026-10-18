@@ -17,11 +17,11 @@ use rushdino_supervisor::channel::CHANNEL_FD;
 
 const READ_CHUNK: usize = 64 * 1024;
 
-/// `drain DIR MAX`: copies a domain's stdout (fd 3) and stderr (fd 4) into
-/// `DIR/stdout` and `DIR/stderr` up to MAX bytes in total. The stream that
-/// crosses the bound is closed and `DIR/truncated` marks it; `DIR/drained`
-/// marks that both streams reached end of file. It holds no authority and
-/// outlives a Supervisor that dies.
+/// `drain DIR MAX [keep]`: copies a domain's stdout (fd 3) and stderr (fd 4)
+/// into `DIR/stdout` and `DIR/stderr` up to MAX bytes in total. The stream
+/// that crosses the bound is closed, or with `keep` read and discarded, and
+/// `DIR/truncated` marks it; `DIR/drained` marks that both streams reached
+/// end of file. It holds no authority and outlives a Supervisor that dies.
 pub fn drain(args: &[String]) -> i32 {
     let (Some(dir), Some(max)) = (
         args.first(),
@@ -29,6 +29,7 @@ pub fn drain(args: &[String]) -> i32 {
     ) else {
         return 2;
     };
+    let keep = args.get(2).is_some_and(|mode| mode == "keep");
     // SAFETY: ignoring SIGPIPE/SIGHUP keeps the copy running without a terminal.
     unsafe {
         libc::signal(libc::SIGPIPE, libc::SIG_IGN);
@@ -45,7 +46,7 @@ pub fn drain(args: &[String]) -> i32 {
                 let pipe = unsafe { File::from_raw_fd(fd) };
                 let file = OpenOptions::new().append(true).open(dir.join(name));
                 if let Ok(file) = file {
-                    copy_bounded(pipe, file, &total, max, &dir);
+                    copy_bounded(pipe, file, &total, max, &dir, keep);
                 }
             })
         })
@@ -57,7 +58,14 @@ pub fn drain(args: &[String]) -> i32 {
     0
 }
 
-fn copy_bounded(mut pipe: File, mut file: File, total: &AtomicU64, max: u64, dir: &Path) {
+fn copy_bounded(
+    mut pipe: File,
+    mut file: File,
+    total: &AtomicU64,
+    max: u64,
+    dir: &Path,
+    keep: bool,
+) {
     let mut buffer = vec![0u8; READ_CHUNK];
     loop {
         let n = match pipe.read(&mut buffer) {
@@ -70,8 +78,12 @@ fn copy_bounded(mut pipe: File, mut file: File, total: &AtomicU64, max: u64, dir
             let _ = file.write_all(&buffer[..usize::try_from(room).expect("chunk")]);
         }
         if room < n {
-            let _ = File::create(dir.join("truncated"));
-            break;
+            if !dir.join("truncated").exists() {
+                let _ = File::create(dir.join("truncated"));
+            }
+            if !keep {
+                break;
+            }
         }
     }
     let _ = file.sync_all();
