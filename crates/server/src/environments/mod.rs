@@ -499,6 +499,7 @@ impl EnvironmentService {
             git::exclude_worktrees(&repository).await?;
             std::fs::create_dir_all(worktree.parent().unwrap_or(&repository))?;
             git::add_worktree(&repository, &worktree, &branch, &base_commit).await?;
+            git::copy_included(&repository, &worktree).await?;
             std::fs::create_dir_all(self.dir(&id))?;
             match (&spec.data, &record.data_ref, &admin) {
                 (DataSpec::SqliteCopy { source }, _, _) => {
@@ -515,6 +516,35 @@ impl EnvironmentService {
             }
             let data = data_vars(&record, &spec.data, admin.as_ref().map(|(_, admin)| admin));
             let log = process::log_path(&self.dir(&id), "setup");
+            let hook = worktree.join(git::SETUP_HOOK);
+            if hook.exists() {
+                use std::os::unix::fs::PermissionsExt;
+                if hook.metadata()?.permissions().mode() & 0o111 == 0 {
+                    return Err(AppError::Validation(format!(
+                        "{} is not executable",
+                        git::SETUP_HOOK
+                    )));
+                }
+                let mut env = self.environment_vars(&record, &data, None);
+                env.push((
+                    "RUSHDINO_WORKTREE".to_owned(),
+                    worktree.display().to_string(),
+                ));
+                env.push((
+                    "RUSHDINO_WORKTREE_SOURCE".to_owned(),
+                    repository.display().to_string(),
+                ));
+                process::run_to_end(
+                    process::Launch {
+                        run: &format!("./{}", git::SETUP_HOOK),
+                        worktree: &worktree,
+                        log: &log,
+                        env,
+                    },
+                    spec.setup_timeout,
+                )
+                .await?;
+            }
             // Seed runs once, after setup installed what it needs; `start` does not repeat it.
             for run in spec.setup.iter().chain(&spec.seed) {
                 process::run_to_end(

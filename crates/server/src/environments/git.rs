@@ -1,13 +1,20 @@
 //! Git worktrees for environments, created inside the project folder.
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    process::Stdio,
+};
 
-use tokio::process::Command;
+use tokio::{io::AsyncWriteExt, process::Command};
 
 use rushdino_common::{AppError, Result};
 
 /// Worktrees live here, relative to the repository root; the path is excluded from Git status.
 pub(crate) const WORKTREES_DIR: &str = ".rushdino/worktrees";
 const EXCLUDE_LINE: &str = "/.rushdino/worktrees/";
+/// Gitignored files to copy into a new worktree, one pattern per line, as Claude Code reads it.
+const INCLUDE_FILE: &str = ".worktreeinclude";
+/// Run from a new worktree, as committed there, before `[setup] run`.
+pub(crate) const SETUP_HOOK: &str = ".rushdino/hooks/worktree-setup";
 
 async fn git(dir: &Path, args: &[&str]) -> Result<String> {
     let output = Command::new("git")
@@ -112,6 +119,72 @@ pub(crate) async fn add_worktree(
         &["worktree", "add", "--quiet", "-b", branch, path, commit],
     )
     .await?;
+    Ok(())
+}
+
+/// Copies the files that match the root's `.worktreeinclude` and are gitignored into `path`, as
+/// `scripts/worktree/create.sh` does. Untracked files of sibling worktrees are never listed:
+/// `ls-files` does not descend into another worktree.
+pub(crate) async fn copy_included(root: &Path, path: &Path) -> Result<()> {
+    if !root.join(INCLUDE_FILE).is_file() {
+        return Ok(());
+    }
+    let matched = git(
+        root,
+        &[
+            "ls-files",
+            "-z",
+            "--others",
+            "--ignored",
+            &format!("--exclude-from={INCLUDE_FILE}"),
+        ],
+    )
+    .await?;
+    let matched: Vec<&str> = matched.split('\0').filter(|f| !f.is_empty()).collect();
+    if matched.is_empty() {
+        return Ok(());
+    }
+    // `check-ignore` exits 1 when none of the paths is ignored.
+    let mut child = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["check-ignore", "-z", "--stdin"])
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| AppError::Agent(format!("cannot run git: {error}")))?;
+    let mut input = matched.join("\0");
+    input.push('\0');
+    // Written beside the read, so a large listing cannot fill both pipes.
+    let writer = child
+        .stdin
+        .take()
+        .map(|mut stdin| tokio::spawn(async move { stdin.write_all(input.as_bytes()).await }));
+    let output = child.wait_with_output().await?;
+    if !matches!(output.status.code(), Some(0 | 1)) {
+        return Err(AppError::Validation(format!(
+            "git check-ignore failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )));
+    }
+    if let Some(writer) = writer {
+        writer
+            .await
+            .map_err(|error| AppError::Agent(format!("git check-ignore input: {error}")))??;
+    }
+    for file in String::from_utf8_lossy(&output.stdout)
+        .split('\0')
+        .filter(|f| !f.is_empty())
+    {
+        let target = path.join(file);
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::copy(root.join(file), &target)
+            .map_err(|error| AppError::Validation(format!("cannot copy {file}: {error}")))?;
+    }
     Ok(())
 }
 
