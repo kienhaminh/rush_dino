@@ -203,7 +203,11 @@ async fn studio_bridge_reaches_storage_state_actions_and_the_session() {
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "host ids are checked");
     let (status, _) = h.api.call(Method::GET, &actions, None).await;
-    assert_eq!(status, StatusCode::OK, "pages from before host ids still poll");
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "pages from before host ids still poll"
+    );
     let (status, _) = h.api.call(Method::DELETE, &actions, None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     // Pages without host ids share one host, so a closed one may poll again.

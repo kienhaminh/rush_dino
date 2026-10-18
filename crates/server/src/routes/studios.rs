@@ -11,8 +11,9 @@ use axum::{
 use rushdino_agent::{
     runtime::RunSnapshot,
     studios::{
-        actions::{ActionCall, LEGACY_HOST}, Bridge, Decision, Publish, RevisionView, StorageEntry, StudioDetail,
-        StudioSession, StudioStore, StudioSummary,
+        actions::{ActionCall, LEGACY_HOST},
+        Bridge, Decision, Publish, RevisionView, StorageEntry, StudioDetail, StudioSession,
+        StudioStore, StudioSummary,
     },
 };
 use rushdino_common::AppError;
@@ -428,7 +429,10 @@ pub async fn pending_actions(
     let host = host.checked()?;
     session_of(&store(&state), &id, &conversation).await?;
     Ok(Json(PendingActions {
-        calls: state.engine()?.studio_actions.poll(&conversation, &host.host),
+        calls: state
+            .engine()?
+            .studio_actions
+            .poll(&conversation, &host.host),
     }))
 }
 
