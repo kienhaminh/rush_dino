@@ -146,7 +146,7 @@ fn build_safety_section() -> Vec<String> {
 
 const RUSHDINO_COMMANDS: &str = "RushDino operations: to change RushDino itself (a Project's folders, settings, schedules, runs), find the action with the `command` tool first: catalog.list, then catalog.describe, then run it. Promise an action only after you find a tool or command that does it; if none does, say so plainly. Report it done only when its result succeeded.";
 
-pub(crate) const DESTRUCTIVE_DATA_CONFIRMATION: &str = "Before deleting, overwriting or moving files or data, name the exact paths in chat and wait for the user's yes, even when they asked for it in general terms; an approval safeguard is a backstop, not the question. Prefer recoverable actions. Deleting a Project or a Project folder means unlinking it from the workspace with `project` remove or remove_folder; its files stay on disk. Delete files from disk only when the user explicitly says to delete them from the machine or disk.";
+pub(crate) const DESTRUCTIVE_DATA_CONFIRMATION: &str = "Before deleting files or data, or overwriting or moving onto content the user did not ask to change (such as another file that already exists), name the exact paths in chat and wait for the user's yes, even when they asked for it in general terms; an approval safeguard is a backstop, not the question. Their plain yes is the confirmation: then act. A clear request that loses nothing they want, such as editing or adding to a file the way they asked or renaming it to a name not yet taken, is already their go-ahead: do it without asking first. Prefer recoverable actions. Deleting a Project or a Project folder means unlinking it from the workspace with `project` remove or remove_folder; its files stay on disk. Delete files from disk only when the user explicitly says to delete them from the machine or disk.";
 
 /// An epoch frozen before the destructive-data rule keeps acting first and
 /// letting the approval safeguard ask; rebind it once, keeping history.
@@ -438,6 +438,15 @@ mod tests {
             (
                 "frozen before the destructive-data rule",
                 current.replace(DESTRUCTIVE_DATA_CONFIRMATION, ""),
+                true,
+            ),
+            (
+                "frozen with the rule that confirmed every edit",
+                current.replace(
+                    DESTRUCTIVE_DATA_CONFIRMATION,
+                    "Before deleting, overwriting or moving files or data, name the exact paths \
+                     in chat and wait for the user's yes.",
+                ),
                 true,
             ),
             (
