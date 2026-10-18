@@ -1,7 +1,7 @@
 //! Bridge `files.*` (ADR 0035): text files in the managed folder of the
 //! Project a Studio session is bound to. Paths are walked without following
 //! links; approved Specs and uploads stay read-only, as for agents.
-use std::path::Path;
+use std::{ffi::OsStr, path::Path};
 
 use serde::Serialize;
 
@@ -129,7 +129,8 @@ fn vanished(path: &str) -> AppError {
     }
 }
 
-/// Replaces `relative` with `content` when it still holds `base`; with no
+/// Refuses approved Specs and uploads by their names below the pinned root,
+/// then replaces `relative` with `content` when it still holds `base`; with no
 /// base, whatever it holds, retrying once when another write races it.
 /// `race` runs before each replace so tests can interleave a writer.
 fn replace_text(
@@ -140,6 +141,17 @@ fn replace_text(
     mut race: impl FnMut(usize),
 ) -> Result<ProjectFileWritten> {
     let path = relative.display();
+    let parts: Vec<&OsStr> = relative.parts().iter().map(OsStr::new).collect();
+    if specs::protected_in_library(&parts) || library::uploads::in_library(&parts) {
+        return Err(AppError::Refused {
+            kind: RefusalKind::Invalid,
+            code: READ_ONLY,
+            message: format!(
+                "Project file {path} is read-only: approved Specs and uploads are never written \
+                 through the bridge"
+            ),
+        });
+    }
     for attempt in 0..2 {
         root.create_parents(relative).map_err(fs_error)?;
         let current = match regular_file(root, relative)? {
@@ -294,18 +306,6 @@ impl StudioStore {
             let root = managed_root(&home, &project, true)?
                 .ok_or_else(|| AppError::NotFound(format!("Project {project} library")))?;
             let relative = root.relative(&path).map_err(fs_error)?;
-            let managed = library::managed_dir(&std::fs::canonicalize(&home)?, &project);
-            let target = managed.join(relative.display());
-            if specs::protected(&home, &target) || library::uploads::contains(&home, &target) {
-                return Err(AppError::Refused {
-                    kind: RefusalKind::Invalid,
-                    code: READ_ONLY,
-                    message: format!(
-                        "Project file {path} is read-only: approved Specs and uploads are never \
-                         written through the bridge"
-                    ),
-                });
-            }
             replace_text(
                 &root,
                 &relative,

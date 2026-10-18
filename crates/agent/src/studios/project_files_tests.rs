@@ -616,3 +616,28 @@ fn a_listing_stops_at_its_walk_limit() {
     assert!(cut.entries.is_empty());
     assert!(cut.truncated);
 }
+
+#[test]
+fn the_read_only_check_follows_the_pinned_root_not_the_path() {
+    let (home, root, _, _) = race_root();
+    let projects = home.path().join("projects/album");
+    std::fs::create_dir_all(projects.join("library/specs")).unwrap();
+    std::fs::write(projects.join("library/specs/tour.md"), "approved").unwrap();
+    // Swap the library for a link once the root is open.
+    let elsewhere = tempfile::tempdir().unwrap();
+    std::fs::rename(projects.join("library"), projects.join("moved")).unwrap();
+    std::os::unix::fs::symlink(elsewhere.path(), projects.join("library")).unwrap();
+    for path in ["specs/tour.md", "\u{17f}pecs/new.md", "uploads/new.txt"] {
+        let relative = root.relative(path).unwrap();
+        refused_with(
+            replace_text(&root, &relative, None, b"x", |_| {}),
+            READ_ONLY,
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(projects.join("moved/specs/tour.md")).unwrap(),
+        "approved"
+    );
+    let draft = root.relative("specs/tour.draft.md").unwrap();
+    replace_text(&root, &draft, None, b"draft", |_| {}).unwrap();
+}
