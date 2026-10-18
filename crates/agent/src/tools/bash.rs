@@ -194,8 +194,18 @@ impl Tool for ShellExecTool {
 /// This is best-effort — it blocks naive attempts but is not exhaustive.
 pub fn references_sensitive_file(command: &str) -> bool {
     let cmd = command.to_lowercase();
-    let sensitive = ["credentials.toml", ".env"];
-    sensitive.iter().any(|name| cmd.contains(name))
+    cmd.contains("credentials.toml") || names_an_env_file(&cmd)
+}
+
+/// `.env`, `.env.local`, `.envrc` or `prod.env`, but not `os.environ`: the
+/// match must start a name or end one.
+fn names_an_env_file(cmd: &str) -> bool {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    cmd.match_indices(".env").any(|(at, needle)| {
+        let starts_name = !cmd[..at].chars().next_back().is_some_and(word);
+        let ends_name = !cmd[at + needle.len()..].chars().next().is_some_and(word);
+        starts_name || ends_name
+    })
 }
 
 #[cfg(test)]
