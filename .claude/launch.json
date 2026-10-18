@@ -3,67 +3,46 @@
   "configurations": [
     {
       "name": "landing",
-      "runtimeExecutable": "npm",
+      "runtimeExecutable": "sh",
       "runtimeArgs": [
-        "--prefix",
-        "landing",
-        "run",
-        "start",
-        "--",
-        "-p",
-        "3107"
+        "-c",
+        "exec bun run --cwd landing start -p \"${PORT:-3107}\""
       ],
       "port": 3107
     },
     {
       "name": "landing-dev",
-      "runtimeExecutable": "npm",
+      "runtimeExecutable": "sh",
       "runtimeArgs": [
-        "--prefix",
-        "landing",
-        "run",
-        "dev",
-        "--",
-        "-p",
-        "3107"
+        "-c",
+        "exec bun run --cwd landing dev -p \"${PORT:-3107}\""
       ],
       "port": 3107
     },
     {
       "name": "design-mock",
-      "runtimeExecutable": "python3",
+      "runtimeExecutable": "sh",
       "runtimeArgs": [
-        "-m",
-        "http.server",
-        "3109",
-        "--bind",
-        "127.0.0.1",
-        "--directory",
-        "docs/design"
+        "-c",
+        "exec python3 -m http.server \"${PORT:-3109}\" --bind 127.0.0.1 --directory docs/design"
       ],
       "port": 3109
     },
     {
       "name": "web",
-      "runtimeExecutable": "env",
+      "runtimeExecutable": "sh",
       "runtimeArgs": [
-        "RUSHDINO_WEB_PORT=3001",
-        "bun",
-        "--cwd",
-        "web",
-        "server.mjs"
+        "-c",
+        "RUSHDINO_WEB_PORT=\"${PORT:-3001}\" exec bun --cwd web server.mjs"
       ],
       "port": 3001
     },
     {
       "name": "design-mock-repo",
-      "runtimeExecutable": "python3",
+      "runtimeExecutable": "sh",
       "runtimeArgs": [
-        "-m",
-        "http.server",
-        "3110",
-        "--bind",
-        "127.0.0.1"
+        "-c",
+        "exec python3 -m http.server \"${PORT:-3110}\" --bind 127.0.0.1"
       ],
       "port": 3110
     }

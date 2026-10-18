@@ -5,7 +5,7 @@
 #
 # Reads launch.json from the worktree, else from the main checkout. PORT is the configuration's
 # port; when that port is busy, a free one is used unless "autoPort" is false or the port is
-# written into runtimeArgs, which would ignore PORT. The worktree defaults to the current checkout.
+# written into runtimeArgs or env, which would ignore PORT. The worktree defaults to the current checkout.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -32,7 +32,10 @@ launch="$worktree/.claude/launch.json"
 plan="$(mktemp)"
 trap 'rm -f "$plan"' EXIT
 python3 - "$launch" "$name" >"$plan" <<'PY' || exit 1
-import json, socket, sys
+import json, re, socket, sys
+
+# A ${PORT:-N} default still follows PORT, so it is not a hard-coded port.
+DEFAULT = re.compile(r"\$\{PORT:?-\d+\}")
 
 path, name = sys.argv[1], sys.argv[2]
 with open(path) as file:
@@ -52,7 +55,9 @@ port = int(config.get("port", 3000))
 if not free(port):
     if config.get("autoPort") is False:
         sys.exit(f"worktree: port {port} is busy and {name!r} sets autoPort false")
-    if any(str(port) in str(arg) for arg in config.get("runtimeArgs", [])):
+    written = [*config.get("runtimeArgs", []), *config.get("env", {}).values()]
+    literal = re.compile(rf"(?<!\d){port}(?!\d)")
+    if any(literal.search(DEFAULT.sub("", str(arg))) for arg in written):
         sys.exit(f"worktree: port {port} is busy and {name!r} hard-codes it; read $PORT instead")
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
