@@ -96,6 +96,8 @@ python3 web/scripts/smoke.py --model-choice
 python3 web/scripts/smoke.py --metrics --model-choice
 # Composer-width /skill commands, keyboard selection, run context and failed-send retry:
 python3 web/scripts/smoke.py --skills
+# Studio bridge: approval, storage, forged messages, studio_action, agent.send, state:
+python3 web/scripts/smoke.py --studios
 ```
 
 `--dev` verifies the actual Vite/React development server and its signed proxy. `CHROME` can point to another compatible Chrome executable; the default is `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`. `RUSHDINO_WEB_SMOKE_BINARY` can select an already-built Rust server. Evidence is written to a fresh `rushdino-web-evidence-*` folder in the system temporary directory; the command prints its full path. It includes assertions, screenshots at 1180×780 and 390×844, and runtime logs. See [QA.md](QA.md) for contract ownership, checks and visual decisions.

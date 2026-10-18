@@ -1,6 +1,8 @@
 //! Studios: sandboxed apps agents build and operators permit (ADR 0035).
 //! SQLite owns revision status and the approved permission set; each
 //! revision's bundle lives under `studios/<id>/revisions/<n>/` in the home.
+pub mod actions;
+pub mod bridge;
 pub mod manifest;
 
 use std::{
@@ -15,12 +17,16 @@ use walkdir::WalkDir;
 
 use rushdino_common::{digest::sha256_hex, AppError, Result};
 
+pub use bridge::{Bridge, StorageEntry, StudioSession, STUDIO_SESSION_SOURCE};
 use manifest::{validate_path, Manifest, Permissions, MANIFEST_FILE};
 
 const MAX_FILES: usize = 200;
 const MAX_FILE_BYTES: usize = 1024 * 1024;
 const MAX_BUNDLE_BYTES: usize = 4 * 1024 * 1024;
 const LISTED_REVISIONS: i64 = 50;
+/// The bridge SDK, served beside every ready revision; bundles cannot hold it.
+pub const BRIDGE_FILE: &str = "rushdino-bridge.js";
+const BRIDGE_SDK: &str = include_str!("bridge.js");
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -61,6 +67,10 @@ pub struct StudioDetail {
     pub active_revision: Option<i64>,
     pub entry: Option<String>,
     pub approved_permissions: Permissions,
+    /// What the active revision asked for, which the bridge grants it.
+    pub active_permissions: Option<Permissions>,
+    /// Studio actions the active revision declares.
+    pub actions: Vec<manifest::ActionSpec>,
     pub revisions: Vec<RevisionView>,
 }
 
@@ -277,7 +287,8 @@ impl StudioStore {
     pub async fn detail(&self, id: &str) -> Result<StudioDetail> {
         validate_id(id)?;
         let row = sqlx::query(
-            "SELECT s.name, s.active_revision, s.approved_permissions_json, a.manifest_json \
+            "SELECT s.name, s.active_revision, s.approved_permissions_json, a.manifest_json, \
+             a.permissions_json \
              FROM studios s \
              LEFT JOIN studio_revisions a ON a.studio_id = s.id AND a.revision = s.active_revision \
              WHERE s.id = ?",
@@ -306,10 +317,18 @@ impl StudioStore {
             name: row.try_get("name")?,
             description: manifest.as_ref().and_then(|m| m.description.clone()),
             active_revision: row.try_get("active_revision")?,
+            actions: manifest
+                .as_ref()
+                .map(|m| m.actions.clone())
+                .unwrap_or_default(),
             entry: manifest.map(|m| m.entry),
             approved_permissions: permissions(
                 &row.try_get::<String, _>("approved_permissions_json")?,
             )?,
+            active_permissions: row
+                .try_get::<Option<String>, _>("permissions_json")?
+                .map(|json| permissions(&json))
+                .transpose()?,
             revisions,
         })
     }
@@ -544,6 +563,12 @@ impl StudioStore {
         .ok_or_else(|| AppError::NotFound(format!("studio {id} revision {revision}")))?;
         let policy =
             permissions(&row.try_get::<String, _>("permissions_json")?)?.content_security_policy();
+        if path == BRIDGE_FILE {
+            return Ok(StudioFile {
+                bytes: BRIDGE_SDK.as_bytes().to_vec(),
+                content_security_policy: policy,
+            });
+        }
         let root = self.revision_dir(id, revision);
         let file = root.join(path);
         let missing = || AppError::NotFound(format!("studio {id} revision {revision} file {path}"));
@@ -694,6 +719,11 @@ fn validate_bundle(files: &BTreeMap<String, Vec<u8>>) -> Result<Manifest> {
     if files.values().map(Vec::len).sum::<usize>() > MAX_BUNDLE_BYTES {
         return Err(AppError::Validation(format!(
             "a Studio bundle may hold at most {MAX_BUNDLE_BYTES} bytes"
+        )));
+    }
+    if files.contains_key(BRIDGE_FILE) {
+        return Err(AppError::Validation(format!(
+            "{BRIDGE_FILE} is the bridge SDK RushDino serves; a bundle cannot hold it"
         )));
     }
     let manifest = files

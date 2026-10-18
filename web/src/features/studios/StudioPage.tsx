@@ -1,14 +1,22 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import {
+  Link,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { QuietIcon } from "@/components/QuietIcon";
 import { Modal } from "@/components/Modal";
 import { AsyncContent, ErrorNotice } from "../../components/AsyncContent";
 import {
+  bridgePermissions,
+  requestedBridge,
   requestedDomains,
   revisionToReview,
   studioFrameSource,
@@ -16,6 +24,13 @@ import {
   studiosApi,
 } from "./api";
 import type { StudioDetail, StudioRevision } from "./api";
+import { StudioSessionPanel } from "./StudioSessionPanel";
+import { useStudioBridge } from "./useStudioBridge";
+
+const bridgeLabel = {
+  storage: "Keep its own data on this computer",
+  agent: "Send messages to the agents in its session",
+} as const;
 
 /** `agent:main` reads as "Agent main"; operators keep their own name. */
 function authorLabel(author: string): string {
@@ -42,27 +57,32 @@ function ApprovalBanner({
     onSuccess: () => client.invalidateQueries({ queryKey: studioKeys.all }),
   });
   const domains = requestedDomains(revision, studio.approvedPermissions);
+  const bridge = requestedBridge(revision, studio.approvedPermissions);
   return (
     <Alert className="studio-approval">
       <QuietIcon name="settings" />
       <AlertTitle>Revision {revision.revision} needs your approval</AlertTitle>
       <AlertDescription>
-        <p>{authorLabel(revision.author)} asks this studio to reach:</p>
+        <p>{authorLabel(revision.author)} asks this studio to:</p>
         <ScrollArea
           className="studio-domains-scroll"
-          viewportProps={{ "aria-label": "Requested domains" }}
+          viewportProps={{ "aria-label": "Requested permissions" }}
         >
           <ul className="studio-domains">
             {domains.map((domain) => (
               <li key={domain}>
-                <code>https://{domain}</code>
+                Reach <code>https://{domain}</code>
               </li>
+            ))}
+            {bridge.map((permission) => (
+              <li key={permission}>{bridgeLabel[permission]}</li>
             ))}
           </ul>
         </ScrollArea>
         <p>
-          The studio keeps running revision {studio.activeRevision ?? "none"}{" "}
-          until you decide.
+          {studio.activeRevision
+            ? `The studio keeps running revision ${studio.activeRevision} until you decide.`
+            : "The studio stays closed until you decide."}
         </p>
         <ErrorNotice error={decide.error} />
         <div className="flex flex-wrap gap-2">
@@ -126,6 +146,13 @@ function RevisionList({
             {revision.permissions.network.length ? (
               <p className="text-xs text-muted-foreground">
                 Network: {revision.permissions.network.join(", ")}
+              </p>
+            ) : null}
+            {revision.permissions.storage || revision.permissions.agent ? (
+              <p className="text-xs text-muted-foreground">
+                {bridgePermissions(revision)
+                  .map((permission) => bridgeLabel[permission])
+                  .join(" · ")}
               </p>
             ) : null}
             {revision.status === "ready" && !revision.active ? (
@@ -200,7 +227,10 @@ function DeleteStudio({
         </div>
       }
     >
-      <p>This removes every revision of this studio and its files.</p>
+      <p>
+        This removes every revision, its files and the studio's stored data. Its
+        session chats stay in history.
+      </p>
       <ErrorNotice error={remove.error} />
     </Modal>
   );
@@ -209,8 +239,32 @@ function DeleteStudio({
 function StudioView({ studio }: { studio: StudioDetail }) {
   const [deleting, setDeleting] = useState(false);
   const [chosen, setChosen] = useState<number>();
+  const [params, setParams] = useSearchParams();
+  const projectId = params.get("project") || null;
+  const frame = useRef<HTMLIFrameElement>(null);
   const pending = revisionToReview(studio.revisions, chosen);
   const active = studio.activeRevision;
+  const activePermissions = studio.activePermissions ?? { network: [] };
+  const session = useQuery({
+    queryKey: studioKeys.session(studio.id, projectId),
+    queryFn: () => studiosApi.openSession(studio.id, projectId),
+    staleTime: Infinity,
+  });
+  const conversationId = session.data?.conversationId;
+  const conversation = useQuery({
+    queryKey: studioKeys.conversation(conversationId ?? ""),
+    queryFn: ({ signal }) => studiosApi.conversation(conversationId!, signal),
+    enabled: Boolean(conversationId),
+    refetchInterval: (query) => (query.state.data?.activeRun ? 1000 : 3000),
+  });
+  const activity = useStudioBridge({
+    frame,
+    studio,
+    revision: active ?? 0,
+    permissions: activePermissions,
+    session: session.data ?? null,
+    messages: conversation.data?.messages,
+  });
   return (
     <div className="studio-page">
       <header className="studio-bar">
@@ -248,10 +302,17 @@ function StudioView({ studio }: { studio: StudioDetail }) {
         />
       ) : null}
       <div className="studio-body">
-        {active && studio.entry && studio.frameKey ? (
+        {active && studio.entry && studio.frameKey && session.isPending ? (
+          <div className="studio-frame studio-frame-empty">
+            <p>Opening the studio session…</p>
+          </div>
+        ) : active && studio.entry && studio.frameKey ? (
+          // One document per revision and session: switching Project
+          // reloads the app so it starts a fresh bridge.
           <iframe
             className="studio-frame"
-            key={active}
+            key={`${active}:${conversationId ?? ""}`}
+            ref={frame}
             sandbox="allow-scripts"
             src={studioFrameSource(
               studio.id,
@@ -266,11 +327,33 @@ function StudioView({ studio }: { studio: StudioDetail }) {
             <p>This studio has no revision you can open yet.</p>
           </div>
         )}
-        <RevisionList
-          onReview={setChosen}
-          reviewing={pending?.revision}
-          studio={studio}
-        />
+        <Tabs className="studio-side" defaultValue="session">
+          <TabsList aria-label="Studio panels" className="studio-side-tabs">
+            <TabsTrigger value="session">Session</TabsTrigger>
+            <TabsTrigger value="revisions">Revisions</TabsTrigger>
+          </TabsList>
+          <TabsContent className="studio-side-panel" value="session">
+            <StudioSessionPanel
+              activity={activity}
+              conversation={conversation.data}
+              onProjectChange={(next) =>
+                setParams(next ? { project: next } : {}, { replace: true })
+              }
+              open={Boolean(active && studio.entry && studio.frameKey)}
+              projectId={projectId}
+              session={session.data}
+              sessionError={session.error}
+              studio={studio}
+            />
+          </TabsContent>
+          <TabsContent className="studio-side-panel" value="revisions">
+            <RevisionList
+              onReview={setChosen}
+              reviewing={pending?.revision}
+              studio={studio}
+            />
+          </TabsContent>
+        </Tabs>
       </div>
       {deleting ? (
         <DeleteStudio onClose={() => setDeleting(false)} studio={studio} />
