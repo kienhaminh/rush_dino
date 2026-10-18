@@ -117,10 +117,11 @@ impl Judge {
         let criterion = json!({
             "type": "object",
             "properties": {
-                "score": {"type": "integer", "minimum": 1, "maximum": 5},
+                "score": {"type": "integer", "enum": [1, 2, 3, 4, 5]},
                 "evidence": {"type": "string"}
             },
-            "required": ["score", "evidence"]
+            "required": ["score", "evidence"],
+            "additionalProperties": false
         });
         let properties: serde_json::Map<String, Value> = CRITERIA
             .iter()
@@ -136,17 +137,22 @@ impl Judge {
         let body = json!({
             "model": self.model,
             "max_tokens": 4096,
-            "temperature": 0,
             "tools": [{
                 "name": "score",
+                "strict": true,
                 "description": "Record the rubric scores for the document.",
                 "input_schema": {
                     "type": "object",
                     "properties": properties,
-                    "required": properties.keys().collect::<Vec<_>>()
+                    "required": properties.keys().collect::<Vec<_>>(),
+                    "additionalProperties": false
                 }
             }],
-            "tool_choice": {"type": "tool", "name": "score"},
+            // Current models refuse a forced tool choice, so the system
+            // prompt asks for the call, `strict` holds it to the schema, and
+            // a reply without scores is an error.
+            "tool_choice": {"type": "auto"},
+            "system": "Answer only by calling the score tool once.",
             "messages": [{"role": "user", "content": prompt}]
         });
         let response = self
@@ -173,13 +179,24 @@ impl Judge {
                 reply["error"]["message"]
             ));
         }
-        reply["content"]
+        let scores = reply["content"]
             .as_array()
             .into_iter()
             .flatten()
             .find(|block| block["type"] == "tool_use")
             .map(|block| block["input"].clone())
-            .ok_or_else(|| "judge reply has no scores".to_owned())
+            .unwrap_or_default();
+        match CRITERIA
+            .iter()
+            .find(|c| scores[**c]["score"].as_f64().is_none())
+        {
+            None => Ok(scores),
+            Some(c) => Err(format!(
+                "judge reply has no {c} score (stop {}): {}",
+                reply["stop_reason"],
+                truncate(&reply["content"].to_string(), 400)
+            )),
+        }
     }
 }
 
@@ -395,6 +412,10 @@ pub async fn calibrate(eval: &Eval, sources: &Sources, brief: Brief<'_>, broken:
         passed,
         format!("reference: {:?}; broken: {:?}", results[0], results[1]),
     )
+}
+
+fn truncate(text: &str, max: usize) -> String {
+    text.chars().take(max).collect()
 }
 
 #[cfg(test)]
