@@ -238,15 +238,11 @@ struct StudioApprovalBanner: View {
     let busy: Bool
     let decide: (Bool) -> Void
 
-    private var author: String {
-        revision.author.hasPrefix("agent:") ? "Agent \(revision.author.dropFirst("agent:".count))" : revision.author
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Revision \(revision.revision) needs your approval")
                 .font(.system(size: 13, weight: .semibold))
-            Text("\(author) asks this studio to reach:")
+            Text("\(revision.authorLabel) asks this studio to reach:")
                 .font(.system(size: 12.5))
                 .foregroundStyle(Theme.textMuted)
             VStack(alignment: .leading, spacing: 3) {
@@ -309,7 +305,7 @@ struct StudioRevisionList: View {
                     TagLabel(text: revision.status.title, tone: revision.status == .awaitingApproval ? .attention : .neutral)
                 }
             }
-            Text("\(revision.author) · \(revision.fileCount) files · \(created(revision))")
+            Text("\(revision.authorLabel) · \(revision.fileCount) files · \(created(revision))")
                 .font(.system(size: 11.5))
                 .foregroundStyle(Theme.textSubtle)
             if !revision.permissions.network.isEmpty {
