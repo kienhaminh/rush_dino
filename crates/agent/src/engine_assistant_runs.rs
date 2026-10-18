@@ -37,6 +37,65 @@ impl PendingAssistantRuns {
     pub(crate) async fn take(&self, run_id: &str) -> Option<AssistantRunJob> {
         self.0.lock().await.remove(run_id)
     }
+
+    /// Holds `job` before its run enters the lane, so whoever moves the lane
+    /// to it, or a reset that takes it out of the queue, finds the job; the
+    /// job is taken back if the run is not admitted.
+    pub(crate) async fn admit(
+        &self,
+        runtime: &AgentRuntime,
+        job: AssistantRunJob,
+    ) -> Result<(RunSnapshot, bool)> {
+        let run_id = job.run_id.clone();
+        let conversation_id = job.conversation_id.clone();
+        self.hold(job).await;
+        let admitted = runtime.start_admitted_run(&run_id, &conversation_id).await;
+        if admitted.is_err() {
+            self.take(&run_id).await;
+        }
+        admitted
+    }
+
+    /// Drops the jobs of runs a session reset took out of the queue and tells
+    /// their waiters.
+    pub(crate) async fn clear(&self, run_ids: &[String]) {
+        for run_id in run_ids {
+            if let Some(job) = self.take(run_id).await {
+                if let Some(tx) = job.completion_tx {
+                    let _ = tx.send(Err("run cleared by a session reset".to_owned()));
+                }
+            }
+        }
+    }
+
+    /// The job of the run the lane moved to. A run without a held job has no
+    /// worker to end it, so it is failed and the lane moves past it.
+    pub(crate) async fn next_job(
+        &self,
+        runtime: &AgentRuntime,
+        mut next_run_id: Option<String>,
+    ) -> Option<AssistantRunJob> {
+        while let Some(run_id) = next_run_id {
+            if let Some(job) = self.take(&run_id).await {
+                return Some(job);
+            }
+            tracing::error!(run_id = %run_id, "lane moved to a run with no held job");
+            if let Err(error) = runtime
+                .mark_failed(&run_id, "The run lost its worker before it started.")
+                .await
+            {
+                tracing::warn!(run_id = %run_id, %error, "failed to fail a run with no held job");
+            }
+            next_run_id = match runtime.finish_assistant_run(&run_id).await {
+                Ok(next) => next,
+                Err(error) => {
+                    tracing::error!(run_id = %run_id, %error, "failed to advance session lane");
+                    None
+                }
+            };
+        }
+        None
+    }
 }
 
 enum RunReply {
@@ -256,32 +315,21 @@ impl crate::engine::AgentEngine {
         Ok(snapshot)
     }
 
-    /// Holds `job` before its run enters the lane, so whoever moves the lane
-    /// to it, or a reset that takes it out of the queue, finds the job; a run
-    /// that starts now is spawned here.
+    /// Admits `job`'s run (see `PendingAssistantRuns::admit`) and spawns it
+    /// if it starts now.
     pub(crate) async fn admit_held_run(
         self: &Arc<Self>,
         job: AssistantRunJob,
     ) -> Result<(RunSnapshot, bool)> {
         let run_id = job.run_id.clone();
-        let conversation_id = job.conversation_id.clone();
-        self.pending_assistant_runs.hold(job).await;
-        match self
-            .runtime
-            .start_admitted_run(&run_id, &conversation_id)
-            .await
-        {
-            Ok((snapshot, start_now)) => {
-                if start_now {
-                    self.launch_held_run(&run_id).await;
-                }
-                Ok((snapshot, start_now))
-            }
-            Err(error) => {
-                self.pending_assistant_runs.take(&run_id).await;
-                Err(error)
-            }
+        let (snapshot, start_now) = self
+            .pending_assistant_runs
+            .admit(&self.runtime, job)
+            .await?;
+        if start_now {
+            self.launch_held_run(&run_id).await;
         }
+        Ok((snapshot, start_now))
     }
 
     /// Spawns a held run; a run its lane has already taken is left alone.
@@ -495,7 +543,11 @@ impl crate::engine::AgentEngine {
                 self.project_requests.notify.notify_one();
             }
             match self.runtime.finish_assistant_run(&run_id).await {
-                Ok(next_run_id) => match self.next_job(next_run_id).await {
+                Ok(next_run_id) => match self
+                    .pending_assistant_runs
+                    .next_job(&self.runtime, next_run_id)
+                    .await
+                {
                     Some(next_job) => job = next_job,
                     None => return,
                 },
@@ -505,29 +557,6 @@ impl crate::engine::AgentEngine {
                 }
             }
         }
-    }
-
-    /// The job of the run the lane moved to. A run without a held job has no
-    /// worker to end it, so it is failed and the lane moves past it.
-    async fn next_job(&self, mut next_run_id: Option<String>) -> Option<AssistantRunJob> {
-        while let Some(run_id) = next_run_id {
-            if let Some(job) = self.pending_assistant_runs.take(&run_id).await {
-                return Some(job);
-            }
-            tracing::error!(run_id = %run_id, "lane moved to a run with no held job");
-            let _ = self
-                .runtime
-                .mark_failed(&run_id, "The run lost its worker before it started.")
-                .await;
-            next_run_id = match self.runtime.finish_assistant_run(&run_id).await {
-                Ok(next) => next,
-                Err(err) => {
-                    tracing::error!(run_id = %run_id, error = %err, "failed to advance session lane");
-                    None
-                }
-            };
-        }
-        None
     }
 
     #[allow(clippy::too_many_arguments)]
