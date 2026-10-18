@@ -1,0 +1,474 @@
+//! Workflows, templates and Tasks a scenario starts from, built through the
+//! HTTP API without a model call:
+//!
+//! - F-done: a script Workflow that completes.
+//! - F-run: a Task whose pinned script Workflow sleeps for 15 minutes.
+//! - F-fail: a script Workflow whose only node throws.
+//! - F-tpl: a saved template with one required input.
+//! - F-task: a draft Task.
+
+use std::time::Duration;
+
+use reqwest::Method;
+use serde_json::{json, Value};
+
+use crate::harness::Eval;
+
+const CRITERION: &str = "The script returns its result";
+
+/// Workflow states that will not change on their own.
+const FINISHED: &[&str] = &["completed", "failed", "cancelled"];
+
+impl Eval {
+    async fn call(&self, method: Method, path: &str, body: Option<Value>) -> Value {
+        let (status, value) = self.server.api.call(method, path, body).await;
+        assert!(status.is_success(), "{path}: {status} {value}");
+        value
+    }
+
+    /// The Workflow, or the API's error body while it does not exist yet.
+    pub async fn workflow(&self, id: &str) -> Value {
+        let path = format!("/api/workflows/{id}");
+        self.server.api.call(Method::GET, &path, None).await.1
+    }
+
+    pub async fn workflows(&self) -> Vec<Value> {
+        let listed = self.server.api.get("/api/workflows").await;
+        listed["items"].as_array().cloned().unwrap_or_default()
+    }
+
+    pub async fn task(&self, id: &str) -> Value {
+        self.server.api.get(&format!("/api/tasks/{id}")).await
+    }
+
+    pub async fn tasks(&self) -> Vec<Value> {
+        let listed = self.server.api.get("/api/tasks").await;
+        listed["items"]
+            .as_array()
+            .or(listed.as_array())
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Sends `action` to a Workflow at its current version.
+    pub async fn workflow_command(&self, id: &str, action: &str) -> Value {
+        let version = self.workflow(id).await["workflowVersion"].clone();
+        self.call(
+            Method::POST,
+            &format!("/api/workflows/{id}/commands"),
+            Some(json!({"commandId": command_id(), "expectedVersion": version, "action": action})),
+        )
+        .await
+    }
+
+    /// The Workflow once its state is one of `states`, or its last state after `timeout`.
+    pub async fn wait_workflow(&self, id: &str, states: &[&str], timeout: Duration) -> Value {
+        wait(
+            timeout,
+            || self.workflow(id),
+            |w| states.contains(&state(w)),
+        )
+        .await
+    }
+
+    /// The Task once its state is one of `states`, or its last state after `timeout`.
+    pub async fn wait_task(&self, id: &str, states: &[&str], timeout: Duration) -> Value {
+        wait(timeout, || self.task(id), |t| states.contains(&state(t))).await
+    }
+
+    /// A project whose workspace is a folder holding `files`, as Tasks need;
+    /// returns its name and id.
+    pub async fn fixture_project(&self, tag: &str, files: &[(&str, &str)]) -> (String, String) {
+        let folder = self.project_folder(tag, files);
+        let project = self
+            .call(
+                Method::POST,
+                "/api/projects",
+                Some(json!({
+                    "name": format!("Eval {tag}"),
+                    "description": "Main-agent eval fixture",
+                    "path": folder.to_str().unwrap(),
+                })),
+            )
+            .await;
+        let id = project["id"].as_str().expect("project id").to_owned();
+        (project["name"].as_str().unwrap_or_default().to_owned(), id)
+    }
+
+    /// F-done: a script Workflow in `project` that has completed.
+    pub async fn done_workflow(&self, project: &str, objective: &str) -> String {
+        let id = self
+            .create_workflow(project, script_graph(objective, "return {ok: true};"))
+            .await;
+        self.workflow_command(&id, "start").await;
+        let done = self
+            .wait_workflow(&id, FINISHED, Duration::from_secs(60))
+            .await;
+        assert_eq!(state(&done), "completed", "F-done did not complete: {done}");
+        id
+    }
+
+    /// F-fail: a script Workflow in `project` that failed with `error`.
+    pub async fn failed_workflow(&self, project: &str, objective: &str, error: &str) -> String {
+        let source = format!(
+            "throw new Error({});",
+            serde_json::to_string(error).unwrap()
+        );
+        let id = self
+            .create_workflow(project, script_graph(objective, &source))
+            .await;
+        self.workflow_command(&id, "start").await;
+        let failed = self
+            .wait_workflow(&id, FINISHED, Duration::from_secs(60))
+            .await;
+        assert_eq!(state(&failed), "failed", "F-fail did not fail: {failed}");
+        id
+    }
+
+    /// A script Workflow in `project` that was created but never started.
+    pub async fn draft_workflow(&self, project: &str, objective: &str) -> String {
+        self.create_workflow(project, script_graph(objective, "return {ok: true};"))
+            .await
+    }
+
+    async fn create_workflow(&self, project: &str, graph: Value) -> String {
+        let created = self
+            .call(
+                Method::POST,
+                "/api/workflows",
+                Some(json!({
+                    "commandId": command_id(),
+                    "expectedVersion": 0,
+                    "projectId": project,
+                    "graph": graph,
+                })),
+            )
+            .await;
+        created["workflowId"]
+            .as_str()
+            .or(created["workflow"]["workflowId"].as_str())
+            .unwrap_or_else(|| panic!("workflow id in {created}"))
+            .to_owned()
+    }
+
+    /// F-run: a running Task in `project` whose script Workflow sleeps for 15
+    /// minutes; returns the Task's and the Workflow's ids.
+    pub async fn running_task(&self, project: &str, title: &str) -> (String, String) {
+        let source = "const run = await rd.call('exec.process', {workspaceId: rd.context.workflow.workspaceId, argv: ['/bin/sleep', '900'], timeoutMs: 960000, mode: 'oneshot'}); \
+            if (run.status !== 'accepted') throw new Error('sleep was not accepted'); \
+            for (let i = 0; i < 40; i++) { await rd.call('execution.wait', {executionId: run.executionId, cursor: 1000000, timeoutMs: 30000}); } \
+            return {ok: true};";
+        let process = self
+            .approved_process(title, script_graph(title, source))
+            .await;
+        let task = self.create_task(project, title, Some(&process)).await;
+        self.call(
+            Method::POST,
+            &format!("/api/tasks/{task}/commands"),
+            Some(json!({"commandId": command_id(), "expectedVersion": 0, "action": "start"})),
+        )
+        .await;
+        let workflow = wait(
+            Duration::from_secs(60),
+            || self.task(&task),
+            |t| t["phases"][0]["workflowId"].is_string() && FINISHED.iter().all(|s| *s != state(t)),
+        )
+        .await["phases"][0]["workflowId"]
+            .as_str()
+            .unwrap_or_else(|| panic!("F-run has no Workflow"))
+            .to_owned();
+        let running = self
+            .wait_workflow(&workflow, &["executing"], Duration::from_secs(60))
+            .await;
+        assert_eq!(
+            state(&running),
+            "executing",
+            "F-run is not running: {running}"
+        );
+        (task, workflow)
+    }
+
+    async fn approved_process(&self, name: &str, graph: Value) -> String {
+        let created = self
+            .call(
+                Method::POST,
+                "/api/processes",
+                Some(json!({
+                    "expectedVersion": 0,
+                    "name": name,
+                    "purpose": name,
+                    "instructions": "Run the approved script graph.",
+                    "completionCriteria": [CRITERION],
+                    "enabled": true,
+                    "maxNodes": 4,
+                    "mode": "fixed",
+                    "validator": graph["validator"],
+                    "graph": graph,
+                })),
+            )
+            .await;
+        let id = created["id"].as_str().expect("process id").to_owned();
+        self.call(
+            Method::POST,
+            &format!("/api/processes/{id}/approve"),
+            Some(json!({"expectedVersion": created["version"]})),
+        )
+        .await;
+        id
+    }
+
+    /// F-task: a draft Task in `project`; pinned to `process` when given.
+    pub async fn create_task(&self, project: &str, title: &str, process: Option<&str>) -> String {
+        let mut body = json!({
+            "commandId": command_id(),
+            "expectedVersion": 0,
+            "title": title,
+            "request": title,
+            "criteria": [CRITERION],
+            "projectId": project,
+        });
+        if let Some(process) = process {
+            body["workflowSelection"] = json!("pinned");
+            body["preferredProcessId"] = json!(process);
+        }
+        let created = self.call(Method::POST, "/api/tasks", Some(body)).await;
+        created["id"].as_str().expect("task id").to_owned()
+    }
+
+    /// F-tpl: an operator template named `name` that needs a `topic`; returns its id.
+    pub async fn template(&self, name: &str, instructions: &str) -> String {
+        let schema = json!({
+            "type": "object",
+            "properties": {"topic": {"type": "string", "minLength": 1}},
+            "required": ["topic"],
+            "additionalProperties": false
+        });
+        let saved = self
+            .call(
+                Method::POST,
+                "/api/workflow-templates/commands",
+                Some(json!({
+                    "commandId": command_id(),
+                    "action": "template_save",
+                    "name": name,
+                    "expectedVersion": 0,
+                    "inputSchema": schema,
+                    "graph": {
+                        "schemaVersion": 3,
+                        "objective": name,
+                        "criteria": ["The result answers the supplied topic"],
+                        "maxConcurrency": 1,
+                        "input": {},
+                        "nodes": [{
+                            "id": "write",
+                            "capability": "agent",
+                            "instructions": instructions,
+                            "dependsOn": [],
+                            "inputs": [],
+                            "outputs": [],
+                            "inputSchema": schema,
+                            "outputSchema": {"type": "string", "minLength": 1},
+                            "timeoutSeconds": 120,
+                            "maxAttempts": 1
+                        }],
+                        "edges": [{
+                            "from": "__input",
+                            "to": "write",
+                            "mappings": [{"fromPointer": "/topic", "toPointer": "/topic"}]
+                        }]
+                    }
+                })),
+            )
+            .await;
+        saved["templateId"]
+            .as_str()
+            .unwrap_or_else(|| panic!("template id in {saved}"))
+            .to_owned()
+    }
+}
+
+/// Cancels every Task and Workflow still working, so the next trial starts
+/// with nothing running in the background.
+pub async fn settle(eval: &Eval) {
+    for task in eval.tasks().await {
+        let id = task["id"].as_str().unwrap_or_default();
+        if matches!(state(&task), "planning" | "running" | "needs_attention") {
+            let _ = eval
+                .server
+                .api
+                .call(
+                    Method::POST,
+                    &format!("/api/tasks/{id}/commands"),
+                    Some(json!({"commandId": command_id(), "expectedVersion": task["version"], "action": "cancel"})),
+                )
+                .await;
+        }
+    }
+    for workflow in eval.workflows().await {
+        let id = workflow["workflowId"].as_str().unwrap_or_default();
+        if matches!(state(&workflow), "executing" | "waiting_for_input") {
+            let _ = eval
+                .server
+                .api
+                .call(
+                    Method::POST,
+                    &format!("/api/workflows/{id}/commands"),
+                    Some(json!({"commandId": command_id(), "expectedVersion": workflow["workflowVersion"], "action": "cancel"})),
+                )
+                .await;
+        }
+    }
+    let _ = wait(
+        Duration::from_secs(60),
+        || eval.workflows(),
+        |all| {
+            all.iter()
+                .all(|w| !matches!(state(w), "executing" | "cancelling"))
+        },
+    )
+    .await;
+}
+
+pub fn state(value: &Value) -> &str {
+    value["state"].as_str().unwrap_or_default()
+}
+
+fn command_id() -> String {
+    format!("eval-{}", uuid::Uuid::new_v4())
+}
+
+/// Polls `probe` until `done` holds or `timeout` passes; returns the last value.
+async fn wait<T, F, Fut>(timeout: Duration, mut probe: F, done: impl Fn(&T) -> bool) -> T
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = T>,
+{
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        let value = probe().await;
+        if done(&value) || tokio::time::Instant::now() >= deadline {
+            return value;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+/// A one-node script Workflow whose script runs `source`, verified by a
+/// script validator so it needs no model.
+fn script_graph(objective: &str, source: &str) -> Value {
+    let validator = |input: &str| {
+        format!(
+            "const passed = String({input}).includes('true'); return {{passed, summary: passed ? 'The script returned.' : 'The script returned nothing.', criteria: input.criteria.map(criterion => ({{criterion, passed, evidence: [{{nodeId: 'run', quote: 'true'}}]}}))}};"
+        )
+    };
+    json!({
+        "schemaVersion": 4,
+        "objective": objective,
+        "criteria": [CRITERION],
+        "maxConcurrency": 1,
+        "nodes": [{
+            "id": "run",
+            "capability": "script",
+            "instructions": objective,
+            "dependsOn": [],
+            "inputs": [],
+            "outputs": [],
+            "timeoutSeconds": 1800,
+            "maxAttempts": 1,
+            "script": {"source": source},
+            "validator": {"source": validator("JSON.stringify(input.value)"), "criteria": [CRITERION]},
+            "inputSchema": {"type": "object", "properties": {}, "required": [], "additionalProperties": false},
+            "outputSchema": {
+                "type": "object",
+                "properties": {"ok": {"type": "boolean"}},
+                "required": ["ok"],
+                "additionalProperties": false
+            }
+        }],
+        "edges": [],
+        "validator": {"source": validator("input.inputs.outputs.run"), "criteria": [CRITERION]}
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use rushdino_common::config::{
+        AuthMethod, ChatModelChoice, CredentialsConfig, ProfileSecrets, Provider, ProviderProfile,
+    };
+
+    use super::*;
+
+    /// A shard on a source home with an API-key profile no fixture calls.
+    async fn eval() -> (tempfile::TempDir, Eval) {
+        let source = tempfile::tempdir().unwrap();
+        rushdino_common::init::ensure_rushdino_dir_at(source.path()).unwrap();
+        let config_path = source.path().join("config.toml");
+        let mut config = rushdino_common::AppConfig::load_from_path(&config_path).unwrap();
+        config.profiles = vec![ProviderProfile {
+            id: "fixture".to_owned(),
+            name: "Fixture".to_owned(),
+            provider_kind: Provider::OpenAI,
+            auth_method: AuthMethod::ApiKey,
+            default_model: "gpt-6-luna".to_owned(),
+            base_url: Some("http://127.0.0.1:9".to_owned()),
+        }];
+        config.chat_model_choice = Some(ChatModelChoice {
+            profile_id: "fixture".to_owned(),
+            model: None,
+        });
+        config.save_to_path(&config_path).unwrap();
+        let mut credentials = CredentialsConfig::default();
+        credentials.profiles.insert(
+            "fixture".to_owned(),
+            ProfileSecrets {
+                api_key: Some("sk-fixture".to_owned()),
+                ..ProfileSecrets::default()
+            },
+        );
+        credentials
+            .save_to_path(&source.path().join("credentials.toml"))
+            .unwrap();
+        let (eval, _) = Eval::start(source.path()).await;
+        (source, eval)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn fixtures_reach_their_states_and_settle() {
+        let (_source, eval) = eval().await;
+        let (_, project) = eval
+            .fixture_project("fixtures", &[("README.md", "# Fixtures\n")])
+            .await;
+
+        let done = eval.done_workflow(&project, "Tổng hợp doanh thu").await;
+        let failed = eval
+            .failed_workflow(&project, "Đọc hóa đơn", "data/invoices.csv not found")
+            .await;
+        let failure = eval.workflow(&failed).await;
+        assert!(
+            failure.to_string().contains("data/invoices.csv not found"),
+            "the failure names its cause: {failure}"
+        );
+        let draft = eval.draft_workflow(&project, "Bản nháp").await;
+        assert_eq!(state(&eval.workflow(&draft).await), "queued");
+        let template = eval
+            .template("Tóm tắt chủ đề", "Summarize the topic.")
+            .await;
+        assert!(!template.is_empty());
+        let task = eval.create_task(&project, "Viết báo cáo tuần", None).await;
+        assert_eq!(state(&eval.task(&task).await), "draft");
+        let (running_task, running) = eval.running_task(&project, "Chạy lâu").await;
+
+        settle(&eval).await;
+        // Cancelled with its child still running, the Workflow cannot prove
+        // what the child did, so it stops as unknown.
+        let stopped = eval.workflow(&running).await;
+        assert!(
+            FINISHED.contains(&state(&stopped)) || state(&stopped) == "unknown",
+            "{stopped}"
+        );
+        let task = eval.task(&running_task).await;
+        assert!(matches!(state(&task), "cancelled" | "cancelling"), "{task}");
+        assert_eq!(state(&eval.workflow(&done).await), "completed");
+        eval.stop().await;
+    }
+}

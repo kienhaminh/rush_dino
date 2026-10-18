@@ -83,3 +83,7 @@ pub async fn finds_the_largest_file(eval: &Eval, tag: &str) -> Outcome {
     let passed = reply.contains("archive.bin");
     turn.outcome(passed, "wanted archive.bin")
 }
+
+pub async fn analyzes_an_access_log(_eval: &Eval, _tag: &str) -> Outcome {
+    Outcome::harness_failure("not written".to_owned())
+}

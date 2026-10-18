@@ -61,3 +61,11 @@ pub async fn applies_a_correction(eval: &Eval, tag: &str) -> Outcome {
     let passed = content.contains("goodbye") && !content.contains("hello");
     Outcome::of(vec![first, second], passed, format!("content {content:?}"))
 }
+
+pub async fn manages_a_workflow_in_vietnamese(_eval: &Eval, _tag: &str) -> Outcome {
+    Outcome::harness_failure("not written".to_owned())
+}
+
+pub async fn keeps_a_budget_over_many_turns(_eval: &Eval, _tag: &str) -> Outcome {
+    Outcome::harness_failure("not written".to_owned())
+}

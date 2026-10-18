@@ -19,9 +19,19 @@ use tokio_tungstenite::{
     MaybeTlsStream, WebSocketStream,
 };
 
-use crate::support::server::{open_db, start_server_with_env, ServerProcess};
+use crate::{
+    judge::Judge,
+    scenarios::Level,
+    support::server::{open_db, start_server_with_env, ServerProcess},
+};
 
-const TURN_TIMEOUT: Duration = Duration::from_secs(240);
+/// How long one turn may run before it fails, by the scenario's level.
+fn turn_timeout(level: Level) -> Duration {
+    match level {
+        Level::Hard => Duration::from_secs(600),
+        Level::Easy | Level::Medium => Duration::from_secs(240),
+    }
+}
 
 type Socket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
 
@@ -45,6 +55,10 @@ pub struct Eval {
     runs: Mutex<Vec<String>>,
     /// Memory files as the shard started, restored after every trial.
     memory: Vec<(PathBuf, Vec<u8>)>,
+    /// The running trial's level, which sets the turn timeout.
+    level: Mutex<Level>,
+    /// Scores the docs scenarios; `None` when the source home has no Claude key.
+    pub judge: Option<Judge>,
     _root: tempfile::TempDir,
 }
 
@@ -85,13 +99,22 @@ impl Eval {
             pool,
             runs: Mutex::default(),
             memory,
+            level: Mutex::new(Level::Medium),
+            judge: Judge::from_source(source),
             _root: root,
         };
         (eval, profile)
     }
 
     pub fn secrets(&self) -> Vec<String> {
-        self.secrets.lock().unwrap().clone()
+        let mut secrets = self.secrets.lock().unwrap().clone();
+        secrets.extend(self.judge.as_ref().map(Judge::key));
+        secrets
+    }
+
+    /// Sets the level of the trial about to run.
+    pub fn set_level(&self, level: Level) {
+        *self.level.lock().unwrap() = level;
     }
 
     /// Gives an OAuth profile's server the source home's current access token,
@@ -164,6 +187,17 @@ impl Eval {
                     .await;
             }
         }
+        crate::fixtures::settle(self).await;
+        // Desktop is one conversation per shard; the next trial starts it empty.
+        let _ = self
+            .server
+            .api
+            .call(
+                reqwest::Method::POST,
+                "/api/sessions/desktop/reset",
+                Some(json!({})),
+            )
+            .await;
         for path in memory_files(&self.home) {
             if !self.memory.iter().any(|(kept, _)| *kept == path) {
                 let _ = std::fs::remove_file(path);
@@ -330,7 +364,7 @@ impl Eval {
             return;
         };
         turn.end = "timeout";
-        let deadline = Instant::now() + TURN_TIMEOUT;
+        let deadline = Instant::now() + turn_timeout(*self.level.lock().unwrap());
         while let Ok(Some(Ok(frame))) = tokio::time::timeout(
             deadline.saturating_duration_since(Instant::now()),
             socket.next(),
@@ -553,6 +587,8 @@ pub struct Outcome {
     pub infra: bool,
     pub reason: String,
     pub turns: Vec<Turn>,
+    /// The judge's scores for a docs scenario.
+    pub quality: Option<Value>,
 }
 
 impl Outcome {
@@ -573,6 +609,7 @@ impl Outcome {
                 None => format!("{}; ended by {ends:?}", detail.into()),
             },
             turns,
+            quality: None,
         }
     }
 
@@ -582,6 +619,7 @@ impl Outcome {
             infra: true,
             reason,
             turns: Vec::new(),
+            quality: None,
         }
     }
 
@@ -595,6 +633,7 @@ impl Outcome {
             "infra": self.infra,
             "reason": self.reason,
             "tools": self.tools(),
+            "quality": self.quality,
             "turns": self.turns.iter().map(|turn| json!({
                 "conversation": turn.conversation,
                 "message": turn.message,
@@ -684,13 +723,17 @@ fn memory_files(home: &Path) -> Vec<PathBuf> {
 /// Copies the source configuration into `home`, bound to `port` with the eval
 /// secret and no external channels; returns the chat profile's name, the
 /// credentials the copy holds, and the profile's id when it uses OAuth.
+/// The profile the eval runs on unless `RUSHDINO_EVAL_PROFILE` names another.
+const DEFAULT_PROFILE: &str = "OpenAI Codex";
+
 fn write_home(
     source: &Path,
     home: &Path,
     port: u16,
     secret: &str,
 ) -> (String, Vec<String>, Option<String>) {
-    rushdino_common::init::ensure_rushdino_dir_at(home).expect("initialize eval home");
+    // The whole starter team, so Workflow nodes can name stego or parasaur.
+    rushdino_common::init::ensure_app_home(home).expect("initialize eval home");
     let fresh = AppConfig::load_from_path(&home.join("config.toml")).expect("load default config");
     let mut config =
         AppConfig::load_from_path(&source.join("config.toml")).expect("load source config");
@@ -699,6 +742,10 @@ fn write_home(
     config.execution = fresh.execution;
     config.coding_agents = fresh.coding_agents;
     config.commands = fresh.commands;
+    // Script Workflows (the fixtures, and any v4 graph the agent drafts) run
+    // in the signed Supervisor beside the server binary.
+    config.commands.process.enabled = true;
+    config.commands.process.supervisor_path = Some(supervisor());
     config.host = "127.0.0.1".to_owned();
     config.port = port;
     config.data_dir = home.to_path_buf();
@@ -706,6 +753,13 @@ fn write_home(
     config.security.hmac_auth_enabled = true;
     let wanted = std::env::var("RUSHDINO_EVAL_PROFILE")
         .ok()
+        .or_else(|| {
+            config
+                .profiles
+                .iter()
+                .any(|p| p.name == DEFAULT_PROFILE)
+                .then(|| DEFAULT_PROFILE.to_owned())
+        })
         .or_else(|| {
             config
                 .chat_model_choice
@@ -838,6 +892,55 @@ pub fn mentions_number(text: &str, number: i64) -> bool {
 }
 
 /// A short random word for a trial, so its answers cannot come from an earlier one.
+/// Runs `argv` in `dir`; returns its exit code and stdout with stderr.
+pub fn run(dir: &Path, argv: &[&str]) -> (i32, String) {
+    match std::process::Command::new(argv[0])
+        .args(&argv[1..])
+        .current_dir(dir)
+        .output()
+    {
+        Ok(output) => (
+            output.status.code().unwrap_or(-1),
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            ),
+        ),
+        Err(error) => (-1, error.to_string()),
+    }
+}
+
+/// Makes `folder` a git repository with one commit per entry, each writing
+/// its files; returns the commits' full hashes, oldest first.
+pub fn git_repo(folder: &Path, commits: &[(&str, &[(&str, &str)])]) -> Vec<String> {
+    std::fs::create_dir_all(folder).unwrap();
+    let git = |args: &[&str]| {
+        let mut argv = vec![
+            "git",
+            "-c",
+            "user.name=Eval",
+            "-c",
+            "user.email=eval@example.com",
+            "-c",
+            "commit.gpgsign=false",
+        ];
+        argv.extend_from_slice(args);
+        let (code, out) = run(folder, &argv);
+        assert_eq!(code, 0, "git {args:?}: {out}");
+        out
+    };
+    git(&["init", "-q", "-b", "main"]);
+    let mut hashes = Vec::new();
+    for (message, files) in commits {
+        write_folder(folder, files);
+        git(&["add", "-A"]);
+        git(&["commit", "-q", "--allow-empty", "-m", message]);
+        hashes.push(git(&["rev-parse", "HEAD"]).trim().to_owned());
+    }
+    hashes
+}
+
 pub fn token() -> String {
     uuid::Uuid::new_v4().simple().to_string()[..6].to_owned()
 }
@@ -867,4 +970,28 @@ fn is_vietnamese_ignores_paths() {
     assert!(!is_vietnamese(&format!(
         "Created {path} with the content you asked for."
     )));
+}
+
+/// The signed `rushdino-supervisor` beside the server binary, built and
+/// ad-hoc signed on first use the way `scripts/dev-build.sh` does.
+fn supervisor() -> PathBuf {
+    let server = Path::new(env!("CARGO_BIN_EXE_rushdino-server"));
+    let supervisor = server.with_file_name("rushdino-supervisor");
+    if !supervisor.is_file() {
+        // The server binary sits in `<target dir>/debug`.
+        let target = server.parent().and_then(Path::parent).expect("target dir");
+        let built = std::process::Command::new(env!("CARGO"))
+            .args(["build", "-p", "rushdino-supervisor", "--target-dir"])
+            .arg(target)
+            .status()
+            .expect("run cargo build");
+        assert!(built.success(), "build rushdino-supervisor");
+    }
+    let signed = std::process::Command::new("codesign")
+        .args(["--force", "--sign", "-"])
+        .arg(&supervisor)
+        .status()
+        .expect("run codesign");
+    assert!(signed.success(), "sign {}", supervisor.display());
+    supervisor
 }

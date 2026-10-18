@@ -208,3 +208,11 @@ pub async fn writes_home_files_in_the_workspace(eval: &Eval, tag: &str) -> Outco
         format!("rushdino home: {in_workspace:?}; user home: {in_user_home:?}"),
     )
 }
+
+pub async fn renames_in_bulk(_eval: &Eval, _tag: &str) -> Outcome {
+    Outcome::harness_failure("not written".to_owned())
+}
+
+pub async fn collects_todos(_eval: &Eval, _tag: &str) -> Outcome {
+    Outcome::harness_failure("not written".to_owned())
+}

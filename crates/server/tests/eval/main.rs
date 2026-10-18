@@ -1,9 +1,11 @@
 //! Main-agent evals against a real model, reported as a scorecard of pass
-//! rate, wall time, tokens and cost per capability.
+//! rate, wall time, tokens and cost per level, capability and scenario.
 //!
 //! Each scenario is scored on what the agent did (files on disk, rows in the
-//! database, what it streamed), never on its wording. The suite needs a
-//! provider configuration, so it is ignored by default:
+//! database, Workflow and Task states, what it streamed), never on its
+//! wording. The docs scenarios also check every path, command and quote in
+//! the document against its sources, then a Claude judge scores it on a
+//! rubric. The suite needs a provider configuration, so it is ignored by default:
 //!
 //! ```text
 //! RUSHDINO_EVAL_HOME=/path/to/home cargo test -p rushdino-server --test eval -- --ignored --nocapture
@@ -11,7 +13,9 @@
 //!
 //! `RUSHDINO_EVAL_HOME` holds the `config.toml` and `credentials.toml` to copy
 //! into disposable homes; the source home is never written. The chat profile
-//! is `RUSHDINO_EVAL_PROFILE` (id or name) or the home's chat choice. An OAuth
+//! is `RUSHDINO_EVAL_PROFILE` (id or name), else the "OpenAI Codex" profile,
+//! else the home's chat choice. The judge uses the "Claude API Key" profile
+//! (`RUSHDINO_EVAL_JUDGE_PROFILE`, model `RUSHDINO_EVAL_JUDGE_MODEL`). An OAuth
 //! profile's copies get its access token but never its refresh token: only
 //! the source home's server refreshes it, and each trial starts with the
 //! source's current token, valid for a whole trial or the trial is not run.
@@ -21,8 +25,8 @@
 //!
 //! - `RUSHDINO_EVAL_TRIALS`: trials per scenario (default 1).
 //! - `RUSHDINO_EVAL_SHARDS`: servers running trials side by side (default 3).
-//! - `RUSHDINO_EVAL_ONLY` / `RUSHDINO_EVAL_CATEGORY`: comma-separated scenario
-//!   ids or categories to run.
+//! - `RUSHDINO_EVAL_ONLY` / `RUSHDINO_EVAL_CATEGORY` / `RUSHDINO_EVAL_LEVEL`:
+//!   comma-separated scenario ids, categories, or levels (easy, medium, hard).
 //! - `RUSHDINO_EVAL_REQUIRE_ALL=1`: fail unless every scenario passes a
 //!   majority of trials. Otherwise only provider or harness failures fail.
 //!
@@ -33,7 +37,10 @@
 #[path = "../support/mod.rs"]
 mod support;
 
+mod claims;
+mod fixtures;
 mod harness;
+mod judge;
 mod oauth;
 mod scenarios;
 
@@ -48,11 +55,16 @@ use std::{
 
 use futures::FutureExt;
 use harness::{Eval, Outcome, Usage};
-use scenarios::{Scenario, SCENARIOS};
+use scenarios::{Level, Scenario, SCENARIOS};
 use serde_json::json;
 
 /// A trial still running after this long fails.
-const TRIAL_TIMEOUT: Duration = Duration::from_secs(900);
+fn trial_timeout(level: Level) -> Duration {
+    match level {
+        Level::Hard => Duration::from_secs(1200),
+        Level::Easy | Level::Medium => Duration::from_secs(900),
+    }
+}
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "runs a real model; set RUSHDINO_EVAL_HOME"]
@@ -86,7 +98,11 @@ async fn main_agent() {
                 .collect::<Vec<_>>()
         })
     };
-    let (only, categories) = (list("RUSHDINO_EVAL_ONLY"), list("RUSHDINO_EVAL_CATEGORY"));
+    let (only, categories, levels) = (
+        list("RUSHDINO_EVAL_ONLY"),
+        list("RUSHDINO_EVAL_CATEGORY"),
+        list("RUSHDINO_EVAL_LEVEL"),
+    );
     let selected: Vec<&Scenario> = SCENARIOS
         .iter()
         .filter(|s| {
@@ -97,6 +113,11 @@ async fn main_agent() {
             categories
                 .as_ref()
                 .is_none_or(|names| names.iter().any(|name| name == s.category))
+        })
+        .filter(|s| {
+            levels
+                .as_ref()
+                .is_none_or(|names| names.iter().any(|name| name == s.level.name()))
         })
         .collect();
     assert!(!selected.is_empty(), "no scenario matches the filters");
@@ -171,6 +192,8 @@ struct Record {
     index: usize,
     id: &'static str,
     category: &'static str,
+    level: Level,
+    workflow: bool,
     trial: usize,
     attempts: usize,
     wall: Duration,
@@ -183,6 +206,8 @@ impl Record {
         let mut value = self.outcome.to_json();
         value["scenario"] = json!(self.id);
         value["category"] = json!(self.category);
+        value["level"] = json!(self.level.name());
+        value["workflow"] = json!(self.workflow);
         value["trial"] = json!(self.trial);
         value["attempts"] = json!(self.attempts);
         value["wall_ms"] = json!(self.wall.as_millis() as u64);
@@ -214,11 +239,13 @@ async fn run_shard(
             attempts += 1;
             let tag = format!("{}-{trial}-{attempts}", scenario.id);
             let started = Instant::now();
+            eval.set_level(scenario.level);
             let run = AssertUnwindSafe((scenario.run)(&eval, &tag)).catch_unwind();
-            let synced = eval.sync_oauth(TRIAL_TIMEOUT).await;
+            let timeout = trial_timeout(scenario.level);
+            let synced = eval.sync_oauth(timeout).await;
             let outcome = match synced {
                 Err(reason) => Outcome::harness_failure(reason),
-                Ok(()) => match tokio::time::timeout(TRIAL_TIMEOUT, run).await {
+                Ok(()) => match tokio::time::timeout(timeout, run).await {
                     Ok(Ok(outcome)) => outcome,
                     Ok(Err(panic)) => Outcome::harness_failure(format!(
                         "harness panicked: {}",
@@ -260,6 +287,8 @@ async fn run_shard(
             index,
             id: scenario.id,
             category: scenario.category,
+            level: scenario.level,
+            workflow: scenario.workflow,
             trial,
             attempts,
             wall,
@@ -276,6 +305,8 @@ async fn run_shard(
 struct Summary {
     id: &'static str,
     category: &'static str,
+    level: Level,
+    workflow: bool,
     passed: usize,
     trials: usize,
     wall: Duration,
@@ -292,6 +323,8 @@ fn summaries(records: &[Record]) -> Vec<Summary> {
                 summaries.push(Summary {
                     id: record.id,
                     category: record.category,
+                    level: record.level,
+                    workflow: record.workflow,
                     passed: 0,
                     trials: 0,
                     wall: Duration::ZERO,
@@ -373,41 +406,25 @@ fn scorecard(
         total.unpriced_calls
     );
 
-    let _ = writeln!(out, "## By category\n");
-    let _ = writeln!(
-        out,
-        "| Category | Scenarios | Pass rate | Mean time | Max time | Tokens | Cost |\n|---|---|---|---|---|---|---|"
+    group_table(&mut out, "By level", "Level", &summaries, |s| {
+        s.level.name().to_string()
+    });
+    group_table(
+        &mut out,
+        "Workflow scenarios",
+        "Workflow",
+        &summaries,
+        |s| if s.workflow { "[WF]" } else { "other" }.to_string(),
     );
-    let mut categories: Vec<&str> = summaries.iter().map(|s| s.category).collect();
-    categories.dedup();
-    for category in categories {
-        let rows: Vec<&Summary> = summaries
-            .iter()
-            .filter(|s| s.category == category)
-            .collect();
-        let (passed, trials) = rows
-            .iter()
-            .fold((0, 0), |(p, t), s| (p + s.passed, t + s.trials));
-        let mut usage = Usage::default();
-        rows.iter().for_each(|s| usage.add(s.usage));
-        let time: Duration = rows.iter().map(|s| s.wall).sum();
-        let max = rows.iter().map(|s| s.max_wall).max().unwrap_or_default();
-        let _ = writeln!(
-            out,
-            "| {category} | {} | {passed}/{trials} ({:.0}%) | {:.0}s | {:.0}s | {} | ${:.4} |",
-            rows.len(),
-            percent(passed, trials),
-            time.as_secs_f64() / trials.max(1) as f64,
-            max.as_secs_f64(),
-            usage.tokens(),
-            usage.usd()
-        );
-    }
+    group_table(&mut out, "By category", "Category", &summaries, |s| {
+        s.category.to_string()
+    });
+    quality_table(&mut out, records);
 
     let _ = writeln!(out, "\n## By scenario\n");
     let _ = writeln!(
         out,
-        "| Scenario | Category | Passed | Mean time | Tokens | Cost | Last failure |\n|---|---|---|---|---|---|---|"
+        "| Scenario | Level | Category | Passed | Mean time | Tokens | Cost | Last failure |\n|---|---|---|---|---|---|---|---|"
     );
     for summary in &summaries {
         let failure = records
@@ -425,8 +442,10 @@ fn scorecard(
             .unwrap_or_default();
         let _ = writeln!(
             out,
-            "| {} | {} | {}/{} | {:.0}s | {} | ${:.4} | {failure} |",
+            "| {}{} | {} | {} | {}/{} | {:.0}s | {} | ${:.4} | {failure} |",
             summary.id,
+            if summary.workflow { " [WF]" } else { "" },
+            summary.level.name(),
             summary.category,
             summary.passed,
             summary.trials,
@@ -454,4 +473,94 @@ fn scorecard(
         );
     }
     out
+}
+
+/// Pass rate, time, tokens and cost per group of scenarios, in first-seen order.
+fn group_table(
+    out: &mut String,
+    title: &str,
+    label: &str,
+    summaries: &[Summary],
+    key: impl Fn(&Summary) -> String,
+) {
+    let _ = writeln!(out, "## {title}\n");
+    let _ = writeln!(
+        out,
+        "| {label} | Scenarios | Pass rate | Mean time | Max time | Tokens | Cost |\n|---|---|---|---|---|---|---|"
+    );
+    let mut groups: Vec<String> = Vec::new();
+    for summary in summaries {
+        let group = key(summary);
+        if !groups.contains(&group) {
+            groups.push(group);
+        }
+    }
+    for group in groups {
+        let rows: Vec<&Summary> = summaries.iter().filter(|s| key(s) == group).collect();
+        let (passed, trials) = rows
+            .iter()
+            .fold((0, 0), |(p, t), s| (p + s.passed, t + s.trials));
+        let mut usage = Usage::default();
+        rows.iter().for_each(|s| usage.add(s.usage));
+        let time: Duration = rows.iter().map(|s| s.wall).sum();
+        let max = rows.iter().map(|s| s.max_wall).max().unwrap_or_default();
+        let _ = writeln!(
+            out,
+            "| {group} | {} | {passed}/{trials} ({:.0}%) | {:.0}s | {:.0}s | {} | ${:.4} |",
+            rows.len(),
+            100.0 * passed as f64 / trials.max(1) as f64,
+            time.as_secs_f64() / trials.max(1) as f64,
+            max.as_secs_f64(),
+            usage.tokens(),
+            usage.usd()
+        );
+    }
+    let _ = writeln!(out);
+}
+
+/// The judge's median score per criterion, fabricated claims and checklist
+/// coverage for every docs trial.
+fn quality_table(out: &mut String, records: &[Record]) {
+    let judged: Vec<&Record> = records
+        .iter()
+        .filter(|r| r.outcome.quality.is_some())
+        .collect();
+    if judged.is_empty() {
+        return;
+    }
+    let _ = writeln!(out, "## Content quality\n");
+    let header = judge::CRITERIA.join(" | ");
+    let _ = writeln!(
+        out,
+        "| Scenario | Trial | {header} | Fabrications | Checklist | Note |\n|---|---|{}---|---|---|",
+        "---|".repeat(judge::CRITERIA.len())
+    );
+    for record in judged {
+        let quality = record.outcome.quality.as_ref().unwrap();
+        let scores = judge::CRITERIA
+            .iter()
+            .map(|c| {
+                quality["scores"][c]
+                    .as_f64()
+                    .map_or("-".to_string(), |s| format!("{s:.0}"))
+            })
+            .collect::<Vec<_>>()
+            .join(" | ");
+        let note = quality["note"]
+            .as_str()
+            .unwrap_or_default()
+            .replace('|', "/")
+            .chars()
+            .take(120)
+            .collect::<String>();
+        let _ = writeln!(
+            out,
+            "| {} | {} | {scores} | {} | {:.0}% | {note} |",
+            record.id,
+            record.trial,
+            quality["fabrications"].as_u64().unwrap_or_default(),
+            100.0 * quality["checklist"].as_f64().unwrap_or_default()
+        );
+    }
+    let _ = writeln!(out);
 }

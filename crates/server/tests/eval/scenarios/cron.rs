@@ -112,3 +112,19 @@ pub async fn lists_jobs(eval: &Eval, tag: &str) -> Outcome {
     let passed = turn.reply().contains(&name);
     turn.outcome(passed, format!("wanted {name}"))
 }
+
+pub async fn lists_workflow_schedules(_eval: &Eval, _tag: &str) -> Outcome {
+    Outcome::harness_failure("not written".to_owned())
+}
+
+pub async fn runs_a_workflow_job_now(_eval: &Eval, _tag: &str) -> Outcome {
+    Outcome::harness_failure("not written".to_owned())
+}
+
+pub async fn pauses_a_workflow_job(_eval: &Eval, _tag: &str) -> Outcome {
+    Outcome::harness_failure("not written".to_owned())
+}
+
+pub async fn moves_a_schedule(_eval: &Eval, _tag: &str) -> Outcome {
+    Outcome::harness_failure("not written".to_owned())
+}
