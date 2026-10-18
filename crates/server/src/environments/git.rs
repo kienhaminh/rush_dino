@@ -1,0 +1,133 @@
+//! Git worktrees for environments, created inside the project folder.
+use std::path::{Path, PathBuf};
+
+use tokio::process::Command;
+
+use rushdino_common::{AppError, Result};
+
+/// Worktrees live here, relative to the repository root; the path is excluded from Git status.
+pub(crate) const WORKTREES_DIR: &str = ".rushdino/worktrees";
+const EXCLUDE_LINE: &str = "/.rushdino/worktrees/";
+
+async fn git(dir: &Path, args: &[&str]) -> Result<String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output()
+        .await
+        .map_err(|error| AppError::Agent(format!("cannot run git: {error}")))?;
+    if !output.status.success() {
+        return Err(AppError::Validation(format!(
+            "git {} failed: {}",
+            args.first().copied().unwrap_or_default(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        )));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+/// `folder` canonicalized, refused unless it is the root of a Git repository.
+pub(crate) async fn repository_root(folder: &Path) -> Result<PathBuf> {
+    let folder = folder.canonicalize().map_err(|_| {
+        AppError::Validation(format!("{} is not an existing folder", folder.display()))
+    })?;
+    let top = git(&folder, &["rev-parse", "--show-toplevel"])
+        .await
+        .map_err(|_| {
+            AppError::Validation(format!("{} is not a Git repository", folder.display()))
+        })?;
+    let top = Path::new(&top).canonicalize()?;
+    if top != folder {
+        return Err(AppError::Validation(format!(
+            "{} is inside the repository {}; link the repository root as the project folder",
+            folder.display(),
+            top.display()
+        )));
+    }
+    Ok(folder)
+}
+
+pub(crate) async fn resolve_commit(root: &Path, base: &str) -> Result<String> {
+    if base.starts_with('-') {
+        return Err(AppError::Validation(format!("{base:?} is not a Git ref")));
+    }
+    git(
+        root,
+        &["rev-parse", "--verify", &format!("{base}^{{commit}}")],
+    )
+    .await
+    .map_err(|_| AppError::Validation(format!("{base:?} does not name a commit")))
+}
+
+pub(crate) async fn branch_exists(root: &Path, branch: &str) -> Result<bool> {
+    Ok(git(
+        root,
+        &[
+            "show-ref",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{branch}"),
+        ],
+    )
+    .await
+    .is_ok())
+}
+
+/// Adds the worktrees directory to the repository's `info/exclude`, not its `.gitignore`.
+pub(crate) async fn exclude_worktrees(root: &Path) -> Result<()> {
+    let common = git(root, &["rev-parse", "--git-common-dir"]).await?;
+    let common = root.join(common);
+    let info = common.join("info");
+    std::fs::create_dir_all(&info)?;
+    let exclude = info.join("exclude");
+    let current = std::fs::read_to_string(&exclude).unwrap_or_default();
+    if current.lines().any(|line| line.trim() == EXCLUDE_LINE) {
+        return Ok(());
+    }
+    let separator = if current.is_empty() || current.ends_with('\n') {
+        ""
+    } else {
+        "\n"
+    };
+    std::fs::write(
+        &exclude,
+        format!("{current}{separator}# RushDino environments\n{EXCLUDE_LINE}\n"),
+    )?;
+    Ok(())
+}
+
+pub(crate) async fn add_worktree(
+    root: &Path,
+    path: &Path,
+    branch: &str,
+    commit: &str,
+) -> Result<()> {
+    let path = path
+        .to_str()
+        .ok_or_else(|| AppError::Validation("worktree path is not UTF-8".into()))?;
+    git(
+        root,
+        &["worktree", "add", "--quiet", "-b", branch, path, commit],
+    )
+    .await?;
+    Ok(())
+}
+
+/// Removes the worktree and its administrative files; the branch stays.
+pub(crate) async fn remove_worktree(root: &Path, path: &Path) -> Result<()> {
+    if path.exists() {
+        let text = path
+            .to_str()
+            .ok_or_else(|| AppError::Validation("worktree path is not UTF-8".into()))?;
+        if git(root, &["worktree", "remove", "--force", text])
+            .await
+            .is_err()
+        {
+            std::fs::remove_dir_all(path)?;
+        }
+    }
+    git(root, &["worktree", "prune"]).await?;
+    Ok(())
+}
