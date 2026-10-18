@@ -176,3 +176,44 @@ async fn reset_deletes_a_conversations_runs_but_an_unfinished_synthesis() {
         .expect("remaining runs");
     assert_eq!(left, vec![runs[2].clone()]);
 }
+
+#[tokio::test]
+async fn a_run_deleted_by_a_reset_as_it_finishes_still_frees_its_lane() {
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .expect("connect runtime test sqlite");
+    run_migrations(&pool).await.expect("run migrations");
+    let pool = Arc::new(pool);
+    let runtime = AgentRuntime::new(pool.clone());
+    let mut runs = Vec::new();
+    for title in ["finishing", "waiting"] {
+        let (run, _) = runtime
+            .submit_assistant_run("conv-1", "conv-1", title, title, "openai", "gpt-5")
+            .await
+            .expect("submit run");
+        runs.push(run.id);
+    }
+    sqlx::query("UPDATE runtime_runs SET source='project_synthesis'")
+        .execute(pool.as_ref())
+        .await
+        .expect("mark synthesis runs");
+    runtime
+        .mark_completed(&runs[0], "answer")
+        .await
+        .expect("complete the first run");
+
+    // The session is reset after the run completed but before its lane moved on.
+    runtime
+        .delete_session_runs("conv-1")
+        .await
+        .expect("reset runs");
+
+    let next = runtime
+        .finish_assistant_run(&runs[0])
+        .await
+        .expect("finish the deleted run");
+    assert_eq!(next.as_deref(), Some(runs[1].as_str()));
+    assert!(runtime.is_admitted("conv-1", &runs[1]).await);
+}

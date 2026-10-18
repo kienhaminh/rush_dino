@@ -416,7 +416,29 @@ impl AgentRuntime {
     }
 
     pub async fn finish_assistant_run(&self, run_id: &str) -> Result<Option<String>> {
-        let current = self.store.get_run(run_id).await?;
+        let current = match self.store.get_run(run_id).await {
+            Ok(current) => current,
+            Err(rushdino_common::AppError::Db(error))
+                if matches!(*error, sqlx::Error::RowNotFound) =>
+            {
+                // A session reset deleted the run as it finished; the lane it
+                // holds must still move on.
+                let lane_id = {
+                    let lanes = self.lanes.lock().await;
+                    lanes
+                        .iter()
+                        .find(|(_, lane)| lane.active_run_id.as_deref() == Some(run_id))
+                        .map(|(lane_id, _)| lane_id.clone())
+                };
+                let next_run = match lane_id {
+                    Some(lane_id) => self.advance_lane(&lane_id, run_id).await?,
+                    None => None,
+                };
+                self.notify_run(run_id).await;
+                return Ok(next_run);
+            }
+            Err(error) => return Err(error),
+        };
         let Some(conversation_id) = current.conversation_id.as_deref() else {
             self.notify_run(run_id).await;
             return Ok(None);
