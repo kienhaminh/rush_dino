@@ -287,13 +287,18 @@ export class BridgeDocument<Call extends { id: string } = { id: string }> {
  * `doc`, so a late answer never reaches the next frame. Null when `value`
  * is not a request for `doc`.
  */
+export type ServeHooks = {
+  post: (message: ReturnType<typeof reply>) => void;
+  /** Action calls the previous document never answered. */
+  onLost: (callIds: string[]) => void;
+  onError: (text: string) => void;
+};
+
 export function serveRequest<Call extends { id: string }>(
   doc: BridgeDocument<Call>,
   value: unknown,
   handle: (request: BridgeRequest) => Promise<unknown>,
-  post: (message: ReturnType<typeof reply>) => void,
-  onLost: (callIds: string[]) => void,
-  onError: (text: string) => void,
+  { post, onLost, onError }: ServeHooks,
 ): Promise<void> | null {
   const accepted = doc.accept(value);
   if (!accepted) return null;

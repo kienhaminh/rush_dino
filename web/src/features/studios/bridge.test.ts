@@ -279,7 +279,11 @@ describe("bridge document lifecycle", () => {
   test("a late reply from the old Project never reaches the new frame", async () => {
     const frame = new BridgeDocument();
     const posted: unknown[] = [];
-    const post = (message: unknown) => posted.push(message);
+    const hooks = {
+      post: (message: unknown) => posted.push(message),
+      onLost: () => {},
+      onError: () => {},
+    };
     let finishRead: (value: unknown) => void = () => {};
     const slowRead = () =>
       new Promise((resolve) => {
@@ -289,17 +293,13 @@ describe("bridge document lifecycle", () => {
       frame,
       request(1, "bridge.ready", {}),
       async () => ({}),
-      post,
-      () => {},
-      () => {},
+      hooks,
     );
     const pending = serveRequest(
       frame,
       request(2, "files.read", { path: "a.md" }),
       slowRead,
-      post,
-      () => {},
-      () => {},
+      hooks,
     );
     // Project B: the hook resets the document and the new frame starts over.
     frame.reset();
@@ -307,9 +307,7 @@ describe("bridge document lifecycle", () => {
       frame,
       request(1, "bridge.ready", {}),
       async () => ({}),
-      post,
-      () => {},
-      () => {},
+      hooks,
     );
     posted.length = 0;
     finishRead({ path: "a.md", content: "from Project A" });
@@ -319,9 +317,7 @@ describe("bridge document lifecycle", () => {
       frame,
       request(2, "files.read", { path: "a.md" }),
       async () => ({ content: "from Project B" }),
-      post,
-      () => {},
-      () => {},
+      hooks,
     );
     expect(posted).toEqual([
       reply(2, { ok: true, result: { content: "from Project B" } }),
@@ -333,14 +329,11 @@ describe("bridge document lifecycle", () => {
     const posted: unknown[] = [];
     const errors: string[] = [];
     const serve = (value: unknown, handle = async () => ({})) =>
-      serveRequest(
-        frame,
-        value,
-        handle,
-        (m) => posted.push(m),
-        () => {},
-        (e) => errors.push(e),
-      );
+      serveRequest(frame, value, handle, {
+        post: (m) => posted.push(m),
+        onLost: () => {},
+        onError: (e) => errors.push(e),
+      });
     await serve(request(1, "bridge.ready", {}));
     await serve(
       request(2, "files.write", {
@@ -357,5 +350,31 @@ describe("bridge document lifecycle", () => {
     ]);
     expect(errors[0]).toContain("Project file");
     expect(serve({ hello: 1 })).toBeNull();
+  });
+
+  test("a second bridge.ready reports the calls the old document lost", async () => {
+    const frame = new BridgeDocument();
+    const lost: string[][] = [];
+    const hooks = {
+      post: () => {},
+      onLost: (ids: string[]) => lost.push(ids),
+      onError: () => {},
+    };
+    await serveRequest(
+      frame,
+      request(1, "bridge.ready", {}),
+      async () => ({}),
+      hooks,
+    );
+    frame.open();
+    frame.offer({ id: "call-1" });
+    frame.offer({ id: "call-2" });
+    await serveRequest(
+      frame,
+      request(1, "bridge.ready", {}),
+      async () => ({}),
+      hooks,
+    );
+    expect(lost).toEqual([[], ["call-1", "call-2"]]);
   });
 });

@@ -223,16 +223,14 @@ export function useStudioBridge({
         message.origin !== "null"
       )
         return;
-      serveRequest(
-        frameDoc,
-        message.data,
-        handle,
+      serveRequest(frameDoc, message.data, handle, {
         post,
-        (lost) => {
+        onLost: (lost) => {
           if (conversationId) failCalls(studio.id, conversationId, lost);
         },
-        (text) => setActivity((current) => ({ ...current, error: text })),
-      );
+        onError: (text) =>
+          setActivity((current) => ({ ...current, error: text })),
+      });
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
