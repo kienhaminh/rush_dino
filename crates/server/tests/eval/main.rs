@@ -11,9 +11,13 @@
 //!
 //! `RUSHDINO_EVAL_HOME` holds the `config.toml` and `credentials.toml` to copy
 //! into disposable homes; the source home is never written. The chat profile
-//! is `RUSHDINO_EVAL_PROFILE` (id or name) or the home's chat choice, and must
-//! use an API key: an OAuth refresh in a copy could invalidate the source
-//! home's token. Other settings:
+//! is `RUSHDINO_EVAL_PROFILE` (id or name) or the home's chat choice. An OAuth
+//! profile's copies get its access token but never its refresh token: only
+//! the source home's server refreshes it, and each trial starts with the
+//! source's current token, valid for a whole trial or the trial is not run.
+//! Calls through OAuth are billed to the subscription; the scorecard still
+//! prices them at the model's API rate where it has one.
+//! Other settings:
 //!
 //! - `RUSHDINO_EVAL_TRIALS`: trials per scenario (default 1).
 //! - `RUSHDINO_EVAL_SHARDS`: servers running trials side by side (default 3).
@@ -30,6 +34,7 @@
 mod support;
 
 mod harness;
+mod oauth;
 mod scenarios;
 
 use std::{
@@ -210,17 +215,21 @@ async fn run_shard(
             let tag = format!("{}-{trial}-{attempts}", scenario.id);
             let started = Instant::now();
             let run = AssertUnwindSafe((scenario.run)(&eval, &tag)).catch_unwind();
-            let outcome = match tokio::time::timeout(TRIAL_TIMEOUT, run).await {
-                Ok(Ok(outcome)) => outcome,
-                Ok(Err(panic)) => Outcome::harness_failure(format!(
-                    "harness panicked: {}",
-                    panic
-                        .downcast_ref::<String>()
-                        .cloned()
-                        .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
-                        .unwrap_or_default()
-                )),
-                Err(_) => Outcome::of(Vec::new(), false, "trial timed out"),
+            let synced = eval.sync_oauth(TRIAL_TIMEOUT).await;
+            let outcome = match synced {
+                Err(reason) => Outcome::harness_failure(reason),
+                Ok(()) => match tokio::time::timeout(TRIAL_TIMEOUT, run).await {
+                    Ok(Ok(outcome)) => outcome,
+                    Ok(Err(panic)) => Outcome::harness_failure(format!(
+                        "harness panicked: {}",
+                        panic
+                            .downcast_ref::<String>()
+                            .cloned()
+                            .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
+                            .unwrap_or_default()
+                    )),
+                    Err(_) => Outcome::of(Vec::new(), false, "trial timed out"),
+                },
             };
             let wall = started.elapsed();
             eval.reset().await;
@@ -242,7 +251,7 @@ async fn run_shard(
             },
             wall.as_secs_f64(),
             spent.usd(),
-            eval.secrets
+            eval.secrets()
                 .iter()
                 .fold(outcome.reason.clone(), |text, secret| text
                     .replace(secret.as_str(), "[redacted]"))
@@ -259,7 +268,7 @@ async fn run_shard(
         });
     }
     let models = eval.usage_by_model().await;
-    let secrets = eval.secrets.clone();
+    let secrets = eval.secrets();
     eval.stop().await;
     (profile, records, models, secrets)
 }

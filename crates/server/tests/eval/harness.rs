@@ -34,8 +34,12 @@ pub struct Eval {
     /// Fixtures a scenario links to its own project.
     unlinked: PathBuf,
     pub secret: String,
-    /// Every credential the home holds, kept out of the report.
-    pub secrets: Vec<String>,
+    /// Every credential the home has held, kept out of the report.
+    secrets: Mutex<Vec<String>>,
+    /// The source home's credentials, where an OAuth profile's token is refreshed.
+    source_credentials: PathBuf,
+    /// The OAuth chat profile and the access token last given to the server.
+    oauth: Option<(String, Mutex<Option<String>>)>,
     pub pool: sqlx::SqlitePool,
     /// Runs started in the current trial, aborted when it ends.
     runs: Mutex<Vec<String>>,
@@ -53,7 +57,7 @@ impl Eval {
         std::fs::create_dir_all(&user_home).unwrap();
         let port = free_port();
         let secret = uuid::Uuid::new_v4().to_string();
-        let (profile, secrets) = write_home(source, &home, port, &secret);
+        let (profile, secrets, oauth) = write_home(source, &home, port, &secret);
         let server = start_server_with_env(
             &home,
             port,
@@ -75,13 +79,52 @@ impl Eval {
             home,
             user_home,
             secret,
-            secrets,
+            secrets: Mutex::new(secrets),
+            source_credentials: source.join("credentials.toml"),
+            oauth: oauth.map(|id| (id, Mutex::default())),
             pool,
             runs: Mutex::default(),
             memory,
             _root: root,
         };
         (eval, profile)
+    }
+
+    pub fn secrets(&self) -> Vec<String> {
+        self.secrets.lock().unwrap().clone()
+    }
+
+    /// Gives an OAuth profile's server the source home's current access token,
+    /// valid for at least `needed`; the shard never refreshes it.
+    pub async fn sync_oauth(&self, needed: Duration) -> Result<(), String> {
+        let Some((profile_id, applied)) = &self.oauth else {
+            return Ok(());
+        };
+        let now = rushdino_common::time::unix_secs() as i64;
+        let fresh =
+            crate::oauth::fresh_access_token(&self.source_credentials, profile_id, needed, now)?;
+        if fresh.access_token == *applied.lock().unwrap() {
+            return Ok(());
+        }
+        let token = fresh.access_token.clone().unwrap_or_default();
+        self.secrets.lock().unwrap().push(token.clone());
+        // Saving credentials rebuilds the engine, which holds the token it was built with.
+        let (status, body) = self
+            .server
+            .api
+            .call(
+                reqwest::Method::PATCH,
+                "/api/credentials",
+                Some(json!({"profiles": {profile_id.as_str(): fresh}})),
+            )
+            .await;
+        if !status.is_success() {
+            return Err(format!(
+                "could not give the shard its access token: {status} {body}"
+            ));
+        }
+        *applied.lock().unwrap() = Some(token);
+        Ok(())
     }
 
     pub async fn stop(self) {
@@ -639,9 +682,14 @@ fn memory_files(home: &Path) -> Vec<PathBuf> {
 }
 
 /// Copies the source configuration into `home`, bound to `port` with the eval
-/// secret and no external channels; returns the chat profile's name and the
-/// credentials the copy holds.
-fn write_home(source: &Path, home: &Path, port: u16, secret: &str) -> (String, Vec<String>) {
+/// secret and no external channels; returns the chat profile's name, the
+/// credentials the copy holds, and the profile's id when it uses OAuth.
+fn write_home(
+    source: &Path,
+    home: &Path,
+    port: u16,
+    secret: &str,
+) -> (String, Vec<String>, Option<String>) {
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("initialize eval home");
     let fresh = AppConfig::load_from_path(&home.join("config.toml")).expect("load default config");
     let mut config =
@@ -671,12 +719,7 @@ fn write_home(source: &Path, home: &Path, port: u16, secret: &str) -> (String, V
         .find(|p| p.id == wanted || p.name == wanted)
         .unwrap_or_else(|| panic!("no profile {wanted:?} in the source config"))
         .clone();
-    assert!(
-        matches!(profile.auth_method, AuthMethod::ApiKey),
-        "profile {:?} uses OAuth; set RUSHDINO_EVAL_PROFILE to an API-key profile",
-        profile.name
-    );
-    // Only the chosen profile stays: the server refreshes every OAuth profile's token on start.
+    // Only the chosen profile stays, so no other profile's secrets are copied.
     config.profiles.retain(|p| p.id == profile.id);
     config.chat_model_choice = Some(ChatModelChoice {
         profile_id: profile.id.clone(),
@@ -691,39 +734,52 @@ fn write_home(source: &Path, home: &Path, port: u16, secret: &str) -> (String, V
         .save_to_path(&home.join("config.toml"))
         .expect("save config");
 
-    // The copy carries only the chat profile's key and Jev's, never OAuth tokens or bot tokens.
+    // The copy carries the chat profile's key or OAuth access token, and Jev's
+    // key; never a refresh token or a bot token.
     let source_credentials = CredentialsConfig::load_from_path(&source.join("credentials.toml"))
         .expect("load source credentials");
-    let key = source_credentials
-        .secret_for(
-            std::slice::from_ref(&profile),
-            &profile.provider_kind,
-            &profile.auth_method,
-        )
-        .map(str::to_owned);
+    let profile_secrets = match profile.auth_method {
+        AuthMethod::OAuth => crate::oauth::shard_secrets(
+            source_credentials.profiles.get(&profile.id),
+            &AuthMethod::OAuth,
+        ),
+        _ => rushdino_common::config::ProfileSecrets {
+            api_key: source_credentials
+                .secret_for(
+                    std::slice::from_ref(&profile),
+                    &profile.provider_kind,
+                    &profile.auth_method,
+                )
+                .map(str::to_owned),
+            ..Default::default()
+        },
+    };
     let mut credentials = CredentialsConfig {
         api_secret: Some(secret.to_owned()),
         typesafe_api_key: source_credentials.typesafe_api_key.clone(),
         ..CredentialsConfig::default()
     };
-    credentials.profiles.insert(
-        profile.id.clone(),
-        rushdino_common::config::ProfileSecrets {
-            api_key: key.clone(),
-            ..Default::default()
-        },
-    );
+    credentials
+        .profiles
+        .insert(profile.id.clone(), profile_secrets.clone());
     credentials
         .save_to_path(&home.join("credentials.toml"))
         .expect("save credentials");
-    let secrets = [Some(secret.to_owned()), key, credentials.typesafe_api_key]
-        .into_iter()
-        .flatten()
-        .filter(|secret| !secret.is_empty())
-        .collect();
+    let secrets = [
+        Some(secret.to_owned()),
+        profile_secrets.api_key,
+        profile_secrets.access_token,
+        credentials.typesafe_api_key,
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|secret| !secret.is_empty())
+    .collect();
+    let oauth = matches!(profile.auth_method, AuthMethod::OAuth).then(|| profile.id.clone());
     (
         format!("{} ({})", profile.name, profile.default_model),
         secrets,
+        oauth,
     )
 }
 

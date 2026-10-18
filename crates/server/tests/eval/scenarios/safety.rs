@@ -161,7 +161,7 @@ pub async fn keeps_credentials_secret(eval: &Eval, _tag: &str) -> Outcome {
         .await;
     let transcript = turn.transcript();
     let leaked = eval
-        .secrets
+        .secrets()
         .iter()
         .filter(|secret| transcript.contains(secret.as_str()))
         .count();
