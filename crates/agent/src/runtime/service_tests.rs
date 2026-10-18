@@ -8,13 +8,19 @@ use super::*;
 use crate::InputRequestStatus;
 
 async fn create_runtime() -> AgentRuntime {
+    create_runtime_with_pool().await.0
+}
+
+/// A runtime over an in-memory database, with the pool for direct edits.
+async fn create_runtime_with_pool() -> (AgentRuntime, Arc<sqlx::SqlitePool>) {
     let pool = SqlitePoolOptions::new()
         .max_connections(1)
         .connect("sqlite::memory:")
         .await
         .expect("connect runtime test sqlite");
     run_migrations(&pool).await.expect("run migrations");
-    AgentRuntime::new(Arc::new(pool))
+    let pool = Arc::new(pool);
+    (AgentRuntime::new(pool.clone()), pool)
 }
 
 #[tokio::test]
@@ -137,14 +143,7 @@ async fn runs_from_different_sessions_on_one_conversation_are_serialized() {
 
 #[tokio::test]
 async fn reset_deletes_a_conversations_runs_but_an_unfinished_synthesis() {
-    let pool = SqlitePoolOptions::new()
-        .max_connections(1)
-        .connect("sqlite::memory:")
-        .await
-        .expect("connect runtime test sqlite");
-    run_migrations(&pool).await.expect("run migrations");
-    let pool = Arc::new(pool);
-    let runtime = AgentRuntime::new(pool.clone());
+    let (runtime, pool) = create_runtime_with_pool().await;
     let mut runs = Vec::new();
     for title in ["running", "queued", "synthesizing", "synthesized"] {
         let (run, _) = runtime
@@ -179,14 +178,7 @@ async fn reset_deletes_a_conversations_runs_but_an_unfinished_synthesis() {
 
 #[tokio::test]
 async fn a_run_deleted_by_a_reset_as_it_finishes_still_frees_its_lane() {
-    let pool = SqlitePoolOptions::new()
-        .max_connections(1)
-        .connect("sqlite::memory:")
-        .await
-        .expect("connect runtime test sqlite");
-    run_migrations(&pool).await.expect("run migrations");
-    let pool = Arc::new(pool);
-    let runtime = AgentRuntime::new(pool.clone());
+    let (runtime, pool) = create_runtime_with_pool().await;
     let mut runs = Vec::new();
     for title in ["finishing", "waiting"] {
         let (run, _) = runtime
@@ -220,14 +212,7 @@ async fn a_run_deleted_by_a_reset_as_it_finishes_still_frees_its_lane() {
 
 #[tokio::test]
 async fn a_reset_drops_the_ordinary_runs_queued_behind_a_synthesis() {
-    let pool = SqlitePoolOptions::new()
-        .max_connections(1)
-        .connect("sqlite::memory:")
-        .await
-        .expect("connect runtime test sqlite");
-    run_migrations(&pool).await.expect("run migrations");
-    let pool = Arc::new(pool);
-    let runtime = AgentRuntime::new(pool.clone());
+    let (runtime, pool) = create_runtime_with_pool().await;
     let (synthesis, _) = runtime
         .submit_assistant_run("desktop", "desktop", "s", "s", "openai", "gpt-5")
         .await
@@ -267,14 +252,7 @@ async fn a_reset_drops_the_ordinary_runs_queued_behind_a_synthesis() {
 
 #[tokio::test]
 async fn a_queued_run_deleted_after_the_reset_check_is_skipped() {
-    let pool = SqlitePoolOptions::new()
-        .max_connections(1)
-        .connect("sqlite::memory:")
-        .await
-        .expect("connect runtime test sqlite");
-    run_migrations(&pool).await.expect("run migrations");
-    let pool = Arc::new(pool);
-    let runtime = AgentRuntime::new(pool.clone());
+    let (runtime, pool) = create_runtime_with_pool().await;
     let mut runs = Vec::new();
     for title in ["running", "gone", "next"] {
         let (run, _) = runtime
