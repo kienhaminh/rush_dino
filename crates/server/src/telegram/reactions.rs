@@ -43,14 +43,14 @@ pub(super) async fn record(
         }
         _ => return Ok(()),
     };
-    let owner = context.allowed_user_ids.contains(&user.id)
-        || pairing_storage::is_paired_user(
-            pool.as_ref(),
-            context.fingerprint,
-            context.bot_id,
-            user.id,
-        )
-        .await?;
+    let owner = pairing_storage::is_owner(
+        pool.as_ref(),
+        context.allowed_user_ids,
+        context.fingerprint,
+        context.bot_id,
+        user.id,
+    )
+    .await?;
     if private && !owner {
         return Ok(());
     }

@@ -305,18 +305,17 @@ impl TelegramGateway {
                 && config.telegram.allowed_group_ids.contains(&update.chat_id)
         } else if update.user_id <= 0 || update.user_id > 4_503_599_627_370_495 {
             false
-        } else if config.telegram.allowed_user_ids.contains(&update.user_id) {
-            true
         } else {
-            match pairing_storage::is_paired_user(
+            match pairing_storage::is_owner(
                 self.pool.as_ref(),
+                &config.telegram.allowed_user_ids,
                 &fingerprint,
                 update.bot_id,
                 update.user_id,
             )
             .await
             {
-                Ok(paired) => paired,
+                Ok(owner) => owner,
                 Err(_) => return Admission::Paused,
             }
         };
@@ -349,16 +348,14 @@ impl TelegramGateway {
         if update.user_id <= 0 || update.user_id > 4_503_599_627_370_495 {
             return Ok(false);
         }
-        if config.telegram.allowed_user_ids.contains(&update.user_id) {
-            return Ok(true);
-        }
         let token = credentials
             .telegram_bot_token
             .as_deref()
             .unwrap_or_default();
         let fingerprint = connection_fingerprint(token, &config.telegram.api_base_url);
-        pairing_storage::is_paired_user(
+        pairing_storage::is_owner(
             self.pool.as_ref(),
+            &config.telegram.allowed_user_ids,
             &fingerprint,
             update.bot_id,
             update.user_id,
@@ -371,16 +368,14 @@ impl TelegramGateway {
         let Ok((config, credentials)) = self.load_settings() else {
             return Ok(false);
         };
-        if config.telegram.allowed_user_ids.contains(&update.user_id) {
-            return Ok(true);
-        }
         let token = credentials
             .telegram_bot_token
             .as_deref()
             .unwrap_or_default();
         let fingerprint = connection_fingerprint(token, &config.telegram.api_base_url);
-        pairing_storage::is_paired_user(
+        pairing_storage::is_owner(
             self.pool.as_ref(),
+            &config.telegram.allowed_user_ids,
             &fingerprint,
             update.bot_id,
             update.user_id,

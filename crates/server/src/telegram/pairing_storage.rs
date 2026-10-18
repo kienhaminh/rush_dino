@@ -22,6 +22,20 @@ pub(super) struct PairingSnapshot {
     pub paired_users: Vec<PairedUser>,
 }
 
+/// Whether `user_id` is an allowlisted or paired owner of this bot connection.
+pub(super) async fn is_owner(
+    pool: &SqlitePool,
+    allowed_user_ids: &[i64],
+    fingerprint: &str,
+    bot_id: i64,
+    user_id: i64,
+) -> Result<bool> {
+    if allowed_user_ids.contains(&user_id) {
+        return Ok(true);
+    }
+    is_paired_user(pool, fingerprint, bot_id, user_id).await
+}
+
 pub(super) async fn is_paired_user(
     pool: &SqlitePool,
     fingerprint: &str,

@@ -66,17 +66,14 @@ impl TelegramGateway {
             } else {
                 item.user_id > 0
                     && item.user_id <= 4_503_599_627_370_495
-                    && (current_config
-                        .telegram
-                        .allowed_user_ids
-                        .contains(&item.user_id)
-                        || pairing_storage::is_paired_user(
-                            self.pool.as_ref(),
-                            &fingerprint,
-                            item.bot_id,
-                            item.user_id,
-                        )
-                        .await?)
+                    && pairing_storage::is_owner(
+                        self.pool.as_ref(),
+                        &current_config.telegram.allowed_user_ids,
+                        &fingerprint,
+                        item.bot_id,
+                        item.user_id,
+                    )
+                    .await?
             };
             if !destination_allowed {
                 storage::cancel_outbox(
