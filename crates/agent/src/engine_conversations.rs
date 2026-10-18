@@ -119,6 +119,9 @@ impl crate::engine::AgentEngine {
 
     pub async fn reset_session(&self, id: &str) -> Result<()> {
         self.conversation.reset_conversation(id).await?;
-        self.runtime.delete_session_runs(id).await
+        for run_id in self.runtime.delete_session_runs(id).await? {
+            self.pending_assistant_runs.take(&run_id).await;
+        }
+        Ok(())
     }
 }

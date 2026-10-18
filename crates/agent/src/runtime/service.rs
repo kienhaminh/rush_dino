@@ -418,9 +418,7 @@ impl AgentRuntime {
     pub async fn finish_assistant_run(&self, run_id: &str) -> Result<Option<String>> {
         let current = match self.store.get_run(run_id).await {
             Ok(current) => current,
-            Err(rushdino_common::AppError::Db(error))
-                if matches!(*error, sqlx::Error::RowNotFound) =>
-            {
+            Err(error) if row_missing(&error) => {
                 // A session reset deleted the run as it finished; the lane it
                 // holds must still move on.
                 let lane_id = {
@@ -605,8 +603,29 @@ impl AgentRuntime {
             .await
     }
 
-    pub async fn delete_session_runs(&self, conversation_id: &str) -> Result<()> {
-        self.store.delete_by_conversation_id(conversation_id).await
+    /// Deletes the runs a session reset clears and drops them from the
+    /// conversation lane; returns their ids.
+    pub async fn delete_session_runs(&self, conversation_id: &str) -> Result<Vec<String>> {
+        let deleted = {
+            // Held across the delete so the lane cannot start a run being deleted.
+            let mut lanes = self.lanes.lock().await;
+            let deleted = self
+                .store
+                .delete_by_conversation_id(conversation_id)
+                .await?;
+            if let Some(lane) = lanes.get_mut(conversation_id) {
+                lane.queue.retain(|id| !deleted.contains(id));
+                if lane.queue.is_empty() && lane.active_run_id.is_none() {
+                    lanes.remove(conversation_id);
+                }
+            }
+            deleted
+        };
+        self.renumber_queue(conversation_id).await?;
+        for run_id in &deleted {
+            self.notify_run(run_id).await;
+        }
+        Ok(deleted)
     }
 
     pub async fn counts(&self) -> Result<RunCounts> {
@@ -673,36 +692,45 @@ impl AgentRuntime {
         conversation_id: &str,
         completed_run_id: &str,
     ) -> Result<Option<String>> {
-        let next_run = {
-            let mut lanes = self.lanes.lock().await;
-            let Some(lane) = lanes.get_mut(conversation_id) else {
-                return Ok(None);
+        let mut completed_run_id = completed_run_id.to_owned();
+        loop {
+            let next_run = {
+                let mut lanes = self.lanes.lock().await;
+                let Some(lane) = lanes.get_mut(conversation_id) else {
+                    return Ok(None);
+                };
+
+                if lane.active_run_id.as_deref() == Some(completed_run_id.as_str()) {
+                    lane.active_run_id = None;
+                }
+
+                let next_run = lane.queue.pop_front();
+                if let Some(next_run_id) = next_run.clone() {
+                    lane.active_run_id = Some(next_run_id);
+                } else if lane.active_run_id.is_none() {
+                    lanes.remove(conversation_id);
+                }
+                next_run
             };
 
-            if lane.active_run_id.as_deref() == Some(completed_run_id) {
-                lane.active_run_id = None;
+            self.renumber_queue(conversation_id).await?;
+
+            let Some(next_run_id) = next_run else {
+                return Ok(None);
+            };
+            match self
+                .mark_running(
+                    &next_run_id,
+                    "Run dequeued and started after the previous item finished.",
+                )
+                .await
+            {
+                Ok(_) => return Ok(Some(next_run_id)),
+                // A reset deleted the queued run; pass over it.
+                Err(error) if row_missing(&error) => completed_run_id = next_run_id,
+                Err(error) => return Err(error),
             }
-
-            let next_run = lane.queue.pop_front();
-            if let Some(next_run_id) = next_run.clone() {
-                lane.active_run_id = Some(next_run_id);
-            } else if lane.active_run_id.is_none() {
-                lanes.remove(conversation_id);
-            }
-            next_run
-        };
-
-        self.renumber_queue(conversation_id).await?;
-
-        if let Some(next_run_id) = next_run.clone() {
-            self.mark_running(
-                &next_run_id,
-                "Run dequeued and started after the previous item finished.",
-            )
-            .await?;
         }
-
-        Ok(next_run)
     }
 
     async fn remove_queued_run(&self, conversation_id: &str, run_id: &str) -> Result<bool> {
@@ -763,6 +791,10 @@ impl AgentRuntime {
             waiter.notify_waiters();
         }
     }
+}
+
+fn row_missing(error: &rushdino_common::AppError) -> bool {
+    matches!(error, rushdino_common::AppError::Db(error) if matches!(**error, sqlx::Error::RowNotFound))
 }
 
 pub use crate::runtime::store::NewRunRecord;

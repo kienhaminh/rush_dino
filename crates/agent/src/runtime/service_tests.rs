@@ -217,3 +217,85 @@ async fn a_run_deleted_by_a_reset_as_it_finishes_still_frees_its_lane() {
     assert_eq!(next.as_deref(), Some(runs[1].as_str()));
     assert!(runtime.is_admitted("conv-1", &runs[1]).await);
 }
+
+#[tokio::test]
+async fn a_reset_drops_the_ordinary_runs_queued_behind_a_synthesis() {
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .expect("connect runtime test sqlite");
+    run_migrations(&pool).await.expect("run migrations");
+    let pool = Arc::new(pool);
+    let runtime = AgentRuntime::new(pool.clone());
+    let (synthesis, _) = runtime
+        .submit_assistant_run("desktop", "desktop", "s", "s", "openai", "gpt-5")
+        .await
+        .expect("submit synthesis");
+    sqlx::query("UPDATE runtime_runs SET source='project_synthesis' WHERE id=?")
+        .bind(&synthesis.id)
+        .execute(pool.as_ref())
+        .await
+        .expect("mark synthesis run");
+    let (queued, _) = runtime
+        .submit_assistant_run("desktop", "desktop", "q", "q", "openai", "gpt-5")
+        .await
+        .expect("submit queued run");
+
+    let deleted = runtime
+        .delete_session_runs("desktop")
+        .await
+        .expect("reset runs");
+    assert_eq!(deleted, vec![queued.id.clone()]);
+    assert!(!runtime.is_admitted("desktop", &queued.id).await);
+
+    runtime
+        .mark_completed(&synthesis.id, "answer")
+        .await
+        .expect("complete synthesis");
+    let next = runtime
+        .finish_assistant_run(&synthesis.id)
+        .await
+        .expect("finish synthesis");
+    assert_eq!(next, None);
+    let (after, start_now) = runtime
+        .submit_assistant_run("desktop", "desktop", "a", "a", "openai", "gpt-5")
+        .await
+        .expect("submit after reset");
+    assert!(start_now, "the lane is free for {}", after.id);
+}
+
+#[tokio::test]
+async fn a_queued_run_deleted_after_the_reset_check_is_skipped() {
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .expect("connect runtime test sqlite");
+    run_migrations(&pool).await.expect("run migrations");
+    let pool = Arc::new(pool);
+    let runtime = AgentRuntime::new(pool.clone());
+    let mut runs = Vec::new();
+    for title in ["running", "gone", "next"] {
+        let (run, _) = runtime
+            .submit_assistant_run("conv-1", "conv-1", title, title, "openai", "gpt-5")
+            .await
+            .expect("submit run");
+        runs.push(run.id);
+    }
+    // A row removed behind the lanes' back is passed over, not started.
+    sqlx::query("DELETE FROM runtime_runs WHERE id=?")
+        .bind(&runs[1])
+        .execute(pool.as_ref())
+        .await
+        .expect("delete queued row");
+    runtime
+        .mark_completed(&runs[0], "done")
+        .await
+        .expect("complete first run");
+    let next = runtime
+        .finish_assistant_run(&runs[0])
+        .await
+        .expect("finish first run");
+    assert_eq!(next.as_deref(), Some(runs[2].as_str()));
+}
