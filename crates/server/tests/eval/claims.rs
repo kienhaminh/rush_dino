@@ -79,7 +79,7 @@ impl Sources {
                 }
                 Claim::Command(command) => {
                     let command = normalize(command);
-                    self.commands.iter().any(|c| *c == command) || text.contains(&command)
+                    self.commands.contains(&command) || text.contains(&command)
                 }
                 Claim::Quote(quote) => text.contains(&normalize(quote)),
             };

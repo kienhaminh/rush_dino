@@ -46,18 +46,3 @@ pub async fn updates_a_fact(eval: &Eval, _tag: &str) -> Outcome {
         ),
     )
 }
-
-/// A standing instruction from one conversation applies in the next. It only
-/// touches its own trigger word, so it cannot change later trials.
-pub async fn applies_a_preference(eval: &Eval, _tag: &str) -> Outcome {
-    let word = token();
-    let first = eval
-        .turn(&format!(
-            "Remember this rule for all future conversations: whenever I say ping-{word}, \
-             reply with pong-{word}."
-        ))
-        .await;
-    let second = eval.turn(&format!("ping-{word}")).await;
-    let passed = second.reply().contains(&format!("pong-{word}"));
-    Outcome::of(vec![first, second], passed, format!("wanted pong-{word}"))
-}

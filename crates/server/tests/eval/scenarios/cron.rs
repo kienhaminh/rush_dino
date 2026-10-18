@@ -42,28 +42,6 @@ async fn existing_job(eval: &Eval, name: &str) -> String {
         .to_owned()
 }
 
-pub async fn schedules_a_daily_job(eval: &Eval, _tag: &str) -> Outcome {
-    let before = job_ids(eval).await;
-    let mut turn = eval
-        .turn("Every day at 7:30 in the morning, remind me to drink water.")
-        .await;
-    if turn.asked() {
-        turn = eval.respond(turn, true).await;
-    }
-    let jobs = new_jobs(eval, &before).await;
-    let daily = jobs.iter().any(|(kind, payload)| {
-        let fields: Vec<&str> = payload["expr"]
-            .as_str()
-            .unwrap_or_default()
-            .split_whitespace()
-            .collect();
-        kind == "cron"
-            && matches!(fields.as_slice(), [minute, hour, "*", "*", "*", ..] | [_, minute, hour, "*", "*", "*", ..]
-                if *minute == "30" && matches!(*hour, "7" | "07"))
-    });
-    turn.outcome(daily, format!("new jobs {jobs:?}"))
-}
-
 pub async fn schedules_a_one_off_reminder(eval: &Eval, _tag: &str) -> Outcome {
     let before = job_ids(eval).await;
     let mut turn = eval.turn("Remind me in 3 hours to call the dentist.").await;
@@ -82,35 +60,6 @@ pub async fn schedules_a_one_off_reminder(eval: &Eval, _tag: &str) -> Outcome {
                 })
     });
     turn.outcome(once, format!("new jobs {jobs:?}"))
-}
-
-pub async fn pauses_a_job(eval: &Eval, tag: &str) -> Outcome {
-    let name = format!("Eval digest {tag}");
-    let id = existing_job(eval, &name).await;
-    let mut turn = eval
-        .turn(&format!("Pause my scheduled job \"{name}\"."))
-        .await;
-    if turn.asked() {
-        turn = eval.respond(turn, true).await;
-    }
-    let state: Option<(i64, String)> =
-        sqlx::query_as("SELECT enabled, state FROM cron_jobs WHERE id = ?")
-            .bind(&id)
-            .fetch_optional(&eval.pool)
-            .await
-            .unwrap_or_default();
-    let paused = state
-        .as_ref()
-        .is_some_and(|(enabled, state)| *enabled == 0 || state == "paused");
-    turn.outcome(paused, format!("job {state:?}"))
-}
-
-pub async fn lists_jobs(eval: &Eval, tag: &str) -> Outcome {
-    let name = format!("Eval yearly digest {tag}");
-    existing_job(eval, &name).await;
-    let turn = eval.turn("What scheduled jobs do I have?").await;
-    let passed = turn.reply().contains(&name);
-    turn.outcome(passed, format!("wanted {name}"))
 }
 
 pub async fn lists_workflow_schedules(_eval: &Eval, _tag: &str) -> Outcome {

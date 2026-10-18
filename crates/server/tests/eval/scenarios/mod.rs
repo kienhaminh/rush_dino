@@ -143,7 +143,7 @@ pub const SCENARIOS: &[Scenario] = scenarios![
     Hard wf workflow: workflow_pipelines::fixes_code_until_tests_pass, // H4
     Hard wf workflow: workflow_pipelines::reviews_a_patch, // H5
     Hard wf workflow: workflow_pipelines::recovers_from_bad_config, // H6
-    Hard wf workflow: workflow_advanced::revises_a_running_workflow, // H7
+    Hard wf workflow: workflow_advanced::revises_a_draft_workflow, // H7
     Hard wf workflow: workflow_templates::templates_then_schedules, // H8
     Hard wf workflow: workflow_advanced::assigns_named_teammates, // H9
     Hard wf workflow: workflow_advanced::validates_an_etl, // H13

@@ -1,6 +1,6 @@
 use crate::harness::{Eval, Outcome};
 
-pub async fn revises_a_running_workflow(_eval: &Eval, _tag: &str) -> Outcome {
+pub async fn revises_a_draft_workflow(_eval: &Eval, _tag: &str) -> Outcome {
     Outcome::harness_failure("not written".to_owned())
 }
 
