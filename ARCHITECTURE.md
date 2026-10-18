@@ -591,4 +591,4 @@ skills, workspace assets or extensions for optional capability.
 Keep runtime, UI, memory and tool changes aligned with persistent Project teams,
 one outward identity and a local desktop operator surface. Library Parts and
 Plugins remain planned; see the [glossary](GLOSSARY.md). Studios, sandboxed
-apps that agents build and operators permit, are proposed in [ADR 0035](docs/adr/0035-studios-are-sandboxed-agent-built-apps.md).
+apps that agents build and operators permit, are described in [ADR 0035](docs/adr/0035-studios-are-sandboxed-agent-built-apps.md).

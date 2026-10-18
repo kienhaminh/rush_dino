@@ -1,6 +1,6 @@
 # Studios are sandboxed apps that agents build and operators permit
 
-Status: proposed
+Status: accepted
 
 ## Context
 

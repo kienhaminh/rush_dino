@@ -207,11 +207,11 @@ A scheduled Suite run against current configuration. The operator creates/enable
 ### Studios
 
 **Studio**:
-A local app, agent-built and operator-permitted, that runs sandboxed inside RushDino for one kind of work, optionally bound to a Project per session (planned; ADR 0035).
+A local app, agent-built and operator-permitted, that runs sandboxed inside RushDino for one kind of work, optionally bound to a Project per session (ADR 0035; Project binding planned).
 _Avoid_: Space, mini-app, plugin, canvas
 
 **Studio revision**:
-One immutable version of a Studio's manifest and bundle; revisions that widen permissions wait for operator approval (planned; ADR 0035).
+One immutable version of a Studio's manifest and bundle; revisions that widen permissions wait for operator approval (ADR 0035).
 _Avoid_: Studio version, build
 
 **Studio bridge**:
