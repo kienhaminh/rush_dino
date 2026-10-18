@@ -2,6 +2,7 @@
 use crate::support::{
     project_evidence::{nonempty_string, wait_for_project_results, Evidence},
     tool_llm::ToolHarness,
+    two_part_workflow::{enable_scripts, script_graph, script_node},
 };
 use reqwest::{Method, StatusCode};
 use serde_json::{json, Value};
@@ -10,7 +11,7 @@ use serde_json::{json, Value};
 async fn main_discovers_projects_without_rebinding_its_prompt_epoch() {
     let mut evidence = Evidence::new("dynamic_discovery", "project_discovery::");
     let home = tempfile::tempdir().expect("disposable home");
-    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let h = ToolHarness::start(home.path(), enable_scripts).await;
 
     let specialist_request = h
         .tool(
@@ -352,29 +353,21 @@ async fn main_discovers_projects_without_rebinding_its_prompt_epoch() {
         json!({"inspection":inspected,"rejectedUpdate":edit_text}),
     );
 
-    let graph = json!({
-        "schemaVersion": 2,
-        "objective": "Use the Quito Project specialist",
-        "criteria": ["The Project specialist completes the assigned step"],
-        "maxConcurrency": 1,
-        "specs": [],
-        "nodes": [{
-            "id": "billing-review",
-            "capability": "agent",
-            "agentId": specialist_id,
-            "instructions": "Review the staged billing migration.",
-            "dependsOn": [],
-            "inputs": [],
-            "outputs": [],
-            "timeoutSeconds": 60,
-            "maxAttempts": 1
-        }]
-    });
+    let graph = script_graph(
+        "Use the Quito Project specialist",
+        &["The Project specialist completes the assigned step"],
+        vec![script_node(
+            "billing-review",
+            &[],
+            "Reviewed the staged billing migration.",
+            60,
+        )],
+    );
     let workflow_text = h
         .tool(
             &alpha_session,
             "workflow",
-            json!({"action": "create", "graph": graph}),
+            json!({"action": "create", "projectId": alpha_id, "graph": graph}),
         )
         .await;
     let workflow: Value = serde_json::from_str(&workflow_text)

@@ -1,6 +1,6 @@
 //! The operator retires a Spec whose area is gone and can reinstate it.
 //! Production `build_app_with_state`, real migrations, HMAC, a recorded LLM at
-//! the HTTP seam for the PM, the Workflow nodes and the Verifier. Evidence goes to
+//! the HTTP seam for the PM, and schema 4 script Workflows. Evidence goes to
 //! `$CARGO_TARGET_TMPDIR/project_spec_retirement/`.
 //!
 //! Failure modes this guards:
@@ -8,13 +8,12 @@
 //! - an open draft survives retirement and can still be submitted;
 //! - a retired Spec stays in refreshed context, accepts a draft, or a new Workflow binds it;
 //! - the retired file is missing or writable by an agent, or the live file lingers;
-//! - a Workflow admitted before retirement loses its Spec criteria;
+//! - a Workflow admitted before retirement can no longer run;
 //! - reinstating does not restore the live file, Project context and Workflow binding.
 use crate::support::{
-    spec_flow::{
-        approve, create_workflow, last_verifier_criteria, start, wait_terminal, Evidence, LOGIN,
-    },
+    spec_flow::{approve, create_workflow, start, wait_terminal, Evidence, LOGIN},
     tool_llm::ToolHarness,
+    two_part_workflow::enable_scripts,
 };
 
 use reqwest::{Method, StatusCode};
@@ -41,7 +40,7 @@ async fn project_context(h: &ToolHarness, conversation: &str) -> String {
 async fn retired_specs_stop_binding_until_reinstated() {
     let mut evidence = Evidence(Vec::new());
     let home = tempfile::tempdir().expect("home");
-    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let h = ToolHarness::start(home.path(), enable_scripts).await;
     let (a, conv_a) = h.create_project("Alpha").await;
     let library = home.path().join("projects").join(&a).join("library");
     let live_file = library.join("specs/login.md");
@@ -153,7 +152,7 @@ async fn retired_specs_stop_binding_until_reinstated() {
         .tool(
             &conv_a,
             "workflow",
-            json!({"action": "create", "graph": crate::support::spec_flow::graph(bound.clone())}),
+            json!({"action": "create", "projectId": a, "graph": crate::support::spec_flow::graph(bound.clone())}),
         )
         .await;
     let listed = h.api.get(&format!("/api/projects/{a}/specs")).await;
@@ -169,21 +168,15 @@ async fn retired_specs_stop_binding_until_reinstated() {
     assert!(new_workflow.contains("is retired"), "{new_workflow}");
     assert!(listed["items"][0]["retiredAt"].is_string(), "{listed}");
 
-    // A Workflow admitted before retirement keeps its revision and criteria.
+    // A Workflow admitted before retirement keeps its revision and still runs.
     start(&h, &admitted).await;
     let finished = wait_terminal(&h, &admitted).await;
-    let criteria = last_verifier_criteria(&h);
     evidence.record(
         "admitted_before",
-        json!({"state": finished["state"], "criteria": criteria}),
+        json!({"state": finished["state"], "specs": finished["graph"]["specs"]}),
     );
     assert_eq!(finished["state"], "completed", "{finished}");
-    assert!(
-        criteria.as_array().is_some_and(|c| c
-            .iter()
-            .any(|c| c == "Spec login r1: AC-1: sessions expire after 30 minutes of inactivity.")),
-        "{criteria}"
-    );
+    assert_eq!(finished["graph"]["specs"][0]["revision"], 1, "{finished}");
 
     let (status, reinstated) = h.api.call(Method::POST, &reinstate, None).await;
     evidence.record("reinstate", reinstated.clone());

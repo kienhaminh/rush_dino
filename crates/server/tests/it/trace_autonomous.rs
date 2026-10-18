@@ -1,15 +1,15 @@
 //! P1-A2 traces for autonomous work and span retention.
 //!
-//! - A two-node Workflow whose second node outlives its timeout records
-//!   workflow_run → node_attempt → llm_call, classifies the failing attempt, and
-//!   the workflow_run points at it. Workflow node payloads expose the traceId.
+//! - A two-node schema 4 script Workflow whose second script outlives its
+//!   timeout records workflow_run → node_attempt, classifies the failing
+//!   attempt, and the workflow_run points at it. Workflow node payloads expose
+//!   the traceId.
 //! - A cron trigger is exactly one trace root, labelled with the cron job,
 //!   with the turn's LLM call under it.
 //! - Retention rolls seeded old spans into daily aggregates, deletes old
 //!   unpinned spans, keeps pinned ones, and a second run changes nothing.
 //!
 //! Failure modes this guards:
-//! - node LLM calls bypass tracing, so attempts have no llm_call child;
 //! - a failed attempt is unclassified or the workflow_run never closes;
 //! - a cron agent turn records a second, unlabelled chat root;
 //! - rollup double counts pinned spans or partially deleted days;
@@ -23,7 +23,12 @@
 //! Writes `trace_workflow_run.json`, `trace_cron.json`, `trace_cron_workflow.json`,
 //! `trace_delegation.json`, and `trace_retention.json` to `$CARGO_TARGET_TMPDIR`.
 use crate::support;
-use crate::support::{server::write_artifact, signed, signed::serve};
+use crate::support::{
+    server::write_artifact,
+    signed,
+    signed::serve,
+    two_part_workflow::{enable_scripts, script_graph, script_node},
+};
 
 use std::{path::Path, time::Duration};
 
@@ -61,28 +66,42 @@ pub(crate) fn text_of(message: &Value) -> String {
 }
 
 fn note_graph() -> Value {
-    json!({
-        "schemaVersion": 2,
-        "objective": "Write a nightly note",
-        "criteria": ["Part C is written"],
-        "maxConcurrency": 1,
-        "nodes": [
-            {"id": "c", "capability": "agent", "instructions": "Write part C.", "dependsOn": [], "inputs": [], "outputs": ["part-c"], "timeoutSeconds": 60, "maxAttempts": 1}
-        ]
-    })
+    script_graph(
+        "Write a nightly note",
+        &["Part C is written"],
+        vec![script_node("c", &[], "Part C: the night.", 60)],
+    )
 }
 
+/// Part A returns; part B loops past its one-second timeout.
 fn workflow_graph() -> Value {
-    json!({
-        "schemaVersion": 2,
-        "objective": "Write a two-part note",
-        "criteria": ["Part A is written", "Part B is written"],
-        "maxConcurrency": 1,
-        "nodes": [
-            {"id": "a", "capability": "agent", "instructions": "Write part A.", "dependsOn": [], "inputs": [], "outputs": ["part-a"], "timeoutSeconds": 60, "maxAttempts": 1},
-            {"id": "b", "capability": "agent", "instructions": "Write part B.", "dependsOn": ["a"], "inputs": ["part-a"], "outputs": ["part-b"], "timeoutSeconds": 1, "maxAttempts": 1}
-        ]
-    })
+    let mut late = script_node("b", &["a"], "Part B: too late.", 1);
+    late["script"]["source"] = json!("for (;;) {}");
+    script_graph(
+        "Write a two-part note",
+        &["Part A is written", "Part B is written"],
+        vec![script_node("a", &[], "Part A: the opening.", 60), late],
+    )
+}
+
+/// Creates a Workflow over HTTP in a fresh Project.
+async fn create_workflow(client: &reqwest::Client, base: &str, graph: Value) -> String {
+    let project = post_json(
+        client,
+        format!("{base}/api/projects"),
+        json!({"name": "Traces"}),
+    )
+    .await;
+    let created = post_json(
+        client,
+        format!("{base}/api/workflows"),
+        json!({"commandId": format!("create-{}", uuid::Uuid::new_v4()), "expectedVersion": 0, "projectId": project["id"], "graph": graph}),
+    )
+    .await;
+    created["workflowId"]
+        .as_str()
+        .unwrap_or_else(|| panic!("workflow id: {created}"))
+        .to_owned()
 }
 
 pub(crate) fn sse(delta: Value) -> Response {
@@ -113,27 +132,8 @@ async fn mock_completions(Json(body): Json<Value>) -> Response {
     if system.contains("You scout facts for the team.") {
         return text("scouted: three facts");
     }
-    if system.contains("isolated workflow node") {
-        if last_user.contains("Write part B.") {
-            tokio::time::sleep(Duration::from_secs(3)).await;
-            return text("Part B: too late.");
-        }
-        return text("Part A: the opening.");
-    }
     if last["role"] == "tool" {
         return text("Workflow drafted.");
-    }
-    if last_user.contains("schedule note") {
-        return tool_call(
-            "workflow",
-            json!({"action": "create", "graph": note_graph()}),
-        );
-    }
-    if last_user.contains("draft workflow") {
-        return tool_call(
-            "workflow",
-            json!({"action": "create", "graph": workflow_graph()}),
-        );
     }
     if last_user.contains("delegate please") {
         return tool_call(
@@ -225,14 +225,23 @@ pub(crate) async fn turn(base: &str, message: &str) {
 }
 
 async fn start_app(home: &Path) -> String {
-    start_app_with(
+    start_app_configured(
         home,
         Router::new().route("/v1/chat/completions", post(mock_completions)),
+        enable_scripts,
     )
     .await
 }
 
 pub(crate) async fn start_app_with(home: &Path, mock: Router) -> String {
+    start_app_configured(home, mock, |_| {}).await
+}
+
+async fn start_app_configured(
+    home: &Path,
+    mock: Router,
+    configure: impl FnOnce(&mut AppConfig),
+) -> String {
     let mock = serve(mock).await;
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("create home");
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
@@ -245,6 +254,7 @@ pub(crate) async fn start_app_with(home: &Path, mock: Router) -> String {
         base_url: Some(format!("{mock}/v1")),
     }];
     config.security.hmac_auth_enabled = true;
+    configure(&mut config);
     let mut credentials = CredentialsConfig {
         api_secret: Some(SECRET.to_owned()),
         ..Default::default()
@@ -274,16 +284,11 @@ async fn workflow_run_trace_classifies_timed_out_attempt_and_points_parent_at_it
     let base = start_app(home.path()).await;
     let client = reqwest::Client::new();
 
-    turn(&base, "draft workflow").await;
-    let workflows = get(&client, format!("{base}/api/workflows")).await;
-    let workflow = workflows["items"][0]["workflowId"]
-        .as_str()
-        .expect("workflow id")
-        .to_owned();
+    let workflow = create_workflow(&client, &base, workflow_graph()).await;
     post_json(
         &client,
         format!("{base}/api/workflows/{workflow}/commands"),
-        json!({"action": "start", "commandId": "trace-start", "expectedVersion": workflows["items"][0]["workflowVersion"]}),
+        json!({"action": "start", "commandId": "trace-start", "expectedVersion": 1}),
     )
     .await;
 
@@ -341,24 +346,11 @@ async fn workflow_run_trace_classifies_timed_out_attempt_and_points_parent_at_it
     let ok_attempt = by_node("a");
     assert_eq!(ok_attempt["span"]["kind"], "node_attempt");
     assert_eq!(ok_attempt["span"]["status"], "ok", "{ok_attempt}");
-    let ok_calls = children_of(ok_attempt);
-    assert_eq!(ok_calls.len(), 1, "{ok_attempt}");
-    assert_eq!(ok_calls[0]["span"]["kind"], "llm_call");
-    assert_eq!(ok_calls[0]["span"]["status"], "ok");
-    assert_eq!(ok_calls[0]["span"]["promptTokens"], 900);
 
     let failed = by_node("b");
+    assert_eq!(failed["span"]["kind"], "node_attempt");
     assert_eq!(failed["span"]["status"], "error", "{failed}");
     assert_eq!(failed["span"]["failureClass"], "timeout", "{failed}");
-    let failed_calls = children_of(failed);
-    assert_eq!(failed_calls.len(), 1, "{failed}");
-    assert_eq!(failed_calls[0]["span"]["kind"], "llm_call");
-    assert_eq!(failed_calls[0]["span"]["status"], "error");
-    assert_eq!(failed_calls[0]["span"]["failureClass"], "timeout");
-    assert_eq!(
-        failed["span"]["attributes"]["causedBySpanId"], failed_calls[0]["span"]["spanId"],
-        "{failed}"
-    );
     assert_eq!(
         root["span"]["attributes"]["causedBySpanId"], failed["span"]["spanId"],
         "{root}"
@@ -534,12 +526,7 @@ async fn cron_started_workflow_run_is_found_by_its_cron_job() {
     let base = start_app(home.path()).await;
     let client = reqwest::Client::new();
 
-    turn(&base, "schedule note").await;
-    let workflows = get(&client, format!("{base}/api/workflows")).await;
-    let template = workflows["items"][0]["workflowId"]
-        .as_str()
-        .expect("template workflow id")
-        .to_owned();
+    let template = create_workflow(&client, &base, note_graph()).await;
     let cron = post_json(
         &client,
         format!("{base}/api/cron"),

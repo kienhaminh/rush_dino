@@ -1,5 +1,5 @@
 use crate::orchestration::workflow_store::WorkflowStore;
-use rushdino_common::orchestration::{WorkflowGraph, WorkflowGraphCapability, WorkflowNode};
+use rushdino_common::orchestration::WorkflowGraph;
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use tempfile::TempDir;
@@ -29,39 +29,66 @@ async fn setup() -> (TempDir, SqlitePool, WorkflowStore) {
     (home, pool, store)
 }
 
+const NODE_CRITERION: &str = "The collected notes are typed.";
+const NOTES: &str = "The source provides useful notes.";
+
 fn graph(objective: impl Into<String>) -> WorkflowGraph {
-    WorkflowGraph {
-        validator: None,
-        input: json!({}),
-        input_schema: None,
-        edges: Vec::new(),
-        schema_version: 2,
-        objective: objective.into(),
-        criteria: vec![
-            "Mention the provided source".into(),
-            "Reach a supported conclusion".into(),
-        ],
-        max_concurrency: 1,
-        specs: Vec::new(),
-        nodes: vec![WorkflowNode {
-            script: None,
-            validator: None,
-            function: None,
-            input_schema: None,
-            output_schema: None,
-            arguments: json!({}),
-            id: "collect".into(),
-            capability: WorkflowGraphCapability::Agent,
-            agent_id: None,
-            instructions: "Collect the supplied source details.".into(),
-            depends_on: Vec::new(),
-            inputs: Vec::new(),
-            outputs: vec!["source-notes".into()],
-            timeout_seconds: 120,
-            max_attempts: 2,
-            covers: Vec::new(),
-        }],
-    }
+    let criteria = [
+        "Mention the provided source",
+        "Reach a supported conclusion",
+    ];
+    serde_json::from_value(json!({
+        "schemaVersion": 4,
+        "objective": objective.into(),
+        "criteria": criteria,
+        "validator": {"source": "return await validateWorkflow();", "criteria": criteria},
+        "maxConcurrency": 1,
+        "nodes": [{
+            "id": "collect",
+            "capability": "script",
+            "script": {"source": "return {notes: 'collected'};"},
+            "validator": {"source": "return await validateNode();", "criteria": [NODE_CRITERION]},
+            "instructions": "Collect the supplied source details.",
+            "dependsOn": [],
+            "inputs": [],
+            "outputs": [],
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
+            "outputSchema": {
+                "type": "object",
+                "properties": {"notes": {"type": "string"}},
+                "required": ["notes"],
+                "additionalProperties": false
+            },
+            "arguments": {},
+            "timeoutSeconds": 120,
+            "maxAttempts": 2
+        }]
+    }))
+    .unwrap()
+}
+
+/// Validate and finish the `collect` script node with the notes the verdicts quote.
+async fn collect_notes(store: &WorkflowStore) {
+    let collect = claim(store).await;
+    assert_eq!(collect.node.id, "collect");
+    let candidate = json!({"notes": NOTES}).to_string();
+    let report = json!({
+        "passed": true,
+        "criteria": [{"criterion": NODE_CRITERION, "passed": true, "evidence": [{"nodeId": "collect", "quote": NOTES}]}],
+        "summary": "validated"
+    })
+    .to_string();
+    assert!(store
+        .graph_record_validation(&collect, &candidate, &report)
+        .await
+        .unwrap());
+    assert_eq!(
+        store
+            .graph_finish(&collect, Ok(candidate), false)
+            .await
+            .unwrap(),
+        Some("succeeded")
+    );
 }
 
 async fn create_and_start(store: &WorkflowStore, objective: impl Into<String>) -> String {
@@ -124,16 +151,7 @@ async fn claim(store: &WorkflowStore) -> crate::orchestration::workflow_store::g
 }
 
 async fn finish_with_verdict(store: &WorkflowStore, work: &str, verdict: Value) {
-    let collect = claim(store).await;
-    assert_eq!(collect.node.id, "collect");
-    store
-        .graph_finish(
-            &collect,
-            Ok("The source provides useful notes.".into()),
-            false,
-        )
-        .await
-        .unwrap();
+    collect_notes(store).await;
     let verify = claim(store).await;
     assert_eq!(verify.node.id, "__verify");
     store
@@ -161,15 +179,7 @@ async fn failed_verification_delivery_explains_the_summary_and_unmet_criterion()
     let (_home, pool, store) = setup().await;
     let work = create_and_start(&store, "Prepare a source summary").await;
     assert!(store.graph_publish().await.unwrap().is_empty());
-    let collect = claim(&store).await;
-    store
-        .graph_finish(
-            &collect,
-            Ok("The source provides useful notes.".into()),
-            false,
-        )
-        .await
-        .unwrap();
+    collect_notes(&store).await;
     let verify = claim(&store).await;
     let mut summary =
         "The evidence supports the source description but not the conclusion.".to_owned();
@@ -332,15 +342,7 @@ async fn missing_or_malformed_verifier_output_uses_a_safe_failure_explanation() 
         .unwrap();
 
     let malformed_work = create_and_start(&store, "Workflow with malformed verifier output").await;
-    let collect = claim(&store).await;
-    store
-        .graph_finish(
-            &collect,
-            Ok("The source provides useful notes.".into()),
-            false,
-        )
-        .await
-        .unwrap();
+    collect_notes(&store).await;
     let verify = claim(&store).await;
     store
         .graph_finish(

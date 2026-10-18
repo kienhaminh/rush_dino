@@ -106,6 +106,10 @@ Not worth porting: the approval and Decisions screens, `AppIcon`, the 3D knowled
 - **JSON contracts use a bounded subset of JSON Schema.** Unsupported keywords are rejected at admission; references and combinators require a deliberate validator extension and compatibility tests.
 - **Retired graph capabilities have no script replacement yet (ADR 0036).** Graph schema versions 2 and 3 are refused, so Workflows lost model-only nodes, shared-teammate (`agentId`) sessions, the `library.read`/`library.search` functions, graph templates and per-node model profiles. Add `rd.call` commands for Library reads/search and a bounded teammate or model call when a script needs them.
 - **Retired graph executors are still compiled (ADR 0036).** The version 2/3 executors, template store and legacy Task router are unreachable from admission but not yet deleted; list/get still fail a whole page on one unreadable stored graph. Remove them and filter list queries to schemaVersion 4.
+- **Spec criteria are not verified for script Workflows (ADR 0036).** Admission checks that a version 4 graph covers its bound Spec criteria, but `__verify` receives only `graph.validator.criteria`; `workflow_specs::verifier_criteria` and Spec drift recording ran only for version 2/3. Pass the bound Spec criteria to the whole-workflow validator.
+- **A script Workflow is admitted for a Project with no workspace path.** The only workspace check at admission applied to `agent_session` nodes; scripts fail later at dispatch. Refuse it at create.
+- **Graph recovery is not isolated per Workflow.** `graph_recover` aborts the pass on one unreadable revision with a running attempt, while `graph_ready_filtered` fails just that Workflow with `graph_unreadable`.
+- **The software-factory example templates are version 3.** `docs/workflows/software-factory/*.template.json` stay readable through `template_get` but cannot run; replace them with fixed script processes.
 
 ## Project document visibility
 
