@@ -47,6 +47,16 @@ const AgentPage = lazy(() =>
     default: module.AgentPage,
   })),
 );
+const StudiosPage = lazy(() =>
+  import("../features/studios/StudiosPage").then((module) => ({
+    default: module.StudiosPage,
+  })),
+);
+const StudioPage = lazy(() =>
+  import("../features/studios/StudioPage").then((module) => ({
+    default: module.StudioPage,
+  })),
+);
 const SettingsPage = lazy(() =>
   import("../features/settings/SettingsPage").then((module) => ({
     default: module.SettingsPage,
@@ -73,6 +83,8 @@ export function App() {
         <Route path="agents" element={<AgentsPage />} />
         <Route path="team-activity" element={<TeamActivityPage />} />
         <Route path="agents/:id" element={<AgentPage />} />
+        <Route path="studios" element={<StudiosPage />} />
+        <Route path="studios/:id" element={<StudioPage />} />
         <Route path="settings" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/chat" replace />} />
       </Route>

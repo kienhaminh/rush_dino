@@ -105,6 +105,12 @@ const icons = {
       <path d="m3 13 .6-3L11 2.6a1.4 1.4 0 0 1 2 2L5.6 12z" />
     </g>
   ),
+  studio: (
+    <g>
+      <rect x="2.5" y="3" width="11" height="10" rx="2" />
+      <path d="M2.5 6h11M5.5 9.5h2.5" />
+    </g>
+  ),
   up: <path d="M8 13V3.5M4 7l4-3.5L12 7" />,
   stop: <rect x="4" y="4" width="8" height="8" rx="1.5" />,
   chevD: (
