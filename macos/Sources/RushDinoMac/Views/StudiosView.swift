@@ -122,7 +122,6 @@ struct StudioDetailView: View {
             }
         }
         .task(id: model.openID) {
-            // Agents publish revisions on their own; like the web page, poll so they appear and reload the frame.
             while !Task.isCancelled {
                 if let api = store.api { await model.loadDetail(api: api) }
                 try? await Task.sleep(for: .seconds(4))
@@ -147,9 +146,9 @@ struct StudioDetailView: View {
             bar(studio)
             if let error = model.actionError ?? model.detailError { StudioNotice(text: error) }
             if let pending = studio.pendingRevision {
-                StudioApprovalBanner(studio: studio, revision: pending, busy: model.busy) { approve in
+                StudioApprovalBanner(studio: studio, revision: pending, busy: model.busy) { decision in
                     guard let api = store.api else { return }
-                    Task { await model.decide(pending, approve: approve, api: api) }
+                    Task { await model.decide(pending, decision, api: api) }
                 }
             }
             HStack(alignment: .top, spacing: 12) {
@@ -236,7 +235,7 @@ struct StudioApprovalBanner: View {
     let studio: StudioDetail
     let revision: StudioRevision
     let busy: Bool
-    let decide: (Bool) -> Void
+    let decide: (StudioDecision) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -254,8 +253,8 @@ struct StudioApprovalBanner: View {
                 .font(.system(size: 12.5))
                 .foregroundStyle(Theme.textMuted)
             HStack(spacing: 8) {
-                Button("Approve") { decide(true) }.buttonStyle(.primary)
-                Button("Reject") { decide(false) }.buttonStyle(.secondary)
+                Button("Approve") { decide(.approve) }.buttonStyle(.primary)
+                Button("Reject") { decide(.reject) }.buttonStyle(.secondary)
             }
             .disabled(busy)
             .padding(.top, 2)

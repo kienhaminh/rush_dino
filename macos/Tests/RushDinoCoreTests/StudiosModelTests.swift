@@ -4,7 +4,10 @@ import XCTest
 
 /// Failure modes:
 /// - an action's failure is hidden by the refresh that follows it, or by a poll;
-/// - a poll that started before an action overwrites the state the action produced;
+/// - a poll or list load that started before, or during, an action overwrites
+///   the state the action produced;
+/// - an action that finishes after the operator opened another Studio
+///   reports on, or closes, that other Studio;
 /// - 404 and 409 read as a generic failure;
 /// - a failed delete leaves the Studio, a successful one keeps it open;
 /// - a frame failure outlives the revision it belonged to.
@@ -17,7 +20,7 @@ final class StudiosModelTests: XCTestCase {
         let pending = try! XCTUnwrap(model.detail?.pendingRevision)
 
         service.failure = APIError(message: "busy", statusCode: 500)
-        await model.decide(pending, approve: true, api: service)
+        await model.decide(pending, .approve, api: service)
         XCTAssertEqual(model.actionError, "The decision was not saved.")
         XCTAssertEqual(service.decisions.count, 0)
 
@@ -26,7 +29,7 @@ final class StudiosModelTests: XCTestCase {
         await model.loadList(api: service)
         XCTAssertEqual(model.actionError, "The decision was not saved.", "a refresh must not hide the failure")
 
-        await model.decide(pending, approve: false, api: service)
+        await model.decide(pending, .reject, api: service)
         XCTAssertNil(model.actionError)
         XCTAssertEqual(service.decisions.last?.decision, .reject)
     }
@@ -116,6 +119,131 @@ final class StudiosModelTests: XCTestCase {
         XCTAssertNil(model.detailError)
         XCTAssertNotNil(model.detail)
     }
+
+    func testActionFailureOnAStudioLeftBehindDoesNotReachTheNextOne() async {
+        let service = FakeStudioService()
+        let model = Studios()
+        await model.open("music", api: service)
+        let pending = try! XCTUnwrap(model.detail?.pendingRevision)
+        service.failure = APIError(message: "", statusCode: 500)
+        service.actions.hold = true
+        let decision = Task { await model.decide(pending, .approve, api: service) }
+        await service.actions.waitUntilHeld()
+
+        model.close()
+        service.failure = nil
+        await model.open("beats", api: service)
+        service.failure = APIError(message: "", statusCode: 500)
+        service.actions.release()
+        await decision.value
+
+        XCTAssertEqual(model.openID, "beats")
+        XCTAssertEqual(model.detail?.id, "beats")
+        XCTAssertNil(model.actionError, "Studio A's failure must not show on Studio B")
+    }
+
+    func testLateDeleteDoesNotCloseTheNextStudio() async {
+        let service = FakeStudioService()
+        let model = Studios()
+        await model.open("music", api: service)
+        service.actions.hold = true
+        let deletion = Task { await model.delete(api: service) }
+        await service.actions.waitUntilHeld()
+
+        model.close()
+        await model.open("beats", api: service)
+        service.actions.release()
+        await deletion.value
+
+        XCTAssertEqual(service.deleted, ["music"])
+        XCTAssertEqual(model.openID, "beats")
+        XCTAssertEqual(model.detail?.id, "beats")
+        XCTAssertFalse(model.list.contains { $0.id == "music" })
+    }
+
+    func testLateDeleteFailureDoesNotReachTheNextStudio() async {
+        let service = FakeStudioService()
+        let model = Studios()
+        await model.open("music", api: service)
+        service.failure = APIError(message: "", statusCode: 500)
+        service.actions.hold = true
+        let deletion = Task { await model.delete(api: service) }
+        await service.actions.waitUntilHeld()
+
+        model.close()
+        service.failure = nil
+        await model.open("beats", api: service)
+        service.failure = APIError(message: "", statusCode: 500)
+        service.actions.release()
+        await deletion.value
+
+        XCTAssertEqual(model.openID, "beats")
+        XCTAssertNil(model.actionError)
+    }
+
+    func testPollStartedDuringAnActionIsDropped() async {
+        let service = FakeStudioService()
+        let model = Studios()
+        await model.open("music", api: service)
+        let stale = service.detail
+        service.actions.hold = true
+        let activation = Task { await model.activate(service.detail.revisions[1], api: service) }
+        await service.actions.waitUntilHeld()
+        service.holdNextDetail = true
+        let poll = Task { await model.loadDetail(api: service) }
+        await service.waitUntilHeld()
+
+        service.actions.release()
+        await activation.value
+        XCTAssertEqual(model.detail?.activeRevision, 1)
+        service.release(with: stale)
+        await poll.value
+        XCTAssertEqual(model.detail?.activeRevision, 1, "a poll that started mid-action must not flip the frame back")
+        XCTAssertEqual(model.entryAddress?.revision, 1)
+    }
+
+    func testStaleListLoadIsDropped() async {
+        let service = FakeStudioService()
+        let model = Studios()
+        service.lists.hold = true
+        let early = Task { await model.loadList(api: service) }
+        await service.lists.waitUntilHeld()
+        service.deleted = ["music"]
+        await model.loadList(api: service)
+        XCTAssertTrue(model.list.isEmpty)
+
+        service.lists.release()
+        await early.value
+        XCTAssertTrue(model.list.isEmpty, "a list load that started earlier must not overwrite a newer one")
+    }
+}
+
+/// Parks the next call that passes it until the test releases it.
+@MainActor
+private final class Gate {
+    var hold = false
+    private var parked: CheckedContinuation<Void, Never>?
+    private var waiter: CheckedContinuation<Void, Never>?
+
+    func pass() async {
+        guard hold else { return }
+        hold = false
+        await withCheckedContinuation { continuation in
+            parked = continuation
+            waiter?.resume()
+            waiter = nil
+        }
+    }
+
+    func waitUntilHeld() async {
+        if parked != nil { return }
+        await withCheckedContinuation { waiter = $0 }
+    }
+
+    func release() {
+        parked?.resume()
+        parked = nil
+    }
 }
 
 @MainActor
@@ -126,11 +254,16 @@ private final class FakeStudioService: StudioService, @unchecked Sendable {
     var activations: [Int] = []
     var deleted: [String] = []
     var holdNextDetail = false
+    /// Holds the next decide, activate or delete before it takes effect; the
+    /// failure is read when it resumes.
+    let actions = Gate()
+    /// Holds the next list load after it read the list.
+    let lists = Gate()
     private var held: CheckedContinuation<StudioDetail, Never>?
     private var heldWaiter: CheckedContinuation<Void, Never>?
 
     nonisolated func getStudios() async throws -> StudioListResponse {
-        try await MainActor.run {
+        let response = try await MainActor.run { () throws -> StudioListResponse in
             if let failure { throw failure }
             let summaries = deleted.contains(detail.id) ? [] : [StudioSummary(
                 id: detail.id, name: detail.name, description: nil, activeRevision: detail.activeRevision,
@@ -139,6 +272,8 @@ private final class FakeStudioService: StudioService, @unchecked Sendable {
             )]
             return StudioListResponse(studios: summaries)
         }
+        await lists.pass()
+        return response
     }
 
     nonisolated func getStudio(_ id: String) async throws -> StudioDetail {
@@ -157,10 +292,11 @@ private final class FakeStudioService: StudioService, @unchecked Sendable {
                 }
             }
         }
-        return await MainActor.run { detail }
+        return await MainActor.run { id == detail.id ? detail : Self.studio(id: id, active: 1) }
     }
 
     nonisolated func decideStudioRevision(_ id: String, revision: Int, decision: StudioDecision) async throws {
+        await actions.pass()
         try await MainActor.run {
             if let failure { throw failure }
             decisions.append((revision, decision))
@@ -168,6 +304,7 @@ private final class FakeStudioService: StudioService, @unchecked Sendable {
     }
 
     nonisolated func activateStudioRevision(_ id: String, revision: Int) async throws {
+        await actions.pass()
         try await MainActor.run {
             if let failure { throw failure }
             activations.append(revision)
@@ -176,6 +313,7 @@ private final class FakeStudioService: StudioService, @unchecked Sendable {
     }
 
     nonisolated func deleteStudio(_ id: String) async throws {
+        await actions.pass()
         try await MainActor.run {
             if let failure { throw failure }
             deleted.append(id)
@@ -192,16 +330,16 @@ private final class FakeStudioService: StudioService, @unchecked Sendable {
         held = nil
     }
 
-    static func studio(active: Int) -> StudioDetail {
+    static func studio(id: String = "music", active: Int) -> StudioDetail {
         func revision(_ number: Int, _ status: StudioRevisionStatus, network: [String] = []) -> StudioRevision {
             StudioRevision(
-                studioId: "music", revision: number, status: status, active: number == active,
+                studioId: id, revision: number, status: status, active: number == active,
                 permissions: StudioPermissions(network: network), fileCount: 2, byteSize: 10, bundleHash: "h",
                 author: "agent:main", decidedBy: nil, decidedAt: nil, createdAt: "2026-10-18T00:00:00Z"
             )
         }
         return StudioDetail(
-            id: "music", name: "Music studio", description: nil, activeRevision: active, entry: "index.html",
+            id: id, name: "\(id.capitalized) studio", description: nil, activeRevision: active, entry: "index.html",
             approvedPermissions: StudioPermissions(network: []),
             revisions: [revision(3, .awaitingApproval, network: ["cdn.jsdelivr.net"]), revision(1, .ready), revision(2, .ready)]
         )

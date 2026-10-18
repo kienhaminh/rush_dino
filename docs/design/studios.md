@@ -57,7 +57,9 @@ agent sửa code thành revision mới.
   rollback và xoá. Trang làm mới mỗi 4 giây để nạp revision mới.
 - **macOS**: trang Studios và trang Studio trong app native
   ([`StudiosView`](../../macos/Sources/RushDinoMac/Views/StudiosView.swift)) có cùng
-  thẻ duyệt quyền, danh sách revision, rollback, xoá và làm mới 4 giây.
+  thẻ duyệt quyền, danh sách revision, rollback và xoá. Như web, trang Studio
+  làm mới mỗi 4 giây; danh sách Studios chỉ nạp khi mở. Lỗi của một thao tác
+  giữ nguyên tới thao tác kế tiếp và không theo sang Studio khác.
   [`StudioFrame`](../../macos/Sources/RushDinoMac/Views/StudioFrame.swift) là
   WKWebView với `WKWebsiteDataStore.nonPersistent()` và scheme
   `rushdino-studio://<id>/<n>/<path>`. Scheme handler chỉ phục vụ đúng revision

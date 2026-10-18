@@ -13,7 +13,7 @@ import WebKit
 /// - the scheme handler does not serve the revision, or scripts do not run;
 /// - the frame runs in a real origin, with storage or cookies;
 /// - a fetch to the API or to a host outside the approved set leaves the frame;
-/// - the approved host is missing from the frame's policy;
+/// - the approved host is missing from the policy WebKit enforces on the frame;
 /// - the frame loads files of another, servable revision;
 /// - the frame navigates or opens a window away from its revision;
 /// - an entry that cannot be served leaves an empty frame instead of a notice.
@@ -41,7 +41,7 @@ func studioRoundTrip() async throws {
           model.entryAddress == nil else {
         throw APIError(message: "studio smoke: the approval banner state is wrong")
     }
-    await model.decide(pending, approve: true, api: api)
+    await model.decide(pending, .approve, api: api)
     guard model.entryAddress?.revision == 1, model.actionError == nil else {
         throw APIError(message: "studio smoke: approval did not activate revision 1 (\(model.actionError ?? "no error"))")
     }
@@ -73,12 +73,13 @@ func studioRoundTrip() async throws {
         return report["done"] as? Bool == true
     }
     // Violation events are dispatched after the refused fetch settles.
-    try? await smokeWait("", timeout: 5) {
+    _ = await smokeSettle(timeout: 5) {
         report = (try? await frame.evaluateJavaScript("window.studioSmoke ?? null")) as? [String: Any] ?? [:]
         violations = report["violations"] as? [String] ?? []
         return violations.count >= 2
     }
-    let policy = try await api.getStudioFile(entry).contentSecurityPolicy ?? ""
+    // The policy WebKit enforces, as delivered by the scheme handler.
+    let policy = report["policy"] as? String ?? ""
     let blocked = { (prefix: String) in violations.contains { $0.hasPrefix("connect-src \(prefix)") } }
     var checks: [(String, Bool)] = [
         ("inline and file scripts ran", report["inline"] as? Bool == true && report["file"] as? Bool == true),
@@ -88,7 +89,7 @@ func studioRoundTrip() async throws {
         ("no cookies", report["cookies"] as? String == "blocked"),
         ("API fetch blocked", report["api"] as? String == "blocked" && blocked(backend.baseURL)),
         ("unapproved host blocked", report["outside"] as? String == "blocked" && blocked("https://example.com")),
-        ("approved host in policy", policy.contains("connect-src https://\(approvedHost);")),
+        ("approved host in the enforced policy", policy.contains("connect-src https://\(approvedHost);")),
         ("window.open refused", report["popup"] as? String == "refused"),
         ("same-revision script and image load", report["ownScript"] as? String == "loaded" && report["ownImage"] as? String == "loaded"),
         // CSP allows these ('self'), so only the scheme handler can refuse them.
@@ -110,16 +111,15 @@ func studioRoundTrip() async throws {
         return await (try? navigationFrame?.evaluateJavaScript("window.studioSmoke?.done === true")) as? Bool == true
     }
     _ = try? await navigationFrame?.evaluateJavaScript("location.href = 'https://example.com/'")
-    try? await smokeWait("", timeout: 5) { refused.contains { $0.host == "example.com" } }
-    checks.append(("navigation stayed in the revision",
-                   refused.contains { $0.host == "example.com" } && navigationFrame?.url == entry.url))
+    let navigationRefused = await smokeSettle(timeout: 5) { refused.contains { $0.host == "example.com" } }
+    checks.append(("navigation stayed in the revision", navigationRefused && navigationFrame?.url == entry.url))
 
     // An entry the server cannot serve fails the navigation and reports it.
     var failure: String?
     let missing = StudioAddress(studioID: id, revision: 1, path: "missing.html")!
     let broken = studioSmokeWindow(StudioFrame(api: api, entry: missing, onFailure: { failure = $0 }), width: 600, height: 400)
     defer { broken.close() }
-    try? await smokeWait("", timeout: 10) { failure != nil }
+    _ = await smokeSettle(timeout: 10) { failure != nil }
     checks.append(("unservable entry reports a failure", failure == "The studio could not be opened."))
 
     let url = try writeStudioSmokeArtifact(artifact, frameURL: frame.url, report: report, checks: checks, policy: policy)
@@ -146,6 +146,7 @@ private func studioSmokeBundle(apiBase: String, approvedHost: String) -> [String
         <script>window.studioSmoke = { inline: true, violations: [] }; window.probes = [];
         document.addEventListener('securitypolicyviolation', (event) => {
           window.studioSmoke.violations.push(event.effectiveDirective + ' ' + event.blockedURI.replace(/\\/$/, ''));
+          window.studioSmoke.policy = event.originalPolicy;
         });</script>
         <script src="app.js"></script></body></html>
         """

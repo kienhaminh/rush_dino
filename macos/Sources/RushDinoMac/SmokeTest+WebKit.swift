@@ -14,6 +14,18 @@ func smokeWait(_ failure: String, timeout: TimeInterval, until predicate: @MainA
     throw APIError(message: failure)
 }
 
+/// Polls `predicate` for up to `timeout` and reports whether it held; for
+/// waits whose outcome a check reports.
+@MainActor
+func smokeSettle(timeout: TimeInterval, until predicate: @MainActor () async -> Bool) async -> Bool {
+    let deadline = Date().addingTimeInterval(timeout)
+    while Date() < deadline {
+        if await predicate() { return true }
+        try? await Task.sleep(for: .milliseconds(20))
+    }
+    return await predicate()
+}
+
 /// The first WKWebView in `view`'s subtree.
 @MainActor
 func smokeFindWebView(in view: NSView?) -> WKWebView? {

@@ -59,7 +59,7 @@ func openUIPanelRendererRoundTrip() async throws {
     NSApp.activate(ignoringOtherApps: true)
     defer { window.close() }
 
-    try await smokeWait("OpenUI smoke: timed out while waiting for the renderer", timeout: 12) {
+    try await smokeWait("OpenUI smoke: the panel renderer did not become ready or fail", timeout: 12) {
         panelSession.ready || panelSession.rendererFailed
     }
     guard let hostedWebView = smokeFindWebView(in: window.contentView) else {
@@ -83,7 +83,7 @@ func openUIPanelRendererRoundTrip() async throws {
         })()
         """)
     do {
-        try await smokeWait("OpenUI smoke: timed out while waiting for the renderer", timeout: 8) {
+        try await smokeWait("OpenUI smoke: the filter change was not saved", timeout: 8) {
             server.savedState?.filter == "open" && panelSession.state.filter == "open"
         }
     } catch {
@@ -91,7 +91,7 @@ func openUIPanelRendererRoundTrip() async throws {
     }
 
     _ = try await hostedWebView.evaluateJavaScript("document.querySelector('.panel-open-button')?.click()")
-    try await smokeWait("OpenUI smoke: timed out while waiting for the renderer", timeout: 8) { actionResponse != nil }
+    try await smokeWait("OpenUI smoke: the panel action did not reach the host", timeout: 8) { actionResponse != nil }
     await actionTask?.value
     guard acceptedAction == "tasks:smoke-task",
           actionResponse == PanelActionResponse(kind: "openEntity", entityType: .task, entityId: "smoke-task"),
@@ -154,7 +154,7 @@ private func openUISmokeInlineTranscript(
     defer { window.close() }
 
     do {
-        try await smokeWait("OpenUI smoke: timed out while waiting for the renderer", timeout: 12) { sessions[0].ready }
+        try await smokeWait("OpenUI smoke: the first inline panel did not mount", timeout: 12) { sessions[0].ready }
     } catch {
         throw APIError(message: "OpenUI smoke: first inline panel did not mount; mounted=\(sessions.map(\.mounted)) notice=\(sessions[0].notice ?? "none")")
     }
@@ -179,7 +179,7 @@ private func openUISmokeInlineTranscript(
           return true;
         })()
         """)
-    try await smokeWait("OpenUI smoke: timed out while waiting for the renderer", timeout: 8) { server.savedState?.filter == "all" }
+    try await smokeWait("OpenUI smoke: the inline filter change was not saved", timeout: 8) { server.savedState?.filter == "all" }
     let firstGeneration = sessions[0].generationId
     let topHeight = document.frame.height
 
@@ -200,7 +200,7 @@ private func openUISmokeInlineTranscript(
         offset += viewportHeight / 2
     }
     try await scroll(to: .greatestFiniteMagnitude)
-    try await smokeWait("OpenUI smoke: timed out while waiting for the renderer", timeout: 8) { sessions[count - 1].ready }
+    try await smokeWait("OpenUI smoke: the last inline panel did not mount", timeout: 8) { sessions[count - 1].ready }
     samples.append(max(sessions.filter(\.mounted).count, smokeWebViews(in: window.contentView).count))
     let firstUnmounted = !sessions[0].mounted
     guard samples.max() ?? 0 <= rendererCap, firstUnmounted else {
@@ -208,7 +208,7 @@ private func openUISmokeInlineTranscript(
     }
 
     try await scroll(to: 0)
-    try await smokeWait("OpenUI smoke: timed out while waiting for the renderer", timeout: 12) { sessions[0].ready }
+    try await smokeWait("OpenUI smoke: the first inline panel did not remount", timeout: 12) { sessions[0].ready }
     guard sessions[0].generationId != firstGeneration,
           let remounted = smokeWebViews(in: window.contentView).min(by: { $0.convert($0.bounds, to: nil).maxY > $1.convert($1.bounds, to: nil).maxY }) else {
         throw APIError(message: "OpenUI smoke: first inline panel did not remount")

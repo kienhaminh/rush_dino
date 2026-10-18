@@ -33,9 +33,12 @@ public final class Studios {
     public var frameNotice: String?
     public var confirmingDelete = false
 
-    /// Bumped by every open and action; a load started earlier is dropped.
+    /// Bumped by every open, action and finished action; a load started earlier is dropped.
     @ObservationIgnored private var detailGeneration = 0
     @ObservationIgnored private var listGeneration = 0
+    /// Bumped whenever the open Studio changes; an action finishing after
+    /// the operator moved on leaves the newly open Studio alone.
+    @ObservationIgnored private var session = 0
 
     public init() {}
 
@@ -60,6 +63,8 @@ public final class Studios {
             detailError = nil
             actionError = nil
             frameNotice = nil
+            confirmingDelete = false
+            session += 1
         }
         openID = id
         detailGeneration += 1
@@ -74,6 +79,7 @@ public final class Studios {
         frameNotice = nil
         confirmingDelete = false
         detailGeneration += 1
+        session += 1
     }
 
     public func loadDetail(api: any StudioService) async {
@@ -91,9 +97,9 @@ public final class Studios {
         }
     }
 
-    public func decide(_ revision: StudioRevision, approve: Bool, api: any StudioService) async {
+    public func decide(_ revision: StudioRevision, _ decision: StudioDecision, api: any StudioService) async {
         await act(api: api, fallback: "The decision was not saved.") { id in
-            try await api.decideStudioRevision(id, revision: revision.revision, decision: approve ? .approve : .reject)
+            try await api.decideStudioRevision(id, revision: revision.revision, decision: decision)
         }
     }
 
@@ -106,13 +112,14 @@ public final class Studios {
     /// Deletes the open Studio and returns to the list; on failure the Studio stays open.
     public func delete(api: any StudioService) async {
         guard let id = openID, !busy else { return }
-        begin()
+        let started = begin()
         defer { busy = false }
         do {
             try await api.deleteStudio(id)
-            close()
+            if session == started { close() }
             await loadList(api: api)
         } catch {
+            guard session == started else { return }
             actionError = Self.describe(error, fallback: "The studio was not deleted.")
         }
     }
@@ -123,23 +130,32 @@ public final class Studios {
         return StudioAddress(studioID: detail.id, revision: revision, path: entry)
     }
 
-    private func begin() {
+    /// Starts an action on the open Studio and returns its session.
+    private func begin() -> Int {
         busy = true
         actionError = nil
         detailGeneration += 1
         listGeneration += 1
+        return session
     }
 
     private func act(api: any StudioService, fallback: String, _ work: (String) async throws -> Void) async {
         guard let id = openID, !busy else { return }
-        begin()
+        let started = begin()
         defer { busy = false }
+        var failure: Error?
         do {
             try await work(id)
         } catch {
-            actionError = Self.describe(error, fallback: fallback)
+            failure = error
         }
-        await loadDetail(api: api)
+        // A load that started while the action ran saw the state before it.
+        detailGeneration += 1
+        listGeneration += 1
+        if session == started {
+            if let failure { actionError = Self.describe(failure, fallback: fallback) }
+            await loadDetail(api: api)
+        }
         await loadList(api: api)
     }
 

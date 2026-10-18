@@ -112,8 +112,8 @@ final class StudioSchemeHandler: NSObject, WKURLSchemeHandler {
         }
         let key = ObjectIdentifier(urlSchemeTask)
         let api = api
-        // The document itself; a failed entry must fail the navigation, not render an empty page.
-        let isDocument = request.mainDocumentURL == url
+        // The entry document; when it fails the navigation fails, rather than rendering an empty page.
+        let isEntry = request.mainDocumentURL == url && address == scope
         loads[key] = Task { [weak self] in
             let answer: Answer
             do {
@@ -123,7 +123,7 @@ final class StudioSchemeHandler: NSObject, WKURLSchemeHandler {
                 answer = Answer(status: (error as? APIError)?.statusCode ?? 502, body: Data(), contentType: "text/plain", policy: nil)
             }
             guard let self, self.loads.removeValue(forKey: key) != nil else { return }
-            if isDocument && answer.status != 200 {
+            if isEntry && answer.status != 200 {
                 urlSchemeTask.didFailWithError(URLError(.resourceUnavailable))
                 return
             }
