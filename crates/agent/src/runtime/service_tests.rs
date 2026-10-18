@@ -352,7 +352,7 @@ async fn a_failed_admission_to_an_idle_lane_leaves_it_free() {
     insert_run(&runtime, "refused").await;
     refuse_writes_to(&pool, "refused").await;
     assert!(runtime
-        .start_admitted_run("refused", "conv-1")
+        .start_admitted_run("refused", "conv-1", None)
         .await
         .is_err());
     allow_writes(&pool).await;
@@ -360,7 +360,7 @@ async fn a_failed_admission_to_an_idle_lane_leaves_it_free() {
     assert!(!runtime.is_admitted("conv-1", "refused").await);
     insert_run(&runtime, "next").await;
     let (_, start_now) = runtime
-        .start_admitted_run("next", "conv-1")
+        .start_admitted_run("next", "conv-1", None)
         .await
         .expect("admit next");
     assert!(start_now);
@@ -372,20 +372,20 @@ async fn a_failed_admission_to_a_busy_lane_keeps_the_queue_in_order() {
     for run_id in ["active", "first"] {
         insert_run(&runtime, run_id).await;
         runtime
-            .start_admitted_run(run_id, "conv-1")
+            .start_admitted_run(run_id, "conv-1", None)
             .await
             .expect("admit");
     }
     insert_run(&runtime, "refused").await;
     refuse_writes_to(&pool, "refused").await;
     assert!(runtime
-        .start_admitted_run("refused", "conv-1")
+        .start_admitted_run("refused", "conv-1", None)
         .await
         .is_err());
     allow_writes(&pool).await;
     insert_run(&runtime, "second").await;
     runtime
-        .start_admitted_run("second", "conv-1")
+        .start_admitted_run("second", "conv-1", None)
         .await
         .expect("admit second");
 

@@ -63,6 +63,7 @@ impl crate::engine::AgentEngine {
             ws_event_tx: None,
             completion_tx: None,
             task_id: Some(task_id.to_owned()),
+            source: Some("command_task".to_owned()),
         };
         let (snapshot, _) = self.admit_held_run(job).await?;
         Ok(snapshot)

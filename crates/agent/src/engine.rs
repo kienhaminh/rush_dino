@@ -174,6 +174,8 @@ pub(crate) struct AssistantRunJob {
     pub(crate) completion_tx:
         Option<oneshot::Sender<std::result::Result<AssistantRunOutput, String>>>,
     pub(crate) task_id: Option<String>,
+    /// The source the run was inserted with.
+    pub(crate) source: Option<String>,
 }
 
 #[derive(Default)]

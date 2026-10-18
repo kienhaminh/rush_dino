@@ -58,11 +58,18 @@ pub struct RunPatch {
 
 pub struct RunStore {
     pool: Arc<SqlitePool>,
+    /// Run reads left to fail as a transient database error.
+    #[cfg(test)]
+    pub(crate) failing_reads: std::sync::atomic::AtomicUsize,
 }
 
 impl RunStore {
     pub fn new(pool: Arc<SqlitePool>) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            #[cfg(test)]
+            failing_reads: Default::default(),
+        }
     }
 
     /// Fails the runs created before `booted_at` that never reached a terminal state.
@@ -187,6 +194,18 @@ impl RunStore {
     }
 
     pub async fn get_run(&self, run_id: &str) -> Result<RunSnapshot> {
+        #[cfg(test)]
+        if self
+            .failing_reads
+            .fetch_update(
+                std::sync::atomic::Ordering::SeqCst,
+                std::sync::atomic::Ordering::SeqCst,
+                |left| left.checked_sub(1),
+            )
+            .is_ok()
+        {
+            return Err(sqlx::Error::PoolTimedOut.into());
+        }
         let row = sqlx::query(
             r#"
             SELECT
