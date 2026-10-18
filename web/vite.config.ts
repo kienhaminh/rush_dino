@@ -17,6 +17,10 @@ export default defineConfig({
         target: `http://127.0.0.1:${process.env.RUSHDINO_WEB_PORT ?? 3000}`,
         changeOrigin: true,
       },
+      "/studio-frame": {
+        target: `http://127.0.0.1:${process.env.RUSHDINO_WEB_PORT ?? 3000}`,
+        changeOrigin: true,
+      },
       "/healthz": {
         target: `http://127.0.0.1:${process.env.RUSHDINO_WEB_PORT ?? 3000}`,
         changeOrigin: true,

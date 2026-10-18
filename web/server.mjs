@@ -12,6 +12,11 @@ const DEFAULT_SERVER_URL = "http://127.0.0.1:28847";
 const DEFAULT_PORT = 3000;
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
 const LOOPBACK_HOST = "127.0.0.1";
+const STUDIO_FRAME_PREFIX = "/studio-frame/";
+const STUDIO_CSP_HEADER = "x-rushdino-studio-csp";
+// For a Studio response that carries no policy of its own, such as an error.
+const STUDIO_FALLBACK_POLICY =
+  "sandbox; default-src 'none'; frame-ancestors 'self'";
 const CONTENT_TYPES = new Map([
   [".css", "text/css; charset=utf-8"],
   [".html", "text/html; charset=utf-8"],
@@ -137,6 +142,18 @@ async function handleRequest(request, response, context) {
       expectedPort,
     );
   }
+  const studioFile = studioFileRoute(pathname);
+  if (studioFile) {
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      response.setHeader("allow", "GET, HEAD");
+      return sendText(response, 405, "Method Not Allowed");
+    }
+    return proxyRequest(request, response, studioFile, studioFile, context, {
+      studioFrame: true,
+    });
+  }
+  if (pathname.startsWith(STUDIO_FRAME_PREFIX))
+    return sendText(response, 404, "Not Found");
   if (pathname.startsWith("/api/") || pathname === "/healthz") {
     if (!SUPPORTED_METHODS.has(request.method)) {
       response.setHeader("allow", "GET, HEAD, POST, PUT, PATCH, DELETE");
@@ -186,6 +203,18 @@ function isPanelAsset(pathname) {
   );
 }
 
+// Maps `/studio-frame/<id>/<revision>/<path>` to the operator's Studio file
+// route; its response carries the revision's own policy (ADR 0035).
+function studioFileRoute(pathname) {
+  const match =
+    /^\/studio-frame\/([a-z0-9][a-z0-9-]*)\/(\d+)\/([A-Za-z0-9._/-]+)$/.exec(
+      pathname,
+    );
+  return match
+    ? `/api/studios/${match[1]}/revisions/${match[2]}/files/${match[3]}`
+    : null;
+}
+
 function validateBrowserRequest(request, port, developmentOrigins, pathname) {
   const match = /^(localhost|127\.0\.0\.1):(\d+)$/.exec(
     request.headers.host ?? "",
@@ -205,6 +234,14 @@ function validateBrowserRequest(request, port, developmentOrigins, pathname) {
     isPanelAsset(pathname) &&
     (request.method === "GET" || request.method === "HEAD") &&
     (originHeader === undefined || originHeader === "null")
+  )
+    return { ok: true };
+
+  // Opaque-origin Studio frames load their own files cross-site.
+  if (
+    pathname.startsWith(STUDIO_FRAME_PREFIX) &&
+    (request.method === "GET" || request.method === "HEAD") &&
+    (originHeader === undefined || originHeader === "null" || allowedOrigin)
   )
     return { ok: true };
 
@@ -288,6 +325,7 @@ async function proxyRequest(
   target,
   pathname,
   { serverUrl, secret },
+  { studioFrame = false } = {},
 ) {
   const bodyResult = await readBodyLimited(request);
   if (bodyResult.tooLarge) return sendText(response, 413, "Payload Too Large");
@@ -334,7 +372,7 @@ async function proxyRequest(
     upstreamResponse = upstream;
     response.statusCode = upstream.statusCode ?? 502;
     if (upstream.statusMessage) response.statusMessage = upstream.statusMessage;
-    forwardedResponseHeaders(upstream.headers, response);
+    forwardedResponseHeaders(upstream.headers, response, studioFrame);
     upstream.once("error", () => {
       if (!response.headersSent) sendText(response, 502, "Bad Gateway");
       else response.destroy();
@@ -412,7 +450,7 @@ function forwardedRequestHeaders(source) {
   return headers;
 }
 
-function forwardedResponseHeaders(source, response) {
+function forwardedResponseHeaders(source, response, studioFrame) {
   const hopHeaders = new Set(HOP_BY_HOP_HEADERS);
   const gatewaySecurityHeaders = new Set([
     "cache-control",
@@ -430,10 +468,20 @@ function forwardedResponseHeaders(source, response) {
       value !== undefined &&
       !hopHeaders.has(normalizedName) &&
       !gatewaySecurityHeaders.has(normalizedName) &&
-      !normalizedName.startsWith("access-control-")
+      !normalizedName.startsWith("access-control-") &&
+      normalizedName !== STUDIO_CSP_HEADER
     ) {
       response.setHeader(name, value);
     }
+  }
+  // Any Studio file, framed or opened directly, keeps its revision's policy.
+  const studioPolicy = source[STUDIO_CSP_HEADER];
+  if (studioPolicy || studioFrame) {
+    response.setHeader(
+      "content-security-policy",
+      typeof studioPolicy === "string" ? studioPolicy : STUDIO_FALLBACK_POLICY,
+    );
+    response.setHeader("x-frame-options", "SAMEORIGIN");
   }
 }
 

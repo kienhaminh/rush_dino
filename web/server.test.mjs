@@ -273,6 +273,88 @@ test("loads only public OpenUI assets from an opaque iframe without granting bac
   assert.equal(proxied, 0, "opaque requests must never reach the signed proxy");
 });
 
+test("serves Studio frames through the signed file route with the revision policy", async (t) => {
+  const forwarded = [];
+  const policy =
+    "sandbox allow-scripts; default-src 'none'; connect-src 'none'";
+  const { url } = await fixture(t, {
+    envSecret: "studio-fixture-secret",
+    upstreamHandler: async (request, response) => {
+      forwarded.push({
+        url: request.url,
+        authorization: request.headers.authorization,
+      });
+      if (request.url.endsWith("/missing.js")) {
+        response.writeHead(404, { "content-type": "application/json" });
+        response.end('{"error":"not found"}');
+        return;
+      }
+      response.writeHead(200, {
+        "content-type": "text/html; charset=utf-8",
+        "content-security-policy": "default-src *",
+        "x-rushdino-studio-csp": policy,
+      });
+      response.end("<!doctype html><title>studio</title>");
+    },
+  });
+  const opaque = { origin: "null", "sec-fetch-site": "cross-site" };
+
+  const frame = await fetch(`${url}/studio-frame/music/2/index.html`, {
+    headers: opaque,
+  });
+  assert.equal(frame.status, 200);
+  assert.equal(frame.headers.get("content-security-policy"), policy);
+  assert.equal(frame.headers.get("x-frame-options"), "SAMEORIGIN");
+  assert.equal(frame.headers.get("x-rushdino-studio-csp"), null);
+  assert.equal(await frame.text(), "<!doctype html><title>studio</title>");
+  assert.equal(
+    forwarded[0].url,
+    "/api/studios/music/revisions/2/files/index.html",
+  );
+  assert.match(forwarded[0].authorization, /^HMAC-SHA256 /);
+
+  const direct = await fetch(
+    `${url}/api/studios/music/revisions/2/files/index.html`,
+  );
+  assert.equal(direct.headers.get("content-security-policy"), policy);
+
+  const missing = await fetch(`${url}/studio-frame/music/2/missing.js`, {
+    headers: opaque,
+  });
+  assert.equal(missing.status, 404);
+  assert.match(missing.headers.get("content-security-policy"), /^sandbox;/);
+
+  const before = forwarded.length;
+  for (const [path, init, status] of [
+    [
+      "/studio-frame/music/2/index.html",
+      { method: "POST", headers: opaque },
+      403,
+    ],
+    ["/studio-frame/music/latest/index.html", { headers: opaque }, 404],
+    ["/studio-frame/Music/2/index.html", { headers: opaque }, 404],
+    [
+      "/studio-frame/music/2/index.html",
+      {
+        headers: {
+          origin: "https://foreign.example",
+          "sec-fetch-site": "cross-site",
+        },
+      },
+      403,
+    ],
+    ["/api/studios", { headers: opaque }, 403],
+  ]) {
+    const response = await fetch(`${url}${path}`, init);
+    assert.equal(response.status, status, path);
+  }
+  assert.equal(
+    forwarded.length,
+    before,
+    "refused frames never reach the proxy",
+  );
+});
+
 test("forwards exact body bytes and query while signing the backend pathname, then preserves status and response stream", async (t) => {
   const secret = "7365637265742d6b6579";
   let forwarded;

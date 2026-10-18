@@ -39,6 +39,7 @@ pub mod sessions;
 pub mod skills;
 pub mod soul_memory;
 pub mod specs;
+pub mod studios;
 pub mod suites;
 pub mod system;
 pub mod team_activity;

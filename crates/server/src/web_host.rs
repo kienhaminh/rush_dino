@@ -16,9 +16,11 @@ use axum::{
     http::{header, HeaderMap, HeaderName, HeaderValue, Method, StatusCode},
     middleware::{self as axum_middleware, Next},
     response::{IntoResponse, Response},
+    routing::get,
     Router,
 };
 use ipnet::IpNet;
+use tower::ServiceExt;
 
 use rushdino_common::{config::WebConfig, AppError, Result};
 
@@ -33,6 +35,9 @@ const TAILNET_V4: &str = "100.64.0.0/10";
 const TAILNET_V6: &str = "fd7a:115c:a1e0::/48";
 const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 const PANEL_CONTENT_SECURITY_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; worker-src blob:; img-src 'self' data:; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
+/// For a Studio response that carries no policy of its own, such as an error.
+const STUDIO_FALLBACK_POLICY: &str = "sandbox; default-src 'none'; frame-ancestors 'self'";
+const STUDIO_FRAME_PREFIX: &str = "/studio-frame/";
 
 #[derive(Clone)]
 struct WebHost {
@@ -101,7 +106,12 @@ pub fn router(app: Router, config: &WebConfig) -> Result<Router> {
         assets: Arc::new(assets),
     };
     let fallback_state = state.clone();
+    let studio_app = app.clone();
     Ok(app
+        .route(
+            "/studio-frame/*path",
+            get(move |request: Request| studio_frame(studio_app.clone(), request)),
+        )
         .fallback(move |request: Request| {
             let state = fallback_state.clone();
             async move { serve_asset(&state.assets, request).await }
@@ -111,15 +121,62 @@ pub fn router(app: Router, config: &WebConfig) -> Result<Router> {
 
 async fn admit(State(state): State<WebHost>, mut request: Request, next: Next) -> Response {
     let refusal = check(&state, &mut request);
-    let panel_document = refusal.is_none()
-        && matches!(*request.method(), Method::GET | Method::HEAD)
-        && request.uri().path() == "/openui/panel.html";
+    let read_only = matches!(*request.method(), Method::GET | Method::HEAD);
+    let document = match request.uri().path() {
+        "/openui/panel.html" if refusal.is_none() && read_only => Document::Panel,
+        path if path.starts_with(STUDIO_FRAME_PREFIX) => Document::Studio,
+        _ => Document::App,
+    };
     let mut response = match refusal {
         None => next.run(request).await,
         Some(refusal) => refusal,
     };
-    secure(response.headers_mut(), panel_document);
+    secure(response.headers_mut(), document);
     response
+}
+
+/// Serves `/studio-frame/<id>/<revision>/<path>` through the operator's
+/// Studio file route; the response carries the revision's policy.
+async fn studio_frame(app: Router, request: Request) -> Response {
+    let Some(target) = studio_file_route(request.uri().path()) else {
+        return text(StatusCode::NOT_FOUND, "Not Found");
+    };
+    let Ok(uri) = target.parse() else {
+        return text(StatusCode::NOT_FOUND, "Not Found");
+    };
+    // A fresh request: the outer route's path parameters must not reach the
+    // file route.
+    let mut forwarded = Request::new(Body::empty());
+    *forwarded.method_mut() = request.method().clone();
+    *forwarded.uri_mut() = uri;
+    *forwarded.headers_mut() = request.headers().clone();
+    let headers = forwarded.headers_mut();
+    headers.remove(header::AUTHORIZATION);
+    headers.remove(crate::commands::http::TASK_TOKEN_HEADER);
+    forwarded.extensions_mut().insert(WebGatewayRequest);
+    let request = forwarded;
+    match app.oneshot(request).await {
+        Ok(response) => response,
+        Err(never) => match never {},
+    }
+}
+
+fn studio_file_route(path: &str) -> Option<String> {
+    let rest = path.strip_prefix(STUDIO_FRAME_PREFIX)?;
+    let (id, rest) = rest.split_once('/')?;
+    let (revision, file) = rest.split_once('/')?;
+    let plain = |part: &str| {
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'/'))
+    };
+    (plain(id)
+        && !id.contains(['/', '.'])
+        && !revision.is_empty()
+        && revision.bytes().all(|b| b.is_ascii_digit())
+        && plain(file))
+    .then(|| format!("/api/studios/{id}/revisions/{revision}/files/{file}"))
 }
 
 /// Returns the refusal, or `None` when the request is admitted.
@@ -143,6 +200,13 @@ fn check(state: &WebHost, request: &mut Request) -> Option<Response> {
     if read_only
         && is_panel_asset(request.uri().path())
         && (origin.is_none() || origin == Some("null"))
+    {
+        return None;
+    }
+    // Opaque-origin Studio frames load their own files cross-site.
+    if read_only
+        && request.uri().path().starts_with(STUDIO_FRAME_PREFIX)
+        && (origin.is_none() || origin == Some("null") || same_origin)
     {
         return None;
     }
@@ -266,7 +330,14 @@ fn text(status: StatusCode, message: &'static str) -> Response {
     (status, message).into_response()
 }
 
-fn secure(headers: &mut HeaderMap, panel_document: bool) {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Document {
+    App,
+    Panel,
+    Studio,
+}
+
+fn secure(headers: &mut HeaderMap, document: Document) {
     let cors: Vec<HeaderName> = headers
         .keys()
         .filter(|name| name.as_str().starts_with("access-control-"))
@@ -276,14 +347,20 @@ fn secure(headers: &mut HeaderMap, panel_document: bool) {
         headers.remove(name);
     }
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    headers.insert(
-        header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(if panel_document {
-            PANEL_CONTENT_SECURITY_POLICY
-        } else {
-            CONTENT_SECURITY_POLICY
-        }),
-    );
+    // Any Studio file, framed or opened directly, keeps its revision's policy.
+    let studio_policy = headers.remove(crate::routes::studios::STUDIO_CSP_HEADER);
+    let document = if studio_policy.is_some() {
+        Document::Studio
+    } else {
+        document
+    };
+    let policy = match (document, studio_policy) {
+        (Document::Studio, Some(policy)) => policy,
+        (Document::Studio, None) => HeaderValue::from_static(STUDIO_FALLBACK_POLICY),
+        (Document::Panel, _) => HeaderValue::from_static(PANEL_CONTENT_SECURITY_POLICY),
+        (Document::App, _) => HeaderValue::from_static(CONTENT_SECURITY_POLICY),
+    };
+    headers.insert(header::CONTENT_SECURITY_POLICY, policy);
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
@@ -294,6 +371,10 @@ fn secure(headers: &mut HeaderMap, panel_document: bool) {
     );
     headers.insert(
         header::X_FRAME_OPTIONS,
-        HeaderValue::from_static(if panel_document { "SAMEORIGIN" } else { "DENY" }),
+        HeaderValue::from_static(if document == Document::App {
+            "DENY"
+        } else {
+            "SAMEORIGIN"
+        }),
     );
 }
