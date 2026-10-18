@@ -78,6 +78,15 @@
           return () => listeners.delete(listener);
         },
       }),
+      /** The managed Library folder of the session's Project; UTF-8 text. */
+      files: Object.freeze({
+        /** Resolves with {entries: [{path, bytes}], truncated}. */
+        list: () => request("files.list"),
+        /** Resolves with {path, content, digest}. */
+        read: (path) => request("files.read", { path }),
+        /** Needs `projectFiles: "readwrite"`; resolves with {path, digest, created}. */
+        write: (path, content) => request("files.write", { path, content }),
+      }),
       actions: Object.freeze({
         handle: (name, handler) => {
           handlers.set(name, handler);
