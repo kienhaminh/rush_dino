@@ -87,28 +87,8 @@ impl AgentEngine {
             let owner = metadata
                 .as_ref()
                 .is_some_and(|value| value["sender"]["owner"] == true);
-            let previous_reply = if owner {
-                crate::follow_up_signals::previous_reply(self.pool.as_ref(), conversation_id)
-                    .await?
-            } else {
-                None
-            };
-            self.conversation
-                .save_message(conversation_id, &message)
+            self.save_user_message_with_follow_up(conversation_id, &message, text, owner, true)
                 .await?;
-            if let Some(reply) = previous_reply {
-                tokio::spawn(crate::follow_up_signals::record(
-                    self.pool.clone(),
-                    self.jev.clone(),
-                    crate::follow_up_signals::FollowUp {
-                        conversation_id: conversation_id.to_owned(),
-                        reply,
-                        user_message_id: message.id.clone(),
-                        user_text: text.to_owned(),
-                        in_group: true,
-                    },
-                ));
-            }
         }
         if scan_prompt_injection(text).taint < TaintLevel::Malicious {
             self.maybe_ingest_message("conversation_message", &message)

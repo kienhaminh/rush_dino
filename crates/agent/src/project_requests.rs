@@ -458,19 +458,15 @@ impl ProjectRequests {
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
-        if let Some(reply) = previous_reply {
-            tokio::spawn(crate::follow_up_signals::record(
-                self.pool.clone(),
-                self.jev.clone(),
-                crate::follow_up_signals::FollowUp {
-                    conversation_id: origin.to_owned(),
-                    reply,
-                    user_message_id: format!("project-user-{id}"),
-                    user_text: task.to_owned(),
-                    in_group: false,
-                },
-            ));
-        }
+        crate::follow_up_signals::spawn(
+            &self.pool,
+            &self.jev,
+            previous_reply,
+            origin,
+            &format!("project-user-{id}"),
+            task,
+            false,
+        );
         let _ = self.broadcast.send(json!({"type":"conversation_activity","conversation_id":origin,"source":origin_source,"activity":"user_message"}));
         self.notify.notify_one();
         self.runtime.get_run(&id).await

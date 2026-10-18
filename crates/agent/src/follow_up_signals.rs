@@ -7,23 +7,26 @@
 //! acceptance is ever guessed. In a Telegram group only the owner's corrections count.
 use std::sync::Arc;
 
-use rushdino_common::{jev::JevClient, Result};
+use rushdino_common::{jev::JevClient, models::Message, Result};
 use sqlx::SqlitePool;
 
-use crate::observations::{
-    response_scope, split_quotes, Evidence, NewObservation, ObservationKind, ObservationStore,
-    Provenance,
+use crate::{
+    engine::AgentEngine,
+    observations::{
+        response_scope, split_quotes, Evidence, NewObservation, ObservationKind, ObservationStore,
+        Provenance,
+    },
 };
 
 const CORRECTION_THRESHOLD: f64 = 0.5;
 
-pub(crate) struct FollowUp {
-    pub conversation_id: String,
-    pub reply: PreviousReply,
-    pub user_message_id: String,
-    pub user_text: String,
+struct FollowUp {
+    conversation_id: String,
+    reply: PreviousReply,
+    user_message_id: String,
+    user_text: String,
     /// A Telegram group, where others may be talking: only a correction is recorded.
-    pub in_group: bool,
+    in_group: bool,
 }
 
 pub(crate) struct PreviousReply {
@@ -31,6 +34,65 @@ pub(crate) struct PreviousReply {
     pub text: String,
     /// The user message the reply answered.
     pub prompt: Option<String>,
+}
+
+impl AgentEngine {
+    /// Saves `message` in `conversation_id`; when it `speaks_for_user`, `spoken` is then judged
+    /// as the follow-up to the reply before it.
+    pub(crate) async fn save_user_message_with_follow_up(
+        &self,
+        conversation_id: &str,
+        message: &Message,
+        spoken: &str,
+        speaks_for_user: bool,
+        in_group: bool,
+    ) -> Result<()> {
+        let reply = if speaks_for_user {
+            Box::pin(previous_reply(self.pool.as_ref(), conversation_id)).await?
+        } else {
+            None
+        };
+        self.conversation
+            .save_message(conversation_id, message)
+            .await?;
+        spawn(
+            &self.pool,
+            &self.jev,
+            reply,
+            conversation_id,
+            &message.id,
+            spoken,
+            in_group,
+        );
+        Ok(())
+    }
+}
+
+/// Judges `user_text` in the background as the follow-up to `reply`, read by
+/// [`previous_reply`] before the user message was saved.
+pub(crate) fn spawn(
+    pool: &Arc<SqlitePool>,
+    jev: &Option<Arc<JevClient>>,
+    reply: Option<PreviousReply>,
+    conversation_id: &str,
+    user_message_id: &str,
+    user_text: &str,
+    in_group: bool,
+) {
+    let Some(reply) = reply else {
+        return;
+    };
+    tokio::spawn(record(
+        pool.clone(),
+        jev.clone(),
+        FollowUp {
+            conversation_id: conversation_id.to_owned(),
+            reply,
+            user_message_id: user_message_id.to_owned(),
+            user_text: user_text.to_owned(),
+            in_group,
+        },
+    ));
 }
 
 /// The last final assistant reply in `conversation_id` when it is an operator conversation
@@ -59,7 +121,7 @@ pub(crate) async fn previous_reply(
 }
 
 /// Judges `follow_up` and appends at most one Observation; failures are logged, never raised.
-pub(crate) async fn record(
+async fn record(
     pool: Arc<SqlitePool>,
     jev: Option<Arc<JevClient>>,
     follow_up: FollowUp,
