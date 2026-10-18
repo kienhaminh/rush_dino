@@ -102,6 +102,12 @@ fn delivery_template_prepares_its_checkout_as_an_environment() {
         .contains(&json!("draft_pr")));
 
     let edges = payload["graph"]["edges"].as_array().unwrap();
+    assert!(
+        edges.iter().any(|edge| edge["from"] == "draft_pr"
+            && edge["to"] == "release"
+            && edge["mappings"] == json!([{"fromPointer": "/pr_url", "toPointer": "/prUrl"}])),
+        "release records the draft PR on the environment"
+    );
     for session in nodes
         .iter()
         .filter(|node| node["capability"] == "agent_session")

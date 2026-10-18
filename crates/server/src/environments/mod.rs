@@ -24,12 +24,14 @@ use crate::commands::process::Backend;
 
 mod data;
 mod git;
+mod handoff;
 mod process;
 pub mod proxy;
 mod spec;
 mod store;
 mod supervised;
 
+pub use handoff::{HandoffAction, HandoffOutcome, Preflight};
 pub use spec::ProxyRequest;
 use spec::{DataSpec, PortRequest, Spec, SPEC_PATH};
 
@@ -40,6 +42,10 @@ pub enum EnvironmentState {
     Ready,
     Stopped,
     Failed,
+    /// Merged into its base branch; the worktree and database are gone, the row stays as a trace.
+    HandedOff,
+    /// Discarded by the operator; the worktree and database are gone, the branch stays.
+    Discarded,
 }
 
 impl EnvironmentState {
@@ -49,7 +55,14 @@ impl EnvironmentState {
             Self::Ready => "ready",
             Self::Stopped => "stopped",
             Self::Failed => "failed",
+            Self::HandedOff => "handed_off",
+            Self::Discarded => "discarded",
         }
+    }
+
+    /// A handed-off or discarded environment has nothing left to start, stop or release.
+    pub fn is_final(self) -> bool {
+        matches!(self, Self::HandedOff | Self::Discarded)
     }
 }
 
@@ -166,6 +179,9 @@ pub struct EnvironmentRecord {
     pub worktree: PathBuf,
     pub branch: String,
     pub base_commit: String,
+    /// The branch a merge or pull request targets: the requested base, else the branch the
+    /// project folder had checked out; `None` from a detached HEAD.
+    pub base_ref: Option<String>,
     pub candidate_commit: Option<String>,
     pub owner: Owner,
     pub proxy: ProxyMode,
@@ -176,6 +192,8 @@ pub struct EnvironmentRecord {
     pub data_strategy: String,
     /// The environment's database: the worktree-relative SQLite file or the Postgres database.
     pub data_ref: Option<String>,
+    /// The pull request opened from the branch, by a handoff or a Workflow's `environment.release`.
+    pub pr_url: Option<String>,
     pub created_at: String,
     /// When set, the environment is removed once this time passes.
     pub expires_at: Option<String>,
@@ -207,6 +225,8 @@ pub struct EnvironmentService {
     shared_port: OnceLock<u16>,
     /// `createdb`/`dropdb`'s directory and the admin URL, when set instead of discovered.
     postgres: OnceLock<(PathBuf, data::AdminUrl)>,
+    /// `gh`, when set instead of looked up on `PATH`.
+    gh: OnceLock<PathBuf>,
 }
 
 impl EnvironmentService {
@@ -226,6 +246,7 @@ impl EnvironmentService {
             proxy_port: OnceLock::new(),
             shared_port: OnceLock::new(),
             postgres: OnceLock::new(),
+            gh: OnceLock::new(),
         }
     }
 
@@ -333,6 +354,21 @@ impl EnvironmentService {
         store::list(&self.pool).await
     }
 
+    /// The environments a Task's Workflows created, newest first.
+    pub async fn list_for_task(&self, task_id: &str) -> Result<Vec<EnvironmentRecord>> {
+        store::for_task(&self.pool, task_id).await
+    }
+
+    /// Records the pull request a Workflow opened from the environment's branch.
+    pub async fn record_pr(&self, id: &str, url: &str) -> Result<EnvironmentRecord> {
+        let lock = self.lock(id)?;
+        let _guard = lock.lock().await;
+        let mut record = self.get(id).await?;
+        record.pr_url = Some(handoff::checked_pr_url(url)?);
+        store::save(&self.pool, &record).await?;
+        Ok(record)
+    }
+
     pub async fn get(&self, id: &str) -> Result<EnvironmentRecord> {
         store::load(&self.pool, id)
             .await?
@@ -365,6 +401,11 @@ impl EnvironmentService {
                     EnvironmentState::Failed => {
                         self.remove(&existing.id).await?;
                     }
+                    // The operator already decided this one; a retried node gets a new
+                    // environment and the old row stays, detached from the node, as a trace.
+                    EnvironmentState::HandedOff | EnvironmentState::Discarded => {
+                        store::detach_node(&self.pool, &existing.id).await?;
+                    }
                     EnvironmentState::Provisioning => {
                         return Err(AppError::Conflict(format!(
                             "node {node} is still setting up environment {}",
@@ -381,6 +422,10 @@ impl EnvironmentService {
         let repository = git::repository_root(&folder).await?;
         let base = request.base.as_deref().unwrap_or("HEAD");
         let base_commit = git::resolve_commit(&repository, base).await?;
+        let base_ref = match &request.base {
+            Some(base) => Some(base.clone()),
+            None => git::current_branch(&repository).await?,
+        };
         let spec_text = git_show(&repository, &base_commit, SPEC_PATH).await?;
         let spec = Spec::parse(&spec_text)?;
         let proxy = self.resolve_proxy(request.proxy.unwrap_or(spec.proxy))?;
@@ -410,6 +455,7 @@ impl EnvironmentService {
             worktree: worktree.clone(),
             branch: branch.clone(),
             base_commit: base_commit.clone(),
+            base_ref,
             candidate_commit: None,
             owner: request.owner,
             proxy,
@@ -435,6 +481,7 @@ impl EnvironmentService {
                 DataSpec::SqliteCopy { source } => Some(source.to_string_lossy().into_owned()),
                 DataSpec::PostgresTemplate { .. } => Some(data::database_name(&id)),
             },
+            pr_url: None,
             created_at: chrono::Utc::now().to_rfc3339(),
             expires_at: None,
         };
@@ -494,6 +541,7 @@ impl EnvironmentService {
         if record.state == EnvironmentState::Ready {
             return Ok(record);
         }
+        refuse_final(&record)?;
         if let Some(refusal) = supervised::unavailable(self.backend()) {
             return Err(refusal);
         }
@@ -517,6 +565,9 @@ impl EnvironmentService {
         let lock = self.lock(id)?;
         let _guard = lock.lock().await;
         let mut record = self.get(id).await?;
+        if record.state.is_final() {
+            return Ok(record);
+        }
         let stopped = self.stop_services(&mut record, "stopped").await;
         if record.state != EnvironmentState::Failed {
             record.state = EnvironmentState::Stopped;
@@ -534,18 +585,10 @@ impl EnvironmentService {
         let _guard = lock.lock().await;
         let mut record = self.get(id).await?;
         self.stop_services(&mut record, "removed").await?;
-        if let ("postgres-template", Some(database)) =
-            (record.data_strategy.as_str(), record.data_ref.as_deref())
-        {
-            let dropped = match self.postgres() {
-                Ok((bin, admin)) => data::drop_database(&bin, &admin, database).await,
-                Err(error) => Err(error),
-            };
-            if let Err(error) = dropped {
-                record.error = Some(format!("database {database} was not dropped: {error}"));
-                store::save(&self.pool, &record).await?;
-                return Err(error);
-            }
+        if let Err(error) = self.drop_data(&record).await {
+            record.error = Some(error.to_string());
+            store::save(&self.pool, &record).await?;
+            return Err(error);
         }
         git::remove_worktree(&record.repository, &record.worktree).await?;
         store::delete(&self.pool, id).await?;
@@ -561,6 +604,21 @@ impl EnvironmentService {
             }
         }
         Ok(record)
+    }
+
+    /// Drops a `postgres-template` database; a SQLite copy goes with the worktree.
+    async fn drop_data(&self, record: &EnvironmentRecord) -> Result<()> {
+        let ("postgres-template", Some(database)) =
+            (record.data_strategy.as_str(), record.data_ref.as_deref())
+        else {
+            return Ok(());
+        };
+        let (bin, admin) = self.postgres()?;
+        data::drop_database(&bin, &admin, database)
+            .await
+            .map_err(|error| {
+                AppError::Validation(format!("database {database} was not dropped: {error}"))
+            })
     }
 
     /// The last `lines` lines of a service's log, or of setup with `service = "setup"`.
@@ -885,6 +943,7 @@ impl EnvironmentService {
         let lock = self.lock(id)?;
         let _guard = lock.lock().await;
         let mut record = self.get(id).await?;
+        refuse_final(&record)?;
         let stopped = self.stop_services(&mut record, "released").await;
         if record.state != EnvironmentState::Failed {
             record.state = EnvironmentState::Stopped;
@@ -955,6 +1014,17 @@ impl EnvironmentService {
         })?;
         Ok((name, PathBuf::from(folder)))
     }
+}
+
+fn refuse_final(record: &EnvironmentRecord) -> Result<()> {
+    if record.state.is_final() {
+        return Err(AppError::Conflict(format!(
+            "environment {} is {}; create a new one",
+            record.id,
+            record.state.as_str()
+        )));
+    }
+    Ok(())
 }
 
 /// `RUSHDINO_ENV_*` for setup and services; `PORT` is the service's own port.

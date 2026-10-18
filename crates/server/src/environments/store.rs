@@ -13,6 +13,8 @@ fn parse_state(text: &str) -> Result<EnvironmentState> {
         "ready" => EnvironmentState::Ready,
         "stopped" => EnvironmentState::Stopped,
         "failed" => EnvironmentState::Failed,
+        "handed_off" => EnvironmentState::HandedOff,
+        "discarded" => EnvironmentState::Discarded,
         other => {
             return Err(AppError::Agent(format!(
                 "unknown environment state {other}"
@@ -41,8 +43,8 @@ pub(super) async fn insert(
     sqlx::query(
         "INSERT INTO workflow_environments (id, task_id, phase_id, workflow_id, node_id, \
          project_id, project_slug, source_folder_id, repository, worktree_path, branch, \
-         base_commit, spec_hash, proxy_mode, state, error, data_strategy, data_ref, created_at, \
-         last_active_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         base_commit, base_ref, spec_hash, proxy_mode, state, error, data_strategy, data_ref, \
+         created_at, last_active_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&record.id)
     .bind(&record.owner.task_id)
@@ -56,6 +58,7 @@ pub(super) async fn insert(
     .bind(record.worktree.to_string_lossy())
     .bind(&record.branch)
     .bind(&record.base_commit)
+    .bind(&record.base_ref)
     .bind(spec_hash)
     .bind(record.proxy.as_str())
     .bind(record.state.as_str())
@@ -91,11 +94,13 @@ pub(super) async fn save(pool: &SqlitePool, record: &EnvironmentRecord) -> Resul
     let mut tx = pool.begin().await?;
     sqlx::query(
         "UPDATE workflow_environments SET state = ?, error = ?, candidate_commit = ?, \
-         expires_at = ?, last_active_at = ? WHERE id = ?",
+         data_ref = ?, pr_url = ?, expires_at = ?, last_active_at = ? WHERE id = ?",
     )
     .bind(record.state.as_str())
     .bind(&record.error)
     .bind(&record.candidate_commit)
+    .bind(&record.data_ref)
+    .bind(&record.pr_url)
     .bind(&record.expires_at)
     .bind(chrono::Utc::now().to_rfc3339())
     .bind(&record.id)
@@ -127,8 +132,17 @@ pub(super) async fn delete(pool: &SqlitePool, id: &str) -> Result<()> {
     Ok(())
 }
 
+/// Frees a final environment's `(workflow_id, node_id)` so a retried node can create another.
+pub(super) async fn detach_node(pool: &SqlitePool, id: &str) -> Result<()> {
+    sqlx::query("UPDATE workflow_environments SET node_id = NULL WHERE id = ?")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 pub(super) async fn load(pool: &SqlitePool, id: &str) -> Result<Option<EnvironmentRecord>> {
-    let rows = select(pool, Some(id), None).await?;
+    let rows = select(pool, Some(id), None, None).await?;
     Ok(rows.into_iter().next())
 }
 
@@ -138,7 +152,7 @@ pub(super) async fn by_node(
     workflow_id: &str,
     node_id: &str,
 ) -> Result<Option<EnvironmentRecord>> {
-    let rows = select(pool, None, Some((workflow_id, node_id))).await?;
+    let rows = select(pool, None, Some((workflow_id, node_id)), None).await?;
     Ok(rows.into_iter().next())
 }
 
@@ -155,20 +169,27 @@ pub(super) async fn expired(pool: &SqlitePool, now: &str) -> Result<Vec<String>>
 
 /// Every environment, newest first.
 pub(super) async fn list(pool: &SqlitePool) -> Result<Vec<EnvironmentRecord>> {
-    select(pool, None, None).await
+    select(pool, None, None, None).await
+}
+
+pub(super) async fn for_task(pool: &SqlitePool, task_id: &str) -> Result<Vec<EnvironmentRecord>> {
+    select(pool, None, None, Some(task_id)).await
 }
 
 async fn select(
     pool: &SqlitePool,
     id: Option<&str>,
     node: Option<(&str, &str)>,
+    task_id: Option<&str>,
 ) -> Result<Vec<EnvironmentRecord>> {
     let (workflow_id, node_id) = node.unzip();
     let rows = sqlx::query(
         "SELECT id, task_id, phase_id, workflow_id, node_id, project_id, project_slug, \
-         repository, worktree_path, branch, base_commit, candidate_commit, proxy_mode, state, \
-         error, data_strategy, data_ref, created_at, expires_at FROM workflow_environments \
+         repository, worktree_path, branch, base_commit, base_ref, candidate_commit, proxy_mode, \
+         state, error, data_strategy, data_ref, pr_url, created_at, expires_at \
+         FROM workflow_environments \
          WHERE (? IS NULL OR id = ?) AND (? IS NULL OR (workflow_id = ? AND node_id = ?)) \
+         AND (? IS NULL OR task_id = ?) \
          ORDER BY created_at DESC, id",
     )
     .bind(id)
@@ -176,6 +197,8 @@ async fn select(
     .bind(workflow_id)
     .bind(workflow_id)
     .bind(node_id)
+    .bind(task_id)
+    .bind(task_id)
     .fetch_all(pool)
     .await?;
     let mut records = Vec::with_capacity(rows.len());
@@ -212,6 +235,7 @@ async fn select(
             worktree: PathBuf::from(row.try_get::<String, _>("worktree_path")?),
             branch: row.try_get("branch")?,
             base_commit: row.try_get("base_commit")?,
+            base_ref: row.try_get("base_ref")?,
             candidate_commit: row.try_get("candidate_commit")?,
             owner: Owner {
                 task_id: row.try_get("task_id")?,
@@ -225,6 +249,7 @@ async fn select(
             error: row.try_get("error")?,
             data_strategy: row.try_get("data_strategy")?,
             data_ref: row.try_get("data_ref")?,
+            pr_url: row.try_get("pr_url")?,
             created_at: row.try_get("created_at")?,
             expires_at: row.try_get("expires_at")?,
         });

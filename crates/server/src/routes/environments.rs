@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use rushdino_common::Result;
 
 use crate::{
-    environments::{CreateRequest, ProxyRequest},
+    environments::{CreateRequest, HandoffAction, ProxyRequest},
     state::AppState,
 };
 
@@ -32,11 +32,36 @@ pub struct LogsQuery {
     pub lines: Option<usize>,
 }
 
-pub async fn list_environments(State(state): State<AppState>) -> Result<Json<Value>> {
-    let items: Vec<Value> = state
-        .environments
-        .list()
-        .await?
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListQuery {
+    /// Only the environments this Task's Workflows created.
+    pub task_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Handoff {
+    /// `pull_request`, `merge` or `discard`.
+    pub action: String,
+    /// The branch to merge into or open the pull request against, when the environment has
+    /// none recorded or the operator picks another.
+    #[serde(default)]
+    pub base: Option<String>,
+    /// With `discard`: also delete the branch, which must be merged.
+    #[serde(default)]
+    pub delete_branch: bool,
+}
+
+pub async fn list_environments(
+    State(state): State<AppState>,
+    Query(query): Query<ListQuery>,
+) -> Result<Json<Value>> {
+    let records = match &query.task_id {
+        Some(task_id) => state.environments.list_for_task(task_id).await?,
+        None => state.environments.list().await?,
+    };
+    let items: Vec<Value> = records
         .iter()
         .map(|record| state.environments.view(record))
         .collect();
@@ -110,4 +135,40 @@ pub async fn environment_logs(
         .logs(&id, query.service.as_deref(), query.lines.unwrap_or(100))
         .await?;
     Ok(Json(json!({ "id": id, "text": text })))
+}
+
+pub async fn handoff_preflight(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>> {
+    let preflight = state.environments.preflight(&id).await?;
+    Ok(Json(serde_json::to_value(preflight).unwrap_or_default()))
+}
+
+/// Operator only: there is no `environment.handoff` command for agents to call.
+pub async fn hand_off_environment(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<Handoff>,
+) -> Result<Json<Value>> {
+    let action = match request.action.as_str() {
+        "pull_request" => HandoffAction::PullRequest,
+        "merge" => HandoffAction::Merge,
+        "discard" => HandoffAction::Discard {
+            delete_branch: request.delete_branch,
+        },
+        other => {
+            return Err(rushdino_common::AppError::Validation(format!(
+                "action {other:?} is not pull_request, merge or discard"
+            )))
+        }
+    };
+    let (record, outcome) = state
+        .environments
+        .handoff(&id, action, request.base.as_deref())
+        .await?;
+    Ok(Json(json!({
+        "environment": state.environments.view(&record),
+        "outcome": outcome,
+    })))
 }

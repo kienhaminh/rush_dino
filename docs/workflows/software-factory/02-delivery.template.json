@@ -965,11 +965,15 @@
             },
             "ttlHours": {
               "type": "integer"
+            },
+            "prUrl": {
+              "type": "string"
             }
           },
           "required": [
             "environment",
-            "ttlHours"
+            "ttlHours",
+            "prUrl"
           ],
           "additionalProperties": false
         },
@@ -1355,7 +1359,12 @@
       {
         "from": "draft_pr",
         "to": "release",
-        "mappings": []
+        "mappings": [
+          {
+            "fromPointer": "/pr_url",
+            "toPointer": "/prUrl"
+          }
+        ]
       }
     ]
   },

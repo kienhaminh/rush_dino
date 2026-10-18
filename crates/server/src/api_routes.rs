@@ -221,6 +221,10 @@ api_routes! {
     "/api/environments/:id/logs" {
         GET routes::environments::environment_logs => "Tail an environment service log",
     }
+    "/api/environments/:id/handoff" {
+        GET routes::environments::handoff_preflight => "What a handoff of an environment would meet",
+        POST routes::environments::hand_off_environment => "Open a draft PR, merge or discard an environment",
+    }
     "/api/projects" {
         GET routes::projects::list_projects => "List projects",
         POST routes::projects::create_project => "Create a project",

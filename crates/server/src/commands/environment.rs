@@ -135,6 +135,8 @@ struct ProbeArgs {
 struct ReleaseArgs {
     environment_id: String,
     ttl_hours: Option<u64>,
+    /// The pull request opened from the environment's branch, recorded on it.
+    pr_url: Option<String>,
 }
 
 /// Runs a v3 `environment.*` function for the stage; the functions own the checks.
@@ -259,6 +261,9 @@ impl CommandHandler for Release {
         let mut input = json!({"environment": {"id": args.environment_id}});
         if let Some(hours) = args.ttl_hours {
             input["ttlHours"] = hours.into();
+        }
+        if let Some(url) = args.pr_url {
+            input["prUrl"] = url.into();
         }
         function(call, "environment.release", input).await
     }

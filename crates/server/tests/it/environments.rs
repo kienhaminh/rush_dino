@@ -985,3 +985,319 @@ ready = { http = "/", timeout_s = 20 }
         "the password never goes on a command line"
     );
 }
+
+fn git_out(dir: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .expect("git");
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+/// A repository whose own config carries the identity merges commit with and which ignores
+/// what setup builds.
+fn handoff_repository(dir: &Path) {
+    repository(dir, Some(SPEC));
+    git(dir, &["config", "user.name", "Test"]);
+    git(dir, &["config", "user.email", "test@example.com"]);
+    std::fs::write(dir.join(".gitignore"), "built.txt\n").unwrap();
+    git(dir, &["add", ".gitignore"]);
+    git(dir, &["commit", "--quiet", "-m", "Ignore build output"]);
+}
+
+async fn create_environment(app: &axum::Router, project_id: &str) -> (String, std::path::PathBuf) {
+    let (status, created) = send(
+        app,
+        Method::POST,
+        "/api/environments",
+        json!({ "project_id": project_id }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    (
+        created["id"].as_str().unwrap().to_owned(),
+        Path::new(created["worktree"].as_str().unwrap()).to_path_buf(),
+    )
+}
+
+async fn hand_off(app: &axum::Router, id: &str, body: Value) -> (StatusCode, Value) {
+    send(
+        app,
+        Method::POST,
+        &format!("/api/environments/{id}/handoff"),
+        body,
+    )
+    .await
+}
+
+/// Merge goes through the worktree first, so a conflict never reaches the user's checkout; a
+/// merged or discarded environment keeps its row without worktree, and a second click returns
+/// the first result.
+#[tokio::test]
+async fn handoff_merges_into_the_checked_out_base_or_discards_and_keeps_a_trace() {
+    let home = tempfile::tempdir().expect("home");
+    let (app, _state) = app(home.path()).await;
+    let work = tempfile::tempdir().expect("projects");
+    let repo = work.path().join("shop");
+    handoff_repository(&repo);
+    let project_id = project(&app, "Shop", &repo).await;
+
+    let (id, worktree) = create_environment(&app, &project_id).await;
+    std::fs::write(worktree.join("prototype.txt"), "prototype\n").unwrap();
+    let (_, preflight) = send(
+        &app,
+        Method::GET,
+        &format!("/api/environments/{id}/handoff"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(preflight["base_ref"], "main", "{preflight}");
+    assert_eq!(preflight["checkout_branch"], "main");
+    assert_eq!(preflight["worktree_dirty"], true);
+    let (status, dirty) = hand_off(&app, &id, json!({"action": "merge"})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{dirty}");
+    assert_eq!(dirty["code"], "worktree_dirty");
+    git(&worktree, &["add", "prototype.txt"]);
+    git(&worktree, &["commit", "--quiet", "-m", "Add the prototype"]);
+
+    // The user moved on meanwhile: main has its own commit and a dirty checkout.
+    std::fs::write(repo.join("notes.txt"), "user work\n").unwrap();
+    let (_, checkout_dirty) = hand_off(&app, &id, json!({"action": "merge"})).await;
+    assert_eq!(checkout_dirty["code"], "checkout_dirty", "{checkout_dirty}");
+    git(&repo, &["add", "notes.txt"]);
+    git(&repo, &["commit", "--quiet", "-m", "User work"]);
+
+    let (status, merged) = hand_off(&app, &id, json!({"action": "merge"})).await;
+    assert_eq!(status, StatusCode::OK, "{merged}");
+    assert_eq!(merged["environment"]["state"], "handed_off");
+    assert_eq!(merged["outcome"]["changed"], true);
+    assert!(merged["environment"]["expires_at"].is_string());
+    assert_eq!(
+        std::fs::read_to_string(repo.join("prototype.txt")).unwrap(),
+        "prototype\n"
+    );
+    assert!(git_out(&repo, &["log", "-1", "--format=%s"]).starts_with("Merge branch"));
+    assert!(!worktree.exists(), "the worktree goes with the handoff");
+    let (_, again) = hand_off(&app, &id, json!({"action": "merge"})).await;
+    assert_eq!(again["outcome"]["changed"], false, "{again}");
+    let (status, restart) = send(
+        &app,
+        Method::POST,
+        &format!("/api/environments/{id}/start"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{restart}");
+
+    // A conflicting prototype stops in its worktree; main does not move.
+    let (conflicting, conflict_tree) = create_environment(&app, &project_id).await;
+    std::fs::write(conflict_tree.join("hello.txt"), "from the prototype\n").unwrap();
+    git(
+        &conflict_tree,
+        &["commit", "--quiet", "-am", "Prototype hello"],
+    );
+    std::fs::write(repo.join("hello.txt"), "from the user\n").unwrap();
+    git(&repo, &["commit", "--quiet", "-am", "User hello"]);
+    let main_before = git_out(&repo, &["rev-parse", "HEAD"]);
+    let (status, refused) = hand_off(&app, &conflicting, json!({"action": "merge"})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(refused["code"], "merge_conflict");
+    assert_eq!(git_out(&repo, &["rev-parse", "HEAD"]), main_before);
+    assert!(git_out(&repo, &["status", "--porcelain"]).is_empty());
+    assert!(
+        git_out(&conflict_tree, &["status", "--porcelain"]).is_empty(),
+        "merge aborted"
+    );
+
+    let (_, unmerged) = hand_off(
+        &app,
+        &conflicting,
+        json!({"action": "discard", "delete_branch": true}),
+    )
+    .await;
+    assert_eq!(unmerged["code"], "branch_not_merged", "{unmerged}");
+    let (status, discarded) = hand_off(&app, &conflicting, json!({"action": "discard"})).await;
+    assert_eq!(status, StatusCode::OK, "{discarded}");
+    assert_eq!(discarded["environment"]["state"], "discarded");
+    assert!(!conflict_tree.exists());
+    let branch = discarded["environment"]["branch"].as_str().unwrap();
+    assert!(
+        !git_out(&repo, &["branch", "--list", branch]).is_empty(),
+        "discard keeps the branch"
+    );
+    let (_, list) = send(&app, Method::GET, "/api/environments", Value::Null).await;
+    assert_eq!(
+        list["items"].as_array().unwrap().len(),
+        2,
+        "rows stay as a trace"
+    );
+    let (_, none) = send(
+        &app,
+        Method::GET,
+        "/api/environments?taskId=task_none",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(none["items"], json!([]));
+}
+
+/// A pull request pushes the branch and opens a draft through `gh` once; a later click, or a
+/// pull request that already exists, returns the recorded URL.
+#[tokio::test]
+async fn handoff_opens_one_draft_pull_request_through_gh() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().expect("home");
+    let (app, state) = app(home.path()).await;
+    let tools = tempfile::tempdir().expect("tools");
+    let calls = tools.path().join("calls.log");
+    let gh = tools.path().join("gh");
+    let signed_out = tools.path().join("signed-out");
+    let existing = tools.path().join("existing");
+    std::fs::write(
+        &gh,
+        format!(
+            r#"#!/bin/sh
+echo "$*" >> '{calls}'
+case "$1 $2" in
+  "auth status") [ -e '{signed_out}' ] && exit 1; exit 0 ;;
+  "pr list") if [ -e '{existing}' ]; then echo '[{{"url":"https://github.com/acme/shop/pull/3","state":"OPEN","isDraft":true}}]'; else echo '[]'; fi ;;
+  "pr create") echo 'Creating draft pull request'; echo 'https://github.com/acme/shop/pull/7' ;;
+esac
+"#,
+            calls = calls.display(),
+            signed_out = signed_out.display(),
+            existing = existing.display(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    state.environments.set_gh(gh);
+
+    let work = tempfile::tempdir().expect("projects");
+    let repo = work.path().join("shop");
+    handoff_repository(&repo);
+    let project_id = project(&app, "Shop", &repo).await;
+    let (lonely, _) = create_environment(&app, &project_id).await;
+    let (_, no_remote) = hand_off(&app, &lonely, json!({"action": "pull_request"})).await;
+    assert_eq!(no_remote["code"], "no_remote", "{no_remote}");
+
+    let origin = work.path().join("origin.git");
+    git(
+        work.path(),
+        &["init", "--quiet", "--bare", origin.to_str().unwrap()],
+    );
+    git(
+        &repo,
+        &["remote", "add", "origin", origin.to_str().unwrap()],
+    );
+    std::fs::write(&signed_out, "").unwrap();
+    let (_, signed) = hand_off(&app, &lonely, json!({"action": "pull_request"})).await;
+    assert_eq!(signed["code"], "gh_signed_out", "{signed}");
+    std::fs::remove_file(&signed_out).unwrap();
+
+    let (status, opened) = hand_off(&app, &lonely, json!({"action": "pull_request"})).await;
+    assert_eq!(status, StatusCode::OK, "{opened}");
+    assert_eq!(
+        opened["outcome"]["pr_url"],
+        "https://github.com/acme/shop/pull/7"
+    );
+    assert_eq!(opened["outcome"]["changed"], true);
+    assert_eq!(
+        opened["environment"]["pr_url"],
+        "https://github.com/acme/shop/pull/7"
+    );
+    assert_eq!(
+        opened["environment"]["state"], "ready",
+        "the prototype keeps running"
+    );
+    let branch = opened["environment"]["branch"].as_str().unwrap().to_owned();
+    assert!(
+        !git_out(&origin, &["branch", "--list", &branch]).is_empty(),
+        "branch pushed"
+    );
+    let (_, again) = hand_off(&app, &lonely, json!({"action": "pull_request"})).await;
+    assert_eq!(again["outcome"]["changed"], false, "{again}");
+    let log = std::fs::read_to_string(&calls).unwrap();
+    assert_eq!(log.matches("pr create").count(), 1, "{log}");
+    let create = log
+        .lines()
+        .find(|line| line.starts_with("pr create"))
+        .unwrap();
+    assert!(
+        create.contains("--draft --base main --head ") && create.contains("--body-file "),
+        "{create}"
+    );
+
+    std::fs::write(&existing, "").unwrap();
+    let (second, _) = create_environment(&app, &project_id).await;
+    let (_, adopted) = hand_off(&app, &second, json!({"action": "pull_request"})).await;
+    assert_eq!(
+        adopted["outcome"]["pr_url"], "https://github.com/acme/shop/pull/3",
+        "{adopted}"
+    );
+    assert_eq!(adopted["outcome"]["changed"], false);
+    let log = std::fs::read_to_string(&calls).unwrap();
+    assert_eq!(
+        log.matches("pr create").count(),
+        1,
+        "no second pull request: {log}"
+    );
+
+    for id in [&lonely, &second] {
+        let (status, removed) = send(
+            &app,
+            Method::DELETE,
+            &format!("/api/environments/{id}"),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{removed}");
+    }
+}
+
+/// A node retried after the operator discarded its environment gets a new one; the old row
+/// stays, detached from the node.
+#[tokio::test]
+async fn a_retried_node_creates_again_after_its_environment_was_discarded() {
+    use rushdino_server::environments::{CreateRequest, HandoffAction, Owner};
+
+    let home = tempfile::tempdir().expect("home");
+    let work = tempfile::tempdir().expect("projects");
+    let (app, state) = app(home.path()).await;
+    let repo = work.path().join("shop");
+    handoff_repository(&repo);
+    let project_id = project(&app, "Shop", &repo).await;
+    let request = || CreateRequest {
+        project_id: project_id.clone(),
+        folder_id: None,
+        base: Some("main".into()),
+        proxy: None,
+        owner: Owner {
+            workflow_id: Some("work_delivery".into()),
+            node_id: Some("prepare".into()),
+            ..Owner::default()
+        },
+    };
+    let first = state.environments.create(request()).await.expect("create");
+    assert_eq!(first.base_ref.as_deref(), Some("main"));
+    state
+        .environments
+        .handoff(
+            &first.id,
+            HandoffAction::Discard {
+                delete_branch: false,
+            },
+            None,
+        )
+        .await
+        .expect("discard");
+    let second = state.environments.create(request()).await.expect("retry");
+    assert_ne!(second.id, first.id);
+    let old = state.environments.get(&first.id).await.expect("trace");
+    assert_eq!(old.state.as_str(), "discarded");
+    assert_eq!(old.owner.workflow_id.as_deref(), Some("work_delivery"));
+    assert_eq!(old.owner.node_id, None);
+    state.environments.remove(&second.id).await.expect("remove");
+}

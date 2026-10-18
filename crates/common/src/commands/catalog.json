@@ -1861,7 +1861,7 @@
         },
         {
           "code": "invalid_arguments",
-          "when": "ttlHours is outside 1 to 720"
+          "when": "ttlHours is outside 1 to 720 or prUrl is not an https URL"
         },
         {
           "code": "halted",
@@ -1890,6 +1890,11 @@
             "minimum": 1,
             "maximum": 720,
             "description": "Hours before removal; defaults to 72."
+          },
+          "prUrl": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The https pull request opened from the environment's branch, recorded on it."
           }
         },
         "required": [

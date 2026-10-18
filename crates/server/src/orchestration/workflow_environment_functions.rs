@@ -91,6 +91,9 @@ pub(crate) async fn execute(
                         ))
                     })?,
             };
+            if let Some(url) = text(input, "prUrl")? {
+                environments.record_pr(&record.id, url).await?;
+            }
             let record = environments
                 .release(&record.id, Duration::from_secs(hours * 3600))
                 .await?;
