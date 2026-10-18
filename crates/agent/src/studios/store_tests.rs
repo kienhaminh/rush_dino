@@ -31,6 +31,14 @@ fn files(entries: &[(&str, &str)]) -> BTreeMap<String, String> {
         .collect()
 }
 
+/// The message of a validation error; any other outcome fails the test.
+fn refusal<T: std::fmt::Debug>(result: Result<T>) -> String {
+    match result {
+        Err(AppError::Validation(message)) => message,
+        other => panic!("expected a validation error, got {other:?}"),
+    }
+}
+
 fn publish<'a>(studio: &'a str, files: BTreeMap<String, String>) -> Publish<'a> {
     Publish {
         studio,
@@ -139,12 +147,20 @@ async fn rejected_revisions_are_never_served_or_activated() {
         .await
         .unwrap();
     assert_eq!(rejected.status, "rejected");
-    assert!(store.activate("music", 2).await.is_err());
-    assert!(store.file("music", 2, "index.html").await.is_err());
-    assert!(store
-        .decide("music", 2, Decision::Approve, "operator")
-        .await
-        .is_err());
+    assert!(matches!(
+        store.activate("music", 2).await,
+        Err(AppError::Conflict(_))
+    ));
+    assert!(matches!(
+        store.file("music", 2, "index.html").await,
+        Err(AppError::NotFound(_))
+    ));
+    assert!(matches!(
+        store
+            .decide("music", 2, Decision::Approve, "operator")
+            .await,
+        Err(AppError::Conflict(_))
+    ));
 }
 
 #[tokio::test]
@@ -168,24 +184,84 @@ async fn rollback_activates_an_earlier_ready_revision() {
 }
 
 #[tokio::test]
+async fn detail_reports_the_active_revisions_own_permissions() {
+    let (_home, store) = store().await;
+    for network in [&[][..], &["cdn.example.com"][..]] {
+        store
+            .publish(publish(
+                "music",
+                files(&[("studio.json", &manifest(network)), ("index.html", "x")]),
+            ))
+            .await
+            .unwrap();
+    }
+    store
+        .decide("music", 2, Decision::Approve, "operator")
+        .await
+        .unwrap();
+    let active = store.detail("music").await.unwrap().active_permissions;
+    assert_eq!(active.unwrap().network, ["cdn.example.com"]);
+    store.activate("music", 1).await.unwrap();
+    let detail = store.detail("music").await.unwrap();
+    assert!(detail.active_permissions.unwrap().network.is_empty());
+    assert_eq!(detail.approved_permissions.network, ["cdn.example.com"]);
+}
+
+#[tokio::test]
 async fn invalid_bundles_are_refused_without_a_revision() {
     let (home, store) = store().await;
-    for bundle in [
-        files(&[("index.html", "no manifest")]),
-        files(&[("studio.json", &manifest(&[]))]),
-        files(&[
-            ("studio.json", &manifest(&[])),
-            ("index.html", "x"),
-            ("../x", "y"),
-        ]),
-        files(&[("studio.json", "{}"), ("index.html", "x")]),
+    let entry = || ("studio.json".to_owned(), manifest(&[]));
+    let index = || ("index.html".to_owned(), "x".to_owned());
+    let too_many: BTreeMap<_, _> = (0..=MAX_FILES)
+        .map(|n| (format!("f{n}.js"), String::new()))
+        .chain([entry(), index()])
+        .collect();
+    let oversized_file: BTreeMap<_, _> = [
+        entry(),
+        index(),
+        ("big.js".to_owned(), "x".repeat(MAX_FILE_BYTES + 1)),
+    ]
+    .into();
+    let oversized_bundle: BTreeMap<_, _> = (0..5)
+        .map(|n| (format!("part{n}.js"), "x".repeat(MAX_FILE_BYTES)))
+        .chain([entry(), index()])
+        .collect();
+    for (bundle, expected) in [
+        (files(&[("index.html", "no manifest")]), "needs studio.json"),
+        (
+            files(&[("studio.json", &manifest(&[]))]),
+            "entry index.html is not in the bundle",
+        ),
+        (
+            files(&[
+                ("studio.json", &manifest(&[])),
+                ("index.html", "x"),
+                ("../x", "y"),
+            ]),
+            "must be relative segments",
+        ),
+        (
+            files(&[("studio.json", "{}"), ("index.html", "x")]),
+            "studio.json is invalid",
+        ),
+        (
+            files(&[
+                ("studio.json", &manifest(&[])),
+                ("index.html", "x"),
+                ("App.js", "a"),
+                ("app.js", "b"),
+            ]),
+            "differ only in letter case",
+        ),
+        (too_many, "at most 200 files"),
+        (oversized_file, "big.js is larger than"),
+        (oversized_bundle, "bundle may hold at most"),
     ] {
-        assert!(store.publish(publish("music", bundle)).await.is_err());
+        let message = refusal(store.publish(publish("music", bundle)).await);
+        assert!(message.contains(expected), "{message}");
     }
-    assert!(store
-        .publish(publish("Bad Slug", files(&[])))
-        .await
-        .is_err());
+    let message = refusal(store.publish(publish("Bad Slug", files(&[]))).await);
+    assert!(message.contains("lowercase"), "{message}");
     assert!(store.list().await.unwrap().is_empty());
     assert!(!home.path().join("studios/music/revisions/1").exists());
 
@@ -198,7 +274,8 @@ async fn invalid_bundles_are_refused_without_a_revision() {
         .unwrap();
     let mut removing_entry = publish("music", BTreeMap::new());
     removing_entry.delete = vec!["index.html".into()];
-    assert!(store.publish(removing_entry).await.is_err());
+    let message = refusal(store.publish(removing_entry).await);
+    assert!(message.contains("is not in the bundle"), "{message}");
     assert_eq!(store.detail("music").await.unwrap().revisions.len(), 1);
 }
 
@@ -231,7 +308,87 @@ async fn delete_removes_rows_and_files() {
     store.delete("music").await.unwrap();
     assert!(store.list().await.unwrap().is_empty());
     assert!(!home.path().join("studios/music").exists());
-    assert!(store.delete("music").await.is_err());
+    assert_eq!(
+        std::fs::read_dir(home.path().join("studios"))
+            .unwrap()
+            .count(),
+        0,
+        "nothing is left aside"
+    );
+    assert!(matches!(
+        store.delete("music").await,
+        Err(AppError::NotFound(_))
+    ));
+}
+
+#[tokio::test]
+async fn approving_an_older_revision_keeps_the_newer_active_one() {
+    let (_home, store) = store().await;
+    store
+        .publish(publish(
+            "music",
+            files(&[("studio.json", &manifest(&[])), ("index.html", "v1")]),
+        ))
+        .await
+        .unwrap();
+    store
+        .publish(publish(
+            "music",
+            files(&[("studio.json", &manifest(&["cdn.jsdelivr.net"]))]),
+        ))
+        .await
+        .unwrap();
+    let mut back = publish("music", files(&[("studio.json", &manifest(&[]))]));
+    back.files.insert("index.html".into(), "v3".into());
+    assert!(store.publish(back).await.unwrap().active);
+
+    let approved = store
+        .decide("music", 2, Decision::Approve, "operator")
+        .await
+        .unwrap();
+    assert_eq!(approved.status, "ready");
+    assert!(!approved.active, "revision 3 is newer and stays live");
+    let detail = store.detail("music").await.unwrap();
+    assert_eq!(detail.active_revision, Some(3));
+    assert_eq!(detail.approved_permissions.network, ["cdn.jsdelivr.net"]);
+}
+
+#[tokio::test]
+async fn detail_keeps_pending_and_active_revisions_beyond_the_window() {
+    let (_home, store) = store().await;
+    store
+        .publish(publish(
+            "music",
+            files(&[("studio.json", &manifest(&[])), ("index.html", "0")]),
+        ))
+        .await
+        .unwrap();
+    store
+        .publish(publish(
+            "music",
+            files(&[("studio.json", &manifest(&["cdn.jsdelivr.net"]))]),
+        ))
+        .await
+        .unwrap();
+    for n in 0..LISTED_REVISIONS {
+        let mut code = publish("music", files(&[("index.html", &n.to_string())]));
+        code.files.insert("studio.json".into(), manifest(&[]));
+        store.publish(code).await.unwrap();
+    }
+    store.activate("music", 1).await.unwrap();
+
+    let revisions: Vec<i64> = store
+        .detail("music")
+        .await
+        .unwrap()
+        .revisions
+        .iter()
+        .map(|revision| revision.revision)
+        .collect();
+    let latest = LISTED_REVISIONS + 2;
+    assert_eq!(revisions.len() as i64, LISTED_REVISIONS + 2);
+    assert_eq!(revisions[0], latest);
+    assert_eq!(&revisions[revisions.len() - 2..], [2, 1]);
 }
 
 #[tokio::test]

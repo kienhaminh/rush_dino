@@ -17,7 +17,10 @@ use rushdino_common::{AppError, Result};
 /// Prefix of the error an agent gets when no page hosts the session.
 pub const UNAVAILABLE: &str = "studio_unavailable";
 /// A page that has not polled for this long no longer hosts the session.
-const OPEN_FOR: Duration = Duration::from_secs(10);
+/// Browsers throttle timers in background tabs to about once a minute, so a
+/// shorter window would close Studios the operator only switched away from.
+/// A page that closes normally says so through [`StudioActionGate::close`].
+const OPEN_FOR: Duration = Duration::from_secs(75);
 const ANSWER_WITHIN: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Serialize)]
@@ -78,6 +81,18 @@ impl StudioActionGate {
             .is_some_and(|seen| seen.elapsed() < self.open_for)
     }
 
+    /// The hosting page closed: calls waiting on it fail at once.
+    pub fn close(&self, conversation: &str) {
+        let Some(session) = self.sessions().remove(conversation) else {
+            return;
+        };
+        for (_, waiter) in session.waiting {
+            let _ = waiter.send(Err(format!(
+                "{UNAVAILABLE}: the Studio was closed before it answered"
+            )));
+        }
+    }
+
     /// Runs `name` in the app open for `conversation` and returns its result.
     pub async fn call(&self, conversation: &str, name: &str, input: Value) -> Result<Value> {
         let id = Uuid::new_v4().to_string();
@@ -100,14 +115,18 @@ impl StudioActionGate {
             });
             session.waiting.insert(id.clone(), tx);
         }
+        // Forgets the call however this future ends, including a cancelled Run.
+        let _forget = Forget {
+            gate: self,
+            conversation,
+            id: &id,
+        };
         let outcome = tokio::time::timeout(self.answer_within, rx).await;
-        let mut sessions = self.sessions();
-        if let Some(session) = sessions.get_mut(conversation) {
-            session.queued.retain(|call| call.id != id);
-            session.waiting.remove(&id);
-        }
         match outcome {
             Ok(Ok(Ok(value))) => Ok(value),
+            Ok(Ok(Err(message))) if message.starts_with(UNAVAILABLE) => {
+                Err(AppError::Validation(message))
+            }
             Ok(Ok(Err(message))) => Err(AppError::Validation(format!(
                 "Studio action {name} failed: {message}"
             ))),
@@ -126,6 +145,21 @@ impl StudioActionGate {
             .ok_or_else(|| AppError::NotFound(format!("studio action call {id}")))?;
         let _ = waiter.send(outcome);
         Ok(())
+    }
+}
+
+struct Forget<'a> {
+    gate: &'a StudioActionGate,
+    conversation: &'a str,
+    id: &'a str,
+}
+
+impl Drop for Forget<'_> {
+    fn drop(&mut self) {
+        if let Some(session) = self.gate.sessions().get_mut(self.conversation) {
+            session.queued.retain(|call| call.id != self.id);
+            session.waiting.remove(self.id);
+        }
     }
 }
 

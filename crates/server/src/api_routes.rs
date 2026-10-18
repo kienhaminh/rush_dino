@@ -485,6 +485,7 @@ api_routes! {
     }
     "/api/studios/:id/sessions/:conversation/actions" {
         GET routes::studios::pending_actions => "Claim Studio action calls for the open page",
+        DELETE routes::studios::close_actions => "Tell waiting action calls the page closed",
     }
     "/api/studios/:id/sessions/:conversation/actions/:call" {
         POST routes::studios::resolve_action => "Return the app's result for an action call",

@@ -76,8 +76,12 @@ export type StudioDetail = {
   activeRevision?: number | null;
   entry?: string | null;
   approvedPermissions: StudioPermissions;
+  /** What the active revision asked for, which the bridge grants it. */
+  activePermissions?: StudioPermissions | null;
   actions?: StudioAction[];
   revisions: StudioRevision[];
+  /** Capability in the active revision's frame address; changes on restart. */
+  frameKey?: string | null;
 };
 
 export const studioKeys = {
@@ -182,6 +186,11 @@ export const studiosApi = {
       }`,
       { method: "PUT", text: content },
     ),
+  /** The page hosting the session closed; waiting calls fail at once. */
+  closeActions: (id: string, conversationId: string) =>
+    request<void>(`${sessionPath(id, conversationId)}/actions`, {
+      method: "DELETE",
+    }),
   resolveAction: (
     id: string,
     conversationId: string,
@@ -204,10 +213,11 @@ const projectFilePath = (id: string, conversationId: string, path: string) =>
 export function studioFrameSource(
   id: string,
   revision: number,
+  key: string,
   entry: string,
 ): string {
   const path = entry.split("/").map(segment).join("/");
-  return `/studio-frame/${segment(id)}/${revision}/${path}`;
+  return `/studio-frame/${segment(id)}/${revision}/${segment(key)}/${path}`;
 }
 
 /** Bridge capabilities a revision asks for beyond what the operator approved. */

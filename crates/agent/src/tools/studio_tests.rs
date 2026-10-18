@@ -130,14 +130,34 @@ async fn widened_permissions_tell_the_agent_to_ask_the_operator() {
 #[tokio::test]
 async fn operator_actions_and_bad_input_are_refused() {
     let (_home, tool) = tool().await;
-    for args in [
-        json!({"action": "decide", "studio": "music", "revision": 1}),
-        json!({"action": "delete", "studio": "music"}),
-        json!({"action": "publish", "studio": "music"}),
-        json!({"action": "read", "studio": "music"}),
-        json!({"action": "publish", "studio": "music", "files": {"index.html": 3}}),
+    for (args, expected) in [
+        (
+            json!({"action": "decide", "studio": "music", "revision": 1}),
+            "unknown action decide",
+        ),
+        (
+            json!({"action": "delete", "studio": "music"}),
+            "unknown action delete",
+        ),
+        (
+            json!({"action": "publish", "studio": "music"}),
+            "publish needs files or delete",
+        ),
+        (
+            json!({"action": "read", "studio": "music"}),
+            "path is required",
+        ),
+        (
+            json!({"action": "publish", "studio": "music", "files": {"index.html": 3}}),
+            "index.html must be text",
+        ),
     ] {
-        assert!(tool.execute(args.clone()).await.is_err(), "{args}");
+        match tool.execute(args.clone()).await {
+            Err(rushdino_common::AppError::Validation(message)) => {
+                assert!(message.contains(expected), "{args}: {message}")
+            }
+            other => panic!("{args} should be refused, got {other:?}"),
+        }
     }
 }
 

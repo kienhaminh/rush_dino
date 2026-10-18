@@ -14,18 +14,47 @@ fn accepts_minimal_manifest_without_permissions() {
 
 #[test]
 fn rejects_unknown_schema_fields_and_permissions() {
-    for json in [
-        r#"{"schema":2,"name":"A","entry":"index.html"}"#,
-        r#"{"schema":1,"name":"","entry":"index.html"}"#,
-        r#"{"schema":1,"name":"A","entry":"../index.html"}"#,
-        r#"{"schema":1,"name":"A","entry":"index.html","extra":true}"#,
-        r#"{"schema":1,"name":"A","entry":"index.html","permissions":{"bash":true}}"#,
-        r#"{"schema":1,"name":"A","entry":"index.html","permissions":{"network":["*.example.com"]}}"#,
-        r#"{"schema":1,"name":"A","entry":"index.html","permissions":{"network":["http://example.com"]}}"#,
-        r#"{"schema":1,"name":"A","entry":"index.html","permissions":{"network":["localhost"]}}"#,
-        "not json",
+    for (json, expected) in [
+        (
+            r#"{"schema":2,"name":"A","entry":"index.html"}"#,
+            "schema must be 1",
+        ),
+        (
+            r#"{"schema":1,"name":"","entry":"index.html"}"#,
+            "name must be",
+        ),
+        (
+            r#"{"schema":1,"name":"A","entry":"../index.html"}"#,
+            "must be relative",
+        ),
+        (
+            r#"{"schema":1,"name":"A","entry":"index.html","extra":true}"#,
+            "unknown field",
+        ),
+        (
+            r#"{"schema":1,"name":"A","entry":"index.html","permissions":{"bash":true}}"#,
+            "unknown field",
+        ),
+        (
+            r#"{"schema":1,"name":"A","entry":"index.html","permissions":{"network":["*.example.com"]}}"#,
+            "plain host name",
+        ),
+        (
+            r#"{"schema":1,"name":"A","entry":"index.html","permissions":{"network":["http://example.com"]}}"#,
+            "plain host name",
+        ),
+        (
+            r#"{"schema":1,"name":"A","entry":"index.html","permissions":{"network":["localhost"]}}"#,
+            "plain host name",
+        ),
+        ("not json", "studio.json is invalid"),
     ] {
-        assert!(manifest(json).is_err(), "{json} should be refused");
+        match manifest(json) {
+            Err(AppError::Validation(message)) => {
+                assert!(message.contains(expected), "{json}: {message}")
+            }
+            other => panic!("{json} should be refused, got {other:?}"),
+        }
     }
 }
 

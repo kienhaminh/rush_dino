@@ -6,6 +6,9 @@
   const pending = new Map();
   const handlers = new Map();
   const listeners = new Set();
+  // Calls that arrived before the app registered their handler.
+  const early = new Map();
+  const HANDLER_WAIT_MS = 10000;
   let next = 0;
 
   function request(method, params) {
@@ -17,6 +20,19 @@
         "*",
       );
     });
+  }
+
+  function receiveAction(call) {
+    if (handlers.has(call.name)) return void runAction(call);
+    const waiting = early.get(call.name) ?? [];
+    waiting.push(call);
+    early.set(call.name, waiting);
+    setTimeout(() => {
+      const still = early.get(call.name);
+      if (!still || !still.includes(call)) return;
+      still.splice(still.indexOf(call), 1);
+      void runAction(call);
+    }, HANDLER_WAIT_MS);
   }
 
   async function runAction(call) {
@@ -49,7 +65,7 @@
       if (message.ok) waiter.resolve(message.result);
       else waiter.reject(new Error(String(message.error)));
     } else if (message.event === "action") {
-      void runAction(message.data);
+      receiveAction(message.data);
     } else if (message.event === "agent.message") {
       for (const listener of listeners) listener(message.data);
     }
@@ -98,8 +114,12 @@
           ),
       }),
       actions: Object.freeze({
+        /** Calls that arrived before this runs wait up to 10 seconds for it. */
         handle: (name, handler) => {
           handlers.set(name, handler);
+          const waiting = early.get(name) ?? [];
+          early.delete(name);
+          for (const call of waiting) void runAction(call);
         },
       }),
     }),

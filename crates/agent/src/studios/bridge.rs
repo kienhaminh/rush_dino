@@ -13,7 +13,7 @@ use uuid::Uuid;
 use rushdino_common::{error::RefusalKind, AppError, Result};
 
 use super::{
-    manifest::{Manifest, ProjectFiles},
+    manifest::{Manifest, Permissions, ProjectFiles},
     not_found, permissions, validate_id, StudioStore,
 };
 
@@ -118,8 +118,8 @@ impl StudioStore {
         self.studio_dir(id).join("data")
     }
 
-    /// Refuses unless `revision` is ready and asks for `bridge`.
-    pub async fn require_permission(&self, id: &str, revision: i64, bridge: Bridge) -> Result<()> {
+    /// The permissions of `revision`, or NotFound unless it is ready.
+    async fn ready_revision(&self, id: &str, revision: i64) -> Result<Permissions> {
         validate_id(id)?;
         let json: String = sqlx::query_scalar(
             "SELECT permissions_json FROM studio_revisions \
@@ -130,7 +130,12 @@ impl StudioStore {
         .fetch_optional(&self.pool)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("studio {id} revision {revision}")))?;
-        let granted = permissions(&json)?;
+        permissions(&json)
+    }
+
+    /// Refuses unless `revision` is ready and asks for `bridge`.
+    pub async fn require_permission(&self, id: &str, revision: i64, bridge: Bridge) -> Result<()> {
+        let granted = self.ready_revision(id, revision).await?;
         let allowed = match bridge {
             Bridge::Storage => granted.storage,
             Bridge::Agent => granted.agent,
@@ -321,21 +326,8 @@ impl StudioStore {
         revision: i64,
         summary: Value,
     ) -> Result<()> {
-        validate_id(id)?;
         let json = encoded(&summary, MAX_STATE_BYTES, "a Studio state summary")?;
-        let ready: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM studio_revisions \
-             WHERE studio_id = ? AND revision = ? AND status = 'ready')",
-        )
-        .bind(id)
-        .bind(revision)
-        .fetch_one(&self.pool)
-        .await?;
-        if !ready {
-            return Err(AppError::NotFound(format!(
-                "studio {id} revision {revision}"
-            )));
-        }
+        self.ready_revision(id, revision).await?;
         let updated = sqlx::query(
             "UPDATE studio_sessions SET state_json = ?, state_revision = ?, state_updated_at = ? \
              WHERE conversation_id = ? AND studio_id = ?",

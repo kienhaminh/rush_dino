@@ -32,6 +32,11 @@ const bridgeLabel: Record<BridgePermission, string> = {
   projectFilesReadWrite: "Read and write the files of its session's Project",
 };
 
+/** `agent:main` reads as "Agent main"; operators keep their own name. */
+function authorLabel(author: string): string {
+  return author.replace(/^agent:/, "Agent ");
+}
+
 const statusLabel: Record<StudioRevision["status"], string> = {
   ready: "Ready",
   awaiting_approval: "Awaiting approval",
@@ -58,19 +63,22 @@ function ApprovalBanner({
       <QuietIcon name="settings" />
       <AlertTitle>Revision {revision.revision} needs your approval</AlertTitle>
       <AlertDescription>
-        <p>
-          {revision.author.replace(/^agent:/, "Agent ")} asks this studio to:
-        </p>
-        <ul className="studio-domains">
-          {domains.map((domain) => (
-            <li key={domain}>
-              Reach <code>https://{domain}</code>
-            </li>
-          ))}
-          {bridge.map((permission) => (
-            <li key={permission}>{bridgeLabel[permission]}</li>
-          ))}
-        </ul>
+        <p>{authorLabel(revision.author)} asks this studio to:</p>
+        <ScrollArea
+          className="studio-domains-scroll"
+          viewportProps={{ "aria-label": "Requested permissions" }}
+        >
+          <ul className="studio-domains">
+            {domains.map((domain) => (
+              <li key={domain}>
+                Reach <code>https://{domain}</code>
+              </li>
+            ))}
+            {bridge.map((permission) => (
+              <li key={permission}>{bridgeLabel[permission]}</li>
+            ))}
+          </ul>
+        </ScrollArea>
         <p>
           {studio.activeRevision
             ? `The studio keeps running revision ${studio.activeRevision} until you decide.`
@@ -99,7 +107,15 @@ function ApprovalBanner({
   );
 }
 
-function RevisionList({ studio }: { studio: StudioDetail }) {
+function RevisionList({
+  studio,
+  reviewing,
+  onReview,
+}: {
+  studio: StudioDetail;
+  reviewing: number | undefined;
+  onReview: (revision: number) => void;
+}) {
   const client = useQueryClient();
   const activate = useMutation({
     mutationFn: (revision: number) => studiosApi.activate(studio.id, revision),
@@ -124,7 +140,7 @@ function RevisionList({ studio }: { studio: StudioDetail }) {
               )}
             </div>
             <p className="text-xs text-muted-foreground">
-              {revision.author} · {revision.fileCount} files ·{" "}
+              {authorLabel(revision.author)} · {revision.fileCount} files ·{" "}
               {new Date(revision.createdAt).toLocaleString()}
             </p>
             {revision.permissions.network.length ? (
@@ -136,16 +152,9 @@ function RevisionList({ studio }: { studio: StudioDetail }) {
             revision.permissions.agent ||
             revision.permissions.projectFiles ? (
               <p className="text-xs text-muted-foreground">
-                Bridge:{" "}
-                {[
-                  revision.permissions.storage ? "storage" : null,
-                  revision.permissions.agent ? "agent" : null,
-                  revision.permissions.projectFiles
-                    ? `project files (${revision.permissions.projectFiles})`
-                    : null,
-                ]
-                  .filter(Boolean)
-                  .join(", ")}
+                {requestedBridge(revision, { network: [] })
+                  .map((permission) => bridgeLabel[permission])
+                  .join(" · ")}
               </p>
             ) : null}
             {revision.status === "ready" && !revision.active ? (
@@ -157,6 +166,17 @@ function RevisionList({ studio }: { studio: StudioDetail }) {
                 variant="outline"
               >
                 Use this revision
+              </Button>
+            ) : null}
+            {revision.status === "awaiting_approval" &&
+            revision.revision !== reviewing ? (
+              <Button
+                onClick={() => onReview(revision.revision)}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                Review
               </Button>
             ) : null}
           </li>
@@ -209,7 +229,10 @@ function DeleteStudio({
         </div>
       }
     >
-      <p>This removes every revision and its files. removed too.</p>
+      <p>
+        This removes every revision, its files and the studio's stored data. Its
+        session chats stay in history.
+      </p>
       <ErrorNotice error={remove.error} />
     </Modal>
   );
@@ -217,16 +240,18 @@ function DeleteStudio({
 
 function StudioView({ studio }: { studio: StudioDetail }) {
   const [deleting, setDeleting] = useState(false);
+  const [chosen, setChosen] = useState<number>();
   const [params, setParams] = useSearchParams();
   const projectId = params.get("project") || null;
   const frame = useRef<HTMLIFrameElement>(null);
-  const pending = studio.revisions.find(
+  const awaiting = studio.revisions.filter(
     (revision) => revision.status === "awaiting_approval",
   );
+  // The newest revision awaiting approval, unless the operator picked another.
+  const pending =
+    awaiting.find((revision) => revision.revision === chosen) ?? awaiting[0];
   const active = studio.activeRevision;
-  const activePermissions = studio.revisions.find(
-    (revision) => revision.revision === active,
-  )?.permissions ?? { network: [] };
+  const activePermissions = studio.activePermissions ?? { network: [] };
   const session = useQuery({
     queryKey: studioKeys.session(studio.id, projectId),
     queryFn: () => studiosApi.openSession(studio.id, projectId),
@@ -276,15 +301,32 @@ function StudioView({ studio }: { studio: StudioDetail }) {
           Delete
         </Button>
       </header>
-      {pending ? <ApprovalBanner revision={pending} studio={studio} /> : null}
+      {pending ? (
+        <ApprovalBanner
+          key={pending.revision}
+          revision={pending}
+          studio={studio}
+        />
+      ) : null}
       <div className="studio-body">
-        {active && studio.entry && !session.isPending ? (
+        {active && studio.entry && studio.frameKey && session.isPending ? (
+          <div className="studio-frame studio-frame-empty">
+            <p>Opening the studio session…</p>
+          </div>
+        ) : active && studio.entry && studio.frameKey ? (
+          // One document per revision and session: switching Project
+          // reloads the app so it starts a fresh bridge.
           <iframe
             className="studio-frame"
-            key={`${active}:${conversationId ?? "closed"}`}
+            key={`${active}:${conversationId ?? ""}`}
             ref={frame}
             sandbox="allow-scripts"
-            src={studioFrameSource(studio.id, active, studio.entry)}
+            src={studioFrameSource(
+              studio.id,
+              active,
+              studio.frameKey,
+              studio.entry,
+            )}
             title={studio.name}
           />
         ) : (
@@ -308,7 +350,7 @@ function StudioView({ studio }: { studio: StudioDetail }) {
               onProjectChange={(next) =>
                 setParams(next ? { project: next } : {}, { replace: true })
               }
-              open={Boolean(active && studio.entry)}
+              open={Boolean(active && studio.entry && studio.frameKey)}
               projectId={projectId}
               session={session.data}
               sessionError={session.error}
@@ -316,7 +358,11 @@ function StudioView({ studio }: { studio: StudioDetail }) {
             />
           </TabsContent>
           <TabsContent className="studio-side-panel" value="revisions">
-            <RevisionList studio={studio} />
+            <RevisionList
+              onReview={setChosen}
+              reviewing={pending?.revision}
+              studio={studio}
+            />
           </TabsContent>
         </Tabs>
       </div>
