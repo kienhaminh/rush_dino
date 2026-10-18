@@ -11,9 +11,11 @@ struct StudioFrame: NSViewRepresentable {
     var onFailure: (String) -> Void = { _ in }
     /// Called with each navigation the frame cancels; the smoke test observes it.
     var onRefusedNavigation: (URL) -> Void = { _ in }
+    /// Called with each document the frame commits; the smoke test observes it.
+    var onCommit: (URL) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(entry: entry, onFailure: onFailure, onRefusedNavigation: onRefusedNavigation)
+        Coordinator(entry: entry, onFailure: onFailure, onRefusedNavigation: onRefusedNavigation, onCommit: onCommit)
     }
 
     func makeNSView(context: Context) -> WKWebView {
@@ -34,6 +36,7 @@ struct StudioFrame: NSViewRepresentable {
     func updateNSView(_ view: WKWebView, context: Context) {
         context.coordinator.onFailure = onFailure
         context.coordinator.onRefusedNavigation = onRefusedNavigation
+        context.coordinator.onCommit = onCommit
     }
 
     static func dismantleNSView(_ view: WKWebView, coordinator: Coordinator) {
@@ -47,11 +50,22 @@ struct StudioFrame: NSViewRepresentable {
         let entry: StudioAddress
         var onFailure: (String) -> Void
         var onRefusedNavigation: (URL) -> Void
+        var onCommit: (URL) -> Void
 
-        init(entry: StudioAddress, onFailure: @escaping (String) -> Void, onRefusedNavigation: @escaping (URL) -> Void) {
+        init(
+            entry: StudioAddress,
+            onFailure: @escaping (String) -> Void,
+            onRefusedNavigation: @escaping (URL) -> Void,
+            onCommit: @escaping (URL) -> Void
+        ) {
             self.entry = entry
             self.onFailure = onFailure
             self.onRefusedNavigation = onRefusedNavigation
+            self.onCommit = onCommit
+        }
+
+        func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            if let url = webView.url { onCommit(url) }
         }
 
         /// The frame only ever shows its own revision's documents.

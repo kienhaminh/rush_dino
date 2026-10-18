@@ -111,9 +111,11 @@ func studioRoundTrip() async throws {
     // Navigation away from the revision is cancelled and the frame stays put.
     var refused: [URL] = []
     var navigationFailure: String?
+    var committed: [URL] = []
     let navigation = studioSmokeWindow(
         StudioFrame(
-            api: api, entry: entry, onFailure: { navigationFailure = $0 }, onRefusedNavigation: { refused.append($0) }
+            api: api, entry: entry, onFailure: { navigationFailure = $0 }, onRefusedNavigation: { refused.append($0) },
+            onCommit: { committed.append($0) }
         ),
         width: 600, height: 400
     )
@@ -130,10 +132,8 @@ func studioRoundTrip() async throws {
     // A missing page beside the entry loads as an empty page inside the frame, not a frame failure.
     let sibling = StudioAddress(studioID: id, revision: 1, path: "absent.html")!
     _ = try? await navigationFrame?.evaluateJavaScript("location.href = 'absent.html'")
-    // WKWebView.url turns provisional at once; the document's own location changes only on commit.
-    let siblingCommitted = await smokeSettle(timeout: 5) {
-        await (try? navigationFrame?.evaluateJavaScript("location.href")) as? String == sibling.url.absoluteString
-    }
+    // WKWebView.url turns provisional at once, so wait for the commit itself.
+    let siblingCommitted = await smokeSettle(timeout: 5) { committed.contains(sibling.url) }
     _ = await smokeSettle(timeout: 1) { navigationFailure != nil }
     checks.append(("missing sibling page keeps the frame",
                    siblingCommitted && navigationFailure == nil && smokeFindWebView(in: navigation.contentView) != nil))
