@@ -4,6 +4,8 @@
 //! Failure modes this guards:
 //! - one Project result that cannot be dispatched holds back every later
 //!   result, so other conversations never get their answer.
+//! - a synthesis whose lane admission fails once is given up on, and the
+//!   chat gets the fallback instead of Main's summary.
 use reqwest::{Method, StatusCode};
 use serde_json::json;
 
@@ -91,6 +93,67 @@ async fn a_result_that_cannot_be_dispatched_does_not_hold_back_the_others() {
     write_artifact(
         "project_result_dispatch.json",
         &json!({"first": first, "second": second, "delivered": delivered}),
+    );
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn a_synthesis_refused_its_lane_once_is_summarized_on_the_next_pass() {
+    let home = tempfile::tempdir().expect("home");
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    *h.llm.no_tools_reply.lock().unwrap() = Some("Main summarized the result.".into());
+    let (project, _) = h.create_project("Refused").await;
+    let pool = h.state.pool();
+    sqlx::query(
+        "CREATE TRIGGER refuse_synthesis BEFORE UPDATE ON runtime_runs \
+         WHEN NEW.state = 'running' AND OLD.source = 'project_synthesis' \
+         BEGIN SELECT RAISE(ABORT, 'refused'); END",
+    )
+    .execute(pool.as_ref())
+    .await
+    .expect("create trigger");
+
+    let run = request(&h, &project, "refused request").await;
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+    let synthesis = loop {
+        let found: Option<String> = sqlx::query_scalar(
+            "SELECT synthesis_run_id FROM project_result_synthesis WHERE project_run_id=?",
+        )
+        .bind(&run)
+        .fetch_optional(pool.as_ref())
+        .await
+        .expect("synthesis row")
+        .flatten();
+        if let Some(found) = found {
+            break found;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "no synthesis run");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    };
+    // The admission right after the insert has been refused by now.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let state: String = sqlx::query_scalar("SELECT state FROM runtime_runs WHERE id=?")
+        .bind(&synthesis)
+        .fetch_one(pool.as_ref())
+        .await
+        .expect("synthesis state");
+    assert_eq!(
+        state, "queued",
+        "a refused synthesis waits for the next pass"
+    );
+
+    sqlx::query("DROP TRIGGER refuse_synthesis")
+        .execute(pool.as_ref())
+        .await
+        .expect("drop trigger");
+    let delivered = h
+        .message_in("desktop", &format!("project-result-{run}"))
+        .await;
+    assert_eq!(delivered["content"], "Main summarized the result.");
+
+    write_artifact(
+        "project_result_dispatch_refused.json",
+        &json!({"run": run, "synthesis": synthesis, "delivered": delivered}),
     );
     h.stop().await;
 }

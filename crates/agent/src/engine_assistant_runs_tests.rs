@@ -66,15 +66,15 @@ mod recovery {
 
     use super::super::PendingAssistantRuns;
     use crate::engine::{AssistantRunJob, AssistantRunOutput};
-    use crate::runtime::{AgentRuntime, AssistantRunParams, RunState};
+    use crate::runtime::{AgentRuntime, AssistantRunParams, RunOriginMetadata, RunState};
 
     type Reply = oneshot::Receiver<Result<AssistantRunOutput, String>>;
 
-    async fn runtime() -> AgentRuntime {
-        AgentRuntime::in_memory().await.0
+    async fn insert(runtime: &AgentRuntime, run_id: &str) {
+        insert_from(runtime, run_id, None).await;
     }
 
-    async fn insert(runtime: &AgentRuntime, run_id: &str) {
+    async fn insert_from(runtime: &AgentRuntime, run_id: &str, source: Option<&str>) {
         runtime
             .insert_assistant_run(
                 run_id,
@@ -86,7 +86,9 @@ mod recovery {
                     provider: "openai",
                     model: "gpt-5",
                     fallback_profile_id: None,
-                    origin: Default::default(),
+                    origin: RunOriginMetadata {
+                        source: source.map(str::to_owned),
+                    },
                     parent_session_id: None,
                     parent_run_id: None,
                     selected_skills: &[],
@@ -126,9 +128,60 @@ mod recovery {
         (start_now, rx)
     }
 
+    /// Refuses every write that would start a run, leaving others through.
+    async fn refuse_starts(pool: &sqlx::SqlitePool) {
+        sqlx::query(
+            "CREATE TRIGGER refuse_start BEFORE UPDATE ON runtime_runs \
+             WHEN NEW.state = 'running' BEGIN SELECT RAISE(ABORT, 'refused'); END",
+        )
+        .execute(pool)
+        .await
+        .expect("create trigger");
+    }
+
+    async fn allow_starts(pool: &sqlx::SqlitePool) {
+        sqlx::query("DROP TRIGGER refuse_start")
+            .execute(pool)
+            .await
+            .expect("drop trigger");
+    }
+
+    #[tokio::test]
+    async fn a_run_refused_its_lane_is_failed() {
+        let (runtime, pool) = AgentRuntime::in_memory().await;
+        let pending = PendingAssistantRuns::default();
+        insert(&runtime, "refused").await;
+        refuse_starts(&pool).await;
+
+        let (held, _rx) = job("refused");
+        assert!(pending.admit(&runtime, held).await.is_err());
+        assert!(pending.take("refused").await.is_none());
+        let run = runtime.get_run("refused").await.expect("run");
+        assert_eq!(run.state, RunState::Failed);
+    }
+
+    #[tokio::test]
+    async fn a_synthesis_refused_its_lane_stays_queued_for_the_next_dispatch() {
+        let (runtime, pool) = AgentRuntime::in_memory().await;
+        let pending = PendingAssistantRuns::default();
+        insert_from(&runtime, "synthesis", Some("project_synthesis")).await;
+        refuse_starts(&pool).await;
+
+        let (held, _rx) = job("synthesis");
+        assert!(pending.admit(&runtime, held).await.is_err());
+        assert!(pending.take("synthesis").await.is_none());
+        let run = runtime.get_run("synthesis").await.expect("run");
+        assert_eq!(run.state, RunState::Queued);
+
+        allow_starts(&pool).await;
+        let (held, _rx) = job("synthesis");
+        let (_, started) = pending.admit(&runtime, held).await.expect("admit again");
+        assert!(started);
+    }
+
     #[tokio::test]
     async fn a_run_that_is_not_admitted_leaves_no_job_behind() {
-        let runtime = runtime().await;
+        let runtime = AgentRuntime::in_memory().await.0;
         let pending = PendingAssistantRuns::default();
         // A reset deleted the row before the run reached the lane.
         let (job, _rx) = job("deleted");
@@ -138,7 +191,7 @@ mod recovery {
 
     #[tokio::test]
     async fn a_reset_answers_the_waiter_of_the_run_it_took_out_of_the_queue() {
-        let runtime = runtime().await;
+        let runtime = AgentRuntime::in_memory().await.0;
         let pending = PendingAssistantRuns::default();
         let (started, _active) = admit(&runtime, &pending, "active").await;
         assert!(started);
@@ -165,7 +218,7 @@ mod recovery {
 
     #[tokio::test]
     async fn the_lane_fails_and_passes_a_run_without_a_job() {
-        let runtime = runtime().await;
+        let runtime = AgentRuntime::in_memory().await.0;
         let pending = PendingAssistantRuns::default();
         admit(&runtime, &pending, "active").await;
         pending.take("active").await.expect("the worker takes it");

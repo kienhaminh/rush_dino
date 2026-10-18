@@ -52,13 +52,19 @@ impl PendingAssistantRuns {
         let admitted = runtime.start_admitted_run(&run_id, &conversation_id).await;
         if admitted.is_err() {
             self.take(&run_id).await;
-            // Not in a lane and with no job, the run would sit queued until
-            // the next boot; a reset may already have deleted it.
-            if let Err(error) = runtime
-                .mark_failed(&run_id, "The run could not enter its conversation lane.")
+            // An unadmitted run is failed, except a Project synthesis: it stays
+            // queued for the next dispatch pass.
+            let synthesis = runtime
+                .get_run(&run_id)
                 .await
-            {
-                tracing::debug!(run_id = %run_id, %error, "failed to fail an unadmitted run");
+                .is_ok_and(|run| run.source.as_deref() == Some("project_synthesis"));
+            if !synthesis {
+                if let Err(error) = runtime
+                    .mark_failed(&run_id, "The run could not enter its conversation lane.")
+                    .await
+                {
+                    tracing::debug!(run_id = %run_id, %error, "failed to fail an unadmitted run");
+                }
             }
         }
         admitted
