@@ -404,6 +404,50 @@ impl RunStore {
         Ok(current)
     }
 
+    /// Ends a still-queued run as failed, or aborted if an abort was
+    /// requested, without reading it first; false when no queued row matched.
+    pub async fn fail_queued_run(&self, run_id: &str, error: &str) -> Result<bool> {
+        let now = Utc::now().to_rfc3339();
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let state: Option<String> = sqlx::query_scalar(
+            "UPDATE runtime_runs \
+             SET state = CASE WHEN abort_requested THEN 'aborted' ELSE 'failed' END, \
+                 error = ?2, queue_position = NULL, active_tool = NULL, \
+                 started_at = COALESCE(started_at, ?3), completed_at = ?3, updated_at = ?3 \
+             WHERE id = ?1 AND state = 'queued' \
+             RETURNING state",
+        )
+        .bind(run_id)
+        .bind(error)
+        .bind(&now)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(state) = state else {
+            return Ok(false);
+        };
+        let state = RunState::parse(&state)?;
+        let (event_type, message) = if state == RunState::Aborted {
+            (
+                "aborted",
+                "Run was aborted before the failing work was committed.",
+            )
+        } else {
+            ("failed", error)
+        };
+        event_insert(
+            run_id,
+            event_type,
+            Some(state),
+            None,
+            Some(message.to_owned()),
+            &RunPolicySnapshot::default(),
+        )
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(true)
+    }
+
     async fn insert_event(
         &self,
         run_id: &str,

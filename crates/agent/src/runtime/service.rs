@@ -128,12 +128,12 @@ impl AgentRuntime {
         (Self::new(pool.clone()), pool)
     }
 
-    /// Fails the next run read as a transient database error.
+    /// Fails the next `count` run reads as a transient database error.
     #[cfg(test)]
-    pub(crate) fn fail_next_read(&self) {
+    pub(crate) fn fail_next_reads(&self, count: usize) {
         self.store
             .failing_reads
-            .store(1, std::sync::atomic::Ordering::SeqCst);
+            .store(count, std::sync::atomic::Ordering::SeqCst);
     }
 
     #[cfg(test)]
@@ -214,9 +214,16 @@ impl AgentRuntime {
             Ok(run) => run,
             Err(error) => {
                 // Outside a lane, a run is failed, except a Project synthesis:
-                // it stays queued for the next dispatch pass.
+                // it stays queued for the next dispatch pass. The failure
+                // write does not read the row, which may still be unreadable.
                 if source != Some(PROJECT_SYNTHESIS_SOURCE) {
-                    self.fail_unadmitted(run_id).await;
+                    match self.store.fail_queued_run(run_id, UNADMITTED_ERROR).await {
+                        Ok(true) => self.notify_run(run_id).await,
+                        Ok(false) => {}
+                        Err(error) => {
+                            tracing::warn!(run_id = %run_id, %error, "failed to fail an unread run");
+                        }
+                    }
                 }
                 return Err(error);
             }
@@ -269,10 +276,7 @@ impl AgentRuntime {
     }
 
     async fn fail_unadmitted(&self, run_id: &str) {
-        if let Err(error) = self
-            .mark_failed(run_id, "The run could not enter its conversation lane.")
-            .await
-        {
+        if let Err(error) = self.mark_failed(run_id, UNADMITTED_ERROR).await {
             tracing::debug!(run_id = %run_id, %error, "failed to fail an unadmitted run");
         }
     }
@@ -876,6 +880,8 @@ fn enqueue_run(
     lane.queue.push_back(run_id.to_owned());
     (false, lane.queue.len())
 }
+
+const UNADMITTED_ERROR: &str = "The run could not enter its conversation lane.";
 
 /// The lane a run enters: its own for a command task, else its conversation's.
 fn lane_id(source: Option<&str>, conversation_id: &str, run_id: &str) -> String {

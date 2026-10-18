@@ -191,7 +191,7 @@ mod recovery {
         let runtime = AgentRuntime::in_memory().await.0;
         let pending = PendingAssistantRuns::default();
         insert(&runtime, "unread").await;
-        runtime.fail_next_read();
+        runtime.fail_next_reads(1);
 
         let (held, _rx) = job("unread");
         assert!(pending.admit(&runtime, held).await.is_err());
@@ -201,11 +201,46 @@ mod recovery {
     }
 
     #[tokio::test]
+    async fn a_run_whose_rows_stay_unreadable_through_admission_is_failed() {
+        let runtime = AgentRuntime::in_memory().await.0;
+        let pending = PendingAssistantRuns::default();
+        insert(&runtime, "unread").await;
+        runtime.fail_next_reads(3);
+
+        let (held, _rx) = job("unread");
+        assert!(pending.admit(&runtime, held).await.is_err());
+        runtime.fail_next_reads(0);
+        let run = runtime.get_run("unread").await.expect("run");
+        assert_eq!(run.state, RunState::Failed);
+        assert_eq!(
+            run.error.as_deref(),
+            Some("The run could not enter its conversation lane.")
+        );
+    }
+
+    #[tokio::test]
+    async fn an_aborted_run_whose_admission_read_fails_ends_aborted() {
+        let (runtime, pool) = AgentRuntime::in_memory().await;
+        let pending = PendingAssistantRuns::default();
+        insert(&runtime, "aborting").await;
+        sqlx::query("UPDATE runtime_runs SET abort_requested=1 WHERE id='aborting'")
+            .execute(pool.as_ref())
+            .await
+            .expect("request abort");
+        runtime.fail_next_reads(1);
+
+        let (held, _rx) = job("aborting");
+        assert!(pending.admit(&runtime, held).await.is_err());
+        let run = runtime.get_run("aborting").await.expect("run");
+        assert_eq!(run.state, RunState::Aborted);
+    }
+
+    #[tokio::test]
     async fn a_synthesis_whose_admission_read_fails_stays_queued_for_the_next_dispatch() {
         let runtime = AgentRuntime::in_memory().await.0;
         let pending = PendingAssistantRuns::default();
         insert_from(&runtime, "synthesis", Some(PROJECT_SYNTHESIS_SOURCE)).await;
-        runtime.fail_next_read();
+        runtime.fail_next_reads(1);
 
         let (held, _rx) = job_from("synthesis", Some(PROJECT_SYNTHESIS_SOURCE));
         assert!(pending.admit(&runtime, held).await.is_err());
