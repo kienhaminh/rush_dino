@@ -105,18 +105,17 @@ impl ConversationManager {
             }
         }
         // A reset during the turn deleted the history the summary describes.
+        // The ids go in as one JSON array: a long transcript has more ids
+        // than SQLite takes parameters.
         let reset = !turn.opening_ids.is_empty()
-            && {
-                let placeholders = vec!["?"; turn.opening_ids.len()].join(",");
-                let query = format!(
-                "SELECT NOT EXISTS (SELECT 1 FROM messages WHERE conversation_id=? AND id IN ({placeholders}))"
-            );
-                let mut query = sqlx::query_scalar::<_, bool>(&query).bind(conversation_id);
-                for id in turn.opening_ids {
-                    query = query.bind(id);
-                }
-                query.fetch_one(&mut *tx).await?
-            };
+            && sqlx::query_scalar::<_, bool>(
+                "SELECT NOT EXISTS (SELECT 1 FROM messages WHERE conversation_id=? \
+                 AND id IN (SELECT value FROM json_each(?)))",
+            )
+            .bind(conversation_id)
+            .bind(serde_json::json!(turn.opening_ids).to_string())
+            .fetch_one(&mut *tx)
+            .await?;
         if matches!(turn.transcript, TranscriptPolicy::Preserve { .. }) && !reset {
             if let Some((index, summary)) = summary {
                 if let Some(start) = turn.messages.iter().skip(index + 2).find(|message| {
@@ -145,3 +144,7 @@ impl ConversationManager {
         Ok(stored)
     }
 }
+
+#[cfg(test)]
+#[path = "conversation_completion_tests.rs"]
+mod tests;
