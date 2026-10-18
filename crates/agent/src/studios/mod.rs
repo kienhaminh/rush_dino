@@ -228,7 +228,10 @@ impl StudioStore {
         let manifest = active_manifest(row.try_get("manifest_json")?)?;
         let revisions = sqlx::query(&format!(
             "SELECT {REVISION_COLUMNS} FROM studio_revisions r JOIN studios s ON s.id = r.studio_id \
-             WHERE r.studio_id = ? ORDER BY r.revision DESC LIMIT ?"
+             WHERE r.studio_id = ? AND (r.status = 'awaiting_approval' \
+               OR r.revision = s.active_revision \
+               OR r.revision > (SELECT MAX(revision) FROM studio_revisions WHERE studio_id = r.studio_id) - ?) \
+             ORDER BY r.revision DESC"
         ))
         .bind(id)
         .bind(LISTED_REVISIONS)
@@ -526,19 +529,37 @@ impl StudioStore {
         })
     }
 
+    /// Removes the Studio and its files. The files move aside inside the same
+    /// write lock as the row, so a concurrent publish never writes into a
+    /// directory that is about to be removed.
     pub async fn delete(&self, id: &str) -> Result<()> {
         validate_id(id)?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let deleted = sqlx::query("DELETE FROM studios WHERE id = ?")
             .bind(id)
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await?
             .rows_affected();
         if deleted == 0 {
             return Err(not_found(id));
         }
         let dir = self.studio_dir(id);
-        if dir.exists() {
-            tokio::fs::remove_dir_all(dir).await?;
+        let trash = self
+            .home
+            .join("studios")
+            .join(format!(".deleted-{id}-{}", uuid::Uuid::new_v4()));
+        let moved = dir.exists();
+        if moved {
+            tokio::fs::rename(&dir, &trash).await?;
+        }
+        if let Err(error) = tx.commit().await {
+            if moved {
+                tokio::fs::rename(&trash, &dir).await?;
+            }
+            return Err(error.into());
+        }
+        if moved {
+            tokio::fs::remove_dir_all(trash).await?;
         }
         Ok(())
     }
@@ -562,6 +583,16 @@ fn validate_bundle(files: &BTreeMap<String, Vec<u8>>) -> Result<Manifest> {
         return Err(AppError::Validation(format!(
             "{path} is larger than {MAX_FILE_BYTES} bytes"
         )));
+    }
+    // Studio homes may sit on a case-insensitive file system, where these
+    // paths would overwrite each other.
+    let mut folded = BTreeMap::new();
+    for path in files.keys() {
+        if let Some(other) = folded.insert(path.to_lowercase(), path) {
+            return Err(AppError::Validation(format!(
+                "{other} and {path} differ only in letter case"
+            )));
+        }
     }
     if files.values().map(Vec::len).sum::<usize>() > MAX_BUNDLE_BYTES {
         return Err(AppError::Validation(format!(

@@ -65,6 +65,8 @@ export type StudioDetail = {
   activePermissions?: StudioPermissions | null;
   actions?: StudioAction[];
   revisions: StudioRevision[];
+  /** Capability in the active revision's frame address; changes on restart. */
+  frameKey?: string | null;
 };
 
 export const studioKeys = {
@@ -166,10 +168,11 @@ const sessionPath = (id: string, conversationId: string) =>
 export function studioFrameSource(
   id: string,
   revision: number,
+  key: string,
   entry: string,
 ): string {
   const path = entry.split("/").map(segment).join("/");
-  return `/studio-frame/${segment(id)}/${revision}/${path}`;
+  return `/studio-frame/${segment(id)}/${revision}/${segment(key)}/${path}`;
 }
 
 /** Bridge capabilities a revision asks for beyond what the operator approved. */

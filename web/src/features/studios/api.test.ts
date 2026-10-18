@@ -26,8 +26,8 @@ describe("studios", () => {
   });
 
   test("frame source addresses the revision entry", () => {
-    expect(studioFrameSource("music", 3, "app/index.html")).toBe(
-      "/studio-frame/music/3/app/index.html",
+    expect(studioFrameSource("music", 3, "k3y_-", "app/index.html")).toBe(
+      "/studio-frame/music/3/k3y_-/app/index.html",
     );
   });
 });

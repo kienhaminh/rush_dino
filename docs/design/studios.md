@@ -29,7 +29,11 @@ agent sửa code thành revision mới.
   `POST /api/studios/:id/revisions`, `POST .../revisions/:n/decision`,
   `POST .../revisions/:n/activate`, `GET .../revisions/:n/files/*path`.
 - **Frame**: cả Rust web host và gateway Bun phục vụ
-  `/studio-frame/<id>/<n>/<path>` từ route file ở trên. Mỗi file mang CSP của
+  `/studio-frame/<id>/<n>/<key>/<path>` từ route file ở trên. `<key>` là
+  `frameKey` trong `GET /api/studios/:id`, một HMAC theo revision active với
+  khoá ngẫu nhiên của mỗi lần chạy server; host chuyển nó qua header nội bộ
+  `x-rushdino-studio-frame-key` và route file trả 404 khi sai, nên trang khác
+  không nạp được file Studio. Mỗi file mang CSP của
   revision qua header nội bộ `x-rushdino-studio-csp`; host áp dụng rồi xoá header:
 
   ```
@@ -42,8 +46,11 @@ agent sửa code thành revision mới.
 
   Chỉ thị `sandbox` khiến document có origin opaque cả khi bị mở trực tiếp, nên
   code của Studio không bao giờ chạy trong origin của app. Route frame chỉ nhận
-  GET/HEAD với `Origin` rỗng, `null` hoặc cùng origin; `/api/*` vẫn từ chối
-  origin `null`. Phản hồi không có policy nhận `sandbox; default-src 'none'`.
+  GET/HEAD với `Origin` rỗng, `null` hoặc cùng origin, và từ chối
+  `Sec-Fetch-Dest: document` để Studio chỉ chạy trong frame của shell;
+  `/api/*` vẫn từ chối origin `null`. Phản hồi frame có
+  `Access-Control-Allow-Origin: *` để module script chạy được từ origin opaque.
+  Phản hồi không có policy nhận `sandbox; default-src 'none'`.
 - **Web**: trang Studios (`/studios`) và trang Studio (`/studios/:id`) với
   `<iframe sandbox="allow-scripts">`, thẻ duyệt quyền, danh sách revision,
   rollback và xoá. Trang làm mới mỗi 4 giây để nạp revision mới.
@@ -121,9 +128,9 @@ flowchart LR
     R -->|tools đã cấp: bash, MCP...| T[Host tools]
 ```
 
-- **Studio store**: `~/.rushdino/studios/<slug>/` chứa `revisions/<n>/`
-  (`studio.json` và `app/`) cùng `data/` là storage riêng của Studio. SQLite giữ
-  revision, hash, bộ quyền, người duyệt.
+- **Studio store**: `~/.rushdino/studios/<slug>/revisions/<n>/` chứa bundle của
+  revision, gồm `studio.json` và các file của app. SQLite giữ revision, hash, bộ
+  quyền, người duyệt. Storage `data/` riêng của Studio đến ở slice 3.
 - **Frame**: web dùng `<iframe sandbox="allow-scripts">` (không có
   `allow-same-origin`); macOS dùng WKWebView với scheme `rushdino-studio://` và
   `WKWebsiteDataStore.nonPersistent()`. Server phục vụ document kèm CSP riêng
@@ -201,7 +208,7 @@ stateDiagram-v2
     Superseded --> Active: rollback
 ```
 
-- Agent viết code qua tool `studio` (`create`, `write_file`, `publish`, `rollback`).
+- Agent viết code qua tool `studio` (`list`, `get`, `read`, `publish`, `rollback`).
   `publish` kiểm tra manifest, tính hash và tạo revision.
 - Studio đang mở sẽ tự reload khi có revision active mới; state của app nằm
   trong `storage` nên vẫn còn sau khi reload.
@@ -235,7 +242,7 @@ stateDiagram-v2
 ## Các slice
 
 1. **Store và frame** (xong). Bảng, file store, document server với CSP theo Studio,
-   iframe sandbox trên web, một Studio mẫu viết tay. Sidebar có mục Studios.
+   iframe sandbox trên web. Sidebar có mục Studios.
 2. **Authoring** (xong). Tool `studio`, revision, thẻ duyệt quyền, rollback, reload.
 3. **Bridge v1** (xong). Storage, `agent.send`, state, Studio actions và tool
    `studio_action` trong Studio session. Project files để sau.
