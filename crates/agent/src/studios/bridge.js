@@ -139,6 +139,25 @@
           return () => listeners.delete(listener);
         },
       }),
+      /** The managed Library folder of the session's Project; UTF-8 text. */
+      files: Object.freeze({
+        /** Resolves with {entries: [{path, bytes}], truncated}. */
+        list: () => request("files.list"),
+        /** Resolves with {path, content, digest}. */
+        read: (path) => request("files.read", { path }),
+        /**
+         * Needs `projectFiles: "readwrite"`; resolves with {path, digest,
+         * created}. Pass the digest from `read` as `baseDigest` to refuse
+         * overwriting a change made since; the error names the new digest.
+         */
+        write: (path, content, options) =>
+          request(
+            "files.write",
+            options && options.baseDigest
+              ? { path, content, baseDigest: options.baseDigest }
+              : { path, content },
+          ),
+      }),
       actions: Object.freeze({
         /** Calls that arrived before this runs wait up to 10 seconds for it. */
         handle: (name, handler) => {

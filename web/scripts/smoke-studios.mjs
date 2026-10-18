@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 const STUDIO = "web-smoke-notes";
@@ -39,6 +39,36 @@ document.getElementById("ask").addEventListener("click", async () => {
   } catch (error) {
     log({ refusedKey: error.message });
   }
+  if (!ready.projectId) {
+    try {
+      log({ unboundFiles: await studio.files.list() });
+    } catch (error) {
+      log({ refusedUnbound: error.message });
+    }
+    return;
+  }
+  log({ fileWritten: await studio.files.write("smoke/notes.md", "# Smoke notes\\n") });
+  log({ fileRead: await studio.files.read("smoke/notes.md") });
+  log({ fileList: await studio.files.list() });
+  for (const [label, write] of [
+    ["refusedStale", () => studio.files.write("smoke/notes.md", "x", { baseDigest: "0".repeat(64) })],
+    ["refusedLarge", () => studio.files.write("smoke/big.md", "x".repeat(1024 * 1024 + 1))],
+  ]) {
+    try {
+      await write();
+      log({ [label]: false });
+    } catch (error) {
+      log({ [label]: error.message });
+    }
+  }
+  for (const [label, path] of [["refusedUpload", "uploads/forged.txt"], ["refusedPath", "../escape.md"]]) {
+    try {
+      await studio.files.write(path, "x");
+      log({ [label]: false });
+    } catch (error) {
+      log({ [label]: error.message });
+    }
+  }
 })().catch((error) => log({ error: error.message }));
 `;
 
@@ -48,7 +78,12 @@ const BUNDLE = {
       schema: 1,
       name: "Smoke notes",
       entry: "index.html",
-      permissions: { network: [], storage: true, agent: true },
+      permissions: {
+        network: [],
+        storage: true,
+        agent: true,
+        projectFiles: "readwrite",
+      },
       actions: [
         {
           name: "addNote",
@@ -95,13 +130,19 @@ export async function smokeStudios({
 
   // The sandboxed frame runs out of process: attach to its own target.
   let frameSession;
+  let frameTarget;
+  const retired = new Set();
   const inFrame = async (expression) => {
     if (!frameSession) {
       const { targetInfos } = await send("Target.getTargets");
       const target = targetInfos.find(
-        (info) => info.type === "iframe" && info.url.includes(`/${STUDIO}/`),
+        (info) =>
+          info.type === "iframe" &&
+          info.url.includes(`/${STUDIO}/`) &&
+          !retired.has(info.targetId),
       );
       if (!target) return undefined;
+      frameTarget = target.targetId;
       frameSession = (
         await send("Target.attachToTarget", {
           targetId: target.targetId,
@@ -109,12 +150,22 @@ export async function smokeStudios({
         })
       ).sessionId;
     }
-    const result = await send(
-      "Runtime.evaluate",
-      { expression, returnByValue: true },
-      frameSession,
-    );
-    return result.result.value;
+    try {
+      const result = await send(
+        "Runtime.evaluate",
+        { expression, returnByValue: true },
+        frameSession,
+      );
+      return result.result.value;
+    } catch {
+      frameSession = undefined;
+      return undefined;
+    }
+  };
+  /** The frame reloads into another session: attach to its new target. */
+  const reattachFrame = () => {
+    retired.add(frameTarget);
+    frameSession = undefined;
   };
   const frameLog = async () =>
     (await inFrame(
@@ -147,7 +198,7 @@ export async function smokeStudios({
 
   await send("Page.navigate", { url: `${base}/#/studios/${STUDIO}` });
   await wait(
-    `document.body.innerText.includes('Approve') && document.body.innerText.includes('Keep its own data') && document.body.innerText.includes('Send messages to the agents')`,
+    `document.body.innerText.includes('Approve') && document.body.innerText.includes('Keep its own data') && document.body.innerText.includes('Send messages to the agents') && document.body.innerText.includes("Read and write the files of its session's Project")`,
     "approval card lists bridge permissions",
   );
   await screenshot("studio-bridge-approval");
@@ -181,6 +232,12 @@ export async function smokeStudios({
   assert.deepEqual(stored.body.value, { text: "hello" });
   await waitLog((entry) => entry.published, "state.publish");
   pass("Storage round-trips through the sandboxed frame and refuses paths");
+  const unbound = await waitLog(
+    (entry) => entry.refusedUnbound || entry.unboundFiles,
+    "files.* in a session without a Project",
+  );
+  assert.match(unbound.refusedUnbound ?? "", /no Project/);
+  pass("files.* are refused in a session bound to no Project");
 
   // A message from anything but the frame is ignored, even if well formed.
   await evaluate(
@@ -282,6 +339,68 @@ export async function smokeStudios({
   );
   pass("A reloaded Studio restarts its bridge and keeps serving actions");
 
+  // Bound to a Project, the reloaded app reaches that Project's managed files.
+  const project = await post("/api/projects", { name: "Studio smoke album" });
+  assert.equal(project.status, 201, JSON.stringify(project.body));
+  const projectId = project.body.id;
+  reattachFrame();
+  await send("Page.navigate", {
+    url: `${base}/#/studios/${STUDIO}?project=${encodeURIComponent(projectId)}`,
+  });
+  const bound = await waitLog(
+    (entry) => entry.ready?.projectId === projectId,
+    "the frame reloads into the Project session",
+  );
+  assert.equal(bound.ready.permissions.projectFiles, "readwrite");
+  const written = await waitLog((entry) => entry.fileWritten, "files.write");
+  assert.equal(written.fileWritten.path, "smoke/notes.md");
+  assert.equal(written.fileWritten.created, true);
+  const read = await waitLog((entry) => entry.fileRead, "files.read");
+  assert.equal(read.fileRead.content, "# Smoke notes\n");
+  assert.equal(read.fileRead.digest, written.fileWritten.digest);
+  const fileList = await waitLog((entry) => entry.fileList, "files.list");
+  assert.deepEqual(
+    fileList.fileList.entries.map((entry) => entry.path),
+    ["smoke/notes.md"],
+  );
+  const stale = await waitLog(
+    (entry) => "refusedStale" in entry,
+    "a stale baseDigest is refused",
+  );
+  assert.match(String(stale.refusedStale), /changed since it was read/);
+  const large = await waitLog(
+    (entry) => "refusedLarge" in entry,
+    "an oversized write gets a reply",
+  );
+  assert.match(String(large.refusedLarge), /at most/);
+  const upload = await waitLog(
+    (entry) => "refusedUpload" in entry,
+    "uploads are read-only",
+  );
+  assert.match(String(upload.refusedUpload), /read-only/);
+  const escape = await waitLog(
+    (entry) => "refusedPath" in entry,
+    "paths stay inside the managed folder",
+  );
+  assert.match(String(escape.refusedPath), /Project file path/);
+  if (process.env.RUSHDINO_HOME)
+    assert.equal(
+      await readFile(
+        join(
+          process.env.RUSHDINO_HOME,
+          "projects",
+          projectId,
+          "library",
+          "smoke",
+          "notes.md",
+        ),
+        "utf8",
+      ),
+      "# Smoke notes\n",
+    );
+  await screenshot("studio-bridge-project-files");
+  pass("files.* read and write the bound Project's managed folder only");
+
   const sessions = await post(`/api/studios/${STUDIO}/sessions`, {});
   const conversation = await api(
     `/api/conversations/${encodeURIComponent(sessions.body.conversationId)}`,
@@ -295,6 +414,7 @@ export async function smokeStudios({
     JSON.stringify(
       {
         session: sessions.body,
+        projectId,
         frameLog: await frameLog(),
         messages: (conversation.body?.messages ?? []).map((message) => ({
           role: message.role,
