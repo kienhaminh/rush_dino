@@ -96,6 +96,28 @@ async fn message_in(h: &ToolHarness, conversation: &str, id: &str) -> Value {
     panic!("message {id} never reached {conversation}");
 }
 
+/// Main summarized the ended request's `outcome` instead of falling back.
+fn assert_synthesized(h: &ToolHarness, answer: &Value, run: &str, outcome: &str) {
+    assert_eq!(
+        answer["content"], "Scout listed the music Studio.",
+        "the answer fell back instead of being written: {answer}"
+    );
+    let requests = h.requests.lock().unwrap();
+    let told = requests.iter().any(|request| {
+        request["messages"].as_array().is_some_and(|all| {
+            all.iter().any(|m| {
+                m["content"]
+                    .as_str()
+                    .is_some_and(|text| text.contains(run) && text.contains(outcome))
+            })
+        })
+    });
+    assert!(
+        told,
+        "Main was never told request {run} ended with {outcome:?}"
+    );
+}
+
 /// The Studio context Main got with `message`.
 fn studio_context(h: &ToolHarness, message: &str) -> String {
     let requests = h.requests.lock().unwrap();
@@ -305,7 +327,14 @@ async fn a_project_bound_studio_session_works_through_the_projects_main() {
         .await;
     assert!(status.is_success(), "{status}");
     stopping.release();
-    message_in(&h, &conversation, &format!("project-result-{stopped_id}")).await;
+    let stopped_answer =
+        message_in(&h, &conversation, &format!("project-result-{stopped_id}")).await;
+    assert_synthesized(
+        &h,
+        &stopped_answer,
+        &stopped_id,
+        "Project request was stopped.",
+    );
     let after_stop = send_and_wait(&h, &messages, &conversation, "after stop").await;
 
     // So does a request whose Main run fails.
@@ -329,7 +358,9 @@ async fn a_project_bound_studio_session_works_through_the_projects_main() {
         .await;
     assert_eq!(failed["state"], "failed", "{failed}");
     *h.llm.rate_limit_system_with.lock().unwrap() = None;
-    message_in(&h, &conversation, &format!("project-result-{failing_id}")).await;
+    let failed_answer =
+        message_in(&h, &conversation, &format!("project-result-{failing_id}")).await;
+    assert_synthesized(&h, &failed_answer, &failing_id, "Project request failed");
     let after_failure = send_and_wait(&h, &messages, &conversation, "after failure").await;
 
     // Clearing the session's history keeps it usable: the answers it held
