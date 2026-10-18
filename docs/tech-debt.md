@@ -28,6 +28,13 @@ Gaps we shipped with on purpose. Each entry says what is missing, why it matters
 - **Auto adds up to two seconds to each Main chat message.** Jev's tier choice was checked on four messages with the real API (greetings to `fast`/`low`, hard tasks to `deep`/`high`); how it splits the middle between `balanced` and the ends is unmeasured. Add cases to `jev_calibration::jev_routes_easy_and_hard_messages_to_different_tiers` and read `jev_routing.json`.
 - **The missing-key warning is untested in the app.** `hasTypeSafeKey` is compiled but no test or smoke step asserts the picker or the panel text.
 
+## Studios (ADR 0035)
+
+- **Runs in a Project-bound Studio session skip PM and team selection.** `admit_assistant_run` admits source `studio` conversations directly in Project scope, so they get the Project's tools and profile but not ADR 0026 teammates. Route them through the Project's PM once a Studio session can carry a mission.
+- **The bridge has no Project files.** `files.read/write/list` and `permissions.projectFiles` are not accepted yet; agents reach Project files only through their own tools. Add them over the Library's managed folder with the same widening rule.
+- **Action calls reach the page by polling.** The open page claims calls every second and the gate treats a page silent for 10 seconds as closed. Move delivery to the runtime WebSocket when the web app subscribes to it.
+- **Runs do not record the Studio revision** they ran against, so a session's history cannot say which app version the agent saw.
+
 ## Agent runs
 
 - **A streamed turn drops the text the model writes before a tool call.** `stream_reply` in `crates/agent/src/react_loop/model_turn.rs` clears that text when the first tool call arrives (sending `AssistantReset` so the app retracts it) and ignores text after it, so the saved assistant message carrying the tool calls has no content. The blocking path keeps the provider's text. The retraction dates from the first streamed loop (`a436c9f5`); no test or ADR says history should lose the text. Keep it in `response.content` and retract only the display.
