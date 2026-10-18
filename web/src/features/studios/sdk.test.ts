@@ -216,3 +216,29 @@ test("an action from before hiding that arrives after a restore never runs", asy
     expect.objectContaining({ params: expect.objectContaining({ callId: "new" }) }),
   ]);
 });
+
+test("an action still running when the page hides sends no result", async () => {
+  const sdk = load();
+  const opened = sdk.posted[0].id;
+  let finish: (value: unknown) => void = () => {};
+  let fail: (error: Error) => void = () => {};
+  sdk.studio.actions.handle(
+    "slow",
+    () => new Promise((resolve) => (finish = resolve)),
+  );
+  sdk.studio.actions.handle(
+    "broken",
+    () => new Promise((_, reject) => (fail = reject)),
+  );
+  for (const name of ["slow", "broken"])
+    sdk.fromHost({
+      rushdinoStudio: 1,
+      event: "action",
+      data: { callId: name, name, input: {}, opened },
+    });
+  sdk.fire("pagehide");
+  finish(1);
+  fail(new Error("The Studio was hidden before the host answered."));
+  await settle();
+  expect(sdk.results()).toHaveLength(0);
+});

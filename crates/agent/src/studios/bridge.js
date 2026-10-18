@@ -59,12 +59,14 @@
     try {
       if (!handler) throw new Error(`no handler for action ${call.name}`);
       const result = await handler(call.input);
+      if (!live(call)) return;
       await request("actions.result", {
         callId: call.callId,
         ok: true,
         result: result === undefined ? null : result,
       });
     } catch (error) {
+      if (!live(call)) return;
       await request("actions.result", {
         callId: call.callId,
         ok: false,
