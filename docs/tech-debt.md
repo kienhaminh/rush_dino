@@ -35,6 +35,7 @@ Gaps we shipped with on purpose. Each entry says what is missing, why it matters
 ## Memory (ADR 0035)
 
 - **Observations have no consolidation checkpoint yet.** #311 lists a consolidation checkpoint on each Observation record, but `observations` (`crates/common/migrations/20261018100000_observations.sql`) stores only the monotonic `sequence`, and `crates/agent/src/observations.rs` counts every record as unconsolidated because no dream runs. When the Dreamer lands (slice 4), add a new migration with a per-scope dream checkpoint (the last consolidated `sequence`) or a nullable `consolidated_by` column, and let `memory_search` tell consolidated records apart.
+- **`memory_search` scores every Observation of the scope in Rust.** `ObservationStore::search_unconsolidated` streams the whole scope and keeps the best `limit` in memory, because SQLite's `LIKE` and `lower()` fold only ASCII case and `LIKE` stops at a NUL, so no SQL pre-filter keeps every match. Memory stays bounded, but each search reads the scope in full. Once the Dreamer consolidates records, or the scope grows large, add a Unicode-folded content column or an FTS5 index with the `unicode61` tokenizer so SQL can filter and limit again.
 
 ## Providers and auth
 

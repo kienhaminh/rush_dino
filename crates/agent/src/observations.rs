@@ -3,9 +3,10 @@
 //! idempotent on `source_id`: reprocessing a source returns the record it already produced.
 //! No dream has consolidated anything yet, so every record counts as unconsolidated.
 
-use std::sync::Arc;
+use std::{cmp::Reverse, collections::BinaryHeap, sync::Arc};
 
 use chrono::Utc;
+use futures::TryStreamExt;
 use serde::{Deserialize, Serialize};
 use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 use uuid::Uuid;
@@ -209,17 +210,12 @@ impl ObservationStore {
         if terms.is_empty() {
             return Ok(Vec::new());
         }
-        // LIKE folds only ASCII case, so each non-ASCII character matches any one character;
-        // the candidates are then scored with Unicode case folding.
-        let matches = vec!["content LIKE ?"; terms.len()].join(" OR ");
-        let sql =
-            format!("SELECT {COLUMNS} FROM observations WHERE project_id IS ? AND ({matches})");
-        let mut statement = sqlx::query(&sql).bind(project_id);
-        for term in &terms {
-            statement = statement.bind(like_pattern(term));
-        }
-        let mut scored = Vec::new();
-        for row in statement.fetch_all(self.pool.as_ref()).await? {
+        // SQLite folds only ASCII case, so every record of the scope is scored here, keeping
+        // only the best `limit` in memory.
+        let sql = format!("SELECT {COLUMNS} FROM observations WHERE project_id IS ?");
+        let mut rows = sqlx::query(&sql).bind(project_id).fetch(self.pool.as_ref());
+        let mut best = BinaryHeap::with_capacity(limit.saturating_add(1));
+        while let Some(row) = rows.try_next().await? {
             let observation = map_row(&row)?;
             let content = observation.content.to_lowercase();
             let words: Vec<&str> = content.split(|ch: char| !ch.is_alphanumeric()).collect();
@@ -234,31 +230,50 @@ impl ObservationStore {
                 })
                 .count();
             if score > 0 {
-                scored.push((score, observation));
+                best.push(Reverse(Ranked { score, observation }));
+                if best.len() > limit {
+                    best.pop();
+                }
             }
         }
-        scored.sort_by(|left, right| {
-            right
-                .0
-                .cmp(&left.0)
-                .then(right.1.sequence.cmp(&left.1.sequence))
-        });
-        Ok(scored
+        Ok(best
+            .into_sorted_vec()
             .into_iter()
-            .take(limit)
-            .map(|(_, observation)| observation)
+            .map(|Reverse(ranked)| ranked.observation)
             .collect())
     }
 }
 
-/// A LIKE pattern matching at least every text that contains `term` in any case.
-fn like_pattern(term: &str) -> String {
-    let mut pattern = String::from("%");
-    for character in term.chars() {
-        pattern.push(if character.is_ascii() { character } else { '_' });
+/// A search hit, ordered by matching terms, then by recency.
+struct Ranked {
+    score: usize,
+    observation: Observation,
+}
+
+impl Ranked {
+    fn key(&self) -> (usize, i64) {
+        (self.score, self.observation.sequence)
     }
-    pattern.push('%');
-    pattern
+}
+
+impl PartialEq for Ranked {
+    fn eq(&self, other: &Self) -> bool {
+        self.key() == other.key()
+    }
+}
+
+impl Eq for Ranked {}
+
+impl PartialOrd for Ranked {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Ranked {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.key().cmp(&other.key())
+    }
 }
 
 /// Splits a user's text into their own words and the `>` lines quoting someone else, which

@@ -1,7 +1,8 @@
 //! Failure modes: a reprocessed source adds a second record; a stored record can be edited or
 //! deleted; one scope's records leak into another's list or search; search returns records
-//! that share no query term, loses an older full match behind many newer partial ones, or
-//! finds nothing for a query of only short words.
+//! that share no query term, loses an older full match behind many newer partial ones, keeps
+//! older equal matches over newer ones, finds nothing for a query of only short words, or
+//! misses content SQLite cannot fold or match (a Kelvin sign, a NUL character).
 use std::sync::Arc;
 
 use rushdino_common::db::run_migrations;
@@ -241,5 +242,52 @@ async fn each_short_word_of_a_query_counts_on_its_own() {
             .map(|hit| hit.source_id.as_str())
             .collect::<Vec<_>>(),
         ["both", "ci"]
+    );
+}
+
+#[tokio::test]
+async fn content_whose_lowercase_is_ascii_is_found() {
+    let store = store().await;
+    store
+        .append(note("kelvin", None, "Report in \u{212A}elvin"))
+        .await
+        .unwrap();
+    let found = store
+        .search_unconsolidated(None, "kelvin", 10)
+        .await
+        .unwrap();
+    assert_eq!(found.len(), 1);
+}
+
+#[tokio::test]
+async fn content_holding_a_nul_character_is_found() {
+    let store = store().await;
+    store
+        .append(note("nul", None, "prefix\0use tabs"))
+        .await
+        .unwrap();
+    let found = store.search_unconsolidated(None, "tabs", 10).await.unwrap();
+    assert_eq!(found.len(), 1);
+}
+
+#[tokio::test]
+async fn among_equal_matches_the_newest_records_are_kept() {
+    let store = store().await;
+    for source in ["old", "mid", "new"] {
+        store
+            .append(note(source, None, "Deploy on Fridays"))
+            .await
+            .unwrap();
+    }
+    let found = store
+        .search_unconsolidated(None, "deploy", 2)
+        .await
+        .unwrap();
+    assert_eq!(
+        found
+            .iter()
+            .map(|hit| hit.source_id.as_str())
+            .collect::<Vec<_>>(),
+        ["new", "mid"]
     );
 }
