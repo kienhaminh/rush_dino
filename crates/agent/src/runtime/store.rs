@@ -398,12 +398,18 @@ impl RunStore {
         Ok(())
     }
 
-    /// Delete all runs belonging to a conversation (used when resetting a session).
+    /// Delete the runs of a conversation when its session is reset, except an
+    /// unfinished Project result synthesis: it still owns the conversation
+    /// lane and delivers its answer after the reset.
     pub async fn delete_by_conversation_id(&self, conversation_id: &str) -> Result<()> {
-        sqlx::query("DELETE FROM runtime_runs WHERE conversation_id = ?1")
-            .bind(conversation_id)
-            .execute(self.pool.as_ref())
-            .await?;
+        sqlx::query(
+            "DELETE FROM runtime_runs WHERE conversation_id = ?1 \
+             AND NOT (source = 'project_synthesis' \
+                      AND state NOT IN ('completed','failed','aborted'))",
+        )
+        .bind(conversation_id)
+        .execute(self.pool.as_ref())
+        .await?;
         Ok(())
     }
 }
