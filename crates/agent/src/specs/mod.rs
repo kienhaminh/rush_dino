@@ -147,11 +147,11 @@ pub fn protected(home: &Path, path: &Path) -> bool {
     let parts: Vec<_> = relative.components().map(|part| part.as_os_str()).collect();
     parts.len() >= 2
         && library::names_folder(parts[1], "library")
-        && protected_in_library(&parts[2..])
+        && protected_below_managed(&parts[2..])
 }
 
 /// `parts`, below a managed folder, name a Spec file an agent may not write.
-pub fn protected_in_library(parts: &[&OsStr]) -> bool {
+pub fn protected_below_managed(parts: &[&OsStr]) -> bool {
     parts.len() >= 2
         && library::names_folder(parts[0], "specs")
         && !parts[parts.len() - 1]

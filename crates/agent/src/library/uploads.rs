@@ -38,11 +38,11 @@ pub fn contains(home: &Path, path: &Path) -> bool {
         return false;
     };
     let parts: Vec<_> = relative.components().map(|part| part.as_os_str()).collect();
-    parts.len() >= 2 && super::names_folder(parts[1], "library") && in_library(&parts[2..])
+    parts.len() >= 2 && super::names_folder(parts[1], "library") && below_managed(&parts[2..])
 }
 
 /// `parts`, below a managed folder, lie in its `uploads/` folder.
-pub fn in_library(parts: &[&OsStr]) -> bool {
+pub fn below_managed(parts: &[&OsStr]) -> bool {
     parts.len() >= 2 && super::names_folder(parts[0], "uploads")
 }
 

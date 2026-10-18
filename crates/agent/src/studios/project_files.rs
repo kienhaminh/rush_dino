@@ -142,7 +142,7 @@ fn replace_text(
 ) -> Result<ProjectFileWritten> {
     let path = relative.display();
     let parts: Vec<&OsStr> = relative.parts().iter().map(OsStr::new).collect();
-    if specs::protected_in_library(&parts) || library::uploads::in_library(&parts) {
+    if specs::protected_below_managed(&parts) || library::uploads::below_managed(&parts) {
         return Err(AppError::Refused {
             kind: RefusalKind::Invalid,
             code: READ_ONLY,
