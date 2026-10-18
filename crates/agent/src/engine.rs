@@ -140,6 +140,8 @@ pub enum WsStreamEvent {
     AssistantMessage {
         run_id: String,
         conversation_id: String,
+        /// The saved reply, so a client can report it seen and rate it.
+        message_id: Option<String>,
         content: String,
         rich_content: Option<RichContent>,
     },

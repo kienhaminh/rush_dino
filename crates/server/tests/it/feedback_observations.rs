@@ -201,3 +201,66 @@ async fn feedback_is_stored_as_user_observations() {
             "refusals": refusals, "search": search}),
     );
 }
+
+/// A reply streamed over the chat socket names the message it saved; without it the desktop
+/// app keeps a local id, so its seen report and rating of a live reply are refused as unknown.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_streamed_reply_names_its_saved_message() {
+    use futures::{SinkExt, StreamExt};
+    use tokio_tungstenite::{
+        connect_async,
+        tungstenite::{client::IntoClientRequest, Message},
+    };
+
+    let home = tempfile::tempdir().expect("home");
+    let (api, pool) = setup(home.path(), Mock::new("Use tabs.".to_owned())).await;
+    let mut request = (api.base.replacen("http://", "ws://", 1) + "/api/ws/chat")
+        .into_client_request()
+        .expect("websocket request");
+    request.headers_mut().insert(
+        "authorization",
+        api.authorization("GET", "/api/ws/chat", b"")
+            .parse()
+            .unwrap(),
+    );
+    let (mut socket, _) = connect_async(request).await.expect("connect websocket");
+    socket
+        .send(Message::Text(
+            // A tool call first, so the turn saves an assistant message before the reply.
+            json!({"conversation_id": "desktop", "message": r#"call tool_search {"query":"indent"}"#})
+                .to_string(),
+        ))
+        .await
+        .expect("send chat");
+    let reply = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        while let Some(Ok(frame)) = socket.next().await {
+            let Message::Text(text) = frame else { continue };
+            let payload: Value = serde_json::from_str(&text).unwrap_or_default();
+            match payload["type"].as_str() {
+                Some("assistant_message") => return payload,
+                Some("error") => panic!("chat failed: {payload}"),
+                _ => {}
+            }
+        }
+        panic!("socket closed before the reply");
+    })
+    .await
+    .expect("reply within timeout");
+    let _ = socket.close(None).await;
+
+    let saved = assistant_messages(&pool, "desktop").await;
+    assert!(
+        saved.len() >= 2,
+        "the tool call and the reply are saved: {saved:?}"
+    );
+    let saved = saved.last().expect("saved reply").clone();
+    assert_eq!(reply["message_id"], json!(saved), "{reply}");
+    let (status, _) = api
+        .call(
+            Method::POST,
+            &format!("/api/conversations/desktop/messages/{saved}/seen"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+}

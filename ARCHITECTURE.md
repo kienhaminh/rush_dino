@@ -440,7 +440,8 @@ turn's scope. `memory_write` appends one Observation
 for `SOUL.md` and `IDENTITY.md`. A 👍/👎 or correction posted to
 `/api/conversations/:id/messages/:message_id/feedback` appends a `user` Observation
 in the response's scope; `>` lines in a correction stay third-party quotes. The
-client reports displayed replies to `.../seen`; Telegram marks a reply seen when
+client reports displayed replies to `.../seen`, using the `message_id` the chat socket's
+`assistant_message` frame names for a reply it streamed; Telegram marks a reply seen when
 it is delivered. When the user's next message in an operator conversation
 arrives, including one sent to a Project from Main, Jev judges whether it corrects the previous reply: a correction is a
 `user` Observation, otherwise a seen and unrated reply gets a `system` silent

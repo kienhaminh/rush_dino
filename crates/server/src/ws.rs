@@ -478,15 +478,23 @@ fn serialize_ws_event(event: WsStreamEvent, source: &str) -> serde_json::Value {
         WsStreamEvent::AssistantMessage {
             run_id,
             conversation_id,
+            message_id,
             content,
             rich_content,
-        } => serde_json::json!({
-            "type": "assistant_message",
-            "run_id": run_id,
-            "conversation_id": conversation_id,
-            "content": content,
-            "rich_content": rich_content,
-        }),
+        } => {
+            let mut frame = serde_json::json!({
+                "type": "assistant_message",
+                "run_id": run_id,
+                "conversation_id": conversation_id,
+                "content": content,
+                "rich_content": rich_content,
+            });
+            // Absent rather than null: the app reads a present id as the saved message's.
+            if let Some(message_id) = message_id {
+                frame["message_id"] = serde_json::json!(message_id);
+            }
+            frame
+        }
         WsStreamEvent::Error {
             run_id,
             conversation_id,
@@ -674,6 +682,24 @@ mod tests {
     use super::{
         filter_broadcast_event, filter_direct_event, parse_chat_payload, resolve_profile_override,
     };
+
+    /// The app treats any `message_id` key as the saved reply's id, so a null one would make it
+    /// report and rate a message the server does not know.
+    #[test]
+    fn a_reply_with_no_saved_message_carries_no_message_id() {
+        let frame = super::serialize_ws_event(
+            rushdino_agent::engine::WsStreamEvent::AssistantMessage {
+                run_id: "run-1".into(),
+                conversation_id: "desktop".into(),
+                message_id: None,
+                content: "Hello.".into(),
+                rich_content: None,
+            },
+            "desktop",
+        );
+        assert!(frame.get("message_id").is_none(), "{frame}");
+        assert_eq!(frame["content"], "Hello.");
+    }
 
     fn temp_credentials_path() -> std::path::PathBuf {
         std::env::temp_dir().join(format!(

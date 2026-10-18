@@ -358,7 +358,7 @@ impl crate::engine::AgentEngine {
             let completion_tx = job.completion_tx.take();
 
             match result {
-                Ok(response) => {
+                Ok((response, reply_id)) => {
                     let snapshot = match self
                         .runtime
                         .mark_completed(&run_id, &response.content)
@@ -389,6 +389,7 @@ impl crate::engine::AgentEngine {
                                 .send(WsStreamEvent::AssistantMessage {
                                     run_id: run_id.clone(),
                                     conversation_id: conversation_id.clone(),
+                                    message_id: reply_id,
                                     content: response.content.clone(),
                                     rich_content: response.rich_content.clone(),
                                 })
@@ -479,7 +480,7 @@ impl crate::engine::AgentEngine {
         model: &str,
         thinking_level_override: Option<rushdino_providers::types::ThinkingLevel>,
         ws_event_tx: Option<mpsc::Sender<WsStreamEvent>>,
-    ) -> Result<ChatResponse> {
+    ) -> Result<(ChatResponse, Option<String>)> {
         let provider = provider_override.unwrap_or_else(|| self.provider.clone());
         let auth_method_db = match provider.kind_and_auth().1 {
             rushdino_common::config::AuthMethod::ApiKey => "apikey",
@@ -700,7 +701,13 @@ impl crate::engine::AgentEngine {
             }));
         }
         trace.finish_ok(Some(&response.content));
-        Ok(response)
+        // The reply the user reads is the turn's last saved assistant message.
+        let reply_id = stored
+            .iter()
+            .rev()
+            .find(|m| m.role == Role::Assistant)
+            .map(|m| m.id.clone());
+        Ok((response, reply_id))
     }
 
     async fn prepare_assistant_turn(

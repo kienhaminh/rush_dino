@@ -97,7 +97,7 @@ impl Signed {
         }
     }
 
-    fn authorization(&self, method: &str, path: &str, body: &[u8]) -> String {
+    pub fn authorization(&self, method: &str, path: &str, body: &[u8]) -> String {
         authorization(&self.secret, method, path, body)
     }
 
