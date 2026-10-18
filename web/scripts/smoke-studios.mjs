@@ -50,6 +50,17 @@ document.getElementById("ask").addEventListener("click", async () => {
   log({ fileWritten: await studio.files.write("smoke/notes.md", "# Smoke notes\\n") });
   log({ fileRead: await studio.files.read("smoke/notes.md") });
   log({ fileList: await studio.files.list() });
+  for (const [label, write] of [
+    ["refusedStale", () => studio.files.write("smoke/notes.md", "x", { baseDigest: "0".repeat(64) })],
+    ["refusedLarge", () => studio.files.write("smoke/big.md", "x".repeat(1024 * 1024 + 1))],
+  ]) {
+    try {
+      await write();
+      log({ [label]: false });
+    } catch (error) {
+      log({ [label]: error.message });
+    }
+  }
   for (const [label, path] of [["refusedUpload", "uploads/forged.txt"], ["refusedPath", "../escape.md"]]) {
     try {
       await studio.files.write(path, "x");
@@ -311,6 +322,16 @@ export async function smokeStudios({
     fileList.fileList.entries.map((entry) => entry.path),
     ["smoke/notes.md"],
   );
+  const stale = await waitLog(
+    (entry) => "refusedStale" in entry,
+    "a stale baseDigest is refused",
+  );
+  assert.match(String(stale.refusedStale), /changed since it was read/);
+  const large = await waitLog(
+    (entry) => "refusedLarge" in entry,
+    "an oversized write gets a reply",
+  );
+  assert.match(String(large.refusedLarge), /at most/);
   const upload = await waitLog(
     (entry) => "refusedUpload" in entry,
     "uploads are read-only",

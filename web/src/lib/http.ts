@@ -10,20 +10,31 @@ export class ApiError extends Error {
 type RequestOptions = {
   method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
   body?: unknown;
+  /** A raw UTF-8 body, sent instead of `body` as JSON. */
+  text?: string;
   signal?: AbortSignal;
 };
 
 export async function request<T>(
   path: string,
-  { method = "GET", body, signal }: RequestOptions = {},
+  { method = "GET", body, text: raw, signal }: RequestOptions = {},
 ): Promise<T> {
   const response = await fetch(path, {
     method,
     signal,
     cache: "no-store",
     headers:
-      body === undefined ? undefined : { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
+      raw !== undefined
+        ? { "Content-Type": "text/plain; charset=utf-8" }
+        : body === undefined
+          ? undefined
+          : { "Content-Type": "application/json" },
+    body:
+      raw !== undefined
+        ? raw
+        : body === undefined
+          ? undefined
+          : JSON.stringify(body),
   });
   const text = await response.text();
   let data: unknown;

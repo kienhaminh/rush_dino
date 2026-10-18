@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  MAX_PROJECT_FILE_BYTES,
   MAX_REQUEST_BYTES,
   parseBridgeRequest,
   missingPermission,
@@ -28,6 +29,10 @@ describe("studio bridge requests", () => {
       ["files.list", {}],
       ["files.read", { path: "notes/set-list.md" }],
       ["files.write", { path: "notes/set-list.md", content: "# Set" }],
+      [
+        "files.write",
+        { path: "a.md", content: "", baseDigest: "a".repeat(64) },
+      ],
       ["actions.result", { callId: "c1", ok: true, result: { id: 2 } }],
       ["actions.result", { callId: "c1", ok: false, error: "no name" }],
     ] as const) {
@@ -60,6 +65,7 @@ describe("studio bridge requests", () => {
       request(1, "files.read", { path: 3 }),
       request(1, "files.write", { path: "a.md" }),
       request(1, "files.write", { path: "a.md", content: 1 }),
+      request(1, "files.write", { path: "a.md", content: "", baseDigest: "x" }),
       request(1, "files.list", { path: "a" }),
     ]) {
       expect(parseBridgeRequest(value, 0)).toBeNull();
@@ -74,14 +80,37 @@ describe("studio bridge requests", () => {
     ).not.toBeNull();
   });
 
-  test("oversized messages are dropped", () => {
+  test("oversized requests get a refusal instead of silence", () => {
     const big = "x".repeat(MAX_REQUEST_BYTES);
     expect(
       parseBridgeRequest(
         request(1, "storage.set", { key: "a", value: big }),
         0,
       ),
-    ).toBeNull();
+    ).toEqual({ id: 1, refused: expect.stringContaining("at most") });
+    expect(
+      parseBridgeRequest(
+        request(2, "files.write", {
+          path: "a.md",
+          content: "é".repeat(MAX_PROJECT_FILE_BYTES / 2 + 1),
+        }),
+        1,
+      ),
+    ).toEqual({ id: 2, refused: expect.stringContaining("Project file") });
+  });
+
+  test("a 1 MiB file write fits however JSON escapes it", () => {
+    const content = "\n".repeat(MAX_PROJECT_FILE_BYTES);
+    expect(
+      parseBridgeRequest(
+        request(1, "files.write", { path: "a.md", content }),
+        0,
+      ),
+    ).toEqual({
+      id: 1,
+      method: "files.write",
+      params: { path: "a.md", content },
+    });
   });
 
   test("methods need their permission", () => {

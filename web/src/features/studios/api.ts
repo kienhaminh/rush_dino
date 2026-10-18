@@ -174,11 +174,14 @@ export const studiosApi = {
     revision: number,
     path: string,
     content: string,
+    baseDigest?: string,
   ) =>
-    request<ProjectFileWritten>(projectFilePath(id, conversationId, path), {
-      method: "PUT",
-      body: { revision, content },
-    }),
+    request<ProjectFileWritten>(
+      `${projectFilePath(id, conversationId, path)}?revision=${revision}${
+        baseDigest ? `&baseDigest=${baseDigest}` : ""
+      }`,
+      { method: "PUT", text: content },
+    ),
   resolveAction: (
     id: string,
     conversationId: string,

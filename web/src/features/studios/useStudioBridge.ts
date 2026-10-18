@@ -186,6 +186,7 @@ export function useStudioBridge({
             revision,
             request.params.path,
             request.params.content,
+            request.params.baseDigest,
           );
         case "actions.result": {
           const { callId, ok, result, error } = request.params;
@@ -225,6 +226,11 @@ export function useStudioBridge({
       const request = parseBridgeRequest(message.data, lastId.current);
       if (!request) return;
       lastId.current = request.id;
+      if ("refused" in request) {
+        setActivity((current) => ({ ...current, error: request.refused }));
+        post(reply(request.id, { ok: false, error: request.refused }));
+        return;
+      }
       handle(request).then(
         (result) => post(reply(request.id, { ok: true, result })),
         (error: unknown) => {

@@ -1,5 +1,10 @@
-import { describe, expect, test } from "bun:test";
-import { requestedBridge, requestedDomains, studioFrameSource } from "./api";
+import { afterEach, describe, expect, test } from "bun:test";
+import {
+  requestedBridge,
+  requestedDomains,
+  studioFrameSource,
+  studiosApi,
+} from "./api";
 import type { StudioRevision } from "./api";
 
 const revision = (network: string[]): StudioRevision => ({
@@ -52,5 +57,26 @@ describe("studios", () => {
     expect(studioFrameSource("music", 3, "app/index.html")).toBe(
       "/studio-frame/music/3/app/index.html",
     );
+  });
+});
+
+describe("project file writes", () => {
+  const realFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  test("send the content raw with the revision and base digest", async () => {
+    const calls: [string, RequestInit][] = [];
+    globalThis.fetch = (async (url: string, init: RequestInit) => {
+      calls.push([url, init]);
+      return new Response("{}", { status: 200 });
+    }) as unknown as typeof fetch;
+    const base = "a".repeat(64);
+    await studiosApi.projectFileWrite("music", "c1", 2, "notes/a b.md", "x");
+    await studiosApi.projectFileWrite("music", "c1", 2, "a.md", "y", base);
+    expect(calls[0][0]).toEndWith("/files/notes/a%20b.md?revision=2");
+    expect(calls[0][1].body).toBe("x");
+    expect(calls[1][0]).toEndWith(`/files/a.md?revision=2&baseDigest=${base}`);
   });
 });

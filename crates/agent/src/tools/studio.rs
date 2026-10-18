@@ -132,9 +132,10 @@ impl Tool for StudioTool {
          '-'; 512 KiB per value, 8 MiB in all); `state.publish(summary)` (JSON up to 16 KiB that \
          agents read with `studio_action`); `agent.send(text)` and `agent.onMessage(fn)` with \
          `agent: true`; `files.list()`, `files.read(path)` and, with \"readwrite\", \
-         `files.write(path, text)` on UTF-8 text up to 1 MiB in the managed Library folder of the \
-         Project the session is bound to (refused in a session with no Project; approved Specs \
-         and uploads are read-only); `actions.handle(name, async input => result)` for each declared action, \
+         `files.write(path, text, {baseDigest})` on UTF-8 text up to 1 MiB in the managed Library \
+         folder of the Project the session is bound to (refused in a session with no Project; \
+         approved Specs and uploads are read-only; pass the digest `read` returned as \
+         `baseDigest` to refuse overwriting a change made since); `actions.handle(name, async input => result)` for each declared action, \
          which agents call with `studio_action`. Keep app state in storage: the app reloads on \
          every new revision. Actions: `list`; `get` {studio} returns the Studio, its revisions \
          and the latest file paths; `read` {studio, path, revision?} returns one file; `publish` \

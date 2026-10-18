@@ -67,7 +67,8 @@ agent sửa code thành revision mới.
   revision `ready` (bundle không được chứa file cùng tên). Trang host
   ([`useStudioBridge`](../../web/src/features/studios/useStudioBridge.ts)) chỉ
   nhận message có `event.source === frame.contentWindow` và origin `null`, đúng
-  khoá, id tăng dần, tối đa 2 MiB, rồi gọi API với revision của frame; server
+  khoá, id tăng dần, tối đa 600 KiB (riêng nội dung `files.write` tính
+  theo byte UTF-8, tối đa 1 MiB; request quá cỡ nhận lỗi, không bị bỏ im), rồi gọi API với revision của frame; server
   kiểm tra quyền lần nữa. Protocol: app gửi `{rushdinoStudio:1, id, method,
   params}`, host trả `{rushdinoStudio:1, re, ok, result|error}` và đẩy sự kiện
   `{rushdinoStudio:1, event: "action"|"agent.message", data}`.
@@ -79,11 +80,16 @@ agent sửa code thành revision mới.
   cũng phải chờ duyệt. `files.list/read/write` chỉ chạy trong session gắn
   Project (session không gắn Project bị từ chối với `studio_session_unbound`) và
   chỉ trong managed folder `projects/<id>/library/` của Project đó, không chạm
-  linked folder. Đường dẫn đi qua `WorkspaceRoot` (từng đoạn, `O_NOFOLLOW`): `..`,
+  linked folder; managed folder hay thư mục cha nào là symlink thì bị từ chối.
+  Đường dẫn đi qua `WorkspaceRoot` (từng đoạn, `O_NOFOLLOW`): `..`,
   đường tuyệt đối, symlink, `.git`, `.env*` bị từ chối. Chỉ văn bản UTF-8, tối đa
   1 MiB mỗi file; danh sách tối đa 2.000 mục (`truncated`). Ghi là atomic (file
-  tạm rồi rename, so digest lúc áp dụng); Spec đã duyệt và `uploads/` chỉ đọc
-  (`studio_project_file_read_only`), như với file tools của agent. Ghi chưa tạo
+  tạm rồi rename, so digest lúc áp dụng). `files.write(path, text,
+  {baseDigest})` chỉ ghi khi file vẫn mang digest đã `read`, nếu không trả 409
+  `studio_project_file_changed` kèm digest hiện tại; không có `baseDigest` thì
+  ghi đè (thử lại một lần nếu đua). Spec đã duyệt và `uploads/` (không phân biệt
+  hoa thường) chỉ đọc (`studio_project_file_read_only`), như với file tools của
+  agent. Ghi chưa tạo
   document version vì Library chưa có bảng đó (ADR 0011).
 - **Studio session**: bảng `studio_sessions`, một conversation (`source =
   'studio'`) cho mỗi Studio + Project hoặc Studio không gắn Project. State
@@ -98,7 +104,8 @@ agent sửa code thành revision mới.
   `GET|PUT .../storage/:key`, `POST .../sessions`, `PUT .../sessions/:c/state`,
   `POST .../sessions/:c/messages`, `GET .../sessions/:c/actions`,
   `POST .../sessions/:c/actions/:call`, `GET .../sessions/:c/files?revision=n`,
-  `GET|PUT .../sessions/:c/files/*path`.
+  `GET|PUT .../sessions/:c/files/*path` (PUT nhận nội dung thô,
+  `?revision=n[&baseDigest=…]`).
 - **Web**: trang Studio có tab Session (chọn Project, chat của session, trạng
   thái bridge) và Revisions. Thẻ duyệt hiện cả quyền bridge. Đổi Project thì
   frame nạp lại trong session mới, nên `ready()` luôn báo đúng Project.
@@ -184,7 +191,7 @@ render cuối do agent chạy ffmpeg trên host qua `sessionTools: ["bash"]`.
 | `ready()` | luôn có | Trả studio, revision, quyền, action, Project đang gắn |
 | `storage.get/set/list` | `storage` | Chỉ trong `data/` của Studio, 8 MiB mỗi Studio |
 | `files.list/read` | `projectFiles` | Managed folder của Project gắn với session; văn bản UTF-8, 1 MiB |
-| `files.write(path, text)` | `projectFiles: "readwrite"` | Atomic; Spec đã duyệt và `uploads/` chỉ đọc |
+| `files.write(path, text, {baseDigest}?)` | `projectFiles: "readwrite"` | Atomic; `baseDigest` cũ → 409; Spec đã duyệt và `uploads/` chỉ đọc |
 | `agent.send(text)` | `agent` | Admit một Run bình thường trong Studio session |
 | `agent.onMessage` | `agent` | Nhận kết quả và tiến trình của session |
 | `state.publish(summary)` | luôn có | Bản tóm tắt có giới hạn, agent đọc được |

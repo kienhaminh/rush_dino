@@ -84,8 +84,18 @@
         list: () => request("files.list"),
         /** Resolves with {path, content, digest}. */
         read: (path) => request("files.read", { path }),
-        /** Needs `projectFiles: "readwrite"`; resolves with {path, digest, created}. */
-        write: (path, content) => request("files.write", { path, content }),
+        /**
+         * Needs `projectFiles: "readwrite"`; resolves with {path, digest,
+         * created}. Pass the digest from `read` as `baseDigest` to refuse
+         * overwriting a change made since; the error names the new digest.
+         */
+        write: (path, content, options) =>
+          request(
+            "files.write",
+            options && options.baseDigest
+              ? { path, content, baseDigest: options.baseDigest }
+              : { path, content },
+          ),
       }),
       actions: Object.freeze({
         handle: (name, handler) => {

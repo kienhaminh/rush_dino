@@ -7,8 +7,10 @@
 import type { StudioPermissions } from "./api";
 
 export const PROTOCOL = 1;
-/** Fits a 1 MiB Project file write once JSON-escaped. */
-export const MAX_REQUEST_BYTES = 2 * 1024 * 1024;
+/** Every request but the content of `files.write`, which is capped on its own. */
+export const MAX_REQUEST_BYTES = 600 * 1024;
+/** UTF-8 bytes of one Project file; the server applies the same cap. */
+export const MAX_PROJECT_FILE_BYTES = 1024 * 1024;
 const MAX_MESSAGE_CHARS = 8000;
 const MAX_PATH_CHARS = 1024;
 
@@ -28,7 +30,7 @@ export type BridgeRequest =
   | {
       id: number;
       method: "files.write";
-      params: { path: string; content: string };
+      params: { path: string; content: string; baseDigest?: string };
     }
   | {
       id: number;
@@ -61,7 +63,10 @@ function validParams(method: string, params: Record<string, unknown>): boolean {
       return exactKeys(params, ["path"]) && typeof params.path === "string";
     case "files.write":
       return (
-        exactKeys(params, ["path", "content"]) &&
+        (exactKeys(params, ["path", "content"]) ||
+          (exactKeys(params, ["path", "content", "baseDigest"]) &&
+            typeof params.baseDigest === "string" &&
+            /^[0-9a-f]{64}$/.test(params.baseDigest))) &&
         typeof params.path === "string" &&
         typeof params.content === "string"
       );
@@ -92,36 +97,72 @@ function validParams(method: string, params: Record<string, unknown>): boolean {
   }
 }
 
-/** The request in `value`, or null unless it is a well-formed v1 request with an id after `lastId`. */
+/** A request refused before it reaches the server; the frame still gets a reply. */
+export type BridgeRefusal = { id: number; refused: string };
+
+/** UTF-8 size of `value` as JSON, leaving out a `files.write` content. */
+function envelopeBytes(value: Record<string, unknown>): number {
+  const params = value.params;
+  const trimmed =
+    value.method === "files.write" &&
+    isRecord(params) &&
+    typeof params.content === "string"
+      ? { ...value, params: { ...params, content: "" } }
+      : value;
+  return new TextEncoder().encode(JSON.stringify(trimmed)).byteLength;
+}
+
+/** Why `content` cannot be written as a Project file, or null. */
+export function projectFileContentProblem(content: string): string | null {
+  // A UTF-16 unit is at least one UTF-8 byte: skip encoding a huge string.
+  const bytes =
+    content.length > MAX_PROJECT_FILE_BYTES
+      ? content.length
+      : new TextEncoder().encode(content).byteLength;
+  return bytes > MAX_PROJECT_FILE_BYTES
+    ? `A Project file is at most ${MAX_PROJECT_FILE_BYTES} bytes of UTF-8 text; this one is larger.`
+    : null;
+}
+
+/**
+ * The request in `value`; a refusal for a well-addressed request that is too
+ * large; or null unless it is a v1 message with an id after `lastId`.
+ */
 export function parseBridgeRequest(
   value: unknown,
   lastId: number,
-): BridgeRequest | null {
+): BridgeRequest | BridgeRefusal | null {
   if (!isRecord(value)) return null;
-  try {
-    if (
-      new TextEncoder().encode(JSON.stringify(value)).byteLength >
-      MAX_REQUEST_BYTES
-    )
-      return null;
-  } catch {
-    return null;
-  }
   if (
     !exactKeys(value, ["rushdinoStudio", "id", "method", "params"]) ||
     value.rushdinoStudio !== PROTOCOL ||
     !Number.isSafeInteger(value.id) ||
-    (value.id as number) <= lastId ||
+    (value.id as number) <= lastId
+  )
+    return null;
+  const id = value.id as number;
+  let bytes: number;
+  try {
+    bytes = envelopeBytes(value);
+  } catch {
+    return { id, refused: "The request could not be encoded as JSON." };
+  }
+  if (bytes > MAX_REQUEST_BYTES)
+    return {
+      id,
+      refused: `A bridge request is at most ${MAX_REQUEST_BYTES} bytes besides file content.`,
+    };
+  if (
     typeof value.method !== "string" ||
     !isRecord(value.params) ||
     !validParams(value.method, value.params)
   )
     return null;
-  return {
-    id: value.id as number,
-    method: value.method,
-    params: value.params,
-  } as BridgeRequest;
+  if (value.method === "files.write") {
+    const problem = projectFileContentProblem(value.params.content as string);
+    if (problem) return { id, refused: problem };
+  }
+  return { id, method: value.method, params: value.params } as BridgeRequest;
 }
 
 const STORAGE_KEY = /^(?!\.)[A-Za-z0-9._-]{1,128}$/;
