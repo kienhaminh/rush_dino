@@ -12,6 +12,7 @@
 //! - a newer instruction on the same attribute leaves the older one active;
 //! - Jev judging an older instruction after a newer one, or after the user edited the pin,
 //!   lets the older win the key;
+//! - a pin from a Project follow-up is timed after the follow-up was stored, not when sent;
 //! - an instruction sent to a Project is pinned globally, or one said in Main lands in a
 //!   Project;
 //! - a pin loses the conversation and user message it came from;
@@ -284,6 +285,17 @@ async fn explicit_instructions_in_follow_ups_become_pins_in_their_scope() {
         pins(api, "scope=global").await,
         [pin(english, "response language", None)]
     );
+    // The pin counts as given when the user sent the follow-up.
+    let db = open_db(home.path()).await;
+    let (given, sent): (String, String) = sqlx::query_as(
+        "SELECT p.instructed_at, m.created_at FROM pinned_instructions p \
+         JOIN messages m ON m.id = p.source_message_id WHERE p.text=?1",
+    )
+    .bind(tabs)
+    .fetch_one(&db)
+    .await
+    .expect("the Project pin and its message");
+    assert_eq!(given, sent, "the pin is not timed by its follow-up");
 
     // Jev names the older instruction's attribute after the newer one is pinned: the newer
     // keeps the key and the older is kept as history, already superseded.
@@ -295,7 +307,6 @@ async fn explicit_instructions_in_follow_ups_become_pins_in_their_scope() {
         (pins(api, "scope=global").await == [pin(latest, "response language", None)]).then_some(())
     })
     .await;
-    let db = open_db(home.path()).await;
     let superseded = |text: &'static str| {
         let db = db.clone();
         async move {

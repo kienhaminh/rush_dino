@@ -405,7 +405,8 @@ impl ProjectRequests {
         };
         let id = Uuid::new_v4().to_string();
         let message = Uuid::new_v4().to_string();
-        let now = Utc::now().to_rfc3339();
+        let sent_at = Utc::now();
+        let now = sent_at.to_rfc3339();
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         if save_user_message {
             sqlx::query("INSERT INTO messages (id,conversation_id,role,content,created_at) VALUES (?,?,'user',?,?)")
@@ -469,7 +470,7 @@ impl ProjectRequests {
                 conversation_id: origin,
                 message_id: &format!("project-user-{id}"),
                 text: task,
-                said_at: Utc::now(),
+                said_at: sent_at,
                 project: Some(project),
             },
         );
