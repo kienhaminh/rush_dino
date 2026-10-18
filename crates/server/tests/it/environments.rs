@@ -401,6 +401,38 @@ async fn environment_worktrees_get_included_files_and_the_setup_hook() {
     for text in [created.to_string(), logs.to_string(), listed.to_string()] {
         assert!(!text.contains("hunter2"), "the secret stays out: {text}");
     }
+
+    git(
+        &repo,
+        &[
+            "update-index",
+            "--chmod=-x",
+            ".rushdino/hooks/worktree-setup",
+        ],
+    );
+    git(
+        &repo,
+        &["commit", "--quiet", "-m", "hook loses its executable bit"],
+    );
+    let (status, refused) = send(
+        &app,
+        Method::POST,
+        "/api/environments",
+        json!({ "project_id": project_id }),
+    )
+    .await;
+    assert!(status.is_client_error(), "{status} {refused}");
+    assert!(
+        refused["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("worktree-setup is not executable"),
+        "{refused}"
+    );
+    support::server::write_artifact(
+        "environment_worktree_setup.json",
+        &json!({ "created": created, "logs": logs, "refused": refused }),
+    );
 }
 
 #[tokio::test]
