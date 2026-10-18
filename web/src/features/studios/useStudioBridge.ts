@@ -10,8 +10,9 @@ import type {
 } from "./api";
 import {
   event,
+  missingPermission,
   parseBridgeRequest,
-  permissionFor,
+  projectFilePathProblem,
   reply,
   storageKeyProblem,
   type BridgeRequest,
@@ -100,13 +101,20 @@ export function useStudioBridge({
 
   const handle = useCallback(
     async (request: BridgeRequest): Promise<unknown> => {
-      const needed = permissionFor(request.method);
-      if (needed && !permissions[needed])
-        throw new Error(`This Studio has no ${needed} permission.`);
+      const needed = missingPermission(request.method, permissions);
+      if (needed) throw new Error(`This Studio has no ${needed} permission.`);
       if ("key" in request.params) {
         const problem = storageKeyProblem(request.params.key);
         if (problem) throw new Error(problem);
       }
+      if ("path" in request.params) {
+        const problem = projectFilePathProblem(request.params.path);
+        if (problem) throw new Error(problem);
+      }
+      if (request.method.startsWith("files.") && !session?.projectId)
+        throw new Error(
+          "This Studio session has no Project; choose one to use its files.",
+        );
       switch (request.method) {
         case "bridge.ready":
           ready.current = true;
@@ -152,6 +160,33 @@ export function useStudioBridge({
           });
           return { runId: run.id };
         }
+        case "files.list":
+          if (!conversationId)
+            throw new Error("The Studio session is not open yet.");
+          return await studiosApi.projectFilesList(
+            studio.id,
+            conversationId,
+            revision,
+          );
+        case "files.read":
+          if (!conversationId)
+            throw new Error("The Studio session is not open yet.");
+          return await studiosApi.projectFileRead(
+            studio.id,
+            conversationId,
+            revision,
+            request.params.path,
+          );
+        case "files.write":
+          if (!conversationId)
+            throw new Error("The Studio session is not open yet.");
+          return await studiosApi.projectFileWrite(
+            studio.id,
+            conversationId,
+            revision,
+            request.params.path,
+            request.params.content,
+          );
         case "actions.result": {
           const { callId, ok, result, error } = request.params;
           if (!conversationId || !inFlight.current.delete(callId))

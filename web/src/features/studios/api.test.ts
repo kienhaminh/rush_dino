@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { requestedDomains, studioFrameSource } from "./api";
+import { requestedBridge, requestedDomains, studioFrameSource } from "./api";
 import type { StudioRevision } from "./api";
 
 const revision = (network: string[]): StudioRevision => ({
@@ -23,6 +23,29 @@ describe("studios", () => {
       }),
     ).toEqual(["a.example.com"]);
     expect(requestedDomains(revision([]), { network: ["x.com"] })).toEqual([]);
+  });
+
+  test("project files widen from none to read to readwrite", () => {
+    const asking = (projectFiles?: "read" | "readwrite") => ({
+      ...revision([]),
+      permissions: { network: [], projectFiles },
+    });
+    expect(requestedBridge(asking("read"), { network: [] })).toEqual([
+      "projectFilesRead",
+    ]);
+    expect(
+      requestedBridge(asking("readwrite"), {
+        network: [],
+        projectFiles: "read",
+      }),
+    ).toEqual(["projectFilesReadWrite"]);
+    expect(
+      requestedBridge(asking("read"), {
+        network: [],
+        projectFiles: "readwrite",
+      }),
+    ).toEqual([]);
+    expect(requestedBridge(asking(), { network: [] })).toEqual([]);
   });
 
   test("frame source addresses the revision entry", () => {

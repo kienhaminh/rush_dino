@@ -21,14 +21,16 @@ import {
   studioKeys,
   studiosApi,
 } from "./api";
-import type { StudioDetail, StudioRevision } from "./api";
+import type { BridgePermission, StudioDetail, StudioRevision } from "./api";
 import { StudioSessionPanel } from "./StudioSessionPanel";
 import { useStudioBridge } from "./useStudioBridge";
 
-const bridgeLabel = {
+const bridgeLabel: Record<BridgePermission, string> = {
   storage: "Keep its own data on this computer",
   agent: "Send messages to the agents in its session",
-} as const;
+  projectFilesRead: "Read the files of its session's Project",
+  projectFilesReadWrite: "Read and write the files of its session's Project",
+};
 
 const statusLabel: Record<StudioRevision["status"], string> = {
   ready: "Ready",
@@ -130,12 +132,17 @@ function RevisionList({ studio }: { studio: StudioDetail }) {
                 Network: {revision.permissions.network.join(", ")}
               </p>
             ) : null}
-            {revision.permissions.storage || revision.permissions.agent ? (
+            {revision.permissions.storage ||
+            revision.permissions.agent ||
+            revision.permissions.projectFiles ? (
               <p className="text-xs text-muted-foreground">
                 Bridge:{" "}
                 {[
                   revision.permissions.storage ? "storage" : null,
                   revision.permissions.agent ? "agent" : null,
+                  revision.permissions.projectFiles
+                    ? `project files (${revision.permissions.projectFiles})`
+                    : null,
                 ]
                   .filter(Boolean)
                   .join(", ")}
@@ -271,10 +278,10 @@ function StudioView({ studio }: { studio: StudioDetail }) {
       </header>
       {pending ? <ApprovalBanner revision={pending} studio={studio} /> : null}
       <div className="studio-body">
-        {active && studio.entry ? (
+        {active && studio.entry && !session.isPending ? (
           <iframe
             className="studio-frame"
-            key={active}
+            key={`${active}:${conversationId ?? "closed"}`}
             ref={frame}
             sandbox="allow-scripts"
             src={studioFrameSource(studio.id, active, studio.entry)}
@@ -282,7 +289,11 @@ function StudioView({ studio }: { studio: StudioDetail }) {
           />
         ) : (
           <div className="studio-frame studio-frame-empty">
-            <p>This studio has no revision you can open yet.</p>
+            <p>
+              {active && session.isPending
+                ? "Opening the studio session…"
+                : "This studio has no revision you can open yet."}
+            </p>
           </div>
         )}
         <Tabs className="studio-side" defaultValue="session">

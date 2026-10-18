@@ -4,9 +4,13 @@
  * protocol; anything else is dropped. The server checks every permission
  * again, so this validation is defence in depth.
  */
+import type { StudioPermissions } from "./api";
+
 export const PROTOCOL = 1;
-export const MAX_REQUEST_BYTES = 600 * 1024;
+/** Fits a 1 MiB Project file write once JSON-escaped. */
+export const MAX_REQUEST_BYTES = 2 * 1024 * 1024;
 const MAX_MESSAGE_CHARS = 8000;
+const MAX_PATH_CHARS = 1024;
 
 export type BridgeRequest =
   | { id: number; method: "bridge.ready"; params: Record<string, never> }
@@ -19,6 +23,13 @@ export type BridgeRequest =
   | { id: number; method: "storage.list"; params: Record<string, never> }
   | { id: number; method: "state.publish"; params: { summary: unknown } }
   | { id: number; method: "agent.send"; params: { text: string } }
+  | { id: number; method: "files.list"; params: Record<string, never> }
+  | { id: number; method: "files.read"; params: { path: string } }
+  | {
+      id: number;
+      method: "files.write";
+      params: { path: string; content: string };
+    }
   | {
       id: number;
       method: "actions.result";
@@ -44,7 +55,16 @@ function validParams(method: string, params: Record<string, unknown>): boolean {
   switch (method) {
     case "bridge.ready":
     case "storage.list":
+    case "files.list":
       return exactKeys(params, []);
+    case "files.read":
+      return exactKeys(params, ["path"]) && typeof params.path === "string";
+    case "files.write":
+      return (
+        exactKeys(params, ["path", "content"]) &&
+        typeof params.path === "string" &&
+        typeof params.content === "string"
+      );
     case "storage.get":
       return exactKeys(params, ["key"]) && typeof params.key === "string";
     case "storage.set":
@@ -113,11 +133,30 @@ export function storageKeyProblem(key: string): string | null {
     : `Storage key "${key.slice(0, 40)}" must be 1 to 128 letters, digits, ".", "_" or "-", not starting with ".".`;
 }
 
-export function permissionFor(
+/** Why `path` is not a Project file path, or null; the server walks it again without following links. */
+export function projectFilePathProblem(path: string): string | null {
+  const segments = path.split("/");
+  return path.length > 0 &&
+    path.length <= MAX_PATH_CHARS &&
+    segments.every((part) => part !== "" && part !== "." && part !== "..")
+    ? null
+    : `Project file path "${path.slice(0, 40)}" must be relative, without empty, "." or ".." segments.`;
+}
+
+/** The permission `method` needs that `permissions` lacks, or null. */
+export function missingPermission(
   method: BridgeMethod,
-): "storage" | "agent" | null {
-  if (method.startsWith("storage.")) return "storage";
-  if (method === "agent.send") return "agent";
+  permissions: StudioPermissions,
+): string | null {
+  if (method.startsWith("storage."))
+    return permissions.storage ? null : "storage";
+  if (method === "agent.send") return permissions.agent ? null : "agent";
+  if (method === "files.write")
+    return permissions.projectFiles === "readwrite"
+      ? null
+      : "projectFiles readwrite";
+  if (method.startsWith("files."))
+    return permissions.projectFiles ? null : "projectFiles";
   return null;
 }
 

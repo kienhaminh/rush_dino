@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import {
   MAX_REQUEST_BYTES,
   parseBridgeRequest,
-  permissionFor,
+  missingPermission,
+  projectFilePathProblem,
   reply,
   storageKeyProblem,
 } from "./bridge";
@@ -24,6 +25,9 @@ describe("studio bridge requests", () => {
       ["storage.list", {}],
       ["state.publish", { summary: { tracks: [] } }],
       ["agent.send", { text: "add a bass track" }],
+      ["files.list", {}],
+      ["files.read", { path: "notes/set-list.md" }],
+      ["files.write", { path: "notes/set-list.md", content: "# Set" }],
       ["actions.result", { callId: "c1", ok: true, result: { id: 2 } }],
       ["actions.result", { callId: "c1", ok: false, error: "no name" }],
     ] as const) {
@@ -52,6 +56,11 @@ describe("studio bridge requests", () => {
       request(1, "actions.result", { callId: "c", ok: false }),
       request(1.5, "storage.list", {}),
       request(1, "storage.list", []),
+      request(1, "files.read", {}),
+      request(1, "files.read", { path: 3 }),
+      request(1, "files.write", { path: "a.md" }),
+      request(1, "files.write", { path: "a.md", content: 1 }),
+      request(1, "files.list", { path: "a" }),
     ]) {
       expect(parseBridgeRequest(value, 0)).toBeNull();
     }
@@ -75,12 +84,42 @@ describe("studio bridge requests", () => {
     ).toBeNull();
   });
 
-  test("methods map to the permission they need", () => {
-    expect(permissionFor("storage.set")).toBe("storage");
-    expect(permissionFor("storage.list")).toBe("storage");
-    expect(permissionFor("agent.send")).toBe("agent");
-    expect(permissionFor("state.publish")).toBeNull();
-    expect(permissionFor("bridge.ready")).toBeNull();
+  test("methods need their permission", () => {
+    const none = { network: [] };
+    expect(missingPermission("storage.set", none)).toBe("storage");
+    expect(missingPermission("storage.list", { ...none, storage: true })).toBe(
+      null,
+    );
+    expect(missingPermission("agent.send", none)).toBe("agent");
+    expect(missingPermission("state.publish", none)).toBeNull();
+    expect(missingPermission("bridge.ready", none)).toBeNull();
+    expect(missingPermission("files.list", none)).toBe("projectFiles");
+    const read = { ...none, projectFiles: "read" as const };
+    expect(missingPermission("files.read", read)).toBeNull();
+    expect(missingPermission("files.list", read)).toBeNull();
+    expect(missingPermission("files.write", read)).toBe(
+      "projectFiles readwrite",
+    );
+    expect(
+      missingPermission("files.write", {
+        ...none,
+        projectFiles: "readwrite",
+      }),
+    ).toBeNull();
+  });
+
+  test("project file paths stay relative", () => {
+    for (const path of ["a.md", "notes/set-list.md", "specs/x.draft.md"])
+      expect(projectFilePathProblem(path)).toBeNull();
+    for (const path of [
+      "",
+      "/etc/hosts",
+      "../x",
+      "a/../../x",
+      "a//b",
+      "x".repeat(1025),
+    ])
+      expect(projectFilePathProblem(path)).toContain("Project file path");
   });
 
   test("storage keys are one safe segment", () => {
