@@ -4,10 +4,11 @@ Gaps we shipped with on purpose. Each entry says what is missing, why it matters
 
 ## Shared interactive panels
 
-- **Native panel appearance is sent at mount.** Code inspection indicates that changing system appearance while a sheet stays open updates native chrome but not the embedded document until reopening. Add an appearance-only update without resetting saved controls or generation, and verify it in the WKWebView smoke. This live transition has not been reproduced by the current static light/dark captures.
+- **Panel appearance is sent at mount.** Web and native pass `dark` only in the mount message, so an inline panel that stays mounted while the app or system appearance changes keeps its old palette until it scrolls away and remounts. The bridge has no appearance-only message, and re-sending the mount would start a new generation. Add an appearance-only update to the bridge protocol without resetting saved controls or generation, and verify it in both smokes.
+- **Native wheel scrolling over an inline panel is unverified.** The browser smoke shows wheel input over a mounted iframe still scrolls the transcript; the native smoke scrolls programmatically and does not prove that WKWebView passes unconsumed wheel events to the chat scroll view. Check it with real input on a panel whose content fits.
 
 - The first integration covers bounded Project/Task/Workflow snapshots, saved display controls and backend-admitted navigation. It does not yet establish real-model layout reliability across providers; collect representative successful and rejected generations before expanding the component grammar. See the [contract](implementation/openui-contract.md).
-- VoiceOver, physical copy/full focus traversal, a 50-message transcript, statistically meaningful cold-start/paint timings, and private memory footprint remain release gates; raw RSS and DOM-commit smoke timings do not establish those properties. See [prototype evidence](research/openui-prototype.md).
+- VoiceOver, physical copy/full focus traversal, statistically meaningful cold-start/paint timings, and private memory footprint remain release gates; raw RSS and DOM-commit smoke timings do not establish those properties. The smokes check that a long transcript holds a bounded number of renderers (web: 50 real messages; native: 25 inline panels) and that a remounted panel restores its saved controls, but not scroll smoothness or memory while panels mount and unmount. See [prototype evidence](research/openui-prototype.md).
 
 ## Shell safety (ADR 0017, 0018)
 
