@@ -415,6 +415,11 @@ impl AgentEngine {
         )
     }
 
+    /// The body of the pinned instructions delivered in `project`, or globally.
+    pub(crate) async fn pinned_section(&self, project: Option<&str>) -> Option<String> {
+        self.pinned_instructions().brief(project).await
+    }
+
     /// The attribute a pin of `text` in `project` sets, chosen by Jev when it is available.
     pub async fn pin_attribute(&self, project: Option<&str>, text: &str) -> String {
         self.pinned_instructions()

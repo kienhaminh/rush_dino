@@ -353,6 +353,12 @@ impl InboxDispatcher {
             selected_skills,
             rushdino_common::skills::WORKFLOW_ORCHESTRATION_SKILL,
         );
+        let pins = crate::pinned_instructions::PinnedInstructions::new(
+            requests.pool.clone(),
+            self.turn.config.pinned_instructions_max_chars,
+        )
+        .brief(Some(&binding.project_id))
+        .await;
         let mut messages = agent_run_messages(
             &main_prompt,
             &workspace,
@@ -363,6 +369,7 @@ impl InboxDispatcher {
                     "Project context",
                     Some(epoch.snapshot.layers.project_context.clone()),
                 ),
+                (crate::pinned_instructions::TITLE, pins),
                 (
                     "Task history",
                     self.task_memory.load_task_log(&binding.session_id),
@@ -745,6 +752,12 @@ impl InboxDispatcher {
             skill_guidance,
             rushdino_common::skills::WORKFLOW_ORCHESTRATION_SKILL,
         );
+        let pins = crate::pinned_instructions::PinnedInstructions::new(
+            requests.pool.clone(),
+            self.turn.config.pinned_instructions_max_chars,
+        )
+        .brief(Some(&binding.project_id))
+        .await;
         let mut messages = agent_run_messages(
             &agent_prompt,
             &workspace,
@@ -755,6 +768,7 @@ impl InboxDispatcher {
                     "Project context",
                     Some(epoch.snapshot.layers.project_context.clone()),
                 ),
+                (crate::pinned_instructions::TITLE, pins),
                 (
                     "Task history",
                     self.task_memory.load_task_log(&binding.session_id),

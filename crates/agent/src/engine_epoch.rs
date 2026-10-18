@@ -80,6 +80,12 @@ impl crate::engine::AgentEngine {
                 Err(error) => tracing::warn!(project, "Project context: {error}"),
             }
         }
+        let project = conversation
+            .as_ref()
+            .and_then(|conversation| conversation.project_id.as_deref());
+        if let Some(body) = self.pinned_section(project).await {
+            snapshot.layers.pinned_instructions = crate::pinned_instructions::titled(&body);
+        }
         if conversation.is_some_and(|conversation| conversation.source == "background") {
             snapshot.layers.l1_static.push_str("\n\nYou are executing a UI action in a dedicated background session. Complete the requested work and report its result in this session. This is separate from the operator's Main conversation.");
         }

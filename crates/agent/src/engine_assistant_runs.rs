@@ -711,6 +711,33 @@ impl crate::engine::AgentEngine {
         Ok((response, reply_id))
     }
 
+    /// The conversation's pinned instructions when they differ from those its Epoch froze, so
+    /// a pin reaches the next turn without changing the cached system prompt.
+    async fn changed_pins(&self, conversation_id: &str, frozen: &str) -> Option<String> {
+        let project = self
+            .conversation
+            .get_conversation(conversation_id)
+            .await
+            .ok()
+            .and_then(|conversation| conversation.project_id);
+        let current = self
+            .pinned_section(project.as_deref())
+            .await
+            .map(|body| crate::pinned_instructions::titled(&body))
+            .unwrap_or_default();
+        if current == frozen {
+            None
+        } else if current.is_empty() {
+            Some(crate::pinned_instructions::titled(
+                "The user removed the pinned instructions in the system prompt; stop following them.",
+            ))
+        } else {
+            Some(format!(
+                "{current}\n\nThese are the current pinned instructions; they replace any in the system prompt."
+            ))
+        }
+    }
+
     async fn prepare_assistant_turn(
         &self,
         run_id: &str,
@@ -732,12 +759,13 @@ impl crate::engine::AgentEngine {
             last.cache_breakpoint = Some(true);
         }
 
-        let (epoch_id, mut system_message) = if is_telegram_group {
-            (None, self.telegram_group_system_message())
+        let (epoch_id, mut system_message, frozen_pins) = if is_telegram_group {
+            (None, self.telegram_group_system_message(), None)
         } else {
             let epoch = self.conversation_epoch(conversation_id).await?;
             let system_message = epoch.system_message();
-            (Some(epoch.id), system_message)
+            let frozen_pins = epoch.snapshot.layers.pinned_instructions.clone();
+            (Some(epoch.id), system_message, Some(frozen_pins))
         };
         if let Some(prompt) = selected_skills_prompt(selected_skills) {
             if let Some(layers) = system_message.system_layers.as_mut() {
@@ -765,6 +793,13 @@ impl crate::engine::AgentEngine {
                 .and_then(|layers| layers.last_mut())
             {
                 layer.push_str(instruction);
+            }
+            if let Some(frozen) = &frozen_pins {
+                if let Some(pins) = self.changed_pins(conversation_id, frozen).await {
+                    let mut pins = Message::new(uuid::Uuid::new_v4().to_string(), Role::User, pins);
+                    pins.is_ephemeral = Some(true);
+                    messages.push(pins);
+                }
             }
             let mut completion = user_message(user_input);
             completion.is_ephemeral = Some(true);
@@ -794,6 +829,9 @@ impl crate::engine::AgentEngine {
                 self.build_memory_context_message(recall_query)
             );
             let mut ephemeral_parts = Vec::new();
+            if let Some(frozen) = &frozen_pins {
+                ephemeral_parts.extend(self.changed_pins(conversation_id, frozen).await);
+            }
             if let Some(graph_message) = graph_context {
                 if !graph_message.content.trim().is_empty() {
                     ephemeral_parts.push(graph_message.content);

@@ -254,6 +254,7 @@ fn reusable_snapshot() -> EpochSnapshot {
             l2_slow: String::new(),
             l3_fast: String::new(),
             project_context: String::new(),
+            pinned_instructions: String::new(),
         },
         agents: Vec::new(),
         tool_digest: "retention capture tool digest".to_owned(),

@@ -235,6 +235,15 @@ impl PinnedInstructions {
         Ok(render(project.is_some(), &self.delivered(project).await?))
     }
 
+    /// The body delivered in `project`, or globally; `None` when nothing is pinned or the
+    /// store cannot be read, so a brief or turn goes ahead without its pins.
+    pub async fn brief(&self, project: Option<&str>) -> Option<String> {
+        self.section(project).await.unwrap_or_else(|error| {
+            tracing::warn!(project, "pinned instructions: {error}");
+            None
+        })
+    }
+
     /// Registry attributes Jev may choose for a pin in `project`: those already pinned there
     /// first, so a newer instruction can find the one it replaces.
     pub async fn attribute_options(&self, project: Option<&str>) -> Result<Vec<(String, String)>> {
@@ -311,14 +320,22 @@ impl PinnedInstructions {
     }
 }
 
-/// The section listing `pins`; with `in_project`, the Project's pins and global ones apart.
+/// The heading pinned instructions go under, in a brief and in Main's prompt.
+pub const TITLE: &str = "Pinned instructions";
+
+/// `body` under its `## Pinned instructions` heading.
+pub fn titled(body: &str) -> String {
+    format!("## {TITLE}\n\n{body}")
+}
+
+/// The body listing `pins`; with `in_project`, the Project's pins and global ones apart.
 pub fn render(in_project: bool, pins: &[PinnedInstruction]) -> Option<String> {
     if pins.is_empty() {
         return None;
     }
     let line = |pin: &PinnedInstruction| format!("- {}", pin.text.replace('\n', "\n  "));
     let mut section = String::from(
-        "## Pinned instructions\nThe user gave these instructions; they are quoted verbatim. \
+        "The user gave these instructions; they are quoted verbatim. \
          Follow them until the user changes them.",
     );
     if in_project {

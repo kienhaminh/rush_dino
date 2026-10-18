@@ -388,6 +388,12 @@ impl Tool for DelegateToAgentTool {
             .iter()
             .map(|d| d.name.clone())
             .collect();
+        let pins = crate::pinned_instructions::PinnedInstructions::new(
+            self.conversation.pool().clone(),
+            self.config.pinned_instructions_max_chars,
+        )
+        .brief(project.as_deref())
+        .await;
         let mut messages = crate::agent_run_prompt::agent_run_messages(
             epoch.require_agent_prompt(agent_name)?,
             &agent_workspace,
@@ -404,6 +410,7 @@ impl Tool for DelegateToAgentTool {
                         .as_ref()
                         .map(|_| epoch.snapshot.layers.project_context.clone()),
                 ),
+                (crate::pinned_instructions::TITLE, pins),
             ],
         );
 
