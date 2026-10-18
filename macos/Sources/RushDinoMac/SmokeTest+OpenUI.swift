@@ -59,10 +59,10 @@ func openUIPanelRendererRoundTrip() async throws {
     NSApp.activate(ignoringOtherApps: true)
     defer { window.close() }
 
-    try await openUISmokeWait(timeout: 12) {
+    try await smokeWait("OpenUI smoke: timed out while waiting for the renderer", timeout: 12) {
         panelSession.ready || panelSession.rendererFailed
     }
-    guard let hostedWebView = openUISmokeFindWebView(in: window.contentView) else {
+    guard let hostedWebView = smokeFindWebView(in: window.contentView) else {
         throw APIError(message: "OpenUI smoke: WKWebView was not mounted")
     }
     guard panelSession.ready else {
@@ -83,7 +83,7 @@ func openUIPanelRendererRoundTrip() async throws {
         })()
         """)
     do {
-        try await openUISmokeWait(timeout: 8) {
+        try await smokeWait("OpenUI smoke: timed out while waiting for the renderer", timeout: 8) {
             server.savedState?.filter == "open" && panelSession.state.filter == "open"
         }
     } catch {
@@ -91,7 +91,7 @@ func openUIPanelRendererRoundTrip() async throws {
     }
 
     _ = try await hostedWebView.evaluateJavaScript("document.querySelector('.panel-open-button')?.click()")
-    try await openUISmokeWait(timeout: 8) { actionResponse != nil }
+    try await smokeWait("OpenUI smoke: timed out while waiting for the renderer", timeout: 8) { actionResponse != nil }
     await actionTask?.value
     guard acceptedAction == "tasks:smoke-task",
           actionResponse == PanelActionResponse(kind: "openEntity", entityType: .task, entityId: "smoke-task"),
@@ -100,29 +100,6 @@ func openUIPanelRendererRoundTrip() async throws {
     }
     let artifactURL = try writeOpenUISmokeArtifact(panel: panel, server: server, assetURL: assetURL)
     print("smoke: native WKWebView rendered the panel, saved an interaction, and admitted one signed action; artifact \(artifactURL.path)")
-}
-
-@MainActor
-private func openUISmokeWait(
-    timeout: TimeInterval,
-    until predicate: @MainActor () -> Bool
-) async throws {
-    let deadline = Date().addingTimeInterval(timeout)
-    while Date() < deadline {
-        if predicate() { return }
-        try await Task.sleep(for: .milliseconds(20))
-    }
-    throw APIError(message: "OpenUI smoke: timed out while waiting for the renderer")
-}
-
-@MainActor
-private func openUISmokeFindWebView(in view: NSView?) -> WKWebView? {
-    guard let view else { return nil }
-    if let webView = view as? WKWebView { return webView }
-    for child in view.subviews {
-        if let webView = openUISmokeFindWebView(in: child) { return webView }
-    }
-    return nil
 }
 
 private struct OpenUISmokeManifest: Decodable, Encodable {

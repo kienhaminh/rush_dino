@@ -21,6 +21,10 @@ public enum StudioRevisionStatus: String, Codable, Sendable {
     }
 }
 
+public enum StudioDecision: String, Sendable {
+    case approve, reject
+}
+
 public struct StudioSummary: Decodable, Identifiable, Equatable, Sendable {
     public let id: String
     public let name: String
