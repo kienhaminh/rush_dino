@@ -242,7 +242,6 @@ async fn a_poll_that_lands_after_its_close_does_not_reopen_the_page() {
 async fn a_closed_page_stays_closed_only_in_its_own_session() {
     let gate = gate();
     gate.poll("conv", "page");
-    gate.poll("other", "page");
     gate.close("conv", "page");
     gate.poll("other", "page");
     assert!(gate.is_open("other"), "the same host id elsewhere still polls");
