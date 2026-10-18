@@ -213,7 +213,9 @@ test("an action from before hiding that arrives after a restore never runs", asy
   await settle();
   expect(runs).toBe(1);
   expect(sdk.results()).toEqual([
-    expect.objectContaining({ params: expect.objectContaining({ callId: "new" }) }),
+    expect.objectContaining({
+      params: expect.objectContaining({ callId: "new" }),
+    }),
   ]);
 });
 
@@ -240,5 +242,24 @@ test("an action still running when the page hides sends no result", async () => 
   finish(1);
   fail(new Error("The Studio was hidden before the host answered."));
   await settle();
+  expect(sdk.results()).toHaveLength(0);
+});
+
+test("an action that arrives while the page is hidden never runs", async () => {
+  const sdk = load();
+  const opened = sdk.posted[0].id;
+  let runs = 0;
+  sdk.studio.actions.handle("addNote", () => (runs += 1));
+  sdk.fire("pagehide");
+  for (const stamp of [opened, undefined])
+    sdk.fromHost({
+      rushdinoStudio: 1,
+      event: "action",
+      data: { callId: `c-${stamp}`, name: "addNote", input: {}, opened: stamp },
+    });
+  sdk.fire("pageshow", { persisted: true });
+  sdk.runTimers();
+  await settle();
+  expect(runs).toBe(0);
   expect(sdk.results()).toHaveLength(0);
 });
