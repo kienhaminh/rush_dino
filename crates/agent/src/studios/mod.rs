@@ -177,17 +177,18 @@ impl StudioStore {
     }
 
     /// Settles files left aside by a delete that stopped before its commit or
-    /// its cleanup. The caller holds the write lock: a Studio whose row still
-    /// exists gets its files back, otherwise they move to a trash directory
+    /// its cleanup. The caller holds the write lock: a live Studio, whose row
+    /// exists or whose delete has not committed, gets its files back if its
+    /// directory is missing; otherwise they move to a trash directory
     /// that no later delete reuses. The caller removes the returned trash
     /// after releasing the lock.
-    async fn settle_aside(&self, id: &str, row_exists: bool) -> Result<Option<PathBuf>> {
+    async fn settle_aside(&self, id: &str, live: bool) -> Result<Option<PathBuf>> {
         let aside = self.deleted_dir(id);
         if !aside.exists() {
             return Ok(None);
         }
         let dir = self.studio_dir(id);
-        if row_exists && !dir.exists() {
+        if live && !dir.exists() {
             tokio::fs::rename(&aside, &dir).await?;
             return Ok(None);
         }
@@ -604,10 +605,7 @@ impl StudioStore {
         if deleted == 0 {
             return Err(not_found(id));
         }
-        // An earlier delete of this id may have left its files aside. Until
-        // this delete commits the row still counts as live, so files missing
-        // from the Studio directory come back and move aside again below; a
-        // rollback then leaves them recoverable.
+        // Live until this delete commits, so a rollback keeps files recoverable.
         let trash = self.settle_aside(id, true).await?;
         let dir = self.studio_dir(id);
         if dir.exists() {
