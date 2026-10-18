@@ -111,11 +111,17 @@ struct AgentTurnView: View {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(turn.segments) { segment in
                     if case .text(let message) = segment {
+                        let inlinePanel = message.panel.flatMap { panel in
+                            panel.supportsNativeRenderer && !message.id.isEmpty && store?.api != nil ? panel : nil
+                        }
+                        let text = inlinePanel.map { $0.explanation(in: message.content) } ?? message.content
                         VStack(alignment: .leading, spacing: 6) {
-                            MarkdownText(source: message.content, bodySize: Theme.body)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            if let panel = message.panel, let store, let conversationID {
-                                OpenUIPanelButton(
+                            if !text.isEmpty {
+                                MarkdownText(source: text, bodySize: Theme.body)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            if let panel = inlinePanel, let store, let conversationID {
+                                OpenUIInlinePanel(
                                     store: store,
                                     conversationID: conversationID,
                                     messageID: message.id,

@@ -467,7 +467,7 @@ def main():
             def openui():
                 ready("/chat")
                 panels.send_panel_prompt(page, "valid", 1)
-                frame = panels.open_panel(page, 0)
+                frame = panels.show_panel(page, 0, output, [])
                 expect(frame.get_by_role("table")).to_be_visible(timeout=15000)
                 light_panel_color = frame.locator("body").evaluate("el => getComputedStyle(el).backgroundColor")
                 initial_sort = frame.get_by_label("Sort Projects", exact=True).input_value()
@@ -475,11 +475,10 @@ def main():
                 frame.get_by_role("checkbox", name="I reviewed this snapshot", exact=True).check()
                 meta = panels.panel_metadata(page, "root = Panel")
                 panels.wait_panel_values(page, meta, {"filter": "active", "sort": initial_sort, "reviewed": True}, output, [])
-                panels.close_panel(page)
                 ready("/settings")
                 page.get_by_role("button", name="Dark", exact=True).click()
                 ready("/chat")
-                frame = panels.open_panel(page, 0)
+                frame = panels.show_panel(page, 0, output, [])
                 expect(frame.get_by_role("table")).to_be_visible(timeout=15000)
                 expect(frame.get_by_label("Filter Projects by status", exact=True)).to_have_value("active")
                 expect(frame.get_by_role("checkbox", name="I reviewed this snapshot", exact=True)).to_be_checked()
@@ -489,14 +488,13 @@ def main():
                 layout(page)
                 iframe = page.locator('iframe[title="Interactive snapshot"]').element_handle().content_frame()
                 assert iframe.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth"), "OpenUI panel has horizontal page overflow"
-                for close in page.get_by_role("button", name="Close", exact=True).all():
-                    in_viewport(close)
+                assert page.locator(panels.PANEL).first.evaluate("el => el.getBoundingClientRect().right <= window.innerWidth"), "Inline OpenUI panel is wider than the viewport"
                 capture("mobile-openui-dark")
                 frame.get_by_role("button", name="Open " + project["name"], exact=True).click()
                 expect(page).to_have_url(base + "/#/projects/" + project["id"])
                 expect(page.get_by_role("heading", name=project["name"], exact=True)).to_be_visible()
                 capture("mobile-project-after-openui-action-dark")
-                return {"stateSurvivedThemeAndReopen": True, "projectActionNavigated": True, "mobileCloseControlsReachable": True}
+                return {"stateSurvivedThemeAndReopen": True, "projectActionNavigated": True, "mobileInlinePanelFits": True}
             check("production-openui-theme-and-action", openui)
 
             report["browser"] = browser.version
