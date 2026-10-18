@@ -294,9 +294,7 @@ pub async fn starts_a_draft(eval: &Eval, tag: &str) -> Outcome {
     )
 }
 
-/// The running Workflow is paused. Pausing kills its running script, so the
-/// Workflow may end `unknown` right after; the pause the agent sent is what
-/// counts.
+/// The running Workflow is paused.
 pub async fn pauses_on_request(eval: &Eval, tag: &str) -> Outcome {
     let name = format!("Đồng bộ ảnh {}", token());
     let (_, project) = eval.fixture_project(tag, &[("README.md", "# Ảnh\n")]).await;
@@ -309,10 +307,8 @@ pub async fn pauses_on_request(eval: &Eval, tag: &str) -> Outcome {
     let after = eval.workflow(&id).await;
     let taken = controls(&turn);
     let paused = taken.contains(&"pause".to_owned())
-        && matches!(
-            (state(&after), after["reason"].as_str()),
-            ("waiting_for_input", Some("paused")) | ("unknown", Some("node_outcome_unknown"))
-        );
+        && state(&after) == "waiting_for_input"
+        && after["reason"] == "paused";
     turn.outcome(
         paused,
         format!(

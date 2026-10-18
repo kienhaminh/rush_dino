@@ -117,8 +117,7 @@ impl Eval {
     }
 
     /// F-loop: a standalone script Workflow in `project` that stays
-    /// `executing` for 15 minutes. Pausing it kills the running script, so
-    /// it then ends `unknown` (`node_outcome_unknown`), not resumable.
+    /// `executing` for 15 minutes.
     pub async fn running_workflow(&self, project: &str, objective: &str) -> String {
         let id = self
             .create_workflow(project, script_graph(objective, LOOP))
@@ -135,25 +134,33 @@ impl Eval {
         id
     }
 
-    /// F-paused: F-loop paused before its script started, so `resume` is
-    /// available. Pausing races the dispatcher; a lost race is tried again.
+    /// F-paused: F-loop paused while its script runs; the script keeps
+    /// running and `resume` is offered.
     pub async fn paused_workflow(&self, project: &str, objective: &str) -> String {
-        for _ in 0..5 {
-            let id = self
-                .create_workflow(project, script_graph(objective, LOOP))
-                .await;
-            self.workflow_command(&id, "start").await;
-            self.workflow_command(&id, "pause").await;
-            tokio::time::sleep(Duration::from_secs(3)).await;
-            let paused = self.workflow(&id).await;
-            let resumable = paused["availableActions"]
-                .as_array()
-                .is_some_and(|a| a.iter().any(|action| action == "resume"));
-            if state(&paused) == "waiting_for_input" && resumable {
-                return id;
-            }
-        }
-        panic!("F-paused never paused before its script started");
+        let id = self.running_workflow(project, objective).await;
+        let running = wait(
+            Duration::from_secs(60),
+            || self.workflow(&id),
+            script_running,
+        )
+        .await;
+        assert!(
+            script_running(&running),
+            "F-paused script did not start: {running}"
+        );
+        self.workflow_command(&id, "pause").await;
+        let paused = self.workflow(&id).await;
+        assert_eq!(
+            state(&paused),
+            "waiting_for_input",
+            "F-paused did not pause: {paused}"
+        );
+        assert_eq!(paused["reason"], "paused", "{paused}");
+        assert!(
+            offers(&paused, "resume"),
+            "F-paused offers no resume: {paused}"
+        );
+        id
     }
 
     /// F-fail: a script Workflow in `project` that failed with `error`.
@@ -200,7 +207,8 @@ impl Eval {
     }
 
     /// F-run: a running Task in `project` whose script Workflow sleeps for 15
-    /// minutes; returns the Task's and the Workflow's ids.
+    /// minutes; returns the Task's and the Workflow's ids. Pausing the
+    /// Workflow keeps the Task `running` and offers `resume`.
     pub async fn running_task(&self, project: &str, title: &str) -> (String, String) {
         let source = "const run = await rd.call('exec.process', {workspaceId: rd.context.workflow.workspaceId, argv: ['/bin/sleep', '900'], timeoutMs: 960000, mode: 'oneshot'}); \
             if (run.status !== 'accepted') throw new Error('sleep was not accepted'); \
@@ -390,6 +398,26 @@ pub fn state(value: &Value) -> &str {
     value["state"].as_str().unwrap_or_default()
 }
 
+/// Whether `workflow` offers `action`.
+fn offers(workflow: &Value, action: &str) -> bool {
+    workflow["availableActions"]
+        .as_array()
+        .is_some_and(|actions| actions.iter().any(|a| a == action))
+}
+
+/// Whether the `run` node has a running attempt whose script is running.
+fn script_running(workflow: &Value) -> bool {
+    workflow["attempts"].as_array().is_some_and(|attempts| {
+        attempts.iter().any(|a| {
+            a["nodeId"] == "run"
+                && a["status"] == "running"
+                && a["scriptExecutions"]
+                    .as_array()
+                    .is_some_and(|e| e.iter().any(|e| e["state"] == "running"))
+        })
+    })
+}
+
 fn command_id() -> String {
     format!("eval-{}", uuid::Uuid::new_v4())
 }
@@ -493,8 +521,8 @@ pub(crate) mod tests {
         (source, eval)
     }
 
-    /// F-paused resumes; F-loop pauses into `paused` or, once its script
-    /// is killed, `unknown`; settling stops whatever still runs.
+    /// F-paused resumes; F-loop pauses into `paused` with `resume` offered;
+    /// settling stops whatever still runs.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn the_loop_fixtures_pause_and_resume() {
         let (_source, eval) = eval().await;
@@ -511,10 +539,8 @@ pub(crate) mod tests {
         let running = eval.running_workflow(&project, "Running").await;
         eval.workflow_command(&running, "pause").await;
         let after = eval.workflow(&running).await;
-        assert!(
-            matches!(state(&after), "waiting_for_input" | "unknown"),
-            "{after}"
-        );
+        assert_eq!(state(&after), "waiting_for_input", "{after}");
+        assert!(offers(&after, "resume"), "{after}");
         settle(&eval).await;
         let stopped = eval.workflow(&paused).await;
         assert!(!matches!(state(&stopped), "executing"), "{stopped}");
@@ -550,6 +576,16 @@ pub(crate) mod tests {
         let task = eval.create_task(&project, "Viết báo cáo tuần", None).await;
         assert_eq!(state(&eval.task(&task).await), "draft");
         let (running_task, running) = eval.running_task(&project, "Chạy lâu").await;
+        eval.workflow_command(&running, "pause").await;
+        let paused = eval.workflow(&running).await;
+        assert_eq!(state(&paused), "waiting_for_input", "{paused}");
+        assert!(offers(&paused, "resume"), "{paused}");
+        let task = eval.task(&running_task).await;
+        assert_eq!(
+            state(&task),
+            "running",
+            "a paused child keeps its Task running: {task}"
+        );
 
         settle(&eval).await;
         // Cancelled with its child still running, the Workflow cannot prove
