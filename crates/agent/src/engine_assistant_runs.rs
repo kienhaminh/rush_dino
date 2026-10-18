@@ -52,20 +52,6 @@ impl PendingAssistantRuns {
         let admitted = runtime.start_admitted_run(&run_id, &conversation_id).await;
         if admitted.is_err() {
             self.take(&run_id).await;
-            // An unadmitted run is failed, except a Project synthesis: it stays
-            // queued for the next dispatch pass.
-            let synthesis = runtime
-                .get_run(&run_id)
-                .await
-                .is_ok_and(|run| run.source.as_deref() == Some("project_synthesis"));
-            if !synthesis {
-                if let Err(error) = runtime
-                    .mark_failed(&run_id, "The run could not enter its conversation lane.")
-                    .await
-                {
-                    tracing::debug!(run_id = %run_id, %error, "failed to fail an unadmitted run");
-                }
-            }
         }
         admitted
     }
@@ -423,7 +409,7 @@ impl crate::engine::AgentEngine {
                 .get_run(&run_id)
                 .await
                 .ok()
-                .is_some_and(|run| run.source.as_deref() == Some("project_synthesis"));
+                .is_some_and(|run| run.is_project_synthesis());
             let autonomous = job.task_id.is_some()
                 || internal
                 || conversation

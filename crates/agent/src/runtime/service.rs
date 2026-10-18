@@ -236,6 +236,16 @@ impl AgentRuntime {
                         lanes.remove(&lane_id);
                     }
                 }
+                // Outside a lane, a run is failed, except a Project synthesis:
+                // it stays queued for the next dispatch pass.
+                if !run.is_project_synthesis() {
+                    if let Err(error) = self
+                        .mark_failed(run_id, "The run could not enter its conversation lane.")
+                        .await
+                    {
+                        tracing::debug!(run_id = %run_id, %error, "failed to fail an unadmitted run");
+                    }
+                }
                 return Err(error);
             }
         };
