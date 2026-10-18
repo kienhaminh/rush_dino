@@ -70,8 +70,9 @@ function ApprovalBanner({
           ))}
         </ul>
         <p>
-          The studio keeps running revision {studio.activeRevision ?? "none"}{" "}
-          until you decide.
+          {studio.activeRevision
+            ? `The studio keeps running revision ${studio.activeRevision} until you decide.`
+            : "The studio stays closed until you decide."}
         </p>
         <ErrorNotice error={decide.error} />
         <div className="flex flex-wrap gap-2">

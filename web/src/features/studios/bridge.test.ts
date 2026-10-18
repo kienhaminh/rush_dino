@@ -4,6 +4,7 @@ import {
   parseBridgeRequest,
   permissionFor,
   reply,
+  storageKeyProblem,
 } from "./bridge";
 
 const request = (id: number, method: string, params: unknown) => ({
@@ -80,6 +81,13 @@ describe("studio bridge requests", () => {
     expect(permissionFor("agent.send")).toBe("agent");
     expect(permissionFor("state.publish")).toBeNull();
     expect(permissionFor("bridge.ready")).toBeNull();
+  });
+
+  test("storage keys are one safe segment", () => {
+    for (const key of ["song", "a.b_c-1", "x".repeat(128)])
+      expect(storageKeyProblem(key)).toBeNull();
+    for (const key of ["", ".hidden", "../escape", "a/b", "x".repeat(129)])
+      expect(storageKeyProblem(key)).toContain("Storage key");
   });
 
   test("replies carry the request id", () => {

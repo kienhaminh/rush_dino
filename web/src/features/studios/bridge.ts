@@ -104,6 +104,15 @@ export function parseBridgeRequest(
   } as BridgeRequest;
 }
 
+const STORAGE_KEY = /^(?!\.)[A-Za-z0-9._-]{1,128}$/;
+
+/** Why `key` is not a storage key, or null; the server applies the same rule. */
+export function storageKeyProblem(key: string): string | null {
+  return STORAGE_KEY.test(key)
+    ? null
+    : `Storage key "${key.slice(0, 40)}" must be 1 to 128 letters, digits, ".", "_" or "-", not starting with ".".`;
+}
+
 export function permissionFor(
   method: BridgeMethod,
 ): "storage" | "agent" | null {

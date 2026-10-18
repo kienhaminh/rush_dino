@@ -13,6 +13,7 @@ import {
   parseBridgeRequest,
   permissionFor,
   reply,
+  storageKeyProblem,
   type BridgeRequest,
 } from "./bridge";
 
@@ -102,6 +103,10 @@ export function useStudioBridge({
       const needed = permissionFor(request.method);
       if (needed && !permissions[needed])
         throw new Error(`This Studio has no ${needed} permission.`);
+      if ("key" in request.params) {
+        const problem = storageKeyProblem(request.params.key);
+        if (problem) throw new Error(problem);
+      }
       switch (request.method) {
         case "bridge.ready":
           ready.current = true;
@@ -234,7 +239,12 @@ export function useStudioBridge({
     for (const message of messages) {
       if (seenMessages.current.has(message.id)) continue;
       seenMessages.current.add(message.id);
-      if (permissions.agent && ready.current && message.role === "assistant")
+      if (
+        permissions.agent &&
+        ready.current &&
+        message.role === "assistant" &&
+        message.content.trim()
+      )
         post(
           event("agent.message", {
             id: message.id,
