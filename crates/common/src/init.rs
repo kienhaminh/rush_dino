@@ -67,6 +67,7 @@ pub fn ensure_rushdino_dir_at(home: &Path) -> Result<()> {
         "memory",
         "memory/daily",
         "agents",
+        "studios",
     ] {
         fs::create_dir_all(home.join(dir))?;
     }
