@@ -269,6 +269,10 @@ final class AppStore {
 
     @ObservationIgnored private var backend: BackendProcess?
     @ObservationIgnored var api: APIClient?
+    /// Replies already reported as displayed this launch.
+    @ObservationIgnored var reportedSeenMessageIDs: Set<String> = []
+    /// The 👍/👎 the operator gave each reply this launch, by message id.
+    var responseRatings: [String: ResponseRating] = [:]
     @ObservationIgnored private(set) var socket: ChatSocket?
     @ObservationIgnored private var conversationSocketRequestID = UUID()
     @ObservationIgnored private var conversationListPollingTask: Task<Void, Never>?
