@@ -81,6 +81,7 @@ mod reasoning_persistence;
 mod runtime_clock;
 mod selected_skills;
 mod service_metrics;
+mod session_reset;
 mod shell_unfenced;
 mod starter_team;
 mod studio_bridge;
