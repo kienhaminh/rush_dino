@@ -46,7 +46,7 @@ pub(super) async fn stage(call: &Invocation<'_>) -> Result<Stage, CommandError> 
          JOIN workflow_attempts a ON a.attempt_id = b.attempt_id AND a.work_id = b.work_id \
          JOIN work_project_context p ON p.work_id = w.work_id \
          WHERE b.task_id = ? AND b.project_id = ? AND p.project_id = b.project_id \
-           AND w.state = 'executing' AND w.reason <> 'deleted' \
+           AND w.state IN ('executing','waiting_for_input') AND w.reason <> 'deleted' \
            AND a.status = 'running' AND b.state = 'running'",
     )
     .bind(&task.task_id)

@@ -126,6 +126,14 @@ impl OrchestrationService {
                     }
                 }
                 Some("executing" | "queued") => return Ok(true),
+                // A paused child holds the Task where it is until it resumes.
+                Some("waiting_for_input")
+                    if child["reason"]
+                        .as_str()
+                        .is_some_and(super::workflow_store::graph::is_paused_reason) =>
+                {
+                    return Ok(true)
+                }
                 _ => {
                     return Err(AppError::Conflict(
                         "Workflow execution needs review before continuing.".into(),
