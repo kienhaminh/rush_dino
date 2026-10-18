@@ -8,7 +8,7 @@ use rushdino_common::Result;
 
 use crate::runtime::types::{
     RunDetail, RunEventRecord, RunKind, RunListFilter, RunOriginMetadata, RunPolicySnapshot,
-    RunSnapshot, RunState,
+    RunSnapshot, RunState, PROJECT_SYNTHESIS_SOURCE,
 };
 
 #[derive(Debug, Clone)]
@@ -79,9 +79,10 @@ impl RunStore {
         // Collect IDs of non-terminal runs before the batch update (for event insertion).
         let stale_ids: Vec<String> = sqlx::query(
             "SELECT id FROM runtime_runs WHERE state NOT IN ('completed', 'failed', 'aborted') \
-             AND created_at < ?1 AND COALESCE(source,'') != 'project_synthesis' AND NOT EXISTS (SELECT 1 FROM project_requests p WHERE p.run_id=runtime_runs.id) LIMIT 500",
+             AND created_at < ?1 AND COALESCE(source,'') != ?2 AND NOT EXISTS (SELECT 1 FROM project_requests p WHERE p.run_id=runtime_runs.id) LIMIT 500",
         )
         .bind(booted_at)
+        .bind(PROJECT_SYNTHESIS_SOURCE)
         .fetch_all(self.pool.as_ref())
         .await?
         .into_iter()
@@ -103,11 +104,12 @@ impl RunStore {
                 completed_at = ?1,
                 updated_at   = ?1
             WHERE state NOT IN ('completed', 'failed', 'aborted') AND created_at < ?2
-              AND COALESCE(source,'') != 'project_synthesis' AND NOT EXISTS (SELECT 1 FROM project_requests p WHERE p.run_id=runtime_runs.id)
+              AND COALESCE(source,'') != ?3 AND NOT EXISTS (SELECT 1 FROM project_requests p WHERE p.run_id=runtime_runs.id)
             "#,
         )
         .bind(&now)
         .bind(booted_at)
+        .bind(PROJECT_SYNTHESIS_SOURCE)
         .execute(self.pool.as_ref())
         .await?;
 
@@ -423,11 +425,12 @@ impl RunStore {
     pub async fn delete_by_conversation_id(&self, conversation_id: &str) -> Result<Vec<String>> {
         Ok(sqlx::query_scalar(
             "DELETE FROM runtime_runs WHERE conversation_id = ?1 \
-             AND NOT (COALESCE(source, '') = 'project_synthesis' \
+             AND NOT (COALESCE(source, '') = ?2 \
                       AND state NOT IN ('completed','failed','aborted')) \
              RETURNING id",
         )
         .bind(conversation_id)
+        .bind(PROJECT_SYNTHESIS_SOURCE)
         .fetch_all(self.pool.as_ref())
         .await?)
     }
