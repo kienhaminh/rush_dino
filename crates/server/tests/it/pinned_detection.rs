@@ -13,6 +13,8 @@
 //! - Jev judging an older instruction after a newer one, or after the user edited the pin,
 //!   lets the older win the key;
 //! - a pin from a Project follow-up is timed after the follow-up was stored, not when sent;
+//! - a manual pin is timed when Jev named its attribute, so it takes the key from a pin the
+//!   user sent after it;
 //! - an instruction sent to a Project is pinned globally, or one said in Main lands in a
 //!   Project;
 //! - a pin loses the conversation and user message it came from;
@@ -348,6 +350,30 @@ async fn explicit_instructions_in_follow_ups_become_pins_in_their_scope() {
     assert_eq!(
         pins(api, "scope=global").await,
         [pin(edited, "response language", None)]
+    );
+
+    // A manual pin counts as given when the user sent it, not when Jev named its
+    // attribute: a pin sent with its attribute meanwhile is newer and keeps the key.
+    let classified = "Answer me in Vietnamese, SLOWLY classified.";
+    let meanwhile = "Answer me in English, always.";
+    tokio::join!(
+        api.post("/api/pinned-instructions", json!({"text": classified})),
+        async {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            api.post(
+                "/api/pinned-instructions",
+                json!({"text": meanwhile, "attribute": "response language"}),
+            )
+            .await
+        }
+    );
+    assert!(
+        superseded(classified).await,
+        "the older manual pin took the key"
+    );
+    assert_eq!(
+        pins(api, "scope=global").await,
+        [pin(meanwhile, "response language", None)]
     );
 
     let all = api.get("/api/pinned-instructions?scope=all").await;

@@ -98,6 +98,7 @@ pub async fn create(
     principal: Option<Extension<AuthenticatedOperator>>,
     Json(request): Json<CreateRequest>,
 ) -> std::result::Result<Json<PinnedInstruction>, PilotApiError> {
+    let sent_at = chrono::Utc::now();
     state.orchestration.owner(principal)?;
     if let Some(project) = &request.project_id {
         let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM projects WHERE id=?)")
@@ -126,6 +127,7 @@ pub async fn create(
                 project_id: request.project_id,
                 text: request.text,
                 attribute,
+                instructed_at: Some(sent_at),
                 ..NewPin::default()
             })
             .await?,
