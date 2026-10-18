@@ -102,3 +102,20 @@ fn a_relative_path_lists_its_names() {
         .unwrap();
     assert_eq!(root.relative("a/./b.md").unwrap().parts(), ["a", "b.md"]);
 }
+
+#[test]
+fn an_unreadable_base_folder_is_an_io_error() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_dir, base) = base();
+    let locked = base.join("locked");
+    std::fs::create_dir(&locked).unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read_dir(&locked).is_ok() {
+        // Root reads any folder.
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        return;
+    }
+    let opened = WorkspaceRoot::open_below(&locked, &["a"], true);
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(matches!(opened, Err(FsError::Io(_))), "{:?}", opened.err());
+}
