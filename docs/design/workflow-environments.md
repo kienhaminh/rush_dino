@@ -1,6 +1,6 @@
 # Môi trường chạy thử cho từng Workflow run
 
-Ngày: 2026-10-18. Trạng thái: **đề xuất thiết kế, đã chốt hướng chính (xem cuối tài liệu)**. Đợt 0 (spike) và đợt 1 (runtime) đã triển khai: `rushdino env` và `/api/environments` tạo worktree có branch, lưu Environment trong bảng `workflow_environments`, chạy setup dưới shell fence và chạy service như launch `service` của Supervisor (`Network::HttpsAndLoopback`, không deadline, mỗi service một domain), dọn service mồ côi khi server khởi động lại, và định tuyến `*.localhost` qua listener web (`shared`) hoặc proxy riêng cổng 28849 (`dedicated`). Environment chạy service bằng Supervisor bất kể `commands.process.enabled`, nên cần macOS 26 trên Apple silicon và `rushdino-supervisor` đã ký. Giới hạn còn lại nằm trong [tech-debt](../tech-debt.md#runnable-environments).
+Ngày: 2026-10-18. Trạng thái: **đề xuất thiết kế, đã chốt hướng chính (xem cuối tài liệu)**. Đợt 0 (spike) và đợt 1 (runtime) đã triển khai: `rushdino env` và `/api/environments` tạo worktree có branch, lưu Environment trong bảng `workflow_environments`, chạy setup dưới shell fence và chạy service như launch `service` của Supervisor (`Network::HttpsAndLoopback`, không deadline, mỗi service một domain), dọn service mồ côi khi server khởi động lại, và định tuyến `*.localhost` qua listener web (`shared`) hoặc proxy riêng cổng 28849 (`dedicated`). Environment chạy service bằng Supervisor bất kể `commands.process.enabled`, nên cần macOS 26 trên Apple silicon và `rushdino-supervisor` đã ký. Đợt 2 (Workflow) đã triển khai: graph v3 có hàm `environment.create|probe|release` và session làm việc trong worktree theo environment ID (thư mục Project đóng với shell của nó); v4 có scope lệnh `environment.*` (`environment.read` cho validator, `environment.manage` cho script) và `coding_agent.run` nhận `environmentId` cùng biến `RUSHDINO_ENV_*`; repo RushDino có `.rushdino/environment.toml` của chính nó; template Delivery của Software Factory tạo Environment thay vì tự `git worktree add`. Giới hạn còn lại nằm trong [tech-debt](../tech-debt.md#runnable-environments).
 
 Mục tiêu: khi giao một yêu cầu, ngoài diff/PR, người dùng nhận được một **bản
 prototype chạy độc lập** — mở URL, bấm thử bằng tay, rồi quyết định nhận, sửa
@@ -256,9 +256,18 @@ không có commit, mất danh tính git.
 ### 9. Hợp đồng với agent và validator
 
 - Script nhận `RUSHDINO_ENV_ID`, `RUSHDINO_ENV_URL`, `RUSHDINO_ENV_WORKSPACE`.
-- `coding_agent.run` chạy với `cwd` = worktree của Environment.
+  Đã làm: setup, service và phiên `coding_agent.run` có `environmentId` nhận các
+  biến này.
+- `coding_agent.run` chạy với `cwd` = worktree của Environment. Đã làm cho v4
+  (`environmentId`, loại trừ với `workspaceId`); v3 truyền environment ID qua
+  edge vào input của node `agent_session`.
 - Validator được gọi HTTP tới URL của Environment, chạy smoke test, chụp ảnh
   bằng trình duyệt headless; ảnh/log thành artifact gắn `candidate_commit`.
+  Đã làm phần gọi HTTP: lệnh và hàm `environment.probe` gọi service chính qua
+  loopback của server (không mở loopback cho domain `exec`), trả status, body có
+  giới hạn và `stale` khi HEAD khác `candidate_commit`. Chưa có ảnh và artifact.
+- Một Workflow hoặc Task chỉ dùng được Environment mà nó tạo; node tạo lại
+  (retry) dùng lại Environment của chính node đó.
 - Workflow validator coi "Environment `ready` + smoke test đạt trên đúng
   candidate" là một tiêu chí bàn giao khi Task yêu cầu prototype.
 
@@ -284,7 +293,7 @@ nhật [schema.md](../schema.md).
 | --- | --- | --- |
 | 0 — Spike | Worktree có branch + một service loopback + URL `*.localhost`, gọi tay qua CLI | Một repo web mẫu chạy được bằng URL; dừng/dọn sạch process và worktree |
 | 1 — Runtime | Bảng Environment, service launch trong Supervisor, cấp port, proxy, reconcile khi restart, GC | Restart server không để lại process mồ côi; hai Environment song song không đụng port |
-| 2 — Workflow | Capability `environment.*`, `coding_agent.run` nhận env ID, biến `RUSHDINO_ENV_*`, validator gọi URL | Template Delivery của factory tạo Environment thay vì tự tạo worktree bằng instructions |
+| 2 — Workflow (đã xong 2026-10-18) | Capability `environment.*`, `coding_agent.run` nhận env ID, biến `RUSHDINO_ENV_*`, validator gọi URL | Template Delivery của factory tạo Environment thay vì tự tạo worktree bằng instructions |
 | 3 — Dữ liệu | `sqlite-copy`, `postgres-template`, seed | Prototype không đọc/ghi DB thật; teardown xóa DB |
 | 4 — UI | Thẻ Prototype, bàn giao PR/merge/bỏ | Người dùng thử, chọn bàn giao mà không mở terminal |
 | 5 — Mở rộng | Container/Apple `container`, branch Supabase/Neon, tailscale publish, cache setup | Theo nhu cầu |

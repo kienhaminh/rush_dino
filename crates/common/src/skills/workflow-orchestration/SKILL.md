@@ -30,7 +30,13 @@ validator must also pass all Workflow and Task criteria before completion.
    version at start. Start the returned draft with its current version.
 4. Scripts use `input`, `rd.call(command, arguments)`, `rd.emit` and `return` JSON.
    `coding_agent.run` opens a supported local coding-agent session; `exec.process`
-   executes programs in the bound Project. Trusted context is available through
+   executes programs in the bound Project. `environment.create` makes a runnable
+   environment of the Project (a worktree and branch running the services of its
+   `.rushdino/environment.toml`); `environment.get`, `environment.probe` (HTTP to
+   its primary service, with `stale` when commits landed after the services
+   started) and `environment.release` take its `environmentId`, and
+   `coding_agent.run` takes `environmentId` instead of `workspaceId` to work in its
+   worktree. Validators may get and probe, not create or release. Trusted context is available through
    `rd.context.workflow`, including the original Task. Use typed object schemas
    and graph edges for dataflow. An adaptive script may return
    `continuation: {graph: <schemaVersion 4 graph>, reason: string}`.
@@ -74,7 +80,7 @@ In a Project, a Workflow that delivers any criterion of an approved Spec binds i
 
 Version 3 keeps the version 2 node fields and adds `arguments`, `inputSchema`, `outputSchema`, graph `input`/`inputSchema`, and explicit `edges`. Use `inputs: []` and `outputs: []` for new typed nodes. Each edge has `from`, `to`, and `mappings` containing `fromPointer`/`toPointer` JSON Pointers. The reserved producer `__input` supplies graph input. `dependsOn` must match incoming node edges (exclude `__input`). Input mappings overlay static `arguments`; duplicate/overlapping destinations are rejected. A producer must return one valid JSON value, and failed schema validation prevents downstream execution.
 
-Schemas require `type` and support `properties`, `required`, `items`, `additionalProperties`, `enum`, `const`, `minimum`, `maximum`, and min/max length, item and property counts. Unsupported keywords such as `$ref`, `oneOf` and `pattern` are rejected. Keep contracts small and explicit. Function nodes require empty `instructions`, a registered `function` and no `agentId`. Registered functions are `json.identity` (returns input), `library.read` (`path`, optional `root`, returns `path`/`root`/`content`, UTF-8 up to 32 KiB), and `library.search` (`query`, optional `limit` from 1 to 20, returns `hits`). Library functions require a bound Project.
+Schemas require `type` and support `properties`, `required`, `items`, `additionalProperties`, `enum`, `const`, `minimum`, `maximum`, and min/max length, item and property counts. Unsupported keywords such as `$ref`, `oneOf` and `pattern` are rejected. Keep contracts small and explicit. Function nodes require empty `instructions`, a registered `function` and no `agentId`. Registered functions are `json.identity` (returns input), `library.read` (`path`, optional `root`, returns `path`/`root`/`content`, UTF-8 up to 32 KiB), `library.search` (`query`, optional `limit` from 1 to 20, returns `hits`), and the runnable-environment functions `environment.create` (optional `folderId`, `base`, `proxy`; returns `id`, `state`, `url`, `directUrl`, `worktree`, `branch`, `baseCommit`, `candidateCommit`), `environment.probe` (`environment: {id}`, optional `path`; returns `status`, `body`, `stale`) and `environment.release` (`environment: {id}`, optional `ttlHours` from 1 to 720, default 72). Library and environment functions require a bound Project. An `agent_session` whose input has `environment: {id}` works in that environment's worktree, with the Project folders closed to its shell; map the ID with an edge from `/id` to `/environment/id` and give the node `arguments: {"environment": {}}`. A Workflow or Task may use only environments it created.
 
 For repeated work, first inspect `template_list` and `template_get`. Save with `template_save`, a `name`, `expectedVersion: 0` for creation (current version for updates), version 3 `graph` and `inputSchema`. Versions are immutable. Instantiate and start with `template_run`, `templateId`, a fixed `version` and validated `input`; the result gives the new Workflow ID. Templates are scoped to the caller's Project or Main context. Do not recreate agent definitions for each run.
 

@@ -25,16 +25,22 @@ Gaps we shipped with on purpose. Each entry says what is missing, why it matters
 
 ## Runnable environments
 
-`rushdino env` and `/api/environments` are phases 0 and 1 of [workflow environments](design/workflow-environments.md).
+`rushdino env`, `/api/environments` and the Workflow `environment.*` functions and commands are phases 0 to 2 of [workflow environments](design/workflow-environments.md).
 
 - **Reads stay open in service domains.** Services run as Supervisor service launches with `Network::HttpsAndLoopback` and writes confined to the worktree, the temp directories and the home caches, but they read the whole disk except the runtime home, like `bash`. Closing reads needs per-toolchain read roots (Homebrew, `~/.bun`, Xcode) that a deny-default domain would grant.
 - **Setup is not supervised.** `[setup] run` commands still run in the server under the shell fence. A crash during setup leaves their process groups running; the restarted server marks the environment `failed` but does not reap them.
 - **Service logs stop at 64 MiB per launch.** The drainer discards output past the bound without stopping the service; there is no rotation.
-- **The kill switch does not stop environment services**, and there is no TTL or idle stop. Stop or remove them with `rushdino env`.
+- **The kill switch does not stop environment services.** It refuses `environment.create` and `environment.release` commands, but running services keep running; stop or remove them with `rushdino env`.
+- **Only released environments expire.** `environment.release` sets `expires_at` and the collector removes the environment after it; an environment whose Workflow failed before releasing it, or one created by hand, stays until someone removes it. There is no idle stop.
+- **A server restart stops ready environments.** Startup recovery reaps services a crash left running and marks the environment `stopped`, so a Workflow node or session that needs it ready fails until someone runs `rushdino env start`.
+- **Workflows cannot restart an environment.** Services start at the base commit and do not rebuild on commit, so `environment.probe` reports `stale` once the candidate moves; the Delivery template states that in the PR rather than restarting.
+- **Probes are not evidence artifacts.** `environment.probe` returns status and up to a bounded body; there are no screenshots or logs attached to `candidate_commit` as the design describes.
+- **Project search walks environment worktrees.** The `glob` and `grep` tools skip `.git`, `node_modules` and `target` but not `.rushdino/worktrees`, so a search in the Project folder also returns every environment's copy of the files.
+- **`env rm` leaves the Supervisor idling.** Removing an environment deletes its Supervisor home, but the Supervisor process lives until its 60-second idle exit.
 - **Automatic ports can race.** The server picks a free port and releases it before the service binds; another process can take it in between, and the service then fails readiness.
 - **The dedicated proxy is best effort.** If `environments.proxy_port` (28849) is taken the server only logs a warning; `dedicated` environments are then reachable on their direct ports only.
 - **Unbuilt declaration sections are refused.** `[data]` other than `none`, `[teardown]`, `[setup] cache_key` and `copy_from_source` return a validation error until implemented.
-- **Nothing routes agents into the worktree yet.** Workflows and `coding_agent.run` still use project folders; `writable_folder` would refuse `.rushdino/worktrees` under the home until it admits environment worktrees by ID.
+- **v3 has no `coding_agent.run` with an environment.** v3 sessions work in an environment through its ID in their input; `environmentId` on `coding_agent.run` is a v4 command argument only.
 
 ## Model selection (ADR 0019)
 
