@@ -8,6 +8,8 @@
 //!   scope (a Project pin replacing a global one, or one Project's pin another's);
 //! - a pin on a new attribute is refused instead of registering the attribute;
 //! - an edit or removal is not applied, or a superseded or removed pin can still be edited;
+//! - an attribute edit onto an occupied key (named by an alias) leaves the pin there active,
+//!   or displaces a pin of another scope;
 //! - an unsigned request lists, creates, edits or removes pins;
 //! - blank text, text over the budget or an unknown Project is accepted.
 //!
@@ -219,11 +221,49 @@ async fn the_user_manages_pins_and_newer_pins_supersede() {
         let status = request.send().await.expect("unsigned request").status();
         assert_eq!(status, StatusCode::UNAUTHORIZED);
     }
+    let unsigned_after = api.get(PINS).await;
+    assert_eq!(active(&unsigned_after).len(), 3, "{unsigned_after}");
+
+    // Moving a pin onto an occupied key, named by an alias, displaces the pin there and
+    // nothing in another scope.
+    let moved = api
+        .send(
+            Method::PATCH,
+            &format!("{PINS}/{}", id(&fresh)),
+            json!({"attribute": "Tabs or Spaces"}),
+        )
+        .await;
+    assert_eq!(moved["attribute"], "code indentation", "{moved}");
+    assert_eq!(moved["text"], "Sign every email Kien.", "{moved}");
     let last = api.get(PINS).await;
-    assert_eq!(active(&last).len(), 3, "{last}");
+    assert_eq!(
+        active(&last),
+        [
+            (
+                "Atlas uses spaces.".to_owned(),
+                Some(atlas.clone()),
+                "code indentation".to_owned()
+            ),
+            (
+                "Sign every email Kien.".to_owned(),
+                None,
+                "code indentation".to_owned()
+            ),
+        ],
+        "{last}"
+    );
+    let (status, body) = api
+        .call(
+            Method::PATCH,
+            &format!("{PINS}/{}", id(&spaces)),
+            Some(json!({"text": "Use two spaces."})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "the displaced pin: {body}");
 
     write_artifact(
         "pinned_instructions.json",
-        &json!({"listed": listed, "afterEdit": after, "refused": refused, "final": last}),
+        &json!({"listed": listed, "afterEdit": after, "refused": refused,
+                "moved": moved, "final": last}),
     );
 }
