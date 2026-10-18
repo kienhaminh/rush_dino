@@ -57,7 +57,7 @@ Gaps we shipped with on purpose. Each entry says what is missing, why it matters
 
 ## Studios (ADR 0035)
 
-- **Runs in a Project-bound Studio session skip PM and team selection.** `admit_assistant_run` admits source `studio` conversations directly in Project scope, so they get the Project's tools and profile but not ADR 0026 teammates. Route them through the Project's PM once a Studio session can carry a mission.
+- **Teammates reached through the inbox lose the Studio.** Main and teammates it delegates to synchronously keep `studio_action` because the Studio session is their root chat, but `inbox_dispatcher.rs` runs an asynchronous inbox turn with `root_chat: None`, so a teammate messaged that way cannot reach the Studio. Carry the root chat on the inbox message.
 - **Bridge file writes record no document version.** `files.write` replaces Project files atomically, but the Library has no document-version table yet (ADR 0011), so an app's write cannot be reverted from RushDino. Record a version per write once that table exists.
 - **The macOS app does not show `projectFiles`.** `StudioPermissions` in `macos/Sources/RushDinoCore/StudioModels.swift` ignores the key, so the native approval card omits Project file access. Add it with the macOS bridge.
 - **Action calls reach the page by polling.** The open page claims calls every second; a page that vanishes without saying so (killed tab) counts as open for 75 seconds, because background tabs only run timers about once a minute. Move delivery to the runtime WebSocket when the web app subscribes to it.

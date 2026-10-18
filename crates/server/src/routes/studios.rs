@@ -386,10 +386,11 @@ pub async fn send_message(
     } else {
         crate::ws::resolve_run_overrides(&state, None, None, None).await?
     };
-    let (run, _result) = engine
-        .submit_http_run_with_overrides(&conversation, &conversation, message, overrides)
-        .await?;
-    Ok(Json(run))
+    Ok(Json(
+        engine
+            .submit_studio_message(&session, message, overrides)
+            .await?,
+    ))
 }
 
 /// What an app may return to an agent from one action call.

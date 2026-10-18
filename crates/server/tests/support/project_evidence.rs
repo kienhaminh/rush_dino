@@ -68,22 +68,45 @@ pub fn nonempty_string(value: &Value, field: &str) -> String {
 }
 
 pub async fn wait_for_project_results(api: &Signed, run_ids: &[String]) -> Value {
+    let ids: Vec<String> = run_ids
+        .iter()
+        .map(|run_id| format!("project-result-{run_id}"))
+        .collect();
+    let main = wait_for_messages(api, "desktop", &ids, || {}).await;
+    let messages = main["messages"].as_array().expect("Main messages");
+    for id in &ids {
+        assert!(
+            messages
+                .iter()
+                .any(|message| message["id"] == id.as_str() && message["role"] == "assistant"),
+            "{id} is not Main's reply: {main}"
+        );
+    }
+    main
+}
+
+/// Waits up to 10 seconds until every message in `ids` is in `conversation`
+/// and returns the conversation; `poke` runs before each new poll.
+pub async fn wait_for_messages(
+    api: &Signed,
+    conversation: &str,
+    ids: &[String],
+    poke: impl Fn(),
+) -> Value {
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         loop {
-            let main = api.get("/api/conversations/desktop").await;
-            let messages = main["messages"].as_array().expect("Main messages");
-            let delivered = run_ids.iter().all(|run_id| {
-                messages.iter().any(|message| {
-                    message["id"] == format!("project-result-{run_id}")
-                        && message["role"] == "assistant"
-                })
-            });
-            if delivered {
-                return main;
+            let found = api.get(&format!("/api/conversations/{conversation}")).await;
+            let messages = found["messages"].as_array().expect("messages");
+            if ids
+                .iter()
+                .all(|id| messages.iter().any(|message| message["id"] == id.as_str()))
+            {
+                return found;
             }
+            poke();
             tokio::time::sleep(std::time::Duration::from_millis(25)).await;
         }
     })
     .await
-    .expect("Project result receipt published after terminal run")
+    .unwrap_or_else(|_| panic!("{ids:?} never reached {conversation}"))
 }

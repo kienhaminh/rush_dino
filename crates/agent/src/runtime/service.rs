@@ -112,6 +112,22 @@ impl AgentRuntime {
         self.store.reconcile_incomplete_runs(booted_at).await
     }
 
+    /// A runtime over a migrated in-memory database, with its pool.
+    #[cfg(test)]
+    pub(crate) async fn in_memory() -> (Self, Arc<SqlitePool>) {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("connect runtime test sqlite");
+        rushdino_common::db::run_migrations(&pool)
+            .await
+            .expect("run migrations");
+        let pool = Arc::new(pool);
+        (Self::new(pool.clone()), pool)
+    }
+
+    #[cfg(test)]
     pub async fn submit_assistant_run(
         &self,
         session_id: &str,
@@ -137,14 +153,28 @@ impl AgentRuntime {
         .await
     }
 
-    pub async fn submit_assistant_run_with_origin(
+    #[cfg(test)]
+    async fn submit_assistant_run_with_origin(
         &self,
         p: AssistantRunParams<'_>,
     ) -> Result<(RunSnapshot, bool)> {
         let run_id = Uuid::new_v4().to_string();
         let conversation_id = p.conversation_id.to_owned();
-        self.store.insert_run(assistant_record(&run_id, p)).await?;
+        self.insert_assistant_run(&run_id, p).await?;
         self.start_admitted_run(&run_id, &conversation_id).await
+    }
+
+    /// Writes a queued assistant run; it enters the conversation lane only
+    /// through `start_admitted_run`.
+    pub async fn insert_assistant_run(
+        &self,
+        run_id: &str,
+        p: AssistantRunParams<'_>,
+    ) -> Result<()> {
+        self.store
+            .insert_run(assistant_record(run_id, p))
+            .await
+            .map(|_| ())
     }
 
     /// Writes a queued assistant run on the caller's connection; it enters
@@ -162,16 +192,19 @@ impl AgentRuntime {
         run_id: &str,
         conversation_id: &str,
     ) -> Result<(RunSnapshot, bool)> {
+        // Lane changes and their run rows move together under the lanes lock,
+        // so a session reset never lands between them.
+        let mut lanes = self.lanes.lock().await;
         let run = self.store.get_run(run_id).await?;
         let lane_id = if run.source.as_deref() == Some("command_task") {
             format!("command-task:{run_id}")
         } else {
             conversation_id.to_owned()
         };
-        let (start_now, queue_position) = self.enqueue_run(&lane_id, run_id).await;
+        let (start_now, queue_position) = enqueue_run(&mut lanes, &lane_id, run_id);
         let next = if start_now {
             self.mark_running(run_id, "Run entered active execution.")
-                .await?
+                .await
         } else {
             self.store
                 .patch_run(
@@ -186,8 +219,37 @@ impl AgentRuntime {
                         ..RunPatch::default()
                     },
                 )
-                .await?
+                .await
         };
+        let next = match next {
+            Ok(next) => next,
+            Err(error) => {
+                // Nothing else moved the lane while the lock was held, so the
+                // admission is undone exactly.
+                if let Some(lane) = lanes.get_mut(&lane_id) {
+                    if start_now {
+                        lane.active_run_id = None;
+                    } else {
+                        lane.queue.retain(|id| id != run_id);
+                    }
+                    if lane.queue.is_empty() && lane.active_run_id.is_none() {
+                        lanes.remove(&lane_id);
+                    }
+                }
+                // Outside a lane, a run is failed, except a Project synthesis:
+                // it stays queued for the next dispatch pass.
+                if !run.is_project_synthesis() {
+                    if let Err(error) = self
+                        .mark_failed(run_id, "The run could not enter its conversation lane.")
+                        .await
+                    {
+                        tracing::debug!(run_id = %run_id, %error, "failed to fail an unadmitted run");
+                    }
+                }
+                return Err(error);
+            }
+        };
+        drop(lanes);
         self.notify_run(run_id).await;
         Ok((next, start_now))
     }
@@ -416,7 +478,27 @@ impl AgentRuntime {
     }
 
     pub async fn finish_assistant_run(&self, run_id: &str) -> Result<Option<String>> {
-        let current = self.store.get_run(run_id).await?;
+        let current = match self.store.get_run(run_id).await {
+            Ok(current) => current,
+            Err(error) if row_missing(&error) => {
+                // A session reset deleted the run as it finished; the lane it
+                // holds must still move on.
+                let lane_id = {
+                    let lanes = self.lanes.lock().await;
+                    lanes
+                        .iter()
+                        .find(|(_, lane)| lane.active_run_id.as_deref() == Some(run_id))
+                        .map(|(lane_id, _)| lane_id.clone())
+                };
+                let next_run = match lane_id {
+                    Some(lane_id) => self.advance_lane(&lane_id, run_id).await?,
+                    None => None,
+                };
+                self.notify_run(run_id).await;
+                return Ok(next_run);
+            }
+            Err(error) => return Err(error),
+        };
         let Some(conversation_id) = current.conversation_id.as_deref() else {
             self.notify_run(run_id).await;
             return Ok(None);
@@ -583,8 +665,37 @@ impl AgentRuntime {
             .await
     }
 
-    pub async fn delete_session_runs(&self, conversation_id: &str) -> Result<()> {
-        self.store.delete_by_conversation_id(conversation_id).await
+    /// Deletes the runs a session reset clears and takes them out of the
+    /// conversation queue. Returns the ids it took out of the queue: their
+    /// held jobs are the caller's to drop. The active run keeps its worker,
+    /// which moves the lane on when it ends.
+    pub async fn delete_session_runs(&self, conversation_id: &str) -> Result<Vec<String>> {
+        let (deleted, dequeued) = {
+            let mut lanes = self.lanes.lock().await;
+            let deleted = self
+                .store
+                .delete_by_conversation_id(conversation_id)
+                .await?;
+            let mut dequeued = Vec::new();
+            if let Some(lane) = lanes.get_mut(conversation_id) {
+                lane.queue.retain(|id| {
+                    let gone = deleted.contains(id);
+                    if gone {
+                        dequeued.push(id.clone());
+                    }
+                    !gone
+                });
+                if lane.queue.is_empty() && lane.active_run_id.is_none() {
+                    lanes.remove(conversation_id);
+                }
+            }
+            self.renumber_queue(&lanes, conversation_id).await?;
+            (deleted, dequeued)
+        };
+        for run_id in &deleted {
+            self.notify_run(run_id).await;
+        }
+        Ok(dequeued)
     }
 
     pub async fn counts(&self) -> Result<RunCounts> {
@@ -632,88 +743,76 @@ impl AgentRuntime {
             })
     }
 
-    async fn enqueue_run(&self, conversation_id: &str, run_id: &str) -> (bool, usize) {
-        let mut lanes = self.lanes.lock().await;
-        let lane = lanes
-            .entry(conversation_id.to_owned())
-            .or_insert_with(ConversationLane::new);
-        if lane.active_run_id.is_none() {
-            lane.active_run_id = Some(run_id.to_owned());
-            return (true, 0);
-        }
-
-        lane.queue.push_back(run_id.to_owned());
-        (false, lane.queue.len())
-    }
-
     async fn advance_lane(
         &self,
         conversation_id: &str,
         completed_run_id: &str,
     ) -> Result<Option<String>> {
-        let next_run = {
-            let mut lanes = self.lanes.lock().await;
+        let mut lanes = self.lanes.lock().await;
+        let mut completed_run_id = completed_run_id.to_owned();
+        loop {
             let Some(lane) = lanes.get_mut(conversation_id) else {
                 return Ok(None);
             };
-
-            if lane.active_run_id.as_deref() == Some(completed_run_id) {
+            if lane.active_run_id.as_deref() == Some(completed_run_id.as_str()) {
                 lane.active_run_id = None;
             }
-
             let next_run = lane.queue.pop_front();
             if let Some(next_run_id) = next_run.clone() {
                 lane.active_run_id = Some(next_run_id);
             } else if lane.active_run_id.is_none() {
                 lanes.remove(conversation_id);
             }
-            next_run
-        };
 
-        self.renumber_queue(conversation_id).await?;
+            self.renumber_queue(&lanes, conversation_id).await?;
 
-        if let Some(next_run_id) = next_run.clone() {
-            self.mark_running(
-                &next_run_id,
-                "Run dequeued and started after the previous item finished.",
-            )
-            .await?;
+            let Some(next_run_id) = next_run else {
+                return Ok(None);
+            };
+            match self
+                .mark_running(
+                    &next_run_id,
+                    "Run dequeued and started after the previous item finished.",
+                )
+                .await
+            {
+                Ok(_) => return Ok(Some(next_run_id)),
+                // The queued run's row is gone; pass over it.
+                Err(error) if row_missing(&error) => completed_run_id = next_run_id,
+                Err(error) => return Err(error),
+            }
         }
-
-        Ok(next_run)
     }
 
     async fn remove_queued_run(&self, conversation_id: &str, run_id: &str) -> Result<bool> {
-        let removed = {
-            let mut lanes = self.lanes.lock().await;
-            let Some(lane) = lanes.get_mut(conversation_id) else {
-                return Ok(false);
-            };
-            let before = lane.queue.len();
-            lane.queue.retain(|candidate| candidate != run_id);
-            let removed = before != lane.queue.len();
-            if lane.queue.is_empty() && lane.active_run_id.is_none() {
-                lanes.remove(conversation_id);
-            }
-            removed
+        let mut lanes = self.lanes.lock().await;
+        let Some(lane) = lanes.get_mut(conversation_id) else {
+            return Ok(false);
         };
+        let before = lane.queue.len();
+        lane.queue.retain(|candidate| candidate != run_id);
+        let removed = before != lane.queue.len();
+        if lane.queue.is_empty() && lane.active_run_id.is_none() {
+            lanes.remove(conversation_id);
+        }
         if removed {
-            self.renumber_queue(conversation_id).await?;
+            self.renumber_queue(&lanes, conversation_id).await?;
         }
         Ok(removed)
     }
 
-    async fn renumber_queue(&self, conversation_id: &str) -> Result<()> {
-        let queue = {
-            let lanes = self.lanes.lock().await;
-            lanes
-                .get(conversation_id)
-                .map(|lane| lane.queue.iter().cloned().collect::<Vec<_>>())
-                .unwrap_or_default()
+    /// Writes queue positions; the caller holds the lanes lock.
+    async fn renumber_queue(
+        &self,
+        lanes: &HashMap<String, ConversationLane>,
+        conversation_id: &str,
+    ) -> Result<()> {
+        let Some(lane) = lanes.get(conversation_id) else {
+            return Ok(());
         };
-
-        for (index, run_id) in queue.iter().enumerate() {
-            self.store
+        for (index, run_id) in lane.queue.iter().enumerate() {
+            let patched = self
+                .store
                 .patch_run(
                     run_id,
                     RunPatch {
@@ -721,10 +820,14 @@ impl AgentRuntime {
                         ..RunPatch::default()
                     },
                 )
-                .await?;
-            self.notify_run(run_id).await;
+                .await;
+            match patched {
+                // A run whose row is gone is passed over when its turn comes.
+                Err(error) if row_missing(&error) => continue,
+                Err(error) => return Err(error),
+                Ok(_) => self.notify_run(run_id).await,
+            }
         }
-
         Ok(())
     }
 
@@ -741,6 +844,26 @@ impl AgentRuntime {
             waiter.notify_waiters();
         }
     }
+}
+
+fn enqueue_run(
+    lanes: &mut HashMap<String, ConversationLane>,
+    conversation_id: &str,
+    run_id: &str,
+) -> (bool, usize) {
+    let lane = lanes
+        .entry(conversation_id.to_owned())
+        .or_insert_with(ConversationLane::new);
+    if lane.active_run_id.is_none() {
+        lane.active_run_id = Some(run_id.to_owned());
+        return (true, 0);
+    }
+    lane.queue.push_back(run_id.to_owned());
+    (false, lane.queue.len())
+}
+
+fn row_missing(error: &rushdino_common::AppError) -> bool {
+    matches!(error, rushdino_common::AppError::Db(error) if matches!(**error, sqlx::Error::RowNotFound))
 }
 
 pub use crate::runtime::store::NewRunRecord;

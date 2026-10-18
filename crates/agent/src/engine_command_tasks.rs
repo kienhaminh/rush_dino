@@ -64,14 +64,7 @@ impl crate::engine::AgentEngine {
             completion_tx: None,
             task_id: Some(task_id.to_owned()),
         };
-        self.pending_assistant_runs.hold(job).await;
-        let (snapshot, start_now) = self
-            .runtime
-            .start_admitted_run(run_id, conversation_id)
-            .await?;
-        if start_now {
-            self.launch_held_run(run_id).await;
-        }
+        let (snapshot, _) = self.admit_held_run(job).await?;
         Ok(snapshot)
     }
 

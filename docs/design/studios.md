@@ -109,10 +109,23 @@ agent sửa code thành revision mới.
   (`ſpecs` là `specs`). Ghi chưa tạo document version vì Library chưa có bảng đó (ADR 0011).
 - **Studio session**: bảng `studio_sessions`, một conversation (`source =
   'studio'`) cho mỗi Studio + Project hoặc Studio không gắn Project. State
-  publish tối đa 16 KiB, lưu trên session. Run trong session gắn Project chạy
-  thẳng trong scope Project, chưa qua PM/team (xem [tech debt](../tech-debt.md)).
+  publish tối đa 16 KiB, lưu trên session. Session không gắn Project chạy
+  message thành Run trong lane của chính nó. Session gắn Project gửi message
+  thành Project request (ADR 0026): Main điều phối trong session
+  `project-main-<projectId>` (dùng chung với request từ Main chat của Project đó)
+  và chọn teammate; Studio session là root chat, nên Main, teammate được
+  delegate đồng bộ, câu hỏi và kết quả tổng hợp đều về session. Session không
+  nhận lời xác nhận "Main is coordinating…", nên app nghe đúng một câu trả lời
+  cho mỗi message. Mỗi session chỉ có một request mở, tới khi câu trả lời được
+  giao (biên nhận `project_result_messages`, còn nguyên sau khi reset session);
+  message thứ hai bị từ chối `409`. Trong lúc đó `activeRun` của conversation
+  là run của Main, theo cùng điều kiện. Lane của Main dùng chung cho mọi nguồn
+  nên không chứa câu trả lời đã giao cho session; Main nhận thêm tối đa 10 lượt
+  gần nhất của Studio session (mỗi lượt cắt ở 2.000 ký tự) trong ngữ cảnh. Chỉ route Studio tạo được request này: `/api/runs` và WS
+  không admit Run hay Project request vào session gắn Project.
 - **Studio action**: tool `studio_action` (`list`, `call`) chỉ chạy trong Studio
-  session. `call` chỉ nhận action có trong manifest đang chạy. Mỗi trang đang
+  session, kể cả khi session là root chat của Run (Project Main và teammate).
+  `call` chỉ nhận action có trong manifest đang chạy. Mỗi trang đang
   mở poll mỗi giây với host id riêng (`?host=`) và claim lời gọi chưa ai nhận;
   hai tab cùng Studio và Project dùng chung session. Trang rời session (unmount,
   đổi Project) hoặc bị ẩn (`pagehide`, gửi bằng `fetch` keepalive) thì báo
@@ -232,7 +245,7 @@ render cuối do agent chạy ffmpeg trên host qua `sessionTools: ["bash"]`.
 | `storage.get/set/list` | `storage` | Chỉ trong `data/` của Studio, 8 MiB mỗi Studio |
 | `files.list/read` | `projectFiles` | Managed folder của Project gắn với session; văn bản UTF-8, 1 MiB |
 | `files.write(path, text, {baseDigest}?)` | `projectFiles: "readwrite"` | Atomic; `baseDigest` cũ → 409; Spec đã duyệt và `uploads/` chỉ đọc |
-| `agent.send(text)` | `agent` | Admit một Run bình thường trong Studio session; tối đa 8000 ký tự |
+| `agent.send(text)` | `agent` | Admit một Run trong Studio session, hoặc Project request qua Main nếu session gắn Project; tối đa 8000 ký tự |
 | `agent.onMessage` | `agent` | Nhận các tin trả lời có nội dung của agent (chưa có tiến trình) |
 | `state.publish(summary)` | luôn có | Bản tóm tắt có giới hạn, agent đọc được |
 | `actions.handle(name, fn)` | khai báo trong `actions` | Agent gọi qua tool `studio_action`; kết quả tối đa 64 KiB |
