@@ -45,24 +45,108 @@ fn normalizes_network_domains() {
 fn widening_is_any_domain_outside_the_approved_set() {
     let approved = Permissions {
         network: vec!["a.example.com".into(), "b.example.com".into()],
+        ..Permissions::default()
     };
     assert!(Permissions::default().within(&approved));
     assert!(Permissions {
-        network: vec!["b.example.com".into()]
+        network: vec!["b.example.com".into()],
+        ..Permissions::default()
     }
     .within(&approved));
     assert!(!Permissions {
-        network: vec!["c.example.com".into()]
+        network: vec!["c.example.com".into()],
+        ..Permissions::default()
     }
     .within(&approved));
     assert_eq!(
         approved
             .union(&Permissions {
-                network: vec!["c.example.com".into(), "a.example.com".into()]
+                network: vec!["c.example.com".into(), "a.example.com".into()],
+                ..Permissions::default()
             })
             .network,
         vec!["a.example.com", "b.example.com", "c.example.com"]
     );
+}
+
+#[test]
+fn bridge_permissions_default_off_and_widen_when_asked() {
+    let parsed = manifest(
+        r#"{"schema":1,"name":"A","entry":"index.html","permissions":{"storage":true,"agent":true}}"#,
+    )
+    .unwrap();
+    assert!(parsed.permissions.storage);
+    assert!(parsed.permissions.agent);
+
+    let none = Permissions::default();
+    assert!(!none.storage && !none.agent);
+    let storage = Permissions {
+        storage: true,
+        ..Permissions::default()
+    };
+    let agent = Permissions {
+        agent: true,
+        ..Permissions::default()
+    };
+    assert!(!storage.within(&none), "storage widens");
+    assert!(!agent.within(&storage), "agent widens");
+    assert!(none.within(&storage), "dropping storage narrows");
+    let both = storage.union(&agent);
+    assert!(both.storage && both.agent);
+    assert!(storage.within(&both) && agent.within(&both));
+}
+
+#[test]
+fn approved_sets_stored_before_bridge_fields_still_parse() {
+    let stored: Permissions = serde_json::from_str(r#"{"network":["a.example.com"]}"#).unwrap();
+    assert!(!stored.storage && !stored.agent);
+    let empty: Permissions = serde_json::from_str("{}").unwrap();
+    assert_eq!(empty, Permissions::default());
+}
+
+#[test]
+fn accepts_declared_actions() {
+    let parsed = manifest(
+        r#"{"schema":1,"name":"A","entry":"index.html","actions":[
+            {"name":"addTrack","description":"Add a track","input":{"type":"object","properties":{"name":{"type":"string"}}}},
+            {"name":"clear"}
+        ]}"#,
+    )
+    .unwrap();
+    assert_eq!(parsed.actions.len(), 2);
+    assert_eq!(parsed.actions[0].name, "addTrack");
+    assert_eq!(
+        parsed.actions[0].description.as_deref(),
+        Some("Add a track")
+    );
+    assert_eq!(parsed.actions[0].input["type"], "object");
+    assert_eq!(
+        parsed.actions[1].input,
+        serde_json::json!({"type": "object"})
+    );
+    assert!(parsed.action("clear").is_some());
+    assert!(parsed.action("missing").is_none());
+}
+
+#[test]
+fn rejects_malformed_actions() {
+    let many: Vec<String> = (0..41).map(|i| format!(r#"{{"name":"a{i}"}}"#)).collect();
+    let many = format!(
+        r#"{{"schema":1,"name":"A","entry":"index.html","actions":[{}]}}"#,
+        many.join(",")
+    );
+    for json in [
+        r#"{"schema":1,"name":"A","entry":"index.html","actions":[{"name":""}]}"#,
+        r#"{"schema":1,"name":"A","entry":"index.html","actions":[{"name":"add track"}]}"#,
+        r#"{"schema":1,"name":"A","entry":"index.html","actions":[{"name":"1add"}]}"#,
+        r#"{"schema":1,"name":"A","entry":"index.html","actions":[{"name":"a"},{"name":"a"}]}"#,
+        r#"{"schema":1,"name":"A","entry":"index.html","actions":[{"name":"a","run":"x"}]}"#,
+        r#"{"schema":1,"name":"A","entry":"index.html","actions":[{"name":"a","input":{"type":"string"}}]}"#,
+        r#"{"schema":1,"name":"A","entry":"index.html","actions":[{"name":"a","input":3}]}"#,
+        &many,
+    ] {
+        assert!(manifest(json).is_err(), "{json} should be refused");
+    }
 }
 
 #[test]
@@ -79,6 +163,7 @@ fn policy_is_sandboxed_and_offline_without_network() {
 fn policy_admits_only_approved_domains() {
     let policy = Permissions {
         network: vec!["cdn.jsdelivr.net".into()],
+        ..Permissions::default()
     }
     .content_security_policy();
     assert!(policy.contains("connect-src https://cdn.jsdelivr.net;"));

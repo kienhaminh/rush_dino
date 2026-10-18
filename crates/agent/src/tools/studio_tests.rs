@@ -140,3 +140,50 @@ async fn operator_actions_and_bad_input_are_refused() {
         assert!(tool.execute(args.clone()).await.is_err(), "{args}");
     }
 }
+
+#[tokio::test]
+async fn bridge_permissions_also_wait_for_the_operator() {
+    let (_home, tool) = tool().await;
+    call(
+        &tool,
+        json!({"action": "publish", "studio": "music", "files": {
+            "studio.json": manifest(&[]),
+            "index.html": "x",
+        }}),
+    )
+    .await;
+    let widened = call(
+        &tool,
+        json!({"action": "publish", "studio": "music", "files": {
+            "studio.json": json!({
+                "schema": 1,
+                "name": "Music studio",
+                "entry": "index.html",
+                "permissions": {"storage": true, "agent": true},
+                "actions": [{"name": "addTrack"}],
+            }).to_string(),
+        }}),
+    )
+    .await;
+    assert_eq!(widened["revision"]["status"], "awaiting_approval");
+    let note = widened["note"].as_str().unwrap();
+    assert!(note.contains("storage"), "{note}");
+    assert!(note.contains("agents"), "{note}");
+
+    let actions_only = call(
+        &tool,
+        json!({"action": "publish", "studio": "music", "files": {
+            "studio.json": json!({
+                "schema": 1,
+                "name": "Music studio",
+                "entry": "index.html",
+                "actions": [{"name": "addTrack"}],
+            }).to_string(),
+        }}),
+    )
+    .await;
+    assert_eq!(
+        actions_only["revision"]["status"], "ready",
+        "declaring actions needs no approval"
+    );
+}

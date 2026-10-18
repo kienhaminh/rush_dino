@@ -76,17 +76,33 @@ fn delete_arg(args: &Value) -> Result<Vec<String>> {
 fn publish_note(revision: &RevisionView) -> String {
     match revision.status.as_str() {
         "awaiting_approval" => format!(
-            "Revision {} asks for network access to {}. It is not live yet: ask the operator \
-             to approve it on the Studios page. The Studio keeps running its active revision \
-             until then.",
+            "Revision {} asks for {}. It is not live yet: ask the operator to approve it on \
+             the Studios page. The Studio keeps running its active revision until then.",
             revision.revision,
-            revision.permissions.network.join(", ")
+            asked_permissions(&revision.permissions)
         ),
         _ => format!(
             "Revision {} is live; an open Studio reloads with it.",
             revision.revision
         ),
     }
+}
+
+fn asked_permissions(permissions: &crate::studios::manifest::Permissions) -> String {
+    let mut asked = Vec::new();
+    if !permissions.network.is_empty() {
+        asked.push(format!(
+            "network access to {}",
+            permissions.network.join(", ")
+        ));
+    }
+    if permissions.storage {
+        asked.push("its own storage".to_owned());
+    }
+    if permissions.agent {
+        asked.push("sending messages to its session's agents".to_owned());
+    }
+    asked.join(", ")
 }
 
 #[async_trait]
