@@ -326,7 +326,10 @@ pub async fn response_scope(
 }
 
 /// The Project `conversation_id` is bound to; `None` for a global or missing conversation.
-async fn conversation_scope(pool: &SqlitePool, conversation_id: &str) -> Result<Option<String>> {
+pub(crate) async fn conversation_scope(
+    pool: &SqlitePool,
+    conversation_id: &str,
+) -> Result<Option<String>> {
     Ok(
         sqlx::query_scalar::<_, Option<String>>("SELECT project_id FROM conversations WHERE id=?")
             .bind(conversation_id)

@@ -118,6 +118,17 @@ instructions have a small budget of their own; a newer one on the same claim key
 supersedes the older. Dreaming may flag a conflict with one but never rephrases,
 merges or retires it; only the user can.
 
+Jev judges each follow-up the user sends after a reply. When it is an explicit
+instruction for later work, the user's own words (quoted third-party text
+removed) are pinned in the Project the message was sent to, or else the
+conversation's scope. The claim key is the scope, the subject (the user) and an
+attribute from the attribute registry, which maps aliases ("tabs or spaces") to
+one attribute; Jev picks it, and an instruction no attribute fits registers a new
+one named from its first words. Delivery takes whole pins, the Project's first,
+then global, newest first, until `prompt.pinned_instructions_max_chars` is
+spent; the Learning page marks pins left out. A Main turn whose Epoch froze
+other pins gets the current ones in its context message.
+
 Save sources before extraction; failed extraction remains retryable. Reprocessing
 the same source must not multiply evidence or usage. Explicit corrections become
 available to queries immediately.

@@ -165,7 +165,7 @@ The short-term Memory supplied for the current conversation scope, retained unti
 Periodic overnight or idle background pass, the only writer of derived Memory and Guidance items: it distills Observations, organizes Memory and its short-term or long-term classification, preserves evidence and history, and measures, retires or reverts its own changes (planned). A global dream owns global Memory and Guidance; each Project has its own dream that owns its Project Memory and Guidance and proposes Library changes.
 
 **Pinned instruction**:
-An explicit user instruction or correction that reaches briefs and Main's context verbatim without waiting for Dreaming, scoped to a Project or global; Dreaming never rephrases, merges or retires it (planned).
+An explicit user instruction or correction that reaches briefs and Main's context verbatim without waiting for Dreaming, scoped to a Project or global; a newer one on the same claim key supersedes it. Only the user edits or removes it; Dreaming never rephrases, merges or retires it.
 
 **Isolated Project**:
 A Project whose dream raises no Observations about the user to global Memory (planned).

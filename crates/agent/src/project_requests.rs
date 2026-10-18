@@ -29,6 +29,8 @@ pub fn project_main_session_id(project_id: &str) -> String {
 
 pub struct ProjectRequests {
     pub pool: Arc<SqlitePool>,
+    /// Bounds a pin taken from a message sent to a Project.
+    pub pinned_instructions_max_chars: usize,
     pub team: Arc<ProjectTeam>,
     pub runtime: Arc<AgentRuntime>,
     pub conversation: Arc<ConversationManager>,
@@ -461,12 +463,14 @@ impl ProjectRequests {
         crate::follow_up_signals::spawn(
             &self.pool,
             &self.jev,
+            self.pinned_instructions_max_chars,
             previous_reply,
             crate::follow_up_signals::Spoken {
                 conversation_id: origin,
                 message_id: &format!("project-user-{id}"),
                 text: task,
                 audience: crate::follow_up_signals::Audience::Private,
+                project: Some(project),
             },
         );
         let _ = self.broadcast.send(json!({"type":"conversation_activity","conversation_id":origin,"source":origin_source,"activity":"user_message"}));

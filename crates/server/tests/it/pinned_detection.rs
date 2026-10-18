@@ -1,0 +1,284 @@
+//! Jev pins the explicit instructions the user gives in a follow-up, in the scope where they
+//! were said, and a newer one on the same attribute supersedes the older (ADR 0035, #314).
+//!
+//! The server runs as a child process with `TYPESAFE_ENDPOINT` pointed at a mock Jev, which
+//! rates a follow-up as an instruction when it contains `FROM NOW ON`, and names the attribute
+//! an instruction about a language or about tabs sets.
+//!
+//! Failure scenarios this E2E guards:
+//! - an explicit instruction in a follow-up is never pinned, or is pinned reworded;
+//! - a one-off follow-up is pinned;
+//! - quoted third-party text is pinned as the user's words;
+//! - a newer instruction on the same attribute leaves the older one active;
+//! - an instruction sent to a Project is pinned globally, or one said in Main lands in a
+//!   Project;
+//! - a pin loses the conversation and user message it came from;
+//! - a follow-up of only quoted text asks Jev to name an attribute for nobody's words.
+//!
+//! Writes `$CARGO_TARGET_TMPDIR/pinned_detection.json`.
+use std::sync::{Arc, Mutex};
+
+use axum::{extract::State, routing::post, Json, Router};
+use rushdino_common::{
+    config::{AuthMethod, Provider, ProviderProfile},
+    AppConfig, CredentialsConfig,
+};
+use serde_json::{json, Value};
+
+use crate::support::{
+    server::{start_server_with_env, wait_until, write_artifact, ServerProcess},
+    signed::{OwnedServer, Signed},
+    tool_llm::{serve_llm, Llm},
+};
+
+const SECRET: &str = "pinned-detection-secret";
+const JEV_KEY: &str = "pinned-detection-key";
+
+type Seen = Arc<Mutex<Vec<Value>>>;
+
+/// The option key whose description starts with `attribute`, or `none`.
+fn option_for(criteria: &Value, attribute: &str) -> String {
+    criteria
+        .as_object()
+        .into_iter()
+        .flatten()
+        .find(|(_, description)| {
+            description
+                .as_str()
+                .is_some_and(|text| text.starts_with(&format!("{attribute}:")))
+        })
+        .map_or_else(|| "none".to_owned(), |(key, _)| key.clone())
+}
+
+async fn jev(State(seen): State<Seen>, Json(request): Json<Value>) -> Json<Value> {
+    seen.lock().unwrap().push(request.clone());
+    let questions = &request["questions"];
+    let follow_up = request["state"]["follow_up"].as_str().unwrap_or_default();
+    let answers = if questions["correction"].is_object() {
+        json!({"correction": {"type": "noul", "noul": 0.1}})
+    } else if questions["instruction"].is_object() {
+        let chance = if follow_up.contains("FROM NOW ON") {
+            0.9
+        } else {
+            0.05
+        };
+        json!({"instruction": {"type": "noul", "noul": chance}})
+    } else if questions["attribute"].is_object() {
+        let instruction = request["state"]["instruction"].as_str().unwrap_or_default();
+        let attribute = if instruction.contains("Vietnamese") || instruction.contains("English") {
+            "response language"
+        } else if instruction.contains("tabs") {
+            "code indentation"
+        } else {
+            "-"
+        };
+        let choice = option_for(&questions["attribute"]["criteria"], attribute);
+        json!({"attribute": {"type": "choice", "choice": choice}})
+    } else {
+        json!({})
+    };
+    Json(json!({"model": "jev-latest", "answers": answers,
+        "usage": {"input_tokens": 10, "output_tokens": 1}}))
+}
+
+/// How many times Jev was asked `question`.
+fn asked(seen: &Seen, question: &str) -> usize {
+    seen.lock()
+        .unwrap()
+        .iter()
+        .filter(|request| request["questions"][question].is_object())
+        .count()
+}
+
+struct Env {
+    server: ServerProcess,
+    seen: Seen,
+    _llm: (Llm, OwnedServer),
+    _jev: OwnedServer,
+}
+
+async fn start(home: &std::path::Path) -> Env {
+    let (llm, llm_server) = serve_llm().await;
+    let seen = Seen::default();
+    let jev_server = OwnedServer::start(
+        Router::new()
+            .route("/jev", post(jev))
+            .with_state(seen.clone()),
+    )
+    .await;
+    rushdino_common::init::ensure_rushdino_dir_at(home).expect("home");
+    let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
+    config.profiles = vec![ProviderProfile {
+        id: "recorded".to_owned(),
+        name: "recorded".to_owned(),
+        provider_kind: Provider::Ollama,
+        auth_method: AuthMethod::None,
+        default_model: "recorded".to_owned(),
+        base_url: Some(llm_server.base.clone()),
+    }];
+    config.security.hmac_auth_enabled = true;
+    config.knowledge_graph.enabled = false;
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .expect("free port")
+        .local_addr()
+        .expect("addr")
+        .port();
+    config.host = "127.0.0.1".to_owned();
+    config.port = port;
+    config
+        .save_to_path(&home.join("config.toml"))
+        .expect("save config");
+    CredentialsConfig {
+        api_secret: Some(SECRET.to_owned()),
+        typesafe_api_key: Some(JEV_KEY.to_owned()),
+        ..Default::default()
+    }
+    .save_to_path(&home.join("credentials.toml"))
+    .expect("save credentials");
+    let endpoint = format!("{}/jev", jev_server.base);
+    let server =
+        start_server_with_env(home, port, SECRET, &[("TYPESAFE_ENDPOINT", &endpoint)]).await;
+    Env {
+        server,
+        seen,
+        _llm: (llm, llm_server),
+        _jev: jev_server,
+    }
+}
+
+/// Sends `text` in Main, to `project` when given, and waits until Jev has judged it.
+async fn follow_up(env: &Env, text: &str, project: Option<&str>) {
+    let before = asked(&env.seen, "instruction");
+    let api = &env.server.api;
+    match project {
+        Some(project) => {
+            let ack = api
+                .turn_with("desktop", text, json!({"project_id": project}))
+                .await;
+            let run = ack["run_id"].as_str().expect("Project run id").to_owned();
+            let done = api
+                .get(&format!(
+                    "/api/runs/{run}/wait?timeoutMs=30000&requireTerminal=true"
+                ))
+                .await;
+            assert_eq!(done["state"], "completed", "{done}");
+        }
+        None => {
+            api.turn("desktop", text).await;
+        }
+    }
+    wait_until("Jev judges the follow-up", || async {
+        (asked(&env.seen, "instruction") > before).then_some(())
+    })
+    .await;
+    // The server limits WebSocket connects per second.
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+}
+
+/// `(text, attribute, projectId)` of each active pin in `query`'s scope, oldest first.
+async fn pins(api: &Signed, query: &str) -> Vec<(String, String, Option<String>)> {
+    listed(api, query)
+        .await
+        .iter()
+        .map(|pin| {
+            (
+                pin["text"].as_str().unwrap().to_owned(),
+                pin["attribute"].as_str().unwrap().to_owned(),
+                pin["projectId"].as_str().map(str::to_owned),
+            )
+        })
+        .collect()
+}
+
+async fn listed(api: &Signed, query: &str) -> Vec<Value> {
+    api.get(&format!("/api/pinned-instructions?{query}")).await["pins"]
+        .as_array()
+        .expect("pins")
+        .clone()
+}
+
+/// Waits until `query`'s scope holds at least `count` active pins and returns them.
+async fn pins_when(
+    api: &Signed,
+    query: &str,
+    count: usize,
+) -> Vec<(String, String, Option<String>)> {
+    wait_until("the pins", || async {
+        let pins = pins(api, query).await;
+        (pins.len() >= count).then_some(pins)
+    })
+    .await
+}
+
+fn pin(text: &str, attribute: &str, project: Option<&str>) -> (String, String, Option<String>) {
+    (
+        text.to_owned(),
+        attribute.to_owned(),
+        project.map(str::to_owned),
+    )
+}
+
+#[tokio::test]
+async fn explicit_instructions_in_follow_ups_become_pins_in_their_scope() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = start(home.path()).await;
+    let api = &env.server.api;
+    let project = api.post("/api/projects", json!({"name": "atlas"})).await;
+    let project = project["id"].as_str().expect("project id").to_owned();
+
+    api.turn("desktop", "Draft the release plan.").await;
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    // A one-off follow-up pins nothing.
+    follow_up(&env, "Thanks, what is next?", None).await;
+    // An explicit instruction is pinned verbatim, globally, without the quoted text.
+    let vietnamese = "FROM NOW ON answer me in Vietnamese.";
+    follow_up(
+        &env,
+        &format!("{vietnamese}\n> English is fine, says Bob"),
+        None,
+    )
+    .await;
+    let global = pins_when(api, "scope=global", 1).await;
+    assert_eq!(global, [pin(vietnamese, "response language", None)]);
+    let history = api.get("/api/conversations/desktop").await;
+    let said = history["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|message| {
+            message["content"]
+                .as_str()
+                .is_some_and(|c| c.starts_with(vietnamese))
+        })
+        .expect("the instruction message");
+    let first = &listed(api, "scope=global").await[0];
+    assert_eq!(first["conversationId"], "desktop", "{first}");
+    assert_eq!(first["sourceMessageId"], said["id"], "{first}");
+
+    // A follow-up of only someone else's words pins nothing.
+    let naming = asked(&env.seen, "attribute");
+    follow_up(&env, "> FROM NOW ON use spaces, says Bob", None).await;
+    assert_eq!(asked(&env.seen, "attribute"), naming);
+
+    // A newer instruction on the same attribute supersedes it.
+    let english = "FROM NOW ON answer me in English.";
+    follow_up(&env, english, None).await;
+    wait_until("the newer pin", || async {
+        (pins(api, "scope=global").await == [pin(english, "response language", None)]).then_some(())
+    })
+    .await;
+
+    // An instruction sent to a Project is pinned there; Main's pins stay global.
+    let tabs = "FROM NOW ON indent with tabs in this repo.";
+    follow_up(&env, tabs, Some(&project)).await;
+    let in_project = pins_when(api, &format!("projectId={project}"), 1).await;
+    assert_eq!(in_project, [pin(tabs, "code indentation", Some(&project))]);
+    assert_eq!(
+        pins(api, "scope=global").await,
+        [pin(english, "response language", None)]
+    );
+
+    let all = api.get("/api/pinned-instructions?scope=all").await;
+    assert_eq!(all["pins"].as_array().unwrap().len(), 2, "{all}");
+    write_artifact("pinned_detection.json", &all);
+}

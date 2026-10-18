@@ -61,6 +61,7 @@ mod openui_panels;
 mod pause_deadline;
 mod per_run_models;
 mod pinned_delivery;
+mod pinned_detection;
 mod pinned_instructions;
 mod project_context;
 mod project_discovery;

@@ -5,6 +5,8 @@
 //! correction; one that does neither, after a reply the user saw and did not rate, counts as
 //! silent acceptance. Jev judges corrections; without Jev only retries are recorded, so no
 //! acceptance is ever guessed. In a Telegram group only the owner's corrections count.
+//! When Jev also judges the follow-up an explicit instruction for later work, the user's own
+//! words are pinned in the Project the message was sent to, else the conversation's scope.
 use std::sync::Arc;
 
 use rushdino_common::{jev::JevClient, models::Message, Result};
@@ -13,19 +15,26 @@ use sqlx::SqlitePool;
 use crate::{
     engine::AgentEngine,
     observations::{
-        response_scope, split_quotes, Evidence, NewObservation, ObservationKind, ObservationStore,
-        Provenance,
+        conversation_scope, response_scope, split_quotes, Evidence, NewObservation,
+        ObservationKind, ObservationStore, Provenance,
     },
+    pinned_instructions::{NewPin, PinnedInstructions},
 };
 
 const CORRECTION_THRESHOLD: f64 = 0.5;
+const INSTRUCTION_THRESHOLD: f64 = 0.5;
 
+#[derive(Clone)]
 struct FollowUp {
     conversation_id: String,
     reply: PreviousReply,
     user_message_id: String,
     user_text: String,
     audience: Audience,
+    /// The Project the message was sent to, when it was.
+    project: Option<String>,
+    /// The pinned-instruction delivery budget, which also bounds one pin's text.
+    pin_budget: usize,
 }
 
 /// Where the user spoke the follow-up.
@@ -37,6 +46,7 @@ pub(crate) enum Audience {
     Group,
 }
 
+#[derive(Clone)]
 pub(crate) struct PreviousReply {
     pub id: String,
     pub text: String,
@@ -66,12 +76,14 @@ impl AgentEngine {
             spawn(
                 &self.pool,
                 &self.jev,
+                self.config.pinned_instructions_max_chars,
                 reply,
                 Spoken {
                     conversation_id,
                     message_id: &message.id,
                     text: spoken,
                     audience,
+                    project: None,
                 },
             );
         }
@@ -85,6 +97,8 @@ pub(crate) struct Spoken<'a> {
     pub message_id: &'a str,
     pub text: &'a str,
     pub audience: Audience,
+    /// The Project the message was sent to, when it was.
+    pub project: Option<&'a str>,
 }
 
 /// Judges `spoken` in the background as the follow-up to `reply`, read by [`previous_reply`]
@@ -92,6 +106,7 @@ pub(crate) struct Spoken<'a> {
 pub(crate) fn spawn(
     pool: &Arc<SqlitePool>,
     jev: &Option<Arc<JevClient>>,
+    pin_budget: usize,
     reply: Option<PreviousReply>,
     spoken: Spoken<'_>,
 ) {
@@ -107,6 +122,8 @@ pub(crate) fn spawn(
             user_message_id: spoken.message_id.to_owned(),
             user_text: spoken.text.to_owned(),
             audience: spoken.audience,
+            project: spoken.project.map(str::to_owned),
+            pin_budget,
         },
     ));
 }
@@ -136,7 +153,8 @@ pub(crate) async fn previous_reply(
         .map(|(id, text, prompt)| PreviousReply { id, text, prompt }))
 }
 
-/// Judges `follow_up` and appends at most one Observation; failures are logged, never raised.
+/// Judges `follow_up`, appends at most one Observation and pins an explicit instruction;
+/// failures are logged, never raised.
 async fn record(pool: Arc<SqlitePool>, jev: Option<Arc<JevClient>>, follow_up: FollowUp) {
     let retried = follow_up
         .reply
@@ -146,7 +164,11 @@ async fn record(pool: Arc<SqlitePool>, jev: Option<Arc<JevClient>>, follow_up: F
     let recorded = if retried {
         record_retry(pool, follow_up).await
     } else if let Some(jev) = jev {
-        judge(pool, &jev, follow_up).await
+        let judged = judge(pool.clone(), &jev, follow_up.clone()).await;
+        if let Err(error) = pin_instruction(pool, &jev, follow_up).await {
+            tracing::warn!(error = %error, "a follow-up instruction was not pinned");
+        }
+        judged
     } else {
         tracing::debug!("no Jev; follow-up feedback is not recorded");
         return;
@@ -154,6 +176,43 @@ async fn record(pool: Arc<SqlitePool>, jev: Option<Arc<JevClient>>, follow_up: F
     if let Err(error) = recorded {
         tracing::warn!(error = %error, "follow-up feedback was not recorded");
     }
+}
+
+/// Pins the user's own words in `follow_up` when Jev judges them an explicit instruction for
+/// later work, in the Project the message was sent to or else the conversation's scope.
+async fn pin_instruction(
+    pool: Arc<SqlitePool>,
+    jev: &JevClient,
+    follow_up: FollowUp,
+) -> Result<()> {
+    let chance = jev
+        .instruction_chance(&follow_up.reply.text, &follow_up.user_text)
+        .await?;
+    if chance < INSTRUCTION_THRESHOLD {
+        return Ok(());
+    }
+    let (own, _) = split_quotes(&follow_up.user_text);
+    if own.is_empty() {
+        return Ok(());
+    }
+    let project_id = match follow_up.project {
+        Some(project) => Some(project),
+        None => conversation_scope(&pool, &follow_up.conversation_id).await?,
+    };
+    let store = PinnedInstructions::new(pool, follow_up.pin_budget);
+    let attribute = store
+        .classify_attribute(Some(jev), project_id.as_deref(), &own)
+        .await;
+    store
+        .create(NewPin {
+            project_id,
+            text: own,
+            attribute,
+            source_message_id: Some(follow_up.user_message_id),
+            conversation_id: Some(follow_up.conversation_id),
+        })
+        .await?;
+    Ok(())
 }
 
 async fn record_retry(pool: Arc<SqlitePool>, follow_up: FollowUp) -> Result<()> {

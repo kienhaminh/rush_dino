@@ -174,6 +174,7 @@ pub fn build_engine_deps(
     ));
     let project_requests = Arc::new(crate::project_requests::ProjectRequests {
         pool: pool.clone(),
+        pinned_instructions_max_chars: config.pinned_instructions_max_chars,
         team: project_team.clone(),
         runtime,
         conversation: conversation.clone(),
