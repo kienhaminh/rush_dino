@@ -1,6 +1,6 @@
 # Database schema
 
-The shared SQLite baseline contains 100 application tables in 20 feature migrations. Forward migrations rename Workflow metadata, remove Library pinning, add a derived message search index, compact message presentation payloads, remove the resource-budget tables and add panel interaction state; the current schema has 113 application tables, excluding SQLite-managed FTS shadow tables. SQLx applies the flat migration directory in timestamp order. Each file owns the feature's tables, indexes, triggers, views and seed rows.
+The shared SQLite baseline contains 100 application tables in 20 feature migrations. Forward migrations rename Workflow metadata, remove Library pinning, add a derived message search index, compact message presentation payloads, remove the resource-budget tables, add panel interaction state and add runnable environments; the current schema has 115 application tables, excluding SQLite-managed FTS shadow tables. SQLx applies the flat migration directory in timestamp order. Each file owns the feature's tables, indexes, triggers, views and seed rows.
 
 [`db::open_and_migrate`](../crates/common/src/db.rs) creates or resumes the baseline. Databases older than its first version are backed up and rebuilt; unknown versions at or after it fail validation without a reset.
 
@@ -28,6 +28,8 @@ The shared SQLite baseline contains 100 application tables in 20 feature migrati
 | [telegram](../crates/common/migrations/20261005151819_telegram.sql) | `telegram_bot_state`, `telegram_runtime_status`, `telegram_chat_bindings`, `telegram_updates`, `telegram_outbox`, `telegram_group_bindings`, `telegram_pairing_sessions`, `telegram_paired_users`, `telegram_connection_events` | [telegram](../crates/server/src/telegram) |
 
 ## Forward migrations
+
+- [Workflow environments](../crates/common/migrations/20261018120000_workflow_environments.sql): `workflow_environments` holds each runnable environment (Project, source folder, repository, worktree path, branch, base commit, declaration hash, resolved `shared`/`dedicated` proxy and lifecycle state); `workflow_environment_services` holds one row per declared service with its port, state and the Supervisor `domain_label` and `execution_id` of its current or last launch, cascading on environment deletion. Rows stay after a stop so a restarted server stops what a crash left running and still finds the service log. Task, phase, candidate commit, data strategy and expiry columns stay empty until Workflows create environments. They replace the phase 0 JSON manifests under `<data_dir>/environments/<id>/state.json`, which are not imported. [environments](../crates/server/src/environments) owns their reads and writes.
 
 - [Panel interaction state](../crates/common/migrations/20261016145000_panel_state.sql): `panel_states` stores the local operator's filter, sort and reviewed controls per message/panel/source hash. Writes compare an expected version; another client's changes return 409 rather than being overwritten. Message deletion cascades to its controls. The immutable OpenUI document remains in `messages.rich_content`: a `json` payload retains legacy formatted-text blocks and an `openuiPanels` extension. Current readers restore the typed block; older servers ignore the extension and still decode the complete text fallback. The public HTTP/WS representation remains `type:openui` with a `panel` document.
 
@@ -74,7 +76,7 @@ The controller runs generated graphs through the existing dispatcher, with a pha
 
 ## Usage audit
 
-The table audit follows production SQL readers and writers to registered routes, CLI commands, agent tools, engine execution, startup recovery and background jobs. Trigger writes, foreign keys, FTS and configured features are included. The earlier audit covered 112 tables; `panel_states` adds a production reader/writer in the authenticated panel API and cascades on message deletion.
+The table audit follows production SQL readers and writers to registered routes, CLI commands, agent tools, engine execution, startup recovery and background jobs. Trigger writes, foreign keys, FTS and configured features are included. The earlier audit covered 112 tables; `panel_states` adds a production reader/writer in the authenticated panel API and cascades on message deletion. `workflow_environments` and `workflow_environment_services` are read and written by `/api/environments`, `rushdino env` and startup recovery.
 
 - `command_events` is appended by command lifecycle triggers and read by the command event feed.
 - `telegram_connection_events` is appended when Telegram runtime state changes and read by channel metrics.

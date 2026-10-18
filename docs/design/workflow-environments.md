@@ -1,6 +1,6 @@
 # Môi trường chạy thử cho từng Workflow run
 
-Ngày: 2026-10-18. Trạng thái: **đề xuất thiết kế, đã chốt hướng chính (xem cuối tài liệu)**. Đợt 0 (spike) đã triển khai: `rushdino env` và `/api/environments` tạo worktree có branch, chạy setup và service dưới shell fence, định tuyến `*.localhost` qua proxy riêng (cổng 28849). Giới hạn của spike nằm trong [tech-debt](../tech-debt.md#runnable-environments-spike).
+Ngày: 2026-10-18. Trạng thái: **đề xuất thiết kế, đã chốt hướng chính (xem cuối tài liệu)**. Đợt 0 (spike) và đợt 1 (runtime) đã triển khai: `rushdino env` và `/api/environments` tạo worktree có branch, lưu Environment trong bảng `workflow_environments`, chạy setup dưới shell fence và chạy service như launch `service` của Supervisor (`Network::HttpsAndLoopback`, không deadline, mỗi service một domain), dọn service mồ côi khi server khởi động lại, và định tuyến `*.localhost` qua listener web (`shared`) hoặc proxy riêng cổng 28849 (`dedicated`). Environment chạy service bằng Supervisor bất kể `commands.process.enabled`, nên cần macOS 26 trên Apple silicon và `rushdino-supervisor` đã ký. Giới hạn còn lại nằm trong [tech-debt](../tech-debt.md#runnable-environments).
 
 Mục tiêu: khi giao một yêu cầu, ngoài diff/PR, người dùng nhận được một **bản
 prototype chạy độc lập** — mở URL, bấm thử bằng tay, rồi quyết định nhận, sửa
