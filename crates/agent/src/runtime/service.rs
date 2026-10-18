@@ -112,6 +112,7 @@ impl AgentRuntime {
         self.store.reconcile_incomplete_runs(booted_at).await
     }
 
+    #[cfg(test)]
     pub async fn submit_assistant_run(
         &self,
         session_id: &str,
@@ -137,13 +138,14 @@ impl AgentRuntime {
         .await
     }
 
-    pub async fn submit_assistant_run_with_origin(
+    #[cfg(test)]
+    async fn submit_assistant_run_with_origin(
         &self,
         p: AssistantRunParams<'_>,
     ) -> Result<(RunSnapshot, bool)> {
         let run_id = Uuid::new_v4().to_string();
         let conversation_id = p.conversation_id.to_owned();
-        self.store.insert_run(assistant_record(&run_id, p)).await?;
+        self.insert_assistant_run(&run_id, p).await?;
         self.start_admitted_run(&run_id, &conversation_id).await
     }
 
@@ -187,7 +189,7 @@ impl AgentRuntime {
         let (start_now, queue_position) = enqueue_run(&mut lanes, &lane_id, run_id);
         let next = if start_now {
             self.mark_running(run_id, "Run entered active execution.")
-                .await?
+                .await
         } else {
             self.store
                 .patch_run(
@@ -202,7 +204,25 @@ impl AgentRuntime {
                         ..RunPatch::default()
                     },
                 )
-                .await?
+                .await
+        };
+        let next = match next {
+            Ok(next) => next,
+            Err(error) => {
+                // Nothing else moved the lane while the lock was held, so the
+                // admission is undone exactly.
+                if let Some(lane) = lanes.get_mut(&lane_id) {
+                    if start_now {
+                        lane.active_run_id = None;
+                    } else {
+                        lane.queue.retain(|id| id != run_id);
+                    }
+                    if lane.queue.is_empty() && lane.active_run_id.is_none() {
+                        lanes.remove(&lane_id);
+                    }
+                }
+                return Err(error);
+            }
         };
         drop(lanes);
         self.notify_run(run_id).await;
