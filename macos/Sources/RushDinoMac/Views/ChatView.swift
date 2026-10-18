@@ -120,24 +120,6 @@ struct ChatTranscriptView: View {
         }
     }
 
-    /// A finished reply in the open conversation can be reported seen and rated; one still streaming cannot.
-    private func replyFeedback(for agent: AgentTurn) -> ReplyFeedback? {
-        let conversationID = store.selectedConversationID
-        guard let messageID = agent.replyMessageID,
-              store.streamingMessageId.map(agent.messageIDs.contains) != true
-        else { return nil }
-        return ReplyFeedback(
-            messageID: messageID,
-            rating: store.responseFeedback.ratings[messageID],
-            seen: { store.reportResponseSeen(conversationID: conversationID, messageID: messageID) },
-            rate: { rating, correction in
-                store.rateResponse(
-                    conversationID: conversationID, messageID: messageID, rating: rating, correction: correction
-                )
-            }
-        )
-    }
-
     private func pin(_ proxy: ScrollViewProxy) {
         if follow { proxy.scrollTo(Self.bottomId, anchor: .bottom) }
     }
@@ -195,7 +177,7 @@ struct ChatTranscriptView: View {
                             askAgain: !live && turn.id == turns.last?.id
                                 ? lastUser.map { user in { store.sendMessage(user.content, projectID: user.projectId) } } : nil,
                             openTrace: agent.traceId == nil ? nil : { store.openTrace(for: agent) },
-                            feedback: replyFeedback(for: agent)
+                            feedback: store.replyFeedback(conversationID: store.selectedConversationID, turn: agent)
                         )
                     }
                     ForEach(answered.filter { question in

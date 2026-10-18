@@ -142,7 +142,7 @@ struct RootView: View {
         .sheet(item: $store.sourceConversation) { target in
             if let api = store.api {
                 SourceConversationView(
-                    api: api, conversationID: target.id,
+                    store: store, api: api, conversationID: target.id,
                     title: target.title ?? store.conversations.first(where: { $0.id == target.id })?.displayTitle ?? "Source conversation"
                 ) { store.sourceConversation = nil }
                 .id(target.id)

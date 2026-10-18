@@ -93,7 +93,7 @@ struct AgentTurnView: View {
     /// Set on the latest finished turn: sends the prompt that produced it again.
     var askAgain: (() -> Void)?
     var openTrace: (() -> Void)?
-    /// Set where the reply is the operator's to rate (Main chat).
+    /// Set where the reply is the operator's to rate.
     var feedback: ReplyFeedback?
 
     @State private var hover = TurnHover()
@@ -186,7 +186,7 @@ struct AgentTurnView: View {
     }
 }
 
-/// What the Main chat can do with a finished reply: report it displayed and rate it.
+/// What the app can do with a finished reply: report it displayed and rate it.
 struct ReplyFeedback {
     let messageID: String
     let rating: ResponseRating?
