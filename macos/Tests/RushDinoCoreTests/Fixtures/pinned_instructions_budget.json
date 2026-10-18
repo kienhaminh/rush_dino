@@ -1,0 +1,29 @@
+{
+  "budgetChars": 90,
+  "pins": [
+    {
+      "attribute": "response language",
+      "conversationId": null,
+      "createdAt": "2026-10-18T09:15:40.135598+00:00",
+      "delivered": false,
+      "id": "961c1405-a725-407c-b14e-d08241302b10",
+      "projectId": null,
+      "sourceMessageId": null,
+      "subject": "user",
+      "text": "Answer in Vietnamese.",
+      "updatedAt": "2026-10-18T09:15:40.135598+00:00"
+    },
+    {
+      "attribute": "release notes",
+      "conversationId": null,
+      "createdAt": "2026-10-18T09:15:42.135053+00:00",
+      "delivered": true,
+      "id": "0feede82-184b-47ae-993b-817dc1d47b94",
+      "projectId": null,
+      "sourceMessageId": null,
+      "subject": "user",
+      "text": "When you write a release note, list the breaking changes first, then fixes.",
+      "updatedAt": "2026-10-18T09:15:42.135053+00:00"
+    }
+  ]
+}

@@ -217,7 +217,7 @@ struct RootView: View {
         case .workspace(.skills):
             SkillsView(store: store)
         case .workspace(.learning):
-            page(Destination.learning.symbol, Destination.learning.title) { LearningView() }
+            page(Destination.learning.symbol, Destination.learning.title) { LearningView(store: store) }
         case .workspace(.experiments):
             ExperimentsView(store: store)
         case .workspace(.brain):

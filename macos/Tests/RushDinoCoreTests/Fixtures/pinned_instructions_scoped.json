@@ -1,0 +1,29 @@
+{
+  "budgetChars": 2000,
+  "pins": [
+    {
+      "attribute": "response language",
+      "conversationId": "desktop",
+      "createdAt": "2026-10-18T09:15:44.047726+00:00",
+      "delivered": true,
+      "id": "21d07f5e-8157-4385-aadc-3f00548881d0",
+      "projectId": null,
+      "sourceMessageId": "110296e2-69d2-465e-b700-a0b1388e5552",
+      "subject": "user",
+      "text": "FROM NOW ON answer me in English.",
+      "updatedAt": "2026-10-18T09:15:44.047726+00:00"
+    },
+    {
+      "attribute": "code indentation",
+      "conversationId": "desktop",
+      "createdAt": "2026-10-18T09:15:45.163921+00:00",
+      "delivered": true,
+      "id": "4a4f8d7d-29f0-40d0-97dc-7d14016a7988",
+      "projectId": "proj_a0f70f20ef2240bc",
+      "sourceMessageId": "project-user-449b238c-15f2-4318-8b40-b5c637267df5",
+      "subject": "user",
+      "text": "FROM NOW ON indent with tabs in this repo.",
+      "updatedAt": "2026-10-18T09:15:45.163921+00:00"
+    }
+  ]
+}
