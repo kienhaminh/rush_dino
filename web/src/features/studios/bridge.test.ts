@@ -1,0 +1,93 @@
+import { describe, expect, test } from "bun:test";
+import {
+  MAX_REQUEST_BYTES,
+  parseBridgeRequest,
+  permissionFor,
+  reply,
+} from "./bridge";
+
+const request = (id: number, method: string, params: unknown) => ({
+  rushdinoStudio: 1,
+  id,
+  method,
+  params,
+});
+
+describe("studio bridge requests", () => {
+  test("accepts each v1 method with exact params", () => {
+    for (const [method, params] of [
+      ["bridge.ready", {}],
+      ["storage.get", { key: "song" }],
+      ["storage.set", { key: "song", value: { tempo: 120 } }],
+      ["storage.set", { key: "song", value: null }],
+      ["storage.list", {}],
+      ["state.publish", { summary: { tracks: [] } }],
+      ["agent.send", { text: "add a bass track" }],
+      ["actions.result", { callId: "c1", ok: true, result: { id: 2 } }],
+      ["actions.result", { callId: "c1", ok: false, error: "no name" }],
+    ] as const) {
+      expect(parseBridgeRequest(request(1, method, params), 0)).toEqual({
+        id: 1,
+        method,
+        params,
+      } as never);
+    }
+  });
+
+  test("refuses forged or malformed messages", () => {
+    for (const value of [
+      null,
+      "storage.get",
+      { ...request(1, "storage.get", { key: "a" }), extra: true },
+      { ...request(1, "storage.get", { key: "a" }), rushdinoStudio: 2 },
+      request(1, "studio.publish", {}),
+      request(1, "storage.get", { key: "a", path: "../x" }),
+      request(1, "storage.get", { key: 3 }),
+      request(1, "storage.get", {}),
+      request(1, "storage.set", { key: "a" }),
+      request(1, "agent.send", { text: "" }),
+      request(1, "agent.send", { text: "x".repeat(8001) }),
+      request(1, "actions.result", { callId: "c", ok: "yes" }),
+      request(1, "actions.result", { callId: "c", ok: false }),
+      request(1.5, "storage.list", {}),
+      request(1, "storage.list", []),
+    ]) {
+      expect(parseBridgeRequest(value, 0)).toBeNull();
+    }
+  });
+
+  test("ids only move forward", () => {
+    expect(parseBridgeRequest(request(3, "storage.list", {}), 3)).toBeNull();
+    expect(parseBridgeRequest(request(2, "storage.list", {}), 3)).toBeNull();
+    expect(
+      parseBridgeRequest(request(4, "storage.list", {}), 3),
+    ).not.toBeNull();
+  });
+
+  test("oversized messages are dropped", () => {
+    const big = "x".repeat(MAX_REQUEST_BYTES);
+    expect(
+      parseBridgeRequest(
+        request(1, "storage.set", { key: "a", value: big }),
+        0,
+      ),
+    ).toBeNull();
+  });
+
+  test("methods map to the permission they need", () => {
+    expect(permissionFor("storage.set")).toBe("storage");
+    expect(permissionFor("storage.list")).toBe("storage");
+    expect(permissionFor("agent.send")).toBe("agent");
+    expect(permissionFor("state.publish")).toBeNull();
+    expect(permissionFor("bridge.ready")).toBeNull();
+  });
+
+  test("replies carry the request id", () => {
+    expect(reply(4, { ok: true, result: 1 })).toEqual({
+      rushdinoStudio: 1,
+      re: 4,
+      ok: true,
+      result: 1,
+    });
+  });
+});

@@ -1,6 +1,30 @@
 import { request, segment } from "../../lib/http";
+import type { Conversation } from "../chat/api";
 
-export type StudioPermissions = { network: string[] };
+export type StudioPermissions = {
+  network: string[];
+  storage?: boolean;
+  agent?: boolean;
+};
+
+export type StudioAction = {
+  name: string;
+  description?: string | null;
+  input: Record<string, unknown>;
+};
+
+export type StudioSession = {
+  conversationId: string;
+  studioId: string;
+  projectId?: string | null;
+  state?: unknown;
+  stateRevision?: number | null;
+  stateUpdatedAt?: string | null;
+};
+
+export type StudioActionCall = { id: string; name: string; input: unknown };
+
+export type StorageEntry = { key: string; bytes: number };
 
 export type RevisionStatus = "ready" | "awaiting_approval" | "rejected";
 
@@ -37,12 +61,17 @@ export type StudioDetail = {
   activeRevision?: number | null;
   entry?: string | null;
   approvedPermissions: StudioPermissions;
+  actions?: StudioAction[];
   revisions: StudioRevision[];
 };
 
 export const studioKeys = {
   all: ["studios"] as const,
   detail: (id: string) => ["studios", id] as const,
+  session: (id: string, projectId: string | null) =>
+    ["studios", id, "session", projectId] as const,
+  conversation: (conversationId: string) =>
+    ["studio-conversation", conversationId] as const,
 };
 
 const revisionPath = (id: string, revision: number) =>
@@ -65,7 +94,66 @@ export const studiosApi = {
     }),
   remove: (id: string) =>
     request<void>(`/api/studios/${segment(id)}`, { method: "DELETE" }),
+  conversation: (conversationId: string, signal?: AbortSignal) =>
+    request<Conversation>(`/api/conversations/${segment(conversationId)}`, {
+      signal,
+    }),
+  openSession: (id: string, projectId: string | null) =>
+    request<StudioSession>(`/api/studios/${segment(id)}/sessions`, {
+      method: "POST",
+      body: projectId ? { projectId } : {},
+    }),
+  storageGet: (id: string, revision: number, key: string) =>
+    request<{ value: unknown }>(
+      `/api/studios/${segment(id)}/storage/${segment(key)}?revision=${revision}`,
+    ),
+  storageSet: (id: string, revision: number, key: string, value: unknown) =>
+    request<void>(`/api/studios/${segment(id)}/storage/${segment(key)}`, {
+      method: "PUT",
+      body: { revision, value: value ?? null },
+    }),
+  storageList: (id: string, revision: number) =>
+    request<{ entries: StorageEntry[] }>(
+      `/api/studios/${segment(id)}/storage?revision=${revision}`,
+    ),
+  publishState: (
+    id: string,
+    conversationId: string,
+    revision: number,
+    summary: unknown,
+  ) =>
+    request<void>(`${sessionPath(id, conversationId)}/state`, {
+      method: "PUT",
+      body: { revision, summary },
+    }),
+  send: (
+    id: string,
+    conversationId: string,
+    body: { message: string; fromApp?: boolean; revision?: number },
+  ) =>
+    request<{ id: string }>(`${sessionPath(id, conversationId)}/messages`, {
+      method: "POST",
+      body,
+    }),
+  pendingActions: (id: string, conversationId: string, signal?: AbortSignal) =>
+    request<{ calls: StudioActionCall[] }>(
+      `${sessionPath(id, conversationId)}/actions`,
+      { signal },
+    ),
+  resolveAction: (
+    id: string,
+    conversationId: string,
+    callId: string,
+    body: { ok: boolean; result?: unknown; error?: string },
+  ) =>
+    request<void>(
+      `${sessionPath(id, conversationId)}/actions/${segment(callId)}`,
+      { method: "POST", body },
+    ),
 };
+
+const sessionPath = (id: string, conversationId: string) =>
+  `/api/studios/${segment(id)}/sessions/${segment(conversationId)}`;
 
 /** Address of a revision's document in the sandboxed frame route. */
 export function studioFrameSource(
@@ -75,6 +163,17 @@ export function studioFrameSource(
 ): string {
   const path = entry.split("/").map(segment).join("/");
   return `/studio-frame/${segment(id)}/${revision}/${path}`;
+}
+
+/** Bridge capabilities a revision asks for beyond what the operator approved. */
+export function requestedBridge(
+  revision: StudioRevision,
+  approved: StudioPermissions,
+): ("storage" | "agent")[] {
+  const asked: ("storage" | "agent")[] = [];
+  if (revision.permissions.storage && !approved.storage) asked.push("storage");
+  if (revision.permissions.agent && !approved.agent) asked.push("agent");
+  return asked;
 }
 
 /** Network domains a revision asks for beyond what the operator approved. */
