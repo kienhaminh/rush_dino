@@ -42,7 +42,7 @@ pub enum EnvironmentState {
 }
 
 impl EnvironmentState {
-    fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Provisioning => "provisioning",
             Self::Ready => "ready",
@@ -132,8 +132,9 @@ pub struct Owner {
     pub task_id: Option<String>,
     pub phase_id: Option<String>,
     pub workflow_id: Option<String>,
-    /// One environment per attempt: creating again with the same attempt returns it.
-    pub attempt_id: Option<String>,
+    /// One environment per Workflow node: creating again for the same node, as a retried
+    /// attempt does, returns it.
+    pub node_id: Option<String>,
 }
 
 /// One HTTP GET against an environment's primary service, tied to the commit it serves.
@@ -318,23 +319,24 @@ impl EnvironmentService {
 
     /// Creates the worktree, runs setup and starts the services. A failure after the worktree
     /// exists keeps it, `failed`, for inspection; `remove` cleans it up.
-    /// With an `owner.attempt_id` that already created one, returns that environment, started
-    /// again if it was stopped.
+    /// For a Workflow node that already created one, returns that environment, started again
+    /// if it was stopped; a failed one is removed and created afresh.
     pub async fn create(&self, request: CreateRequest) -> Result<EnvironmentRecord> {
-        if let Some(attempt) = &request.owner.attempt_id {
-            if let Some(existing) = store::by_attempt(&self.pool, attempt).await? {
-                return match existing.state {
-                    EnvironmentState::Ready => Ok(existing),
-                    EnvironmentState::Stopped => self.start(&existing.id).await,
-                    EnvironmentState::Provisioning | EnvironmentState::Failed => {
-                        Err(AppError::Conflict(format!(
-                            "attempt {attempt} already has environment {} in state {}: {}",
-                            existing.id,
-                            existing.state.as_str(),
-                            existing.error.as_deref().unwrap_or("still being set up")
+        if let (Some(workflow), Some(node)) = (&request.owner.workflow_id, &request.owner.node_id) {
+            if let Some(existing) = store::by_node(&self.pool, workflow, node).await? {
+                match existing.state {
+                    EnvironmentState::Ready => return Ok(existing),
+                    EnvironmentState::Stopped => return self.start(&existing.id).await,
+                    EnvironmentState::Failed => {
+                        self.remove(&existing.id).await?;
+                    }
+                    EnvironmentState::Provisioning => {
+                        return Err(AppError::Conflict(format!(
+                            "node {node} is still setting up environment {}",
+                            existing.id
                         )))
                     }
-                };
+                }
             }
         }
         if let Some(refusal) = supervised::unavailable(self.backend()) {

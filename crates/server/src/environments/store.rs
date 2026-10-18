@@ -39,7 +39,7 @@ pub(super) async fn insert(
 ) -> Result<()> {
     let mut tx = pool.begin().await?;
     sqlx::query(
-        "INSERT INTO workflow_environments (id, task_id, phase_id, workflow_id, attempt_id, \
+        "INSERT INTO workflow_environments (id, task_id, phase_id, workflow_id, node_id, \
          project_id, project_slug, source_folder_id, repository, worktree_path, branch, \
          base_commit, spec_hash, proxy_mode, state, error, created_at, last_active_at) \
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -48,7 +48,7 @@ pub(super) async fn insert(
     .bind(&record.owner.task_id)
     .bind(&record.owner.phase_id)
     .bind(&record.owner.workflow_id)
-    .bind(&record.owner.attempt_id)
+    .bind(&record.owner.node_id)
     .bind(&record.project_id)
     .bind(&record.project_slug)
     .bind(folder_id)
@@ -130,12 +130,13 @@ pub(super) async fn load(pool: &SqlitePool, id: &str) -> Result<Option<Environme
     Ok(rows.into_iter().next())
 }
 
-/// The environment a Workflow attempt created, if any.
-pub(super) async fn by_attempt(
+/// The environment a Workflow node created, if any.
+pub(super) async fn by_node(
     pool: &SqlitePool,
-    attempt_id: &str,
+    workflow_id: &str,
+    node_id: &str,
 ) -> Result<Option<EnvironmentRecord>> {
-    let rows = select(pool, None, Some(attempt_id)).await?;
+    let rows = select(pool, None, Some((workflow_id, node_id))).await?;
     Ok(rows.into_iter().next())
 }
 
@@ -158,19 +159,21 @@ pub(super) async fn list(pool: &SqlitePool) -> Result<Vec<EnvironmentRecord>> {
 async fn select(
     pool: &SqlitePool,
     id: Option<&str>,
-    attempt_id: Option<&str>,
+    node: Option<(&str, &str)>,
 ) -> Result<Vec<EnvironmentRecord>> {
+    let (workflow_id, node_id) = node.unzip();
     let rows = sqlx::query(
-        "SELECT id, task_id, phase_id, workflow_id, attempt_id, project_id, project_slug, \
+        "SELECT id, task_id, phase_id, workflow_id, node_id, project_id, project_slug, \
          repository, worktree_path, branch, base_commit, candidate_commit, proxy_mode, state, \
          error, created_at, expires_at FROM workflow_environments \
-         WHERE (? IS NULL OR id = ?) AND (? IS NULL OR attempt_id = ?) \
+         WHERE (? IS NULL OR id = ?) AND (? IS NULL OR (workflow_id = ? AND node_id = ?)) \
          ORDER BY created_at DESC, id",
     )
     .bind(id)
     .bind(id)
-    .bind(attempt_id)
-    .bind(attempt_id)
+    .bind(workflow_id)
+    .bind(workflow_id)
+    .bind(node_id)
     .fetch_all(pool)
     .await?;
     let mut records = Vec::with_capacity(rows.len());
@@ -212,7 +215,7 @@ async fn select(
                 task_id: row.try_get("task_id")?,
                 phase_id: row.try_get("phase_id")?,
                 workflow_id: row.try_get("workflow_id")?,
-                attempt_id: row.try_get("attempt_id")?,
+                node_id: row.try_get("node_id")?,
             },
             proxy: ProxyMode::parse(&row.try_get::<String, _>("proxy_mode")?)?,
             state: parse_state(&row.try_get::<String, _>("state")?)?,

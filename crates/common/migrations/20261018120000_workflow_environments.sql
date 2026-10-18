@@ -1,12 +1,13 @@
 -- Runnable environments: a branch worktree of a Project folder with long-lived services run by
--- the environment's Supervisor. Task, phase, Workflow and attempt columns name the owner when a
--- Workflow node created it; `candidate_commit` is the worktree HEAD the services started from.
+-- the environment's Supervisor. Task, phase, Workflow and node columns name the owner when a
+-- Workflow node created it, one environment per node; `candidate_commit` is the worktree HEAD the
+-- services started from.
 CREATE TABLE workflow_environments (
     id TEXT PRIMARY KEY,
     task_id TEXT,
     phase_id TEXT,
     workflow_id TEXT,
-    attempt_id TEXT UNIQUE,
+    node_id TEXT,
     project_id TEXT NOT NULL,
     project_slug TEXT NOT NULL,
     source_folder_id TEXT,
@@ -23,7 +24,8 @@ CREATE TABLE workflow_environments (
     data_ref TEXT,
     created_at TEXT NOT NULL,
     last_active_at TEXT NOT NULL,
-    expires_at TEXT
+    expires_at TEXT,
+    UNIQUE (workflow_id, node_id)
 );
 
 CREATE INDEX idx_workflow_environments_project ON workflow_environments(project_id, created_at);

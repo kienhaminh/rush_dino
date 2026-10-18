@@ -218,6 +218,7 @@ pub struct AppStateConfig {
     pub chat_broadcast: Arc<ChatBroadcastHub>,
     pub pending_oauth: Arc<PendingOAuthStore>,
     pub mcp_manager: Arc<McpManager>,
+    pub environments: Arc<crate::environments::EnvironmentService>,
 }
 
 impl AppState {
@@ -231,11 +232,7 @@ impl AppState {
                 cfg.runtime.config().data_dir.clone(),
                 cfg.runtime.config().opencode_metadata_url.clone(),
             )),
-            environments: Arc::new(crate::environments::EnvironmentService::new(
-                &cfg.runtime.config().data_dir,
-                cfg.runtime.pool(),
-                cfg.runtime.config().commands.process.clone(),
-            )),
+            environments: cfg.environments,
             config_path: cfg.runtime.config_path().to_path_buf(),
             credentials_path: cfg.runtime.credentials_path().to_path_buf(),
             orchestration: cfg.runtime.orchestration().clone(),

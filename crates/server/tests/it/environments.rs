@@ -677,7 +677,7 @@ async fn owned_environments_are_reused_probed_for_staleness_and_collected_after_
     state.environments.set_proxy_port(28999);
     let owner = Owner {
         workflow_id: Some("work_delivery".into()),
-        attempt_id: Some("attempt_prepare".into()),
+        node_id: Some("prepare".into()),
         ..Owner::default()
     };
     let request = || CreateRequest {
