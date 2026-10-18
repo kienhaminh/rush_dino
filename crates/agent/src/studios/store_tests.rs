@@ -462,7 +462,20 @@ async fn approving_supersedes_older_revisions_awaiting_approval() {
 
 #[tokio::test]
 async fn delete_cleanup_never_removes_files_of_a_live_studio() {
-    let (home, store) = store().await;
+    // Two connections to one database, so a second delete can hold the lock.
+    let home = tempfile::tempdir().unwrap();
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(2)
+        .connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(home.path().join("db.sqlite"))
+                .create_if_missing(true),
+        )
+        .await
+        .unwrap();
+    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let store = StudioStore::new(pool.clone(), home.path().to_path_buf());
+    let studios = home.path().join("studios");
     store
         .publish(publish(
             "music",
@@ -470,14 +483,30 @@ async fn delete_cleanup_never_removes_files_of_a_live_studio() {
         ))
         .await
         .unwrap();
-    let studios = home.path().join("studios");
-    // A later delete moved the files aside and rolled back; an earlier
-    // delete's cleanup then runs.
+    // Delete A commits; the id is published again before A's cleanup.
+    store.delete_row("music").await.unwrap();
+    store
+        .publish(publish(
+            "music",
+            files(&[("studio.json", &manifest(&[])), ("index.html", "new")]),
+        ))
+        .await
+        .unwrap();
+    // Delete B moves the new files aside and holds the lock while A's
+    // cleanup runs, then rolls back.
+    let later = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
     std::fs::rename(studios.join("music"), studios.join(".deleted-music")).unwrap();
-    store.recover_deleted("music").await.unwrap();
+    let cleanup = {
+        let store = StudioStore::new(pool.clone(), home.path().to_path_buf());
+        tokio::spawn(async move { store.recover_deleted("music").await })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(!cleanup.is_finished(), "cleanup must wait for the lock");
+    later.rollback().await.unwrap();
+    cleanup.await.unwrap().unwrap();
     assert_eq!(
         store.bundle("music", None).await.unwrap().files["index.html"],
-        b"v1"
+        b"new"
     );
 
     // Readers through `bundle` restore files too.
@@ -523,6 +552,8 @@ async fn listing_settles_files_left_aside_by_any_delete() {
     let (home, store) = store().await;
     let studios = home.path().join("studios");
     std::fs::create_dir_all(studios.join(".deleted-gone/revisions/1")).unwrap();
+    std::fs::create_dir_all(studios.join(".trash-old/revisions/1")).unwrap();
+    std::fs::write(studios.join(".deleted-file"), "x").unwrap();
     assert!(store.list().await.unwrap().is_empty());
-    assert!(!studios.join(".deleted-gone").exists());
+    assert_eq!(std::fs::read_dir(&studios).unwrap().count(), 0);
 }
