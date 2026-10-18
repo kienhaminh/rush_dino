@@ -8,12 +8,11 @@
   "rust_tests_ignored": 2,
   "dictation_e2e_tests": [
     "dictation_disconnect_kills_the_worker_process_group",
-    "dictation_does_not_finish_on_an_earlier_utterance",
     "dictation_keeps_the_partial_draft_and_reports_a_missing_final",
     "dictation_failures_are_bounded_and_do_not_expose_oauth",
     "dictation_rejects_invalid_start_and_limits_concurrent_sessions",
     "dictation_preserves_user_text_and_never_sends_it_to_an_agent",
-    "dictation_waits_for_a_delayed_final_transcript_after_stop"
+    "dictation_finishes_on_the_final_transcript_of_the_whole_draft"
   ],
   "swift_tests_passed": 108,
   "bundled_app_smoke": "passed",

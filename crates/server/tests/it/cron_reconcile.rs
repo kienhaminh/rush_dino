@@ -166,6 +166,7 @@ impl Scheduler {
     /// freed the job.
     async fn assert_failed(
         &self,
+        case: &str,
         evidence: &mut Evidence,
         job: &str,
         run: &str,
@@ -173,74 +174,66 @@ impl Scheduler {
     ) {
         let receipt = self.receipt(job, run).await;
         evidence.record("stalled.receipt", receipt.clone());
-        assert_eq!(receipt["status"], "error", "{receipt}");
-        assert!(receipt["completedAt"].is_string(), "{receipt}");
-        assert!(receipt["workflowId"].is_null(), "{receipt}");
+        assert_eq!(receipt["status"], "error", "{case}: {receipt}");
+        assert!(receipt["completedAt"].is_string(), "{case}: {receipt}");
+        assert!(receipt["workflowId"].is_null(), "{case}: {receipt}");
         let error = receipt["error"].as_str().unwrap_or_default();
         for part in expected {
-            assert!(error.contains(part), "{part} missing from {receipt}");
+            assert!(
+                error.contains(part),
+                "{case}: {part} missing from {receipt}"
+            );
         }
         let detail = self.h.api.get(&format!("/api/cron/{job}")).await;
         evidence.record("stalled.job", detail["job"].clone());
-        assert_eq!(detail["job"]["consecutiveFailures"], 1, "{detail}");
-        assert_eq!(detail["job"]["state"], "error", "{detail}");
+        assert_eq!(detail["job"]["consecutiveFailures"], 1, "{case}: {detail}");
+        assert_eq!(detail["job"]["state"], "error", "{case}: {detail}");
     }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_missing_template_does_not_stall_the_scheduler() {
-    let mut evidence = Evidence(Vec::new());
-    let s = Scheduler::start().await;
-    let stalled = s.template_job("nightly login check").await;
-    sqlx::query(
-        "UPDATE cron_jobs SET work_id=?1, target_payload=json_set(target_payload, '$.workflow_id', ?1) \
-         WHERE id=?2",
-    )
-    .bind("work_gone")
-    .bind(&stalled)
-    .execute(&s.db)
-    .await
-    .expect("drop template");
-    let run = s.crash_before_dispatch(&stalled).await;
-    let ping = s.due_ping("hourly ping").await;
+async fn a_template_that_cannot_be_copied_does_not_stall_the_scheduler() {
+    for case in ["missing_template", "refused_copy"] {
+        let mut evidence = Evidence(Vec::new());
+        let s = Scheduler::start().await;
+        let stalled = s.template_job("nightly login check").await;
+        let expected = if case == "missing_template" {
+            sqlx::query(
+                "UPDATE cron_jobs SET work_id=?1, target_payload=json_set(target_payload, '$.workflow_id', ?1) \
+                 WHERE id=?2",
+            )
+            .bind("work_gone")
+            .bind(&stalled)
+            .execute(&s.db)
+            .await
+            .expect("drop template");
+            vec!["work_gone".to_owned()]
+        } else {
+            approve(
+                &s.h,
+                &s.project,
+                &s.conversation,
+                &format!("{LOGIN}- AC-4: unlocks are audited.\n"),
+            )
+            .await;
+            vec!["AC-4".to_owned(), s.template.clone()]
+        };
+        let run = s.crash_before_dispatch(&stalled).await;
+        let ping = s.due_ping("hourly ping").await;
 
-    s.tick().await;
+        s.tick().await;
 
-    s.assert_failed(&mut evidence, &stalled, &run, &["work_gone"])
-        .await;
-    let ran = s.ping_ran(&ping).await;
-    evidence.record("healthy.run", ran);
-    evidence.write(
-        "cron_reconcile_missing_template",
-        "cron_reconcile::a_missing_template_does_not_stall_the_scheduler",
-    );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_refused_scheduled_copy_does_not_stall_the_scheduler() {
-    let mut evidence = Evidence(Vec::new());
-    let s = Scheduler::start().await;
-    let stalled = s.template_job("nightly login check").await;
-    approve(
-        &s.h,
-        &s.project,
-        &s.conversation,
-        &format!("{LOGIN}- AC-4: unlocks are audited.\n"),
-    )
-    .await;
-    let run = s.crash_before_dispatch(&stalled).await;
-    let ping = s.due_ping("hourly ping").await;
-
-    s.tick().await;
-
-    s.assert_failed(&mut evidence, &stalled, &run, &["AC-4", &s.template])
-        .await;
-    let ran = s.ping_ran(&ping).await;
-    evidence.record("healthy.run", ran);
-    evidence.write(
-        "cron_reconcile_refused_copy",
-        "cron_reconcile::a_refused_scheduled_copy_does_not_stall_the_scheduler",
-    );
+        let expected: Vec<&str> = expected.iter().map(String::as_str).collect();
+        evidence.record("case", json!(case));
+        s.assert_failed(case, &mut evidence, &stalled, &run, &expected)
+            .await;
+        let ran = s.ping_ran(&ping).await;
+        evidence.record("healthy.run", ran);
+        evidence.write(
+            &format!("cron_reconcile_{case}"),
+            "cron_reconcile::a_template_that_cannot_be_copied_does_not_stall_the_scheduler",
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

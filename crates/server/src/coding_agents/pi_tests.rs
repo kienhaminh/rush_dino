@@ -223,65 +223,55 @@ cat >/dev/null
 }
 
 #[tokio::test]
-async fn permission_guard_fails_closed_when_observer_is_missing() {
-    let cwd = tempfile::tempdir().expect("project directory");
-    let bin = tempfile::tempdir().expect("binary directory");
-    let binary = fake_pi(
-        bin.path(),
-        r##"#!/bin/sh
+async fn permission_guard_fails_closed_when_the_observer_does_not_load() {
+    for (case, observer_reply, expected) in [
+        (
+            "observer missing from commands",
+            r#"{"id":"rushdino-observer","type":"response","command":"get_commands","success":true,"data":{"commands":[]}}"#,
+            "observer did not load",
+        ),
+        (
+            "extension error",
+            r#"{"type":"extension_error","extensionPath":"observer.ts","error":"load failed"}"#,
+            "observer reported an error",
+        ),
+    ] {
+        let cwd = tempfile::tempdir().expect("project directory");
+        let bin = tempfile::tempdir().expect("binary directory");
+        let binary = fake_pi(
+            bin.path(),
+            &format!(
+                r##"#!/bin/sh
 read -r state
-printf '%s\n' '{"id":"rushdino-state","type":"response","command":"get_state","success":true,"data":{"sessionId":"pi-session-1"}}'
+printf '%s\n' '{{"id":"rushdino-state","type":"response","command":"get_state","success":true,"data":{{"sessionId":"pi-session-1"}}}}'
 read -r observer
 printf '%s\n' "$observer" > observer-request.json
-printf '%s\n' '{"id":"rushdino-observer","type":"response","command":"get_commands","success":true,"data":{"commands":[]}}'
-"##,
-    );
-    let mut run_task = task(cwd.path(), None);
-    run_task.permission = Some(Arc::new(AllowPermission(Mutex::new(Vec::new()))));
+printf '%s\n' '{observer_reply}'
+"##
+            ),
+        );
+        let mut run_task = task(cwd.path(), None);
+        run_task.permission = Some(Arc::new(AllowPermission(Mutex::new(Vec::new()))));
 
-    let error = run(
-        &binary,
-        std::env::var_os("PATH").unwrap_or_default(),
-        cwd.path(),
-        &run_task,
-        cwd.path(),
-    )
-    .await
-    .expect_err("Pi must not run without the permission observer");
+        let error = run(
+            &binary,
+            std::env::var_os("PATH").unwrap_or_default(),
+            cwd.path(),
+            &run_task,
+            cwd.path(),
+        )
+        .await
+        .expect_err(case);
 
-    assert!(matches!(error, AppError::Agent(message) if message.contains("observer did not load")));
-    assert!(read(cwd.path(), "observer-request.json").contains("get_commands"));
-}
-
-#[tokio::test]
-async fn permission_guard_fails_closed_on_extension_error() {
-    let cwd = tempfile::tempdir().expect("project directory");
-    let bin = tempfile::tempdir().expect("binary directory");
-    let binary = fake_pi(
-        bin.path(),
-        r##"#!/bin/sh
-read -r state
-printf '%s\n' '{"id":"rushdino-state","type":"response","command":"get_state","success":true,"data":{"sessionId":"pi-session-1"}}'
-read -r observer
-printf '%s\n' '{"type":"extension_error","extensionPath":"observer.ts","error":"load failed"}'
-"##,
-    );
-    let mut run_task = task(cwd.path(), None);
-    run_task.permission = Some(Arc::new(AllowPermission(Mutex::new(Vec::new()))));
-
-    let error = run(
-        &binary,
-        std::env::var_os("PATH").unwrap_or_default(),
-        cwd.path(),
-        &run_task,
-        cwd.path(),
-    )
-    .await
-    .expect_err("Pi extension errors must stop guarded runs");
-
-    assert!(
-        matches!(error, AppError::Agent(message) if message.contains("observer reported an error"))
-    );
+        assert!(
+            matches!(&error, AppError::Agent(message) if message.contains(expected)),
+            "{case}: {error}"
+        );
+        assert!(
+            read(cwd.path(), "observer-request.json").contains("get_commands"),
+            "{case}"
+        );
+    }
 }
 
 #[tokio::test]

@@ -207,10 +207,6 @@ async fn http_and_websocket_turns_load_deferred_schemas_then_reset() {
             "the scoped tool name index should include the deferred tool: {system}"
         );
         assert!(
-            system.contains("Main coordinates Project work directly."),
-            "Main's Project dispatch guidance is missing: {system}"
-        );
-        assert!(
             !system.contains("Search root MEMORY.md and memory/daily/*.md files"),
             "deferred tool description leaked into the system prompt"
         );

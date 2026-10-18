@@ -550,145 +550,98 @@ async fn openrouter_oauth_exchange_errors_missing_key_and_concurrent_replay_do_n
 }
 
 #[tokio::test]
-async fn openrouter_oauth_cancel_during_exchange_prevents_local_persistence() {
-    let home = tempfile::tempdir().unwrap();
-    let gate = ExchangeGate::default();
-    let world = world_with_gate(
-        home.path(),
-        AppConfig::default(),
-        StatusCode::OK,
-        json!({ "key": "sk-or-v1-cancelled-secret" }),
-        Some(gate.clone()),
-    )
-    .await;
-    let client = reqwest::Client::new();
-    let callback_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let callback_url = format!(
-        "http://localhost:{}/openrouter/callback",
-        callback_listener.local_addr().unwrap().port()
-    );
-    let (status, started) = start(&client, &world, &callback_url, "cancel-in-flight").await;
-    assert_eq!(status, StatusCode::OK);
-    let session_id = started["session_id"].as_str().unwrap().to_owned();
-    let api_url = world.base_url.clone();
-    let completion_client = client.clone();
-    let redirect = redirect_url(&callback_url, "code", "cancel-in-flight");
-    let completion = tokio::spawn(async move {
-        post(
-            &completion_client,
-            &api_url,
-            "/api/providers/openrouter/connect/complete",
-            json!({ "session_id": session_id, "redirect_url": redirect }),
+async fn openrouter_oauth_cancel_or_expiry_during_exchange_prevents_local_persistence() {
+    for case in ["cancel", "expiry"] {
+        let home = tempfile::tempdir().unwrap();
+        let gate = ExchangeGate::default();
+        let secret = format!("sk-or-v1-{case}-secret");
+        let world = world_with_gate(
+            home.path(),
+            AppConfig::default(),
+            StatusCode::OK,
+            json!({ "key": secret }),
+            Some(gate.clone()),
         )
-        .await
-    });
-    tokio::time::timeout(Duration::from_secs(5), gate.started.notified())
-        .await
-        .expect("exchange should reach the mock");
-
-    let (status, cancelled) = tokio::time::timeout(
-        Duration::from_secs(5),
-        post(
-            &client,
-            &world.base_url,
-            "/api/providers/openrouter/connect/cancel",
-            json!({ "session_id": started["session_id"] }),
-        ),
-    )
-    .await
-    .expect("cancel should return while exchange is waiting");
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(cancelled, json!({ "status": "cancelled" }));
-    gate.release.notify_one();
-    let (completion_status, completion_body) =
-        tokio::time::timeout(Duration::from_secs(5), completion)
-            .await
-            .expect("completion should finish after exchange resumes")
-            .unwrap();
-    assert_eq!(
-        completion_status,
-        StatusCode::BAD_REQUEST,
-        "{completion_body}"
-    );
-    assert!(AppConfig::load_from_path(&home.path().join("config.toml"))
-        .unwrap()
-        .profiles
-        .is_empty());
-    assert!(
-        CredentialsConfig::load_from_path(&home.path().join("credentials.toml"))
-            .unwrap()
-            .profiles
-            .is_empty()
-    );
-    assert!(!completion_body
-        .to_string()
-        .contains("sk-or-v1-cancelled-secret"));
-}
-
-#[tokio::test]
-async fn openrouter_oauth_expiry_during_exchange_prevents_local_persistence() {
-    let home = tempfile::tempdir().unwrap();
-    let gate = ExchangeGate::default();
-    let world = world_with_gate(
-        home.path(),
-        AppConfig::default(),
-        StatusCode::OK,
-        json!({ "key": "sk-or-v1-expired-secret" }),
-        Some(gate.clone()),
-    )
-    .await;
-    let client = reqwest::Client::new();
-    let callback_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let callback_url = format!(
-        "http://localhost:{}/openrouter/callback",
-        callback_listener.local_addr().unwrap().port()
-    );
-    let (status, started) = start(&client, &world, &callback_url, "expire-in-flight").await;
-    assert_eq!(status, StatusCode::OK);
-    let session_id = started["session_id"].as_str().unwrap().to_owned();
-
-    let api_url = world.base_url.clone();
-    let completion_client = client.clone();
-    let redirect = redirect_url(&callback_url, "code", "expire-in-flight");
-    let completion_session_id = session_id.clone();
-    let completion = tokio::spawn(async move {
-        post(
-            &completion_client,
-            &api_url,
-            "/api/providers/openrouter/connect/complete",
-            json!({ "session_id": completion_session_id, "redirect_url": redirect }),
-        )
-        .await
-    });
-    tokio::time::timeout(Duration::from_secs(5), gate.started.notified())
-        .await
-        .expect("exchange should reach the mock");
-    let mut pending = world
-        .state
-        .pending_openrouter_oauth
-        .get(&session_id)
-        .await
-        .unwrap();
-    pending.created_at = Instant::now() - Duration::from_secs(301);
-    world
-        .state
-        .pending_openrouter_oauth
-        .insert(session_id, pending)
         .await;
-    gate.release.notify_one();
-    let (status, body) = tokio::time::timeout(Duration::from_secs(5), completion)
-        .await
-        .expect("completion should finish after exchange resumes")
-        .unwrap();
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert!(AppConfig::load_from_path(&home.path().join("config.toml"))
-        .unwrap()
-        .profiles
-        .is_empty());
-    assert!(
-        CredentialsConfig::load_from_path(&home.path().join("credentials.toml"))
-            .unwrap()
-            .profiles
-            .is_empty()
-    );
+        let client = reqwest::Client::new();
+        let callback_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let callback_url = format!(
+            "http://localhost:{}/openrouter/callback",
+            callback_listener.local_addr().unwrap().port()
+        );
+        let state = format!("{case}-in-flight");
+        let (status, started) = start(&client, &world, &callback_url, &state).await;
+        assert_eq!(status, StatusCode::OK, "{case}");
+        let session_id = started["session_id"].as_str().unwrap().to_owned();
+
+        let api_url = world.base_url.clone();
+        let completion_client = client.clone();
+        let redirect = redirect_url(&callback_url, "code", &state);
+        let completion_session_id = session_id.clone();
+        let completion = tokio::spawn(async move {
+            post(
+                &completion_client,
+                &api_url,
+                "/api/providers/openrouter/connect/complete",
+                json!({ "session_id": completion_session_id, "redirect_url": redirect }),
+            )
+            .await
+        });
+        tokio::time::timeout(Duration::from_secs(5), gate.started.notified())
+            .await
+            .unwrap_or_else(|_| panic!("{case}: exchange should reach the mock"));
+
+        if case == "cancel" {
+            let (status, cancelled) = tokio::time::timeout(
+                Duration::from_secs(5),
+                post(
+                    &client,
+                    &world.base_url,
+                    "/api/providers/openrouter/connect/cancel",
+                    json!({ "session_id": session_id }),
+                ),
+            )
+            .await
+            .unwrap_or_else(|_| panic!("{case}: cancel should return while exchange is waiting"));
+            assert_eq!(status, StatusCode::OK, "{case}");
+            assert_eq!(cancelled, json!({ "status": "cancelled" }), "{case}");
+        } else {
+            let mut pending = world
+                .state
+                .pending_openrouter_oauth
+                .get(&session_id)
+                .await
+                .unwrap();
+            pending.created_at = Instant::now() - Duration::from_secs(301);
+            world
+                .state
+                .pending_openrouter_oauth
+                .insert(session_id, pending)
+                .await;
+        }
+        gate.release.notify_one();
+        let (status, body) = tokio::time::timeout(Duration::from_secs(5), completion)
+            .await
+            .unwrap_or_else(|_| panic!("{case}: completion should finish after exchange resumes"))
+            .unwrap();
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{case}: {body}");
+        assert!(
+            AppConfig::load_from_path(&home.path().join("config.toml"))
+                .unwrap()
+                .profiles
+                .is_empty(),
+            "{case}: no profile may be persisted"
+        );
+        assert!(
+            CredentialsConfig::load_from_path(&home.path().join("credentials.toml"))
+                .unwrap()
+                .profiles
+                .is_empty(),
+            "{case}: no credential may be persisted"
+        );
+        assert!(
+            !body.to_string().contains(&secret),
+            "{case}: the exchanged key must not leak: {body}"
+        );
+    }
 }

@@ -164,55 +164,57 @@ async fn dictation_preserves_user_text_and_never_sends_it_to_an_agent() {
 }
 
 #[tokio::test]
-async fn dictation_waits_for_a_delayed_final_transcript_after_stop() {
-    let (_dir, base) = fixture("delayed_final").await;
-    let mut socket = connect(&base).await;
-    start(&mut socket).await;
-    while !next(&mut socket).await["text"]
-        .as_str()
-        .is_some_and(|text| text.contains("bản nháp"))
-    {}
-    socket
-        .send(Message::Text(json!({"type":"finish"}).to_string()))
-        .await
-        .unwrap();
-    let mut received_final = false;
-    loop {
-        let event = next(&mut socket).await;
-        assert_ne!(event["type"], "error", "{event}");
-        if event["type"] == "transcript" && event["is_final"] == true {
-            assert_eq!(event["text"], "Xin chào. Gửi bản nháp.");
-            received_final = true;
+async fn dictation_finishes_on_the_final_transcript_of_the_whole_draft() {
+    // delayed_final: the final transcript arrives only after stop.
+    // earlier_final: an earlier utterance is final before stop.
+    for mode in ["delayed_final", "earlier_final"] {
+        let (_dir, base) = fixture(mode).await;
+        let mut socket = connect(&base).await;
+        start(&mut socket).await;
+        loop {
+            let event = next(&mut socket).await;
+            let ready = if mode == "delayed_final" {
+                event["text"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("bản nháp"))
+            } else {
+                event["type"] == "transcript"
+            };
+            if ready {
+                break;
+            }
         }
-        if event["type"] == "finished" {
-            break;
+        socket
+            .send(Message::Text(json!({"type":"finish"}).to_string()))
+            .await
+            .unwrap();
+        let mut draft = String::new();
+        let mut finals = Vec::new();
+        loop {
+            let event = next(&mut socket).await;
+            assert_ne!(event["type"], "error", "{mode}: {event}");
+            if event["type"] == "transcript" {
+                draft = event["text"].as_str().unwrap().to_owned();
+                if event["is_final"] == true {
+                    finals.push(draft.clone());
+                }
+            }
+            if event["type"] == "finished" {
+                break;
+            }
+        }
+        if mode == "delayed_final" {
+            assert!(
+                !finals.is_empty() && finals.iter().all(|text| text == "Xin chào. Gửi bản nháp."),
+                "{mode}: stop must wait for the delayed final transcript, got {finals:?}"
+            );
+        } else {
+            assert_eq!(
+                draft, "Xin chào. Gửi bản nháp.",
+                "{mode}: an earlier final utterance must not finish the draft"
+            );
         }
     }
-    assert!(received_final);
-}
-
-#[tokio::test]
-async fn dictation_does_not_finish_on_an_earlier_utterance() {
-    let (_dir, base) = fixture("earlier_final").await;
-    let mut socket = connect(&base).await;
-    start(&mut socket).await;
-    while next(&mut socket).await["type"] != "transcript" {}
-    socket
-        .send(Message::Text(json!({"type":"finish"}).to_string()))
-        .await
-        .unwrap();
-    let mut draft = String::new();
-    loop {
-        let event = next(&mut socket).await;
-        assert_ne!(event["type"], "error", "{event}");
-        if event["type"] == "transcript" {
-            draft = event["text"].as_str().unwrap().to_owned();
-        }
-        if event["type"] == "finished" {
-            break;
-        }
-    }
-    assert_eq!(draft, "Xin chào. Gửi bản nháp.");
 }
 
 #[tokio::test]

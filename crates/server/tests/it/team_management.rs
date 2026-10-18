@@ -83,7 +83,7 @@ async fn turn(base: &str, evidence: &Evidence, tool: &str, args: Value) -> Value
         .expect("operation returns JSON, not an execution error")
 }
 #[tokio::test]
-async fn main_discovers_manages_and_deletes_a_teammate_through_chat() {
+async fn scripted_team_tool_calls_create_update_and_delete_a_teammate() {
     let evidence: Evidence = Arc::default();
     let mock = serve(
         Router::new()

@@ -532,7 +532,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn invalid_form_default_value_is_rejected() {
+    async fn execute_validates_form_defaults_against_their_choices() {
         let broker = Arc::new(MockBroker {
             last_request: Mutex::new(None),
             response: InputRequestResult::cancelled(),

@@ -127,37 +127,47 @@ mod tests {
     }
 
     #[test]
-    fn tool_call_and_results_kept_together() {
-        let messages = vec![
-            msg("1", Role::System, "sys"),
-            msg("2", Role::User, "hello"),
-            assistant_with_tool_calls("3", "thinking"),
-            msg("call_3", Role::Tool, "tool result"),
-            msg("5", Role::User, "latest"),
+    fn truncate_messages_keeps_or_drops_a_tool_group_as_a_unit() {
+        let cases = [
+            (
+                "budget fits the tool group",
+                vec![
+                    msg("1", Role::System, "sys"),
+                    msg("2", Role::User, "hello"),
+                    assistant_with_tool_calls("3", "thinking"),
+                    msg("call_3", Role::Tool, "tool result"),
+                    msg("5", Role::User, "latest"),
+                ],
+                1000,
+                ("3", "call_3"),
+                vec!["3", "call_3"],
+            ),
+            (
+                // The tool group + user message exceed the budget, so the tool
+                // group is dropped entirely, never leaving orphan tool results.
+                "budget too small for the tool group",
+                vec![
+                    msg("1", Role::System, "sys"),
+                    assistant_with_tool_calls("2", &"x".repeat(400)),
+                    msg("call_2", Role::Tool, &"y".repeat(400)),
+                    msg("4", Role::User, "latest"),
+                ],
+                30,
+                ("2", "call_2"),
+                vec!["1", "4"],
+            ),
         ];
-        let out = truncate_messages(&messages, 1000);
-        // Both assistant and tool result must be present
-        assert!(out.iter().any(|m| m.id == "3"));
-        assert!(out.iter().any(|m| m.id == "call_3"));
-    }
-
-    #[test]
-    fn tool_call_group_dropped_as_unit() {
-        // Budget is too small to keep the tool group + user message, so the
-        // tool group is dropped entirely — never leaving orphan tool results.
-        let messages = vec![
-            msg("1", Role::System, "sys"),
-            assistant_with_tool_calls("2", &"x".repeat(400)),
-            msg("call_2", Role::Tool, &"y".repeat(400)),
-            msg("4", Role::User, "latest"),
-        ];
-        let out = truncate_messages(&messages, 30);
-        let has_assistant = out.iter().any(|m| m.id == "2");
-        let has_tool = out.iter().any(|m| m.id == "call_2");
-        // Either both present or both absent
-        assert_eq!(has_assistant, has_tool, "tool group must be atomic");
-        // System + latest user kept
-        assert!(out.iter().any(|m| m.id == "1"));
-        assert!(out.iter().any(|m| m.id == "4"));
+        for (label, messages, budget, (assistant, tool), kept) in cases {
+            let out = truncate_messages(&messages, budget);
+            let has = |id: &str| out.iter().any(|m| m.id == id);
+            assert_eq!(
+                has(assistant),
+                has(tool),
+                "{label}: tool group must be atomic"
+            );
+            for id in kept {
+                assert!(has(id), "{label}: keeps {id}");
+            }
+        }
     }
 }

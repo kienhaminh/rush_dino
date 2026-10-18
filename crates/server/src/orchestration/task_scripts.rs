@@ -531,7 +531,3 @@ fn encoding(error: serde_json::Error) -> AppError {
     tracing::warn!(%error, "invalid persisted script workflow or PM response");
     AppError::Validation("Invalid persisted script workflow or PM response.".into())
 }
-
-#[cfg(test)]
-#[path = "task_scripts_tests.rs"]
-mod tests;

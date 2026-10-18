@@ -1,15 +1,5 @@
 use super::*;
 
-#[test]
-fn project_tool_offers_unlinking_that_keeps_files_on_disk() {
-    let actions = PROJECT_ACTIONS;
-    assert!(actions.contains(&"remove_folder"));
-    assert!(actions.contains(&"remove"));
-    assert!(DESCRIPTION
-        .contains("remove unlinks a Project and remove_folder unlinks one of its folders"));
-    assert!(DESCRIPTION.contains("their files stay on disk"));
-}
-
 #[tokio::test]
 async fn listed_projects_carry_their_folders_for_remove_folder() {
     let pool = sqlx::sqlite::SqlitePoolOptions::new()

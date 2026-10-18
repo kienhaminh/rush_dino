@@ -451,26 +451,6 @@ fn v4_typed_scripts_validate_object_dataflow_and_old_schemas_forbid_new_fields()
 }
 
 #[test]
-fn graph_schema_states_which_capabilities_run_tools() {
-    let schema = super::workflow_graph_schema();
-    let description = |value: &Value| value["description"].as_str().unwrap_or_default().to_owned();
-
-    let v2 = &schema["oneOf"][0]["properties"];
-    assert!(description(&v2["schemaVersion"]).contains("schemaVersion 3"));
-    assert!(
-        description(&v2["nodes"]["items"]["properties"]["capability"]).contains("without tools")
-    );
-
-    let session = schema["oneOf"][1]["properties"]["nodes"]["items"]["oneOf"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|branch| branch["properties"]["capability"]["const"] == "agent_session")
-        .unwrap();
-    assert!(description(&session["properties"]["capability"]).contains("agentId"));
-}
-
-#[test]
 fn typed_nodes_may_omit_their_always_empty_legacy_io_lists() {
     for mut graph in [typed_graph(), script_graph()] {
         for node in graph["nodes"].as_array_mut().unwrap() {

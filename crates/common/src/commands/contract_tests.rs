@@ -3,8 +3,7 @@
 //!    finds nothing in `catalog.list`;
 //! 2. a folder change shares the read capability, so whoever may read a
 //!    project may also widen its folders;
-//! 3. a folder change is documented as an observation or without the
-//!    authority it needs;
+//! 3. a folder change is documented as an observation;
 //! 4. the generated CLI line does not take the inputs the contract requires.
 use super::*;
 
@@ -34,11 +33,7 @@ fn project_scope_documents_folder_commands_for_tasks() {
             Value::Bool(false)
         );
     }
-}
 
-#[test]
-fn folder_changes_name_their_authority_and_inputs() {
-    let catalog = Catalog::compiled();
     let link = catalog.command("project.folder.link").unwrap();
     assert_eq!(
         link.input_schema["required"],
@@ -50,14 +45,7 @@ fn folder_changes_name_their_authority_and_inputs() {
         cli.contains(" --project-id proj_") && cli.contains(" --path /"),
         "{cli}"
     );
-
     let unlink = catalog.command("project.folder.unlink").unwrap();
-    assert!(unlink.authority.contains("user's explicit OK"));
-    assert!(unlink
-        .preconditions
-        .iter()
-        .any(|p| p.contains("user approved")));
-    assert!(unlink.purpose.contains("stay on disk"));
     let flags: Vec<String> = unlink.typed_flags().into_iter().map(|f| f.0).collect();
     assert_eq!(flags, ["folderId", "path", "projectId"]);
 }

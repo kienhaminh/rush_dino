@@ -131,46 +131,57 @@ async fn a_failed_turn_leaves_no_tool_call_without_results() {
 }
 
 #[test]
-fn the_prompt_names_the_request_and_the_planned_tools() {
-    let prompt = ack_prompt(
-        "Tìm trên web xem Node.js 24 có gì mới",
-        &[call("tool_search"), call("web_search")],
-    );
-    assert!(prompt.contains("Tìm trên web xem Node.js 24 có gì mới"));
-    assert!(prompt.contains("these tools: web_search."));
-    assert!(prompt.contains("same language as the user's message"));
+fn the_prompt_includes_the_request_and_lists_planned_tools_except_discovery() {
+    let request = "Tìm trên web xem Node.js 24 có gì mới";
+    let cases: [(&str, Vec<ToolCall>, Option<&str>); 2] = [
+        (
+            "discovery and a planned tool",
+            vec![call("tool_search"), call("web_search")],
+            Some("these tools: web_search."),
+        ),
+        ("discovery alone", vec![call("tool_search")], None),
+    ];
+    for (label, calls, listed) in cases {
+        let prompt = ack_prompt(request, &calls);
+        assert!(prompt.contains(request), "{label}");
+        match listed {
+            Some(listed) => assert!(prompt.contains(listed), "{label}"),
+            None => assert!(!prompt.contains("these tools"), "{label}"),
+        }
+    }
 }
 
 #[test]
-fn the_reply_is_one_short_unquoted_line() {
-    assert_eq!(
-        clean_ack("\"Để mình tìm trên web nhé.\"\nRồi mình tóm tắt."),
-        Some("Để mình tìm trên web nhé.".to_owned())
+fn clean_ack_keeps_one_short_unquoted_first_sentence() {
+    let cases: [(&str, &str, Option<&str>); 5] = [
+        (
+            "quoted, two lines",
+            "\"Để mình tìm trên web nhé.\"\nRồi mình tóm tắt.",
+            Some("Để mình tìm trên web nhé."),
+        ),
+        ("blank", "  \n ", None),
+        (
+            "no space after the first sentence",
+            "Để mình tìm điểm mới của Go 1.25 nhé.Theo ghi chú phát hành, Go 1.25",
+            Some("Để mình tìm điểm mới của Go 1.25 nhé."),
+        ),
+        (
+            "two sentences",
+            "Let me check. Then I will summarise.",
+            Some("Let me check."),
+        ),
+        (
+            "no closing punctuation",
+            "Mình xem Node.js 24 ngay",
+            Some("Mình xem Node.js 24 ngay"),
+        ),
+    ];
+    for (label, raw, expected) in cases {
+        assert_eq!(clean_ack(raw), expected.map(str::to_owned), "{label}");
+    }
+    assert!(
+        clean_ack(&"a".repeat(MAX_ACK_CHARS * 2))
+            .is_some_and(|ack| ack.chars().count() <= MAX_ACK_CHARS + 1),
+        "long reply"
     );
-    assert_eq!(clean_ack("  \n "), None);
-    assert!(clean_ack(&"a".repeat(MAX_ACK_CHARS * 2))
-        .is_some_and(|ack| ack.chars().count() <= MAX_ACK_CHARS + 1));
-}
-
-#[test]
-fn the_reply_stops_at_its_first_sentence() {
-    assert_eq!(
-        clean_ack("Để mình tìm điểm mới của Go 1.25 nhé.Theo ghi chú phát hành, Go 1.25"),
-        Some("Để mình tìm điểm mới của Go 1.25 nhé.".to_owned())
-    );
-    assert_eq!(
-        clean_ack("Let me check. Then I will summarise."),
-        Some("Let me check.".to_owned())
-    );
-    assert_eq!(
-        clean_ack("Mình xem Node.js 24 ngay"),
-        Some("Mình xem Node.js 24 ngay".to_owned())
-    );
-}
-
-#[test]
-fn discovery_alone_leaves_the_tools_out_of_the_prompt() {
-    let prompt = ack_prompt("Go 1.25 có gì mới?", &[call("tool_search")]);
-    assert!(prompt.contains("starting work on the user's message. Write"));
-    assert!(prompt.contains("do not answer the message"));
 }

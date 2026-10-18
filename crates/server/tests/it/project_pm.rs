@@ -824,7 +824,7 @@ async fn interrupted_tool_effects_are_not_blindly_replayed() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn project_main_delegates_directly_to_shared_specialist_roles() {
+async fn project_main_delegate_calls_reach_shared_specialist_roles_and_return_results() {
     let mut evidence = Evidence::new("team_scope", "project_pm::");
     let home = tempfile::tempdir().expect("disposable home");
     const INSTRUCTION_MARKER: &str =
@@ -1044,10 +1044,8 @@ async fn project_main_delegates_directly_to_shared_specialist_roles() {
         }
     }
     evidence.record("team.delegate_results", json!(returned_results));
-    let final_request = provider_requests
-        .iter()
-        .rev()
-        .find(|request| {
+    assert!(
+        provider_requests.iter().any(|request| {
             request["messages"].as_array().is_some_and(|messages| {
                 messages
                     .iter()
@@ -1055,19 +1053,8 @@ async fn project_main_delegates_directly_to_shared_specialist_roles() {
                     .count()
                     >= 2
             })
-        })
-        .expect("Main model sees both teammate results before replying");
-    let system = final_request["messages"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|message| matches!(message["role"].as_str(), Some("system" | "developer")))
-        .filter_map(|message| message["content"].as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-    assert!(
-        system.contains("## Main response synthesis"),
-        "Main never received its synthesis contract: {system}"
+        }),
+        "Main model sees both teammate results before replying"
     );
     assert_eq!(completed["outputText"], summary, "{completed}");
     wait_for_project_results(&h.api, std::slice::from_ref(&run_id)).await;

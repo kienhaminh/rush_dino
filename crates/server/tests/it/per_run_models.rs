@@ -92,6 +92,7 @@ async fn disconnected_server_is_healthy_and_does_not_offer_a_fake_model() {
     assert_eq!(health["status"], "ok");
     assert_eq!(health["chat_ready"], false);
     assert_eq!(health["connection_required"], true);
+    assert_eq!(health["provider"], "unavailable");
     let profiles: Value = client
         .get(format!("{base}/api/profiles"))
         .send()
@@ -110,6 +111,7 @@ async fn disconnected_server_is_healthy_and_does_not_offer_a_fake_model() {
         .await
         .unwrap();
     assert!(config.get("default_profile_id").is_none());
+    assert_eq!(config["profiles"], json!([]));
 }
 
 #[tokio::test]
