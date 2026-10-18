@@ -81,6 +81,14 @@ async fn write(
         .await
 }
 
+/// A validation refusal whose message says `why`.
+fn invalid_because(result: Result<impl std::fmt::Debug>, why: &str) {
+    match result {
+        Err(AppError::Validation(message)) if message.contains(why) => {}
+        other => panic!("expected a validation refusal saying {why:?}, got {other:?}"),
+    }
+}
+
 fn invalid(result: Result<impl std::fmt::Debug>, what: &str) {
     assert!(
         matches!(result, Err(AppError::Validation(_))),
@@ -365,11 +373,11 @@ async fn content_is_bounded_regular_utf8_text() {
     let managed = home.path().join("projects/album/library");
     std::fs::create_dir_all(managed.join("folder")).unwrap();
     std::fs::write(managed.join("big.md"), &big).unwrap();
-    invalid(
+    invalid_because(
         store
             .project_file_read("music", &session, revision, "big.md")
             .await,
-        "oversized read",
+        "at most 1048576 bytes",
     );
     std::fs::write(managed.join("cover.png"), [0xff, 0xd8, 0x00]).unwrap();
     invalid(
@@ -378,15 +386,15 @@ async fn content_is_bounded_regular_utf8_text() {
             .await,
         "binary read",
     );
-    invalid(
+    invalid_because(
         store
             .project_file_read("music", &session, revision, "folder")
             .await,
-        "directory read",
+        "is not a regular file",
     );
-    invalid(
+    invalid_because(
         write(&store, &session, revision, "folder", "x").await,
-        "directory write",
+        "is not a regular file",
     );
     assert!(matches!(
         store
@@ -640,4 +648,23 @@ fn the_read_only_check_follows_the_pinned_root_not_the_path() {
     );
     let draft = root.relative("specs/tour.draft.md").unwrap();
     replace_text(&root, &draft, None, b"draft", |_| {}).unwrap();
+}
+
+#[test]
+fn a_conflict_says_what_is_known_of_the_file() {
+    let message = |error: AppError| match error {
+        AppError::Refused { code, message, .. } => {
+            assert_eq!(code, CHANGED);
+            message
+        }
+        other => panic!("expected a refusal, got {other:?}"),
+    };
+    let unknown = message(changed("a.md", None));
+    assert_eq!(unknown, "Project file a.md changed since it was read");
+    let known = message(changed("a.md", Some("abc")));
+    assert!(known.ends_with("its current digest is abc"), "{known}");
+    assert_eq!(
+        message(vanished("a.md")),
+        "Project file a.md no longer exists"
+    );
 }
