@@ -48,7 +48,10 @@ security boundary.
   actions as tools; the host forwards each call to the app and returns its
   result. Actions exist only while the Studio is open and never reach other
   conversations. Operator input in the app may submit messages that admit
-  ordinary Runs.
+  ordinary Runs. In a session bound to a Project, a message is a Project
+  request (ADR 0026): the Project's Main coordinates it and selects teammates,
+  with the Studio session as root chat, so they keep `studio_action` and the
+  answer returns to the session.
 - **Workspace-level, optionally bound to a Project.** A Studio is installed once
   for the workspace. Opening it may bind the session to one Project, which
   scopes files, Library, Knowledge and context exactly as a Project session.

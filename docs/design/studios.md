@@ -77,10 +77,16 @@ agent sửa code thành revision mới.
   cả Studio tối đa 8 MiB. Ghi qua file tạm rồi rename; `null` xoá khoá.
 - **Studio session**: bảng `studio_sessions`, một conversation (`source =
   'studio'`) cho mỗi Studio + Project hoặc Studio không gắn Project. State
-  publish tối đa 16 KiB, lưu trên session. Run trong session gắn Project chạy
-  thẳng trong scope Project, chưa qua PM/team (xem [tech debt](../tech-debt.md)).
+  publish tối đa 16 KiB, lưu trên session. Session không gắn Project chạy
+  message thành Run trong lane của chính nó. Session gắn Project gửi message
+  thành Project request (ADR 0026): Main điều phối trong session
+  `project-main-<projectId>` (dùng chung với request từ Main chat của Project đó)
+  và chọn teammate; Studio session là root chat, nên Main, teammate được
+  delegate đồng bộ, câu hỏi và kết quả tổng hợp đều về session. Session nhận
+  thêm lời xác nhận "Main is coordinating…", và app cũng nghe nó qua
+  `agent.onMessage`. Không thể admit Run trực tiếp trong session gắn Project.
 - **Studio action**: tool `studio_action` (`list`, `call`) chỉ chạy trong Studio
-  session. `call` chỉ nhận action có trong manifest đang chạy. Trang đang mở
+  session, kể cả khi session là root chat của Run (Project Main và teammate). `call` chỉ nhận action có trong manifest đang chạy. Trang đang mở
   claim lời gọi qua polling mỗi giây; không có trang nào mở trong 10 giây thì
   agent nhận ngay `studio_unavailable`; app không trả lời trong 60 giây cũng vậy.
   Frame reload giữa chừng thì host báo lỗi cho lời gọi đang chờ.
@@ -171,7 +177,7 @@ render cuối do agent chạy ffmpeg trên host qua `sessionTools: ["bash"]`.
 | `ready()` | luôn có | Trả studio, revision, quyền, action, Project đang gắn |
 | `storage.get/set/list` | `storage` | Chỉ trong `data/` của Studio, 8 MiB mỗi Studio |
 | `files.read/write/list` | `projectFiles` | Chưa có (để sau slice 3) |
-| `agent.send(text)` | `agent` | Admit một Run bình thường trong Studio session |
+| `agent.send(text)` | `agent` | Admit một Run trong Studio session, hoặc Project request qua Main nếu session gắn Project |
 | `agent.onMessage` | `agent` | Nhận kết quả và tiến trình của session |
 | `state.publish(summary)` | luôn có | Bản tóm tắt có giới hạn, agent đọc được |
 | `actions.handle(name, fn)` | khai báo trong `actions` | Agent gọi qua tool `studio_action` |

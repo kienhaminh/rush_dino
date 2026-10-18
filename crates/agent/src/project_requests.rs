@@ -184,19 +184,25 @@ impl ProjectRequests {
             .await
             .map_err(|error| match error {
                 AppError::NotFound(_) => AppError::Validation(
-                    "Project requests require Main or a matching background conversation".into(),
+                    "Project requests require Main, or a background or Studio session of that Project"
+                        .into(),
                 ),
                 error => error,
             })?;
         let is_main = origin == DESKTOP_CONVERSATION_ID
             && conversation.source == "desktop"
             && conversation.project_id.is_none();
-        let is_background = conversation.source == "background"
-            && conversation.project_id.as_deref() == Some(project)
+        // Background and Studio sessions are bound to one Project and are
+        // their own delivery session.
+        let is_bound_session = matches!(
+            conversation.source.as_str(),
+            "background" | crate::studios::STUDIO_SESSION_SOURCE
+        ) && conversation.project_id.as_deref() == Some(project)
             && session == origin;
-        if !is_main && !is_background {
+        if !is_main && !is_bound_session {
             return Err(AppError::Validation(
-                "Project requests require Main or a matching background conversation".into(),
+                "Project requests require Main, or a background or Studio session of that Project"
+                    .into(),
             ));
         }
         let overrides = self

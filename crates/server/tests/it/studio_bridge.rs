@@ -6,8 +6,11 @@
 //!   revision awaiting approval;
 //! - storage escapes the Studio's `data/` directory or ignores its cap;
 //! - an app message admits a Run without the `agent` permission;
-//! - a Studio and Project pair gets more than one session, or a bound session
-//!   is refused by run admission;
+//! - a Studio and Project pair gets more than one session;
+//! - a bound session's message runs outside the Project's Main, so it skips
+//!   teammate selection (ADR 0026), or Main and its teammates lose
+//!   `studio_action`, or the answer never returns to the Studio session;
+//! - a bound session admits a Run directly, bypassing the Project's Main;
 //! - published state does not reach the agent;
 //! - an agent's action call never reaches the open page, its result never
 //!   returns, or a call while closed blocks the Run instead of failing;
@@ -66,6 +69,119 @@ fn tool_result(h: &ToolHarness, message: &str) -> String {
                 .map(str::to_owned)
         })
         .expect("tool result for the message")
+}
+
+/// Waits for the message `id` in `conversation`.
+async fn message_in(h: &ToolHarness, conversation: &str, id: &str) -> Value {
+    for _ in 0..400 {
+        let found = h
+            .api
+            .get(&format!("/api/conversations/{conversation}"))
+            .await["messages"]
+            .as_array()
+            .and_then(|all| all.iter().find(|m| m["id"] == id).cloned());
+        if let Some(found) = found {
+            return found;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("message {id} never reached {conversation}");
+}
+
+#[tokio::test]
+async fn a_project_bound_studio_session_works_through_the_projects_main() {
+    let home = tempfile::tempdir().expect("home");
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    h.api
+        .post(
+            "/api/studios/music/revisions",
+            bundle(json!({"agent": true})),
+        )
+        .await;
+    h.api
+        .post(
+            "/api/studios/music/revisions/1/decision",
+            json!({"decision": "approve"}),
+        )
+        .await;
+    h.api
+        .post(
+            "/api/agents",
+            json!({
+                "name": "scout",
+                "description": "Works in Studios",
+                "systemPrompt": "You are Scout, a teammate.",
+                "tools": "studio_action",
+                "create": true,
+            }),
+        )
+        .await;
+    let (project, coordinator) = h.create_project("Album 2027").await;
+    let session = h
+        .api
+        .post("/api/studios/music/sessions", json!({"projectId": project}))
+        .await;
+    let conversation = session["conversationId"]
+        .as_str()
+        .expect("session")
+        .to_owned();
+
+    // Main coordinates the message in the Project and delegates to a
+    // teammate, who still reaches the Studio through studio_action.
+    let teammate =
+        json!({"tool": "studio_action", "args": {"action": "list"}, "by": "scout"}).to_string();
+    let message =
+        json!({"tool": "delegate", "args": {"agent_name": "scout", "task": teammate}}).to_string();
+    let run = run_turn(
+        &h,
+        &format!("/api/studios/music/sessions/{conversation}/messages"),
+        json!({"message": message, "fromApp": true, "revision": 1}),
+    )
+    .await;
+    assert_eq!(run["source"], "project_main", "{run}");
+    assert_eq!(run["conversationId"], coordinator.as_str(), "{run}");
+    let coordinator_saw_studio = h.requests.lock().unwrap().iter().any(|request| {
+        let all = request["messages"].as_array().cloned().unwrap_or_default();
+        all.iter().any(|m| m["content"] == message.as_str())
+            && all.iter().any(|m| {
+                m["content"]
+                    .as_str()
+                    .is_some_and(|c| c.contains("session of Studio `music`"))
+            })
+    });
+    assert!(
+        coordinator_saw_studio,
+        "Main is not told the request comes from a Studio"
+    );
+    let listed: Value = serde_json::from_str(&tool_result(&h, &teammate)).expect("list json");
+    assert_eq!(listed["studio"], "music", "{listed}");
+    assert_eq!(listed["project"], project.as_str(), "{listed}");
+
+    // The operator's message and Main's answer stay in the Studio session.
+    let run_id = run["id"].as_str().expect("run id");
+    let asked = message_in(&h, &conversation, &format!("project-user-{run_id}")).await;
+    assert_eq!(asked["content"], message.as_str());
+    let answered = message_in(&h, &conversation, &format!("project-result-{run_id}")).await;
+    assert_eq!(answered["role"], "assistant");
+
+    // Nothing admits a Run in the session directly.
+    let (status, refused) = h
+        .api
+        .call(
+            Method::POST,
+            "/api/runs",
+            Some(
+                json!({"message": "hi", "conversationId": conversation, "sessionId": conversation}),
+            ),
+        )
+        .await;
+    assert!(status.is_client_error(), "{status} {refused}");
+
+    write_artifact(
+        "studio_bound_session.json",
+        &json!({"run": run, "teammateList": listed, "answer": answered}),
+    );
+    h.stop().await;
 }
 
 #[tokio::test]
@@ -226,16 +342,6 @@ async fn studio_bridge_reaches_storage_state_actions_and_the_session() {
     assert_eq!(returned["result"], json!({"trackId": 2}));
     evidence
         .push(json!({"case": "action_round_trip", "delivered": delivered, "returned": returned}));
-
-    // A bound session is admitted in its Project.
-    run_turn(
-        &h,
-        &format!("/api/studios/music/sessions/{bound_conversation}/messages"),
-        json!({"message": list}),
-    )
-    .await;
-    let bound_list: Value = serde_json::from_str(&tool_result(&h, &list)).expect("bound list json");
-    assert_eq!(bound_list["project"], project.as_str());
 
     // studio_action outside a Studio session.
     let outside = h

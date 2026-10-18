@@ -367,6 +367,7 @@ impl InboxDispatcher {
                     "Task history",
                     self.task_memory.load_task_log(&binding.session_id),
                 ),
+                ("Studio", studio_origin(requests, binding).await?),
             ],
         );
         let durable_history = self
@@ -941,4 +942,21 @@ impl InboxDispatcher {
         trace.finish_ok(Some(&response.content));
         Ok(response)
     }
+}
+
+/// Tells Main that a request came from a Studio session, whose app it and the
+/// teammates it delegates to reach with `studio_action` (ADR 0035).
+async fn studio_origin(requests: &ProjectRequests, binding: &ProjectRun) -> Result<Option<String>> {
+    let studio: Option<String> =
+        sqlx::query_scalar("SELECT studio_id FROM studio_sessions WHERE conversation_id = ?")
+            .bind(&binding.origin_conversation_id)
+            .fetch_optional(requests.pool.as_ref())
+            .await?;
+    Ok(studio.map(|studio| {
+        format!(
+            "This request comes from the session of Studio `{studio}`, an app the operator \
+             works in. Read its state and call its actions with `studio_action`; teammates \
+             you delegate to can do the same."
+        )
+    }))
 }

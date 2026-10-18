@@ -120,6 +120,39 @@ impl crate::engine::AgentEngine {
         Ok((snapshot, result_rx))
     }
 
+    /// Admits a message in a Studio session. A session bound to a Project
+    /// sends it as a Project request: the Project's Main coordinates it and
+    /// selects teammates (ADR 0026), with the session as root chat, so Main
+    /// and its teammates keep `studio_action` and the answer returns to the
+    /// session. An unbound session runs it in its own lane.
+    pub async fn submit_studio_message(
+        self: &Arc<Self>,
+        session: &crate::studios::StudioSession,
+        message: &str,
+        overrides: AssistantRunOverrides,
+    ) -> Result<RunSnapshot> {
+        let conversation = &session.conversation_id;
+        match &session.project_id {
+            Some(project) => {
+                self.project_requests
+                    .enqueue_with_overrides(
+                        project,
+                        conversation,
+                        conversation,
+                        message,
+                        None,
+                        true,
+                        overrides,
+                    )
+                    .await
+            }
+            None => self
+                .submit_http_run_with_overrides(conversation, conversation, message, overrides)
+                .await
+                .map(|(run, _)| run),
+        }
+    }
+
     pub async fn submit_ws_run(
         self: &Arc<Self>,
         session_id: &str,
@@ -154,9 +187,10 @@ impl crate::engine::AgentEngine {
             .conversation
             .get_owned_conversation("local", conversation_id)
             .await?;
-        // A Studio session bound to a Project runs in that Project's scope.
+        // A Studio session bound to a Project works through the Project's
+        // Main (`submit_studio_message`); only an unbound one runs here.
         let studio = conversation.source == crate::studios::STUDIO_SESSION_SOURCE;
-        if (conversation.project_id.is_some() && !studio)
+        if conversation.project_id.is_some()
             || (studio && background)
             || (conversation.source == "background" && !background)
             || (background
