@@ -3,7 +3,8 @@
 //!
 //! The server runs as a child process with `TYPESAFE_ENDPOINT` pointed at a mock Jev, which
 //! rates a follow-up as an instruction when it contains `FROM NOW ON`, and names the attribute
-//! an instruction about a language or about tabs sets, taking its time over one marked `SLOWLY`.
+//! an instruction about a language or about tabs sets, holding its answer about one marked
+//! `SLOWLY` until the test releases it.
 //!
 //! Failure scenarios this E2E guards:
 //! - an explicit instruction in a follow-up is never pinned, or is pinned reworded;
@@ -26,6 +27,8 @@
 //! Writes `$CARGO_TARGET_TMPDIR/pinned_detection.json`.
 use std::sync::{Arc, Mutex};
 
+use tokio::sync::Semaphore;
+
 use axum::{extract::State, routing::post, Json, Router};
 use rushdino_common::{
     config::{AuthMethod, Provider, ProviderProfile},
@@ -41,11 +44,15 @@ use crate::support::{
 
 const SECRET: &str = "pinned-detection-secret";
 const JEV_KEY: &str = "pinned-detection-key";
-/// How long Jev takes to name the attribute of an instruction marked `SLOWLY`: longer than the
-/// next follow-up takes to be pinned.
-const SLOW_JEV: std::time::Duration = std::time::Duration::from_secs(6);
 
 type Seen = Arc<Mutex<Vec<Value>>>;
+
+/// The mock Jev's requests, and the releases its answers about `SLOWLY` instructions wait for.
+#[derive(Clone)]
+struct Jev {
+    seen: Seen,
+    slow: Arc<Semaphore>,
+}
 
 /// The option key whose description starts with `attribute`, or `none`.
 fn option_for(criteria: &Value, attribute: &str) -> String {
@@ -61,8 +68,8 @@ fn option_for(criteria: &Value, attribute: &str) -> String {
         .map_or_else(|| "none".to_owned(), |(key, _)| key.clone())
 }
 
-async fn jev(State(seen): State<Seen>, Json(request): Json<Value>) -> Json<Value> {
-    seen.lock().unwrap().push(request.clone());
+async fn jev(State(jev): State<Jev>, Json(request): Json<Value>) -> Json<Value> {
+    jev.seen.lock().unwrap().push(request.clone());
     let questions = &request["questions"];
     let follow_up = request["state"]["follow_up"].as_str().unwrap_or_default();
     let answers = if questions["instruction"].is_object() {
@@ -82,7 +89,7 @@ async fn jev(State(seen): State<Seen>, Json(request): Json<Value>) -> Json<Value
             "-"
         };
         if instruction.contains("SLOWLY") {
-            tokio::time::sleep(SLOW_JEV).await;
+            jev.slow.acquire().await.expect("open gate").forget();
         }
         let choice = option_for(&questions["attribute"]["criteria"], attribute);
         json!({"attribute": {"type": "choice", "choice": choice}})
@@ -105,6 +112,7 @@ fn asked(seen: &Seen, question: &str) -> usize {
 struct Env {
     server: ServerProcess,
     seen: Seen,
+    slow: Arc<Semaphore>,
     _llm: (Llm, OwnedServer),
     _jev: OwnedServer,
 }
@@ -112,11 +120,11 @@ struct Env {
 async fn start(home: &std::path::Path) -> Env {
     let (llm, llm_server) = serve_llm().await;
     let seen = Seen::default();
-    let jev_server = OwnedServer::start(
-        Router::new()
-            .route("/jev", post(jev))
-            .with_state(seen.clone()),
-    )
+    let slow = Arc::new(Semaphore::new(0));
+    let jev_server = OwnedServer::start(Router::new().route("/jev", post(jev)).with_state(Jev {
+        seen: seen.clone(),
+        slow: slow.clone(),
+    }))
     .await;
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("home");
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
@@ -153,6 +161,7 @@ async fn start(home: &std::path::Path) -> Env {
     Env {
         server,
         seen,
+        slow,
         _llm: (llm, llm_server),
         _jev: jev_server,
     }
@@ -311,6 +320,7 @@ async fn explicit_instructions_in_follow_ups_become_pins_in_their_scope() {
         (pins(api, "scope=global").await == [pin(latest, "response language", None)]).then_some(())
     })
     .await;
+    env.slow.add_permits(1);
     let superseded = |text: &'static str| {
         let db = db.clone();
         async move {
@@ -348,6 +358,7 @@ async fn explicit_instructions_in_follow_ups_become_pins_in_their_scope() {
         json!({"text": edited}),
     )
     .await;
+    env.slow.add_permits(1);
     assert!(superseded(late).await, "a late judgment replaced the edit");
     assert_eq!(
         pins(api, "scope=global").await,
@@ -358,15 +369,20 @@ async fn explicit_instructions_in_follow_ups_become_pins_in_their_scope() {
     // attribute: a pin sent with its attribute meanwhile is newer and keeps the key.
     let classified = "Answer me in Vietnamese, SLOWLY classified.";
     let meanwhile = "Answer me in English, always.";
+    let naming = asked(&env.seen, "attribute");
     tokio::join!(
         api.post("/api/pinned-instructions", json!({"text": classified})),
         async {
-            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            wait_until("Jev is asked the manual pin's attribute", || async {
+                (asked(&env.seen, "attribute") > naming).then_some(())
+            })
+            .await;
             api.post(
                 "/api/pinned-instructions",
                 json!({"text": meanwhile, "attribute": "response language"}),
             )
-            .await
+            .await;
+            env.slow.add_permits(1);
         }
     );
     assert!(
@@ -398,6 +414,7 @@ async fn explicit_instructions_in_follow_ups_become_pins_in_their_scope() {
         None,
     )
     .await;
+    env.slow.add_permits(1);
     assert!(
         superseded(replaced).await,
         "a replaced instruction came back"
