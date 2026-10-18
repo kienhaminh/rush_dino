@@ -71,7 +71,10 @@ struct Entry {
 pub struct EnvironmentService {
     root: PathBuf,
     pool: Arc<SqlitePool>,
+    /// Serializes create/start/stop/remove per environment; held through setup.
     entries: StdMutex<HashMap<String, Arc<Mutex<Entry>>>>,
+    /// The last saved record of each environment, readable while an operation runs.
+    records: StdMutex<HashMap<String, EnvironmentRecord>>,
     /// Ports of ready primary services, read by the proxy without awaiting.
     routes: StdMutex<HashMap<String, u16>>,
     proxy_port: OnceLock<u16>,
@@ -82,6 +85,7 @@ impl EnvironmentService {
     pub fn new(data_dir: &Path, pool: Arc<SqlitePool>) -> Self {
         let root = data_dir.join("environments");
         let mut entries = HashMap::new();
+        let mut records = HashMap::new();
         for dir in std::fs::read_dir(&root).into_iter().flatten().flatten() {
             let manifest = dir.path().join("state.json");
             let Ok(text) = std::fs::read_to_string(&manifest) else {
@@ -104,6 +108,7 @@ impl EnvironmentService {
             for service in &mut record.services {
                 service.running = false;
             }
+            records.insert(record.id.clone(), record.clone());
             entries.insert(
                 record.id.clone(),
                 Arc::new(Mutex::new(Entry {
@@ -116,6 +121,7 @@ impl EnvironmentService {
             root,
             pool,
             entries: StdMutex::new(entries),
+            records: StdMutex::new(records),
             routes: StdMutex::new(HashMap::new()),
             proxy_port: OnceLock::new(),
         }
@@ -153,6 +159,9 @@ impl EnvironmentService {
             serde_json::to_vec_pretty(record).map_err(|e| AppError::Agent(e.to_string()))?,
         )?;
         std::fs::rename(temp, dir.join("state.json"))?;
+        if let Ok(mut records) = self.records.lock() {
+            records.insert(record.id.clone(), record.clone());
+        }
         Ok(())
     }
 
@@ -186,20 +195,21 @@ impl EnvironmentService {
     }
 
     pub async fn list(&self) -> Vec<EnvironmentRecord> {
-        let entries: Vec<_> = match self.entries.lock() {
-            Ok(entries) => entries.values().cloned().collect(),
+        let mut records: Vec<_> = match self.records.lock() {
+            Ok(records) => records.values().cloned().collect(),
             Err(_) => return Vec::new(),
         };
-        let mut records = Vec::with_capacity(entries.len());
-        for entry in entries {
-            records.push(entry.lock().await.record.clone());
-        }
         records.sort_by(|a, b| b.created_at.cmp(&a.created_at));
         records
     }
 
     pub async fn get(&self, id: &str) -> Result<EnvironmentRecord> {
-        Ok(self.entry(id)?.lock().await.record.clone())
+        self.records
+            .lock()
+            .map_err(|_| AppError::Agent("environment registry poisoned".into()))?
+            .get(id)
+            .cloned()
+            .ok_or_else(|| AppError::NotFound(format!("environment {id} not found")))
     }
 
     /// Creates the worktree, runs setup and starts the services. A failure after the worktree
@@ -317,6 +327,9 @@ impl EnvironmentService {
         if let Ok(mut entries) = self.entries.lock() {
             entries.remove(id);
         }
+        if let Ok(mut records) = self.records.lock() {
+            records.remove(id);
+        }
         let dir = self.dir(id);
         if dir.exists() {
             std::fs::remove_dir_all(dir)?;
@@ -354,7 +367,14 @@ impl EnvironmentService {
             Err(_) => return,
         };
         for entry in entries {
-            let mut entry = entry.lock().await;
+            // A create or start still in setup ends with the process; its children are killed
+            // on drop.
+            let Ok(mut entry) =
+                tokio::time::timeout(std::time::Duration::from_secs(5), entry.lock()).await
+            else {
+                tracing::warn!("environment operation still running at shutdown; not waiting");
+                continue;
+            };
             if entry.running.is_empty() {
                 continue;
             }

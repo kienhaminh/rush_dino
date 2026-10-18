@@ -39,7 +39,8 @@ fn command(launch: &Launch<'_>) -> Result<Command> {
         .stdin(Stdio::null())
         .stdout(Stdio::from(log.try_clone()?))
         .stderr(Stdio::from(log))
-        .process_group(0);
+        .process_group(0)
+        .kill_on_drop(true);
     Ok(command)
 }
 

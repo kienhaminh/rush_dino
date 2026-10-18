@@ -326,3 +326,75 @@ async fn unsupported_declarations_and_folders_are_refused_before_any_worktree() 
     let (_, list) = send(&app, Method::GET, "/api/environments", Value::Null).await;
     assert_eq!(list["items"], json!([]));
 }
+
+#[tokio::test]
+async fn environments_stay_readable_during_setup_and_reload_as_stopped() {
+    let home = tempfile::tempdir().expect("home");
+    let (app, state) = app(home.path()).await;
+    let repo = home.path().join("work/slow");
+    repository(
+        &repo,
+        Some(&SPEC.replace("echo built > built.txt", "sleep 3")),
+    );
+    let project_id = project(&app, "Slow", &repo).await;
+
+    let creating = {
+        let app = app.clone();
+        tokio::spawn(async move {
+            send(
+                &app,
+                Method::POST,
+                "/api/environments",
+                json!({ "project_id": project_id }),
+            )
+            .await
+        })
+    };
+    let listed = support::server::wait_until("provisioning environment listed", || {
+        let app = app.clone();
+        async move {
+            let started = std::time::Instant::now();
+            let (_, list) = send(&app, Method::GET, "/api/environments", Value::Null).await;
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(1),
+                "list waits for setup"
+            );
+            (list["items"].as_array().map_or(0, Vec::len) == 1).then_some(list)
+        }
+    })
+    .await;
+    assert_eq!(listed["items"][0]["state"], "provisioning");
+    let id = listed["items"][0]["id"].as_str().unwrap().to_owned();
+    let (_, single) = send(
+        &app,
+        Method::GET,
+        &format!("/api/environments/{id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(single["state"], "provisioning");
+
+    let (status, created) = creating.await.expect("create task");
+    assert_eq!(status, StatusCode::OK, "{created}");
+    assert_eq!(created["state"], "ready");
+
+    let reloaded = rushdino_server::environments::EnvironmentService::new(
+        &state.config().data_dir,
+        state.pool(),
+    );
+    let record = reloaded.get(&id).await.expect("manifest reloads");
+    assert_eq!(
+        serde_json::to_value(record.state).unwrap(),
+        "stopped",
+        "services do not survive a restart"
+    );
+
+    let (status, _) = send(
+        &app,
+        Method::DELETE,
+        &format!("/api/environments/{id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+}
