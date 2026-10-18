@@ -462,10 +462,12 @@ impl ProjectRequests {
             &self.pool,
             &self.jev,
             previous_reply,
-            origin,
-            &format!("project-user-{id}"),
-            task,
-            false,
+            crate::follow_up_signals::Spoken {
+                conversation_id: origin,
+                message_id: &format!("project-user-{id}"),
+                text: task,
+                audience: crate::follow_up_signals::Audience::Private,
+            },
         );
         let _ = self.broadcast.send(json!({"type":"conversation_activity","conversation_id":origin,"source":origin_source,"activity":"user_message"}));
         self.notify.notify_one();

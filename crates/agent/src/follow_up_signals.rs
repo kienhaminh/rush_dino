@@ -25,8 +25,16 @@ struct FollowUp {
     reply: PreviousReply,
     user_message_id: String,
     user_text: String,
+    audience: Audience,
+}
+
+/// Where the user spoke the follow-up.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Audience {
+    /// An operator conversation with the user alone.
+    Private,
     /// A Telegram group, where others may be talking: only a correction is recorded.
-    in_group: bool,
+    Group,
 }
 
 pub(crate) struct PreviousReply {
@@ -37,17 +45,16 @@ pub(crate) struct PreviousReply {
 }
 
 impl AgentEngine {
-    /// Saves `message` in `conversation_id`; when it `speaks_for_user`, `spoken` is then judged
-    /// as the follow-up to the reply before it.
+    /// Saves `message` in `conversation_id`; when `follow_up` names where the user spoke it,
+    /// `spoken` is then judged as the follow-up to the reply before it.
     pub(crate) async fn save_user_message_with_follow_up(
         &self,
         conversation_id: &str,
         message: &Message,
         spoken: &str,
-        speaks_for_user: bool,
-        in_group: bool,
+        follow_up: Option<Audience>,
     ) -> Result<()> {
-        let reply = if speaks_for_user {
+        let reply = if follow_up.is_some() {
             Box::pin(previous_reply(self.pool.as_ref(), conversation_id)).await?
         } else {
             None
@@ -55,29 +62,38 @@ impl AgentEngine {
         self.conversation
             .save_message(conversation_id, message)
             .await?;
-        spawn(
-            &self.pool,
-            &self.jev,
-            reply,
-            conversation_id,
-            &message.id,
-            spoken,
-            in_group,
-        );
+        if let Some(audience) = follow_up {
+            spawn(
+                &self.pool,
+                &self.jev,
+                reply,
+                Spoken {
+                    conversation_id,
+                    message_id: &message.id,
+                    text: spoken,
+                    audience,
+                },
+            );
+        }
         Ok(())
     }
 }
 
-/// Judges `user_text` in the background as the follow-up to `reply`, read by
-/// [`previous_reply`] before the user message was saved.
+/// A user message saved in an operator conversation, to be judged as a follow-up.
+pub(crate) struct Spoken<'a> {
+    pub conversation_id: &'a str,
+    pub message_id: &'a str,
+    pub text: &'a str,
+    pub audience: Audience,
+}
+
+/// Judges `spoken` in the background as the follow-up to `reply`, read by [`previous_reply`]
+/// before the user message was saved.
 pub(crate) fn spawn(
     pool: &Arc<SqlitePool>,
     jev: &Option<Arc<JevClient>>,
     reply: Option<PreviousReply>,
-    conversation_id: &str,
-    user_message_id: &str,
-    user_text: &str,
-    in_group: bool,
+    spoken: Spoken<'_>,
 ) {
     let Some(reply) = reply else {
         return;
@@ -86,11 +102,11 @@ pub(crate) fn spawn(
         pool.clone(),
         jev.clone(),
         FollowUp {
-            conversation_id: conversation_id.to_owned(),
+            conversation_id: spoken.conversation_id.to_owned(),
             reply,
-            user_message_id: user_message_id.to_owned(),
-            user_text: user_text.to_owned(),
-            in_group,
+            user_message_id: spoken.message_id.to_owned(),
+            user_text: spoken.text.to_owned(),
+            audience: spoken.audience,
         },
     ));
 }
@@ -192,7 +208,7 @@ async fn judge(pool: Arc<SqlitePool>, jev: &JevClient, follow_up: FollowUp) -> R
             .await?;
         return Ok(());
     }
-    if follow_up.in_group {
+    if follow_up.audience == Audience::Group {
         return Ok(());
     }
     let (seen, rated): (bool, bool) = sqlx::query_as(

@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 use crate::{
     engine::AgentEngine,
     engine_bootstrap::user_message,
+    follow_up_signals::Audience,
     memory_bootstrap::{build_bootstrap_context, BootstrapFile},
     tool_registry::{SessionToolContext, Tool, ToolRegistry},
 };
@@ -93,8 +94,7 @@ impl AgentEngine {
                 conversation_id,
                 &message,
                 text,
-                owner && !flagged,
-                true,
+                (owner && !flagged).then_some(Audience::Group),
             )
             .await?;
         }

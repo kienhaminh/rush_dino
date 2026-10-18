@@ -17,6 +17,7 @@ use crate::{
     conversation_completion::{TranscriptPolicy, TurnCompletion},
     engine::{AgentConfig, AssistantRunJob, AssistantRunOverrides, WsStreamEvent},
     engine_bootstrap::{title_from, user_message},
+    follow_up_signals::Audience,
     react_loop::{run_react_loop, run_react_loop_streaming, StreamingEvent},
     runtime::{
         AgentRuntime, AssistantRunParams, RunCounts, RunDetail, RunListFilter, RunOriginMetadata,
@@ -824,8 +825,11 @@ impl crate::engine::AgentEngine {
             conversation_id,
             &user_msg,
             spoken,
-            background.is_none() && speaks_for_user,
-            is_telegram_group,
+            (background.is_none() && speaks_for_user).then_some(if is_telegram_group {
+                Audience::Group
+            } else {
+                Audience::Private
+            }),
         )
         .await?;
         self.maybe_ingest_message("conversation_message", &user_msg)
