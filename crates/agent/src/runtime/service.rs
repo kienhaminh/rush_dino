@@ -13,7 +13,7 @@ use rushdino_common::Result;
 use crate::runtime::{
     store::{FieldUpdate, RunPatch, RunStore},
     RunDetail, RunKind, RunListFilter, RunOriginMetadata, RunPolicySnapshot, RunSnapshot, RunState,
-    PROJECT_SYNTHESIS_SOURCE,
+    COMMAND_TASK_SOURCE, PROJECT_SYNTHESIS_SOURCE,
 };
 use crate::system_broker::InputRequestStatus;
 
@@ -885,7 +885,7 @@ const UNADMITTED_ERROR: &str = "The run could not enter its conversation lane.";
 
 /// The lane a run enters: its own for a command task, else its conversation's.
 fn lane_id(source: Option<&str>, conversation_id: &str, run_id: &str) -> String {
-    if source == Some("command_task") {
+    if source == Some(COMMAND_TASK_SOURCE) {
         format!("command-task:{run_id}")
     } else {
         conversation_id.to_owned()

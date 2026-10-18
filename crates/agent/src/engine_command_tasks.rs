@@ -33,7 +33,7 @@ impl crate::engine::AgentEngine {
                 model: self.provider.model(),
                 fallback_profile_id: None,
                 origin: RunOriginMetadata {
-                    source: Some("command_task".to_owned()),
+                    source: Some(crate::runtime::COMMAND_TASK_SOURCE.to_owned()),
                 },
                 parent_session_id: None,
                 parent_run_id: None,
@@ -63,7 +63,7 @@ impl crate::engine::AgentEngine {
             ws_event_tx: None,
             completion_tx: None,
             task_id: Some(task_id.to_owned()),
-            source: Some("command_task".to_owned()),
+            source: Some(crate::runtime::COMMAND_TASK_SOURCE.to_owned()),
         };
         let (snapshot, _) = self.admit_held_run(job).await?;
         Ok(snapshot)

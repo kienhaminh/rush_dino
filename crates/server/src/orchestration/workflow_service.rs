@@ -747,7 +747,7 @@ impl OrchestrationService {
                     "Project coordinator run has no persisted Project binding".into(),
                 ));
             }
-            if source.as_deref() == Some("command_task") {
+            if source.as_deref() == Some(rushdino_agent::runtime::COMMAND_TASK_SOURCE) {
                 let run_conversation_id: Option<String> = row.get("conversation_id");
                 if run_conversation_id.as_deref() != Some(context.conversation_id.as_str()) {
                     return Err(AppError::Validation(

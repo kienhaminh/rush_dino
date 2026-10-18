@@ -362,10 +362,10 @@ async fn a_command_task_runs_in_its_own_lane_beside_a_busy_conversation() {
             .await
             .expect("admit");
     }
-    insert_run_from(&runtime, "task", Some("command_task")).await;
+    insert_run_from(&runtime, "task", Some(COMMAND_TASK_SOURCE)).await;
 
     let (_, start_now) = runtime
-        .start_admitted_run("task", "conv-1", Some("command_task"))
+        .start_admitted_run("task", "conv-1", Some(COMMAND_TASK_SOURCE))
         .await
         .expect("admit task");
     assert!(start_now);
