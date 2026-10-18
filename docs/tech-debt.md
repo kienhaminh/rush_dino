@@ -4,10 +4,10 @@ Gaps we shipped with on purpose. Each entry says what is missing, why it matters
 
 ## Shared interactive panels
 
-- **Native panel appearance is sent at mount.** Code inspection indicates that changing system appearance while a sheet stays open updates native chrome but not the embedded document until reopening. Add an appearance-only update without resetting saved controls or generation, and verify it in the WKWebView smoke. This live transition has not been reproduced by the current static light/dark captures.
+- **Native panel appearance is sent at mount.** Code inspection indicates that changing system appearance while a panel stays mounted updates native chrome but not the embedded document until it remounts. Add an appearance-only update without resetting saved controls or generation, and verify it in the WKWebView smoke. This live transition has not been reproduced by the current static light/dark captures.
 
 - The first integration covers bounded Project/Task/Workflow snapshots, saved display controls and backend-admitted navigation. It does not yet establish real-model layout reliability across providers; collect representative successful and rejected generations before expanding the component grammar. See the [contract](implementation/openui-contract.md).
-- VoiceOver, physical copy/full focus traversal, a 50-message transcript, statistically meaningful cold-start/paint timings, and private memory footprint remain release gates; raw RSS and DOM-commit smoke timings do not establish those properties. See [prototype evidence](research/openui-prototype.md).
+- VoiceOver, physical copy/full focus traversal, a 50-message transcript with inline panels mounting and unmounting on scroll, statistically meaningful cold-start/paint timings, and private memory footprint remain release gates; raw RSS and DOM-commit smoke timings do not establish those properties. See [prototype evidence](research/openui-prototype.md).
 
 ## Shell safety (ADR 0017, 0018)
 

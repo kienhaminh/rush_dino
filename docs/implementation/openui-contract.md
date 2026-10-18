@@ -73,7 +73,10 @@ All calls use existing authenticated host transport, never iframe/WebKit fetch.
 
 State is persisted per message/panel/source, shared by the local operator's
 clients. Changes appear in another client on reopening; no live sync promise.
-Text fallback and a button open the interactive panel on demand in a sheet,
-so historical messages do not eagerly create WebViews/iframes. Closing unmounts.
+The panel renders inline in its message, below the agent's text, with no open
+button or sheet. Hosts mount it when the message nears the viewport and unmount
+it when it scrolls away, reserving the last measured height so the transcript
+does not jump; until mounted, the server text snapshot fills that space. Remounting
+restores saved state and the same snapshot; it never refreshes data.
 Unknown versions, missing assets, parser errors and crashes retain fallback.
 Existing input-request forms retain their own broker and rendering contract.

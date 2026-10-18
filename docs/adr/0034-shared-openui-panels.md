@@ -11,8 +11,11 @@ the model cannot supply authoritative rows, identifiers, hashes or actions.
 Dispatch captures the tool's admitted result, not its original arguments.
 
 Web and macOS load the same offline React/OpenUI bundle. The web host uses a
-sandboxed iframe; SwiftUI owns an on-demand sheet containing WKWebView. Historical
-messages retain text and do not eagerly mount a renderer. Before rendering, a
+sandboxed iframe; SwiftUI embeds a WKWebView. Both render the panel inline in the
+message, below the agent's explanation, rather than in a separate sheet. A panel
+mounts only while its message is near the viewport and unmounts when scrolled
+away, keeping its height; until mounted, the message shows the server text
+snapshot. A long transcript therefore holds a bounded number of renderers. Before rendering, a
 Worker admits only a bounded static component-call AST and canonicalizes it.
 The registry has no arbitrary network, HTML, JavaScript or mutation capability.
 
