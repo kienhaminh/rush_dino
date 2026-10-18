@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 /// What the app has reported about displayed replies: each seen once per launch, and the
-/// rating the user gave, kept only once the server saved it.
+/// rating the user gave, shown at once and rolled back if the server refuses it.
 @MainActor
 @Observable
 public final class ResponseFeedbackState {
