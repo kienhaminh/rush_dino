@@ -206,14 +206,16 @@ private struct CorrectionForm: View {
                 .lineLimit(3...6)
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 300)
-            Text("Saved as your feedback for this reply.")
+            let problem = ResponseFeedback.correctionProblem(correction)
+            Text(problem ?? "Saved as your feedback for this reply.")
                 .font(.system(size: 11.5))
-                .foregroundStyle(Theme.textMuted)
+                .foregroundStyle(problem == nil ? Theme.textMuted : Theme.danger)
             HStack {
                 Spacer()
                 Button("Cancel", action: cancel)
                 Button("Send") { send(correction) }
                     .keyboardShortcut(.defaultAction)
+                    .disabled(problem != nil)
             }
         }
         .padding(14)

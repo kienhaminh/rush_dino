@@ -57,4 +57,13 @@ final class ResponseFeedbackTests: XCTestCase {
     func testNothingToSendIsNoFeedback() {
         XCTAssertNil(ResponseFeedback(rating: nil, correction: " "))
     }
+
+    /// The server counts Unicode scalars and refuses more than 4000 after trimming.
+    func testACorrectionOverTheServerLimitIsRefusedBeforeSending() {
+        XCTAssertNil(ResponseFeedback.correctionProblem(String(repeating: "x", count: 4000)))
+        XCTAssertNil(ResponseFeedback.correctionProblem("  " + String(repeating: "x", count: 4000) + "\n"))
+        XCTAssertNotNil(ResponseFeedback.correctionProblem(String(repeating: "x", count: 4001)))
+        // 2001 characters, 4002 scalars.
+        XCTAssertNotNil(ResponseFeedback.correctionProblem(String(repeating: "👍🏽", count: 2001)))
+    }
 }

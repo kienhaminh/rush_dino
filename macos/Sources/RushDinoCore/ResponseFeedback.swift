@@ -18,4 +18,13 @@ public struct ResponseFeedback: Encodable, Hashable, Sendable {
         self.rating = rating
         self.correction = correction
     }
+
+    /// Why the server would refuse this correction, or nil when it can be sent.
+    public static func correctionProblem(_ correction: String) -> String? {
+        let length = correction.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count
+        return length > maxCorrectionLength ? "A correction can be at most \(maxCorrectionLength) characters." : nil
+    }
+
+    /// The server's limit, counted in Unicode scalars as it counts them.
+    static let maxCorrectionLength = 4000
 }
