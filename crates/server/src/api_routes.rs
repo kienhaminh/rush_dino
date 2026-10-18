@@ -299,9 +299,6 @@ api_routes! {
     "/api/conversations/:id" {
         GET routes::conversations::get_conversation => "Get a conversation",
     }
-    "/api/conversations/:conversation_id/messages/:message_id/feedback" {
-        POST routes::feedback::submit => "Rate a response or correct it, stored as a user Observation",
-    }
     "/api/pinned-instructions" {
         GET routes::pinned_instructions::list => "List the user's active pinned instructions",
         POST routes::pinned_instructions::create => "Pin an instruction, superseding the pin on its claim key",
@@ -309,9 +306,6 @@ api_routes! {
     "/api/pinned-instructions/:id" {
         PATCH routes::pinned_instructions::edit => "Edit a pinned instruction",
         DELETE routes::pinned_instructions::remove => "Remove a pinned instruction",
-    }
-    "/api/conversations/:conversation_id/messages/:message_id/seen" {
-        POST routes::feedback::seen => "Report that the client displayed a response",
     }
     "/api/conversations/:conversation_id/messages/:message_id/panels/:panel_id/state" {
         GET routes::panels::get_state => "Read saved panel controls",

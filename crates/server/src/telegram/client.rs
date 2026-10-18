@@ -25,24 +25,6 @@ pub(super) struct ApiFailure {
 pub(super) struct TelegramUpdate {
     pub update_id: i64,
     pub message: Option<TelegramMessage>,
-    pub message_reaction: Option<TelegramMessageReaction>,
-}
-
-/// A change to one user's reactions on a message. `user` is absent for anonymous reactions.
-#[derive(Debug, Deserialize)]
-pub(super) struct TelegramMessageReaction {
-    pub chat: TelegramChat,
-    pub message_id: i64,
-    pub user: Option<TelegramUser>,
-    #[serde(default)]
-    pub new_reaction: Vec<TelegramReaction>,
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct TelegramReaction {
-    #[serde(rename = "type")]
-    pub kind: String,
-    pub emoji: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -109,7 +91,7 @@ struct ApiParameters {
 struct GetUpdatesRequest<'a> {
     offset: i64,
     timeout: u8,
-    allowed_updates: [&'a str; 2],
+    allowed_updates: [&'a str; 1],
 }
 
 #[derive(Serialize)]
@@ -210,7 +192,7 @@ impl TelegramClient {
         let request = GetUpdatesRequest {
             offset,
             timeout: 10,
-            allowed_updates: ["message", "message_reaction"],
+            allowed_updates: ["message"],
         };
         let response = self
             .client
@@ -232,7 +214,7 @@ impl TelegramClient {
         text: &str,
         message_thread_id: Option<i64>,
         reply_to_message_id: Option<i64>,
-    ) -> std::result::Result<Option<i64>, ApiFailure> {
+    ) -> std::result::Result<(), ApiFailure> {
         let reply_parameters = reply_to_message_id.map(|message_id| ReplyParameters {
             message_id,
             allow_sending_without_reply: true,
@@ -253,10 +235,9 @@ impl TelegramClient {
                 category: "telegram_unreachable",
                 retry_after_secs: None,
             })?;
-        // Telegram's id for the sent message; `None` if the response omits it.
         self.read_response::<serde_json::Value>(response)
             .await
-            .map(|sent| sent.get("message_id").and_then(serde_json::Value::as_i64))
+            .map(|_| ())
     }
 
     pub async fn send_typing(

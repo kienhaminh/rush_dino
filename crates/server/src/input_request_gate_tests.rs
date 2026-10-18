@@ -81,7 +81,6 @@ async fn invalid_submission_keeps_pending_request_for_a_valid_retry() {
                 Some("run-1"),
                 InputRequestPayload {
                     spec: request_spec(),
-                    approval: None,
                 },
             )
             .await
@@ -123,10 +122,7 @@ async fn unsupported_schema_is_rejected_before_pending_request_is_created() {
             "session-1",
             "conversation-1",
             Some("run-1"),
-            InputRequestPayload {
-                spec,
-                approval: None,
-            },
+            InputRequestPayload { spec },
         )
         .await
         .expect_err("unsupported schema should be rejected at admission");

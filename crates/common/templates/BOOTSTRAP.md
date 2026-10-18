@@ -31,7 +31,7 @@ Offer suggestions if they're stuck. Have fun with it.
 ## After You Know Who You Are
 
 Write `IDENTITY.md` (your name, creature, vibe, emoji) with `memory_write` and `file: "IDENTITY.md"`.
-Record what you learned about them (their name, how to address them, timezone, notes) with `memory_write` without `file:`; each call appends one Observation.
+What you learned about them (their name, how to address them, timezone, notes) stays in this conversation; Dreaming learns it from there.
 
 Then open `SOUL.md` together and talk about:
 

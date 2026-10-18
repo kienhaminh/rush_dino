@@ -39,7 +39,7 @@ mod engine_workflow_nodes;
 mod engine_workflow_sessions;
 pub mod epoch;
 pub mod experiments;
-mod follow_up_signals;
+mod follow_up_pins;
 pub mod inbox_dispatcher;
 mod inbox_project;
 pub mod input_validation;
@@ -103,11 +103,10 @@ pub use runtime::{
 pub use session_hook::{ChildRunStartParams, RuntimeSessionHook, ToolSessionHook};
 pub use skill_manager::{Skill, SkillManager};
 pub use system_broker::{
-    Approval, CodingAgentOutcome, CodingAgentTask, CommandCallContext, InputFieldCondition,
-    InputFieldOption, InputFieldSpec, InputFieldType, InputFormSection, InputRequest,
-    InputRequestKind, InputRequestPayload, InputRequestResult, InputRequestSpec,
-    InputRequestStatus, SharedSystemBroker, ShellExecRequest, ShellExecResult, SystemBroker,
-    WorkflowToolContext,
+    CodingAgentOutcome, CodingAgentTask, CommandCallContext, InputFieldCondition, InputFieldOption,
+    InputFieldSpec, InputFieldType, InputFormSection, InputRequest, InputRequestKind,
+    InputRequestPayload, InputRequestResult, InputRequestSpec, InputRequestStatus,
+    SharedSystemBroker, ShellExecRequest, ShellExecResult, SystemBroker, WorkflowToolContext,
 };
 pub use tool_registry::{Tool, ToolRegistry};
 pub use usage_metrics_store::{UsageMetricRow, UsageMetricSnapshot, UsageMetricsStore};

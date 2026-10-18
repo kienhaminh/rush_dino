@@ -16,7 +16,7 @@ use uuid::Uuid;
 use crate::{
     agent_progress::humanize_agent_name,
     system_broker::{
-        Approval, InputFieldOption, InputFieldSpec, InputFieldType, InputRequest, InputRequestKind,
+        InputFieldOption, InputFieldSpec, InputFieldType, InputRequest, InputRequestKind,
         InputRequestPayload, InputRequestSpec, InputRequestStatus, SharedSystemBroker,
         ToolPermission,
     },
@@ -194,9 +194,6 @@ impl Guard {
                         }],
                         sections: Vec::new(),
                     },
-                    approval: Some(Approval {
-                        scope: crate::project_scope::current(),
-                    }),
                 },
                 created_at: Utc::now().to_rfc3339(),
             })
@@ -212,7 +209,7 @@ impl Guard {
             Some("deny") | None => "The user did not allow this command.".to_owned(),
             Some(instead) => format!("The user did not allow this command and answered: {instead}"),
         };
-        // A refusal, not a tool failure: the user's answer is recorded as a rejection.
+        // A refusal, not a tool failure: the trace records the user's rejection.
         Err(AppError::Refused {
             kind: RefusalKind::Invalid,
             code: APPROVAL_REJECTED,
@@ -230,8 +227,6 @@ pub struct ShellPermission {
     agent: String,
     chat: Option<Chat>,
     workspace: PathBuf,
-    /// The Project scope of the turn that built this; the agent's callbacks run outside it.
-    scope: Option<crate::project_scope::ProjectScope>,
 }
 
 impl ShellPermission {
@@ -246,7 +241,6 @@ impl ShellPermission {
             agent: context.map_or_else(|| "main".to_owned(), |ctx| ctx.actor_id.clone()),
             chat: context.and_then(Chat::of),
             workspace,
-            scope: crate::project_scope::current(),
         })
     }
 }
@@ -258,13 +252,13 @@ impl ToolPermission for ShellPermission {
             return Ok(());
         }
         let command = input["command"].as_str().unwrap_or_default();
-        let asked = self.guard.authorize(
-            &self.agent,
-            self.chat.as_ref(),
-            command,
-            Some(&self.workspace),
-        );
-        crate::project_scope::within(self.scope.clone(), asked)
+        self.guard
+            .authorize(
+                &self.agent,
+                self.chat.as_ref(),
+                command,
+                Some(&self.workspace),
+            )
             .await
             .map_err(|error| error.to_string())
     }

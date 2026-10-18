@@ -13,7 +13,8 @@
 //! - an instruction sent to a Project is pinned globally, or one said in Main lands in a
 //!   Project;
 //! - a pin loses the conversation and user message it came from;
-//! - a follow-up of only quoted text asks Jev to name an attribute for nobody's words.
+//! - a follow-up of only quoted text asks Jev to name an attribute for nobody's words;
+//! - a follow-up is still judged as a correction in the foreground.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/pinned_detection.json`.
 use std::sync::{Arc, Mutex};
@@ -54,9 +55,7 @@ async fn jev(State(seen): State<Seen>, Json(request): Json<Value>) -> Json<Value
     seen.lock().unwrap().push(request.clone());
     let questions = &request["questions"];
     let follow_up = request["state"]["follow_up"].as_str().unwrap_or_default();
-    let answers = if questions["correction"].is_object() {
-        json!({"correction": {"type": "noul", "noul": 0.1}})
-    } else if questions["instruction"].is_object() {
+    let answers = if questions["instruction"].is_object() {
         let chance = if follow_up.contains("FROM NOW ON") {
             0.9
         } else {
@@ -280,5 +279,10 @@ async fn explicit_instructions_in_follow_ups_become_pins_in_their_scope() {
 
     let all = api.get("/api/pinned-instructions?scope=all").await;
     assert_eq!(all["pins"].as_array().unwrap().len(), 2, "{all}");
+    assert_eq!(
+        asked(&env.seen, "correction"),
+        0,
+        "a follow-up was judged as feedback"
+    );
     write_artifact("pinned_detection.json", &all);
 }

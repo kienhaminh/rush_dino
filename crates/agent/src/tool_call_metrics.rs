@@ -11,10 +11,7 @@ use sqlx::SqlitePool;
 use tokio::sync::Semaphore;
 use uuid::Uuid;
 
-use crate::{
-    observations::{Evidence, NewObservation, ObservationKind, ObservationStore, Provenance},
-    tracing::redact::ExcerptRedactor,
-};
+use crate::tracing::redact::ExcerptRedactor;
 
 pub struct ToolCallMetricsStore {
     pool: Arc<SqlitePool>,
@@ -38,8 +35,6 @@ pub(crate) struct ToolCallObserver {
 
 pub(crate) struct StartedInvocation {
     pub id: String,
-    tool_call_id: String,
-    tool_name: String,
     state: Value,
 }
 
@@ -188,8 +183,6 @@ impl ToolCallMetricsStore {
             .bind(Utc::now().to_rfc3339()).execute(self.pool.as_ref()).await?;
         Ok(StartedInvocation {
             id,
-            tool_call_id: call.id.clone(),
-            tool_name: call.name.clone(),
             state: json!({
                 "task": task, "tool": self.redactor.redact(&call.name),
                 "description": self.redactor.redact(&description), "arguments": arguments,
@@ -229,10 +222,6 @@ impl ToolCallMetricsStore {
             .bind(&invocation.id).bind(status).bind(failure.map(|failure| failure.kind))
             .bind(failure.and_then(|failure| failure.code.as_deref())).bind(result).bind(duration_ms)
             .bind(Utc::now().to_rfc3339()).bind(judge_status).execute(self.pool.as_ref()).await?;
-        if let Some(failure) = failure.filter(|failure| !failure.blocked) {
-            // Boxed: this future runs inside deeply nested delegations.
-            Box::pin(self.record_failure(&invocation, failure)).await;
-        }
         let id = invocation.id.clone();
         if let (Some(jev), Some(permit)) = (self.jev.clone(), permit) {
             let store = self.clone();
@@ -261,40 +250,6 @@ impl ToolCallMetricsStore {
             });
         }
         Ok(id)
-    }
-
-    /// A tool call that failed, not one a policy or the user refused, is a `system` trace
-    /// Observation for Dreaming (ADR 0035). Only the tool's name and failure kind are stored.
-    async fn record_failure(&self, invocation: &StartedInvocation, failure: &ToolFailure) {
-        let context = crate::tools::bash::current_tool_execution_context();
-        let observation = NewObservation {
-            source_id: format!("tool_invocation:{}", invocation.id),
-            project_id: crate::project_scope::current()
-                .and_then(|scope| scope.project_id().map(str::to_owned)),
-            provenance: Provenance::System,
-            kind: ObservationKind::Trace,
-            signal: Some("tool_failed".to_owned()),
-            content: format!(
-                "The {} tool failed ({}).",
-                self.redactor.redact(&invocation.tool_name),
-                failure.kind
-            ),
-            evidence: Evidence {
-                conversation_id: context
-                    .as_ref()
-                    .and_then(|context| context.conversation_id.clone()),
-                run_id: context.as_ref().and_then(|context| context.run_id.clone()),
-                tool_call_id: Some(invocation.tool_call_id.clone()),
-                agent_id: context.map(|context| context.actor_id),
-                ..Evidence::default()
-            },
-        };
-        if let Err(error) = ObservationStore::new(self.pool.clone())
-            .append(observation)
-            .await
-        {
-            tracing::warn!(%error, "a failed tool call was not recorded");
-        }
     }
 
     pub(crate) async fn link_span(&self, id: &str, span_id: Option<&str>) {

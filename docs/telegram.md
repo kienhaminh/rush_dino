@@ -101,21 +101,15 @@ time out after two seconds and respect Telegram's rate-limit delay. Disabling th
 gateway, revoking access or changing the connection stops its effects. They are
 neither stored messages nor metric replies.
 
-### Reactions as feedback
+### Owner messages in groups
 
-The gateway also polls `message_reaction` updates. A reaction to one of the bot's
-sent replies becomes a feedback Observation for Dreaming
-([ADR 0035](adr/0035-dreaming-is-the-single-memory-writer.md)), linked to the
-reply's conversation and run: 👍 and 👎 are ratings, other emoji and removals are
-recorded as such. The paired or allowed owner's reactions count as the user's;
-other members of an allowed group are third parties. Reactions to other messages,
-anonymous reactions and unauthorized chats are dropped, and a replayed update adds
-nothing. Telegram sends group reactions only when the bot is an administrator.
-A delivered reply counts as seen, so a private follow-up that does not correct it
-records silent acceptance; group silence never does. In an allowed group, a
-message from the owner that Jev judges a correction of the bot's previous reply is
-the user's correction; other members' messages are never judged. Group messages
-carry `sender.owner` so the run knows who spoke.
+Group messages carry `sender.owner`, true for the paired or an allowed owner.
+Only the owner speaks for the user: when Jev judges the owner's follow-up an
+explicit instruction, and the message is not flagged as an injection, its words
+become a Pinned instruction
+([ADR 0035](adr/0035-dreaming-is-the-single-memory-writer.md)). Other members'
+messages are never judged. The gateway polls only `message` updates; users never
+rate replies, so reactions are not captured.
 
 ## Channel metrics
 
@@ -182,4 +176,5 @@ directory, evidence is written under `target/tmp/`:
 | `target/tmp/telegram_groups.json` | Speaker context, topic routing, selective participation, separate transcripts, shared memory and knowledge across groups and desktop |
 | `target/tmp/telegram_pairing.json` | Signed operator access, sender identification, one-time codes, expiry, restart persistence, revocation, bot changes; pairing commands excluded from transcripts and model requests |
 | `target/tmp/channel_metrics.json` | Channel/topic scope, date ranges, logical delivery, policy silence, current backlog, cache pricing, unpriced usage, legacy timing |
-| `target/tmp/telegram_feedback.json` | Typing/acknowledgement routing, lifecycle, rate limits, reply delivery when feedback is unavailable |
+| `target/tmp/telegram_feedback.json` | Typing/acknowledgement routing, lifecycle, rate limits, reply delivery when feedback is unavailable, `message`-only polling |
+| `target/tmp/telegram_group_pins.json`, `telegram_unaddressed_group_pin.json`, `telegram_group_injection_not_pinned.json` | Only the owner's group instructions pin, addressed or not, and never from an injection-flagged message |

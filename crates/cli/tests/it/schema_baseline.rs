@@ -32,18 +32,26 @@ async fn recovery_cli_creates_reopens_and_guards_the_schema_baseline() {
             .fetch_all(&pool)
             .await
             .expect("versions");
-    assert_eq!(versions.len(), 45);
+    assert_eq!(versions.len(), 46);
     assert_eq!(versions.first(), Some(&20261005151800));
-    assert_eq!(versions.last(), Some(&20261018130000));
+    assert_eq!(versions.last(), Some(&20261019090000));
     let obsolete: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM sqlite_master WHERE name IN \
          ('command_approvals', 'sandbox_audit_log', 'idx_telegram_group_bindings_conversation', 'library_pins', \
-         'learning_reviews', 'learning_issue_occurrences', 'learning_lessons', 'idx_global_learning_issue_key')",
+         'learning_reviews', 'learning_issue_occurrences', 'learning_lessons', 'idx_global_learning_issue_key', \
+         'output_seen', 'idx_telegram_outbox_message')",
     )
     .fetch_one(&pool)
     .await
     .expect("obsolete objects");
     assert_eq!(obsolete, 0);
+    let reaction_ids: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM pragma_table_info('telegram_outbox') WHERE name='telegram_message_id'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("telegram_outbox columns");
+    assert_eq!(reaction_ids, 0);
     let retained_command_pins: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='command_artifact_pins'",
     )
@@ -142,7 +150,7 @@ async fn recovery_cli_creates_reopens_and_guards_the_schema_baseline() {
     .fetch_one(&pool)
     .await
     .expect("completed migrations");
-    assert_eq!(partial_result, (1, 45));
+    assert_eq!(partial_result, (1, 46));
     pool.close().await;
 
     let legacy = tempfile::tempdir().expect("legacy home");

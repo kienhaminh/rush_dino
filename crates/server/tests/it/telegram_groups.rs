@@ -8,11 +8,11 @@
 //!   and Telegram ID, while forum topics keep separate transcripts and context;
 //! - group system context remains group-specific, excludes USER.md and
 //!   BOOTSTRAP.md, and includes shared MEMORY.md and daily memory;
-//! - group tools are limited to conversation_history, memory_search,
-//!   memory_write, and enabled knowledge_graph, with no general file or action
-//!   tools; memory writes only append global Observations and cannot target files;
-//! - a shared note written in topic A is searchable from topic B and desktop,
-//!   and is stored as one global `agent` Observation;
+//! - group tools are limited to conversation_history, memory_search and enabled
+//!   knowledge_graph, with no memory_write or general file or action tools, so a
+//!   group turn records no memory and cannot write USER.md or escape the home;
+//! - a global Observation a dream extracted from topic A is searchable from
+//!   another group and desktop;
 //! - group agents can query the global knowledge graph, passive accepted group
 //!   text contributes source evidence when graph extraction is enabled, and
 //!   prompt-injection text does not contribute facts;
@@ -46,6 +46,9 @@ use axum::{
     routing::{any, post},
     Json, Router,
 };
+use rushdino_agent::observations::{
+    Evidence, NewObservation, ObservationKind, ObservationStore, Provenance,
+};
 use rushdino_common::{
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
@@ -74,12 +77,7 @@ const PASSIVE_GROUP_GRAPH_MARKER: &str = "PASSIVE_GROUP_GRAPH_MARKER";
 const MALICIOUS_GROUP_GRAPH_MARKER: &str = "MALICIOUS_GROUP_GRAPH_MARKER";
 const GROUP_GRAPH_SUBJECT: &str = "RedKiteLauncher";
 const MALICIOUS_GRAPH_SUBJECT: &str = "InjectedGroupSecret";
-const MEMORY_TOOL_NAMES: [&str; 4] = [
-    "conversation_history",
-    "knowledge_graph",
-    "memory_search",
-    "memory_write",
-];
+const MEMORY_TOOL_NAMES: [&str; 3] = ["conversation_history", "knowledge_graph", "memory_search"];
 
 #[derive(Clone, Default)]
 struct TelegramApi {
@@ -1070,10 +1068,8 @@ async fn telegram_groups_isolate_topics_privacy_and_group_delivery() {
     assert!(!silent_context.contains(OWNER_PRIVATE_USER_FILE));
     assert!(!silent_context.contains(OWNER_PRIVATE_PREFERENCE));
     assert!(!silent_context.contains(OWNER_PRIVATE_BOOTSTRAP));
-    let memory_write_schema = tool_definition(&silent_request, "memory_write")
-        .expect("group memory_write definition")
-        .clone();
-    assert!(memory_write_schema["function"]["parameters"]["properties"]["file"].is_null());
+    let group_has_no_memory_write = tool_definition(&silent_request, "memory_write").is_none();
+    assert!(group_has_no_memory_write);
     assert!(
         telegram.sent_messages().is_empty(),
         "silent output must not be sent to Telegram"
@@ -1492,15 +1488,28 @@ async fn telegram_groups_isolate_topics_privacy_and_group_delivery() {
         user_message_count(&memory_write_detail, "GROUP_MEMORY_WRITE_MARKER"),
         1
     );
-    let shared_observations: Vec<(Option<String>, String)> = sqlx::query_as(
-        "SELECT project_id,provenance FROM observations WHERE instr(content, ?1) > 0",
-    )
-    .bind(GROUP_SHARED_MEMORY_WRITE_MARKER)
-    .fetch_all(&db)
-    .await
-    .expect("shared Observations");
-    let shared_memory_read_visible = shared_observations == [(None, "agent".to_owned())];
-    assert!(shared_memory_read_visible);
+    let recorded: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM observations")
+        .fetch_one(&db)
+        .await
+        .expect("Observations");
+    let group_turn_recorded_nothing = recorded == 0;
+    assert!(group_turn_recorded_nothing, "a group turn recorded memory");
+    // What the dream extracts from Alice's message: shared, global and third-party.
+    ObservationStore::new(Arc::new(db.clone()))
+        .append(NewObservation {
+            source_id: "dream:telegram-group-note".to_owned(),
+            project_id: None,
+            provenance: Provenance::ThirdParty,
+            kind: ObservationKind::Correction,
+            signal: None,
+            content: format!("{GROUP_SHARED_MEMORY_WRITE_MARKER} durable note from topic A"),
+            evidence: Evidence {
+                conversation_id: Some(topic_a_id.clone()),
+                ..Evidence::default()
+            },
+        })
+        .await
+        .expect("append the dream's Observation");
 
     telegram.push_update(group_update(
         13,
@@ -1593,11 +1602,7 @@ async fn telegram_groups_isolate_topics_privacy_and_group_delivery() {
                     && requested_memory_write_file(messages, "USER.md")
                     && tool_outputs(messages)
                         .iter()
-                        .filter(|output| {
-                            output.contains(
-                                "group memory writes can only append Observations to shared memory",
-                            )
-                        })
+                        .filter(|output| output.contains("tool not found"))
                         .count()
                         >= 2
             })
@@ -1805,9 +1810,9 @@ async fn telegram_groups_isolate_topics_privacy_and_group_delivery() {
         "sharedMemoryAndDailyVisibleInGroupContext": silent_context.contains(SHARED_MEMORY_MARKER) && silent_context.contains(SHARED_DAILY_MARKER),
         "ownerUserAndBootstrapNotInjected": !silent_context.contains(OWNER_PRIVATE_USER_FILE) && !silent_context.contains(OWNER_PRIVATE_PREFERENCE) && !silent_context.contains(OWNER_PRIVATE_BOOTSTRAP),
         "groupToolsLimitedToSharedMemoryAndHistory": group_tools_are_limited_to_shared_memory_and_history,
-        "groupMemoryWriteSchemaHidesFileTarget": memory_write_schema["function"]["parameters"]["properties"]["file"].is_null(),
+        "groupHasNoMemoryWrite": group_has_no_memory_write,
         "groupMemoryWriteScopeEnforced": memory_write_scope_enforced,
-        "otherGroupMemorySearchFindsSharedWrite": has_memory_search_result(group_memory_search["messages"].as_array().unwrap(), GROUP_SHARED_MEMORY_WRITE_MARKER) && shared_memory_read_visible,
+        "otherGroupMemorySearchFindsSharedWrite": has_memory_search_result(group_memory_search["messages"].as_array().unwrap(), GROUP_SHARED_MEMORY_WRITE_MARKER) && group_turn_recorded_nothing,
         "otherGroupMemoryConversationId": other_group_memory_conversation_id,
         "desktopMemorySearchFindsGroupSharedWrite": desktop_memory_search_visible,
         "passiveGroupTextIngestedIntoGlobalGraph": passive_graph_fact["evidence"].as_array().is_some_and(|evidence| evidence.iter().any(|snippet| snippet.as_str().is_some_and(|text| text.contains(PASSIVE_GROUP_GRAPH_MARKER)))),

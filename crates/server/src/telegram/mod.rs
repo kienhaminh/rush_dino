@@ -5,7 +5,6 @@ mod feedback;
 pub(crate) mod metrics;
 pub(crate) mod pairing;
 mod pairing_storage;
-mod reactions;
 mod runs;
 mod storage;
 
@@ -398,29 +397,6 @@ impl TelegramGateway {
         allowed_group_ids: &[i64],
         fingerprint: &str,
     ) -> Result<()> {
-        if let Some(reaction) = update.message_reaction.as_ref() {
-            reactions::record(
-                &self.pool,
-                reactions::ReactionContext {
-                    bot_id: bot.id,
-                    update_id: update.update_id,
-                    allowed_user_ids,
-                    allowed_group_ids,
-                    fingerprint,
-                },
-                reaction,
-            )
-            .await?;
-            return storage::ingest_update(
-                self.pool.as_ref(),
-                bot.id,
-                update.update_id,
-                None,
-                false,
-                false,
-            )
-            .await;
-        }
         if let Some(message) = update.message.as_ref() {
             if let Some(code) =
                 pairing::pairing_control(message.text.as_deref(), bot.username.as_deref())

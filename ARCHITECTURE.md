@@ -324,12 +324,11 @@ paired identities survive restart and can be unpaired in the app.
 
 Allowed groups have separate topic conversations with speaker/reply metadata
 and restricted prompts/tools. They can access topic history and shared memory
-and Knowledge, including extraction and memory writes, but receive no general
+and Knowledge, including extraction, but receive no `memory_write` and no general
 file, execution or action tools. Selective participation permits silence and
 uses a persistent cooldown. All admitted turns use the queued main-agent runtime
-and input gate and deliver responses to their source chat. Reactions to sent
-replies become feedback Observations: the owner's as `user`, other members' as
-`third_party`. See
+and input gate and deliver responses to their source chat. Group messages carry
+`sender.owner`, so only the owner's follow-ups can pin an instruction. See
 [Telegram](docs/telegram.md) for configuration and delivery contracts.
 
 ### Token analytics
@@ -434,22 +433,15 @@ and `USER.md`. Its prompt persists across turns/restarts and refreshes for the
 next turn after successful compaction or context reset
 ([ADR 0005](docs/adr/0005-cache-stable-prompts-and-epoch-updates.md)). `memory_search`
 reads current `MEMORY.md`, daily notes and the unconsolidated Observations of the
-turn's scope. `memory_write` appends one Observation
-([ADR 0035](docs/adr/0035-dreaming-is-the-single-memory-writer.md),
-[`observations`](crates/agent/src/observations.rs)); only Main may pass `file:`,
-for `SOUL.md` and `IDENTITY.md`. A 👍/👎 or correction posted to
-`/api/conversations/:id/messages/:message_id/feedback` appends a `user` Observation
-in the response's scope; `>` lines in a correction stay third-party quotes. The
-client reports displayed replies to `.../seen`, using the `message_id` the chat socket's
-`assistant_message` frame names for a reply it streamed; Telegram marks a reply seen when
-it is delivered. When the user's next message in an operator conversation
-arrives, including one sent to a Project from Main, Jev judges whether it corrects the previous reply: a correction is a
-`user` Observation, otherwise a seen and unrated reply gets a `system` silent
-acceptance ([`follow_up_signals`](crates/agent/src/follow_up_signals.rs)). Without
-Jev nothing is inferred. Sending the message behind the previous reply again (Ask
-again, Retry) is a `system` retry of that reply. Denying or dismissing a risky-command
-approval is a `system` rejection, and a tool call that fails (not one a policy or the
-user refused) is a `system` trace; neither stores the agent's command or arguments.
+turn's scope ([`observations`](crates/agent/src/observations.rs)). Only Dreaming
+appends Observations ([ADR 0035](docs/adr/0035-dreaming-is-the-single-memory-writer.md));
+foreground work records no feedback, and users never rate replies. `memory_write`
+writes no memory: only Main may use it, with `file:` naming `SOUL.md` or
+`IDENTITY.md`. When the user's next message in an operator conversation arrives,
+including one sent to a Project from Main, Jev judges whether it is an explicit
+instruction for later work; if so, the user's own words become a Pinned
+instruction ([`follow_up_pins`](crates/agent/src/follow_up_pins.rs)). Without Jev
+nothing is pinned.
 
 PMs and specialists receive their own prompt, workspace and task log rather
 than Main's identity files, and report through Main or their PM.

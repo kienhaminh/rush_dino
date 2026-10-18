@@ -369,11 +369,7 @@ impl crate::engine::AgentEngine {
             ),
         };
         let tools: [Arc<dyn Tool>; 5] = [
-            Arc::new(MemoryWriteTool::new(
-                home.memory.clone(),
-                ObservationStore::new(home.pool.clone()),
-                None,
-            )),
+            Arc::new(MemoryWriteTool::new(home.memory.clone(), None)),
             Arc::new(MemorySearchTool::new(
                 home.memory.clone(),
                 ObservationStore::new(home.pool.clone()),

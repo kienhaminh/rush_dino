@@ -121,7 +121,7 @@ impl Tool for MemorySearchTool {
     }
 
     fn description(&self) -> &str {
-        "Search memory before answering questions about prior work, decisions, preferences, or todos. Returns matching excerpts of MEMORY.md and memory/daily/*.md with file path and line number, and matching unconsolidated Observations recorded with memory_write."
+        "Search memory before answering questions about prior work, decisions, preferences, or todos. Returns matching excerpts of MEMORY.md and memory/daily/*.md with file path and line number, and matching Observations that Dreaming extracted from earlier conversations."
     }
 
     fn parameters(&self) -> Value {

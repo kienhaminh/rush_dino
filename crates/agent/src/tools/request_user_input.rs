@@ -270,10 +270,7 @@ impl Tool for RequestUserInputTool {
                 session_id,
                 conversation_id,
                 run_id: Some(run_id),
-                payload: InputRequestPayload {
-                    spec,
-                    approval: None,
-                },
+                payload: InputRequestPayload { spec },
                 created_at: Utc::now().to_rfc3339(),
             })
             .await?;

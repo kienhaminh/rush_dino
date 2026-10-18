@@ -1,4 +1,5 @@
-//! Observations: immutable, append-only records of what foreground work noticed (ADR 0035).
+//! Observations: immutable, append-only records a dream extracts from a turn that carries
+//! feedback (ADR 0035); foreground work appends none.
 //! A record's scope is its Project, or global when `project_id` is `None`. Appending is
 //! idempotent on `source_id`: reprocessing a source returns the record it already produced.
 //! No dream has consolidated anything yet, so every record counts as unconsolidated.
@@ -301,28 +302,6 @@ pub fn split_quotes(text: &str) -> (String, Vec<String>) {
         }
     }
     (own.join("\n").trim().to_owned(), quotes)
-}
-
-/// The scope of an assistant response: the Project a Project acknowledgment or result shown in
-/// an operator conversation belongs to, as the conversation view attributes it, else the
-/// conversation's own Project.
-pub async fn response_scope(
-    pool: &SqlitePool,
-    conversation_id: &str,
-    message_id: &str,
-) -> Result<Option<String>> {
-    let attributed: Option<String> = sqlx::query_scalar(
-        "SELECT project_id FROM runtime_run_projects WHERE origin_conversation_id=?1 \
-         AND ?2 IN ('project-ack-' || run_id, 'project-result-' || run_id)",
-    )
-    .bind(conversation_id)
-    .bind(message_id)
-    .fetch_optional(pool)
-    .await?;
-    if attributed.is_some() {
-        return Ok(attributed);
-    }
-    conversation_scope(pool, conversation_id).await
 }
 
 /// The Project `conversation_id` is bound to; `None` for a global or missing conversation.

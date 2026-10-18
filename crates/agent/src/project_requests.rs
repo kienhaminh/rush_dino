@@ -399,7 +399,7 @@ impl ProjectRequests {
             ));
         }
         let previous_reply = if save_user_message {
-            crate::follow_up_signals::previous_reply(self.pool.as_ref(), origin).await?
+            crate::follow_up_pins::previous_reply(self.pool.as_ref(), origin).await?
         } else {
             None
         };
@@ -460,16 +460,15 @@ impl ProjectRequests {
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
-        crate::follow_up_signals::spawn(
+        crate::follow_up_pins::spawn(
             &self.pool,
             &self.jev,
             self.pinned_instructions_max_chars,
             previous_reply,
-            crate::follow_up_signals::Spoken {
+            crate::follow_up_pins::Spoken {
                 conversation_id: origin,
                 message_id: &format!("project-user-{id}"),
                 text: task,
-                audience: crate::follow_up_signals::Audience::Private,
                 project: Some(project),
             },
         );

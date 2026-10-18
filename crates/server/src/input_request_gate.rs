@@ -229,7 +229,6 @@ mod tests {
                     Some("run-1"),
                     InputRequestPayload {
                         spec: sample_spec(),
-                        approval: None,
                     },
                 )
                 .await
@@ -271,7 +270,6 @@ mod tests {
                     Some("run-1"),
                     InputRequestPayload {
                         spec: sample_spec(),
-                        approval: None,
                     },
                 )
                 .await
@@ -305,7 +303,6 @@ mod tests {
                 Some("run-1"),
                 InputRequestPayload {
                     spec: sample_spec(),
-                    approval: None,
                 },
             )
             .await;
