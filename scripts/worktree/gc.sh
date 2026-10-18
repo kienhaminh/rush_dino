@@ -3,7 +3,7 @@
 #
 #   scripts/worktree/gc.sh [--into <ref>] [--dry-run] [--delete-branches]
 #
-# Dirty, unmerged and server-owned worktrees are left alone. --into defaults to the main
+# Dirty, unmerged, new (nothing committed yet) and server-owned worktrees are left alone. --into defaults to the main
 # checkout's HEAD. --delete-branches also deletes each merged branch.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -22,7 +22,8 @@ into="$(resolve_into "$root" "$into")"
 remove="$(dirname "${BASH_SOURCE[0]}")/remove.sh"
 
 list_worktrees "$root" | while IFS= read -r path; do
-  is_ours "$path" && ! is_dirty "$path" && is_merged "$path" "$into" || continue
+  is_ours "$path" && ! is_dirty "$path" && ! is_new "$path" && is_merged "$path" "$into" \
+    || continue
   name="$(basename "$path")"
   if ((dry)); then
     printf '%s\n' "$name"

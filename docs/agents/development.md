@@ -11,7 +11,7 @@
   scripts/worktree/start.sh <configuration> --worktree <path>  # run a .claude/launch.json server
   scripts/worktree/status.sh                                   # name, branch, clean, merged, owner
   scripts/worktree/remove.sh <type>/<topic>                    # refuses uncommitted work; keeps the branch
-  scripts/worktree/gc.sh --into dev                            # remove clean worktrees merged into dev
+  scripts/worktree/gc.sh --into dev                            # remove clean worktrees whose commits are in dev
   ```
 
 - `create.sh` copies the gitignored files listed in `.worktreeinclude` (the cargo config and `.env` files), then runs `.rushdino/hooks/worktree-setup`. The hook clones `target/` through APFS copy-on-write, keeping each checkout's output separate, and installs `web/` dependencies. Claude Code reads the same `.worktreeinclude` and `.claude/launch.json`.

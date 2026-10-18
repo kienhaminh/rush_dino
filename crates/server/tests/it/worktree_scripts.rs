@@ -35,7 +35,7 @@ impl Repo {
         repo.git(&repo.root, &["init", "--quiet", "--initial-branch=dev"]);
         std::fs::write(
             repo.root.join(".gitignore"),
-            ".env\n.cargo/\nsetup-ran\nport.txt\n",
+            ".env\n.cargo/\nsetup-ran\nport.txt\nfail-setup\n",
         )
         .expect("gitignore");
         std::fs::write(repo.root.join(".worktreeinclude"), ".env\n.cargo/\n").expect("include");
@@ -45,7 +45,7 @@ impl Repo {
         let hook = hooks.join("worktree-setup");
         std::fs::write(
             &hook,
-            "#!/bin/sh\nprintf '%s\\n' \"$RUSHDINO_WORKTREE_SOURCE\" > setup-ran\n",
+            "#!/bin/sh\n[ -e \"$RUSHDINO_WORKTREE_SOURCE/fail-setup\" ] && exit 3\nprintf '%s\\n' \"$RUSHDINO_WORKTREE_SOURCE\" > setup-ran\n",
         )
         .expect("hook");
         Command::new("chmod")
@@ -196,6 +196,20 @@ fn create_copies_included_files_runs_the_setup_hook_and_reopens_by_branch() {
 
     let refused = repo.run(&repo.root.clone(), "create.sh", &["-x"]);
     assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("not a valid branch name"));
+
+    let first = repo.git(&repo.root, &["rev-parse", "HEAD"]);
+    repo.git(
+        &repo.root,
+        &["commit", "--quiet", "--allow-empty", "-m", "later"],
+    );
+    let based = repo.ok("create.sh", &["feat/based", "--base", &first]);
+    let based = PathBuf::from(based.trim());
+    assert_eq!(
+        repo.git(&based, &["rev-parse", "HEAD"]),
+        first,
+        "--base picks the start"
+    );
     repo.save_evidence("create_copies_included_files_runs_the_setup_hook_and_reopens_by_branch");
 }
 
@@ -260,6 +274,7 @@ fn start_runs_a_launch_configuration_in_the_worktree_on_a_free_port() {
     assert!(!path.join("hardcoded.txt").exists(), "nothing ran");
     let missing = repo.run(&root, "start.sh", &["nope", "--worktree", &path_text]);
     assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("no configuration 'nope'"));
     drop(busy);
     repo.save_evidence("start_runs_a_launch_configuration_in_the_worktree_on_a_free_port");
 }
@@ -277,6 +292,7 @@ fn remove_and_gc_only_touch_clean_script_worktrees_and_keep_branches() {
     repo.commit_in(&open, "open.txt");
     let dirty = repo.create("feat/dirty");
     std::fs::write(dirty.join("scratch.txt"), "unsaved").expect("dirty");
+    let fresh = repo.create("feat/fresh");
     let server = repo.root.join(".rushdino/worktrees/abc123");
     repo.git(
         &repo.root,
@@ -301,6 +317,10 @@ fn remove_and_gc_only_touch_clean_script_worktrees_and_keep_branches() {
     assert!(line("feat-merged").contains("clean\tmerged\tscripts"));
     assert!(line("feat-open").contains("clean\tunmerged\tscripts"));
     assert!(line("feat-dirty").contains("dirty"));
+    assert!(
+        line("feat-fresh").contains("clean\tnew\tscripts"),
+        "a branch without commits of its own is new, not merged"
+    );
     assert!(line("abc123").ends_with("server"));
     let against_head = repo.ok("status.sh", &["--into", "HEAD"]);
     assert!(
@@ -315,6 +335,10 @@ fn remove_and_gc_only_touch_clean_script_worktrees_and_keep_branches() {
     repo.ok("gc.sh", &[]);
     assert!(!merged.exists());
     assert!(open.exists() && dirty.exists() && server.exists());
+    assert!(
+        fresh.join(".env").is_file(),
+        "gc keeps a worktree nobody committed in yet"
+    );
     assert_eq!(
         repo.git(
             &repo.root,
@@ -380,5 +404,81 @@ fn remove_and_gc_only_touch_clean_script_worktrees_and_keep_branches() {
 
     repo.ok("remove.sh", &["feat-dirty", "--force"]);
     assert!(!dirty.exists());
+
+    let done = repo.create("feat/done");
+    repo.commit_in(&done, "done.txt");
+    repo.git(
+        &repo.root,
+        &["merge", "--quiet", "--no-ff", "-m", "merge", "feat/done"],
+    );
+    let removed = repo.ok("gc.sh", &["--delete-branches"]);
+    assert_eq!(removed.trim(), "feat-done");
+    assert!(!done.exists() && fresh.exists());
+    assert_eq!(
+        repo.git(
+            &repo.root,
+            &[
+                "branch",
+                "--format=%(refname:short)",
+                "--list",
+                "feat/done",
+                "feat/fresh"
+            ]
+        ),
+        "feat/fresh",
+        "--delete-branches deletes merged branches only"
+    );
     repo.save_evidence("remove_and_gc_only_touch_clean_script_worktrees_and_keep_branches");
+}
+
+#[test]
+fn branches_sharing_a_directory_name_are_not_confused() {
+    let mut repo = Repo::new();
+    let path = repo.create("feat-a/b");
+    let root = repo.root.clone();
+
+    let create = repo.run(&root, "create.sh", &["feat/a-b"]);
+    assert!(!create.status.success());
+    assert!(String::from_utf8_lossy(&create.stderr).contains("already holds feat-a/b"));
+
+    let remove = repo.run(&root, "remove.sh", &["feat/a-b", "--force"]);
+    assert!(
+        !remove.status.success(),
+        "the directory holds another branch"
+    );
+    assert!(String::from_utf8_lossy(&remove.stderr).contains("holds feat-a/b"));
+    assert!(path.exists());
+
+    repo.ok("remove.sh", &["feat-a/b"]);
+    assert!(!path.exists());
+    repo.save_evidence("branches_sharing_a_directory_name_are_not_confused");
+}
+
+#[test]
+fn a_failed_setup_reruns_when_the_worktree_is_reopened() {
+    let mut repo = Repo::new();
+    std::fs::write(repo.root.join("fail-setup"), "").expect("fail flag");
+    let root = repo.root.clone();
+    let failed = repo.run(&root, "create.sh", &["feat/setup"]);
+    assert!(!failed.status.success(), "a failing hook fails create.sh");
+    let path = repo.root.join(".rushdino/worktrees/feat-setup");
+    assert!(!path.join("setup-ran").exists());
+
+    let again = repo.run(&root, "create.sh", &["feat/setup"]);
+    assert!(
+        !again.status.success(),
+        "reopening retries setup and still fails"
+    );
+
+    std::fs::remove_file(repo.root.join("fail-setup")).expect("clear flag");
+    assert_eq!(repo.create("feat/setup"), path);
+    assert!(path.join("setup-ran").is_file(), "setup ran on reopen");
+
+    std::fs::remove_file(path.join("setup-ran")).expect("reset");
+    repo.create("feat/setup");
+    assert!(
+        !path.join("setup-ran").exists(),
+        "a finished setup is not repeated"
+    );
+    repo.save_evidence("a_failed_setup_reruns_when_the_worktree_is_reopened");
 }
