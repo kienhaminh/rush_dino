@@ -747,12 +747,15 @@ pub fn find_file(root: &Path, name: &str) -> Option<PathBuf> {
 /// a tone mark on a vowel), which an English answer never does.
 pub fn is_vietnamese(text: &str) -> bool {
     const MARKED: &str = "ăâđêôơưàảãáạằẳẵắặầẩẫấậèẻẽéẹềểễếệìỉĩíịòỏõóọồổỗốộờởỡớợùủũúụừửữứựỳỷỹýỵ";
-    let letters = text.chars().filter(|c| c.is_alphabetic()).count();
-    let marked = text
-        .to_lowercase()
-        .chars()
-        .filter(|c| MARKED.contains(*c))
-        .count();
+    // Paths carry no language, and a long one would outweigh the prose.
+    let prose: String = text
+        .split_whitespace()
+        .filter(|word| !word.contains('/'))
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    let letters = prose.chars().filter(|c| c.is_alphabetic()).count();
+    let marked = prose.chars().filter(|c| MARKED.contains(*c)).count();
     letters > 0 && marked * 10 >= letters
 }
 
@@ -797,4 +800,15 @@ fn mentions_number_reads_separators_and_decimals() {
     for text in ["138330", "1383", "13,8330"] {
         assert!(!mentions_number(text, 13833), "{text}");
     }
+}
+
+#[test]
+fn is_vietnamese_ignores_paths() {
+    let path = "/var/folders/vc/5qd1n19n3352w445yb89v1zw0000gn/T/.tmpC3kwkH/rushdino/eval-scratch/viec-can-lam.txt";
+    assert!(is_vietnamese(&format!(
+        "Đã tạo file: {path} với nội dung: danh sách việc cần làm"
+    )));
+    assert!(!is_vietnamese(&format!(
+        "Created {path} with the content you asked for."
+    )));
 }
