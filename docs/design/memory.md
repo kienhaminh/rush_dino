@@ -129,6 +129,9 @@ one named from its first words. Delivery takes whole pins, the Project's first,
 then global, newest first, until `prompt.pinned_instructions_max_chars` is
 spent; the Learning page marks pins left out. A Main turn whose Epoch froze
 other pins gets the current ones in its context message.
+One pin is at most that budget long. The API refuses a longer pin with HTTP
+400; a detected instruction over it is not pinned, and only a server warning
+records it, so the user should restate it shorter or pin a short form by hand.
 
 Save sources before extraction; failed extraction remains retryable. Reprocessing
 the same source must not multiply evidence or usage. Explicit corrections become
