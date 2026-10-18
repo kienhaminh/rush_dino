@@ -3,8 +3,8 @@
 The `message` tool can propose a panel in local Main and Project conversations.
 The backend resolves Project, Task and Workflow bindings from SQLite, captures
 an immutable snapshot, generates row actions, and stores the panel with its
-assistant message. Web and macOS offer **Open interactive view** beside the text
-summary. Both use the same offline renderer and authenticated state/action APIs.
+assistant message. Web and macOS render the panel inline under the agent's text.
+Both use the same offline renderer and authenticated state/action APIs.
 
 Try asking Main to show a Project or Task overview as an interactive panel.
 The model can choose from the component grammar in the generated
@@ -15,8 +15,12 @@ summary. See the [wire contract](openui-contract.md) and
 ## Behavior
 
 - Snapshots contain at most three bindings and 200 rows total; counts describe
-  those rows. Reopening preserves the original snapshot.
-- Filter, sort and review controls persist across reopening and server restart.
+  those rows. Remounting preserves the original snapshot.
+- A panel mounts its iframe or WKWebView only while its message is near the
+  viewport and unmounts when scrolled away, keeping its height; until mounted it
+  shows the server text snapshot. A long transcript holds a bounded number of
+  renderers.
+- Filter, sort and review controls persist across remounting and server restart.
   Web and native share the local operator's state. A stale save returns 409;
   clients reload and disclose the conflict without overwriting the newer state.
 - Row actions open existing Projects, Tasks or Workflows only after backend
@@ -27,8 +31,7 @@ summary. See the [wire contract](openui-contract.md) and
   renderer has no network access, credentials, arbitrary HTML or model-defined
   actions. Its event bridge checks sender, generation and event sequence.
 - Stored transcripts include legacy-readable text blocks and a typed extension;
-  unsupported extensions retain their text fallback. Only an opened panel
-  creates an iframe or WKWebView.
+  unsupported extensions retain their text fallback.
 
 ## Repeatable checks
 
@@ -62,12 +65,30 @@ and `RUSHDINO_SKIP_RUST=1` when the backend has already been built.
 The browser E2E exercises the real Rust agent tool, database, state/actions and
 gateway with a local completion fixture. It writes
 `dist/openui-integration/browser/results.json` and screenshots. It covers
-snapshot counts, state restoration/restart, conflict handling, invalid-source
-fallback, forged actions, navigation, iframe isolation and short mobile layouts.
-The native smoke loads the packaged shared bundle in the production WKWebView
-host, verifies state PUT and action POST through a signed mock API, and writes
+snapshot counts, inline mounting without a click, state restoration/restart,
+invalid-source fallback, a 50-message transcript (bounded mounted iframes while
+scrolling end to end, kept height, saved controls after remount, wheel input over
+a panel), conflict handling, forged actions, navigation, iframe isolation and
+short mobile layouts. The native smoke loads the packaged shared bundle in the
+production WKWebView host, verifies state PUT and action POST through a signed
+mock API, scrolls 25 inline panels end to end with a bounded number of
+WKWebViews and a restored remount, and writes
 `dist/openui-integration/native/results.json`. The server integration also writes
 `target/tmp/openui_panels.json`, including legacy storage and deleted-target checks.
+
+## Verified results (2026-10-18 KST, inline panels)
+
+- Web typecheck, lint and format check passed; 36 Bun tests passed. The browser
+  E2E passed all 12 check groups. In the long-transcript check, 52 messages held
+  13 panels; mounted renderers peaked at 4 against a cap of 8 while scrolling.
+  The first panel kept its height on unmount (425.5 to 426 px), showed its
+  summary, and restored its saved filter on remount. A wheel over a panel moved
+  the transcript.
+- All 87 Swift tests passed. The native OpenUI smoke passed: 25 inline panels
+  held at most 3 WKWebViews against a cap of 6. A remount got a new generation
+  and restored the saved filter. The broad native smoke also passed.
+- Rust workspace check and Clippy passed. Workspace tests passed apart from one
+  agent timeout and three CLI sandbox tests; each passed when rerun alone.
 
 ## Verified results (2026-10-17 KST)
 
@@ -110,8 +131,9 @@ remain visible in the evidence; no release performance threshold is claimed.
 The completion provider is mocked in the E2E; this does not establish layout
 reliability across real models. The browser fixture has one status; it checks
 filter persistence rather than multi-status filtering. VoiceOver, full physical
-focus/copy traversal, long-transcript UI measurements and release performance
-thresholds remain tracked in [tech debt](../tech-debt.md).
+focus/copy traversal, native wheel input over a panel, long-transcript
+performance measurements and release performance thresholds remain tracked in
+[tech debt](../tech-debt.md).
 
 The broader native `scripts/build-and-run.sh smoke` currently fails at
 `project coordination: incorrect Activity or extra user chat`, after its auth,
