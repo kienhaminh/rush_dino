@@ -34,7 +34,8 @@ pub(crate) struct PreviousReply {
 }
 
 /// The last final assistant reply in `conversation_id` when it is an operator conversation
-/// (desktop, mobile or Telegram), where the next message may speak for the user.
+/// (desktop, mobile or Telegram), where the next message may speak for the user. While a
+/// Project's acknowledgment is the last reply, its result has not arrived: there is none.
 pub(crate) async fn previous_reply(
     pool: &SqlitePool,
     conversation_id: &str,
@@ -52,7 +53,9 @@ pub(crate) async fn previous_reply(
     .bind(conversation_id)
     .fetch_optional(pool)
     .await?;
-    Ok(row.map(|(id, text, prompt)| PreviousReply { id, text, prompt }))
+    Ok(row
+        .filter(|(id, ..)| !id.starts_with("project-ack-"))
+        .map(|(id, text, prompt)| PreviousReply { id, text, prompt }))
 }
 
 /// Judges `follow_up` and appends at most one Observation; failures are logged, never raised.

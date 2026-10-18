@@ -13,7 +13,8 @@
 //! - reporting a reply displayed twice stores it twice, or a user message can be marked seen;
 //! - resending the previous message after its reply (Ask again) is not a retry, or also counts
 //!   as acceptance;
-//! - Jev is never asked, so the acceptance path passes vacuously.
+//! - Jev is never asked, so the acceptance path passes vacuously;
+//! - a follow-up sent while a Project runs is judged against its acknowledgment.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/silent_acceptance.json`.
 use std::sync::{Arc, Mutex};
@@ -29,7 +30,7 @@ use serde_json::{json, Value};
 use crate::support::{
     server::{open_db, start_server_with_env, wait_until, write_artifact, ServerProcess},
     signed::{OwnedServer, Signed},
-    tool_llm::{serve_llm, ToolHarness},
+    tool_llm::{serve_llm, Llm, ToolHarness},
 };
 
 const SECRET: &str = "silent-acceptance-secret";
@@ -101,13 +102,14 @@ struct Env {
     server: ServerProcess,
     pool: sqlx::SqlitePool,
     seen: Seen,
+    llm: Llm,
     _jev: OwnedServer,
     _llm: OwnedServer,
 }
 
 /// Starts the server on `home` with the recorded LLM and, when `with_jev`, a mock Jev.
 async fn start(home: &std::path::Path, with_jev: bool) -> Env {
-    let (_llm, llm_server) = serve_llm().await;
+    let (llm, llm_server) = serve_llm().await;
     let seen = Seen::default();
     let jev_server = OwnedServer::start(
         Router::new()
@@ -152,6 +154,7 @@ async fn start(home: &std::path::Path, with_jev: bool) -> Env {
         server,
         pool,
         seen,
+        llm,
         _jev: jev_server,
         _llm: llm_server,
     }
@@ -510,5 +513,85 @@ async fn without_jev_only_retries_are_recorded() {
     write_artifact(
         "follow_ups_without_jev.json",
         &json!({"signals": format!("{signals:?}")}),
+    );
+}
+
+#[tokio::test]
+async fn a_follow_up_before_the_project_result_is_not_judged_against_its_acknowledgment() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = start(home.path(), true).await;
+    let (api, pool, seen) = (&env.server.api, &env.pool, &env.seen);
+    let seen_path = |message: &str| format!("/api/conversations/desktop/messages/{message}/seen");
+    let project = api.post("/api/projects", json!({"name": "gamma"})).await;
+    let project_id = project["id"].as_str().unwrap().to_owned();
+    let paused = env.llm.pause_request_containing("PAUSE_PROJECT_MARKER");
+    let ack = api
+        .turn_with(
+            "desktop",
+            "PAUSE_PROJECT_MARKER Plan the gamma launch.",
+            json!({"project_id": project_id}),
+        )
+        .await;
+    let run = ack["run_id"].as_str().expect("Project run id").to_owned();
+    let acknowledgment = format!("project-ack-{run}");
+    paused.wait_for_request().await;
+    // The client displays the acknowledgment, then the user writes before the result.
+    api.post(&seen_path(&acknowledgment), json!({})).await;
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    api.turn(
+        "desktop",
+        "CORRECTION_MARKER no, plan the beta launch first.",
+    )
+    .await;
+    paused.release();
+    let done = api
+        .get(&format!(
+            "/api/runs/{run}/wait?timeoutMs=30000&requireTerminal=true"
+        ))
+        .await;
+    assert_eq!(done["state"], "completed", "{done}");
+    let result = format!("project-result-{run}");
+    wait_until("the Project result in Main", || async {
+        let found: Option<String> = sqlx::query_scalar("SELECT id FROM messages WHERE id=?")
+            .bind(&result)
+            .fetch_optional(pool)
+            .await
+            .unwrap();
+        found
+    })
+    .await;
+
+    // The result is the reply the next message follows up.
+    api.post(&seen_path(&result), json!({})).await;
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    follow_up(api, seen, "All clear, thanks.").await;
+    observation(pool, &format!("silent_acceptance:{result}")).await;
+
+    let rows = feedback_rows(pool).await;
+    let summary: Vec<(Option<String>, String)> = rows
+        .iter()
+        .map(|row| {
+            let evidence: Value = serde_json::from_str(&row.3).unwrap();
+            (
+                row.2.clone(),
+                evidence["messageId"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [(Some("silent_acceptance".to_owned()), result.clone())],
+        "{rows:?}"
+    );
+    assert_eq!(correction_questions(seen).len(), 1);
+    write_artifact(
+        "project_follow_up_before_result.json",
+        &json!({"projectId": project_id, "acknowledgment": acknowledgment, "result": result,
+            "observations": summary.iter().map(|(signal, message)| json!({
+                "signal": signal, "messageId": message,
+            })).collect::<Vec<_>>()}),
     );
 }
