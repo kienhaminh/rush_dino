@@ -191,10 +191,55 @@ async fn a_lowercase_query_finds_content_in_non_ascii_capitals() {
 #[tokio::test]
 async fn a_wildcard_character_in_a_query_is_not_a_wildcard() {
     let store = store().await;
-    store.append(note("go", None, "Use Go")).await.unwrap();
+    store
+        .append(note("go", None, "Use Go, then CI."))
+        .await
+        .unwrap();
     assert!(store
         .search_unconsolidated(None, "%", 10)
         .await
         .unwrap()
         .is_empty());
+}
+
+#[tokio::test]
+async fn a_short_word_matches_only_whole_words() {
+    let store = store().await;
+    store.append(note("go", None, "We use Go.")).await.unwrap();
+    store
+        .append(note("good", None, "A good while ago we used Google"))
+        .await
+        .unwrap();
+    let found = store.search_unconsolidated(None, "Go", 10).await.unwrap();
+    assert_eq!(
+        found
+            .iter()
+            .map(|hit| hit.source_id.as_str())
+            .collect::<Vec<_>>(),
+        ["go"]
+    );
+}
+
+#[tokio::test]
+async fn each_short_word_of_a_query_counts_on_its_own() {
+    let store = store().await;
+    store
+        .append(note("both", None, "CI and CD run on every push"))
+        .await
+        .unwrap();
+    store
+        .append(note("ci", None, "CI is slow today"))
+        .await
+        .unwrap();
+    let found = store
+        .search_unconsolidated(None, "CI CD", 10)
+        .await
+        .unwrap();
+    assert_eq!(
+        found
+            .iter()
+            .map(|hit| hit.source_id.as_str())
+            .collect::<Vec<_>>(),
+        ["both", "ci"]
+    );
 }

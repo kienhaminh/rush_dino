@@ -205,7 +205,7 @@ impl ObservationStore {
         query: &str,
         limit: usize,
     ) -> Result<Vec<Observation>> {
-        let terms = search_terms(query);
+        let (terms, whole_words) = search_terms(query);
         if terms.is_empty() {
             return Ok(Vec::new());
         }
@@ -222,9 +222,16 @@ impl ObservationStore {
         for row in statement.fetch_all(self.pool.as_ref()).await? {
             let observation = map_row(&row)?;
             let content = observation.content.to_lowercase();
+            let words: Vec<&str> = content.split(|ch: char| !ch.is_alphanumeric()).collect();
             let score = terms
                 .iter()
-                .filter(|term| content.contains(term.as_str()))
+                .filter(|term| {
+                    if whole_words {
+                        words.contains(&term.as_str())
+                    } else {
+                        content.contains(term.as_str())
+                    }
+                })
                 .count();
             if score > 0 {
                 scored.push((score, observation));
@@ -302,20 +309,22 @@ async fn conversation_scope(pool: &SqlitePool, conversation_id: &str) -> Result<
     )
 }
 
-/// The query's words; a query of only short words ("Go", "CI") is matched literally.
-fn search_terms(query: &str) -> Vec<String> {
+/// The query's words, and whether they match only whole words: a query of only short words
+/// ("Go", "CI") would otherwise match inside longer ones.
+fn search_terms(query: &str) -> (Vec<String>, bool) {
     let mut terms = crate::memory::query_terms(query);
-    if terms.is_empty() {
-        let literal = query.trim().to_lowercase();
-        return if literal.is_empty() {
-            Vec::new()
-        } else {
-            vec![literal]
-        };
+    let whole_words = terms.is_empty();
+    if whole_words {
+        terms = query
+            .to_lowercase()
+            .split(|ch: char| !ch.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(str::to_owned)
+            .collect();
     }
     terms.sort();
     terms.dedup();
-    terms
+    (terms, whole_words)
 }
 
 fn map_row(row: &SqliteRow) -> Result<Observation> {
