@@ -32,7 +32,8 @@ validator must also pass all Workflow and Task criteria before completion.
    `coding_agent.run` opens a supported local coding-agent session; `exec.process`
    executes programs in the bound Project. `environment.create` makes a runnable
    environment of the Project (a worktree and branch running the services of its
-   `.rushdino/environment.toml`); `environment.get`, `environment.probe` (HTTP to
+   `.rushdino/environment.toml`, with its own database copy when it declares
+   `[data]`); `environment.get`, `environment.probe` (HTTP to
    its primary service, with `stale` when commits landed after the services
    started) and `environment.release` take its `environmentId`, and
    `coding_agent.run` takes `environmentId` instead of `workspaceId` to work in its

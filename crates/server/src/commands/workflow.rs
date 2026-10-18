@@ -1694,7 +1694,11 @@ async fn environment_cwd(
             "cwd must stay inside the environment",
         ));
     }
-    Ok((dir, environments.session_vars(&record)))
+    let vars = environments
+        .session_vars(&record)
+        .await
+        .map_err(|error| CommandError::new(ErrorCode::ExecutionFailed, error.to_string()))?;
+    Ok((dir, vars))
 }
 
 struct WorkflowPermission {

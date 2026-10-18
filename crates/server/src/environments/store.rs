@@ -41,8 +41,8 @@ pub(super) async fn insert(
     sqlx::query(
         "INSERT INTO workflow_environments (id, task_id, phase_id, workflow_id, node_id, \
          project_id, project_slug, source_folder_id, repository, worktree_path, branch, \
-         base_commit, spec_hash, proxy_mode, state, error, created_at, last_active_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         base_commit, spec_hash, proxy_mode, state, error, data_strategy, data_ref, created_at, \
+         last_active_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&record.id)
     .bind(&record.owner.task_id)
@@ -60,6 +60,8 @@ pub(super) async fn insert(
     .bind(record.proxy.as_str())
     .bind(record.state.as_str())
     .bind(&record.error)
+    .bind(&record.data_strategy)
+    .bind(&record.data_ref)
     .bind(&record.created_at)
     .bind(&record.created_at)
     .execute(&mut *tx)
@@ -165,7 +167,7 @@ async fn select(
     let rows = sqlx::query(
         "SELECT id, task_id, phase_id, workflow_id, node_id, project_id, project_slug, \
          repository, worktree_path, branch, base_commit, candidate_commit, proxy_mode, state, \
-         error, created_at, expires_at FROM workflow_environments \
+         error, data_strategy, data_ref, created_at, expires_at FROM workflow_environments \
          WHERE (? IS NULL OR id = ?) AND (? IS NULL OR (workflow_id = ? AND node_id = ?)) \
          ORDER BY created_at DESC, id",
     )
@@ -221,6 +223,8 @@ async fn select(
             state: parse_state(&row.try_get::<String, _>("state")?)?,
             services,
             error: row.try_get("error")?,
+            data_strategy: row.try_get("data_strategy")?,
+            data_ref: row.try_get("data_ref")?,
             created_at: row.try_get("created_at")?,
             expires_at: row.try_get("expires_at")?,
         });

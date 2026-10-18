@@ -20,7 +20,7 @@ use crate::commands::process::Backend;
 const OUTPUT_MAX: u64 = 64 << 20;
 const STOP_BOUND: Duration = Duration::from_secs(10);
 /// Environment variables passed through from the server; everything else is set explicitly.
-const PASSED: [&str; 7] = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "TMPDIR"];
+pub(crate) const PASSED: [&str; 7] = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "TMPDIR"];
 
 /// The Supervisor task key of an environment.
 pub(crate) fn task(id: &str) -> String {

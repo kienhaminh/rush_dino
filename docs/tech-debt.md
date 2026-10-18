@@ -39,7 +39,11 @@ Gaps we shipped with on purpose. Each entry says what is missing, why it matters
 - **`env rm` leaves the Supervisor idling.** Removing an environment deletes its Supervisor home, but the Supervisor process lives until its 60-second idle exit.
 - **Automatic ports can race.** The server picks a free port and releases it before the service binds; another process can take it in between, and the service then fails readiness.
 - **The dedicated proxy is best effort.** If `environments.proxy_port` (28849) is taken the server only logs a warning; `dedicated` environments are then reachable on their direct ports only.
-- **Unbuilt declaration sections are refused.** `[data]` other than `none`, `[teardown]`, `[setup] cache_key` and `copy_from_source` return a validation error until implemented.
+- **Unbuilt declaration sections are refused.** `[data]` strategies other than `none`, `sqlite-copy` and `postgres-template`, `[teardown]`, `[setup] cache_key` and `copy_from_source` return a validation error until implemented.
+- **`postgres-template` uses one fixed admin login.** `createdb` and `dropdb` connect with the server's `DATABASE_ADMIN_URL` (TCP loopback only), and the URL services and sessions receive carries the same user and password; there is no per-environment role. A declaration cannot name another server variable for it.
+- **A Postgres environment needs the admin URL to go away.** `remove` drops `rushdino_env_<id>` first and keeps the environment when the drop fails, including when `DATABASE_ADMIN_URL` or `dropdb` is missing; the collector then retries and logs a warning every 10 minutes until someone fixes the server or drops the database by hand.
+- **`sqlite-copy` copies the whole file.** `VACUUM INTO` writes a full, compacted copy rather than an APFS clone, so a large database costs its size and copy time per environment.
+- **Seed shares setup's timeout and log.** `[data] seed` runs after `[setup] run` with `[setup] timeout_s` and in the `setup` log; a failed seed leaves the environment `failed`.
 - **v3 has no `coding_agent.run` with an environment.** v3 sessions work in an environment through its ID in their input; `environmentId` on `coding_agent.run` is a v4 command argument only.
 
 ## Model selection (ADR 0019)

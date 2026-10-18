@@ -1,4 +1,4 @@
-//! Environment setup under the shell fence: writes confined to the worktree and the home caches,
+//! Environment setup and seed under the shell fence, with a cleared environment: writes confined to the worktree and the home caches,
 //! each command in its own process group so a timeout reaches what it started.
 use std::{
     fs::File,
@@ -13,6 +13,10 @@ use rushdino_agent::seatbelt;
 use rushdino_common::{init, AppError, Result};
 
 const STOP_GRACE: Duration = Duration::from_secs(2);
+
+#[cfg(test)]
+#[path = "process_tests.rs"]
+mod tests;
 
 pub(crate) struct Launch<'a> {
     pub run: &'a str,
@@ -35,6 +39,13 @@ fn command(launch: &Launch<'_>) -> Result<Command> {
         .arg("-c")
         .arg(launch.run)
         .current_dir(launch.worktree)
+        // The server's own variables (provider keys, a database admin URL) stay out.
+        .env_clear()
+        .envs(
+            super::supervised::PASSED
+                .iter()
+                .filter_map(|name| Some((*name, std::env::var_os(name)?))),
+        )
         .envs(launch.env.iter().map(|(k, v)| (k, v)))
         .stdin(Stdio::null())
         .stdout(Stdio::from(log.try_clone()?))

@@ -749,3 +749,239 @@ async fn owned_environments_are_reused_probed_for_staleness_and_collected_after_
         &json!({ "created": state.environments.view(&created), "probe": serde_json::to_value(&probe).unwrap() }),
     );
 }
+
+fn sqlite_rows(path: &Path) -> String {
+    let output = Command::new("python3")
+        .arg("-c")
+        .arg("import sqlite3, sys; print(sqlite3.connect(sys.argv[1]).execute('SELECT group_concat(name) FROM items').fetchone()[0])")
+        .arg(path)
+        .output()
+        .expect("python3");
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+const SQLITE_SPEC: &str = r#"version = 1
+
+[setup]
+run = ["env > setup-env.txt"]
+
+[data]
+strategy = "sqlite-copy"
+source = "data/dev.sqlite"
+seed = "python3 -c \"import os, sqlite3; db = sqlite3.connect(os.environ['RUSHDINO_ENV_DATABASE_PATH']); db.execute(\\\"INSERT INTO items VALUES ('seeded')\\\"); db.commit()\""
+
+[[services]]
+name = "web"
+run = "printf '%s' \"$RUSHDINO_ENV_DATABASE_PATH\" > service-db.txt; exec python3 -m http.server $PORT --bind 127.0.0.1"
+ready = { http = "/", timeout_s = 20 }
+"#;
+
+/// The prototype gets its own copy of the project's SQLite file: seed and services write the
+/// copy, the user's database stays as it was, and removing the environment removes the copy.
+#[tokio::test]
+async fn sqlite_copy_gives_the_prototype_its_own_seeded_database() {
+    let home = tempfile::tempdir().expect("home");
+    let (app, _state) = app(home.path()).await;
+    let work = tempfile::tempdir().expect("projects");
+    let repo = work.path().join("notes");
+    std::fs::create_dir_all(repo.join("data")).unwrap();
+    std::fs::write(repo.join(".gitignore"), "data/\n").unwrap();
+    repository(&repo, Some(SQLITE_SPEC));
+    let source = repo.join("data/dev.sqlite");
+    let made = Command::new("python3")
+        .arg("-c")
+        .arg("import sqlite3, sys; db = sqlite3.connect(sys.argv[1]); db.execute('PRAGMA journal_mode=WAL'); db.execute('CREATE TABLE items (name TEXT)'); db.execute(\"INSERT INTO items VALUES ('a'), ('b')\"); db.commit()")
+        .arg(&source)
+        .status()
+        .expect("python3");
+    assert!(made.success());
+    let project_id = project(&app, "Notes", &repo).await;
+
+    let (status, created) = send(
+        &app,
+        Method::POST,
+        "/api/environments",
+        json!({ "project_id": project_id }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    assert_eq!(created["data_strategy"], "sqlite-copy");
+    assert_eq!(created["data_ref"], "data/dev.sqlite");
+    let id = created["id"].as_str().unwrap().to_owned();
+    let worktree = repo.join(".rushdino/worktrees").join(&id);
+    let copy = worktree.join("data/dev.sqlite");
+    assert_eq!(sqlite_rows(&copy), "a,b,seeded", "seed wrote the copy");
+    assert_eq!(
+        sqlite_rows(&source),
+        "a,b",
+        "the user's database is untouched"
+    );
+    let served = std::fs::read_to_string(worktree.join("service-db.txt")).unwrap();
+    assert_eq!(
+        Path::new(&served).canonicalize().unwrap(),
+        copy.canonicalize().unwrap()
+    );
+    let setup_env = std::fs::read_to_string(worktree.join("setup-env.txt")).unwrap();
+    assert!(setup_env.contains("RUSHDINO_ENV_DATABASE_PATH="));
+    assert!(
+        !setup_env.contains("CARGO_MANIFEST_DIR"),
+        "setup gets none of the server's variables"
+    );
+
+    for action in ["stop", "start"] {
+        let (_, record) = send(
+            &app,
+            Method::POST,
+            &format!("/api/environments/{id}/{action}"),
+            Value::Null,
+        )
+        .await;
+        assert_ne!(record["state"], "failed", "{record}");
+    }
+    assert_eq!(
+        sqlite_rows(&copy),
+        "a,b,seeded",
+        "start does not seed again"
+    );
+
+    let (status, removed) = send(
+        &app,
+        Method::DELETE,
+        &format!("/api/environments/{id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{removed}");
+    assert!(!copy.exists(), "the copy goes with the worktree");
+    assert_eq!(sqlite_rows(&source), "a,b");
+}
+
+fn fake_pg_tool(dir: &Path, name: &str, log: &Path, fail: bool) {
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.join(name);
+    let tail = if fail {
+        "echo 'database is being accessed by other users' >&2; exit 1"
+    } else {
+        "exit 0"
+    };
+    std::fs::write(
+        &path,
+        format!(
+            "#!/bin/sh\nprintf '%s %s|%s\\n' \"$(basename \"$0\")\" \"$*\" \"$PGPASSWORD\" >> '{}'\n{tail}\n",
+            log.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// `postgres-template` clones the template as `rushdino_env_<id>`, hands its URL to services,
+/// and drops it on removal; a failed drop keeps the environment so it can be retried.
+#[tokio::test]
+async fn postgres_template_clones_a_database_and_drops_it_on_remove() {
+    let home = tempfile::tempdir().expect("home");
+    let (app, state) = app(home.path()).await;
+    let tools = tempfile::tempdir().expect("tools");
+    let log = tools.path().join("calls.log");
+    fake_pg_tool(tools.path(), "createdb", &log, false);
+    fake_pg_tool(tools.path(), "dropdb", &log, true);
+    state
+        .environments
+        .set_postgres(
+            tools.path().to_path_buf(),
+            "postgres://app:s3cret@127.0.0.1:55432/postgres",
+        )
+        .unwrap();
+    let work = tempfile::tempdir().expect("projects");
+    let repo = work.path().join("shop");
+    repository(
+        &repo,
+        Some(
+            r#"version = 1
+
+[data]
+strategy = "postgres-template"
+source = "shop_seed"
+
+[[services]]
+name = "web"
+run = "printf '%s %s' \"$DATABASE_URL\" \"$RUSHDINO_ENV_DATABASE_URL\" > service-db.txt; exec python3 -m http.server $PORT --bind 127.0.0.1"
+ready = { http = "/", timeout_s = 20 }
+"#,
+        ),
+    );
+    let project_id = project(&app, "Shop", &repo).await;
+
+    let (status, created) = send(
+        &app,
+        Method::POST,
+        "/api/environments",
+        json!({ "project_id": project_id }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let id = created["id"].as_str().unwrap().to_owned();
+    let database = format!("rushdino_env_{id}");
+    assert_eq!(created["data_strategy"], "postgres-template");
+    assert_eq!(created["data_ref"], database.as_str());
+    assert!(!created.to_string().contains("s3cret"), "{created}");
+    let url = format!("postgres://app:s3cret@127.0.0.1:55432/{database}");
+    let worktree = repo.join(".rushdino/worktrees").join(&id);
+    assert_eq!(
+        std::fs::read_to_string(worktree.join("service-db.txt")).unwrap(),
+        format!("{url} {url}")
+    );
+    assert_eq!(
+        std::fs::read_to_string(&log).unwrap(),
+        format!("createdb -T shop_seed {database}|s3cret\n")
+    );
+
+    let (status, refused) = send(
+        &app,
+        Method::DELETE,
+        &format!("/api/environments/{id}"),
+        Value::Null,
+    )
+    .await;
+    assert!(!status.is_success(), "{status} {refused}");
+    assert!(refused.to_string().contains("being accessed"), "{refused}");
+    let (_, kept) = send(
+        &app,
+        Method::GET,
+        &format!("/api/environments/{id}"),
+        Value::Null,
+    )
+    .await;
+    assert!(
+        kept["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains(&database),
+        "{kept}"
+    );
+    assert!(
+        worktree.exists(),
+        "the worktree stays until the drop succeeds"
+    );
+
+    fake_pg_tool(tools.path(), "dropdb", &log, false);
+    let (status, removed) = send(
+        &app,
+        Method::DELETE,
+        &format!("/api/environments/{id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{removed}");
+    assert!(!worktree.exists());
+    let calls = std::fs::read_to_string(&log).unwrap();
+    assert!(
+        calls.ends_with(&format!("dropdb --if-exists {database}|s3cret\n")),
+        "{calls}"
+    );
+    assert!(
+        !calls.contains("s3cret@"),
+        "the password never goes on a command line"
+    );
+}
