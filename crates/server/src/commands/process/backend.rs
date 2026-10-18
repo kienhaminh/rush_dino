@@ -235,6 +235,12 @@ impl Backend {
         Ok(())
     }
 
+    /// One request to the Supervisor serving `task_id`, started on first use.
+    pub(crate) async fn call_task(&self, task_id: &str, body: Value) -> Result<Value, String> {
+        let supervisor = self.supervisor(task_id).await?;
+        self.request(&supervisor, body).await
+    }
+
     pub(crate) async fn request(
         &self,
         supervisor: &Supervisor,

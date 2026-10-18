@@ -1,5 +1,5 @@
-//! Environment commands under the shell fence: writes confined to the worktree, each command in
-//! its own process group so stopping it reaches the servers it started.
+//! Environment setup under the shell fence: writes confined to the worktree and the home caches,
+//! each command in its own process group so a timeout reaches what it started.
 use std::{
     fs::File,
     path::{Path, PathBuf},
@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use tokio::{net::TcpStream, process::Child, process::Command};
+use tokio::{process::Child, process::Command};
 
 use rushdino_agent::seatbelt;
 use rushdino_common::{init, AppError, Result};
@@ -73,67 +73,8 @@ pub(crate) async fn run_to_end(launch: Launch<'_>, timeout: Duration) -> Result<
     }
 }
 
-/// A service process kept until it is stopped.
-pub(crate) struct Running {
-    pub child: Child,
-    pub pgid: u32,
-}
-
-pub(crate) fn start(launch: Launch<'_>) -> Result<Running> {
-    let child = command(&launch)?.spawn()?;
-    let pgid = child
-        .id()
-        .ok_or_else(|| AppError::Agent("service exited before it could be tracked".into()))?;
-    Ok(Running { child, pgid })
-}
-
-/// Waits until `port` accepts connections and, with `http`, answers below 500.
-pub(crate) async fn wait_ready(
-    running: &mut Running,
-    port: u16,
-    http: Option<&str>,
-    timeout: Duration,
-    log: &Path,
-) -> Result<()> {
-    let deadline = tokio::time::Instant::now() + timeout;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(2))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|e| AppError::Agent(e.to_string()))?;
-    loop {
-        if let Some(status) = running.child.try_wait()? {
-            return Err(AppError::Validation(format!(
-                "service exited with {status} before it was ready:\n{}",
-                tail(log, 20)
-            )));
-        }
-        let accepting = TcpStream::connect(("127.0.0.1", port)).await.is_ok();
-        let answered = match (accepting, http) {
-            (false, _) => false,
-            (true, None) => true,
-            (true, Some(path)) => client
-                .get(format!("http://127.0.0.1:{port}{path}"))
-                .send()
-                .await
-                .is_ok_and(|r| r.status().as_u16() < 500),
-        };
-        if answered {
-            return Ok(());
-        }
-        if tokio::time::Instant::now() >= deadline {
-            return Err(AppError::Validation(format!(
-                "service did not answer on port {port} within {}s:\n{}",
-                timeout.as_secs(),
-                tail(log, 20)
-            )));
-        }
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
-}
-
 /// SIGTERM to the group, then SIGKILL after a grace period.
-pub(crate) async fn stop_group(pgid: u32, child: &mut Child) {
+async fn stop_group(pgid: u32, child: &mut Child) {
     let Ok(group) = i32::try_from(pgid) else {
         return;
     };

@@ -75,6 +75,20 @@ pub fn validate_bind(config: &WebConfig) -> Result<()> {
     )))
 }
 
+/// The lowercase `Host` values admitted as the operator workspace.
+pub fn operator_hosts(config: &WebConfig) -> Vec<String> {
+    let port = config.port;
+    let mut hosts = vec![format!("localhost:{port}"), format!("127.0.0.1:{port}")];
+    for host in &config.allowed_hosts {
+        let host = host.trim().to_ascii_lowercase();
+        if !host.is_empty() {
+            hosts.push(format!("{host}:{port}"));
+            hosts.push(host);
+        }
+    }
+    hosts
+}
+
 /// Wraps the API router with the web listener's admission and asset serving.
 pub fn router(app: Router, config: &WebConfig) -> Result<Router> {
     validate_bind(config)?;
@@ -87,17 +101,8 @@ pub fn router(app: Router, config: &WebConfig) -> Result<Router> {
         }
         None => Assets::Embedded,
     };
-    let port = config.port;
-    let mut hosts = vec![format!("localhost:{port}"), format!("127.0.0.1:{port}")];
-    for host in &config.allowed_hosts {
-        let host = host.trim().to_ascii_lowercase();
-        if !host.is_empty() {
-            hosts.push(format!("{host}:{port}"));
-            hosts.push(host);
-        }
-    }
     let state = WebHost {
-        hosts: Arc::new(hosts),
+        hosts: Arc::new(operator_hosts(config)),
         assets: Arc::new(assets),
     };
     let fallback_state = state.clone();

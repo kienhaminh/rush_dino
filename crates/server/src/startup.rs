@@ -243,6 +243,7 @@ impl ServerServices {
             pending_oauth,
             mcp_manager: mcp_manager.clone(),
         });
+        state.environments.recover().await;
         crate::telegram::spawn(
             state.pool(),
             state.runtime.clone(),

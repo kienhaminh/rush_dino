@@ -234,6 +234,7 @@ impl AppState {
             environments: Arc::new(crate::environments::EnvironmentService::new(
                 &cfg.runtime.config().data_dir,
                 cfg.runtime.pool(),
+                cfg.runtime.config().commands.process.clone(),
             )),
             config_path: cfg.runtime.config_path().to_path_buf(),
             credentials_path: cfg.runtime.credentials_path().to_path_buf(),

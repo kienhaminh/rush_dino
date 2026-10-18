@@ -32,11 +32,34 @@ pub(crate) struct ServiceSpec {
     pub primary: bool,
 }
 
+/// `[access] proxy`: which listener serves the environment's URL.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProxyRequest {
+    /// `shared` while the web listener runs, `dedicated` otherwise.
+    Auto,
+    Shared,
+    Dedicated,
+}
+
+impl ProxyRequest {
+    pub fn parse(text: &str) -> Result<Self> {
+        match text {
+            "auto" => Ok(Self::Auto),
+            "shared" => Ok(Self::Shared),
+            "dedicated" => Ok(Self::Dedicated),
+            other => Err(AppError::Validation(format!(
+                "proxy must be auto, shared or dedicated, not {other:?}"
+            ))),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct Spec {
     pub setup: Vec<String>,
     pub setup_timeout: Duration,
     pub services: Vec<ServiceSpec>,
+    pub proxy: ProxyRequest,
 }
 
 #[derive(Deserialize)]
@@ -136,15 +159,14 @@ impl Spec {
                 return Err(not_yet("[data] other than strategy = \"none\""));
             }
         }
-        match raw.access.and_then(|access| access.proxy).as_deref() {
-            None | Some("auto" | "dedicated") => {}
-            Some("shared") => return Err(not_yet("[access] proxy = \"shared\"")),
-            Some(other) => {
-                return Err(invalid(format!(
-                    "[access] proxy must be auto, shared or dedicated, not {other:?}"
-                )))
-            }
-        }
+        let proxy = match raw.access.and_then(|access| access.proxy) {
+            None => ProxyRequest::Auto,
+            Some(text) => ProxyRequest::parse(&text).map_err(|_| {
+                invalid(format!(
+                    "[access] proxy must be auto, shared or dedicated, not {text:?}"
+                ))
+            })?,
+        };
         let setup = raw.setup.unwrap_or(RawSetup {
             run: Vec::new(),
             timeout_s: None,
@@ -187,6 +209,7 @@ impl Spec {
             setup: setup.run,
             setup_timeout: Duration::from_secs(setup.timeout_s.unwrap_or(600)),
             services,
+            proxy,
         })
     }
 

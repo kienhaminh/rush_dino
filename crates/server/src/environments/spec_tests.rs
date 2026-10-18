@@ -103,7 +103,6 @@ fn service_names_and_ports_are_validated() {
 fn sections_not_built_yet_are_refused_instead_of_ignored() {
     let base = "version = 1\n[[services]]\nname=\"a\"\nrun=\"x\"\n";
     for (extra, word) in [
-        ("[access]\nproxy = \"shared\"", "shared"),
         ("[data]\nstrategy = \"sqlite-copy\"", "data"),
         ("[teardown]\nrun = [\"x\"]", "teardown"),
         ("[setup]\nrun = []\ncache_key = [\"bun.lock\"]", "cache_key"),
@@ -119,4 +118,23 @@ fn sections_not_built_yet_are_refused_instead_of_ignored() {
         "{base}[data]\nstrategy = \"none\"\n[access]\nproxy = \"auto\""
     ))
     .expect("none and auto are supported");
+}
+
+#[test]
+fn access_proxy_is_auto_unless_declared() {
+    let base = "version = 1\n[[services]]\nname=\"a\"\nrun=\"x\"\n";
+    assert_eq!(Spec::parse(base).unwrap().proxy, ProxyRequest::Auto);
+    for (mode, expected) in [
+        ("shared", ProxyRequest::Shared),
+        ("dedicated", ProxyRequest::Dedicated),
+        ("auto", ProxyRequest::Auto),
+    ] {
+        let text = format!("{base}[access]\nproxy = \"{mode}\"\n");
+        assert_eq!(Spec::parse(&text).unwrap().proxy, expected);
+    }
+    let wrong = Spec::parse(&format!("{base}[access]\nproxy = \"public\"\n")).unwrap_err();
+    assert!(
+        wrong.to_string().contains("auto, shared or dedicated"),
+        "{wrong}"
+    );
 }
