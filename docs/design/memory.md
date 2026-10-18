@@ -126,7 +126,8 @@ removed) are pinned in the Project the message was sent to, or else the
 conversation's scope. The claim key is the scope, the subject (the user) and an
 attribute from the attribute registry, which maps aliases ("tabs or spaces") to
 one attribute; Jev picks it, and an instruction no attribute fits registers a new
-one named from its first words. Delivery takes whole pins, the Project's first,
+one named from its first words and a digest of its whole text, so only the same
+instruction lands on that key. Delivery takes whole pins, the Project's first,
 then global, newest first, until `prompt.pinned_instructions_max_chars` is
 spent; the Learning page marks pins left out. A Main turn whose Epoch froze
 other pins gets the current ones in its context message.

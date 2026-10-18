@@ -8,6 +8,7 @@ use std::{collections::HashSet, sync::Arc};
 
 use chrono::Utc;
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 use uuid::Uuid;
 
@@ -22,6 +23,7 @@ pub const DEFAULT_BUDGET_CHARS: usize = 2000;
 const SUBJECT: &str = "user";
 const MAX_ATTRIBUTE_CHARS: usize = 80;
 const FALLBACK_ATTRIBUTE_WORDS: usize = 6;
+const FALLBACK_DIGEST_BYTES: usize = 4;
 const MAX_ATTRIBUTE_OPTIONS: i64 = 48;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -376,7 +378,8 @@ fn normalize(name: &str) -> String {
         .to_lowercase()
 }
 
-/// An attribute named by the first words of `text`, for a pin no registry attribute fits.
+/// An attribute for a pin no registry attribute fits: the first words of `text` and a digest
+/// of all of it, so only the same instruction gets the same key.
 fn fallback_attribute(text: &str) -> String {
     let words: Vec<String> = text
         .split(|ch: char| !ch.is_alphanumeric())
@@ -384,10 +387,19 @@ fn fallback_attribute(text: &str) -> String {
         .take(FALLBACK_ATTRIBUTE_WORDS)
         .map(str::to_lowercase)
         .collect();
-    if words.is_empty() {
-        return "instruction".to_owned();
-    }
-    words.join(" ").chars().take(MAX_ATTRIBUTE_CHARS).collect()
+    let digest = Sha256::digest(normalize(text).as_bytes());
+    let suffix: String = digest[..FALLBACK_DIGEST_BYTES]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let prefix = if words.is_empty() {
+        "instruction".to_owned()
+    } else {
+        words.join(" ")
+    };
+    let room = MAX_ATTRIBUTE_CHARS - suffix.len() - 1;
+    let prefix: String = prefix.chars().take(room).collect();
+    format!("{} {suffix}", prefix.trim_end())
 }
 
 /// The registry attribute `name` or one of its aliases names; an unknown name is registered.

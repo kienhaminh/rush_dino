@@ -7,6 +7,8 @@
 //! - a newer pin on the same key leaves the older active, or supersedes a pin of another
 //!   scope (a Project pin replacing a global one, or one Project's pin another's);
 //! - a pin on a new attribute is refused instead of registering the attribute;
+//! - without Jev, two different instructions that share their first words get one
+//!   attribute named from those words, so the second supersedes the first;
 //! - an edit or removal is not applied, or a superseded or removed pin can still be edited;
 //! - an attribute edit onto an occupied key (named by an alias) leaves the pin there active,
 //!   or displaces a pin of another scope;
@@ -261,9 +263,32 @@ async fn the_user_manages_pins_and_newer_pins_supersede() {
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "the displaced pin: {body}");
 
+    // Without Jev an attribute is named from the text; two instructions that only share
+    // their first words get two keys, so neither supersedes the other.
+    let logs = "From now on always put the audit logs in /logs.";
+    let reports = "From now on always put the reports in /reports.";
+    let named: Vec<Value> = [logs, reports]
+        .into_iter()
+        .map(|text| json!({"text": text}))
+        .collect();
+    let mut fallback = Vec::new();
+    for body in named {
+        fallback.push(api.post(PINS, body).await);
+    }
+    assert_ne!(
+        fallback[0]["attribute"], fallback[1]["attribute"],
+        "{fallback:?}"
+    );
+    let last = api.get(PINS).await;
+    let texts: Vec<String> = active(&last).into_iter().map(|pin| pin.0).collect();
+    assert!(
+        texts.contains(&logs.to_owned()) && texts.contains(&reports.to_owned()),
+        "{last}"
+    );
+
     write_artifact(
         "pinned_instructions.json",
         &json!({"listed": listed, "afterEdit": after, "refused": refused,
-                "moved": moved, "final": last}),
+                "moved": moved, "fallback": fallback, "final": last}),
     );
 }
