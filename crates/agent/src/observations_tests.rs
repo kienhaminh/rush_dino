@@ -153,3 +153,48 @@ async fn a_query_of_only_short_words_matches_it_literally() {
         .unwrap()
         .is_empty());
 }
+
+#[tokio::test]
+async fn a_full_match_in_non_ascii_capitals_outranks_newer_partial_matches() {
+    let store = store().await;
+    let full = store
+        .append(note("full", None, "Cache rules for the ÉCOLE site"))
+        .await
+        .unwrap();
+    for index in 0..10 {
+        store
+            .append(note(&format!("n{index}"), None, "cache is warm"))
+            .await
+            .unwrap();
+    }
+    let found = store
+        .search_unconsolidated(None, "école cache", 5)
+        .await
+        .unwrap();
+    assert_eq!(
+        found.first().map(|hit| hit.id.as_str()),
+        Some(full.id.as_str())
+    );
+}
+
+#[tokio::test]
+async fn a_lowercase_query_finds_content_in_non_ascii_capitals() {
+    let store = store().await;
+    store
+        .append(note("vi", None, "Đừng dùng tabs"))
+        .await
+        .unwrap();
+    let found = store.search_unconsolidated(None, "đừng", 10).await.unwrap();
+    assert_eq!(found.len(), 1);
+}
+
+#[tokio::test]
+async fn a_wildcard_character_in_a_query_is_not_a_wildcard() {
+    let store = store().await;
+    store.append(note("go", None, "Use Go")).await.unwrap();
+    assert!(store
+        .search_unconsolidated(None, "%", 10)
+        .await
+        .unwrap()
+        .is_empty());
+}

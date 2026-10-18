@@ -209,24 +209,49 @@ impl ObservationStore {
         if terms.is_empty() {
             return Ok(Vec::new());
         }
-        let score = vec!["(instr(lower(content), ?) > 0)"; terms.len()].join(" + ");
-        let sql = format!(
-            "SELECT {COLUMNS} FROM (SELECT *, {score} AS score FROM observations \
-             WHERE project_id IS ?) WHERE score > 0 ORDER BY score DESC, sequence DESC LIMIT ?"
-        );
-        let mut statement = sqlx::query(&sql);
+        // LIKE folds only ASCII case, so each non-ASCII character matches any one character;
+        // the candidates are then scored with Unicode case folding.
+        let matches = vec!["content LIKE ?"; terms.len()].join(" OR ");
+        let sql =
+            format!("SELECT {COLUMNS} FROM observations WHERE project_id IS ? AND ({matches})");
+        let mut statement = sqlx::query(&sql).bind(project_id);
         for term in &terms {
-            statement = statement.bind(term);
+            statement = statement.bind(like_pattern(term));
         }
-        statement
-            .bind(project_id)
-            .bind(i64::try_from(limit).unwrap_or(i64::MAX))
-            .fetch_all(self.pool.as_ref())
-            .await?
-            .iter()
-            .map(map_row)
-            .collect()
+        let mut scored = Vec::new();
+        for row in statement.fetch_all(self.pool.as_ref()).await? {
+            let observation = map_row(&row)?;
+            let content = observation.content.to_lowercase();
+            let score = terms
+                .iter()
+                .filter(|term| content.contains(term.as_str()))
+                .count();
+            if score > 0 {
+                scored.push((score, observation));
+            }
+        }
+        scored.sort_by(|left, right| {
+            right
+                .0
+                .cmp(&left.0)
+                .then(right.1.sequence.cmp(&left.1.sequence))
+        });
+        Ok(scored
+            .into_iter()
+            .take(limit)
+            .map(|(_, observation)| observation)
+            .collect())
     }
+}
+
+/// A LIKE pattern matching at least every text that contains `term` in any case.
+fn like_pattern(term: &str) -> String {
+    let mut pattern = String::from("%");
+    for character in term.chars() {
+        pattern.push(if character.is_ascii() { character } else { '_' });
+    }
+    pattern.push('%');
+    pattern
 }
 
 /// Splits a user's text into their own words and the `>` lines quoting someone else, which
