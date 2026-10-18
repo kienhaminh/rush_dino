@@ -281,12 +281,6 @@ export class BridgeDocument<Call extends { id: string } = { id: string }> {
   }
 }
 
-/**
- * Accepts `value` for `doc` and runs it through `handle`, posting the reply
- * only while the document that asked is current: a session change resets
- * `doc`, so a late answer never reaches the next frame. Null when `value`
- * is not a request for `doc`.
- */
 export type ServeHooks = {
   post: (message: ReturnType<typeof reply>) => void;
   /** Action calls the previous document never answered. */
@@ -294,6 +288,12 @@ export type ServeHooks = {
   onError: (text: string) => void;
 };
 
+/**
+ * Accepts `value` for `doc` and runs it through `handle`, posting the reply
+ * only while the document that asked is current: a session change resets
+ * `doc`, so a late answer never reaches the next frame. Null when `value`
+ * is not a request for `doc`.
+ */
 export function serveRequest<Call extends { id: string }>(
   doc: BridgeDocument<Call>,
   value: unknown,
