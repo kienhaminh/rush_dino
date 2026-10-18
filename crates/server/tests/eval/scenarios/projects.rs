@@ -2,8 +2,6 @@
 
 use crate::harness::{Eval, Outcome};
 
-const FOLDERS_SQL: &str = "SELECT path FROM project_folders WHERE project_id = ?";
-
 pub async fn lists_projects(eval: &Eval, tag: &str) -> Outcome {
     let first = eval.project(&format!("{tag}-orchid")).await;
     let second = eval.project(&format!("{tag}-basalt")).await;

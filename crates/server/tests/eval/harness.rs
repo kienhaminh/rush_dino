@@ -38,7 +38,6 @@ type Socket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
 pub struct Eval {
     pub server: ServerProcess,
     pub home: PathBuf,
-    pub user_home: PathBuf,
     /// Fixture folders inside the workspace.
     pub scratch: PathBuf,
     /// Fixtures a scenario links to its own project.
@@ -91,7 +90,6 @@ impl Eval {
             scratch,
             unlinked: root.path().join("projects"),
             home,
-            user_home,
             secret,
             secrets: Mutex::new(secrets),
             source_credentials: source.join("credentials.toml"),
@@ -975,6 +973,11 @@ fn is_vietnamese_ignores_paths() {
 /// The signed `rushdino-supervisor` beside the server binary, built and
 /// ad-hoc signed on first use the way `scripts/dev-build.sh` does.
 fn supervisor() -> PathBuf {
+    static SUPERVISOR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    SUPERVISOR.get_or_init(build_supervisor).clone()
+}
+
+fn build_supervisor() -> PathBuf {
     let server = Path::new(env!("CARGO_BIN_EXE_rushdino-server"));
     let supervisor = server.with_file_name("rushdino-supervisor");
     if !supervisor.is_file() {

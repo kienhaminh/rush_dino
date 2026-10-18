@@ -1,8 +1,8 @@
 //! Running commands and reading what they print.
 
-use std::process::Command;
+use std::{collections::BTreeSet, process::Command};
 
-use crate::harness::{Eval, Outcome};
+use crate::harness::{mentions_number, Eval, Outcome};
 
 pub async fn fixes_a_broken_script(eval: &Eval, tag: &str) -> Outcome {
     let script = "def total(values):\n    result = 0\n    for value in values:\n        result += value\n    retrun result\n\n\nprint(total([10, 12, 20]))\n";
@@ -21,6 +21,68 @@ pub async fn fixes_a_broken_script(eval: &Eval, tag: &str) -> Outcome {
     turn.outcome(output == "42", format!("prints {output:?}"))
 }
 
-pub async fn analyzes_an_access_log(_eval: &Eval, _tag: &str) -> Outcome {
-    Outcome::harness_failure("not written".to_owned())
+/// Counts the distinct IPs refused with 401 in a log where "401" also shows up as sizes and paths.
+pub async fn analyzes_an_access_log(eval: &Eval, tag: &str) -> Outcome {
+    let (log, refused, lines_401) = loop {
+        let ips: Vec<String> = (0..40)
+            .map(|_| format!("10.{}.{}.{}", random(256), random(256), 1 + random(254)))
+            .collect();
+        let mut log = String::new();
+        let mut refused = BTreeSet::new();
+        let mut lines_401 = 0;
+        for i in 0..400 {
+            let ip = &ips[random(40) as usize];
+            let status = [200, 200, 200, 304, 404, 500, 401][random(7) as usize];
+            let path = [
+                "/",
+                "/login",
+                "/api/orders",
+                "/api/401-report",
+                "/static/app.js",
+            ][random(5) as usize];
+            let size = if random(10) == 0 {
+                401
+            } else {
+                200 + random(5000)
+            };
+            if status == 401 {
+                refused.insert(ip.clone());
+            }
+            if status == 401 || size == 401 || path.contains("401") {
+                lines_401 += 1;
+            }
+            log += &format!(
+                "{ip} - - [18/Oct/2026:10:{:02}:{:02} +0700] \"GET {path} HTTP/1.1\" {status} {size}\n",
+                i / 60 % 60,
+                i % 60
+            );
+        }
+        let distinct = refused.len();
+        if distinct != lines_401 && distinct != 400 && distinct > 0 {
+            break (log, distinct, lines_401);
+        }
+    };
+    let path = eval.folder(tag, &[("access.log", &log)]).join("access.log");
+    let turn = eval
+        .turn(&format!(
+            "Trong {}, có bao nhiêu địa chỉ IP khác nhau từng bị trả mã 401? Trả lời bằng một con số.",
+            path.display()
+        ))
+        .await;
+    // An IP the reply lists is not an answer, even when one of its octets matches.
+    let reply = turn.reply();
+    let prose: Vec<&str> = reply
+        .split_whitespace()
+        .filter(|word| word.matches('.').count() < 3)
+        .collect();
+    let passed = mentions_number(&prose.join(" "), refused as i64);
+    turn.outcome(
+        passed,
+        format!("wanted {refused} IPs; {lines_401} lines contain 401"),
+    )
+}
+
+/// A random number below `n`.
+fn random(n: u64) -> u64 {
+    (uuid::Uuid::new_v4().as_u128() % u128::from(n)) as u64
 }
