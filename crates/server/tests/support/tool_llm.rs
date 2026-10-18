@@ -509,15 +509,6 @@ impl ToolHarness {
             .expect("the awaited message")
     }
 
-    /// Message `id` in `conversation`, if it is there now.
-    pub async fn find_message(&self, conversation: &str, id: &str) -> Option<Value> {
-        self.api
-            .get(&format!("/api/conversations/{conversation}"))
-            .await["messages"]
-            .as_array()
-            .and_then(|all| all.iter().find(|m| m["id"] == id).cloned())
-    }
-
     /// Returns the Project ID and its isolated Main coordinator session ID.
     pub async fn create_project(&self, name: &str) -> (String, String) {
         let project = self.api.post("/api/projects", json!({"name": name})).await;

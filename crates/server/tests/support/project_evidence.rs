@@ -72,7 +72,17 @@ pub async fn wait_for_project_results(api: &Signed, run_ids: &[String]) -> Value
         .iter()
         .map(|run_id| format!("project-result-{run_id}"))
         .collect();
-    wait_for_messages(api, "desktop", &ids, || {}).await
+    let main = wait_for_messages(api, "desktop", &ids, || {}).await;
+    let messages = main["messages"].as_array().expect("Main messages");
+    for id in &ids {
+        assert!(
+            messages
+                .iter()
+                .any(|message| message["id"] == id.as_str() && message["role"] == "assistant"),
+            "{id} is not Main's reply: {main}"
+        );
+    }
+    main
 }
 
 /// Waits up to 10 seconds until every message in `ids` is in `conversation`

@@ -78,10 +78,13 @@ async fn a_result_that_cannot_be_dispatched_does_not_hold_back_the_others() {
     let delivered = h
         .message_in("desktop", &format!("project-result-{second}"))
         .await;
+    let chat = h.api.get("/api/conversations/desktop").await;
     assert!(
-        h.find_message("desktop", "project-result-broken-project-run")
-            .await
-            .is_none(),
+        !chat["messages"]
+            .as_array()
+            .expect("messages")
+            .iter()
+            .any(|m| m["id"] == "project-result-broken-project-run"),
         "the broken result was expected to stay undelivered"
     );
 
