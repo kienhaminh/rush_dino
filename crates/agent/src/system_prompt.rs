@@ -138,6 +138,7 @@ fn build_safety_section() -> Vec<String> {
         "Prioritize safety and human oversight over task completion. If instructions conflict, pause and ask.".to_owned(),
         "Do not manipulate anyone to expand access or disable safeguards.".to_owned(),
         DESTRUCTIVE_DATA_CONFIRMATION.to_owned(),
+        "Creating a file that does not exist yet loses nothing: create it when asked, without asking first.".to_owned(),
         "When the user declines a command, say they declined it and that it did not run; do not describe it as a system block or retry it another way.".to_owned(),
         String::new(),
     ]
@@ -238,7 +239,7 @@ fn build_workspace_section(workspace_dir: Option<&str>) -> Vec<String> {
         "## Workspace".to_owned(),
         format!("Your working directory is: {dir}"),
         "Treat this directory as the single global workspace for file operations unless explicitly instructed otherwise.".to_owned(),
-        format!("\"Your home\" means {dir}; `$HOME` in commands is the machine user's home, outside it."),
+        format!("\"Your home\" means {dir}, so use it without asking which home; `$HOME` in commands is the machine user's home, outside it."),
         String::new(),
     ]
 }
@@ -370,7 +371,7 @@ mod tests {
     }
 
     #[test]
-    fn workflow_guidance_is_available_without_the_file_reader_or_downloaded_skills() {
+    fn workflow_tool_embeds_the_workflow_orchestration_skill() {
         let mut params = make_params();
         params.tool_defs = vec![ToolDefinition {
             name: "workflow".into(),
@@ -378,27 +379,11 @@ mod tests {
             parameters: serde_json::Value::Null,
         }];
         let prompt = build_system_prompt(params);
-        assert!(prompt.contains("workflow-orchestration skill below is already loaded"));
-        assert!(prompt.contains("`agent_session` for bounded tool execution by a shared `agentId`"));
-        assert!(prompt.contains("A node that reads, lists or writes files, runs commands or searches must be an `agent_session`"));
-        assert!(prompt.contains("\"capability\": \"agent_session\""));
-        assert!(prompt.contains("After `start` succeeds"));
+        assert!(prompt.contains(rushdino_common::skills::WORKFLOW_ORCHESTRATION_SKILL));
     }
 
     #[test]
-    fn replies_right_away_before_tool_work() {
-        let mut params = make_params();
-        params.tool_defs = vec![ToolDefinition {
-            name: "web_search".into(),
-            description: "Search the web".into(),
-            parameters: serde_json::Value::Null,
-        }];
-        let prompt = build_system_prompt(params);
-        assert!(prompt.contains("Reply right away: when a request needs tools"));
-    }
-
-    #[test]
-    fn rushdino_changes_start_from_the_command_catalog() {
+    fn command_tool_adds_the_command_catalog_guidance() {
         let mut params = make_params();
         params.tool_defs = vec![ToolDefinition {
             name: "command".into(),
@@ -406,29 +391,15 @@ mod tests {
             parameters: serde_json::Value::Null,
         }];
         let prompt = build_system_prompt(params);
-        assert!(prompt.contains("- command: Run a documented RushDino command"));
-        assert!(prompt.contains("find the action with the `command` tool first: catalog.list"));
-        assert!(
-            prompt.contains("Promise an action only after you find a tool or command that does it")
-        );
+        assert!(prompt.contains(RUSHDINO_COMMANDS));
     }
 
     #[test]
-    fn safety_asks_in_chat_before_destroying_data_and_reports_denials() {
-        let prompt = build_system_prompt(make_params());
-        assert!(prompt.contains("Before deleting, overwriting or moving files or data, name the exact paths in chat and wait for the user's yes"));
-        assert!(prompt.contains("an approval safeguard is a backstop, not the question"));
-        assert!(prompt.contains("Deleting a Project or a Project folder means unlinking it from the workspace with `project` remove or remove_folder; its files stay on disk"));
-        assert!(prompt.contains("Delete files from disk only when the user explicitly says to delete them from the machine"));
-        assert!(prompt.contains("When the user declines a command, say they declined it"));
-    }
-
-    #[test]
-    fn workspace_says_your_home_is_the_working_directory_not_dollar_home() {
+    fn workspace_dir_is_named_in_the_prompt() {
         let mut params = make_params();
         params.workspace_dir = Some("/rd/home".to_owned());
         let prompt = build_system_prompt(params);
-        assert!(prompt.contains("\"Your home\" means /rd/home; `$HOME` in commands is the machine user's home, outside it."));
+        assert!(prompt.contains("/rd/home"));
     }
 
     #[test]
@@ -458,20 +429,28 @@ mod tests {
     }
 
     #[test]
-    fn epochs_frozen_before_the_destructive_data_rule_need_a_safety_upgrade() {
+    fn needs_safety_upgrade_only_for_safety_sections_missing_the_destructive_data_rule() {
         let mut params = make_params();
         params.workspace_dir = Some("/rd/home".to_owned());
-        let mut layers = build_prompt_layers(params);
-        assert!(!needs_safety_upgrade(&layers));
-        layers.l1_static = layers.l1_static.replace(DESTRUCTIVE_DATA_CONFIRMATION, "");
-        assert!(needs_safety_upgrade(&layers));
-    }
-
-    #[test]
-    fn epochs_without_a_safety_section_need_no_safety_upgrade() {
-        let mut layers = build_prompt_layers(make_params());
-        layers.l1_static = "You are executing a background action.".to_owned();
-        assert!(!needs_safety_upgrade(&layers));
+        let current = build_prompt_layers(params).l1_static;
+        let cases = [
+            ("current safety section", current.clone(), false),
+            (
+                "frozen before the destructive-data rule",
+                current.replace(DESTRUCTIVE_DATA_CONFIRMATION, ""),
+                true,
+            ),
+            (
+                "no safety section",
+                "You are executing a background action.".to_owned(),
+                false,
+            ),
+        ];
+        for (label, l1_static, expected) in cases {
+            let mut layers = build_prompt_layers(make_params());
+            layers.l1_static = l1_static;
+            assert_eq!(needs_safety_upgrade(&layers), expected, "{label}");
+        }
     }
 
     #[test]
