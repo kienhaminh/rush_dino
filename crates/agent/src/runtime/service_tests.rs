@@ -1,9 +1,5 @@
 use std::sync::Arc;
 
-use sqlx::sqlite::SqlitePoolOptions;
-
-use rushdino_common::db::run_migrations;
-
 use super::*;
 use crate::InputRequestStatus;
 
@@ -11,16 +7,8 @@ async fn create_runtime() -> AgentRuntime {
     create_runtime_with_pool().await.0
 }
 
-/// A runtime over an in-memory database, with the pool for direct edits.
 async fn create_runtime_with_pool() -> (AgentRuntime, Arc<sqlx::SqlitePool>) {
-    let pool = SqlitePoolOptions::new()
-        .max_connections(1)
-        .connect("sqlite::memory:")
-        .await
-        .expect("connect runtime test sqlite");
-    run_migrations(&pool).await.expect("run migrations");
-    let pool = Arc::new(pool);
-    (AgentRuntime::new(pool.clone()), pool)
+    AgentRuntime::in_memory().await
 }
 
 #[tokio::test]
@@ -373,7 +361,10 @@ async fn a_failed_admission_to_an_idle_lane_leaves_it_free() {
     let (runtime, pool) = create_runtime_with_pool().await;
     insert_run(&runtime, "refused").await;
     refuse_writes_to(&pool, "refused").await;
-    assert!(runtime.start_admitted_run("refused", "conv-1").await.is_err());
+    assert!(runtime
+        .start_admitted_run("refused", "conv-1")
+        .await
+        .is_err());
     allow_writes(&pool).await;
 
     assert!(!runtime.is_admitted("conv-1", "refused").await);
@@ -397,7 +388,10 @@ async fn a_failed_admission_to_a_busy_lane_keeps_the_queue_in_order() {
     }
     insert_run(&runtime, "refused").await;
     refuse_writes_to(&pool, "refused").await;
-    assert!(runtime.start_admitted_run("refused", "conv-1").await.is_err());
+    assert!(runtime
+        .start_admitted_run("refused", "conv-1")
+        .await
+        .is_err());
     allow_writes(&pool).await;
     insert_run(&runtime, "second").await;
     runtime

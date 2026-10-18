@@ -112,6 +112,21 @@ impl AgentRuntime {
         self.store.reconcile_incomplete_runs(booted_at).await
     }
 
+    /// A runtime over a migrated in-memory database, with its pool.
+    #[cfg(test)]
+    pub(crate) async fn in_memory() -> (Self, Arc<SqlitePool>) {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("connect runtime test sqlite");
+        rushdino_common::db::run_migrations(&pool)
+            .await
+            .expect("run migrations");
+        let pool = Arc::new(pool);
+        (Self::new(pool.clone()), pool)
+    }
+
     #[cfg(test)]
     pub async fn submit_assistant_run(
         &self,

@@ -62,9 +62,6 @@ fn main_and_background_sessions_keep_their_rules() {
 }
 
 mod recovery {
-    use std::sync::Arc;
-
-    use sqlx::sqlite::SqlitePoolOptions;
     use tokio::sync::oneshot;
 
     use super::super::PendingAssistantRuns;
@@ -74,15 +71,7 @@ mod recovery {
     type Reply = oneshot::Receiver<Result<AssistantRunOutput, String>>;
 
     async fn runtime() -> AgentRuntime {
-        let pool = SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .expect("connect test sqlite");
-        rushdino_common::db::run_migrations(&pool)
-            .await
-            .expect("run migrations");
-        AgentRuntime::new(Arc::new(pool))
+        AgentRuntime::in_memory().await.0
     }
 
     async fn insert(runtime: &AgentRuntime, run_id: &str) {
