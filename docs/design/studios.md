@@ -96,7 +96,7 @@ agent sửa code thành revision mới.
 - **API bridge** (operator, HMAC): `GET .../storage?revision=n`,
   `GET|PUT .../storage/:key`, `POST .../sessions`, `PUT .../sessions/:c/state`,
   `POST .../sessions/:c/messages`, `GET .../sessions/:c/actions`,
-  `POST .../sessions/:c/actions/:call`.
+  `DELETE .../sessions/:c/actions`, `POST .../sessions/:c/actions/:call`.
 - **Web**: trang Studio có tab Session (chọn Project, chat của session, trạng
   thái bridge) và Revisions. Thẻ duyệt hiện cả quyền bridge.
 - **Không bí mật**: bundle là code đọc được bởi trang local bất kỳ có quyền gọi
