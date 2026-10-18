@@ -277,3 +277,53 @@ async fn a_queued_run_deleted_after_the_reset_check_is_skipped() {
         .expect("finish first run");
     assert_eq!(next.as_deref(), Some(runs[2].as_str()));
 }
+
+#[tokio::test]
+async fn a_reset_hands_back_only_the_runs_it_took_out_of_the_queue() {
+    let (runtime, _) = create_runtime_with_pool().await;
+    let mut runs = Vec::new();
+    for title in ["active", "queued"] {
+        let (run, _) = runtime
+            .submit_assistant_run("conv-1", "conv-1", title, title, "openai", "gpt-5")
+            .await
+            .expect("submit run");
+        runs.push(run.id);
+    }
+
+    // The active run keeps its worker, which releases the lane when it ends;
+    // only the queued run's job is the reset's to drop.
+    let dequeued = runtime
+        .delete_session_runs("conv-1")
+        .await
+        .expect("reset runs");
+    assert_eq!(dequeued, vec![runs[1].clone()]);
+    assert!(runtime.is_admitted("conv-1", &runs[0]).await);
+}
+
+#[tokio::test]
+async fn moving_the_lane_on_passes_over_a_queued_row_already_gone() {
+    let (runtime, pool) = create_runtime_with_pool().await;
+    let mut runs = Vec::new();
+    for title in ["active", "next", "gone"] {
+        let (run, _) = runtime
+            .submit_assistant_run("conv-1", "conv-1", title, title, "openai", "gpt-5")
+            .await
+            .expect("submit run");
+        runs.push(run.id);
+    }
+    sqlx::query("DELETE FROM runtime_runs WHERE id=?")
+        .bind(&runs[2])
+        .execute(pool.as_ref())
+        .await
+        .expect("delete the last queued row");
+    runtime
+        .mark_completed(&runs[0], "done")
+        .await
+        .expect("complete first run");
+
+    let next = runtime
+        .finish_assistant_run(&runs[0])
+        .await
+        .expect("renumbering skips the missing row");
+    assert_eq!(next.as_deref(), Some(runs[1].as_str()));
+}
