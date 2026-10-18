@@ -206,10 +206,16 @@ async fn a_rejected_project_approval_stays_in_its_project() {
     assert_eq!(
         rows,
         [(
-            Some(project_id),
+            Some(project_id.clone()),
             "system".to_owned(),
             "rejection".to_owned()
         )]
+    );
+    write_artifact(
+        "project_approval_rejection.json",
+        &json!({"projectId": project_id, "rejections": rows.iter().map(|row| json!({
+            "projectId": row.0, "provenance": row.1, "kind": row.2,
+        })).collect::<Vec<_>>()}),
     );
     h.stop().await;
 }

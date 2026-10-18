@@ -263,4 +263,8 @@ async fn a_streamed_reply_names_its_saved_message() {
         )
         .await;
     assert_eq!(status, StatusCode::OK);
+    write_artifact(
+        "streamed_reply_message_id.json",
+        &json!({"frame": reply, "savedMessageId": saved, "seenStatus": status.as_u16()}),
+    );
 }

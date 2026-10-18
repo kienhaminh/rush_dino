@@ -452,6 +452,10 @@ async fn a_project_dispatch_by_main_is_not_the_users_follow_up() {
         .await
         .unwrap();
     assert!(signals.is_empty(), "{signals:?}");
+    write_artifact(
+        "project_dispatch_follow_up.json",
+        &json!({"projectId": project_id, "projectRun": project_run, "observations": signals}),
+    );
     h.stop().await;
 }
 
