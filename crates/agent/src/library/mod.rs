@@ -203,8 +203,7 @@ impl Library {
 }
 
 /// Whether `name` names `folder` on a file system that folds Unicode case,
-/// as APFS does (`ſpecs` is `specs`). Upper- then lower-casing also folds a
-/// few names APFS keeps apart (`lıbrary`), which only refuses more.
+/// as APFS does (`ſpecs` is `specs`).
 pub(crate) fn names_folder(name: &std::ffi::OsStr, folder: &str) -> bool {
     name.to_str().is_some_and(|name| {
         name.chars()
