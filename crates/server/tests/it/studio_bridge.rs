@@ -92,22 +92,6 @@ fn tool_result(h: &ToolHarness, message: &str) -> String {
 }
 
 /// Waits for the message `id` in `conversation`.
-async fn message_in(h: &ToolHarness, conversation: &str, id: &str) -> Value {
-    for _ in 0..400 {
-        let found = h
-            .api
-            .get(&format!("/api/conversations/{conversation}"))
-            .await["messages"]
-            .as_array()
-            .and_then(|all| all.iter().find(|m| m["id"] == id).cloned());
-        if let Some(found) = found {
-            return found;
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
-    panic!("message {id} never reached {conversation}");
-}
-
 /// Main summarized the ended request's `outcome` instead of falling back.
 fn assert_synthesized(h: &ToolHarness, answer: &Value, run: &str, outcome: &str) {
     assert_eq!(
@@ -157,7 +141,8 @@ async fn send_and_wait(h: &ToolHarness, path: &str, conversation: &str, message:
         .await;
     assert_eq!(status, StatusCode::OK, "{run}");
     let id = run["id"].as_str().expect("run id");
-    message_in(h, conversation, &format!("project-result-{id}")).await
+    h.message_in(conversation, &format!("project-result-{id}"))
+        .await
 }
 
 #[tokio::test]
@@ -269,9 +254,13 @@ async fn a_project_bound_studio_session_works_through_the_projects_main() {
 
     // The operator's message and Main's answer stay in the Studio session,
     // with no acknowledgement for the app to answer.
-    let asked = message_in(&h, &conversation, &format!("project-user-{run_id}")).await;
+    let asked = h
+        .message_in(&conversation, &format!("project-user-{run_id}"))
+        .await;
     assert_eq!(asked["content"], message.as_str());
-    let answered = message_in(&h, &conversation, &format!("project-result-{run_id}")).await;
+    let answered = h
+        .message_in(&conversation, &format!("project-result-{run_id}"))
+        .await;
     assert_eq!(
         answered["content"], "Scout listed the music Studio.",
         "{answered}"
@@ -339,8 +328,9 @@ async fn a_project_bound_studio_session_works_through_the_projects_main() {
         .await;
     assert!(status.is_success(), "{status}");
     stopping.release();
-    let stopped_answer =
-        message_in(&h, &conversation, &format!("project-result-{stopped_id}")).await;
+    let stopped_answer = h
+        .message_in(&conversation, &format!("project-result-{stopped_id}"))
+        .await;
     assert_synthesized(
         &h,
         &stopped_answer,
@@ -370,8 +360,9 @@ async fn a_project_bound_studio_session_works_through_the_projects_main() {
         .await;
     assert_eq!(failed["state"], "failed", "{failed}");
     *h.llm.rate_limit_system_with.lock().unwrap() = None;
-    let failed_answer =
-        message_in(&h, &conversation, &format!("project-result-{failing_id}")).await;
+    let failed_answer = h
+        .message_in(&conversation, &format!("project-result-{failing_id}"))
+        .await;
     assert_synthesized(&h, &failed_answer, &failing_id, "Project request failed");
     let after_failure = send_and_wait(&h, &messages, &conversation, "after failure").await;
 
@@ -438,7 +429,9 @@ async fn a_project_bound_studio_session_works_through_the_projects_main() {
         .await;
     assert!(status.is_success(), "{status}");
     answering.release();
-    let held_answer = message_in(&h, &conversation, &format!("project-result-{held_id}")).await;
+    let held_answer = h
+        .message_in(&conversation, &format!("project-result-{held_id}"))
+        .await;
     assert_eq!(
         held_answer["content"], "Scout listed the music Studio.",
         "the answer fell back instead of being written: {held_answer}"

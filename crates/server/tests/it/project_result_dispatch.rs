@@ -4,10 +4,8 @@
 //! Failure modes this guards:
 //! - one Project result that cannot be dispatched holds back every later
 //!   result, so other conversations never get their answer.
-use std::time::Duration;
-
 use reqwest::{Method, StatusCode};
-use serde_json::{json, Value};
+use serde_json::json;
 
 use crate::support::{server::write_artifact, tool_llm::ToolHarness};
 
@@ -25,22 +23,6 @@ async fn request(h: &ToolHarness, project: &str, message: &str) -> String {
     run["id"].as_str().expect("run id").to_owned()
 }
 
-/// Waits for Main's answer to `run` in the desktop chat.
-async fn answer(h: &ToolHarness, run: &str) -> Option<Value> {
-    let id = format!("project-result-{run}");
-    for _ in 0..200 {
-        let chat = h.api.get("/api/conversations/desktop").await;
-        if let Some(found) = chat["messages"]
-            .as_array()
-            .and_then(|all| all.iter().find(|m| m["id"] == id.as_str()).cloned())
-        {
-            return Some(found);
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
-    None
-}
-
 #[tokio::test]
 async fn a_result_that_cannot_be_dispatched_does_not_hold_back_the_others() {
     let home = tempfile::tempdir().expect("home");
@@ -48,7 +30,8 @@ async fn a_result_that_cannot_be_dispatched_does_not_hold_back_the_others() {
     *h.llm.no_tools_reply.lock().unwrap() = Some("Main summarized the result.".into());
     let (project, _) = h.create_project("Dispatch").await;
     let first = request(&h, &project, "first request").await;
-    answer(&h, &first).await.expect("first answer");
+    h.message_in("desktop", &format!("project-result-{first}"))
+        .await;
 
     // A copy of the first request whose synthesis is pinned to a profile
     // that no longer exists, queued ahead of every other result.
@@ -91,13 +74,14 @@ async fn a_result_that_cannot_be_dispatched_does_not_hold_back_the_others() {
     tx.commit().await.expect("commit");
 
     let second = request(&h, &project, "second request").await;
-    let delivered = answer(&h, &second).await;
+    // Results are dispatched oldest first, so the broken one was tried first.
+    let delivered = h
+        .message_in("desktop", &format!("project-result-{second}"))
+        .await;
     assert!(
-        delivered.is_some(),
-        "the broken result held back the next one"
-    );
-    assert!(
-        answer(&h, "broken-project-run").await.is_none(),
+        h.find_message("desktop", "project-result-broken-project-run")
+            .await
+            .is_none(),
         "the broken result was expected to stay undelivered"
     );
 

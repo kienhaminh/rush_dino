@@ -481,6 +481,30 @@ impl ToolHarness {
         request
     }
 
+    /// Waits up to 10 seconds for message `id` in `conversation`, waking the
+    /// dispatcher on each poll so delivery does not wait for its heartbeat.
+    pub async fn message_in(&self, conversation: &str, id: &str) -> Value {
+        for _ in 0..400 {
+            if let Some(found) = self.find_message(conversation, id).await {
+                return found;
+            }
+            if let Some(engine) = self.state.engine_opt() {
+                engine.project_requests.notify.notify_one();
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        panic!("message {id} never reached {conversation}");
+    }
+
+    /// Message `id` in `conversation`, if it is there now.
+    pub async fn find_message(&self, conversation: &str, id: &str) -> Option<Value> {
+        self.api
+            .get(&format!("/api/conversations/{conversation}"))
+            .await["messages"]
+            .as_array()
+            .and_then(|all| all.iter().find(|m| m["id"] == id).cloned())
+    }
+
     /// Returns the Project ID and its isolated Main coordinator session ID.
     pub async fn create_project(&self, name: &str) -> (String, String) {
         let project = self.api.post("/api/projects", json!({"name": name})).await;
