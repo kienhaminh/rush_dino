@@ -710,8 +710,8 @@ impl crate::engine::AgentEngine {
         Ok((response, reply_id))
     }
 
-    /// The conversation's pinned instructions when they differ from those its Epoch froze, so
-    /// a pin reaches the next turn without changing the cached system prompt.
+    /// The body of the conversation's pinned instructions when they differ from those its
+    /// Epoch froze, so a pin reaches the next turn without changing the cached system prompt.
     async fn changed_pins(&self, conversation_id: &str, frozen: &str) -> Option<String> {
         let project = self
             .conversation
@@ -719,21 +719,20 @@ impl crate::engine::AgentEngine {
             .await
             .ok()
             .and_then(|conversation| conversation.project_id);
-        let current = self
-            .pinned_section(project.as_deref())
-            .await
-            .map(|body| crate::pinned_instructions::titled(&body))
+        let current = self.pinned_section(project.as_deref()).await;
+        let titled = current
+            .as_deref()
+            .map(crate::pinned_instructions::titled)
             .unwrap_or_default();
-        if current == frozen {
-            None
-        } else if current.is_empty() {
-            Some(crate::pinned_instructions::titled(
-                "The user removed the pinned instructions in the system prompt; stop following them.",
-            ))
-        } else {
-            Some(format!(
-                "{current}\n\nThese are the current pinned instructions; they replace any in the system prompt."
-            ))
+        match current {
+            _ if titled == frozen => None,
+            None => Some(
+                "The user removed the pinned instructions in the system prompt; stop following them."
+                    .to_owned(),
+            ),
+            Some(body) => Some(format!(
+                "{body}\n\nThese are the current pinned instructions; they replace any in the system prompt."
+            )),
         }
     }
 
@@ -794,10 +793,8 @@ impl crate::engine::AgentEngine {
                 layer.push_str(instruction);
             }
             if let Some(frozen) = &frozen_pins {
-                if let Some(pins) = self.changed_pins(conversation_id, frozen).await {
-                    let mut pins = Message::new(uuid::Uuid::new_v4().to_string(), Role::User, pins);
-                    pins.is_ephemeral = Some(true);
-                    messages.push(pins);
+                if let Some(body) = self.changed_pins(conversation_id, frozen).await {
+                    messages.push(crate::pinned_instructions::context_message(&body));
                 }
             }
             let mut completion = user_message(user_input);
@@ -829,7 +826,11 @@ impl crate::engine::AgentEngine {
             );
             let mut ephemeral_parts = Vec::new();
             if let Some(frozen) = &frozen_pins {
-                ephemeral_parts.extend(self.changed_pins(conversation_id, frozen).await);
+                ephemeral_parts.extend(
+                    self.changed_pins(conversation_id, frozen)
+                        .await
+                        .map(|body| crate::pinned_instructions::titled(&body)),
+                );
             }
             if let Some(graph_message) = graph_context {
                 if !graph_message.content.trim().is_empty() {
