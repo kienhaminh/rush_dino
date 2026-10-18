@@ -469,6 +469,25 @@ api_routes! {
         GET routes::skills::list_skills => "List installed skills",
         POST routes::skills::upsert_skill => "Install or update a skill",
     }
+    "/api/studios" {
+        GET routes::studios::list => "List Studios",
+    }
+    "/api/studios/:id" {
+        GET routes::studios::detail => "Read a Studio and its revisions",
+        DELETE routes::studios::delete => "Delete a Studio and its bundles",
+    }
+    "/api/studios/:id/revisions" {
+        POST routes::studios::publish => "Publish an operator-written Studio revision",
+    }
+    "/api/studios/:id/revisions/:revision/decision" {
+        POST routes::studios::decide => "Approve or reject a revision's permissions",
+    }
+    "/api/studios/:id/revisions/:revision/activate" {
+        POST routes::studios::activate => "Run an earlier or later ready revision",
+    }
+    "/api/studios/:id/revisions/:revision/files/*path" {
+        GET routes::studios::file => "Read a ready revision's file with its policy",
+    }
     "/api/skill-catalog" {
         GET routes::skills::skill_catalog => "Skills available to install",
     }

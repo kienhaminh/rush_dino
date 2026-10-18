@@ -1,0 +1,207 @@
+# Studio: app do agent dựng, chạy trong RushDino
+
+Ngày: 2026-10-18. Trạng thái: **đã chấp nhận, đang triển khai; xem [ADR 0035](../adr/0035-studios-are-sandboxed-agent-built-apps.md)**.
+Slice 1 và 2 đã có code (xem [Đã triển khai](#đã-triển-khai)); bridge, macOS và
+export/import chưa có.
+
+## Mục tiêu
+
+Operator nói "tạo cho tôi một music studio" hoặc "một app dựng video". Agent viết
+một app thật (HTML/JS/CSS) chạy bên trong RushDino; operator duyệt quyền; sau đó
+hai bên cùng làm việc trong app. Operator có thể yêu cầu thêm bất cứ thứ gì, và
+agent sửa code thành revision mới.
+
+## Đã triển khai
+
+- **Store**: [`crates/agent/src/studios`](../../crates/agent/src/studios). Mỗi
+  revision là một thư mục `studios/<id>/revisions/<n>/` trong RushDino home, bảng
+  `studios` và `studio_revisions` (xem [schema](../schema.md)). Publish lấy file
+  của revision mới nhất rồi đè/xoá theo yêu cầu, kiểm tra manifest và giới hạn
+  (200 file, 1 MiB mỗi file, 4 MiB mỗi bundle), rồi ghi revision mới trong một
+  transaction `BEGIN IMMEDIATE`.
+- **Quyền**: `approved_permissions_json` chỉ tăng. Revision nằm trong bộ đã duyệt
+  thì `ready` và chạy ngay; rộng hơn thì `awaiting_approval`. Revision `ready`
+  mới, dù do publish hay approve, reject mọi revision cũ hơn còn chờ duyệt, nên
+  revision chờ duyệt luôn mới hơn revision đang chạy. Approve lấy hợp hai bộ và
+  kích hoạt revision. Reject giữ nguyên. Rollback kích hoạt bất kỳ revision `ready` nào. Chỉ revision `ready`
+  được phục vụ.
+- **API** (operator, HMAC): `GET /api/studios`, `GET|DELETE /api/studios/:id`,
+  `POST /api/studios/:id/revisions`, `POST .../revisions/:n/decision`,
+  `POST .../revisions/:n/activate`, `GET .../revisions/:n/files/*path`.
+- **Frame**: cả Rust web host và gateway Bun phục vụ
+  `/studio-frame/<id>/<n>/<key>/<path>` từ route file ở trên. `<key>` là
+  `frameKey` trong `GET /api/studios/:id`, một HMAC theo revision active với
+  khoá ngẫu nhiên của mỗi lần chạy server; host chuyển nó qua header nội bộ
+  `x-rushdino-studio-frame-key` và route file trả 404 khi sai, nên trang khác
+  không nạp được file Studio. Mỗi file mang CSP của
+  revision qua header nội bộ `x-rushdino-studio-csp`; host áp dụng rồi xoá header:
+
+  ```
+  sandbox allow-scripts; default-src 'none'; script-src 'self' 'unsafe-inline' <hosts>;
+  style-src 'self' 'unsafe-inline' <hosts>; img-src 'self' data: blob: <hosts>;
+  media-src 'self' data: blob: <hosts>; font-src 'self' data: <hosts>;
+  connect-src <hosts hoặc 'none'>; worker-src blob:; frame-src 'none';
+  base-uri 'none'; form-action 'none'; frame-ancestors 'self'
+  ```
+
+  Chỉ thị `sandbox` khiến document có origin opaque cả khi bị mở trực tiếp, nên
+  code của Studio không bao giờ chạy trong origin của app. Route frame chỉ nhận
+  GET/HEAD với `Origin` rỗng, `null` hoặc cùng origin. Cả route frame và route
+  file đều từ chối `Sec-Fetch-Dest: document` để Studio chỉ chạy trong frame
+  của shell;
+  `/api/*` vẫn từ chối origin `null`. Phản hồi frame có
+  `Access-Control-Allow-Origin: *` để module script chạy được từ origin opaque.
+  Phản hồi không có policy nhận `sandbox; default-src 'none'`.
+- **Web**: trang Studios (`/studios`) và trang Studio (`/studios/:id`) với
+  `<iframe sandbox="allow-scripts">`, thẻ duyệt quyền, danh sách revision,
+  rollback và xoá. Trang làm mới mỗi 4 giây để nạp revision mới.
+- **Tool `studio`** cho agent: `list`, `get`, `read`, `publish`, `rollback`.
+  Agent đọc được revision đang chờ duyệt của chính mình; approve/reject và xoá
+  chỉ operator làm được. Tác giả ghi là `agent:<actor>`. Tool bị chặn trong
+  Workflow session và Trial.
+- **Không bí mật**: bundle là code đọc được bởi trang local bất kỳ có quyền gọi
+  web host, giống asset của panel. Đừng để agent đặt secret vào Studio.
+
+## Thành phần
+
+```mermaid
+flowchart LR
+    subgraph Host[RushDino web / macOS]
+        UI[Studio frame] <-->|postMessage| B[Studio bridge]
+        Chat[Studio session chat]
+    end
+    subgraph Sandbox[iframe sandbox / WKWebView, origin riêng]
+        App[App bundle của Studio]
+    end
+    App --- UI
+    B -->|storage, project files| S[(Server: Studio store + Library)]
+    B -->|state, actions| R[Agent runtime: Studio session]
+    Chat --> R
+    R -->|gọi Studio action| B
+    R -->|tools đã cấp: bash, MCP...| T[Host tools]
+```
+
+- **Studio store**: `~/.rushdino/studios/<slug>/revisions/<n>/` chứa bundle của
+  revision, gồm `studio.json` và các file của app. SQLite giữ revision, hash, bộ
+  quyền, người duyệt. Storage `data/` riêng của Studio đến ở slice 3.
+- **Frame**: web dùng `<iframe sandbox="allow-scripts">` (không có
+  `allow-same-origin`); macOS dùng WKWebView với scheme `rushdino-studio://` và
+  `WKWebsiteDataStore.nonPersistent()`. Server phục vụ document kèm CSP riêng
+  theo Studio.
+- **Bridge**: SDK nhỏ `rushdino.studio.*` được nhúng vào bundle. Host kiểm tra
+  mọi message theo quyền của revision đang chạy.
+- **Studio session**: mỗi cặp Studio + Project (hoặc Studio không gắn Project)
+  có một conversation riêng. Main chọn teammates theo mission như ADR 0026.
+
+## Manifest
+
+v1 chỉ nhận đúng các trường dưới đây; trường lạ bị từ chối
+(`deny_unknown_fields`):
+
+```json
+{
+  "schema": 1,
+  "name": "Music studio",
+  "description": "Một studio nhỏ để phác nhạc",
+  "entry": "index.html",
+  "permissions": { "network": ["cdn.jsdelivr.net"] }
+}
+```
+
+Các khóa dự kiến cho bridge (slice 3 trở đi), chưa được nhận:
+
+```json
+{
+  "permissions": {
+    "storage": true,
+    "projectFiles": "readwrite",
+    "agent": true,
+    "sessionTools": ["bash"],
+    "mcp": ["audio-tools"]
+  },
+  "actions": [
+    { "name": "addTrack", "input": { "type": "object", "properties": { "name": { "type": "string" } } } }
+  ],
+  "instructions": "Mỗi bài hát là một thư mục trong songs/."
+}
+```
+
+Một video studio có cùng cấu trúc: app dùng `<video>` và ffmpeg.wasm để xem trước;
+render cuối do agent chạy ffmpeg trên host qua `sessionTools: ["bash"]`.
+
+## Bridge v1
+
+| Gọi từ app | Quyền | Ghi chú |
+| --- | --- | --- |
+| `storage.get/set/list` | `storage` | Chỉ trong `data/` của Studio, có giới hạn dung lượng |
+| `files.read/write/list` | `projectFiles` | Chỉ trong Project đang gắn; ghi vào thư mục managed |
+| `agent.send(text)` | `agent` | Admit một Run bình thường trong Studio session |
+| `agent.onMessage` | `agent` | Nhận kết quả và tiến trình của session |
+| `state.publish(summary)` | luôn có | Bản tóm tắt có giới hạn, agent đọc được |
+| `actions.handle(name, fn)` | khai báo trong `actions` | Agent gọi qua tool `studio_action` |
+
+App không gọi được `/api/*`: origin opaque gửi `Origin: null` nên bị Host/Origin
+check từ chối. App cũng không có network ngoài các domain trong allowlist đã duyệt.
+
+## Vòng đời revision
+
+```mermaid
+stateDiagram-v2
+    [*] --> Draft: agent tạo hoặc sửa code
+    Draft --> Active: quyền không đổi hoặc hẹp hơn
+    Draft --> AwaitingApproval: quyền rộng hơn
+    AwaitingApproval --> Active: operator approve
+    AwaitingApproval --> Rejected: operator reject
+    Active --> Superseded: revision mới active
+    Superseded --> Active: rollback
+```
+
+- Agent viết code qua tool `studio` (`list`, `get`, `read`, `publish`, `rollback`).
+  `publish` kiểm tra manifest, tính hash và tạo revision.
+- Studio đang mở sẽ tự reload khi có revision active mới; state của app nằm
+  trong `storage` nên vẫn còn sau khi reload.
+- Thẻ duyệt hiển thị phần diff quyền: domain mới, tool mới, quyền ghi file mới.
+
+## Pair working
+
+1. Operator mở Music studio và gắn Project "Album 2027".
+2. App publish state: danh sách track, tempo, key.
+3. Operator chat "thêm một track bass theo nhịp 4/4": Run trong Studio session.
+4. Agent đọc state, gọi `addTrack({name:"Bass"})`, rồi ghi `songs/a/bass.mid`
+   qua file tools của Project; app nhận thay đổi và cập nhật ngay.
+5. Operator: "thêm nút export WAV". Agent sửa code, publish revision mới với
+   quyền không đổi, và app reload với nút mới.
+
+## Dữ liệu
+
+- `studios`: `id`, `name`, `active_revision`, `approved_permissions_json`,
+  `created_at`, `updated_at`.
+- `studio_revisions`: `studio_id`, `revision`, `status`, `manifest_json`,
+  `permissions_json`, `bundle_hash`, `file_count`, `byte_size`, `author`,
+  `decided_by`, `decided_at`, `created_at`.
+- Dự kiến cho slice 3: `studio_sessions` (`studio_id`, `project_id` nullable,
+  `conversation_id`), storage `data/` riêng, và Run lưu `studio_revision`.
+
+Đọc [docs/schema.md](../schema.md) trước khi viết migration.
+
+## Các slice
+
+1. **Store và frame** (xong). Bảng, file store, document server với CSP theo Studio,
+   iframe sandbox trên web. Sidebar có mục Studios.
+2. **Authoring** (xong). Tool `studio`, revision, thẻ duyệt quyền, rollback, reload.
+3. **Bridge v1.** Storage, Project files, `agent.send`, state, Studio actions và
+   tool `studio_action` trong Studio session.
+4. **macOS.** WKWebView với scheme handler và bridge giống web.
+5. **Network allowlist, session tools, export/import.**
+
+Ngoài phạm vi v1: marketplace, ký gói, nhiều người dùng cùng lúc, app chạy nền
+khi đã đóng.
+
+## Câu hỏi mở
+
+- Giới hạn storage cho mỗi Studio là bao nhiêu (bundle đã chốt 4 MiB)?
+- Studio action nên tự chạy luôn, hay có thể được đánh dấu "cần operator xác
+  nhận" (ví dụ xoá track)?
+- Khi đóng app giữa lúc agent đang gọi action thì trả `unavailable` cho agent
+  hay chờ app mở lại?
+- Studio có hiện trên Telegram không (chỉ tóm tắt state), hay chỉ web và macOS?

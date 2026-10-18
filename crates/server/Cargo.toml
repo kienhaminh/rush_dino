@@ -51,10 +51,10 @@ rushdino-security = { path = "../security" }
 rushdino-supervisor = { path = "../supervisor" }
 self_update = { workspace = true }
 tempfile = "3"
+tower.workspace = true
 rushdino-workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [dev-dependencies]
-tower.workspace = true
 walkdir.workspace = true
 uuid.workspace = true
 sqlx.workspace = true
