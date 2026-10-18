@@ -3,6 +3,7 @@
 //!
 //! Evidence is written under `$CARGO_TARGET_TMPDIR/project_pm/script_workflows/`.
 use crate::support::{
+    self,
     project_evidence::Evidence,
     signed::{OwnedServer, Signed},
 };
@@ -915,13 +916,8 @@ async fn approved_fixed_process_runs_its_pinned_script_chain_without_a_provider(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn workflow_script_runs_coding_agent_and_validates_session_output() {
-    use std::os::unix::fs::PermissionsExt;
-
     let agent_bin = tempfile::tempdir().expect("fake coding-agent bin directory");
-    let claude = agent_bin.path().join("claude");
-    std::fs::write(&claude, FAKE_WORKFLOW_CLAUDE).expect("write fake Claude CLI");
-    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755))
-        .expect("make fake Claude CLI executable");
+    support::fake_cli::install(agent_bin.path(), "claude", FAKE_WORKFLOW_CLAUDE);
 
     let mut h =
         Harness::start_with_coding_agent_bin_dirs(vec![agent_bin.path().to_path_buf()]).await;

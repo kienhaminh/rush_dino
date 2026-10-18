@@ -22,23 +22,21 @@ use rushdino_common::{
 };
 use serde_json::json;
 
+use crate::support;
+
 const TAILNET_NAME: &str = "box.tailnet-e2e.ts.net";
 
 /// A `tailscale` that reports this machine as `TAILNET_NAME` and records `serve` calls.
 fn fake_tailscale(dir: &Path) {
-    let script = dir.join("tailscale");
-    std::fs::write(
-        &script,
-        format!(
+    support::fake_cli::install(
+        dir,
+        "tailscale",
+        &format!(
             "#!/bin/sh\nif [ \"$1\" = status ]; then echo '{{\"Self\":{{\"DNSName\":\"{TAILNET_NAME}.\"}}}}'; exit 0; fi\n\
              echo \"$@\" >> \"{}\"\n",
             dir.join("serve.log").display()
         ),
-    )
-    .expect("write fake tailscale");
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
-        .expect("chmod fake tailscale");
+    );
 }
 
 fn rushdino(home: &Path, path: &Path, args: &[&str], stdin: Option<&str>) -> Output {

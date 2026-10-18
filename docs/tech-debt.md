@@ -46,7 +46,6 @@ Gaps we shipped with on purpose. Each entry says what is missing, why it matters
 ## Tests and tooling
 
 - **Flaky under a full parallel run.** `telegram_feedback::telegram_feedback_tracks_accepted_runs_without_blocking_replies` and the CLI tests `desktop_traces::desktop_inspects_nested_executions_and_their_evidence` and `execution_recovery::interrupted_executions_recover_and_reconcile_without_replay` each failed once on a loaded machine and pass alone.
-- **Integration tests still write fake CLIs in place.** `coding_agent_runs`, `script_workflows`, `dictation`, `codex_images`, `antigravity_images` and `coding_agents` write an executable, chmod it and run it, the race `coding_agents::fake_cli::install` removes for unit tests. Move `install` to `tests/support/` and use it there if these start failing with "Text file busy" or a version timeout.
 - **`jev_memory` sets `TYPESAFE_ENDPOINT` on the test process**, against the [test isolation rule](../CODING_STANDARDS.md#testing). Move it to `start_server_with_env`, as `jev_shell` and `model_routing` do.
 - **Untested paths.** The streamed ReAct loop's Project checkpoint flush, auto-pause inside a Trial home, and the shell fence's deny-all profile when a path cannot be written into Seatbelt (`seatbelt::fenced_command`) have no test.
 - **The window-chrome smoke is outside the gate.** `RUSHDINO_WINDOW_CHROME_ARTIFACT_DIR` runs `windowChromeRoundTrip`, which opens a real window and takes focus, so `./scripts/build-and-run.sh smoke` does not run it.

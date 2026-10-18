@@ -11,7 +11,7 @@ const WARMUP: &str = "RUSHDINO_FAKE_CLI_WARMUP";
 /// test holds it open for writing (Linux ETXTBSY), and it has already run once,
 /// so macOS's slow first exec cannot hit a caller's timeout. `source` starts
 /// with a `sh` or `python3` shebang; its second line must not need to be first.
-pub(super) fn install(dir: &Path, name: &str, source: &str) -> PathBuf {
+pub fn install(dir: &Path, name: &str, source: &str) -> PathBuf {
     let (shebang, body) = source.split_once('\n').expect("fake CLI shebang");
     let skip = if shebang.contains("python") {
         format!("import os, sys\nif os.environ.get('{WARMUP}'): sys.exit(0)")

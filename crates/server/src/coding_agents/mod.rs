@@ -4,6 +4,7 @@ mod claude_code;
 mod claude_hooks;
 mod detect;
 #[cfg(all(test, unix))]
+#[path = "../../tests/support/fake_cli.rs"]
 mod fake_cli;
 mod folders;
 mod pi;

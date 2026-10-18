@@ -1,7 +1,7 @@
 //! Failure modes: auth bypass, wrong transcript role, duplicated utterances,
 //! dropped final text, credential exposure, unsupported actions and orphan workers.
 
-use std::{os::unix::fs::PermissionsExt, path::Path, time::Duration};
+use std::{path::Path, time::Duration};
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use futures::{SinkExt, StreamExt};
@@ -38,13 +38,11 @@ async fn fixture(mode: &str) -> (tempfile::TempDir, String) {
         "fixture credential must stay unreadable",
     )
     .unwrap();
-    let executable = bin.join("codex");
-    std::fs::write(
-        &executable,
-        include_str!("codex_dictation_fixture.py").replace("__MODE__", mode),
-    )
-    .unwrap();
-    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+    support::fake_cli::install(
+        &bin,
+        "codex",
+        &include_str!("codex_dictation_fixture.py").replace("__MODE__", mode),
+    );
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).unwrap();
     config.coding_agents.bin_dirs = vec![bin];
     config.agent.tool_evaluation = false;

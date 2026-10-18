@@ -2,6 +2,7 @@
 use rushdino_common::{config::ProviderProfile, db, init, AppConfig, CredentialsConfig};
 use std::{path::Path, sync::Arc};
 
+pub mod fake_cli;
 pub mod project_evidence;
 pub mod server;
 pub mod shell_run;
