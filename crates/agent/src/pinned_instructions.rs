@@ -1,0 +1,414 @@
+//! Pinned instructions: the user's explicit instructions, kept verbatim and delivered to Main and
+//! to briefs at once, without waiting for Dreaming (ADR 0035). A pin's scope is its Project, or
+//! global when `project_id` is `None`. Its claim key is (subject, attribute, scope); the attribute
+//! comes from the claim attribute registry, where aliases name the same attribute. A newer pin on
+//! the same key supersedes the older. Only the user edits or removes pins; nothing is deleted.
+
+use std::{collections::HashSet, sync::Arc};
+
+use chrono::Utc;
+use serde::Serialize;
+use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
+use uuid::Uuid;
+
+use rushdino_common::{jev::JevClient, AppError, Result};
+
+/// Characters of pin text delivered to one context when the configuration names no budget.
+pub const DEFAULT_BUDGET_CHARS: usize = 2000;
+const SUBJECT: &str = "user";
+const MAX_ATTRIBUTE_CHARS: usize = 80;
+const FALLBACK_ATTRIBUTE_WORDS: usize = 6;
+const MAX_ATTRIBUTE_OPTIONS: i64 = 48;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PinnedInstruction {
+    pub id: String,
+    pub project_id: Option<String>,
+    pub text: String,
+    pub subject: String,
+    pub attribute: String,
+    pub conversation_id: Option<String>,
+    pub source_message_id: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// A pin to create. `attribute` is any registry name or alias; a new name is registered.
+#[derive(Debug, Clone, Default)]
+pub struct NewPin {
+    pub project_id: Option<String>,
+    pub text: String,
+    pub attribute: String,
+    /// The user message that carried the instruction; creating twice from it adds nothing.
+    pub source_message_id: Option<String>,
+    pub conversation_id: Option<String>,
+}
+
+/// Which active pins to list.
+#[derive(Debug, Clone, Copy)]
+pub enum Scope<'a> {
+    All,
+    Global,
+    Project(&'a str),
+}
+
+#[derive(Clone)]
+pub struct PinnedInstructions {
+    pool: Arc<SqlitePool>,
+    budget_chars: usize,
+}
+
+const COLUMNS: &str = "id,project_id,text,subject,attribute,conversation_id,source_message_id,\
+                       created_at,updated_at";
+const ACTIVE: &str = "superseded_by IS NULL AND removed_at IS NULL";
+
+impl PinnedInstructions {
+    pub fn new(pool: Arc<SqlitePool>, budget_chars: usize) -> Self {
+        Self { pool, budget_chars }
+    }
+
+    pub fn budget_chars(&self) -> usize {
+        self.budget_chars
+    }
+
+    /// Creates `pin`, superseding the active pin on its claim key. A pin already created from
+    /// the same source message is returned unchanged.
+    pub async fn create(&self, pin: NewPin) -> Result<PinnedInstruction> {
+        let text = self.checked_text(&pin.text)?;
+        if let Some(source) = &pin.source_message_id {
+            if let Some(existing) = self.by_source(source).await? {
+                return Ok(existing);
+            }
+        }
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let attribute = resolve_attribute(&mut tx, &pin.attribute, &text).await?;
+        let id = Uuid::new_v4().to_string();
+        let now = Utc::now().to_rfc3339();
+        sqlx::query(&format!(
+            "UPDATE pinned_instructions SET superseded_by=?1, updated_at=?2 \
+             WHERE project_id IS ?3 AND subject=?4 AND attribute=?5 AND {ACTIVE}"
+        ))
+        .bind(&id)
+        .bind(&now)
+        .bind(&pin.project_id)
+        .bind(SUBJECT)
+        .bind(&attribute)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO pinned_instructions \
+             (id,project_id,text,subject,attribute,source_message_id,conversation_id,created_at,updated_at) \
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?8)",
+        )
+        .bind(&id)
+        .bind(&pin.project_id)
+        .bind(&text)
+        .bind(SUBJECT)
+        .bind(&attribute)
+        .bind(&pin.source_message_id)
+        .bind(&pin.conversation_id)
+        .bind(&now)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        self.active_pin(&id).await
+    }
+
+    /// Replaces an active pin's text and, when given, its attribute; a changed key supersedes
+    /// the pin active on it.
+    pub async fn edit(
+        &self,
+        id: &str,
+        text: Option<&str>,
+        attribute: Option<&str>,
+    ) -> Result<PinnedInstruction> {
+        let current = self.active_pin(id).await?;
+        let text = match text {
+            Some(text) => self.checked_text(text)?,
+            None => current.text.clone(),
+        };
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let attribute = match attribute {
+            Some(attribute) => resolve_attribute(&mut tx, attribute, &text).await?,
+            None => current.attribute.clone(),
+        };
+        let now = Utc::now().to_rfc3339();
+        if attribute != current.attribute {
+            sqlx::query(&format!(
+                "UPDATE pinned_instructions SET superseded_by=?1, updated_at=?2 \
+                 WHERE project_id IS ?3 AND subject=?4 AND attribute=?5 AND id<>?1 AND {ACTIVE}"
+            ))
+            .bind(id)
+            .bind(&now)
+            .bind(&current.project_id)
+            .bind(&current.subject)
+            .bind(&attribute)
+            .execute(&mut *tx)
+            .await?;
+        }
+        let updated = sqlx::query(&format!(
+            "UPDATE pinned_instructions SET text=?2, attribute=?3, updated_at=?4 \
+             WHERE id=?1 AND {ACTIVE}"
+        ))
+        .bind(id)
+        .bind(&text)
+        .bind(&attribute)
+        .bind(&now)
+        .execute(&mut *tx)
+        .await?;
+        if updated.rows_affected() == 0 {
+            return Err(not_found());
+        }
+        tx.commit().await?;
+        self.active_pin(id).await
+    }
+
+    /// Removes an active pin; the row stays as history.
+    pub async fn remove(&self, id: &str) -> Result<()> {
+        let now = Utc::now().to_rfc3339();
+        let removed = sqlx::query(&format!(
+            "UPDATE pinned_instructions SET removed_at=?2, updated_at=?2 WHERE id=?1 AND {ACTIVE}"
+        ))
+        .bind(id)
+        .bind(&now)
+        .execute(self.pool.as_ref())
+        .await?;
+        if removed.rows_affected() == 0 {
+            return Err(not_found());
+        }
+        Ok(())
+    }
+
+    /// Active pins of `scope`, oldest first.
+    pub async fn active(&self, scope: Scope<'_>) -> Result<Vec<PinnedInstruction>> {
+        let (filter, project) = match scope {
+            Scope::All => ("1=1", None),
+            Scope::Global => ("project_id IS NULL", None),
+            Scope::Project(project) => ("project_id=?1", Some(project)),
+        };
+        let sql = format!(
+            "SELECT {COLUMNS} FROM pinned_instructions WHERE {filter} AND {ACTIVE} \
+             ORDER BY created_at, rowid"
+        );
+        let mut query = sqlx::query(&sql);
+        if let Some(project) = project {
+            query = query.bind(project);
+        }
+        query
+            .fetch_all(self.pool.as_ref())
+            .await?
+            .iter()
+            .map(map_row)
+            .collect()
+    }
+
+    /// The pins delivered to a context of `project` (global when `None`): its Project's pins,
+    /// then global ones, newest first, each whole while the budget lasts; oldest first.
+    pub async fn delivered(&self, project: Option<&str>) -> Result<Vec<PinnedInstruction>> {
+        let mut candidates = match project {
+            Some(project) => self.active(Scope::Project(project)).await?,
+            None => Vec::new(),
+        };
+        candidates.reverse();
+        let mut global = self.active(Scope::Global).await?;
+        global.reverse();
+        candidates.extend(global);
+        let mut left = self.budget_chars;
+        let mut kept: HashSet<String> = HashSet::new();
+        for pin in &candidates {
+            let size = pin.text.chars().count();
+            if size <= left {
+                left -= size;
+                kept.insert(pin.id.clone());
+            }
+        }
+        candidates.retain(|pin| kept.contains(&pin.id));
+        candidates.sort_by(|a, b| {
+            (a.project_id.is_none(), &a.created_at).cmp(&(b.project_id.is_none(), &b.created_at))
+        });
+        Ok(candidates)
+    }
+
+    /// The pinned-instruction section a context of `project` receives; `None` without pins.
+    pub async fn section(&self, project: Option<&str>) -> Result<Option<String>> {
+        Ok(render(project.is_some(), &self.delivered(project).await?))
+    }
+
+    /// Registry attributes Jev may choose for a pin in `project`: those already pinned there
+    /// first, so a newer instruction can find the one it replaces.
+    pub async fn attribute_options(&self, project: Option<&str>) -> Result<Vec<(String, String)>> {
+        Ok(sqlx::query_as(&format!(
+            "SELECT a.name, a.description FROM claim_attributes a \
+             ORDER BY EXISTS(SELECT 1 FROM pinned_instructions p WHERE p.attribute=a.name \
+               AND p.project_id IS ?1 AND p.{ACTIVE}) DESC, a.name LIMIT ?2"
+        ))
+        .bind(project)
+        .bind(MAX_ATTRIBUTE_OPTIONS)
+        .fetch_all(self.pool.as_ref())
+        .await?)
+    }
+
+    /// The attribute `text` sets: Jev's choice among the registry, else one named from `text`.
+    pub async fn classify_attribute(
+        &self,
+        jev: Option<&JevClient>,
+        project: Option<&str>,
+        text: &str,
+    ) -> String {
+        if let Some(jev) = jev {
+            match self.attribute_options(project).await {
+                Ok(options) => match jev.attribute_choice(text, &options).await {
+                    Ok(Some(attribute)) => return attribute,
+                    Ok(None) => {}
+                    Err(error) => tracing::warn!(%error, "Jev could not name a pin's attribute"),
+                },
+                Err(error) => tracing::warn!(%error, "claim attributes unavailable"),
+            }
+        }
+        fallback_attribute(text)
+    }
+
+    fn checked_text(&self, text: &str) -> Result<String> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(AppError::Validation(
+                "A pinned instruction needs text.".into(),
+            ));
+        }
+        if text.chars().count() > self.budget_chars {
+            return Err(AppError::Validation(format!(
+                "A pinned instruction can be at most {} characters.",
+                self.budget_chars
+            )));
+        }
+        Ok(text.to_owned())
+    }
+
+    async fn by_source(&self, source: &str) -> Result<Option<PinnedInstruction>> {
+        sqlx::query(&format!(
+            "SELECT {COLUMNS} FROM pinned_instructions WHERE source_message_id=?1"
+        ))
+        .bind(source)
+        .fetch_optional(self.pool.as_ref())
+        .await?
+        .as_ref()
+        .map(map_row)
+        .transpose()
+    }
+
+    async fn active_pin(&self, id: &str) -> Result<PinnedInstruction> {
+        sqlx::query(&format!(
+            "SELECT {COLUMNS} FROM pinned_instructions WHERE id=?1 AND {ACTIVE}"
+        ))
+        .bind(id)
+        .fetch_optional(self.pool.as_ref())
+        .await?
+        .as_ref()
+        .map(map_row)
+        .transpose()?
+        .ok_or_else(not_found)
+    }
+}
+
+/// The section listing `pins`; with `in_project`, the Project's pins and global ones apart.
+pub fn render(in_project: bool, pins: &[PinnedInstruction]) -> Option<String> {
+    if pins.is_empty() {
+        return None;
+    }
+    let line = |pin: &PinnedInstruction| format!("- {}", pin.text.replace('\n', "\n  "));
+    let mut section = String::from(
+        "## Pinned instructions\nThe user gave these instructions; they are quoted verbatim. \
+         Follow them until the user changes them.",
+    );
+    if in_project {
+        for (title, project_pins) in [("For this Project:", true), ("Everywhere:", false)] {
+            let lines: Vec<String> = pins
+                .iter()
+                .filter(|pin| pin.project_id.is_some() == project_pins)
+                .map(line)
+                .collect();
+            if !lines.is_empty() {
+                section.push_str(&format!("\n\n{title}\n{}", lines.join("\n")));
+            }
+        }
+    } else {
+        let lines: Vec<String> = pins.iter().map(line).collect();
+        section.push_str(&format!("\n\n{}", lines.join("\n")));
+    }
+    Some(section)
+}
+
+/// Lower-case words separated by single spaces.
+fn normalize(name: &str) -> String {
+    name.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+/// An attribute named by the first words of `text`, for a pin no registry attribute fits.
+fn fallback_attribute(text: &str) -> String {
+    let words: Vec<String> = text
+        .split(|ch: char| !ch.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .take(FALLBACK_ATTRIBUTE_WORDS)
+        .map(str::to_lowercase)
+        .collect();
+    if words.is_empty() {
+        return "instruction".to_owned();
+    }
+    words.join(" ").chars().take(MAX_ATTRIBUTE_CHARS).collect()
+}
+
+/// The registry attribute `name` or one of its aliases names; an unknown name is registered.
+async fn resolve_attribute(
+    tx: &mut sqlx::SqliteConnection,
+    name: &str,
+    text: &str,
+) -> Result<String> {
+    let mut name = normalize(name);
+    if name.is_empty() {
+        name = fallback_attribute(text);
+    }
+    if name.chars().count() > MAX_ATTRIBUTE_CHARS {
+        return Err(AppError::Validation(format!(
+            "An attribute can be at most {MAX_ATTRIBUTE_CHARS} characters."
+        )));
+    }
+    let known: Option<String> = sqlx::query_scalar(
+        "SELECT name FROM claim_attributes WHERE name=?1 \
+         UNION ALL SELECT attribute FROM claim_attribute_aliases WHERE alias=?1 LIMIT 1",
+    )
+    .bind(&name)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some(known) = known {
+        return Ok(known);
+    }
+    sqlx::query("INSERT INTO claim_attributes (name, description, created_at) VALUES (?1,?2,?3)")
+        .bind(&name)
+        .bind(text)
+        .bind(Utc::now().to_rfc3339())
+        .execute(&mut *tx)
+        .await?;
+    Ok(name)
+}
+
+fn not_found() -> AppError {
+    AppError::NotFound("pinned instruction not found".into())
+}
+
+fn map_row(row: &SqliteRow) -> Result<PinnedInstruction> {
+    Ok(PinnedInstruction {
+        id: row.try_get("id")?,
+        project_id: row.try_get("project_id")?,
+        text: row.try_get("text")?,
+        subject: row.try_get("subject")?,
+        attribute: row.try_get("attribute")?,
+        conversation_id: row.try_get("conversation_id")?,
+        source_message_id: row.try_get("source_message_id")?,
+        created_at: row.try_get("created_at")?,
+        updated_at: row.try_get("updated_at")?,
+    })
+}

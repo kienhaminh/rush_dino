@@ -318,10 +318,41 @@ impl Default for CompactionConfig {
 }
 
 /// Prompt Epoch settings.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PromptConfig {
     #[serde(default, deserialize_with = "deserialize_epoch_retention_days")]
     pub epoch_retention_days: u32,
+    /// Characters of pinned-instruction text one context receives; whole pins, newest first.
+    #[serde(
+        default = "default_pinned_instructions_max_chars",
+        deserialize_with = "deserialize_pinned_instructions_max_chars"
+    )]
+    pub pinned_instructions_max_chars: usize,
+}
+
+impl Default for PromptConfig {
+    fn default() -> Self {
+        Self {
+            epoch_retention_days: 0,
+            pinned_instructions_max_chars: default_pinned_instructions_max_chars(),
+        }
+    }
+}
+
+fn default_pinned_instructions_max_chars() -> usize {
+    2000
+}
+
+fn deserialize_pinned_instructions_max_chars<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<usize, D::Error> {
+    let chars = usize::deserialize(deserializer)?;
+    if !(1..=20_000).contains(&chars) {
+        return Err(serde::de::Error::custom(
+            "pinned_instructions_max_chars must be between 1 and 20000",
+        ));
+    }
+    Ok(chars)
 }
 
 fn deserialize_epoch_retention_days<'de, D: serde::Deserializer<'de>>(

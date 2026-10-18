@@ -179,6 +179,7 @@ pub async fn refresh_runtime_from_disk(
                         .unwrap_or(AgentConfig::default().max_iterations),
                     repeated_tool_calls: config.limits.repeated_tool_calls,
                     compaction: config.compaction.clone(),
+                    pinned_instructions_max_chars: config.prompt.pinned_instructions_max_chars,
                     ..AgentConfig::default()
                 }
             };

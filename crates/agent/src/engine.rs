@@ -47,6 +47,8 @@ pub struct AgentConfig {
     /// Identical tool calls in a row that stop the turn as a loop stall.
     pub repeated_tool_calls: usize,
     pub compaction: rushdino_common::config::CompactionConfig,
+    /// Characters of pinned-instruction text one context receives.
+    pub pinned_instructions_max_chars: usize,
 }
 
 impl Default for AgentConfig {
@@ -66,6 +68,7 @@ impl Default for AgentConfig {
             turn_delay_ms: 500,
             repeated_tool_calls: 3,
             compaction: Default::default(),
+            pinned_instructions_max_chars: crate::pinned_instructions::DEFAULT_BUDGET_CHARS,
         }
     }
 }
@@ -402,6 +405,21 @@ impl AgentEngine {
                     .join("\n")
             ),
         ))
+    }
+
+    /// The user's pinned instructions, within this engine's delivery budget.
+    pub fn pinned_instructions(&self) -> crate::pinned_instructions::PinnedInstructions {
+        crate::pinned_instructions::PinnedInstructions::new(
+            self.pool.clone(),
+            self.config.pinned_instructions_max_chars,
+        )
+    }
+
+    /// The attribute a pin of `text` in `project` sets, chosen by Jev when it is available.
+    pub async fn pin_attribute(&self, project: Option<&str>, text: &str) -> String {
+        self.pinned_instructions()
+            .classify_attribute(self.jev.as_deref(), project, text)
+            .await
     }
 
     pub async fn route_model_effort_with_jev(

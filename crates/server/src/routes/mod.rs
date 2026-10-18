@@ -31,6 +31,7 @@ pub mod metrics_subscriptions;
 pub mod metrics_tool_quality;
 pub mod openrouter_oauth;
 pub mod panels;
+pub mod pinned_instructions;
 pub mod projects;
 pub mod promotions;
 pub mod providers;
