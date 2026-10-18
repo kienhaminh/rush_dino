@@ -35,7 +35,7 @@ APP_BUILD_NUMBER="${RUSHDINO_BUILD_NUMBER:-1}"
   bun run scripts/build-panel.mjs
 )
 
-if [[ "$MODE" != "smoke" && "$MODE" != "--smoke" && "$MODE" != "openui-smoke" ]]; then
+if [[ "$MODE" != "smoke" && "$MODE" != "--smoke" && "$MODE" != "openui-smoke" && "$MODE" != "studio-smoke" ]]; then
   python3 - "$BUNDLE_ID" "$EXECUTABLE" <<'PY'
 import os
 import plistlib
@@ -177,6 +177,12 @@ case "$MODE" in
     RUSHDINO_OPENUI_SMOKE_ARTIFACT="${RUSHDINO_OPENUI_SMOKE_ARTIFACT:-$DIST_DIR/openui-integration/native/results.json}" \
       "$APP_BINARY" --smoke --openui-smoke
     ;;
+  studio-smoke)
+    # Interactive WebKit check: a sample Studio served by the bundled server in a throwaway home.
+    RUSHDINO_HOME="$(mktemp -d)" \
+      RUSHDINO_STUDIO_SMOKE_ARTIFACT="${RUSHDINO_STUDIO_SMOKE_ARTIFACT:-$DIST_DIR/studio-smoke/results.json}" \
+      "$APP_BINARY" --smoke
+    ;;
   --debug|debug)
     lldb -- "$APP_BINARY"
     ;;
@@ -190,7 +196,7 @@ case "$MODE" in
     pgrep -x "$EXECUTABLE" >/dev/null
     ;;
   *)
-    echo "usage: $0 [build|fast|release|run|smoke|openui-smoke|--debug|--logs|--verify]" >&2
+    echo "usage: $0 [build|fast|release|run|smoke|openui-smoke|studio-smoke|--debug|--logs|--verify]" >&2
     exit 2
     ;;
 esac
