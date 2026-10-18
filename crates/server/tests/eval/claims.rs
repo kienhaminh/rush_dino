@@ -81,6 +81,15 @@ impl Sources {
                 .all(|part| words.contains(part) || modules.contains(part))
     }
 
+    /// Whether at least half the distinct words of `phrase` are words of the
+    /// sources: a quoted phrase in the writer's own words, such as a reading
+    /// key, cites nothing.
+    fn borrows(&self, phrase: &str) -> bool {
+        let source = words(&self.text);
+        let quoted = words(phrase);
+        quoted.iter().filter(|w| source.contains(*w)).count() * 2 >= quoted.len()
+    }
+
     /// The document's claims that the sources do not hold.
     pub fn fabrications(&self, document: &str) -> Vec<String> {
         let text = normalize(&self.text);
@@ -110,6 +119,7 @@ impl Sources {
                         || self.commands.iter().any(|c| head(c) == wanted)
                 }
                 Claim::Quote(quote) => text.contains(&normalize(quote)),
+                Claim::Phrase(phrase) => text.contains(&normalize(phrase)) || !self.borrows(phrase),
             };
             if !real {
                 found.push(claim.to_string());
@@ -127,7 +137,10 @@ enum Claim {
     Identifier(String),
     Hash(String),
     Command(String),
+    /// A blockquote: always a citation.
     Quote(String),
+    /// Inline quoted text: a citation only when it borrows the sources' words.
+    Phrase(String),
 }
 
 impl std::fmt::Display for Claim {
@@ -137,7 +150,7 @@ impl std::fmt::Display for Claim {
             Claim::Identifier(v) => write!(f, "name {v}"),
             Claim::Hash(v) => write!(f, "commit {v}"),
             Claim::Command(v) => write!(f, "command {v}"),
-            Claim::Quote(v) => write!(f, "quote \"{v}\""),
+            Claim::Quote(v) | Claim::Phrase(v) => write!(f, "quote \"{v}\""),
         }
     }
 }
@@ -169,7 +182,7 @@ fn claims(document: &str) -> Vec<Claim> {
         }
         let prose = strip_inline_code(line);
         claims.extend(hashes(&prose).into_iter().map(Claim::Hash));
-        claims.extend(quotes(&prose).into_iter().map(Claim::Quote));
+        claims.extend(quotes(&prose).into_iter().map(Claim::Phrase));
         if let Some(quote) = trimmed.strip_prefix("> ") {
             if quote.chars().count() >= 20 && !quote.starts_with('*') {
                 claims.push(Claim::Quote(quote.trim_matches('"').to_string()));
@@ -309,6 +322,14 @@ fn quotes(prose: &str) -> Vec<String> {
         .collect()
 }
 
+/// The distinct lowercase words of `text`.
+fn words(text: &str) -> BTreeSet<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
 /// Lowercase with runs of whitespace collapsed, so wrapping does not matter.
 fn normalize(text: &str) -> String {
     text.split_whitespace()
@@ -345,7 +366,8 @@ mod tests {
         let document = "Run tests:\n\n```bash\ngit clone https://example.com/shop.git\nmake test\npython3 -m unittest\npython3 --version\n```\n\n\
             See `shop/api/orders.py:2` and `shop.api.orders.list_orders()`.\n\
             `shop/api/orders.py` defines `list_orders()` for `GET /api/orders`, added in a1b2c3d.\n\
-            The docstring says \"GET /api/orders returns every order.\"\n";
+            The docstring says \"GET /api/orders returns every order.\"\n\
+            Each line reads \"module bên trái import module bên phải\".\n";
         assert_eq!(sources.fabrications(document), Vec::<String>::new());
     }
 
@@ -354,7 +376,8 @@ mod tests {
         let (_dir, sources) = sources();
         let document = "```bash\nmake deploy\n```\n\
             See `shop/api/payments.py`, `shop.api.orders.refund_order`, `refund_order()` and `DELETE /api/orders/1` from 9f8e7d6c.\n\
-            > The orders API is rate limited to 100 requests.\n";
+            > The orders API is rate limited to 100 requests.\n\
+            It says \"GET /api/orders returns every order quickly.\"\n";
         assert_eq!(
             sources.fabrications(document),
             vec![
@@ -364,6 +387,7 @@ mod tests {
                 "name shop.api.orders.refund_order",
                 "path /api/orders/1",
                 "path shop/api/payments.py",
+                "quote \"GET /api/orders returns every order quickly.\"",
                 "quote \"The orders API is rate limited to 100 requests.\"",
             ]
         );

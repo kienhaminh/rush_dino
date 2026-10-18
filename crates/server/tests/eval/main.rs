@@ -243,7 +243,7 @@ async fn run_shard(
             let run = AssertUnwindSafe((scenario.run)(&eval, &tag)).catch_unwind();
             let timeout = trial_timeout(scenario.level);
             let synced = eval.sync_oauth(timeout).await;
-            let outcome = match synced {
+            let mut outcome = match synced {
                 Err(reason) => Outcome::harness_failure(reason),
                 Ok(()) => match tokio::time::timeout(timeout, run).await {
                     Ok(Ok(outcome)) => outcome,
@@ -263,6 +263,11 @@ async fn run_shard(
             let now = eval.settled_usage().await;
             let spent = now.since(usage);
             usage = now;
+            // A failed trial that never reached the model stalled before the agent ran.
+            if !outcome.passed && spent.calls == 0 {
+                outcome.infra = true;
+                outcome.reason = format!("no model call: {}", outcome.reason);
+            }
             // A provider or harness failure says nothing about the agent: retry it once.
             if !outcome.infra || attempts == 2 {
                 break (outcome, wall, spent);
