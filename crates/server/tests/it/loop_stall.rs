@@ -95,25 +95,30 @@ fn tool_calls(calls: Vec<(String, &str, Value)>) -> Response {
     }))
 }
 
+/// A user message the person sent, not runtime context such as the wrap-up notice.
+fn is_user_input(message: &Value) -> bool {
+    message["role"] == "user" && !text_of(message).starts_with("[runtime context")
+}
+
 async fn mock_completions(Json(body): Json<Value>) -> Response {
     let messages = body["messages"].as_array().cloned().unwrap_or_default();
     let system = messages.first().map(text_of).unwrap_or_default();
     let last_user = messages
         .iter()
         .rev()
-        .find(|m| m["role"] == "user")
+        .find(|m| is_user_input(m))
         .map(text_of)
         .unwrap_or_default();
     let tool_results = messages
         .iter()
         .rev()
-        .take_while(|m| m["role"] != "user")
+        .take_while(|m| !is_user_input(m))
         .filter(|m| m["role"] == "tool")
         .count();
     let refused = messages
         .iter()
         .rev()
-        .take_while(|m| m["role"] != "user")
+        .take_while(|m| !is_user_input(m))
         .any(|m| m["role"] == "tool" && text_of(m).contains("loop detected:"));
     let has_tools = body["tools"].as_array().is_some_and(|t| !t.is_empty());
     if !has_tools {
