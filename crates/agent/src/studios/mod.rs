@@ -173,34 +173,44 @@ impl StudioStore {
         Self { pool, home }
     }
 
+    fn studios_root(&self) -> PathBuf {
+        self.home.join("studios")
+    }
+
     fn studio_dir(&self, id: &str) -> PathBuf {
-        self.home.join("studios").join(id)
+        self.studios_root().join(id)
     }
 
     /// Where `delete` moves a Studio's files until its row is gone.
     fn deleted_dir(&self, id: &str) -> PathBuf {
-        self.home.join("studios").join(format!(".deleted-{id}"))
+        self.studios_root().join(format!(".deleted-{id}"))
     }
 
     /// Settles files left aside by a delete that stopped before its commit or
-    /// its cleanup. The caller holds the write lock: a Studio whose row still
-    /// exists gets its files back, otherwise they are removed.
-    async fn settle_deleted(&self, id: &str, row_exists: bool) -> Result<()> {
-        let deleted = self.deleted_dir(id);
-        if !deleted.exists() {
-            return Ok(());
+    /// its cleanup. The caller holds the write lock: a live Studio, whose row
+    /// exists or whose delete has not committed, gets its files back if its
+    /// directory is missing; otherwise they move to a trash directory
+    /// that no later delete reuses. The caller removes the returned trash
+    /// after releasing the lock.
+    async fn settle_aside(&self, id: &str, live: bool) -> Result<Option<PathBuf>> {
+        let aside = self.deleted_dir(id);
+        if !aside.exists() {
+            return Ok(None);
         }
         let dir = self.studio_dir(id);
-        if row_exists && !dir.exists() {
-            tokio::fs::rename(&deleted, &dir).await?;
-        } else {
-            tokio::fs::remove_dir_all(&deleted).await?;
+        if live && !dir.exists() {
+            tokio::fs::rename(&aside, &dir).await?;
+            return Ok(None);
         }
-        Ok(())
+        let trash = self
+            .studios_root()
+            .join(format!(".trash-{}", uuid::Uuid::new_v4()));
+        tokio::fs::rename(&aside, &trash).await?;
+        Ok(Some(trash))
     }
 
-    /// [`Self::settle_deleted`] for readers, which take the write lock only
-    /// when a delete left files aside.
+    /// [`Self::settle_aside`] for readers and for the end of a delete, which
+    /// take the write lock only when a delete left files aside.
     async fn recover_deleted(&self, id: &str) -> Result<()> {
         if !self.deleted_dir(id).exists() {
             return Ok(());
@@ -211,27 +221,29 @@ impl StudioStore {
             .fetch_optional(&mut *tx)
             .await?
             .is_some();
-        self.settle_deleted(id, row_exists).await?;
+        let trash = self.settle_aside(id, row_exists).await?;
         tx.commit().await?;
+        remove_trash(trash).await;
         Ok(())
     }
 
-    /// Settles every Studio a delete left aside, e.g. after a crash. Failures
-    /// are logged: the files only cost disk until the next attempt.
+    /// Settles every Studio a delete left aside and empties the trash, e.g.
+    /// after a crash. Failures are logged: the files only cost disk until the
+    /// next attempt.
     async fn recover_all_deleted(&self) {
-        let Ok(entries) = std::fs::read_dir(self.home.join("studios")) else {
+        let Ok(entries) = std::fs::read_dir(self.studios_root()) else {
             return;
         };
-        let ids: Vec<String> = entries
-            .filter_map(|entry| entry.ok())
-            .filter_map(|entry| {
-                let name = entry.file_name().into_string().ok()?;
-                name.strip_prefix(".deleted-").map(str::to_owned)
-            })
+        let names: Vec<String> = entries
+            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
             .collect();
-        for id in ids {
-            if let Err(error) = self.recover_deleted(&id).await {
-                tracing::warn!(studio = id, %error, "Studio files stay aside after delete");
+        for name in names {
+            if let Some(id) = name.strip_prefix(".deleted-") {
+                if let Err(error) = self.recover_deleted(id).await {
+                    tracing::warn!(studio = id, %error, "Studio files stay aside after delete");
+                }
+            } else if name.starts_with(".trash-") {
+                remove_trash(Some(self.studios_root().join(name))).await;
             }
         }
     }
@@ -356,7 +368,7 @@ impl StudioStore {
             ),
             None => (Permissions::default(), None),
         };
-        self.settle_deleted(id, existing.is_some()).await?;
+        let trash = self.settle_aside(id, existing.is_some()).await?;
 
         let mut files = match latest {
             Some(latest) => read_bundle(&self.revision_dir(id, latest))?,
@@ -426,20 +438,11 @@ impl StudioStore {
         .execute(&mut *tx)
         .await?;
         if ready {
-            // A ready revision supersedes older ones still awaiting approval.
-            sqlx::query(
-                "UPDATE studio_revisions SET status = 'rejected', decided_by = ?, decided_at = ? \
-                 WHERE studio_id = ? AND revision < ? AND status = 'awaiting_approval'",
-            )
-            .bind(request.author)
-            .bind(&at)
-            .bind(id)
-            .bind(revision)
-            .execute(&mut *tx)
-            .await?;
+            reject_older_pending(&mut tx, id, revision, request.author, &at).await?;
         }
         write_bundle(&self.revision_dir(id, revision), &files).await?;
         tx.commit().await?;
+        remove_trash(trash).await;
         self.revision(id, revision).await
     }
 
@@ -489,16 +492,7 @@ impl StudioStore {
         .execute(&mut *tx)
         .await?;
         if decision == Decision::Approve {
-            sqlx::query(
-                "UPDATE studio_revisions SET status = 'rejected', decided_by = ?, decided_at = ? \
-                 WHERE studio_id = ? AND revision < ? AND status = 'awaiting_approval'",
-            )
-            .bind(operator)
-            .bind(&at)
-            .bind(id)
-            .bind(revision)
-            .execute(&mut *tx)
-            .await?;
+            reject_older_pending(&mut tx, id, revision, operator, &at).await?;
             let approved = permissions(&row.try_get::<String, _>("approved_permissions_json")?)?
                 .union(&permissions(
                     &row.try_get::<String, _>("permissions_json")?,
@@ -611,10 +605,21 @@ impl StudioStore {
         })
     }
 
-    /// Removes the Studio and its files. The files move aside inside the same
-    /// write lock as the row, so a concurrent publish never writes into a
-    /// directory that is about to be removed.
+    /// Removes the Studio and its files.
     pub async fn delete(&self, id: &str) -> Result<()> {
+        self.delete_row(id).await?;
+        // Under a fresh lock: the id may already belong to a new Studio.
+        if let Err(error) = self.recover_deleted(id).await {
+            tracing::warn!(studio = id, %error, "Studio files stay aside after delete");
+        }
+        Ok(())
+    }
+
+    /// Deletes the row and moves the files aside inside the same write lock,
+    /// so a concurrent publish never writes into a directory that is about to
+    /// be removed. A crash before the commit leaves the row, and the next
+    /// reader puts the files back.
+    async fn delete_row(&self, id: &str) -> Result<()> {
         validate_id(id)?;
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let deleted = sqlx::query("DELETE FROM studios WHERE id = ?")
@@ -625,20 +630,49 @@ impl StudioStore {
         if deleted == 0 {
             return Err(not_found(id));
         }
-        // An earlier delete of this id may have left its files aside.
-        let row_existed = true;
-        self.settle_deleted(id, row_existed).await?;
+        // Live until this delete commits, so a rollback keeps files recoverable.
+        let trash = self.settle_aside(id, true).await?;
         let dir = self.studio_dir(id);
-        let aside = self.deleted_dir(id);
         if dir.exists() {
-            tokio::fs::rename(&dir, &aside).await?;
+            tokio::fs::rename(&dir, self.deleted_dir(id)).await?;
         }
         tx.commit().await?;
-        // Under a fresh lock: the id may already belong to a new Studio.
-        if let Err(error) = self.recover_deleted(id).await {
-            tracing::warn!(studio = id, %error, "Studio files stay aside after delete");
-        }
+        remove_trash(trash).await;
         Ok(())
+    }
+}
+
+/// A ready revision supersedes older ones still awaiting approval.
+async fn reject_older_pending(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    id: &str,
+    revision: i64,
+    by: &str,
+    at: &str,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE studio_revisions SET status = 'rejected', decided_by = ?, decided_at = ? \
+         WHERE studio_id = ? AND revision < ? AND status = 'awaiting_approval'",
+    )
+    .bind(by)
+    .bind(at)
+    .bind(id)
+    .bind(revision)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// Removes a trash entry outside the write lock. No later delete reuses its
+/// name, so this never races with a Studio that has the same id.
+async fn remove_trash(trash: Option<PathBuf>) {
+    let Some(trash) = trash else { return };
+    let removed = match tokio::fs::remove_dir_all(&trash).await {
+        Err(_) if trash.is_file() => tokio::fs::remove_file(&trash).await,
+        other => other,
+    };
+    if let Err(error) = removed {
+        tracing::warn!(path = %trash.display(), %error, "Studio trash stays on disk");
     }
 }
 
