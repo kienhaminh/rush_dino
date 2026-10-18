@@ -30,6 +30,7 @@ mod delegate_failures;
 mod delegation_epochs;
 #[cfg(target_os = "macos")]
 mod dictation;
+mod environments;
 mod epoch_diff;
 mod epoch_retention;
 mod experiment_stop;
