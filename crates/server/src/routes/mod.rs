@@ -10,6 +10,7 @@ pub mod config;
 pub mod conversations;
 pub mod cron;
 pub mod dictation;
+pub mod dreams;
 pub mod epoch_retention;
 pub mod epochs;
 pub mod experiments;

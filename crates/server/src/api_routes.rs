@@ -299,6 +299,13 @@ api_routes! {
     "/api/conversations/:id" {
         GET routes::conversations::get_conversation => "Get a conversation",
     }
+    "/api/dreams" {
+        GET routes::dreams::list => "List a scope's dreams, newest first",
+        POST routes::dreams::start => "Start a dream of a scope (operator trigger)",
+    }
+    "/api/dreams/:id" {
+        GET routes::dreams::get => "Read one dream",
+    }
     "/api/pinned-instructions" {
         GET routes::pinned_instructions::list => "List the user's active pinned instructions",
         POST routes::pinned_instructions::create => "Pin an instruction, superseding the pin on its claim key",

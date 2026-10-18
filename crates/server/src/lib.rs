@@ -11,6 +11,7 @@ mod codex_oauth;
 pub mod coding_agents;
 pub mod commands;
 pub mod cron_runtime;
+mod dream_schedule;
 mod epoch_retention;
 mod host_metrics;
 #[cfg(target_os = "macos")]

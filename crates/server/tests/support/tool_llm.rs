@@ -31,6 +31,8 @@ const SECRET: &str = "tool-llm-operator-secret";
 
 pub type Requests = Arc<Mutex<Vec<Value>>>;
 type PausedRequest = Arc<Mutex<Option<(String, Arc<ProviderBarrier>)>>>;
+/// Answers a request it recognizes (by its whole body) with this text; others fall through.
+pub type Responder = Arc<dyn Fn(&Value) -> Option<String> + Send + Sync>;
 
 #[derive(Default)]
 pub struct ProviderBarrier {
@@ -66,6 +68,8 @@ pub struct Llm {
     pub rate_limit_system_with: Arc<Mutex<Option<String>>>,
     pub no_tools_reply: Arc<Mutex<Option<String>>>,
     pub final_replies: Arc<Mutex<std::collections::BTreeMap<String, String>>>,
+    /// Consulted first for every request.
+    pub responder: Arc<Mutex<Option<Responder>>>,
     pause_request: PausedRequest,
 }
 
@@ -159,6 +163,10 @@ async fn recorded_reply(llm: Llm, body: Value) -> String {
     if let Some(barrier) = barrier {
         barrier.started.notify_one();
         barrier.wait_until_released().await;
+    }
+    let responder = llm.responder.lock().unwrap().clone();
+    if let Some(reply) = responder.and_then(|responder| responder(&body)) {
+        return text(&reply);
     }
     if body["tools"].as_array().is_none_or(Vec::is_empty) {
         let user = body["messages"]

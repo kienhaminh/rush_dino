@@ -367,6 +367,48 @@ fn deserialize_epoch_retention_days<'de, D: serde::Deserializer<'de>>(
     Ok(days)
 }
 
+/// When dreams run and how much one may do (ADR 0035). Dreams run once a day: in the local
+/// overnight window `[window_start_hour, window_end_hour)`, or, when that window was missed,
+/// at the next time the server has been idle for `idle_minutes`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct DreamingConfig {
+    /// Whether dreams start on their own; the operator can always start one.
+    pub scheduled: bool,
+    #[serde(deserialize_with = "deserialize_hour")]
+    pub window_start_hour: u32,
+    #[serde(deserialize_with = "deserialize_hour")]
+    pub window_end_hour: u32,
+    pub idle_minutes: u32,
+    /// Operations one dream may propose; the rest waits for the next dream.
+    pub max_operations: usize,
+    /// Model tokens one dream may spend; what is left resumes from the checkpoint.
+    pub token_budget: u64,
+}
+
+impl Default for DreamingConfig {
+    fn default() -> Self {
+        Self {
+            scheduled: true,
+            window_start_hour: 2,
+            window_end_hour: 6,
+            idle_minutes: 30,
+            max_operations: 10,
+            token_budget: 50_000,
+        }
+    }
+}
+
+fn deserialize_hour<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<u32, D::Error> {
+    let hour = u32::deserialize(deserializer)?;
+    if hour > 23 {
+        return Err(serde::de::Error::custom("an hour must be between 0 and 23"));
+    }
+    Ok(hour)
+}
+
 /// Bootstrap file injection limits for the system prompt.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct BootstrapConfig {
@@ -443,6 +485,8 @@ pub struct AppConfig {
     #[serde(default)]
     pub prompt: PromptConfig,
     #[serde(default)]
+    pub dreaming: DreamingConfig,
+    #[serde(default)]
     pub experiments: ExperimentsConfig,
     #[serde(default)]
     pub capabilities: CapabilitiesConfig,
@@ -494,6 +538,7 @@ impl Default for AppConfig {
             tracing: TracingConfig::default(),
             limits: LimitsConfig::default(),
             prompt: PromptConfig::default(),
+            dreaming: DreamingConfig::default(),
             experiments: ExperimentsConfig::default(),
             capabilities: CapabilitiesConfig::default(),
             compaction: CompactionConfig::default(),

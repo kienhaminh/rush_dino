@@ -174,6 +174,11 @@ impl ServerServices {
         {
             tracing::warn!(%error, "skill suites not seeded");
         }
+        if let Err(error) =
+            rushdino_agent::dreaming::runs::interrupt_stale(runtime_state.pool().as_ref()).await
+        {
+            tracing::warn!(%error, "interrupted dreams not marked");
+        }
         // Reconcile stale runs in the background so it doesn't block server startup.
         let runtime_bg = runtime_state.agent_runtime();
         let booted_at = chrono::Utc::now().to_rfc3339();
@@ -251,6 +256,7 @@ impl ServerServices {
             state.credentials_path.clone(),
         );
         crate::suite_schedules::spawn_suite_scheduler(state.clone());
+        crate::dream_schedule::spawn_dream_scheduler(state.clone());
         crate::openrouter_catalog::spawn_sync(&state.openrouter_catalog, state.config_path.clone());
         crate::opencode_catalog::spawn_sync(state.clone());
         crate::routes::metrics_subscriptions::spawn_refresh(

@@ -42,6 +42,8 @@ Gaps we shipped with on purpose. Each entry says what is missing, why it matters
 - **Late-judgment checks in `pinned_detection` read `pinned_instructions.superseded_by`.** The pins API lists only active pins, so a superseded pin has no HTTP signal, and these steps assert on the table, against #311's "no table layouts" rule. Expose superseded history through the API (for example an `includeSuperseded` query, which the planned Dreaming change log on the Learning page could reuse) and assert over HTTP.
 - **A global pin's `delivered` flag is Main's only.** `crates/server/src/routes/pinned_instructions.rs` checks a global pin against Main's budget; a Project's own pins fill its budget first, so a global pin shown as delivered can be left out of that Project's briefs with no warning on the Learning page. The app says "Over budget in Main, not sent" for the Main case. Whether to report delivery per Project is an open product question.
 
+- **The dream scheduler has no test.** `crates/server/src/dream_schedule.rs` ticks every 60 seconds, so no E2E waits for it; only `dreaming::schedule::is_due` is unit-tested. "Idle" there means no `runtime_runs` row is queued or running and none changed for `dreaming.idle_minutes`; Workflow attempts and Telegram traffic do not count. Give the scheduler an injectable tick and clock and drive it over HTTP.
+
 ## Providers and auth
 
 - **Codex subscription calls ignore the output cap.** `openai/codex_responses.rs` never sends `max_tokens`, because the ChatGPT backend does not accept one, so Test connection on a ChatGPT/Codex profile is bounded only by its timeout. It costs subscription quota, not money. Send the cap if the backend starts accepting `max_output_tokens`.

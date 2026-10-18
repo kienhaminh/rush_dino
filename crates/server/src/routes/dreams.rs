@@ -1,0 +1,64 @@
+//! Dreams (ADR 0035): the operator triggers one for a scope and reads their outcomes. Only the
+//! signed operator reaches these routes.
+use axum::{
+    extract::{Path, Query, State},
+    http::StatusCode,
+    Extension, Json,
+};
+use rushdino_agent::dreaming::{self, DreamRun, DreamScope, DreamTrigger};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use crate::{
+    orchestration::{AuthenticatedOperator, PilotApiError},
+    state::AppState,
+};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StartRequest {
+    scope: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListQuery {
+    scope: Option<String>,
+    limit: Option<i64>,
+}
+
+pub async fn start(
+    State(state): State<AppState>,
+    principal: Option<Extension<AuthenticatedOperator>>,
+    Json(request): Json<StartRequest>,
+) -> std::result::Result<(StatusCode, Json<Value>), PilotApiError> {
+    state.orchestration.owner(principal)?;
+    let scope = DreamScope::parse(&request.scope)?;
+    let run = state
+        .engine()?
+        .dreamer()
+        .start(scope, DreamTrigger::Manual)
+        .await?;
+    Ok((StatusCode::ACCEPTED, Json(json!({"run": run}))))
+}
+
+pub async fn list(
+    State(state): State<AppState>,
+    principal: Option<Extension<AuthenticatedOperator>>,
+    Query(query): Query<ListQuery>,
+) -> std::result::Result<Json<Value>, PilotApiError> {
+    state.orchestration.owner(principal)?;
+    let scope = DreamScope::parse(query.scope.as_deref().unwrap_or("global"))?;
+    let limit = query.limit.unwrap_or(20).clamp(1, 200);
+    let runs = dreaming::runs::list(state.pool().as_ref(), scope, limit).await?;
+    Ok(Json(json!({"runs": runs})))
+}
+
+pub async fn get(
+    State(state): State<AppState>,
+    principal: Option<Extension<AuthenticatedOperator>>,
+    Path(id): Path<String>,
+) -> std::result::Result<Json<DreamRun>, PilotApiError> {
+    state.orchestration.owner(principal)?;
+    Ok(Json(dreaming::runs::get(state.pool().as_ref(), &id).await?))
+}

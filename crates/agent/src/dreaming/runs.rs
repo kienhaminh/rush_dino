@@ -1,0 +1,241 @@
+//! Dream runs and per-scope checkpoints.
+use chrono::Utc;
+use serde::Serialize;
+use sqlx::{sqlite::SqliteRow, Row, Sqlite, SqlitePool, Transaction};
+use uuid::Uuid;
+
+use rushdino_common::{AppError, Result};
+
+/// What a dream reads and writes. Project dreams are a later slice (#317).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DreamScope {
+    Global,
+}
+
+impl DreamScope {
+    pub fn parse(value: &str) -> Result<Self> {
+        match value {
+            "global" => Ok(Self::Global),
+            other => Err(AppError::Validation(format!(
+                "unknown dream scope {other}; only `global` is dreamed"
+            ))),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Global => "global",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DreamTrigger {
+    Schedule,
+    Manual,
+}
+
+impl DreamTrigger {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Schedule => "schedule",
+            Self::Manual => "manual",
+        }
+    }
+}
+
+/// How a dream ended. `Deferred` left semantic changes for when evaluation is available;
+/// `Interrupted` was running when the server stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DreamStatus {
+    Completed,
+    Skipped,
+    Stopped,
+    Deferred,
+    Failed,
+}
+
+impl DreamStatus {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Completed => "completed",
+            Self::Skipped => "skipped",
+            Self::Stopped => "stopped",
+            Self::Deferred => "deferred",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DreamRun {
+    pub id: String,
+    pub scope: String,
+    pub trigger: String,
+    pub status: String,
+    pub detail: Option<String>,
+    /// Observations this dream extracted.
+    pub observations: i64,
+    /// Operations this dream proposed.
+    pub operations: i64,
+    pub tokens: i64,
+    pub trace_id: Option<String>,
+    pub started_at: String,
+    pub finished_at: Option<String>,
+}
+
+/// Where a scope's dreams stopped reading, by rowid or sequence.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Checkpoint {
+    pub message_rowid: i64,
+    pub tool_rowid: i64,
+    pub observation_sequence: i64,
+}
+
+const COLUMNS: &str = "id,scope,trigger,status,detail,observations,operations,tokens,trace_id,\
+     started_at,finished_at";
+
+pub(crate) async fn begin(
+    pool: &SqlitePool,
+    scope: DreamScope,
+    trigger: DreamTrigger,
+) -> Result<DreamRun> {
+    let id = Uuid::new_v4().to_string();
+    let inserted = sqlx::query(
+        "INSERT INTO dream_runs (id,scope,trigger,status,started_at) VALUES (?1,?2,?3,'running',?4)",
+    )
+    .bind(&id)
+    .bind(scope.as_str())
+    .bind(trigger.as_str())
+    .bind(Utc::now().to_rfc3339())
+    .execute(pool)
+    .await;
+    match inserted {
+        Ok(_) => get(pool, &id).await,
+        Err(sqlx::Error::Database(error)) if error.is_unique_violation() => Err(
+            AppError::Conflict(format!("a {} dream is already running", scope.as_str())),
+        ),
+        Err(error) => Err(error.into()),
+    }
+}
+
+pub(crate) async fn finish(
+    pool: &SqlitePool,
+    id: &str,
+    status: DreamStatus,
+    detail: Option<&str>,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE dream_runs SET status=?2, detail=?3, finished_at=?4 WHERE id=?1 AND status='running'",
+    )
+    .bind(id)
+    .bind(status.as_str())
+    .bind(detail)
+    .bind(Utc::now().to_rfc3339())
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Marks dreams left running by a stopped server as interrupted; their checkpoints hold.
+pub async fn interrupt_stale(pool: &SqlitePool) -> Result<()> {
+    sqlx::query(
+        "UPDATE dream_runs SET status='interrupted', finished_at=?1 WHERE status='running'",
+    )
+    .bind(Utc::now().to_rfc3339())
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn get(pool: &SqlitePool, id: &str) -> Result<DreamRun> {
+    let row = sqlx::query(&format!("SELECT {COLUMNS} FROM dream_runs WHERE id=?"))
+        .bind(id)
+        .fetch_optional(pool)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("dream {id}")))?;
+    map_run(&row)
+}
+
+/// The scope's dreams, newest first.
+pub async fn list(pool: &SqlitePool, scope: DreamScope, limit: i64) -> Result<Vec<DreamRun>> {
+    sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM dream_runs WHERE scope=? ORDER BY started_at DESC, rowid DESC LIMIT ?"
+    ))
+    .bind(scope.as_str())
+    .bind(limit)
+    .fetch_all(pool)
+    .await?
+    .iter()
+    .map(map_run)
+    .collect()
+}
+
+/// When the scope's last scheduled or manual dream started, if any did.
+pub async fn last_started(pool: &SqlitePool, scope: DreamScope) -> Result<Option<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT started_at FROM dream_runs WHERE scope=? ORDER BY started_at DESC LIMIT 1",
+    )
+    .bind(scope.as_str())
+    .fetch_optional(pool)
+    .await?)
+}
+
+pub(crate) async fn checkpoint(pool: &SqlitePool, scope: DreamScope) -> Result<Checkpoint> {
+    let row = sqlx::query(
+        "SELECT message_rowid,tool_rowid,observation_sequence FROM dream_checkpoints WHERE scope=?",
+    )
+    .bind(scope.as_str())
+    .fetch_optional(pool)
+    .await?;
+    Ok(match row {
+        Some(row) => Checkpoint {
+            message_rowid: row.try_get("message_rowid")?,
+            tool_rowid: row.try_get("tool_rowid")?,
+            observation_sequence: row.try_get("observation_sequence")?,
+        },
+        None => Checkpoint::default(),
+    })
+}
+
+/// Moves the scope's checkpoint forward, never back.
+pub(crate) async fn advance(
+    tx: &mut Transaction<'_, Sqlite>,
+    scope: DreamScope,
+    to: Checkpoint,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO dream_checkpoints (scope,message_rowid,tool_rowid,observation_sequence,updated_at) \
+         VALUES (?1,?2,?3,?4,?5) ON CONFLICT(scope) DO UPDATE SET \
+         message_rowid=MAX(message_rowid,excluded.message_rowid), \
+         tool_rowid=MAX(tool_rowid,excluded.tool_rowid), \
+         observation_sequence=MAX(observation_sequence,excluded.observation_sequence), \
+         updated_at=excluded.updated_at",
+    )
+    .bind(scope.as_str())
+    .bind(to.message_rowid)
+    .bind(to.tool_rowid)
+    .bind(to.observation_sequence)
+    .bind(Utc::now().to_rfc3339())
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+fn map_run(row: &SqliteRow) -> Result<DreamRun> {
+    Ok(DreamRun {
+        id: row.try_get("id")?,
+        scope: row.try_get("scope")?,
+        trigger: row.try_get("trigger")?,
+        status: row.try_get("status")?,
+        detail: row.try_get("detail")?,
+        observations: row.try_get("observations")?,
+        operations: row.try_get("operations")?,
+        tokens: row.try_get("tokens")?,
+        trace_id: row.try_get("trace_id")?,
+        started_at: row.try_get("started_at")?,
+        finished_at: row.try_get("finished_at")?,
+    })
+}
