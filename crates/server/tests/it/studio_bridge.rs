@@ -15,8 +15,10 @@
 //! - a bound session holds two open Project requests, or the app hears an
 //!   acknowledgement it may answer, doubling requests;
 //! - the session shows no active Run while Main works, or stays busy after a
-//!   stopped request or after its history is cleared;
-//! - Main answers without the Studio session's earlier turns;
+//!   stopped or failed request or after its history is cleared;
+//! - Main answers without the Studio session's earlier turns, or gets the
+//!   current message, an uncut long turn or more than 10 turns among them;
+//! - clearing the session while Main's answer is being written strands it;
 //! - published state does not reach the agent;
 //! - an agent's action call never reaches the open page, its result never
 //!   returns, or a call while closed blocks the Run instead of failing;
@@ -92,6 +94,25 @@ async fn message_in(h: &ToolHarness, conversation: &str, id: &str) -> Value {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     panic!("message {id} never reached {conversation}");
+}
+
+/// The Studio context Main got with `message`.
+fn studio_context(h: &ToolHarness, message: &str) -> String {
+    let requests = h.requests.lock().unwrap();
+    requests
+        .iter()
+        .filter_map(|request| {
+            let all = request["messages"].as_array()?;
+            all.iter().any(|m| m["content"] == message).then_some(())?;
+            all.iter().find_map(|m| {
+                m["content"]
+                    .as_str()
+                    .filter(|c| c.contains("session of Studio `music`"))
+                    .map(str::to_owned)
+            })
+        })
+        .next()
+        .unwrap_or_else(|| panic!("Main got no Studio context with {message}"))
 }
 
 /// Sends `message` in the Studio session and waits for its answer there.
@@ -239,17 +260,31 @@ async fn a_project_bound_studio_session_works_through_the_projects_main() {
     // With the answer delivered, the session takes the next request, and
     // Main sees the session's earlier turns, which its own lane lacks.
     let next = send_and_wait(&h, &messages, &conversation, "next").await;
-    let saw_session = h.requests.lock().unwrap().iter().any(|request| {
-        let all = request["messages"].as_array().cloned().unwrap_or_default();
-        all.iter().any(|m| m["content"] == "next")
-            && all.iter().any(|m| {
-                m["content"].as_str().is_some_and(|c| {
-                    c.contains("Recent turns of the Studio session")
-                        && c.contains("Scout listed the music Studio.")
-                })
-            })
-    });
-    assert!(saw_session, "Main is not given the Studio session's turns");
+    let context = studio_context(&h, "next");
+    assert!(
+        context.contains("Scout listed the music Studio."),
+        "{context}"
+    );
+    assert!(!context.contains("Operator: next"), "{context}");
+
+    // A long turn reaches Main cut at 2,000 characters, and Main sees at
+    // most the last 10 turns.
+    let long = format!("long turn {}", "x".repeat(2_500));
+    send_and_wait(&h, &messages, &conversation, &long).await;
+    send_and_wait(&h, &messages, &conversation, "after long").await;
+    let context = studio_context(&h, "after long");
+    assert!(context.contains(&"x".repeat(1_990)), "{context}");
+    assert!(!context.contains(&"x".repeat(1_991)), "{context}");
+    for filler in 0..4 {
+        send_and_wait(&h, &messages, &conversation, &format!("filler {filler}")).await;
+    }
+    let context = studio_context(&h, "filler 3");
+    let turns = context
+        .lines()
+        .filter(|line| line.starts_with("Operator: ") || line.starts_with("Main: "))
+        .count();
+    assert_eq!(turns, 10, "{context}");
+    assert!(!context.contains("Operator: next"), "{context}");
 
     // A stopped request frees the session once its answer arrives.
     let stopping = h.llm.pause_request_containing("stop this request");
@@ -273,6 +308,30 @@ async fn a_project_bound_studio_session_works_through_the_projects_main() {
     message_in(&h, &conversation, &format!("project-result-{stopped_id}")).await;
     let after_stop = send_and_wait(&h, &messages, &conversation, "after stop").await;
 
+    // So does a request whose Main run fails.
+    *h.llm.rate_limit_system_with.lock().unwrap() =
+        Some("Use tool_search to load any missing schemas".into());
+    let (status, failing) = h
+        .api
+        .call(
+            Method::POST,
+            &messages,
+            Some(json!({"message": "fail this request"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{failing}");
+    let failing_id = failing["id"].as_str().expect("run id").to_owned();
+    let failed = h
+        .api
+        .get(&format!(
+            "/api/runs/{failing_id}/wait?timeoutMs=30000&requireTerminal=true"
+        ))
+        .await;
+    assert_eq!(failed["state"], "failed", "{failed}");
+    *h.llm.rate_limit_system_with.lock().unwrap() = None;
+    message_in(&h, &conversation, &format!("project-result-{failing_id}")).await;
+    let after_failure = send_and_wait(&h, &messages, &conversation, "after failure").await;
+
     // Clearing the session's history keeps it usable: the answers it held
     // were delivered, so no request is open.
     let (status, _) = h
@@ -290,6 +349,55 @@ async fn a_project_bound_studio_session_works_through_the_projects_main() {
         .await;
     assert!(cleared["activeRun"].is_null(), "{cleared}");
     let after_reset = send_and_wait(&h, &messages, &conversation, "after reset").await;
+
+    // Until Main's answer is delivered the session stays busy, even after
+    // Main's run ends; clearing the session then does not strand it.
+    let answering = h.llm.pause_request_containing("project_run_id");
+    let (status, held) = h
+        .api
+        .call(
+            Method::POST,
+            &messages,
+            Some(json!({"message": "hold the answer"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{held}");
+    let held_id = held["id"].as_str().expect("run id").to_owned();
+    answering.wait_for_request().await;
+    let main_done = h
+        .api
+        .get(&format!(
+            "/api/runs/{held_id}/wait?timeoutMs=30000&requireTerminal=true"
+        ))
+        .await;
+    assert_eq!(main_done["state"], "completed", "{main_done}");
+    let answering_now = h
+        .api
+        .get(&format!("/api/conversations/{conversation}"))
+        .await;
+    assert!(!answering_now["activeRun"].is_null(), "{answering_now}");
+    let (status, busy) = h
+        .api
+        .call(
+            Method::POST,
+            &messages,
+            Some(json!({"message": "too soon"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{busy}");
+    let (status, _) = h
+        .api
+        .call(
+            Method::POST,
+            &format!("/api/sessions/{conversation}/reset"),
+            None,
+        )
+        .await;
+    assert!(status.is_success(), "{status}");
+    answering.release();
+    message_in(&h, &conversation, &format!("project-result-{held_id}")).await;
+    let after_answer_reset =
+        send_and_wait(&h, &messages, &conversation, "after answer reset").await;
 
     // Nothing else admits work in the session: not a direct Run, and not a
     // Project request through the runs API, for its Project or another.
@@ -322,7 +430,9 @@ async fn a_project_bound_studio_session_works_through_the_projects_main() {
             "next": next,
             "stopped": stopped,
             "afterStop": after_stop,
+            "afterFailure": after_failure,
             "afterReset": after_reset,
+            "afterAnswerReset": after_answer_reset,
         }),
     );
     h.stop().await;
