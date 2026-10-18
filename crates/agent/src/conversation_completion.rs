@@ -104,7 +104,20 @@ impl ConversationManager {
                 stored.push(message.clone());
             }
         }
-        if matches!(turn.transcript, TranscriptPolicy::Preserve { .. }) {
+        // A reset during the turn deleted the history the summary describes.
+        let reset = !turn.opening_ids.is_empty()
+            && {
+                let placeholders = vec!["?"; turn.opening_ids.len()].join(",");
+                let query = format!(
+                "SELECT NOT EXISTS (SELECT 1 FROM messages WHERE conversation_id=? AND id IN ({placeholders}))"
+            );
+                let mut query = sqlx::query_scalar::<_, bool>(&query).bind(conversation_id);
+                for id in turn.opening_ids {
+                    query = query.bind(id);
+                }
+                query.fetch_one(&mut *tx).await?
+            };
+        if matches!(turn.transcript, TranscriptPolicy::Preserve { .. }) && !reset {
             if let Some((index, summary)) = summary {
                 if let Some(start) = turn.messages.iter().skip(index + 2).find(|message| {
                     message.role != Role::System && message.is_ephemeral != Some(true)
