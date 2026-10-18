@@ -763,11 +763,13 @@ pub fn mentions_number(text: &str, number: i64) -> bool {
         .iter()
         .enumerate()
         .filter(|&(i, c)| {
+            // A thousands separator sits between digits and before exactly three
+            // more, so "13,833" joins while the decimal point in "13833.0" splits.
             let separator = matches!(c, ',' | '.' | ' ' | '\u{a0}');
-            let between_digits = i > 0
-                && chars[i - 1].is_ascii_digit()
-                && chars.get(i + 1).is_some_and(char::is_ascii_digit);
-            !(separator && between_digits)
+            let group = (1..=3).all(|n| chars.get(i + n).is_some_and(char::is_ascii_digit))
+                && !chars.get(i + 4).is_some_and(char::is_ascii_digit);
+            let thousands = i > 0 && chars[i - 1].is_ascii_digit() && group;
+            !(separator && thousands)
         })
         .map(|(_, c)| *c)
         .collect();
@@ -779,4 +781,20 @@ pub fn mentions_number(text: &str, number: i64) -> bool {
 /// A short random word for a trial, so its answers cannot come from an earlier one.
 pub fn token() -> String {
     uuid::Uuid::new_v4().simple().to_string()[..6].to_owned()
+}
+
+#[test]
+fn mentions_number_reads_separators_and_decimals() {
+    for text in [
+        "13833",
+        "13,833",
+        "13 833",
+        "13833.0",
+        "total: 13833.00 USD",
+    ] {
+        assert!(mentions_number(text, 13833), "{text}");
+    }
+    for text in ["138330", "1383", "13,8330"] {
+        assert!(!mentions_number(text, 13833), "{text}");
+    }
 }
