@@ -13,7 +13,8 @@
 //! - a newer instruction on the same attribute leaves the older one active;
 //! - Jev judging an older instruction after a newer one, or after the user edited the pin,
 //!   lets the older win the key;
-//! - a pin from a Project follow-up is timed after the follow-up was stored, not when sent;
+//! - a pin from a Project follow-up is timed after the user sent it, so it takes the key from
+//!   a pin the user set in the Project meanwhile;
 //! - a manual pin is timed when Jev named its attribute, so it takes the key from a pin the
 //!   user sent after it;
 //! - Jev judging an older instruction after the user removed the newer one brings the
@@ -298,17 +299,7 @@ async fn explicit_instructions_in_follow_ups_become_pins_in_their_scope() {
         pins(api, "scope=global").await,
         [pin(english, "response language", None)]
     );
-    // The pin counts as given when the user sent the follow-up.
     let db = open_db(home.path()).await;
-    let (given, sent): (String, String) = sqlx::query_as(
-        "SELECT p.instructed_at, m.created_at FROM pinned_instructions p \
-         JOIN messages m ON m.id = p.source_message_id WHERE p.text=?1",
-    )
-    .bind(tabs)
-    .fetch_one(&db)
-    .await
-    .expect("the Project pin and its message");
-    assert_eq!(given, sent, "the pin is not timed by its follow-up");
 
     // Jev names the older instruction's attribute after the newer one is pinned: the newer
     // keeps the key and the older is kept as history, already superseded.
@@ -341,6 +332,26 @@ async fn explicit_instructions_in_follow_ups_become_pins_in_their_scope() {
     assert_eq!(
         pins(api, "scope=global").await,
         [pin(latest, "response language", None)]
+    );
+
+    // A Project pin counts as given when the user sent the follow-up: one the user set in
+    // the Project while Jev named the follow-up's attribute is newer and keeps the key.
+    let slow_tabs = "FROM NOW ON indent with tabs in every file here, SLOWLY.";
+    let spaces = "Indent with two spaces in this repo.";
+    follow_up(&env, slow_tabs, Some(&project)).await;
+    api.post(
+        "/api/pinned-instructions",
+        json!({"text": spaces, "projectId": project, "attribute": "code indentation"}),
+    )
+    .await;
+    env.slow.add_permits(1);
+    assert!(
+        superseded(slow_tabs).await,
+        "the older Project instruction took the key"
+    );
+    assert_eq!(
+        pins(api, &format!("projectId={project}")).await,
+        [pin(spaces, "code indentation", Some(&project))]
     );
 
     // The user's own edit counts as given when it is made: a judgment of an earlier
