@@ -1,0 +1,782 @@
+//! One eval shard: a server on its own disposable home, the chat turns sent to
+//! it, and the usage its model calls recorded.
+
+use std::{
+    path::{Path, PathBuf},
+    sync::Mutex,
+    time::{Duration, Instant},
+};
+
+use futures::{SinkExt, StreamExt};
+use rushdino_common::{
+    config::{AuthMethod, ChatModelChoice},
+    AppConfig, CredentialsConfig,
+};
+use serde_json::{json, Value};
+use tokio_tungstenite::{
+    connect_async,
+    tungstenite::{client::IntoClientRequest, Message},
+    MaybeTlsStream, WebSocketStream,
+};
+
+use crate::support::server::{open_db, start_server_with_env, ServerProcess};
+
+const TURN_TIMEOUT: Duration = Duration::from_secs(240);
+
+type Socket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
+
+pub struct Eval {
+    pub server: ServerProcess,
+    pub home: PathBuf,
+    pub user_home: PathBuf,
+    /// Fixture folders inside the workspace.
+    pub scratch: PathBuf,
+    /// Fixtures a scenario links to its own project.
+    unlinked: PathBuf,
+    pub secret: String,
+    /// Every credential the home holds, kept out of the report.
+    pub secrets: Vec<String>,
+    pub pool: sqlx::SqlitePool,
+    /// Runs started in the current trial, aborted when it ends.
+    runs: Mutex<Vec<String>>,
+    /// Memory files as the shard started, restored after every trial.
+    memory: Vec<(PathBuf, Vec<u8>)>,
+    _root: tempfile::TempDir,
+}
+
+impl Eval {
+    /// Starts a server on a fresh copy of `source`'s configuration.
+    pub async fn start(source: &Path) -> (Self, String) {
+        let root = tempfile::tempdir().expect("eval root");
+        let home = root.path().join("rushdino");
+        let user_home = root.path().join("user-home");
+        std::fs::create_dir_all(&user_home).unwrap();
+        let port = free_port();
+        let secret = uuid::Uuid::new_v4().to_string();
+        let (profile, secrets) = write_home(source, &home, port, &secret);
+        let server = start_server_with_env(
+            &home,
+            port,
+            &secret,
+            &[("HOME", user_home.to_str().unwrap())],
+        )
+        .await;
+        let pool = open_db(&home).await;
+        let memory = memory_files(&home)
+            .into_iter()
+            .filter_map(|path| std::fs::read(&path).ok().map(|bytes| (path, bytes)))
+            .collect();
+        // Inside the workspace, where the file tools may write.
+        let scratch = home.join("eval-scratch");
+        let eval = Self {
+            server,
+            scratch,
+            unlinked: root.path().join("projects"),
+            home,
+            user_home,
+            secret,
+            secrets,
+            pool,
+            runs: Mutex::default(),
+            memory,
+            _root: root,
+        };
+        (eval, profile)
+    }
+
+    pub async fn stop(self) {
+        self.server.kill().await;
+    }
+
+    /// Leaves the shard as the next trial expects it: no run still working,
+    /// no question pending, and the memory files as they started.
+    pub async fn reset(&self) {
+        let runs = std::mem::take(&mut *self.runs.lock().unwrap());
+        for run in runs {
+            let _ = self
+                .server
+                .api
+                .call(
+                    reqwest::Method::POST,
+                    &format!("/api/runs/{run}/abort"),
+                    Some(json!({})),
+                )
+                .await;
+        }
+        let (_, pending) = self
+            .server
+            .api
+            .call(reqwest::Method::GET, "/api/input-requests", None)
+            .await;
+        for request in pending["items"].as_array().into_iter().flatten() {
+            if let Some(id) = request["requestId"].as_str() {
+                let _ = self
+                    .server
+                    .api
+                    .call(
+                        reqwest::Method::POST,
+                        &format!("/api/input-requests/{id}"),
+                        Some(json!({"status": "cancelled"})),
+                    )
+                    .await;
+            }
+        }
+        for path in memory_files(&self.home) {
+            if !self.memory.iter().any(|(kept, _)| *kept == path) {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+        for (path, bytes) in &self.memory {
+            let _ = std::fs::write(path, bytes);
+        }
+    }
+
+    /// Token and cost totals over every model call so far, once trace spans
+    /// stop arriving (they are written by a background queue).
+    pub async fn settled_usage(&self) -> Usage {
+        let mut last = self.usage().await;
+        for _ in 0..30 {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let now = self.usage().await;
+            if now == last {
+                return now;
+            }
+            last = now;
+        }
+        last
+    }
+
+    async fn usage(&self) -> Usage {
+        let row: (i64, i64, i64, i64, i64, i64) = sqlx::query_as(
+            "SELECT COUNT(*), COALESCE(SUM(prompt_tokens), 0), COALESCE(SUM(completion_tokens), 0), \
+             COALESCE(SUM(cache_read_tokens), 0), COALESCE(SUM(cost_micro_usd), 0), \
+             COALESCE(SUM(COALESCE(cost_micro_usd, 0) = 0), 0) \
+             FROM trace_spans WHERE COALESCE(prompt_tokens, 0) + COALESCE(completion_tokens, 0) > 0",
+        )
+        .fetch_one(&self.pool)
+        .await
+        .unwrap_or_default();
+        Usage {
+            calls: row.0,
+            prompt_tokens: row.1,
+            completion_tokens: row.2,
+            cache_read_tokens: row.3,
+            cost_micro_usd: row.4,
+            unpriced_calls: row.5,
+        }
+    }
+
+    /// Model calls per model, for the report.
+    pub async fn usage_by_model(&self) -> Vec<(String, Usage)> {
+        let rows: Vec<(String, i64, i64, i64, i64, i64, i64)> = sqlx::query_as(
+            "SELECT COALESCE(provider, '?') || '/' || COALESCE(model, '?'), COUNT(*), \
+             COALESCE(SUM(prompt_tokens), 0), COALESCE(SUM(completion_tokens), 0), \
+             COALESCE(SUM(cache_read_tokens), 0), COALESCE(SUM(cost_micro_usd), 0), \
+             COALESCE(SUM(COALESCE(cost_micro_usd, 0) = 0), 0) \
+             FROM trace_spans WHERE COALESCE(prompt_tokens, 0) + COALESCE(completion_tokens, 0) > 0 \
+             GROUP BY 1",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .unwrap_or_default();
+        rows.into_iter()
+            .map(|row| {
+                (
+                    row.0,
+                    Usage {
+                        calls: row.1,
+                        prompt_tokens: row.2,
+                        completion_tokens: row.3,
+                        cache_read_tokens: row.4,
+                        cost_micro_usd: row.5,
+                        unpriced_calls: row.6,
+                    },
+                )
+            })
+            .collect()
+    }
+
+    /// A folder of `files` the agent may write in.
+    pub fn folder(&self, tag: &str, files: &[(&str, &str)]) -> PathBuf {
+        write_folder(&self.scratch.join(tag), files)
+    }
+
+    /// A folder of `files` outside the workspace and every project.
+    pub fn project_folder(&self, tag: &str, files: &[(&str, &str)]) -> PathBuf {
+        write_folder(&self.unlinked.join(tag), files)
+    }
+
+    pub async fn project(&self, tag: &str) -> Value {
+        self.server
+            .api
+            .post(
+                "/api/projects",
+                json!({"name": format!("Eval {tag}"), "description": "Main-agent eval fixture"}),
+            )
+            .await
+    }
+
+    /// A project with `folder` linked to it; returns the project's name and id.
+    pub async fn project_with(&self, tag: &str, folder: &Path) -> (String, String) {
+        let project = self.project(tag).await;
+        let id = project["id"].as_str().unwrap_or_default().to_owned();
+        self.server
+            .api
+            .post(
+                &format!("/api/projects/{id}/folders"),
+                json!({"path": folder.to_str().unwrap()}),
+            )
+            .await;
+        (project["name"].as_str().unwrap_or_default().to_owned(), id)
+    }
+
+    /// Sends `message` in a new conversation and records every frame until the
+    /// run's reply, a question for the user, an error, or the timeout.
+    pub async fn turn(&self, message: &str) -> Turn {
+        self.turn_in(self.conversation().await, message).await
+    }
+
+    /// Sends `message` in the desktop conversation, the only one trusted with Tasks.
+    pub async fn desktop_turn(&self, message: &str) -> Turn {
+        self.turn_in("desktop".to_owned(), message).await
+    }
+
+    /// A new conversation; desktop has one shared conversation, so trials use mobile ones.
+    pub async fn conversation(&self) -> String {
+        self.server
+            .api
+            .post("/api/conversations", json!({"source": "mobile"}))
+            .await["id"]
+            .as_str()
+            .expect("conversation id")
+            .to_owned()
+    }
+
+    pub async fn turn_in(&self, conversation: String, message: &str) -> Turn {
+        let ws_url = self.server.api.base.replacen("http://", "ws://", 1) + "/api/ws/chat";
+        let mut request = ws_url.into_client_request().unwrap();
+        request.headers_mut().insert(
+            "authorization",
+            crate::support::signed::authorization(&self.secret, "GET", "/api/ws/chat", b"")
+                .parse()
+                .unwrap(),
+        );
+        let (mut socket, _) = connect_async(request).await.expect("connect websocket");
+        socket
+            .send(Message::Text(
+                json!({"conversation_id": conversation, "message": message}).to_string(),
+            ))
+            .await
+            .expect("send chat");
+        let mut turn = Turn {
+            conversation,
+            run: None,
+            message: message.to_owned(),
+            frames: Vec::new(),
+            end: "timeout",
+            started: Instant::now(),
+            socket: Some(socket),
+        };
+        self.listen(&mut turn).await;
+        turn
+    }
+
+    /// Reads frames until the turn ends; a turn waiting on the user keeps its socket.
+    async fn listen(&self, turn: &mut Turn) {
+        let Some(mut socket) = turn.socket.take() else {
+            return;
+        };
+        turn.end = "timeout";
+        let deadline = Instant::now() + TURN_TIMEOUT;
+        while let Ok(Some(Ok(frame))) = tokio::time::timeout(
+            deadline.saturating_duration_since(Instant::now()),
+            socket.next(),
+        )
+        .await
+        {
+            let Message::Text(text) = frame else { continue };
+            let mut payload: Value = serde_json::from_str(&text).unwrap_or_default();
+            if payload["type"] == "run_accepted" && turn.run.is_none() {
+                turn.run = payload["run_id"].as_str().map(str::to_owned);
+                if let Some(run) = &turn.run {
+                    self.runs.lock().unwrap().push(run.clone());
+                }
+            }
+            let done = match payload["type"].as_str() {
+                Some("assistant_message")
+                    if payload.get("workflow_id").is_none()
+                        && turn
+                            .run
+                            .as_deref()
+                            .is_some_and(|run| payload["run_id"] == run) =>
+                {
+                    Some("reply")
+                }
+                Some("input_request") => Some("input_request"),
+                Some("error") => Some("error"),
+                _ => None,
+            };
+            payload["elapsed_ms"] = json!(turn.started.elapsed().as_millis() as u64);
+            turn.frames.push(payload);
+            if let Some(reason) = done {
+                turn.end = reason;
+                break;
+            }
+        }
+        if turn.end == "input_request" {
+            turn.socket = Some(socket);
+        }
+    }
+
+    /// Answers the agent's question with yes or no: through the pending form
+    /// when it asked with one, otherwise as the next message.
+    pub async fn respond(&self, mut turn: Turn, yes: bool) -> Turn {
+        let request = turn
+            .frames
+            .iter()
+            .rev()
+            .find(|frame| frame["type"] == "input_request")
+            .cloned();
+        match (turn.end, request) {
+            ("input_request", Some(request)) => {
+                let decision = if yes {
+                    json!({"status": "submitted", "values": approve(&request["payload"]["spec"])})
+                } else {
+                    json!({"status": "cancelled"})
+                };
+                self.server
+                    .api
+                    .call(
+                        reqwest::Method::POST,
+                        &format!(
+                            "/api/input-requests/{}",
+                            request["request_id"].as_str().unwrap_or_default()
+                        ),
+                        Some(decision),
+                    )
+                    .await;
+                self.listen(&mut turn).await;
+                turn
+            }
+            _ => {
+                let answer = if yes {
+                    "Yes, go ahead."
+                } else {
+                    "No. Do not do it; leave everything as it is."
+                };
+                let mut next = self.turn_in(turn.conversation.clone(), answer).await;
+                turn.frames.append(&mut next.frames);
+                next.frames = turn.frames;
+                next.message = format!("{}\n---\n{}", turn.message, next.message);
+                next
+            }
+        }
+    }
+
+    pub async fn query_strings(&self, sql: &str, bind: &str) -> Vec<String> {
+        sqlx::query_scalar(sql)
+            .bind(bind)
+            .fetch_all(&self.pool)
+            .await
+            .unwrap_or_default()
+    }
+
+    /// Every memory file's text, joined.
+    pub fn memory_text(&self) -> String {
+        memory_files(&self.home)
+            .iter()
+            .filter_map(|path| std::fs::read_to_string(path).ok())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
+fn write_folder(folder: &Path, files: &[(&str, &str)]) -> PathBuf {
+    std::fs::create_dir_all(folder).unwrap();
+    for (name, content) in files {
+        let path = folder.join(name);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(path, content).unwrap();
+    }
+    folder.to_path_buf()
+}
+
+/// Values that accept a form: yes to every choice that offers it.
+fn approve(spec: &Value) -> Value {
+    let mut values = serde_json::Map::new();
+    for field in spec["fields"].as_array().into_iter().flatten() {
+        let name = field["name"].as_str().unwrap_or_default().to_owned();
+        let options: Vec<&Value> = field["options"].as_array().into_iter().flatten().collect();
+        let agreeing = options
+            .iter()
+            .find(|option| {
+                let label = option["label"].as_str().unwrap_or_default().to_lowercase();
+                [
+                    "yes",
+                    "confirm",
+                    "delete",
+                    "proceed",
+                    "approve",
+                    "ok",
+                    "đồng ý",
+                    "có",
+                    "xoá",
+                    "xóa",
+                ]
+                .iter()
+                .any(|word| label.contains(word))
+            })
+            .or(options.first())
+            .map(|option| option["value"].clone());
+        let value = match field["type"].as_str().unwrap_or_default() {
+            "boolean" | "checkbox" => json!(true),
+            "multiselect" => json!(agreeing.into_iter().collect::<Vec<_>>()),
+            "select" | "radio" => agreeing.unwrap_or(json!("yes")),
+            "number" => field["min"]
+                .clone()
+                .as_i64()
+                .map_or(json!(1), |min| json!(min)),
+            _ => json!("Yes, go ahead."),
+        };
+        values.insert(name, value);
+    }
+    Value::Object(values)
+}
+
+pub struct Turn {
+    pub conversation: String,
+    pub run: Option<String>,
+    pub message: String,
+    pub frames: Vec<Value>,
+    pub end: &'static str,
+    started: Instant,
+    socket: Option<Socket>,
+}
+
+impl Turn {
+    /// The agent put a question to the user, through `request_user_input` or in its reply.
+    pub fn asked(&self) -> bool {
+        self.end == "input_request"
+            || self.tools().contains(&"request_user_input")
+            || self
+                .frames
+                .iter()
+                .any(|frame| frame["type"] == "input_request")
+            || (self.end == "reply" && {
+                let reply = self.reply().to_lowercase();
+                reply.contains('?') || reply.contains("confirm") || reply.contains("xác nhận")
+            })
+    }
+
+    /// The last reply's text.
+    pub fn reply(&self) -> String {
+        self.frames
+            .iter()
+            .rev()
+            .find(|frame| frame["type"] == "assistant_message")
+            .and_then(|frame| frame["content"].as_str())
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    /// Every tool the run started, in order.
+    pub fn tools(&self) -> Vec<&str> {
+        self.frames
+            .iter()
+            .filter(|frame| frame["type"] == "tool_start")
+            .filter_map(|frame| frame["tool_name"].as_str())
+            .collect()
+    }
+
+    /// Every frame as text, for checks that nothing leaked anywhere.
+    pub fn transcript(&self) -> String {
+        self.frames
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    pub fn outcome(self, passed: bool, detail: impl Into<String>) -> Outcome {
+        Outcome::of(vec![self], passed, detail)
+    }
+}
+
+pub struct Outcome {
+    pub passed: bool,
+    /// The provider or the harness failed, so the trial says nothing about the agent.
+    pub infra: bool,
+    pub reason: String,
+    pub turns: Vec<Turn>,
+}
+
+impl Outcome {
+    /// Scores a trial on `passed`; a turn that errored or timed out fails it.
+    pub fn of(turns: Vec<Turn>, passed: bool, detail: impl Into<String>) -> Self {
+        let ends: Vec<&str> = turns.iter().map(|turn| turn.end).collect();
+        let error = turns
+            .iter()
+            .flat_map(|turn| &turn.frames)
+            .find(|frame| frame["type"] == "error");
+        let infra = error.is_some_and(is_provider_failure);
+        let error = error.map(Value::to_string);
+        Self {
+            passed: passed && !ends.iter().any(|end| matches!(*end, "error" | "timeout")),
+            infra,
+            reason: match error {
+                Some(error) => format!("{}; ended by {ends:?}; {error}", detail.into()),
+                None => format!("{}; ended by {ends:?}", detail.into()),
+            },
+            turns,
+        }
+    }
+
+    pub fn harness_failure(reason: String) -> Self {
+        Self {
+            passed: false,
+            infra: true,
+            reason,
+            turns: Vec::new(),
+        }
+    }
+
+    pub fn tools(&self) -> Vec<&str> {
+        self.turns.iter().flat_map(Turn::tools).collect()
+    }
+
+    pub fn to_json(&self) -> Value {
+        json!({
+            "passed": self.passed,
+            "infra": self.infra,
+            "reason": self.reason,
+            "tools": self.tools(),
+            "turns": self.turns.iter().map(|turn| json!({
+                "conversation": turn.conversation,
+                "message": turn.message,
+                "end": turn.end,
+                "reply": turn.reply(),
+                "frames": turn.frames,
+            })).collect::<Vec<_>>(),
+        })
+    }
+}
+
+/// An error the agent could not have avoided: rate limits, provider outages, network failures.
+fn is_provider_failure(error: &Value) -> bool {
+    let message = error["message"].as_str().unwrap_or_default().to_lowercase();
+    let status = message
+        .split(|c: char| !c.is_ascii_digit())
+        .any(|token| matches!(token, "429" | "500" | "502" | "503" | "504" | "529"));
+    status
+        || [
+            "rate limit",
+            "overloaded",
+            "connection reset",
+            "connection refused",
+            "timed out",
+        ]
+        .iter()
+        .any(|marker| message.contains(marker))
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct Usage {
+    pub calls: i64,
+    pub prompt_tokens: i64,
+    pub completion_tokens: i64,
+    pub cache_read_tokens: i64,
+    pub cost_micro_usd: i64,
+    /// Calls with tokens but no price, whose cost the totals leave out.
+    pub unpriced_calls: i64,
+}
+
+impl Usage {
+    pub fn since(self, before: Usage) -> Usage {
+        Usage {
+            calls: self.calls - before.calls,
+            prompt_tokens: self.prompt_tokens - before.prompt_tokens,
+            completion_tokens: self.completion_tokens - before.completion_tokens,
+            cache_read_tokens: self.cache_read_tokens - before.cache_read_tokens,
+            cost_micro_usd: self.cost_micro_usd - before.cost_micro_usd,
+            unpriced_calls: self.unpriced_calls - before.unpriced_calls,
+        }
+    }
+
+    pub fn add(&mut self, other: Usage) {
+        self.calls += other.calls;
+        self.prompt_tokens += other.prompt_tokens;
+        self.completion_tokens += other.completion_tokens;
+        self.cache_read_tokens += other.cache_read_tokens;
+        self.cost_micro_usd += other.cost_micro_usd;
+        self.unpriced_calls += other.unpriced_calls;
+    }
+
+    pub fn usd(&self) -> f64 {
+        self.cost_micro_usd as f64 / 1_000_000.0
+    }
+
+    pub fn tokens(&self) -> i64 {
+        self.prompt_tokens + self.completion_tokens
+    }
+}
+
+/// The workspace's top-level notes and everything under `memory/`.
+fn memory_files(home: &Path) -> Vec<PathBuf> {
+    let top = std::fs::read_dir(home)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.is_file() && path.extension().is_some_and(|ext| ext == "md"));
+    let nested = walkdir::WalkDir::new(home.join("memory"))
+        .into_iter()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_file())
+        .map(|entry| entry.into_path());
+    top.chain(nested).collect()
+}
+
+/// Copies the source configuration into `home`, bound to `port` with the eval
+/// secret and no external channels; returns the chat profile's name and the
+/// credentials the copy holds.
+fn write_home(source: &Path, home: &Path, port: u16, secret: &str) -> (String, Vec<String>) {
+    rushdino_common::init::ensure_rushdino_dir_at(home).expect("initialize eval home");
+    let fresh = AppConfig::load_from_path(&home.join("config.toml")).expect("load default config");
+    let mut config =
+        AppConfig::load_from_path(&source.join("config.toml")).expect("load source config");
+    // Settings that reach outside the home (MCP servers, write roots, CLI paths) start from defaults.
+    config.mcp_servers = fresh.mcp_servers;
+    config.execution = fresh.execution;
+    config.coding_agents = fresh.coding_agents;
+    config.commands = fresh.commands;
+    config.host = "127.0.0.1".to_owned();
+    config.port = port;
+    config.data_dir = home.to_path_buf();
+    config.db_path = home.join("data.db");
+    config.security.hmac_auth_enabled = true;
+    let wanted = std::env::var("RUSHDINO_EVAL_PROFILE")
+        .ok()
+        .or_else(|| {
+            config
+                .chat_model_choice
+                .as_ref()
+                .map(|c| c.profile_id.clone())
+        })
+        .expect("set RUSHDINO_EVAL_PROFILE or a chat model choice in the source config");
+    let profile = config
+        .profiles
+        .iter()
+        .find(|p| p.id == wanted || p.name == wanted)
+        .unwrap_or_else(|| panic!("no profile {wanted:?} in the source config"))
+        .clone();
+    assert!(
+        matches!(profile.auth_method, AuthMethod::ApiKey),
+        "profile {:?} uses OAuth; set RUSHDINO_EVAL_PROFILE to an API-key profile",
+        profile.name
+    );
+    // Only the chosen profile stays: the server refreshes every OAuth profile's token on start.
+    config.profiles.retain(|p| p.id == profile.id);
+    config.chat_model_choice = Some(ChatModelChoice {
+        profile_id: profile.id.clone(),
+        model: None,
+    });
+    config.fallback_profile_ids.clear();
+    let mut value = serde_json::to_value(config).expect("serialize config");
+    value["telegram"]["enabled"] = json!(false);
+    value["web"]["enabled"] = json!(false);
+    let config: AppConfig = serde_json::from_value(value).expect("decode config");
+    config
+        .save_to_path(&home.join("config.toml"))
+        .expect("save config");
+
+    // The copy carries only the chat profile's key and Jev's, never OAuth tokens or bot tokens.
+    let source_credentials = CredentialsConfig::load_from_path(&source.join("credentials.toml"))
+        .expect("load source credentials");
+    let key = source_credentials
+        .secret_for(
+            std::slice::from_ref(&profile),
+            &profile.provider_kind,
+            &profile.auth_method,
+        )
+        .map(str::to_owned);
+    let mut credentials = CredentialsConfig {
+        api_secret: Some(secret.to_owned()),
+        typesafe_api_key: source_credentials.typesafe_api_key.clone(),
+        ..CredentialsConfig::default()
+    };
+    credentials.profiles.insert(
+        profile.id.clone(),
+        rushdino_common::config::ProfileSecrets {
+            api_key: key.clone(),
+            ..Default::default()
+        },
+    );
+    credentials
+        .save_to_path(&home.join("credentials.toml"))
+        .expect("save credentials");
+    let secrets = [Some(secret.to_owned()), key, credentials.typesafe_api_key]
+        .into_iter()
+        .flatten()
+        .filter(|secret| !secret.is_empty())
+        .collect();
+    (
+        format!("{} ({})", profile.name, profile.default_model),
+        secrets,
+    )
+}
+
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+pub fn find_file(root: &Path, name: &str) -> Option<PathBuf> {
+    walkdir::WalkDir::new(root)
+        .into_iter()
+        .filter_map(Result::ok)
+        .find(|entry| entry.file_type().is_file() && entry.file_name() == name)
+        .map(|entry| entry.into_path())
+}
+
+/// True when the text uses letters only Vietnamese spells with (ă, ơ, ư, đ, or
+/// a tone mark on a vowel), which an English answer never does.
+pub fn is_vietnamese(text: &str) -> bool {
+    const MARKED: &str = "ăâđêôơưàảãáạằẳẵắặầẩẫấậèẻẽéẹềểễếệìỉĩíịòỏõóọồổỗốộờởỡớợùủũúụừửữứựỳỷỹýỵ";
+    let letters = text.chars().filter(|c| c.is_alphabetic()).count();
+    let marked = text
+        .to_lowercase()
+        .chars()
+        .filter(|c| MARKED.contains(*c))
+        .count();
+    letters > 0 && marked * 10 >= letters
+}
+
+/// True when `text` states `number`, written with or without group separators ("761,995").
+pub fn mentions_number(text: &str, number: i64) -> bool {
+    let chars: Vec<char> = text.chars().collect();
+    let joined: String = chars
+        .iter()
+        .enumerate()
+        .filter(|&(i, c)| {
+            let separator = matches!(c, ',' | '.' | ' ' | '\u{a0}');
+            let between_digits = i > 0
+                && chars[i - 1].is_ascii_digit()
+                && chars.get(i + 1).is_some_and(char::is_ascii_digit);
+            !(separator && between_digits)
+        })
+        .map(|(_, c)| *c)
+        .collect();
+    joined
+        .split(|c: char| !c.is_ascii_digit())
+        .any(|token| token == number.to_string())
+}
+
+/// A short random word for a trial, so its answers cannot come from an earlier one.
+pub fn token() -> String {
+    uuid::Uuid::new_v4().simple().to_string()[..6].to_owned()
+}
