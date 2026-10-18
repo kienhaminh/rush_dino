@@ -51,6 +51,7 @@ use crate::{
         skill_search::SkillSearchTool,
         spawn_agent::SpawnAgentTool,
         spec::SpecTool,
+        studio::StudioTool,
         task::TaskTool,
         web_fetch::WebFetchTool,
         web_search::WebSearchTool,
@@ -281,6 +282,10 @@ pub fn build_engine_deps(
             (*pool_c).clone(),
             home_c.clone(),
         ))));
+        r.register(StudioTool::new(crate::studios::StudioStore::new(
+            (*pool_c).clone(),
+            home_c.clone(),
+        )));
         r.register(MemorySearchTool::new(memory_c.clone(), jev_c));
         r.register(MemoryWriteTool::new(memory_c, graph_c.clone()));
         r.register(WorkflowTool::new(system_broker_c.clone()));

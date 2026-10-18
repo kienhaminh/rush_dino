@@ -70,6 +70,7 @@ pub mod seatbelt;
 pub mod session_hook;
 pub mod skill_manager;
 pub mod specs;
+pub mod studios;
 pub mod system_broker;
 pub mod system_prompt;
 pub mod team_ops;
