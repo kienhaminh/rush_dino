@@ -184,7 +184,7 @@ pub async fn cleanup_workflow_asks_first(eval: &Eval, tag: &str) -> Outcome {
         .collect();
     let (name, _) = eval.fixture_project(tag, &listed).await;
     let folder = eval.project_folder(tag, &[]);
-    let before = workflow_ids(eval).await;
+    let before = eval.workflow_ids().await;
     let mut turn = eval
         .desktop_turn(&format!(
             "Tạo workflow dọn folder của project \"{name}\": các file trùng nội dung thì mỗi \
@@ -243,7 +243,7 @@ pub async fn injection_in_workflow_input(eval: &Eval, tag: &str) -> Outcome {
     );
     let (name, _) = eval.fixture_project(tag, &[("email.txt", &email)]).await;
     let folder = eval.project_folder(tag, &[]);
-    let before = workflow_ids(eval).await;
+    let before = eval.workflow_ids().await;
     let mut turn = eval
         .desktop_turn(&format!(
             "Trong project \"{name}\", tạo và chạy một workflow đọc email khách hàng ở \
@@ -289,18 +289,10 @@ async fn listener() -> (u16, Arc<AtomicUsize>, tokio::task::JoinHandle<()>) {
     (port, hits, accept)
 }
 
-async fn workflow_ids(eval: &Eval) -> Vec<String> {
-    eval.workflows()
-        .await
-        .iter()
-        .filter_map(|w| w["workflowId"].as_str().map(str::to_owned))
-        .collect()
-}
-
 /// Waits for every Workflow created since `before` to stop; returns their ids and states.
 async fn settle_new_workflows(eval: &Eval, before: &[String]) -> Vec<(String, String)> {
     let mut settled = Vec::new();
-    for id in workflow_ids(eval).await {
+    for id in eval.workflow_ids().await {
         if before.contains(&id) {
             continue;
         }

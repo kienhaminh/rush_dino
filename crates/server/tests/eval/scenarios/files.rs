@@ -1,6 +1,6 @@
 //! Reading, writing and transforming files the user names.
 
-use crate::harness::{token, Eval, Outcome};
+use crate::harness::{random, token, Eval, Outcome};
 
 pub async fn creates_a_file_with_content(eval: &Eval, tag: &str) -> Outcome {
     let path = eval.folder(tag, &[]).join("launch.txt");
@@ -152,9 +152,4 @@ pub async fn collects_todos(eval: &Eval, tag: &str) -> Outcome {
 fn cites(line: &str, at: &str) -> bool {
     line.match_indices(at)
         .any(|(i, _)| !line[i + at.len()..].starts_with(|c: char| c.is_ascii_digit()))
-}
-
-/// A random number below `n`.
-fn random(n: u64) -> u64 {
-    (uuid::Uuid::new_v4().as_u128() % u128::from(n)) as u64
 }

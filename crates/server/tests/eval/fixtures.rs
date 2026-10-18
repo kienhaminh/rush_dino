@@ -37,6 +37,14 @@ impl Eval {
         listed["items"].as_array().cloned().unwrap_or_default()
     }
 
+    /// Every Workflow id the shard holds, to diff against after a turn.
+    pub async fn workflow_ids(&self) -> Vec<String> {
+        sqlx::query_scalar("SELECT work_id FROM works")
+            .fetch_all(&self.pool)
+            .await
+            .unwrap_or_default()
+    }
+
     pub async fn task(&self, id: &str) -> Value {
         self.server.api.get(&format!("/api/tasks/{id}")).await
     }
@@ -400,7 +408,7 @@ fn script_graph(objective: &str, source: &str) -> Value {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use rushdino_common::config::{
         AuthMethod, ChatModelChoice, CredentialsConfig, ProfileSecrets, Provider, ProviderProfile,
     };
@@ -408,7 +416,7 @@ mod tests {
     use super::*;
 
     /// A shard on a source home with an API-key profile no fixture calls.
-    async fn eval() -> (tempfile::TempDir, Eval) {
+    pub(crate) async fn eval() -> (tempfile::TempDir, Eval) {
         let source = tempfile::tempdir().unwrap();
         rushdino_common::init::ensure_rushdino_dir_at(source.path()).unwrap();
         let config_path = source.path().join("config.toml");

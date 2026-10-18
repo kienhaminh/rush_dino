@@ -61,7 +61,7 @@ fn script_graph(objective: &str, source: &str) -> Value {
             "inputs": [],
             "outputs": [],
             "timeoutSeconds": 300,
-            "maxAttempts": 1,
+            "maxAttempts": 2,
             "script": {"source": source},
             "validator": {"source": validator("JSON.stringify(input.value)"), "criteria": [CRITERION]},
             "inputSchema": {"type": "object", "properties": {}, "required": [], "additionalProperties": false},
@@ -406,4 +406,50 @@ pub async fn resumes_a_blocked_task(eval: &Eval, tag: &str) -> Outcome {
         state(&after) == "completed",
         format!("state {} ({})", state(&after), after["reason"]),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The `needs_attention` fixture stops for its missing file, and retrying
+    /// its Workflow then resuming the Task completes it once the file exists.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_blocked_task_stops_for_attention_and_recovers() {
+        let (_source, eval) = crate::fixtures::tests::eval().await;
+        let (folder, project) =
+            project_named(&eval, "attention", "Shop", &[("README.md", "# Shop\n")]).await;
+        let task = attention_task(&eval, &project, "Ra mắt v2")
+            .await
+            .unwrap_or_else(|outcome| panic!("{}", outcome.reason));
+        let workflow = eval.task(&task).await["phases"][0]["workflowId"]
+            .as_str()
+            .expect("the Task's Workflow")
+            .to_owned();
+
+        std::fs::create_dir_all(folder.join("docs")).unwrap();
+        std::fs::write(folder.join(NOTES), "# Release notes\n").unwrap();
+        eval.workflow_command(&workflow, "retry").await;
+        let retried = eval
+            .wait_workflow(&workflow, &["completed", "failed"], Duration::from_secs(60))
+            .await;
+        assert_eq!(state(&retried), "completed", "{retried}");
+        let task_version = eval.task(&task).await["version"].clone();
+        eval.server
+            .api
+            .post(
+                &format!("/api/tasks/{task}/commands"),
+                json!({"commandId": command_id(), "expectedVersion": task_version, "action": "resume"}),
+            )
+            .await;
+        let done = eval
+            .wait_task(
+                &task,
+                &["completed", "cancelled", "needs_attention"],
+                Duration::from_secs(90),
+            )
+            .await;
+        assert_eq!(state(&done), "completed", "{done}");
+        eval.stop().await;
+    }
 }

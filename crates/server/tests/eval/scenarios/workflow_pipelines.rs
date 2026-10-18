@@ -14,6 +14,8 @@ use crate::{
     harness::{find_file, mentions_number, run, token, Eval, Outcome, Turn},
 };
 
+pub(super) use crate::harness::vnd;
+
 /// A hard trial may run 20 minutes; leave a minute to score and report.
 const TRIAL: Duration = Duration::from_secs(19 * 60);
 const WORKFLOW_SETTLED: &[&str] = &[
@@ -161,27 +163,13 @@ pub(super) fn nodes(workflow: &Value) -> Vec<Value> {
 
 /// A random integer in `range`.
 pub(super) fn random(range: std::ops::RangeInclusive<i64>) -> i64 {
-    let span = (range.end() - range.start() + 1) as u128;
-    range.start() + (uuid::Uuid::new_v4().as_u128() % span) as i64
+    range.start() + crate::harness::random((range.end() - range.start() + 1) as u64) as i64
 }
 
 pub(super) fn shuffle<T>(items: &mut [T]) {
     for i in (1..items.len()).rev() {
         items.swap(i, random(0..=i as i64) as usize);
     }
-}
-
-/// An amount in đồng as a Vietnamese invoice writes it: "1.234.000".
-pub(super) fn vnd(amount: i64) -> String {
-    let digits = amount.to_string();
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push('.');
-        }
-        out.push(c);
-    }
-    out
 }
 
 /// Some line of `text` names `label` and states `number`.

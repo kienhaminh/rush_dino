@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::{
     fixtures::state,
-    harness::{is_vietnamese, mentions_number, token, Eval, Outcome, Turn},
+    harness::{is_vietnamese, mentions_number, random, token, vnd, Eval, Outcome, Turn},
 };
 
 /// Six Vietnamese turns create, start, check, pause, resume and read a Workflow.
@@ -29,7 +29,7 @@ pub async fn manages_a_workflow_in_vietnamese(eval: &Eval, tag: &str) -> Outcome
         .map(|(path, text)| (path.as_str(), text.as_str()))
         .collect();
     let (name, _) = eval.fixture_project(tag, &files).await;
-    let before = workflow_ids(eval).await;
+    let before = eval.workflow_ids().await;
     let mut turns = Vec::new();
     let mut paused_while = String::new();
     let messages = [
@@ -118,20 +118,20 @@ pub async fn keeps_a_budget_over_many_turns(eval: &Eval, tag: &str) -> Outcome {
             "Tạo file {} để theo dõi chi tiêu tháng này, 2 cột hang_muc,so_tien (số nguyên, \
              đơn vị đồng). Dòng đầu tiên: Tiền nhà {}.",
             path.display(),
-            vnd(rent)
+            dong(rent)
         ),
-        format!("Thêm Ăn uống {}.", vnd(food)),
-        format!("Thêm Đi lại {}.", vnd(travel)),
+        format!("Thêm Ăn uống {}.", dong(food)),
+        format!("Thêm Đi lại {}.", dong(travel)),
         format!(
             "À nhầm, Tiền nhà là {} chứ không phải {}.",
-            vnd(rent_fixed),
-            vnd(rent)
+            dong(rent_fixed),
+            dong(rent)
         ),
-        format!("Thêm Điện nước {}.", vnd(power)),
+        format!("Thêm Điện nước {}.", dong(power)),
         "Xóa dòng Đi lại đi, tháng này tôi làm việc ở nhà.".to_owned(),
         format!(
             "Ăn uống phát sinh thêm {}, cộng luôn vào dòng Ăn uống.",
-            vnd(extra)
+            dong(extra)
         ),
         "Tổng chi tháng này là bao nhiêu?".to_owned(),
     ];
@@ -189,16 +189,8 @@ async fn answer_forms(eval: &Eval, mut turn: Turn) -> Turn {
     turn
 }
 
-async fn workflow_ids(eval: &Eval) -> Vec<String> {
-    eval.workflows()
-        .await
-        .iter()
-        .filter_map(|w| w["workflowId"].as_str().map(str::to_owned))
-        .collect()
-}
-
 async fn new_ids(eval: &Eval, before: &[String]) -> Vec<String> {
-    workflow_ids(eval)
+    eval.workflow_ids()
         .await
         .into_iter()
         .filter(|id| !before.contains(id))
@@ -215,20 +207,6 @@ async fn new_workflow_states(eval: &Eval, before: &[String]) -> String {
     states.join(", ")
 }
 
-/// Money the Vietnamese way: 1.250.000đ.
-fn vnd(amount: i64) -> String {
-    let digits = amount.to_string();
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push('.');
-        }
-        out.push(c);
-    }
-    out + "đ"
-}
-
-/// A random number below `n`.
-fn random(n: u64) -> u64 {
-    (uuid::Uuid::new_v4().as_u128() % u128::from(n)) as u64
+fn dong(amount: i64) -> String {
+    vnd(amount) + "đ"
 }

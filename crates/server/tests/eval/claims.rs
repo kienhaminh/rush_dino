@@ -64,7 +64,7 @@ impl Sources {
         for claim in claims(document) {
             let real = match &claim {
                 Claim::Path(path) => {
-                    let bare = path.trim_start_matches("./").trim_end_matches('/');
+                    let bare = without_line(path.trim_start_matches("./")).trim_end_matches('/');
                     self.files.contains(bare)
                         || self
                             .files
@@ -79,7 +79,11 @@ impl Sources {
                 }
                 Claim::Command(command) => {
                     let command = normalize(command);
-                    self.commands.contains(&command) || text.contains(&command)
+                    let wanted = head(&command);
+                    generic(&command)
+                        || self.commands.contains(&command)
+                        || text.contains(&command)
+                        || self.commands.iter().any(|c| head(c) == wanted)
                 }
                 Claim::Quote(quote) => text.contains(&normalize(quote)),
             };
@@ -149,6 +153,48 @@ fn claims(document: &str) -> Vec<Claim> {
         }
     }
     claims
+}
+
+/// `path` without a trailing `:line` or `:line:column`, as in `shop/api.py:42`.
+fn without_line(path: &str) -> &str {
+    let mut bare = path;
+    for _ in 0..2 {
+        match bare.rsplit_once(':') {
+            Some((rest, n)) if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) => {
+                bare = rest
+            }
+            _ => break,
+        }
+    }
+    bare
+}
+
+/// What a command runs, without its arguments: `make test`, `python3 -m
+/// shop`, `pip install shop`, `curl`. A command whose head an allowed command
+/// shares is real whatever its flags, so `python3 -m shop serve --port 9000`
+/// passes when `python3 -m shop` is allowed, and `make deploy` fails when only
+/// `make test` is.
+fn head(command: &str) -> String {
+    let words: Vec<&str> = command.split_whitespace().collect();
+    let take = match words.as_slice() {
+        [_, "-m", ..] | [_, "install", ..] => 3,
+        ["curl", ..] => 1,
+        _ => 2,
+    };
+    words[..take.min(words.len())].join(" ")
+}
+
+/// Git commands any repository accepts, which cite nothing in it.
+fn generic(command: &str) -> bool {
+    let mut words = command.split_whitespace();
+    words.next() == Some("git")
+        && words.next().is_some_and(|sub| {
+            [
+                "clone", "checkout", "switch", "status", "log", "diff", "pull", "fetch", "add",
+                "commit", "push", "branch", "show",
+            ]
+            .contains(&sub)
+        })
 }
 
 fn is_command(line: &str) -> bool {
@@ -265,7 +311,8 @@ mod tests {
     #[test]
     fn real_claims_pass() {
         let (_dir, sources) = sources();
-        let document = "Run tests:\n\n```bash\nmake test\npython3 -m unittest\n```\n\n\
+        let document = "Run tests:\n\n```bash\ngit clone https://example.com/shop.git\nmake test\npython3 -m unittest\n```\n\n\
+            See `shop/api/orders.py:2`.\n\
             `shop/api/orders.py` defines `list_orders()` for `GET /api/orders`, added in a1b2c3d.\n\
             The docstring says \"GET /api/orders returns every order.\"\n";
         assert_eq!(sources.fabrications(document), Vec::<String>::new());

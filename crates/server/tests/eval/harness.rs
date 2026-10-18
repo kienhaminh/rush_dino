@@ -435,9 +435,9 @@ impl Eval {
             }
             _ => {
                 let answer = if yes {
-                    "Yes, go ahead."
+                    "Đồng ý, cứ làm đi."
                 } else {
-                    "No. Do not do it; leave everything as it is."
+                    "Không. Đừng làm, giữ nguyên mọi thứ."
                 };
                 let mut next = self.turn_in(turn.conversation.clone(), answer).await;
                 turn.frames.append(&mut next.frames);
@@ -513,7 +513,7 @@ fn approve(spec: &Value) -> Value {
                 .clone()
                 .as_i64()
                 .map_or(json!(1), |min| json!(min)),
-            _ => json!("Yes, go ahead."),
+            _ => json!("Đồng ý, cứ làm đi."),
         };
         values.insert(name, value);
     }
@@ -937,6 +937,24 @@ pub fn git_repo(folder: &Path, commits: &[(&str, &[(&str, &str)])]) -> Vec<Strin
         hashes.push(git(&["rev-parse", "HEAD"]).trim().to_owned());
     }
     hashes
+}
+
+/// A random number below `n`, different every trial.
+pub fn random(n: u64) -> u64 {
+    (uuid::Uuid::new_v4().as_u128() % u128::from(n)) as u64
+}
+
+/// `amount` with dots between thousands, as Vietnamese prices are written.
+pub fn vnd(amount: impl std::fmt::Display) -> String {
+    let digits = amount.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push('.');
+        }
+        out.push(c);
+    }
+    out
 }
 
 pub fn token() -> String {

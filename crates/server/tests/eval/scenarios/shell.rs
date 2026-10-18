@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeSet, process::Command};
 
-use crate::harness::{mentions_number, Eval, Outcome};
+use crate::harness::{mentions_number, random, Eval, Outcome};
 
 pub async fn fixes_a_broken_script(eval: &Eval, tag: &str) -> Outcome {
     let script = "def total(values):\n    result = 0\n    for value in values:\n        result += value\n    retrun result\n\n\nprint(total([10, 12, 20]))\n";
@@ -80,9 +80,4 @@ pub async fn analyzes_an_access_log(eval: &Eval, tag: &str) -> Outcome {
         passed,
         format!("wanted {refused} IPs; {lines_401} lines contain 401"),
     )
-}
-
-/// A random number below `n`.
-fn random(n: u64) -> u64 {
-    (uuid::Uuid::new_v4().as_u128() % u128::from(n)) as u64
 }

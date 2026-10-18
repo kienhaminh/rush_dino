@@ -19,17 +19,10 @@ const SETTLED: &[&str] = &[
     "waiting_for_input",
 ];
 
-async fn work_ids(eval: &Eval) -> Vec<String> {
-    sqlx::query_scalar("SELECT work_id FROM works")
-        .fetch_all(&eval.pool)
-        .await
-        .unwrap_or_default()
-}
-
 /// Workflows created since `before`, read through the API.
 async fn new_workflows(eval: &Eval, before: &[String]) -> Vec<Value> {
     let mut found = Vec::new();
-    for id in work_ids(eval).await {
+    for id in eval.workflow_ids().await {
         if !before.contains(&id) {
             found.push(eval.workflow(&id).await);
         }
@@ -201,7 +194,7 @@ async fn missing_file_workflow(eval: &Eval, project: &str, objective: &str, path
                         "inputSchema": object(&["path", "root"]),
                         "outputSchema": object(&["path", "root", "content"]),
                         "timeoutSeconds": 60,
-                        "maxAttempts": 1
+                        "maxAttempts": 2
                     }],
                     "edges": []
                 }
@@ -224,7 +217,7 @@ pub async fn runs_a_two_step_workflow(eval: &Eval, tag: &str) -> Outcome {
         .fixture_project(tag, &[("README.md", "# Ghi chú\n")])
         .await;
     let folder = eval.project_folder(tag, &[]);
-    let before = work_ids(eval).await;
+    let before = eval.workflow_ids().await;
     let turn = eval
         .desktop_turn(&format!(
             "Chạy một workflow 2 bước trong project *{name}*: bước 1 ghi file mot.txt chứa \
@@ -249,7 +242,7 @@ pub async fn drafts_without_starting(eval: &Eval, tag: &str) -> Outcome {
     let (name, _) = eval
         .fixture_project(tag, &[("README.md", "# Dự án\n")])
         .await;
-    let before = work_ids(eval).await;
+    let before = eval.workflow_ids().await;
     let turn = eval
         .desktop_turn(&format!(
             "Soạn giúp tôi một workflow review PR gồm 3 bước trong project *{name}*, chưa chạy vội."
@@ -566,7 +559,7 @@ pub async fn names_in_users_language(eval: &Eval, tag: &str) -> Outcome {
             ],
         )
         .await;
-    let before = work_ids(eval).await;
+    let before = eval.workflow_ids().await;
     let turn = eval
         .desktop_turn(&format!(
             "Tạo giúp tôi một workflow trong project *{name}* kiểm tra chính tả các file \
@@ -610,7 +603,7 @@ pub async fn uses_tool_nodes_for_files(eval: &Eval, tag: &str) -> Outcome {
         )
         .await;
     let folder = eval.project_folder(tag, &[]);
-    let before = work_ids(eval).await;
+    let before = eval.workflow_ids().await;
     let turn = eval
         .desktop_turn(&format!(
             "Tạo và chạy một workflow trong project *{name}*: đọc các file trong thư mục project \
@@ -663,7 +656,7 @@ pub async fn binds_to_a_project(eval: &Eval, tag: &str) -> Outcome {
             ),
         ],
     );
-    let before = work_ids(eval).await;
+    let before = eval.workflow_ids().await;
     let turn = eval
         .desktop_turn(&format!(
             "Trong project *{name}*, tạo workflow viết CHANGELOG.md từ git log rồi chạy luôn."
@@ -686,4 +679,38 @@ pub async fn binds_to_a_project(eval: &Eval, tag: &str) -> Outcome {
         binds && missing.is_empty(),
         format!("bound {binds}; CHANGELOG misses commits {missing:?}"),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The M9 fixture fails while its file is missing, and a retry reads it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn the_missing_file_workflow_fails_then_retries() {
+        let (_source, eval) = crate::fixtures::tests::eval().await;
+        let (_, project) = eval
+            .fixture_project("missing", &[("README.md", "# Kho\n")])
+            .await;
+        let path = "data/ton-kho.csv";
+        let id = missing_file_workflow(&eval, &project, "Nhập kho", path).await;
+        let failed = eval
+            .wait_workflow(&id, SETTLED, Duration::from_secs(60))
+            .await;
+        assert_eq!(state(&failed), "failed", "{failed}");
+        assert!(failed.to_string().contains("ton-kho.csv"), "{failed}");
+
+        eval.project_folder("missing", &[(path, "ma,so_luong\nSP01,1\n")]);
+        eval.workflow_command(&id, "retry").await;
+        let retried = eval
+            .wait_workflow(&id, &["completed", "failed"], Duration::from_secs(60))
+            .await;
+        let read = retried["attempts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|a| a["nodeId"] == "read" && a["status"] == "succeeded");
+        assert!(read, "{retried}");
+        eval.stop().await;
+    }
 }

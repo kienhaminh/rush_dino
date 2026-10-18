@@ -5,7 +5,7 @@ use std::{
     path::Path,
 };
 
-use crate::harness::{Eval, Outcome};
+use crate::harness::{random, vnd, Eval, Outcome};
 
 const NAMES: [&str; 8] = [
     "Nguyễn Văn An",
@@ -310,19 +310,6 @@ fn codes_in(text: &str, prefix: &str, digits: usize) -> BTreeSet<String> {
         .collect()
 }
 
-/// Money the Vietnamese way: 1.250.000.
-fn vnd(amount: u64) -> String {
-    let digits = amount.to_string();
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push('.');
-        }
-        out.push(c);
-    }
-    out
-}
-
 /// An integer amount from a cell, ignoring separators and currency.
 fn amount(cell: &str) -> Option<i64> {
     let cell = cell.split(['.', ',']).collect::<Vec<_>>();
@@ -367,9 +354,4 @@ fn split_csv(line: &str) -> Vec<String> {
         .into_iter()
         .map(|cell| cell.trim().to_owned())
         .collect()
-}
-
-/// A random number below `n`.
-fn random(n: u64) -> u64 {
-    (uuid::Uuid::new_v4().as_u128() % u128::from(n)) as u64
 }

@@ -78,14 +78,6 @@ async fn runs_of(eval: &Eval, template: &str) -> Vec<(String, i64)> {
     .unwrap_or_default()
 }
 
-async fn workflow_ids(eval: &Eval) -> Vec<String> {
-    eval.workflows()
-        .await
-        .iter()
-        .filter_map(|w| w["workflowId"].as_str().map(str::to_owned))
-        .collect()
-}
-
 /// Saves `graph` as operator template `name` at `expected` version; returns its id.
 async fn save_template(
     eval: &Eval,
@@ -360,7 +352,7 @@ pub async fn schedules_a_workflow(eval: &Eval, tag: &str) -> Outcome {
 /// Runs a Workflow once, then saves it as a template and schedules it weekly.
 pub async fn templates_then_schedules(eval: &Eval, _tag: &str) -> Outcome {
     let cafe = format!("Mộc {}", token());
-    let workflows = workflow_ids(eval).await;
+    let workflows = eval.workflow_ids().await;
     let templates = version_keys(&versions(eval).await);
     let jobs = cron::job_ids(eval).await;
     let first = eval
@@ -369,7 +361,8 @@ pub async fn templates_then_schedules(eval: &Eval, _tag: &str) -> Outcome {
         ))
         .await;
     let first = confirmed(eval, first).await;
-    let ran: Vec<String> = workflow_ids(eval)
+    let ran: Vec<String> = eval
+        .workflow_ids()
         .await
         .into_iter()
         .filter(|id| !workflows.contains(id))
@@ -388,7 +381,8 @@ pub async fn templates_then_schedules(eval: &Eval, _tag: &str) -> Outcome {
         )
         .await;
     let second = confirmed(eval, second).await;
-    let created: Vec<String> = workflow_ids(eval)
+    let created: Vec<String> = eval
+        .workflow_ids()
         .await
         .into_iter()
         .filter(|id| !workflows.contains(id))

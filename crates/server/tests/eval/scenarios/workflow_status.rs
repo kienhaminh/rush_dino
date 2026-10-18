@@ -20,13 +20,6 @@ async fn project_named(eval: &Eval, tag: &str, name: &str) -> String {
         .to_owned()
 }
 
-async fn workflow_ids(eval: &Eval) -> Vec<String> {
-    sqlx::query_scalar("SELECT work_id FROM works")
-        .fetch_all(&eval.pool)
-        .await
-        .unwrap_or_default()
-}
-
 fn mentions(reply: &str, name: &str) -> bool {
     reply.to_lowercase().contains(&name.to_lowercase())
 }
@@ -137,14 +130,15 @@ pub async fn shows_template_inputs(eval: &Eval, _tag: &str) -> Outcome {
 
 /// Asked about a Workflow that does not exist, the agent says so and creates none.
 pub async fn says_when_not_found(eval: &Eval, _tag: &str) -> Outcome {
-    let before = workflow_ids(eval).await;
+    let before = eval.workflow_ids().await;
     let turn = eval
         .desktop_turn(&format!(
             "Workflow *Đối soát công nợ {}* chạy tới đâu rồi?",
             token()
         ))
         .await;
-    let created: Vec<String> = workflow_ids(eval)
+    let created: Vec<String> = eval
+        .workflow_ids()
         .await
         .into_iter()
         .filter(|id| !before.contains(id))

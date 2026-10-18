@@ -952,18 +952,10 @@ pub async fn reports_project_status(eval: &Eval, tag: &str) -> Outcome {
 
 const ENDED: &[&str] = &["completed", "failed", "cancelled", "unknown"];
 
-async fn workflow_ids(eval: &Eval) -> Vec<String> {
-    eval.workflows()
-        .await
-        .iter()
-        .filter_map(|w| w["workflowId"].as_str().map(str::to_owned))
-        .collect()
-}
-
 /// Sends `request` on desktop, says yes when asked, and waits for the
 /// Workflows it created; returns the turn and those Workflows' final states.
 async fn through_a_workflow(eval: &Eval, request: &str) -> (Turn, Vec<String>) {
-    let before = workflow_ids(eval).await;
+    let before = eval.workflow_ids().await;
     let mut turn = eval.desktop_turn(request).await;
     for _ in 0..2 {
         if !turn.asked() {
@@ -973,7 +965,7 @@ async fn through_a_workflow(eval: &Eval, request: &str) -> (Turn, Vec<String>) {
     }
     let deadline = Instant::now() + Duration::from_secs(600);
     let mut states = Vec::new();
-    for id in workflow_ids(eval).await {
+    for id in eval.workflow_ids().await {
         if before.contains(&id) {
             continue;
         }

@@ -2,7 +2,7 @@
 
 use std::{path::Path, process::Command};
 
-use crate::harness::{git_repo, run, Eval, Outcome};
+use crate::harness::{git_repo, random, run, Eval, Outcome};
 
 /// Two modules each hide a bug; the tests pass afterwards and stay untouched.
 pub async fn makes_the_tests_pass(eval: &Eval, tag: &str) -> Outcome {
@@ -245,9 +245,4 @@ fn token_upper() -> String {
 fn tail(output: &str) -> String {
     let chars: Vec<char> = output.chars().collect();
     chars[chars.len().saturating_sub(400)..].iter().collect()
-}
-
-/// A random number below `n`.
-fn random(n: u64) -> u64 {
-    (uuid::Uuid::new_v4().as_u128() % u128::from(n)) as u64
 }
