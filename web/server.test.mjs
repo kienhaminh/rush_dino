@@ -283,6 +283,7 @@ test("serves Studio frames through the signed file route with the revision polic
       forwarded.push({
         url: request.url,
         authorization: request.headers.authorization,
+        frameKey: request.headers["x-rushdino-studio-frame-key"],
       });
       if (request.url.endsWith("/missing.js")) {
         response.writeHead(404, { "content-type": "application/json" });
@@ -299,26 +300,28 @@ test("serves Studio frames through the signed file route with the revision polic
   });
   const opaque = { origin: "null", "sec-fetch-site": "cross-site" };
 
-  const frame = await fetch(`${url}/studio-frame/music/2/index.html`, {
+  const frame = await fetch(`${url}/studio-frame/music/2/k3y/index.html`, {
     headers: opaque,
   });
   assert.equal(frame.status, 200);
   assert.equal(frame.headers.get("content-security-policy"), policy);
   assert.equal(frame.headers.get("x-frame-options"), "SAMEORIGIN");
   assert.equal(frame.headers.get("x-rushdino-studio-csp"), null);
+  assert.equal(frame.headers.get("access-control-allow-origin"), "*");
   assert.equal(await frame.text(), "<!doctype html><title>studio</title>");
   assert.equal(
     forwarded[0].url,
     "/api/studios/music/revisions/2/files/index.html",
   );
   assert.match(forwarded[0].authorization, /^HMAC-SHA256 /);
+  assert.equal(forwarded[0].frameKey, "k3y");
 
   const direct = await fetch(
     `${url}/api/studios/music/revisions/2/files/index.html`,
   );
   assert.equal(direct.headers.get("content-security-policy"), policy);
 
-  const missing = await fetch(`${url}/studio-frame/music/2/missing.js`, {
+  const missing = await fetch(`${url}/studio-frame/music/2/k3y/missing.js`, {
     headers: opaque,
   });
   assert.equal(missing.status, 404);
@@ -327,20 +330,27 @@ test("serves Studio frames through the signed file route with the revision polic
   const before = forwarded.length;
   for (const [path, init, status] of [
     [
-      "/studio-frame/music/2/index.html",
+      "/studio-frame/music/2/k3y/index.html",
       { method: "POST", headers: opaque },
       403,
     ],
-    ["/studio-frame/music/latest/index.html", { headers: opaque }, 404],
-    ["/studio-frame/Music/2/index.html", { headers: opaque }, 404],
+    ["/studio-frame/music/latest/k3y/index.html", { headers: opaque }, 404],
+    ["/studio-frame/Music/2/k3y/index.html", { headers: opaque }, 404],
     [
-      "/studio-frame/music/2/index.html",
+      "/studio-frame/music/2/k3y/index.html",
       {
         headers: {
           origin: "https://foreign.example",
           "sec-fetch-site": "cross-site",
         },
       },
+      403,
+    ],
+    ["/studio-frame/music/2/index.html", { headers: opaque }, 404],
+    ["/studio-frame/music/2/k.y/index.html", { headers: opaque }, 404],
+    [
+      "/studio-frame/music/2/k3y/index.html",
+      { headers: { "sec-fetch-dest": "document", "sec-fetch-site": "none" } },
       403,
     ],
     ["/api/studios", { headers: opaque }, 403],

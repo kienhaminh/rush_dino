@@ -16,6 +16,11 @@ import {
 } from "./api";
 import type { StudioDetail, StudioRevision } from "./api";
 
+/** `agent:main` reads as "Agent main"; operators keep their own name. */
+function authorLabel(author: string): string {
+  return author.replace(/^agent:/, "Agent ");
+}
+
 const statusLabel: Record<StudioRevision["status"], string> = {
   ready: "Ready",
   awaiting_approval: "Awaiting approval",
@@ -41,17 +46,19 @@ function ApprovalBanner({
       <QuietIcon name="settings" />
       <AlertTitle>Revision {revision.revision} needs your approval</AlertTitle>
       <AlertDescription>
-        <p>
-          {revision.author.replace(/^agent:/, "Agent ")} asks this studio to
-          reach:
-        </p>
-        <ul className="studio-domains">
-          {domains.map((domain) => (
-            <li key={domain}>
-              <code>https://{domain}</code>
-            </li>
-          ))}
-        </ul>
+        <p>{authorLabel(revision.author)} asks this studio to reach:</p>
+        <ScrollArea
+          className="studio-domains-scroll"
+          viewportProps={{ "aria-label": "Requested domains" }}
+        >
+          <ul className="studio-domains">
+            {domains.map((domain) => (
+              <li key={domain}>
+                <code>https://{domain}</code>
+              </li>
+            ))}
+          </ul>
+        </ScrollArea>
         <p>
           The studio keeps running revision {studio.activeRevision ?? "none"}{" "}
           until you decide.
@@ -79,7 +86,15 @@ function ApprovalBanner({
   );
 }
 
-function RevisionList({ studio }: { studio: StudioDetail }) {
+function RevisionList({
+  studio,
+  reviewing,
+  onReview,
+}: {
+  studio: StudioDetail;
+  reviewing: number | undefined;
+  onReview: (revision: number) => void;
+}) {
   const client = useQueryClient();
   const activate = useMutation({
     mutationFn: (revision: number) => studiosApi.activate(studio.id, revision),
@@ -104,7 +119,7 @@ function RevisionList({ studio }: { studio: StudioDetail }) {
               )}
             </div>
             <p className="text-xs text-muted-foreground">
-              {revision.author} · {revision.fileCount} files ·{" "}
+              {authorLabel(revision.author)} · {revision.fileCount} files ·{" "}
               {new Date(revision.createdAt).toLocaleString()}
             </p>
             {revision.permissions.network.length ? (
@@ -121,6 +136,17 @@ function RevisionList({ studio }: { studio: StudioDetail }) {
                 variant="outline"
               >
                 Use this revision
+              </Button>
+            ) : null}
+            {revision.status === "awaiting_approval" &&
+            revision.revision !== reviewing ? (
+              <Button
+                onClick={() => onReview(revision.revision)}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                Review
               </Button>
             ) : null}
           </li>
@@ -173,7 +199,7 @@ function DeleteStudio({
         </div>
       }
     >
-      <p>This removes every revision and its files. removed too.</p>
+      <p>This removes every revision of this studio and its files.</p>
       <ErrorNotice error={remove.error} />
     </Modal>
   );
@@ -181,9 +207,13 @@ function DeleteStudio({
 
 function StudioView({ studio }: { studio: StudioDetail }) {
   const [deleting, setDeleting] = useState(false);
-  const pending = studio.revisions.find(
+  const [chosen, setChosen] = useState<number>();
+  const awaiting = studio.revisions.filter(
     (revision) => revision.status === "awaiting_approval",
   );
+  // The newest revision awaiting approval, unless the operator picked another.
+  const pending =
+    awaiting.find((revision) => revision.revision === chosen) ?? awaiting[0];
   const active = studio.activeRevision;
   return (
     <div className="studio-page">
@@ -214,14 +244,25 @@ function StudioView({ studio }: { studio: StudioDetail }) {
           Delete
         </Button>
       </header>
-      {pending ? <ApprovalBanner revision={pending} studio={studio} /> : null}
+      {pending ? (
+        <ApprovalBanner
+          key={pending.revision}
+          revision={pending}
+          studio={studio}
+        />
+      ) : null}
       <div className="studio-body">
-        {active && studio.entry ? (
+        {active && studio.entry && studio.frameKey ? (
           <iframe
             className="studio-frame"
             key={active}
             sandbox="allow-scripts"
-            src={studioFrameSource(studio.id, active, studio.entry)}
+            src={studioFrameSource(
+              studio.id,
+              active,
+              studio.frameKey,
+              studio.entry,
+            )}
             title={studio.name}
           />
         ) : (
@@ -229,7 +270,11 @@ function StudioView({ studio }: { studio: StudioDetail }) {
             <p>This studio has no revision you can open yet.</p>
           </div>
         )}
-        <RevisionList studio={studio} />
+        <RevisionList
+          onReview={setChosen}
+          reviewing={pending?.revision}
+          studio={studio}
+        />
       </div>
       {deleting ? (
         <DeleteStudio onClose={() => setDeleting(false)} studio={studio} />

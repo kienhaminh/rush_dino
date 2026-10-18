@@ -14,6 +14,7 @@ const MAX_BODY_BYTES = 2 * 1024 * 1024;
 const LOOPBACK_HOST = "127.0.0.1";
 const STUDIO_FRAME_PREFIX = "/studio-frame/";
 const STUDIO_CSP_HEADER = "x-rushdino-studio-csp";
+const STUDIO_FRAME_KEY_HEADER = "x-rushdino-studio-frame-key";
 // For a Studio response that carries no policy of its own, such as an error.
 const STUDIO_FALLBACK_POLICY =
   "sandbox; default-src 'none'; frame-ancestors 'self'";
@@ -148,9 +149,14 @@ async function handleRequest(request, response, context) {
       response.setHeader("allow", "GET, HEAD");
       return sendText(response, 405, "Method Not Allowed");
     }
-    return proxyRequest(request, response, studioFile, studioFile, context, {
-      studioFrame: true,
-    });
+    return proxyRequest(
+      request,
+      response,
+      studioFile.target,
+      studioFile.target,
+      context,
+      { studioFrameKey: studioFile.key },
+    );
   }
   if (pathname.startsWith(STUDIO_FRAME_PREFIX))
     return sendText(response, 404, "Not Found");
@@ -203,15 +209,19 @@ function isPanelAsset(pathname) {
   );
 }
 
-// Maps `/studio-frame/<id>/<revision>/<path>` to the operator's Studio file
-// route; its response carries the revision's own policy (ADR 0035).
+// Maps `/studio-frame/<id>/<revision>/<key>/<path>` to the operator's Studio
+// file route and the frame key it must present; its response carries the
+// revision's own policy (ADR 0035).
 function studioFileRoute(pathname) {
   const match =
-    /^\/studio-frame\/([a-z0-9][a-z0-9-]*)\/(\d+)\/([A-Za-z0-9._/-]+)$/.exec(
+    /^\/studio-frame\/([a-z0-9][a-z0-9-]*)\/(\d+)\/([A-Za-z0-9_-]+)\/([A-Za-z0-9._/-]+)$/.exec(
       pathname,
     );
   return match
-    ? `/api/studios/${match[1]}/revisions/${match[2]}/files/${match[3]}`
+    ? {
+        target: `/api/studios/${match[1]}/revisions/${match[2]}/files/${match[4]}`,
+        key: match[3],
+      }
     : null;
 }
 
@@ -237,13 +247,17 @@ function validateBrowserRequest(request, port, developmentOrigins, pathname) {
   )
     return { ok: true };
 
-  // Opaque-origin Studio frames load their own files cross-site.
+  // Opaque-origin Studio frames load their own files cross-site; the frame
+  // key in the path keeps other sites out. A Studio runs only inside the
+  // shell's frame, never as a top-level page.
   if (
     pathname.startsWith(STUDIO_FRAME_PREFIX) &&
     (request.method === "GET" || request.method === "HEAD") &&
     (originHeader === undefined || originHeader === "null" || allowedOrigin)
   )
-    return { ok: true };
+    return request.headers["sec-fetch-dest"] === "document"
+      ? { ok: false, status: 403, message: "Forbidden" }
+      : { ok: true };
 
   const fetchSite = request.headers["sec-fetch-site"];
   if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") {
@@ -325,8 +339,9 @@ async function proxyRequest(
   target,
   pathname,
   { serverUrl, secret },
-  { studioFrame = false } = {},
+  { studioFrameKey = null } = {},
 ) {
+  const studioFrame = studioFrameKey !== null;
   const bodyResult = await readBodyLimited(request);
   if (bodyResult.tooLarge) return sendText(response, 413, "Payload Too Large");
   if (bodyResult.error) return sendText(response, 400, "Bad Request");
@@ -335,6 +350,7 @@ async function proxyRequest(
   const headers = forwardedRequestHeaders(request.headers);
   // Frame the buffered bytes explicitly: DELETE does not default to chunked bodies.
   headers["content-length"] = String(bodyResult.body.length);
+  if (studioFrame) headers[STUDIO_FRAME_KEY_HEADER] = studioFrameKey;
   if (pathname !== "/healthz") {
     headers.authorization = createAuthorizationHeader(
       secret,
@@ -483,6 +499,8 @@ function forwardedResponseHeaders(source, response, studioFrame) {
     );
     response.setHeader("x-frame-options", "SAMEORIGIN");
   }
+  // The frame's opaque origin fetches module scripts in CORS mode.
+  if (studioFrame) response.setHeader("access-control-allow-origin", "*");
 }
 
 function isInside(root, target) {

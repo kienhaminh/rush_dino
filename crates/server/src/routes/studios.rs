@@ -1,10 +1,10 @@
 //! Operator API for Studios (ADR 0035). Studio documents are served with the
 //! revision's own policy in `x-rushdino-studio-csp`; both web hosts apply it.
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::LazyLock};
 
 use axum::{
     extract::{Path, State},
-    http::{header, HeaderValue, StatusCode},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     Extension, Json,
 };
@@ -19,11 +19,37 @@ use crate::{
 };
 
 pub const STUDIO_CSP_HEADER: &str = "x-rushdino-studio-csp";
+/// Set by both web hosts from the frame path; the file route then requires it
+/// to be the revision's [`frame_key`].
+pub const STUDIO_FRAME_KEY_HEADER: &str = "x-rushdino-studio-frame-key";
+
+static FRAME_SECRET: LazyLock<String> =
+    LazyLock::new(|| format!("{}{}", uuid::Uuid::new_v4(), uuid::Uuid::new_v4()));
+
+/// Capability for `/studio-frame/<id>/<n>/<key>/…`. Only the operator's shell
+/// learns it, so another site cannot load a Studio's files. It changes when
+/// the server restarts.
+pub fn frame_key(id: &str, revision: i64) -> String {
+    let mac = rushdino_security::auth_hmac::compute_hmac(
+        FRAME_SECRET.as_bytes(),
+        &format!("studio-frame:{id}:{revision}"),
+    );
+    mac[..32].to_owned()
+}
 
 type ApiResult<T> = std::result::Result<T, PilotApiError>;
 
 fn store(state: &AppState) -> StudioStore {
     StudioStore::new((*state.pool()).clone(), state.config().data_dir.clone())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StudioDetailView {
+    #[serde(flatten)]
+    detail: StudioDetail,
+    /// Frame key of the active revision.
+    frame_key: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -60,9 +86,13 @@ pub async fn detail(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
     Path(id): Path<String>,
-) -> ApiResult<Json<StudioDetail>> {
+) -> ApiResult<Json<StudioDetailView>> {
     state.orchestration.owner(principal)?;
-    Ok(Json(store(&state).detail(&id).await?))
+    let detail = store(&state).detail(&id).await?;
+    let frame_key = detail
+        .active_revision
+        .map(|revision| frame_key(&detail.id, revision));
+    Ok(Json(StudioDetailView { detail, frame_key }))
 }
 
 pub async fn delete(
@@ -122,8 +152,18 @@ pub async fn file(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
     Path((id, revision, path)): Path<(String, i64, String)>,
+    headers: HeaderMap,
 ) -> ApiResult<Response> {
     state.orchestration.owner(principal)?;
+    if let Some(key) = headers.get(STUDIO_FRAME_KEY_HEADER) {
+        if key.as_bytes() != frame_key(&id, revision).as_bytes() {
+            return Err(PilotApiError::new(
+                StatusCode::NOT_FOUND,
+                "studio_frame_not_found",
+                "This Studio frame address is not current. Reload the Studio page.",
+            ));
+        }
+    }
     let file = store(&state).file(&id, revision, &path).await?;
     let mut response = file.bytes.into_response();
     let headers = response.headers_mut();
