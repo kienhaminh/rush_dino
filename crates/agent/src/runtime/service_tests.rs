@@ -1,19 +1,9 @@
-use std::sync::Arc;
-
 use super::*;
 use crate::InputRequestStatus;
 
-async fn create_runtime() -> AgentRuntime {
-    create_runtime_with_pool().await.0
-}
-
-async fn create_runtime_with_pool() -> (AgentRuntime, Arc<sqlx::SqlitePool>) {
-    AgentRuntime::in_memory().await
-}
-
 #[tokio::test]
 async fn assistant_runs_queue_fifo_and_renumber_after_abort() {
-    let runtime = create_runtime().await;
+    let runtime = AgentRuntime::in_memory().await.0;
 
     let (first, first_started) = runtime
         .submit_assistant_run("session-1", "conv-1", "First", "one", "openai", "gpt-5")
@@ -66,7 +56,7 @@ async fn assistant_runs_queue_fifo_and_renumber_after_abort() {
 
 #[tokio::test]
 async fn input_request_transitions_resume_running_and_abort_cleanly() {
-    let runtime = create_runtime().await;
+    let runtime = AgentRuntime::in_memory().await.0;
     let (run, _) = runtime
         .submit_assistant_run("session-4", "conv-4", "Input", "body", "openai", "gpt-5")
         .await
@@ -100,7 +90,7 @@ async fn input_request_transitions_resume_running_and_abort_cleanly() {
 
 #[tokio::test]
 async fn runs_from_different_sessions_on_one_conversation_are_serialized() {
-    let runtime = create_runtime().await;
+    let runtime = AgentRuntime::in_memory().await.0;
 
     let (desktop, desktop_started) = runtime
         .submit_assistant_run("ws-desktop", "main", "Desktop", "hi", "openai", "gpt-5")
@@ -131,7 +121,7 @@ async fn runs_from_different_sessions_on_one_conversation_are_serialized() {
 
 #[tokio::test]
 async fn reset_deletes_a_conversations_runs_but_an_unfinished_synthesis() {
-    let (runtime, pool) = create_runtime_with_pool().await;
+    let (runtime, pool) = AgentRuntime::in_memory().await;
     let mut runs = Vec::new();
     for title in ["running", "queued", "synthesizing", "synthesized"] {
         let (run, _) = runtime
@@ -166,7 +156,7 @@ async fn reset_deletes_a_conversations_runs_but_an_unfinished_synthesis() {
 
 #[tokio::test]
 async fn a_run_deleted_by_a_reset_as_it_finishes_still_frees_its_lane() {
-    let (runtime, pool) = create_runtime_with_pool().await;
+    let (runtime, pool) = AgentRuntime::in_memory().await;
     let mut runs = Vec::new();
     for title in ["finishing", "waiting"] {
         let (run, _) = runtime
@@ -200,7 +190,7 @@ async fn a_run_deleted_by_a_reset_as_it_finishes_still_frees_its_lane() {
 
 #[tokio::test]
 async fn a_reset_drops_the_ordinary_runs_queued_behind_a_synthesis() {
-    let (runtime, pool) = create_runtime_with_pool().await;
+    let (runtime, pool) = AgentRuntime::in_memory().await;
     let (synthesis, _) = runtime
         .submit_assistant_run("desktop", "desktop", "s", "s", "openai", "gpt-5")
         .await
@@ -240,7 +230,7 @@ async fn a_reset_drops_the_ordinary_runs_queued_behind_a_synthesis() {
 
 #[tokio::test]
 async fn a_queued_run_deleted_after_the_reset_check_is_skipped() {
-    let (runtime, pool) = create_runtime_with_pool().await;
+    let (runtime, pool) = AgentRuntime::in_memory().await;
     let mut runs = Vec::new();
     for title in ["running", "gone", "next"] {
         let (run, _) = runtime
@@ -268,7 +258,7 @@ async fn a_queued_run_deleted_after_the_reset_check_is_skipped() {
 
 #[tokio::test]
 async fn a_reset_hands_back_only_the_runs_it_took_out_of_the_queue() {
-    let (runtime, _) = create_runtime_with_pool().await;
+    let runtime = AgentRuntime::in_memory().await.0;
     let mut runs = Vec::new();
     for title in ["active", "queued"] {
         let (run, _) = runtime
@@ -290,7 +280,7 @@ async fn a_reset_hands_back_only_the_runs_it_took_out_of_the_queue() {
 
 #[tokio::test]
 async fn moving_the_lane_on_passes_over_a_queued_row_already_gone() {
-    let (runtime, pool) = create_runtime_with_pool().await;
+    let (runtime, pool) = AgentRuntime::in_memory().await;
     let mut runs = Vec::new();
     for title in ["active", "next", "gone"] {
         let (run, _) = runtime
@@ -358,7 +348,7 @@ async fn insert_run(runtime: &AgentRuntime, run_id: &str) {
 
 #[tokio::test]
 async fn a_failed_admission_to_an_idle_lane_leaves_it_free() {
-    let (runtime, pool) = create_runtime_with_pool().await;
+    let (runtime, pool) = AgentRuntime::in_memory().await;
     insert_run(&runtime, "refused").await;
     refuse_writes_to(&pool, "refused").await;
     assert!(runtime
@@ -378,7 +368,7 @@ async fn a_failed_admission_to_an_idle_lane_leaves_it_free() {
 
 #[tokio::test]
 async fn a_failed_admission_to_a_busy_lane_keeps_the_queue_in_order() {
-    let (runtime, pool) = create_runtime_with_pool().await;
+    let (runtime, pool) = AgentRuntime::in_memory().await;
     for run_id in ["active", "first"] {
         insert_run(&runtime, run_id).await;
         runtime
