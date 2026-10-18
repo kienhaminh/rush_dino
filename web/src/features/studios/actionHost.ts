@@ -41,6 +41,7 @@ export function hostActions({
   conversationId,
   deliver,
   api,
+  onRelease = () => {},
   page = window,
   hostId = newHostId,
 }: {
@@ -48,6 +49,8 @@ export function hostActions({
   conversationId: string;
   deliver: (call: StudioActionCall) => void;
   api: Api;
+  /** Runs when this page lets go; the server fails what it held. */
+  onRelease?: () => void;
   page?: Page;
   hostId?: () => string;
 }): () => void {
@@ -81,6 +84,7 @@ export function hostActions({
     held = null;
     controller.abort();
     page.clearTimeout(timer);
+    onRelease();
     void api
       .closeActions(studioId, conversationId, host, keepalive)
       .catch(() => {});

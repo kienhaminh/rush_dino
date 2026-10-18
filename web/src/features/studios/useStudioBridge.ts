@@ -12,8 +12,9 @@ import type {
 import {
   BridgeDocument,
   event,
+  leave,
   permissionFor,
-  reply,
+  receive,
   storageKeyProblem,
   type BridgeRequest,
 } from "./bridge";
@@ -92,7 +93,7 @@ export function useStudioBridge({
     seenMessages.current = null;
     return () => {
       // Late answers from this session's document must not reach the next.
-      const lost = [...frameDoc.reset(), ...frameDoc.clearQueue()];
+      const lost = leave(frameDoc);
       if (conversationId) failCalls(studio.id, conversationId, lost);
     };
   }, [conversationId, frameDoc, revision, studio.id]);
@@ -186,24 +187,15 @@ export function useStudioBridge({
         message.origin !== "null"
       )
         return;
-      const accepted = frameDoc.accept(message.data);
-      if (!accepted) return;
-      const { request, lost } = accepted;
-      if (conversationId) failCalls(studio.id, conversationId, lost);
-      if (request.method === "bridge.closing") return;
-      const generation = frameDoc.generation;
-      const finish = (outcome: Parameters<typeof reply>[2]) => {
-        if (frameDoc.isCurrent(generation))
-          post(reply(request.id, request.doc, outcome));
-      };
-      handle(request).then(
-        (result) => finish({ ok: true, result }),
-        (error: unknown) => {
-          const text = error instanceof Error ? error.message : String(error);
-          setActivity((current) => ({ ...current, error: text }));
-          finish({ ok: false, error: text });
+      receive(frameDoc, message.data, {
+        handle,
+        post,
+        fail: (ids) => {
+          if (conversationId) failCalls(studio.id, conversationId, ids);
         },
-      );
+        onError: (text) =>
+          setActivity((current) => ({ ...current, error: text })),
+      });
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
@@ -217,8 +209,10 @@ export function useStudioBridge({
       conversationId,
       deliver,
       api: studiosApi,
+      // The server failed what this page held; none of it may run later.
+      onRelease: () => frameDoc.release(),
     });
-  }, [conversationId, deliver, studio.id]);
+  }, [conversationId, deliver, frameDoc, studio.id]);
 
   useEffect(() => {
     if (!messages) return;

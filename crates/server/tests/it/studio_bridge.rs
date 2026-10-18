@@ -202,6 +202,10 @@ async fn studio_bridge_reaches_storage_state_actions_and_the_session() {
         .call(Method::GET, &format!("{actions}?host=../x"), None)
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "host ids are checked");
+    let (status, _) = h.api.call(Method::GET, &actions, None).await;
+    assert_eq!(status, StatusCode::OK, "pages from before host ids still poll");
+    let (status, _) = h.api.call(Method::DELETE, &actions, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
     h.api.get(&format!("{actions}?host=page")).await;
     let page = {
         let api = h.api.clone();
@@ -279,16 +283,49 @@ async fn studio_bridge_reaches_storage_state_actions_and_the_session() {
     assert!(!capped.contains(&"e".repeat(2_001)), "error is cut");
     evidence.push(json!({"case": "result_limits", "errorChars": capped.matches('e').count()}));
 
+    // Another tab on the same session leaving does not fail this page's call.
+    h.api.get(&format!("{actions}?host=other")).await;
+    let page = {
+        let api = h.api.clone();
+        let actions = actions.clone();
+        tokio::spawn(async move {
+            let call = claim(&api, &actions).await;
+            let (status, _) = api
+                .call(Method::DELETE, &format!("{actions}?host=other"), None)
+                .await;
+            assert_eq!(status, StatusCode::NO_CONTENT, "another page leaving");
+            let id = call["id"].as_str().expect("call id");
+            let (status, _) = api
+                .call(
+                    Method::POST,
+                    &format!("{actions}/{id}"),
+                    Some(json!({"ok": true, "result": {"trackId": 5}})),
+                )
+                .await;
+            assert_eq!(status, StatusCode::NO_CONTENT);
+        })
+    };
+    let call_shared = json!({"tool": "studio_action", "args": {
+        "action": "call", "name": "addTrack", "input": {"name": "Shared"}
+    }, "n": 5})
+    .to_string();
+    run_turn(
+        &h,
+        &format!("/api/studios/music/sessions/{conversation}/messages"),
+        json!({"message": call_shared}),
+    )
+    .await;
+    page.await.expect("page");
+    let shared: Value = serde_json::from_str(&tool_result(&h, &call_shared)).expect("result");
+    assert_eq!(shared["result"], json!({"trackId": 5}));
+    evidence.push(json!({"case": "other_page_left", "returned": shared}));
+
     // A page that closes fails the waiting call at once.
     let page = {
         let api = h.api.clone();
         let actions = actions.clone();
         tokio::spawn(async move {
             claim(&api, &actions).await;
-            let (status, _) = api
-                .call(Method::DELETE, &format!("{actions}?host=other"), None)
-                .await;
-            assert_eq!(status, StatusCode::NO_CONTENT, "another page leaving");
             let (status, _) = api
                 .call(Method::DELETE, &format!("{actions}?host=page"), None)
                 .await;

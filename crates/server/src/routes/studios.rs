@@ -386,12 +386,20 @@ pub async fn send_message(
 const MAX_ACTION_RESULT_BYTES: usize = 64 * 1024;
 const MAX_ACTION_ERROR_CHARS: usize = 2_000;
 
-/// The page hosting a Studio session names itself on every poll and close, so
-/// one closing tab never fails the calls another tab is running.
+/// The page polling or closing a Studio session's actions: 1-64 letters,
+/// digits or dashes. Pages loaded before host ids existed send none and share
+/// [`LEGACY_HOST`].
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HostQuery {
+    #[serde(default = "legacy_host")]
     host: String,
+}
+
+const LEGACY_HOST: &str = "legacy-page";
+
+fn legacy_host() -> String {
+    LEGACY_HOST.to_owned()
 }
 
 impl HostQuery {

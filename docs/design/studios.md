@@ -97,15 +97,21 @@ agent sửa code thành revision mới.
   đổi Project) hoặc bị ẩn (`pagehide`, gửi bằng `fetch` keepalive) thì báo
   `DELETE .../actions?host=`: lời gọi trang đó đã claim nhận ngay
   `studio_unavailable`, lời gọi chưa ai claim chỉ hỏng khi không còn trang nào
-  mở. Trang hiện lại (`pageshow`) poll tiếp với host id mới. Trang mất đi mà
-  không báo được coi là đóng sau 75 giây không poll. App không trả lời
+  mở. Host đã đóng không mở lại được, kể cả bởi lần poll đến sau lệnh đóng.
+  Trang hiện lại (`pageshow`) poll tiếp với host id mới và bỏ mọi lời gọi cũ
+  đang xếp hàng. Trang mất đi mà không báo được coi là đóng sau 75 giây không
+  poll. Trang mở từ trước khi có host id (không gửi `host`) dùng chung một host
+  mặc định. App không trả lời
   trong 60 giây cũng nhận `studio_unavailable`. Kết quả tối đa 64 KiB, lỗi của
   app cắt còn 2000 ký tự. Run bị huỷ thì lời gọi của nó bị bỏ.
-- **Vòng đời bridge**: mỗi document trong frame mở bằng `bridge.ready` (id 1),
-  bắt đầu một chuỗi id mới, và báo `bridge.closing` khi `pagehide`. Từ lúc đó
-  tới `bridge.ready` kế tiếp, host giữ lời gọi mới cho document sau và bỏ mọi
-  request của document cũ. Lời gọi document cũ đã nhận mà chưa trả lời bị báo
-  lỗi ngay, và phản hồi trễ của nó không tới document mới. Frame được key theo revision và session, nên đổi Project là nạp
+- **Vòng đời bridge**: mỗi document trong frame mở bằng `bridge.ready` (id 1)
+  và báo `bridge.closing` khi `pagehide`. Lúc đó action document đang giữ bị
+  báo lỗi ngay, action mới được giữ tới `bridge.ready` kế tiếp, SDK reject các
+  request đang chờ và bỏ action đang đợi handler. Request gửi sau đó, như lệnh
+  `storage.set` trong `pagehide` của chính app, vẫn được xử lý. Document mới
+  bắt đầu chuỗi id mới và nhận các action được giữ; phản hồi trễ của document
+  cũ không tới nó. Cùng document được khôi phục từ back/forward cache thì gửi
+  lại `bridge.ready` và mở tiếp. Frame được key theo revision và session, nên đổi Project là nạp
   lại app. Action tới trước khi app gọi `actions.handle(name)` được giữ tối đa
   10 giây. Câu hỏi `request_user_input` của agent hiện ngay trong tab Session.
 - **API bridge** (operator, HMAC): `GET .../storage?revision=n`,

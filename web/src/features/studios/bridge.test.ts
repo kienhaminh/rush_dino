@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import {
   BridgeDocument,
+  leave,
   MAX_REQUEST_BYTES,
   parseBridgeRequest,
   permissionFor,
+  receive,
   reply,
   storageKeyProblem,
 } from "./bridge";
@@ -171,7 +173,7 @@ describe("bridge document lifecycle", () => {
     expect(frame.open()).toEqual([]);
   });
 
-  test("an unloading document holds new calls until the next one is ready", () => {
+  test("a hidden document holds new actions but can still save", () => {
     const frame = new BridgeDocument();
     frame.accept(request(1, "bridge.ready", {}));
     frame.open();
@@ -183,11 +185,101 @@ describe("bridge document lifecycle", () => {
     ).toBeNull();
     const closing = frame.accept(request(2, "bridge.closing", {}));
     expect(closing?.lost).toEqual(["taken"]);
-    expect(frame.isCurrent(before)).toBe(false);
+    expect(frame.isCurrent(before)).toBe(true);
     expect(frame.offer(call("during reload"))).toBe(false);
-    // The old document's late requests no longer count.
-    expect(frame.accept(request(3, "storage.list", {}))).toBeNull();
+    // The app's own pagehide may still write.
+    expect(
+      frame.accept(request(3, "storage.set", { key: "a", value: 1 })),
+    ).not.toBeNull();
+    // A new document starts over and gets the held action.
     frame.accept(request(1, "bridge.ready", {}, "doc0second"));
+    expect(frame.isCurrent(before)).toBe(false);
+    expect(frame.accept(request(4, "storage.list", {}))).toBeNull();
     expect(frame.open()).toEqual([call("during reload")]);
+  });
+
+  test("the same document shown again opens in its generation", () => {
+    const frame = new BridgeDocument();
+    frame.accept(request(1, "bridge.ready", {}));
+    frame.open();
+    const before = frame.generation;
+    frame.accept(request(2, "bridge.closing", {}));
+    frame.offer(call("held"));
+    const reopened = frame.accept(request(3, "bridge.ready", {}));
+    expect(reopened?.lost).toEqual([]);
+    expect(frame.isCurrent(before)).toBe(true);
+    expect(frame.open()).toEqual([call("held")]);
+  });
+
+  test("letting go of the session forgets every call", () => {
+    const frame = new BridgeDocument();
+    frame.offer(call("queued"));
+    frame.accept(request(1, "bridge.ready", {}));
+    frame.release();
+    expect(frame.open()).toEqual([]);
+    frame.offer(call("given"));
+    frame.release();
+    expect(frame.answer("given")).toBe(false);
+  });
+});
+
+describe("bridge host", () => {
+  const call = (id: string) => ({ id });
+  const host = () => {
+    const posted: Record<string, unknown>[] = [];
+    const failed: string[][] = [];
+    const handled: string[] = [];
+    return {
+      posted,
+      failed,
+      handled,
+      handle: async (r: { method: string }) => {
+        handled.push(r.method);
+        return "ok";
+      },
+      post: (m: unknown) => posted.push(m as Record<string, unknown>),
+      fail: (ids: string[]) => failed.push(ids),
+    };
+  };
+  const settle = () => new Promise((done) => setTimeout(done, 0));
+
+  test("bridge.closing fails held actions and gets no reply", async () => {
+    const frame = new BridgeDocument();
+    const h = host();
+    receive(frame, request(1, "bridge.ready", {}), h);
+    frame.open();
+    frame.offer(call("taken"));
+    await settle();
+    receive(frame, request(2, "bridge.closing", {}), h);
+    await settle();
+    expect(h.failed).toEqual([["taken"]]);
+    expect(h.handled).toEqual(["bridge.ready"]);
+    expect(h.posted.map((m) => m.re)).toEqual([1]);
+  });
+
+  test("a reply finishing after a session switch is not posted", async () => {
+    const frame = new BridgeDocument();
+    const h = host();
+    receive(frame, request(1, "bridge.ready", {}), h);
+    receive(frame, request(2, "storage.list", {}), h);
+    leave(frame);
+    await settle();
+    expect(h.posted).toEqual([]);
+  });
+
+  test("switching session or revision fails delivered and queued calls", () => {
+    const frame = new BridgeDocument();
+    frame.accept(request(1, "bridge.ready", {}));
+    frame.open();
+    frame.offer(call("delivered"));
+    frame.accept(request(2, "bridge.closing", {}));
+    frame.offer(call("queued"));
+    // The closing handed "delivered" back already; it is failed there.
+    expect(leave(frame)).toEqual(["queued"]);
+    frame.accept(request(1, "bridge.ready", {}, "doc0second"));
+    frame.open();
+    frame.offer(call("in the new document"));
+    expect(leave(frame)).toEqual(["in the new document"]);
+    expect(frame.doc).toBeNull();
   });
 });

@@ -11,6 +11,11 @@ fn gate() -> Arc<StudioActionGate> {
     ))
 }
 
+fn spawn_call(gate: &Arc<StudioActionGate>) -> tokio::task::JoinHandle<Result<Value>> {
+    let gate = gate.clone();
+    tokio::spawn(async move { gate.call("conv", "addTrack", json!({})).await })
+}
+
 /// The next call the page claims, or a panic after five seconds.
 async fn next_call(gate: &StudioActionGate) -> ActionCall {
     claim(gate, "page").await
@@ -61,10 +66,7 @@ async fn the_open_page_receives_the_call_and_its_result_reaches_the_agent() {
 async fn an_app_error_reaches_the_agent() {
     let gate = gate();
     gate.poll("conv", "page");
-    let caller = {
-        let gate = gate.clone();
-        tokio::spawn(async move { gate.call("conv", "addTrack", json!({})).await })
-    };
+    let caller = spawn_call(&gate);
     let call = next_call(&gate).await;
     gate.resolve("conv", &call.id, Err("name is required".into()))
         .unwrap();
@@ -79,10 +81,7 @@ async fn an_unanswered_call_times_out_and_is_forgotten() {
         Duration::from_millis(300),
     ));
     gate.poll("conv", "page");
-    let caller = {
-        let gate = gate.clone();
-        tokio::spawn(async move { gate.call("conv", "addTrack", json!({})).await })
-    };
+    let caller = spawn_call(&gate);
     let call = next_call(&gate).await;
     let error = caller.await.unwrap().unwrap_err();
     assert!(error.to_string().contains("did not answer"), "{error}");
@@ -120,10 +119,7 @@ async fn results_are_scoped_to_their_session() {
     let gate = gate();
     gate.poll("conv", "page");
     gate.poll("other", "page");
-    let caller = {
-        let gate = gate.clone();
-        tokio::spawn(async move { gate.call("conv", "addTrack", json!({})).await })
-    };
+    let caller = spawn_call(&gate);
     let call = next_call(&gate).await;
     assert!(gate.poll("other", "page").is_empty());
     assert!(gate.resolve("other", &call.id, Ok(json!(1))).is_err());
@@ -135,10 +131,7 @@ async fn results_are_scoped_to_their_session() {
 async fn closing_the_page_fails_waiting_calls_at_once() {
     let gate = gate();
     gate.poll("conv", "page");
-    let caller = {
-        let gate = gate.clone();
-        tokio::spawn(async move { gate.call("conv", "addTrack", json!({})).await })
-    };
+    let caller = spawn_call(&gate);
     let call = next_call(&gate).await;
     gate.close("conv", "page");
     let error = tokio::time::timeout(Duration::from_secs(1), caller)
@@ -156,10 +149,7 @@ async fn closing_the_page_fails_waiting_calls_at_once() {
 async fn a_cancelled_call_leaves_nothing_behind() {
     let gate = gate();
     gate.poll("conv", "page");
-    let caller = {
-        let gate = gate.clone();
-        tokio::spawn(async move { gate.call("conv", "addTrack", json!({})).await })
-    };
+    let caller = spawn_call(&gate);
     tokio::time::timeout(Duration::from_secs(5), async {
         while gate
             .sessions()
@@ -178,11 +168,6 @@ async fn a_cancelled_call_leaves_nothing_behind() {
         "the cancelled call is not delivered"
     );
     assert!(gate.sessions()["conv"].waiting.is_empty());
-}
-
-fn spawn_call(gate: &Arc<StudioActionGate>) -> tokio::task::JoinHandle<Result<Value>> {
-    let gate = gate.clone();
-    tokio::spawn(async move { gate.call("conv", "addTrack", json!({})).await })
 }
 
 #[tokio::test]
@@ -236,4 +221,19 @@ async fn an_app_error_that_looks_like_unavailable_is_still_an_app_error() {
         .unwrap();
     let error = caller.await.unwrap().unwrap_err();
     assert!(error.to_string().contains("failed:"), "{error}");
+}
+
+#[tokio::test]
+async fn a_poll_that_lands_after_its_close_does_not_reopen_the_page() {
+    let gate = gate();
+    gate.poll("conv", "page");
+    gate.close("conv", "page");
+    assert!(gate.poll("conv", "page").is_empty());
+    assert!(!gate.is_open("conv"), "the closed page stays closed");
+    let error = gate.call("conv", "addTrack", json!({})).await.unwrap_err();
+    assert!(error.to_string().contains(UNAVAILABLE), "{error}");
+
+    // The same tab shown again polls as a new host.
+    gate.poll("conv", "page-again");
+    assert!(gate.is_open("conv"));
 }

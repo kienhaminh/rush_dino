@@ -141,16 +141,19 @@ export function event(
 /**
  * The bridge state of the document now in the Studio frame. Each document's
  * SDK names itself with a random token, opens with `bridge.ready` and says
- * `bridge.closing` when it unloads. Opening starts a new generation; closing
- * leaves none, so calls wait for the next document. Either way, calls the
- * previous document never answered are handed back so the host can fail
- * them. Requests from any other document are dropped, and the SDK drops
- * replies and events not meant for it.
+ * `bridge.closing` when the browser hides it. A new document starts a new
+ * generation, so work finishing for the old one never reaches it. A hidden
+ * document takes no actions: the ones it held are handed back for the host
+ * to fail, and new ones wait for the next `bridge.ready`. Its other requests
+ * still count, so an app can save from its own `pagehide`. The same document
+ * shown again from the back/forward cache opens again in its generation.
+ * Requests from any other document are dropped, and the SDK drops replies
+ * and events not meant for it.
  */
 export class BridgeDocument<Call extends { id: string } = { id: string }> {
   generation = 0;
   ready = false;
-  /** The current document's token, once it is ready. */
+  /** The current document's token, once it opened. */
   doc: string | null = null;
   private lastId = 0;
   private queued: Call[] = [];
@@ -160,16 +163,16 @@ export class BridgeDocument<Call extends { id: string } = { id: string }> {
   accept(value: unknown): { request: BridgeRequest; lost: string[] } | null {
     const opening = parseBridgeRequest(value, 0);
     if (opening?.method === "bridge.ready") {
-      const lost = this.reset();
+      const lost = opening.doc === this.doc ? this.hide() : this.reset();
       this.doc = opening.doc;
       this.lastId = opening.id;
       return { request: opening, lost };
     }
     const request = parseBridgeRequest(value, this.lastId);
     if (!request || request.doc !== this.doc) return null;
-    if (request.method === "bridge.closing")
-      return { request, lost: this.reset() };
     this.lastId = request.id;
+    if (request.method === "bridge.closing")
+      return { request, lost: this.hide() };
     return { request, lost: [] };
   }
 
@@ -177,11 +180,22 @@ export class BridgeDocument<Call extends { id: string } = { id: string }> {
   reset(): string[] {
     this.generation += 1;
     this.lastId = 0;
-    this.ready = false;
     this.doc = null;
+    return this.hide();
+  }
+
+  /** Stops giving actions to the document; returns the ones it held. */
+  private hide(): string[] {
+    this.ready = false;
     const lost = [...this.inFlight];
     this.inFlight.clear();
     return lost;
+  }
+
+  /** This page let go of the session: forgets every call it was given. */
+  release() {
+    this.queued = [];
+    this.inFlight.clear();
   }
 
   /** Marks the document ready; returns the calls that waited for it. */
@@ -213,4 +227,46 @@ export class BridgeDocument<Call extends { id: string } = { id: string }> {
   isCurrent(generation: number) {
     return generation === this.generation;
   }
+}
+
+/**
+ * Handles one message from the Studio frame: fails the calls a document
+ * change lost, answers requests through `handle`, and replies only while the
+ * same document generation is current. `bridge.closing` gets no reply.
+ */
+export function receive<Call extends { id: string }>(
+  frameDoc: BridgeDocument<Call>,
+  value: unknown,
+  host: {
+    handle: (request: BridgeRequest) => Promise<unknown>;
+    post: (message: unknown) => void;
+    fail: (callIds: string[]) => void;
+    onError?: (message: string) => void;
+  },
+): void {
+  const accepted = frameDoc.accept(value);
+  if (!accepted) return;
+  const { request, lost } = accepted;
+  if (lost.length) host.fail(lost);
+  if (request.method === "bridge.closing") return;
+  const generation = frameDoc.generation;
+  const finish = (outcome: Reply) => {
+    if (frameDoc.isCurrent(generation))
+      host.post(reply(request.id, request.doc, outcome));
+  };
+  host.handle(request).then(
+    (result) => finish({ ok: true, result }),
+    (error: unknown) => {
+      const text = error instanceof Error ? error.message : String(error);
+      host.onError?.(text);
+      finish({ ok: false, error: text });
+    },
+  );
+}
+
+/** The frame's session or revision changed: the calls to fail. */
+export function leave<Call extends { id: string }>(
+  frameDoc: BridgeDocument<Call>,
+): string[] {
+  return [...frameDoc.reset(), ...frameDoc.clearQueue()];
 }

@@ -80,12 +80,27 @@
     }
   });
 
-  const ready = request("bridge.ready");
-  // The host holds new calls while no document is open, and fails the ones
-  // this document took but never answered.
-  window.addEventListener("pagehide", () => post("bridge.closing"));
+  // Apps that never ask for readiness should not see it rejected.
+  const open = () => {
+    const opening = request("bridge.ready");
+    opening.catch(() => {});
+    return opening;
+  };
+  let ready = open();
+  // Hidden, the document stops taking actions: the host fails the ones it
+  // took and holds new ones, and requests sent before hiding fail here.
+  // Requests sent while hiding (from the app's own pagehide) still go
+  // through. Shown again from the back/forward cache, it opens again.
+  window.addEventListener("pagehide", () => {
+    post("bridge.closing");
+    early.clear();
+    for (const [id, waiter] of pending) {
+      pending.delete(id);
+      waiter.reject(new Error("The Studio was hidden before the host answered."));
+    }
+  });
   window.addEventListener("pageshow", (event) => {
-    if (event.persisted) void request("bridge.ready").catch(() => {});
+    if (event.persisted) ready = open();
   });
 
   window.rushdino = Object.freeze({

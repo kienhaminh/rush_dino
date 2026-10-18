@@ -83,10 +83,12 @@ test("unmounting or switching the session closes this page's hold", async () => 
 
 test("a hidden page closes with keepalive and resumes as a new host", async () => {
   const f = fakes();
+  let released = 0;
   const stop = hostActions({
     studioId: "s",
     conversationId: "conv",
     deliver: () => {},
+    onRelease: () => (released += 1),
     api: f.api,
     page: f.page,
     hostId: f.hostId,
@@ -95,6 +97,7 @@ test("a hidden page closes with keepalive and resumes as a new host", async () =
   f.fire("pagehide");
   await settle();
   expect(f.closes).toEqual([{ host: "host1", keepalive: true }]);
+  expect(released).toBe(1);
   f.tick();
   await settle();
   expect(f.polls).toEqual(["host1"]);
@@ -104,4 +107,5 @@ test("a hidden page closes with keepalive and resumes as a new host", async () =
   stop();
   await settle();
   expect(f.closes.at(-1)).toEqual({ host: "host2", keepalive: false });
+  expect(released).toBe(2);
 });

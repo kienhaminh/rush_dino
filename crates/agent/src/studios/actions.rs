@@ -62,6 +62,9 @@ pub struct StudioActionGate {
     open_for: Duration,
     answer_within: Duration,
     sessions: Mutex<HashMap<String, Session>>,
+    /// Hosts that said they closed, so a poll already in flight cannot
+    /// reopen them. Locked after `sessions`.
+    closed: Mutex<HashMap<String, Instant>>,
 }
 
 impl Default for StudioActionGate {
@@ -76,6 +79,7 @@ impl StudioActionGate {
             open_for,
             answer_within,
             sessions: Mutex::new(HashMap::new()),
+            closed: Mutex::new(HashMap::new()),
         }
     }
 
@@ -83,10 +87,17 @@ impl StudioActionGate {
         self.sessions.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    fn closed(&self) -> std::sync::MutexGuard<'_, HashMap<String, Instant>> {
+        self.closed.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// Page `host`'s heartbeat: marks the session open and hands it the calls
-    /// no page has claimed yet.
+    /// no page has claimed yet. A host that closed stays closed.
     pub fn poll(&self, conversation: &str, host: &str) -> Vec<ActionCall> {
         let mut sessions = self.sessions();
+        if self.closed().contains_key(host) {
+            return Vec::new();
+        }
         let session = sessions.entry(conversation.to_owned()).or_default();
         let open_for = self.open_for;
         session.hosts.retain(|_, seen| seen.elapsed() < open_for);
@@ -110,6 +121,12 @@ impl StudioActionGate {
     /// unclaimed ones when no other page still hosts the session.
     pub fn close(&self, conversation: &str, host: &str) {
         let mut sessions = self.sessions();
+        {
+            let mut closed = self.closed();
+            let open_for = self.open_for;
+            closed.retain(|_, at| at.elapsed() < open_for);
+            closed.insert(host.to_owned(), Instant::now());
+        }
         let Some(session) = sessions.get_mut(conversation) else {
             return;
         };
