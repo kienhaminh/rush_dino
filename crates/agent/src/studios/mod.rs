@@ -1,6 +1,7 @@
 //! Studios: sandboxed apps agents build and operators permit (ADR 0035).
 //! SQLite owns revision status and the approved permission set; each
 //! revision's bundle lives under `studios/<id>/revisions/<n>/` in the home.
+pub mod bridge;
 pub mod manifest;
 
 use std::{
