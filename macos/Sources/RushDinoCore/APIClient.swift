@@ -359,11 +359,10 @@ public final class APIClient: Sendable {
         try await get("/api/studios/\(Self.pathSegment(id))")
     }
 
-    /// `decision` is `approve` or `reject`.
-    public func decideStudioRevision(_ id: String, revision: Int, decision: String) async throws {
+    public func decideStudioRevision(_ id: String, revision: Int, decision: StudioDecision) async throws {
         _ = try await send(
             "POST", "/api/studios/\(Self.pathSegment(id))/revisions/\(revision)/decision",
-            body: .object(["decision": .string(decision)])
+            body: .object(["decision": .string(decision.rawValue)])
         )
     }
 

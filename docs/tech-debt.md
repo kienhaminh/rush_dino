@@ -4,10 +4,11 @@ Gaps we shipped with on purpose. Each entry says what is missing, why it matters
 
 ## Shared interactive panels
 
-- **Native panel appearance is sent at mount.** Code inspection indicates that changing system appearance while a sheet stays open updates native chrome but not the embedded document until reopening. Add an appearance-only update without resetting saved controls or generation, and verify it in the WKWebView smoke. This live transition has not been reproduced by the current static light/dark captures.
+- **Panel appearance is sent at mount.** Web and native pass `dark` only in the mount message, so an inline panel that stays mounted while the app or system appearance changes keeps its old palette until it scrolls away and remounts. The bridge has no appearance-only message, and re-sending the mount would start a new generation. Add an appearance-only update to the bridge protocol without resetting saved controls or generation, and verify it in both smokes.
+- **Native wheel scrolling over an inline panel is unverified.** The browser smoke shows wheel input over a mounted iframe still scrolls the transcript; the native smoke scrolls programmatically and does not prove that WKWebView passes unconsumed wheel events to the chat scroll view. Check it with real input on a panel whose content fits.
 
 - The first integration covers bounded Project/Task/Workflow snapshots, saved display controls and backend-admitted navigation. It does not yet establish real-model layout reliability across providers; collect representative successful and rejected generations before expanding the component grammar. See the [contract](implementation/openui-contract.md).
-- VoiceOver, physical copy/full focus traversal, a 50-message transcript, statistically meaningful cold-start/paint timings, and private memory footprint remain release gates; raw RSS and DOM-commit smoke timings do not establish those properties. See [prototype evidence](research/openui-prototype.md).
+- VoiceOver, physical copy/full focus traversal, statistically meaningful cold-start/paint timings, and private memory footprint remain release gates; raw RSS and DOM-commit smoke timings do not establish those properties. The smokes check that a long transcript holds a bounded number of renderers (web: 50 real messages; native: 25 inline panels) and that a remounted panel restores its saved controls, but not scroll smoothness or memory while panels mount and unmount. See [prototype evidence](research/openui-prototype.md).
 
 ## Shell safety (ADR 0017, 0018)
 
@@ -22,6 +23,19 @@ Gaps we shipped with on purpose. Each entry says what is missing, why it matters
 - **Project folder shell-write eligibility is checked at execution.** Admission now rejects missing, unreadable, non-directory and relative paths before saving new or changed folders. `coding_agents::writable_folder` still rejects unsafe write roots only when a shell or coding agent uses them; registration does not promise shell-write access.
 - **`bash_sandbox` writes to the real home.** It creates `rushdino-sandbox-*` directories and, if the fence fails, `~/.rushdino-sandbox-probe`, because the server reads the user's `$HOME` and a checkout under a hidden directory (`.worktrees`) is refused as a project folder. Let the test pass the home to the server instead.
 
+## Runnable environments (spike)
+
+`rushdino env` and `/api/environments` are the phase 0 spike of [workflow environments](design/workflow-environments.md).
+
+- **State is a JSON manifest, not SQLite.** `<data_dir>/environments/<id>/state.json` holds each environment. Move it to a `workflow_environments` table with a migration before Workflows or Tasks reference environments.
+- **Services do not survive a crash.** A graceful shutdown stops every service; after a crash or `kill -9` of the server, their process groups keep running and the environment comes back `stopped` with its old port possibly still taken. Track process groups in the Supervisor (domain label per service) and reap them on start.
+- **Only the dedicated proxy exists.** `[access] proxy = "shared"` is refused because the web listener's Host admission rejects `*.localhost` names. `auto` uses the dedicated proxy on `environments.proxy_port` (28849); if that port is taken the server only logs a warning and environments are reachable on their direct ports.
+- **Services run under the shell fence, not loopback-only.** Writes are confined to the worktree and the home caches, but reads and the network stay open like `bash`. The design's loopback-only policy needs a Supervisor launch class with `Network::HttpsAndLoopback`.
+- **Automatic ports can race.** The server picks a free port and releases it before the service binds; another process can take it in between, and the service then fails readiness.
+- **`bun install` fails in setup** with `unable to write files to tempdir: EPERM`, because `~/.bun/install/cache` is outside `HOME_CACHES`. Until the fence names it, point `BUN_INSTALL_CACHE_DIR` and `TMPDIR` inside the worktree in the setup command; a Vite dev server then serves and hot-reloads through the proxy.
+- **Unbuilt declaration sections are refused.** `[data]` other than `none`, `[teardown]`, `[setup] cache_key` and `copy_from_source` return a validation error until implemented.
+- **Nothing routes agents into the worktree yet.** Workflows and `coding_agent.run` still use project folders; `writable_folder` would refuse `.rushdino/worktrees` under the home until it admits environment worktrees by ID.
+
 ## Model selection (ADR 0019)
 
 - **The last chat pick lives only as long as desktop run history.** It is read from `runtime_runs`; if those rows are pruned, background work falls back to the first profile that resolves. Project requests retain their admitted profile, model and thinking policy separately.
@@ -32,7 +46,7 @@ Gaps we shipped with on purpose. Each entry says what is missing, why it matters
 
 - **Teammates reached through the inbox lose the Studio.** Main and teammates it delegates to synchronously keep `studio_action` because the Studio session is their root chat, but `inbox_dispatcher.rs` runs an asynchronous inbox turn with `root_chat: None`, so a teammate messaged that way cannot reach the Studio. Carry the root chat on the inbox message.
 - **The bridge has no Project files.** `files.read/write/list` and `permissions.projectFiles` are not accepted yet; agents reach Project files only through their own tools. Add them over the Library's managed folder with the same widening rule.
-- **Action calls reach the page by polling.** The open page claims calls every second and the gate treats a page silent for 10 seconds as closed. Move delivery to the runtime WebSocket when the web app subscribes to it.
+- **Action calls reach the page by polling.** The open page claims calls every second; a page that vanishes without saying so (killed tab) counts as open for 75 seconds, because background tabs only run timers about once a minute. Move delivery to the runtime WebSocket when the web app subscribes to it.
 - **Runs do not record the Studio revision** they ran against, so a session's history cannot say which app version the agent saw.
 
 ## Agent runs
@@ -51,7 +65,7 @@ Gaps we shipped with on purpose. Each entry says what is missing, why it matters
 
 ## Tests and tooling
 
-- **Flaky under a full parallel run.** `telegram_feedback::telegram_feedback_tracks_accepted_runs_without_blocking_replies` and the CLI tests `desktop_traces::desktop_inspects_nested_executions_and_their_evidence` and `execution_recovery::interrupted_executions_recover_and_reconcile_without_replay` each failed once on a loaded machine and pass alone.
+- **Flaky under a full parallel run.** `telegram_feedback::telegram_feedback_tracks_accepted_runs_without_blocking_replies` and the CLI tests `desktop_traces::desktop_inspects_nested_executions_and_their_evidence` and `execution_recovery::interrupted_executions_recover_and_reconcile_without_replay` each failed once on a loaded machine and pass alone. `task_processes::failed_phases_plan_repairs_without_replaying_attempts_or_accepting_failed_proof` hits its 15-second settle timeout under load (load average above 60) and passed two of three runs alone.
 - **`jev_memory` sets `TYPESAFE_ENDPOINT` on the test process**, against the [test isolation rule](../CODING_STANDARDS.md#testing). Move it to `start_server_with_env`, as `jev_shell` and `model_routing` do.
 - **Untested paths.** The streamed ReAct loop's Project checkpoint flush, auto-pause inside a Trial home, and the shell fence's deny-all profile when a path cannot be written into Seatbelt (`seatbelt::fenced_command`) have no test.
 - **The window-chrome smoke is outside the gate.** `RUSHDINO_WINDOW_CHROME_ARTIFACT_DIR` runs `windowChromeRoundTrip`, which opens a real window and takes focus, so `./scripts/build-and-run.sh smoke` does not run it.
@@ -132,6 +146,16 @@ adapters currently support Claude Code and Pi; other CLIs require an adapter.
 
 
 - **Factory runs still require bounded handoffs.** Uncertain attempts from long coding sessions need trace inspection and explicit reconciliation before continuation. This run also exposed nested macOS sandbox restrictions for full CLI/browser checks. The operator verified the same candidate externally rather than relaxing containment. Split future delivery templates into smaller implementation/check stages with durable evidence handoffs.
+
+## Studios (ADR 0035)
+
+- **Agents read every Studio's pending revisions.** The `studio` tool's `get` and `read` take any Studio id, so an agent can read another agent's revision awaiting approval. Studios are workspace-wide and agents can already publish to any of them, so this leaks nothing the agent could not write; scope reads to the Studio session once slice 3 binds sessions to Studios.
+- **Frame keys change when the server restarts.** `frame_key` uses a per-process secret, so an open Studio page 404s until its detail refetches (within four seconds). Persist the secret if reloads become visible.
+- **Browser coverage of the frame lives in the bridge smoke.** `web/scripts/smoke-studios.mjs` (slice 3) drives a real iframe; slice 1 and 2 have unit, gateway and integration tests only.
+- **Older ready revisions fall out of the Studio page.** Detail returns the latest 50 revisions plus those awaiting approval and the active one; an older ready revision is still reachable through the `studio` tool's `rollback` but has no "Use this revision" button. Page older revisions if Studios grow that long.
+- **Nothing tests that Studio files are removed outside the write lock.** `remove_trash` runs after each commit in `crates/agent/src/studios`; moving it back inside the transaction passes every test. Add a timing check if deletes of large Studios start blocking writers.
+- **Studio action polls without `host` share one legacy host.** Pages loaded before host ids existed keep working across a server upgrade by sharing `legacy-page`, which is never remembered as closed, so a poll in flight when such a page closes can still reopen it. Make `host` required once no such page can still be open.
+- **Small cleanups.** `status` is a `String` rather than an enum, `content_type` is duplicated between the store and the route, test helpers duplicate `manifest()`, and the Studio integration test imports fixtures from `web_host`.
 
 ## Server API
 

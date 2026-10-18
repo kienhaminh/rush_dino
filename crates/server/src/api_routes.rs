@@ -204,6 +204,23 @@ api_routes! {
     "/api/agents/:id/files/:filename" {
         PATCH routes::agents::update_agent_file => "Edit an agent workspace file",
     }
+    "/api/environments" {
+        GET routes::environments::list_environments => "List runnable environments",
+        POST routes::environments::create_environment => "Create a project environment and start it",
+    }
+    "/api/environments/:id" {
+        GET routes::environments::get_environment => "Get an environment",
+        DELETE routes::environments::remove_environment => "Stop an environment and remove its worktree",
+    }
+    "/api/environments/:id/start" {
+        POST routes::environments::start_environment => "Start an environment's services",
+    }
+    "/api/environments/:id/stop" {
+        POST routes::environments::stop_environment => "Stop an environment's services",
+    }
+    "/api/environments/:id/logs" {
+        GET routes::environments::environment_logs => "Tail an environment service log",
+    }
     "/api/projects" {
         GET routes::projects::list_projects => "List projects",
         POST routes::projects::create_project => "Create a project",
@@ -485,6 +502,7 @@ api_routes! {
     }
     "/api/studios/:id/sessions/:conversation/actions" {
         GET routes::studios::pending_actions => "Claim Studio action calls for the open page",
+        DELETE routes::studios::close_actions => "Tell waiting action calls the page closed",
     }
     "/api/studios/:id/sessions/:conversation/actions/:call" {
         POST routes::studios::resolve_action => "Return the app's result for an action call",

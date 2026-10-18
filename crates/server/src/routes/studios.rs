@@ -1,18 +1,19 @@
 //! Operator API for Studios (ADR 0035). Studio documents are served with the
 //! revision's own policy in `x-rushdino-studio-csp`; both web hosts apply it.
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::LazyLock};
 
 use axum::{
     extract::{Path, Query, State},
-    http::{header, HeaderValue, StatusCode},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     Extension, Json,
 };
 use rushdino_agent::{
     runtime::RunSnapshot,
     studios::{
-        actions::ActionCall, Bridge, Decision, Publish, RevisionView, StorageEntry, StudioDetail,
-        StudioSession, StudioStore, StudioSummary,
+        actions::{ActionCall, LEGACY_HOST},
+        Bridge, Decision, Publish, RevisionView, StorageEntry, StudioDetail, StudioSession,
+        StudioStore, StudioSummary,
     },
 };
 use rushdino_common::AppError;
@@ -25,11 +26,37 @@ use crate::{
 };
 
 pub const STUDIO_CSP_HEADER: &str = "x-rushdino-studio-csp";
+/// Set by both web hosts from the frame path; the file route then requires it
+/// to be the revision's [`frame_key`].
+pub const STUDIO_FRAME_KEY_HEADER: &str = "x-rushdino-studio-frame-key";
+
+static FRAME_SECRET: LazyLock<String> =
+    LazyLock::new(|| format!("{}{}", uuid::Uuid::new_v4(), uuid::Uuid::new_v4()));
+
+/// Capability for `/studio-frame/<id>/<n>/<key>/…`. Only the operator's shell
+/// learns it, so another site cannot load a Studio's files. It changes when
+/// the server restarts.
+pub fn frame_key(id: &str, revision: i64) -> String {
+    let mac = rushdino_security::auth_hmac::compute_hmac(
+        FRAME_SECRET.as_bytes(),
+        &format!("studio-frame:{id}:{revision}"),
+    );
+    mac[..32].to_owned()
+}
 
 type ApiResult<T> = std::result::Result<T, PilotApiError>;
 
 fn store(state: &AppState) -> StudioStore {
     StudioStore::new((*state.pool()).clone(), state.config().data_dir.clone())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StudioDetailView {
+    #[serde(flatten)]
+    detail: StudioDetail,
+    /// Frame key of the active revision.
+    frame_key: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -66,9 +93,13 @@ pub async fn detail(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
     Path(id): Path<String>,
-) -> ApiResult<Json<StudioDetail>> {
+) -> ApiResult<Json<StudioDetailView>> {
     state.orchestration.owner(principal)?;
-    Ok(Json(store(&state).detail(&id).await?))
+    let detail = store(&state).detail(&id).await?;
+    let frame_key = detail
+        .active_revision
+        .map(|revision| frame_key(&detail.id, revision));
+    Ok(Json(StudioDetailView { detail, frame_key }))
 }
 
 pub async fn delete(
@@ -128,8 +159,18 @@ pub async fn file(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
     Path((id, revision, path)): Path<(String, i64, String)>,
+    headers: HeaderMap,
 ) -> ApiResult<Response> {
     state.orchestration.owner(principal)?;
+    if let Some(key) = headers.get(STUDIO_FRAME_KEY_HEADER) {
+        if key.as_bytes() != frame_key(&id, revision).as_bytes() {
+            return Err(PilotApiError::new(
+                StatusCode::NOT_FOUND,
+                "studio_frame_not_found",
+                "This Studio frame address is not current. Reload the Studio page.",
+            ));
+        }
+    }
     let file = store(&state).file(&id, revision, &path).await?;
     let mut response = file.bytes.into_response();
     let headers = response.headers_mut();
@@ -343,16 +384,73 @@ pub async fn send_message(
     ))
 }
 
+/// What an app may return to an agent from one action call.
+const MAX_ACTION_RESULT_BYTES: usize = 64 * 1024;
+const MAX_ACTION_ERROR_CHARS: usize = 2_000;
+
+/// The page polling or closing a Studio session's actions: 1-64 letters,
+/// digits or dashes. Pages loaded before host ids existed send none and share
+/// [`LEGACY_HOST`].
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostQuery {
+    #[serde(default = "legacy_host")]
+    host: String,
+}
+
+fn legacy_host() -> String {
+    LEGACY_HOST.to_owned()
+}
+
+impl HostQuery {
+    fn checked(self) -> std::result::Result<Self, AppError> {
+        let valid = !self.host.is_empty()
+            && self.host.len() <= 64
+            && self
+                .host
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-');
+        if valid {
+            Ok(self)
+        } else {
+            Err(AppError::Validation(
+                "host must be 1-64 letters, digits or dashes".into(),
+            ))
+        }
+    }
+}
+
 pub async fn pending_actions(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
     Path((id, conversation)): Path<(String, String)>,
+    Query(host): Query<HostQuery>,
 ) -> ApiResult<Json<PendingActions>> {
     state.orchestration.owner(principal)?;
+    let host = host.checked()?;
     session_of(&store(&state), &id, &conversation).await?;
     Ok(Json(PendingActions {
-        calls: state.engine()?.studio_actions.poll(&conversation),
+        calls: state
+            .engine()?
+            .studio_actions
+            .poll(&conversation, &host.host),
     }))
+}
+
+pub async fn close_actions(
+    State(state): State<AppState>,
+    principal: Option<Extension<AuthenticatedOperator>>,
+    Path((id, conversation)): Path<(String, String)>,
+    Query(host): Query<HostQuery>,
+) -> ApiResult<StatusCode> {
+    state.orchestration.owner(principal)?;
+    let host = host.checked()?;
+    session_of(&store(&state), &id, &conversation).await?;
+    state
+        .engine()?
+        .studio_actions
+        .close(&conversation, &host.host);
+    Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn resolve_action(
@@ -369,12 +467,12 @@ pub async fn resolve_action(
         Err(request
             .error
             .filter(|e| !e.trim().is_empty())
-            .map(|e| e.chars().take(2_000).collect())
+            .map(|e| e.chars().take(MAX_ACTION_ERROR_CHARS).collect())
             .unwrap_or_else(|| "the app reported an error".to_owned()))
     };
     if outcome
         .as_ref()
-        .is_ok_and(|value| value.to_string().len() > 64 * 1024)
+        .is_ok_and(|value| value.to_string().len() > MAX_ACTION_RESULT_BYTES)
     {
         return Err(AppError::Validation("an action result is larger than 64 KiB".into()).into());
     }

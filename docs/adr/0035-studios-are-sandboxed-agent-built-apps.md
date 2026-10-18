@@ -36,7 +36,8 @@ security boundary.
   hashes; the bundle and manifest live under the RushDino home.
 - **Network by allowlist.** A Studio has no network by default. The manifest
   may list domains; approved domains become the document's `connect-src`,
-  `img-src` and `media-src`. Nothing else leaves the machine.
+  `img-src` and `media-src`, and may also serve its scripts, styles and fonts.
+  Nothing else leaves the machine.
 - **Host capability stays with agents.** A Studio cannot run commands or call
   host tools. Work needing them, such as ffmpeg on the host, goes through a Run
   in the Studio session, whose tool scope the approved revision may widen under

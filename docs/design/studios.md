@@ -21,15 +21,20 @@ agent sửa code thành revision mới.
   (200 file, 1 MiB mỗi file, 4 MiB mỗi bundle), rồi ghi revision mới trong một
   transaction `BEGIN IMMEDIATE`.
 - **Quyền**: `approved_permissions_json` chỉ tăng. Revision nằm trong bộ đã duyệt
-  thì `ready` và chạy ngay; rộng hơn thì `awaiting_approval`. Approve lấy hợp hai
-  bộ và chỉ kích hoạt revision nếu nó mới hơn revision đang chạy. Reject giữ
-  nguyên. Rollback kích hoạt bất kỳ revision `ready` nào. Chỉ revision `ready`
+  thì `ready` và chạy ngay; rộng hơn thì `awaiting_approval`. Revision `ready`
+  mới, dù do publish hay approve, reject mọi revision cũ hơn còn chờ duyệt, nên
+  revision chờ duyệt luôn mới hơn revision đang chạy. Approve lấy hợp hai bộ và
+  kích hoạt revision. Reject giữ nguyên. Rollback kích hoạt bất kỳ revision `ready` nào. Chỉ revision `ready`
   được phục vụ.
 - **API** (operator, HMAC): `GET /api/studios`, `GET|DELETE /api/studios/:id`,
   `POST /api/studios/:id/revisions`, `POST .../revisions/:n/decision`,
   `POST .../revisions/:n/activate`, `GET .../revisions/:n/files/*path`.
 - **Frame**: cả Rust web host và gateway Bun phục vụ
-  `/studio-frame/<id>/<n>/<path>` từ route file ở trên. Mỗi file mang CSP của
+  `/studio-frame/<id>/<n>/<key>/<path>` từ route file ở trên. `<key>` là
+  `frameKey` trong `GET /api/studios/:id`, một HMAC theo revision active với
+  khoá ngẫu nhiên của mỗi lần chạy server; host chuyển nó qua header nội bộ
+  `x-rushdino-studio-frame-key` và route file trả 404 khi sai, nên trang khác
+  không nạp được file Studio. Mỗi file mang CSP của
   revision qua header nội bộ `x-rushdino-studio-csp`; host áp dụng rồi xoá header:
 
   ```
@@ -42,14 +47,20 @@ agent sửa code thành revision mới.
 
   Chỉ thị `sandbox` khiến document có origin opaque cả khi bị mở trực tiếp, nên
   code của Studio không bao giờ chạy trong origin của app. Route frame chỉ nhận
-  GET/HEAD với `Origin` rỗng, `null` hoặc cùng origin; `/api/*` vẫn từ chối
-  origin `null`. Phản hồi không có policy nhận `sandbox; default-src 'none'`.
+  GET/HEAD với `Origin` rỗng, `null` hoặc cùng origin. Cả route frame và route
+  file đều từ chối `Sec-Fetch-Dest: document` để Studio chỉ chạy trong frame
+  của shell;
+  `/api/*` vẫn từ chối origin `null`. Phản hồi frame có
+  `Access-Control-Allow-Origin: *` để module script chạy được từ origin opaque.
+  Phản hồi không có policy nhận `sandbox; default-src 'none'`.
 - **Web**: trang Studios (`/studios`) và trang Studio (`/studios/:id`) với
   `<iframe sandbox="allow-scripts">`, thẻ duyệt quyền, danh sách revision,
   rollback và xoá. Trang làm mới mỗi 4 giây để nạp revision mới.
 - **macOS**: trang Studios và trang Studio trong app native
   ([`StudiosView`](../../macos/Sources/RushDinoMac/Views/StudiosView.swift)) có cùng
-  thẻ duyệt quyền, danh sách revision, rollback, xoá và làm mới 4 giây.
+  thẻ duyệt quyền, danh sách revision, rollback và xoá. Như web, trang Studio
+  làm mới mỗi 4 giây; danh sách Studios chỉ nạp khi mở. Lỗi của một thao tác
+  giữ nguyên tới thao tác kế tiếp và không theo sang Studio khác.
   [`StudioFrame`](../../macos/Sources/RushDinoMac/Views/StudioFrame.swift) là
   WKWebView với `WKWebsiteDataStore.nonPersistent()` và scheme
   `rushdino-studio://<id>/<n>/<path>`. Scheme handler chỉ phục vụ đúng revision
@@ -57,9 +68,12 @@ agent sửa code thành revision mới.
   `Content-Security-Policy` (thiếu policy thì `sandbox; default-src 'none'`).
   Frame chỉ điều hướng trong revision đó và không mở cửa sổ mới.
   `./scripts/build-and-run.sh studio-smoke` publish một Studio mẫu lên server
-  thật, approve domain của nó, mở trang Studio và kiểm tra từ bên trong frame:
-  script chạy, origin opaque, không storage/cookie, fetch tới `/api/*` và host
-  chưa duyệt bị CSP chặn; kết quả ở `dist/studio-smoke/`.
+  thật, approve domain của nó, publish revision 2 rồi rollback về 1, mở trang
+  Studio và kiểm tra từ bên trong frame: script chạy, origin opaque, không
+  storage/cookie, fetch tới `/api/*` và host chưa duyệt bị CSP chặn, file của
+  revision 2 (CSP cho phép) bị scheme handler từ chối, điều hướng ra ngoài bị
+  huỷ và entry không phục vụ được hiện thông báo lỗi; kết quả ở
+  `dist/studio-smoke/`.
 - **Tool `studio`** cho agent: `list`, `get`, `read`, `publish`, `rollback`.
   Agent đọc được revision đang chờ duyệt của chính mình; approve/reject và xoá
   chỉ operator làm được. Tác giả ghi là `agent:<actor>`. Tool bị chặn trong
@@ -69,9 +83,11 @@ agent sửa code thành revision mới.
   ([`useStudioBridge`](../../web/src/features/studios/useStudioBridge.ts)) chỉ
   nhận message có `event.source === frame.contentWindow` và origin `null`, đúng
   khoá, id tăng dần, tối đa 600 KiB, rồi gọi API với revision của frame; server
-  kiểm tra quyền lần nữa. Protocol: app gửi `{rushdinoStudio:1, id, method,
-  params}`, host trả `{rushdinoStudio:1, re, ok, result|error}` và đẩy sự kiện
-  `{rushdinoStudio:1, event: "action"|"agent.message", data}`.
+  kiểm tra quyền lần nữa. Protocol: app gửi `{rushdinoStudio:1, id, doc,
+  method, params}`, host trả `{rushdinoStudio:1, re, doc, ok, result|error}` và
+  đẩy sự kiện `{rushdinoStudio:1, event: "action"|"agent.message", doc, data}`.
+  `doc` là token ngẫu nhiên của từng document; SDK bỏ qua phản hồi và sự kiện
+  mang token khác.
 - **Storage**: `studios/<id>/data/<key>`, khoá là một đoạn `[A-Za-z0-9._-]`
   (không bắt đầu bằng `.`, tối đa 128 ký tự), mỗi giá trị JSON tối đa 512 KiB,
   cả Studio tối đa 8 MiB. Ghi qua file tạm rồi rename; `null` xoá khoá.
@@ -92,13 +108,38 @@ agent sửa code thành revision mới.
   gần nhất của Studio session (mỗi lượt cắt ở 2.000 ký tự) trong ngữ cảnh. Chỉ route Studio tạo được request này: `/api/runs` và WS
   không admit Run hay Project request vào session gắn Project.
 - **Studio action**: tool `studio_action` (`list`, `call`) chỉ chạy trong Studio
-  session, kể cả khi session là root chat của Run (Project Main và teammate). `call` chỉ nhận action có trong manifest đang chạy. Trang đang mở
-  claim lời gọi qua polling mỗi giây; không có trang nào mở trong 10 giây thì
-  agent nhận ngay `studio_unavailable`; app không trả lời trong 60 giây cũng vậy.
-  Frame reload giữa chừng thì host báo lỗi cho lời gọi đang chờ.
+  session, kể cả khi session là root chat của Run (Project Main và teammate).
+  `call` chỉ nhận action có trong manifest đang chạy. Mỗi trang đang
+  mở poll mỗi giây với host id riêng (`?host=`) và claim lời gọi chưa ai nhận;
+  hai tab cùng Studio và Project dùng chung session. Trang rời session (unmount,
+  đổi Project) hoặc bị ẩn (`pagehide`, gửi bằng `fetch` keepalive) thì báo
+  `DELETE .../actions?host=`: lời gọi trang đó đã claim nhận ngay
+  `studio_unavailable`, lời gọi chưa ai claim chỉ hỏng khi không còn trang nào
+  mở. Trong 75 giây sau lệnh đóng, host đó không mở lại session được, kể cả
+  bởi lần poll đến sau lệnh đóng; việc ghi nhớ này tính riêng cho từng
+  conversation.
+  Trang hiện lại (`pageshow`) poll tiếp với host id mới và bỏ mọi lời gọi cũ
+  đang xếp hàng. Trang mất đi mà không báo được coi là đóng sau 75 giây không
+  poll. Trang mở từ trước khi có host id (không gửi `host`) dùng chung host
+  `legacy-page`; host này không bị ghi nhớ là đã đóng, nên riêng các trang đó
+  vẫn có race poll/close cũ. App không trả lời
+  trong 60 giây cũng nhận `studio_unavailable`. Kết quả tối đa 64 KiB, lỗi của
+  app cắt còn 2000 ký tự. Run bị huỷ thì lời gọi của nó bị bỏ.
+- **Vòng đời bridge**: mỗi document trong frame mở bằng `bridge.ready` (id 1)
+  và báo `bridge.closing` khi `pagehide`. Lúc đó action document đang giữ bị
+  báo lỗi ngay, action mới được giữ tới `bridge.ready` kế tiếp, SDK reject các
+  request đang chờ và bỏ action đang đợi handler. Request gửi sau đó, như lệnh
+  `storage.set` trong `pagehide` của chính app, vẫn được xử lý. Document mới
+  bắt đầu chuỗi id mới và nhận các action được giữ; phản hồi trễ của document
+  cũ không tới nó. Cùng document được khôi phục từ back/forward cache thì gửi
+  lại `bridge.ready` và mở tiếp. Mỗi action mang id của `bridge.ready` đã mở
+  document khi host gửi nó; SDK bỏ action của lần mở trước, vì host đã báo
+  lỗi lời gọi đó. Frame được key theo revision và session, nên đổi Project là nạp
+  lại app. Action tới trước khi app gọi `actions.handle(name)` được giữ tối đa
+  10 giây. Câu hỏi `request_user_input` của agent hiện ngay trong tab Session.
 - **API bridge** (operator, HMAC): `GET .../storage?revision=n`,
   `GET|PUT .../storage/:key`, `POST .../sessions`, `PUT .../sessions/:c/state`,
-  `POST .../sessions/:c/messages`, `GET .../sessions/:c/actions`,
+  `POST .../sessions/:c/messages`, `GET|DELETE .../sessions/:c/actions?host=`,
   `POST .../sessions/:c/actions/:call`.
 - **Web**: trang Studio có tab Session (chọn Project, chat của session, trạng
   thái bridge) và Revisions. Thẻ duyệt hiện cả quyền bridge.
@@ -124,9 +165,9 @@ flowchart LR
     R -->|tools đã cấp: bash, MCP...| T[Host tools]
 ```
 
-- **Studio store**: `~/.rushdino/studios/<slug>/` chứa `revisions/<n>/`
-  (`studio.json` và `app/`) cùng `data/` là storage riêng của Studio. SQLite giữ
-  revision, hash, bộ quyền, người duyệt.
+- **Studio store**: `~/.rushdino/studios/<slug>/revisions/<n>/` chứa bundle của
+  revision, gồm `studio.json` và các file của app. SQLite giữ revision, hash, bộ
+  quyền, người duyệt. Storage `data/` riêng của Studio đến ở slice 3.
 - **Frame**: web dùng `<iframe sandbox="allow-scripts">` (không có
   `allow-same-origin`); macOS dùng WKWebView với scheme `rushdino-studio://` và
   `WKWebsiteDataStore.nonPersistent()`. Server phục vụ document kèm CSP riêng
@@ -183,10 +224,10 @@ render cuối do agent chạy ffmpeg trên host qua `sessionTools: ["bash"]`.
 | `ready()` | luôn có | Trả studio, revision, quyền, action, Project đang gắn |
 | `storage.get/set/list` | `storage` | Chỉ trong `data/` của Studio, 8 MiB mỗi Studio |
 | `files.read/write/list` | `projectFiles` | Chưa có (để sau slice 3) |
-| `agent.send(text)` | `agent` | Admit một Run trong Studio session, hoặc Project request qua Main nếu session gắn Project |
-| `agent.onMessage` | `agent` | Nhận kết quả và tiến trình của session |
+| `agent.send(text)` | `agent` | Admit một Run trong Studio session, hoặc Project request qua Main nếu session gắn Project; tối đa 8000 ký tự |
+| `agent.onMessage` | `agent` | Nhận các tin trả lời có nội dung của agent (chưa có tiến trình) |
 | `state.publish(summary)` | luôn có | Bản tóm tắt có giới hạn, agent đọc được |
-| `actions.handle(name, fn)` | khai báo trong `actions` | Agent gọi qua tool `studio_action` |
+| `actions.handle(name, fn)` | khai báo trong `actions` | Agent gọi qua tool `studio_action`; kết quả tối đa 64 KiB |
 
 App không gọi được `/api/*`: origin opaque gửi `Origin: null` nên bị Host/Origin
 check từ chối. App cũng không có network ngoài các domain trong allowlist đã duyệt.
@@ -204,7 +245,7 @@ stateDiagram-v2
     Superseded --> Active: rollback
 ```
 
-- Agent viết code qua tool `studio` (`create`, `write_file`, `publish`, `rollback`).
+- Agent viết code qua tool `studio` (`list`, `get`, `read`, `publish`, `rollback`).
   `publish` kiểm tra manifest, tính hash và tạo revision.
 - Studio đang mở sẽ tự reload khi có revision active mới; state của app nằm
   trong `storage` nên vẫn còn sau khi reload.
@@ -238,7 +279,7 @@ stateDiagram-v2
 ## Các slice
 
 1. **Store và frame** (xong). Bảng, file store, document server với CSP theo Studio,
-   iframe sandbox trên web, một Studio mẫu viết tay. Sidebar có mục Studios.
+   iframe sandbox trên web. Sidebar có mục Studios.
 2. **Authoring** (xong). Tool `studio`, revision, thẻ duyệt quyền, rollback, reload.
 3. **Bridge v1** (xong). Storage, `agent.send`, state, Studio actions và tool
    `studio_action` trong Studio session. Project files để sau.

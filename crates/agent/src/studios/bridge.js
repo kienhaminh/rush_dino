@@ -6,17 +6,54 @@
   const pending = new Map();
   const handlers = new Map();
   const listeners = new Set();
+  // Calls that arrived before the app registered their handler.
+  const early = new Map();
+  const HANDLER_WAIT_MS = 10000;
+  // Names this document, so replies meant for an earlier one are ignored.
+  const doc = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
   let next = 0;
+  // The id of the `bridge.ready` that opened this document now, or null
+  // while it is hidden. Only actions stamped with it run.
+  let opened = null;
 
-  function request(method, params) {
+  function post(method, params) {
     const id = ++next;
+    window.parent.postMessage(
+      { rushdinoStudio: PROTOCOL, id, doc, method, params: params ?? {} },
+      "*",
+    );
+    return id;
+  }
+
+  /** Posts a request; `sent` gets its id. */
+  function request(method, params, sent) {
     return new Promise((resolve, reject) => {
+      const id = post(method, params);
       pending.set(id, { resolve, reject });
-      window.parent.postMessage(
-        { rushdinoStudio: PROTOCOL, id, method, params: params ?? {} },
-        "*",
-      );
+      if (sent) sent(id);
     });
+  }
+
+  function live(call) {
+    return (
+      opened !== null && (call.opened === undefined || call.opened === opened)
+    );
+  }
+
+  function receiveAction(call) {
+    if (!live(call)) return;
+    if (handlers.has(call.name)) return void runAction(call);
+    const waiting = early.get(call.name) ?? [];
+    waiting.push(call);
+    early.set(call.name, waiting);
+    setTimeout(() => {
+      const still = early.get(call.name);
+      if (!still || !still.includes(call)) return;
+      still.splice(still.indexOf(call), 1);
+      void runAction(call);
+    }, HANDLER_WAIT_MS);
   }
 
   async function runAction(call) {
@@ -24,12 +61,14 @@
     try {
       if (!handler) throw new Error(`no handler for action ${call.name}`);
       const result = await handler(call.input);
+      if (!live(call)) return;
       await request("actions.result", {
         callId: call.callId,
         ok: true,
         result: result === undefined ? null : result,
       });
     } catch (error) {
+      if (!live(call)) return;
       await request("actions.result", {
         callId: call.callId,
         ok: false,
@@ -41,7 +80,8 @@
   window.addEventListener("message", (event) => {
     if (event.source !== window.parent) return;
     const message = event.data;
-    if (!message || message.rushdinoStudio !== PROTOCOL) return;
+    if (!message || message.rushdinoStudio !== PROTOCOL || message.doc !== doc)
+      return;
     if (typeof message.re === "number") {
       const waiter = pending.get(message.re);
       if (!waiter) return;
@@ -49,13 +89,34 @@
       if (message.ok) waiter.resolve(message.result);
       else waiter.reject(new Error(String(message.error)));
     } else if (message.event === "action") {
-      void runAction(message.data);
+      receiveAction(message.data);
     } else if (message.event === "agent.message") {
       for (const listener of listeners) listener(message.data);
     }
   });
 
-  const ready = request("bridge.ready");
+  const open = () => {
+    const opening = request("bridge.ready", {}, (id) => (opened = id));
+    opening.catch(() => {});
+    return opening;
+  };
+  let ready = open();
+  // Hidden, the document stops taking actions: the host fails the ones it
+  // took and holds new ones, and requests sent before hiding fail here.
+  // Requests sent while hiding (from the app's own pagehide) still go
+  // through. Shown again from the back/forward cache, it opens again.
+  window.addEventListener("pagehide", () => {
+    opened = null;
+    post("bridge.closing");
+    early.clear();
+    for (const [id, waiter] of pending) {
+      pending.delete(id);
+      waiter.reject(new Error("The Studio was hidden before the host answered."));
+    }
+  });
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) ready = open();
+  });
 
   window.rushdino = Object.freeze({
     studio: Object.freeze({
@@ -79,8 +140,12 @@
         },
       }),
       actions: Object.freeze({
+        /** Calls that arrived before this runs wait up to 10 seconds for it. */
         handle: (name, handler) => {
           handlers.set(name, handler);
+          const waiting = early.get(name) ?? [];
+          early.delete(name);
+          for (const call of waiting) void runAction(call);
         },
       }),
     }),

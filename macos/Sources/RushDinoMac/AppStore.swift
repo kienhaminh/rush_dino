@@ -456,7 +456,6 @@ final class AppStore {
         if destination == .automations { return }
         if destination == .studios {
             studios.close()
-            if let api { Task { await studios.loadList(api: api) } }
             return
         }
         if destination == .chat {

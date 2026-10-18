@@ -124,13 +124,13 @@ async fn call_runs_in_the_open_app_from_a_delegated_agent_too() {
     let f = fixture().await;
     let session = f.store.open_session("music", None).await.unwrap();
     let conversation = session.conversation_id.clone();
-    f.gate.poll(&conversation);
+    f.gate.poll(&conversation, "page");
     let app = {
         let gate = f.gate.clone();
         let conversation = conversation.clone();
         tokio::spawn(async move {
             loop {
-                if let Some(call) = gate.poll(&conversation).pop() {
+                if let Some(call) = gate.poll(&conversation, "page").pop() {
                     assert_eq!(call.input, json!({"name": "Bass"}));
                     gate.resolve(&conversation, &call.id, Ok(json!({"added": call.name})))
                         .unwrap();
@@ -160,7 +160,7 @@ async fn refuses_outside_a_studio_session_and_undeclared_actions() {
     assert!(outside.contains("Studio session"), "{outside}");
 
     let session = f.store.open_session("music", None).await.unwrap();
-    f.gate.poll(&session.conversation_id);
+    f.gate.poll(&session.conversation_id, "page");
     let ctx = || context(&session.conversation_id, None);
     for args in [
         json!({"action": "call", "name": "deleteAll", "input": {}}),

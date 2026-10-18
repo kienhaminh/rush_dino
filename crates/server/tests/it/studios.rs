@@ -8,7 +8,8 @@
 //! - a revision awaiting approval or rejected is served;
 //! - approved network domains do not reach the policy;
 //! - an opaque-origin frame reaches `/api/*`, or writes through `/studio-frame/`;
-//! - a frame path leaves its revision.
+//! - a frame path leaves its revision, or works without its revision's key;
+//! - a frame opens as a top-level page, where its policy no longer sandboxes it.
 use reqwest::{header, Method, StatusCode};
 use serde_json::{json, Value};
 
@@ -106,14 +107,16 @@ async fn studio_frames_are_sandboxed_with_their_revision_policy() {
     evidence.push(json!({"case": "publish without permissions", "revision": first}));
     assert_eq!(first["status"], "ready");
     assert_eq!(first["active"], true);
+    let key = api.get("/api/studios/music").await["frameKey"]
+        .as_str()
+        .expect("frame key")
+        .to_owned();
+    let frame = |revision: i64, key: &str, file: &str| {
+        format!("/studio-frame/music/{revision}/{key}/{file}")
+    };
 
-    let (status, headers, body) = web(
-        Method::GET,
-        "/studio-frame/music/1/index.html",
-        &opaque,
-        None,
-    )
-    .await;
+    let (status, headers, body) =
+        web(Method::GET, &frame(1, &key, "index.html"), &opaque, None).await;
     let policy = headers[header::CONTENT_SECURITY_POLICY]
         .to_str()
         .unwrap()
@@ -131,10 +134,10 @@ async fn studio_frames_are_sandboxed_with_their_revision_policy() {
         "{policy}"
     );
     assert_eq!(headers[header::X_FRAME_OPTIONS], "SAMEORIGIN");
+    assert_eq!(headers[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
     assert!(!headers.contains_key("x-rushdino-studio-csp"));
 
-    let (status, headers, _) =
-        web(Method::GET, "/studio-frame/music/1/app.js", &opaque, None).await;
+    let (status, headers, _) = web(Method::GET, &frame(1, &key, "app.js"), &opaque, None).await;
     evidence.push(json!({"case": "opaque frame script", "status": status.as_u16()}));
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
@@ -166,14 +169,23 @@ async fn studio_frames_are_sandboxed_with_their_revision_policy() {
         .await;
     evidence.push(json!({"case": "publish widened network", "revision": widened}));
     assert_eq!(widened["status"], "awaiting_approval");
-    let (status, headers, _) = web(
-        Method::GET,
-        "/studio-frame/music/2/index.html",
-        &opaque,
-        None,
-    )
-    .await;
-    evidence.push(json!({"case": "frame awaiting approval", "status": status.as_u16()}));
+    let (status, _) = api
+        .call(
+            Method::GET,
+            "/api/studios/music/revisions/2/files/index.html",
+            None,
+        )
+        .await;
+    evidence.push(json!({"case": "file awaiting approval", "status": status.as_u16()}));
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let detail = api.get("/api/studios/music").await;
+    assert_eq!(
+        detail["frameKey"],
+        key.as_str(),
+        "the active revision keeps its key"
+    );
+    let (status, headers, _) = web(Method::GET, &frame(2, &key, "index.html"), &opaque, None).await;
+    evidence.push(json!({"case": "frame with another revision's key", "status": status.as_u16()}));
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert!(headers[header::CONTENT_SECURITY_POLICY]
         .to_str()
@@ -192,13 +204,11 @@ async fn studio_frames_are_sandboxed_with_their_revision_policy() {
     .await;
     evidence.push(json!({"case": "operator approves in browser", "status": status.as_u16()}));
     assert_eq!(status, StatusCode::OK, "{body}");
-    let (status, headers, _) = web(
-        Method::GET,
-        "/studio-frame/music/2/index.html",
-        &opaque,
-        None,
-    )
-    .await;
+    let key = api.get("/api/studios/music").await["frameKey"]
+        .as_str()
+        .expect("frame key")
+        .to_owned();
+    let (status, headers, _) = web(Method::GET, &frame(2, &key, "index.html"), &opaque, None).await;
     assert_eq!(status, StatusCode::OK);
     let approved = headers[header::CONTENT_SECURITY_POLICY]
         .to_str()
@@ -210,6 +220,12 @@ async fn studio_frames_are_sandboxed_with_their_revision_policy() {
         "{approved}"
     );
 
+    let document = frame(2, &key, "index.html");
+    let traversal = frame(2, &key, "%2e%2e/studio.json");
+    let missing = frame(2, &key, "missing.js");
+    let latest = format!("/studio-frame/music/latest/{key}/index.html");
+    let wrong_key = frame(2, "not-the-key", "index.html");
+    let keyless = "/studio-frame/music/2/index.html";
     let refusals: Vec<Refusal> = vec![
         (
             "opaque frame reads the API",
@@ -221,14 +237,14 @@ async fn studio_frames_are_sandboxed_with_their_revision_policy() {
         (
             "opaque frame writes through the frame route",
             Method::POST,
-            "/studio-frame/music/2/index.html",
+            &document,
             opaque.to_vec(),
             StatusCode::FORBIDDEN,
         ),
         (
             "foreign origin frame",
             Method::GET,
-            "/studio-frame/music/2/index.html",
+            &document,
             vec![
                 ("origin", "https://evil.example"),
                 ("sec-fetch-site", "cross-site"),
@@ -238,23 +254,51 @@ async fn studio_frames_are_sandboxed_with_their_revision_policy() {
         (
             "encoded traversal",
             Method::GET,
-            "/studio-frame/music/2/%2e%2e/studio.json",
+            &traversal,
             opaque.to_vec(),
             StatusCode::NOT_FOUND,
         ),
         (
             "missing file",
             Method::GET,
-            "/studio-frame/music/2/missing.js",
+            &missing,
             opaque.to_vec(),
             StatusCode::NOT_FOUND,
         ),
         (
             "non-numeric revision",
             Method::GET,
-            "/studio-frame/music/latest/index.html",
+            &latest,
             opaque.to_vec(),
             StatusCode::NOT_FOUND,
+        ),
+        (
+            "wrong frame key",
+            Method::GET,
+            &wrong_key,
+            opaque.to_vec(),
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            "frame without a key",
+            Method::GET,
+            keyless,
+            opaque.to_vec(),
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            "frame opened as a top-level page",
+            Method::GET,
+            &document,
+            vec![("sec-fetch-dest", "document"), ("sec-fetch-site", "none")],
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            "file route opened as a top-level page",
+            Method::GET,
+            "/api/studios/music/revisions/2/files/index.html",
+            vec![("sec-fetch-dest", "document"), ("sec-fetch-site", "none")],
+            StatusCode::FORBIDDEN,
         ),
     ];
     for (case, method, path, headers, expected) in refusals {

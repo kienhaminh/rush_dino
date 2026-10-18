@@ -61,8 +61,12 @@ export type StudioDetail = {
   activeRevision?: number | null;
   entry?: string | null;
   approvedPermissions: StudioPermissions;
+  /** What the active revision asked for, which the bridge grants it. */
+  activePermissions?: StudioPermissions | null;
   actions?: StudioAction[];
   revisions: StudioRevision[];
+  /** Capability in the active revision's frame address; changes on restart. */
+  frameKey?: string | null;
 };
 
 export const studioKeys = {
@@ -135,10 +139,27 @@ export const studiosApi = {
       method: "POST",
       body,
     }),
-  pendingActions: (id: string, conversationId: string, signal?: AbortSignal) =>
+  /** Page `host`'s heartbeat; claims the calls no page has taken yet. */
+  pendingActions: (
+    id: string,
+    conversationId: string,
+    host: string,
+    signal?: AbortSignal,
+  ) =>
     request<{ calls: StudioActionCall[] }>(
-      `${sessionPath(id, conversationId)}/actions`,
+      `${sessionPath(id, conversationId)}/actions?host=${segment(host)}`,
       { signal },
+    ),
+  /** Page `host` closed; the calls it took fail at once. */
+  closeActions: (
+    id: string,
+    conversationId: string,
+    host: string,
+    keepalive = false,
+  ) =>
+    request<void>(
+      `${sessionPath(id, conversationId)}/actions?host=${segment(host)}`,
+      { method: "DELETE", keepalive },
     ),
   resolveAction: (
     id: string,
@@ -159,10 +180,21 @@ const sessionPath = (id: string, conversationId: string) =>
 export function studioFrameSource(
   id: string,
   revision: number,
+  key: string,
   entry: string,
 ): string {
   const path = entry.split("/").map(segment).join("/");
-  return `/studio-frame/${segment(id)}/${revision}/${path}`;
+  return `/studio-frame/${segment(id)}/${revision}/${segment(key)}/${path}`;
+}
+
+/** Every bridge capability a revision asks for. */
+export function bridgePermissions(
+  revision: StudioRevision,
+): ("storage" | "agent")[] {
+  const asked: ("storage" | "agent")[] = [];
+  if (revision.permissions.storage) asked.push("storage");
+  if (revision.permissions.agent) asked.push("agent");
+  return asked;
 }
 
 /** Bridge capabilities a revision asks for beyond what the operator approved. */
@@ -170,10 +202,25 @@ export function requestedBridge(
   revision: StudioRevision,
   approved: StudioPermissions,
 ): ("storage" | "agent")[] {
-  const asked: ("storage" | "agent")[] = [];
-  if (revision.permissions.storage && !approved.storage) asked.push("storage");
-  if (revision.permissions.agent && !approved.agent) asked.push("agent");
-  return asked;
+  return bridgePermissions(revision).filter(
+    (permission) => !approved[permission],
+  );
+}
+
+/**
+ * The revision awaiting approval the banner shows: the one the operator chose,
+ * else the newest. Revisions arrive newest first.
+ */
+export function revisionToReview(
+  revisions: StudioRevision[],
+  chosen: number | undefined,
+): StudioRevision | undefined {
+  const awaiting = revisions.filter(
+    (revision) => revision.status === "awaiting_approval",
+  );
+  return (
+    awaiting.find((revision) => revision.revision === chosen) ?? awaiting[0]
+  );
 }
 
 /** Network domains a revision asks for beyond what the operator approved. */
