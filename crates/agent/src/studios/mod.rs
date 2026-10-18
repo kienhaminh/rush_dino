@@ -163,20 +163,24 @@ impl StudioStore {
         Self { pool, home }
     }
 
+    fn studios_root(&self) -> PathBuf {
+        self.home.join("studios")
+    }
+
     fn studio_dir(&self, id: &str) -> PathBuf {
-        self.home.join("studios").join(id)
+        self.studios_root().join(id)
     }
 
     /// Where `delete` moves a Studio's files until its row is gone.
     fn deleted_dir(&self, id: &str) -> PathBuf {
-        self.home.join("studios").join(format!(".deleted-{id}"))
+        self.studios_root().join(format!(".deleted-{id}"))
     }
 
     /// Settles files left aside by a delete that stopped before its commit or
     /// its cleanup. The caller holds the write lock: a Studio whose row still
     /// exists gets its files back, otherwise they move to a trash directory
     /// that no later delete reuses. The caller removes the returned trash
-    /// after releasing the lock, so a large Studio never holds it long.
+    /// after releasing the lock.
     async fn settle_aside(&self, id: &str, row_exists: bool) -> Result<Option<PathBuf>> {
         let aside = self.deleted_dir(id);
         if !aside.exists() {
@@ -188,8 +192,7 @@ impl StudioStore {
             return Ok(None);
         }
         let trash = self
-            .home
-            .join("studios")
+            .studios_root()
             .join(format!(".trash-{}", uuid::Uuid::new_v4()));
         tokio::fs::rename(&aside, &trash).await?;
         Ok(Some(trash))
@@ -217,7 +220,7 @@ impl StudioStore {
     /// after a crash. Failures are logged: the files only cost disk until the
     /// next attempt.
     async fn recover_all_deleted(&self) {
-        let Ok(entries) = std::fs::read_dir(self.home.join("studios")) else {
+        let Ok(entries) = std::fs::read_dir(self.studios_root()) else {
             return;
         };
         let names: Vec<String> = entries
@@ -229,7 +232,7 @@ impl StudioStore {
                     tracing::warn!(studio = id, %error, "Studio files stay aside after delete");
                 }
             } else if name.starts_with(".trash-") {
-                remove_trash(Some(self.home.join("studios").join(name))).await;
+                remove_trash(Some(self.studios_root().join(name))).await;
             }
         }
     }
