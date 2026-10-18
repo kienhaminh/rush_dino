@@ -98,8 +98,136 @@ func openUIPanelRendererRoundTrip() async throws {
           server.actionCount == 1, server.authorizationFailures == 0 else {
         throw APIError(message: "OpenUI smoke: the rendered action did not complete through the signed host API")
     }
-    let artifactURL = try writeOpenUISmokeArtifact(panel: panel, server: server, assetURL: assetURL)
-    print("smoke: native WKWebView rendered the panel, saved an interaction, and admitted one signed action; artifact \(artifactURL.path)")
+    window.close()
+    let transcript = try await openUISmokeInlineTranscript(api: api, panel: panel, server: server)
+    let artifactURL = try writeOpenUISmokeArtifact(
+        panel: panel, server: server, assetURL: assetURL, transcript: transcript
+    )
+    print("smoke: native WKWebView rendered the panel, saved an interaction, and admitted one signed action; \(transcript.panels) inline panels held at most \(transcript.mountedRendererSamples.max() ?? 0) renderers (cap \(transcript.rendererCap)); artifact \(artifactURL.path)")
+}
+
+private struct OpenUISmokeTranscript: Encodable {
+    let panels: Int
+    let viewportHeight: Double
+    let rendererCap: Int
+    let mountedRendererSamples: [Int]
+    let firstPanelUnmountedAtBottom: Bool
+    let transcriptHeightStable: Bool
+    let remountRestoredFilter: String
+}
+
+/// Hosts a long transcript of inline panels and scrolls it end to end: only panels
+/// near the viewport hold a WKWebView, and a remounted panel restores saved controls.
+@MainActor
+private func openUISmokeInlineTranscript(
+    api: APIClient,
+    panel: PanelDocument,
+    server: OpenUISmokeServer
+) async throws -> OpenUISmokeTranscript {
+    let count = 25
+    let sessions = (0..<count).map { _ in
+        OpenUIPanelSession(api: api, conversationID: "desktop", messageID: "smoke-message", panel: panel)
+    }
+    defer { sessions.forEach { $0.close() } }
+    let root = ScrollView {
+        LazyVStack(alignment: .leading, spacing: 8) {
+            ForEach(0..<count, id: \.self) { index in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Agent reply \(index)")
+                    OpenUIInlinePanelView(session: sessions[index], onOpenEntity: { _ in })
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+            }
+        }
+    }
+    let window = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 900, height: 640),
+        styleMask: [.titled, .closable],
+        backing: .buffered,
+        defer: false
+    )
+    window.isReleasedWhenClosed = false
+    window.contentView = NSHostingView(rootView: root)
+    window.center()
+    window.makeKeyAndOrderFront(nil)
+    defer { window.close() }
+
+    do {
+        try await openUISmokeWait(timeout: 12) { sessions[0].ready }
+    } catch {
+        throw APIError(message: "OpenUI smoke: first inline panel did not mount; mounted=\(sessions.map(\.mounted)) notice=\(sessions[0].notice ?? "none")")
+    }
+    guard let scrollView = openUISmokeFind(NSScrollView.self, in: window.contentView),
+          let document = scrollView.documentView else {
+        throw APIError(message: "OpenUI smoke: transcript scroll view is missing")
+    }
+    let viewportHeight = scrollView.contentView.bounds.height
+    let rendererCap = Int(
+        ((viewportHeight + 2 * OpenUIInlinePanelView.unmountMargin) / OpenUIInlinePanelView.rendererHeight).rounded(.up)
+    ) + 1
+
+    guard let first = openUISmokeWebViews(in: window.contentView).min(by: { $0.convert($0.bounds, to: nil).maxY > $1.convert($1.bounds, to: nil).maxY }) else {
+        throw APIError(message: "OpenUI smoke: first inline WKWebView is missing")
+    }
+    _ = try await first.evaluateJavaScript("""
+        (() => {
+          const filter = document.querySelector('select[aria-label="Filter Tasks by status"]');
+          if (!(filter instanceof HTMLSelectElement)) throw new Error('filter control missing');
+          filter.value = 'all';
+          filter.dispatchEvent(new Event('change', { bubbles: true }));
+          return true;
+        })()
+        """)
+    try await openUISmokeWait(timeout: 8) { server.savedState?.filter == "all" }
+    let firstGeneration = sessions[0].generationId
+    let topHeight = document.frame.height
+
+    func scroll(to offset: CGFloat) async throws {
+        let maxOffset = max(0, document.frame.height - scrollView.contentView.bounds.height)
+        scrollView.contentView.scroll(to: NSPoint(x: 0, y: min(max(0, offset), maxOffset)))
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+        try await Task.sleep(for: .milliseconds(350))
+    }
+
+    var samples: [Int] = []
+    var offset: CGFloat = 0
+    while offset <= document.frame.height {
+        try await scroll(to: offset)
+        let mounted = sessions.filter(\.mounted).count
+        let hosted = openUISmokeWebViews(in: window.contentView).count
+        samples.append(max(mounted, hosted))
+        offset += viewportHeight / 2
+    }
+    try await scroll(to: .greatestFiniteMagnitude)
+    try await openUISmokeWait(timeout: 8) { sessions[count - 1].ready }
+    samples.append(max(sessions.filter(\.mounted).count, openUISmokeWebViews(in: window.contentView).count))
+    let firstUnmounted = !sessions[0].mounted
+    guard samples.max() ?? 0 <= rendererCap, firstUnmounted else {
+        throw APIError(message: "OpenUI smoke: inline renderers were not bounded; samples=\(samples) cap=\(rendererCap) firstMounted=\(sessions[0].mounted)")
+    }
+
+    try await scroll(to: 0)
+    try await openUISmokeWait(timeout: 12) { sessions[0].ready }
+    guard sessions[0].generationId != firstGeneration,
+          let remounted = openUISmokeWebViews(in: window.contentView).min(by: { $0.convert($0.bounds, to: nil).maxY > $1.convert($1.bounds, to: nil).maxY }) else {
+        throw APIError(message: "OpenUI smoke: first inline panel did not remount")
+    }
+    let restored = try await remounted.evaluateJavaScript(
+        "document.querySelector('select[aria-label=\"Filter Tasks by status\"]')?.value"
+    ) as? String ?? "missing"
+    guard restored == "all" else {
+        throw APIError(message: "OpenUI smoke: remounted panel lost its saved filter (\(restored))")
+    }
+    return OpenUISmokeTranscript(
+        panels: count,
+        viewportHeight: viewportHeight,
+        rendererCap: rendererCap,
+        mountedRendererSamples: samples,
+        firstPanelUnmountedAtBottom: firstUnmounted,
+        transcriptHeightStable: abs(document.frame.height - topHeight) <= 1,
+        remountRestoredFilter: restored
+    )
 }
 
 @MainActor
@@ -117,12 +245,24 @@ private func openUISmokeWait(
 
 @MainActor
 private func openUISmokeFindWebView(in view: NSView?) -> WKWebView? {
+    openUISmokeFind(WKWebView.self, in: view)
+}
+
+@MainActor
+private func openUISmokeFind<View: NSView>(_ type: View.Type, in view: NSView?) -> View? {
     guard let view else { return nil }
-    if let webView = view as? WKWebView { return webView }
+    if let match = view as? View { return match }
     for child in view.subviews {
-        if let webView = openUISmokeFindWebView(in: child) { return webView }
+        if let match = openUISmokeFind(type, in: child) { return match }
     }
     return nil
+}
+
+@MainActor
+private func openUISmokeWebViews(in view: NSView?) -> [WKWebView] {
+    guard let view else { return [] }
+    if let webView = view as? WKWebView { return [webView] }
+    return view.subviews.flatMap { openUISmokeWebViews(in: $0) }
 }
 
 private struct OpenUISmokeManifest: Decodable, Encodable {
@@ -154,13 +294,15 @@ private struct OpenUISmokeArtifact: Encodable {
     let stateVersion: Int
     let actionCount: Int
     let authorizationFailures: Int
+    let inlineTranscript: OpenUISmokeTranscript
     let bundle: Bundle
 }
 
 private func writeOpenUISmokeArtifact(
     panel: PanelDocument,
     server: OpenUISmokeServer,
-    assetURL: URL
+    assetURL: URL,
+    transcript: OpenUISmokeTranscript
 ) throws -> URL {
     let manifestURL = assetURL.deletingLastPathComponent().appendingPathComponent("manifest.json")
     let manifestData = try Data(contentsOf: manifestURL)
@@ -179,6 +321,7 @@ private func writeOpenUISmokeArtifact(
         stateVersion: server.stateResponse.version,
         actionCount: server.actionCount,
         authorizationFailures: server.authorizationFailures,
+        inlineTranscript: transcript,
         bundle: .init(
             manifest: manifest,
             manifestSHA256: openUISmokeSHA256(manifestData),
