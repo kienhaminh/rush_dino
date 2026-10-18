@@ -313,6 +313,8 @@ async fn explicit_instructions_in_follow_ups_become_pins_in_their_scope() {
     })
     .await;
     env.slow.add_permits(1);
+    // The pins API lists only active pins, so a late judgment's superseded row is read from the
+    // table (an accepted exception, see docs/tech-debt.md).
     let superseded = |text: &'static str| {
         let db = db.clone();
         async move {
