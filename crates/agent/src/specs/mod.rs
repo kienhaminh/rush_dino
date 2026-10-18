@@ -143,8 +143,8 @@ pub fn protected(home: &Path, path: &Path) -> bool {
     };
     let parts: Vec<_> = relative.components().collect();
     parts.len() >= 4
-        && parts[1].as_os_str().eq_ignore_ascii_case("library")
-        && parts[2].as_os_str().eq_ignore_ascii_case("specs")
+        && library::names_folder(parts[1].as_os_str(), "library")
+        && library::names_folder(parts[2].as_os_str(), "specs")
         && !path.to_string_lossy().ends_with(".draft.md")
 }
 

@@ -276,6 +276,34 @@ async fn concurrent_first_writes_share_the_new_managed_folder() {
     assert_eq!(std::fs::read_dir(library).unwrap().count(), 32);
 }
 
+#[test]
+fn guarded_folders_match_under_unicode_case_folding() {
+    let home = tempfile::tempdir().unwrap();
+    let managed = home.path().join("projects/album");
+    for name in [
+        "library/specs/a.md",
+        "LIBRARY/SPECS/a.md",
+        "l\u{131}brary/\u{17f}pecs/a.md",
+    ] {
+        assert!(
+            crate::specs::protected(home.path(), &managed.join(name)),
+            "{name}"
+        );
+    }
+    assert!(crate::library::uploads::contains(
+        home.path(),
+        &managed.join("library/UPLOAD\u{17f}/a.pdf")
+    ));
+    assert!(!crate::specs::protected(
+        home.path(),
+        &managed.join("library/spec/a.md")
+    ));
+    assert!(!crate::specs::protected(
+        home.path(),
+        &managed.join("library/specs2/a.md")
+    ));
+}
+
 #[tokio::test]
 async fn approved_specs_and_uploads_are_read_only() {
     let (home, store) = store().await;
@@ -295,6 +323,10 @@ async fn approved_specs_and_uploads_are_read_only() {
         "uploads/rider.pdf",
         "uploads/new.txt",
         "Uploads/new.txt",
+        // APFS folds Unicode case: `ſpecs` is the `specs` folder.
+        "\u{17f}pecs/tour.md",
+        "\u{17f}pecs/seed.md",
+        "upload\u{17f}/new.txt",
     ] {
         refused_with(
             write(&store, &session, revision, path, "x").await,
