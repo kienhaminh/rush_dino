@@ -23,18 +23,31 @@ Gaps we shipped with on purpose. Each entry says what is missing, why it matters
 - **Project folder shell-write eligibility is checked at execution.** Admission now rejects missing, unreadable, non-directory and relative paths before saving new or changed folders. `coding_agents::writable_folder` still rejects unsafe write roots only when a shell or coding agent uses them; registration does not promise shell-write access.
 - **`bash_sandbox` writes to the real home.** It creates `rushdino-sandbox-*` directories and, if the fence fails, `~/.rushdino-sandbox-probe`, because the server reads the user's `$HOME` and a checkout under a hidden directory (`.worktrees`) is refused as a project folder. Let the test pass the home to the server instead.
 
-## Runnable environments (spike)
+## Runnable environments
 
-`rushdino env` and `/api/environments` are the phase 0 spike of [workflow environments](design/workflow-environments.md).
+`rushdino env`, `/api/environments` and the Workflow `environment.*` functions and commands are phases 0 to 4 of [workflow environments](design/workflow-environments.md).
 
-- **State is a JSON manifest, not SQLite.** `<data_dir>/environments/<id>/state.json` holds each environment. Move it to a `workflow_environments` table with a migration before Workflows or Tasks reference environments.
-- **Services do not survive a crash.** A graceful shutdown stops every service; after a crash or `kill -9` of the server, their process groups keep running and the environment comes back `stopped` with its old port possibly still taken. Track process groups in the Supervisor (domain label per service) and reap them on start.
-- **Only the dedicated proxy exists.** `[access] proxy = "shared"` is refused because the web listener's Host admission rejects `*.localhost` names. `auto` uses the dedicated proxy on `environments.proxy_port` (28849); if that port is taken the server only logs a warning and environments are reachable on their direct ports.
-- **Services run under the shell fence, not loopback-only.** Writes are confined to the worktree and the home caches, but reads and the network stay open like `bash`. The design's loopback-only policy needs a Supervisor launch class with `Network::HttpsAndLoopback`.
+- **Reads stay open in service domains.** Services run as Supervisor service launches with `Network::HttpsAndLoopback` and writes confined to the worktree, the temp directories and the home caches, but they read the whole disk except the runtime home, like `bash`. Closing reads needs per-toolchain read roots (Homebrew, `~/.bun`, Xcode) that a deny-default domain would grant.
+- **Handoff runs outside the fence and past the kill switch.** `POST /api/environments/:id/handoff` is an operator action, so the kill switch does not block it, and its `git merge`, `git push` and `gh` run in the server with the user's git hooks and credentials. A merge needs the base branch checked out and clean in the project folder; there is no merge into a branch that is not checked out.
+- **Pull requests need GitHub.** Draft pull requests go through `gh`; without it the branch is pushed and the card shows a compare URL that only GitHub remotes get. Other forges get the push and no link.
+- **Final rows wait 30 days.** A merged or discarded environment keeps its row (no worktree, no database) until the collector removes it at `expires_at`; there is no UI to remove it sooner. Its branch stays; only a branch already merged into the base can be deleted from the discard dialog.
+- **Setup is not supervised.** `[setup] run` commands still run in the server under the shell fence. A crash during setup leaves their process groups running; the restarted server marks the environment `failed` but does not reap them.
+- **Service logs stop at 64 MiB per launch.** The drainer discards output past the bound without stopping the service; there is no rotation.
+- **The kill switch does not stop environment services.** It refuses `environment.create` and `environment.release` commands, but running services keep running; stop or remove them with `rushdino env`.
+- **Only released environments expire.** `environment.release` sets `expires_at` and the collector removes the environment after it; an environment whose Workflow failed before releasing it, or one created by hand, stays until someone removes it. There is no idle stop.
+- **A server restart stops ready environments.** Startup recovery reaps services a crash left running and marks the environment `stopped`, so a Workflow node or session that needs it ready fails until someone runs `rushdino env start`.
+- **Workflows cannot restart an environment.** Services start at the base commit and do not rebuild on commit, so `environment.probe` reports `stale` once the candidate moves; the Delivery template states that in the PR rather than restarting.
+- **Probes are not evidence artifacts.** `environment.probe` returns status and up to a bounded body; there are no screenshots or logs attached to `candidate_commit` as the design describes.
+- **Project search walks environment worktrees.** The `glob` and `grep` tools skip `.git`, `node_modules` and `target` but not `.rushdino/worktrees`, so a search in the Project folder also returns every environment's copy of the files.
+- **`env rm` leaves the Supervisor idling.** Removing an environment deletes its Supervisor home, but the Supervisor process lives until its 60-second idle exit.
 - **Automatic ports can race.** The server picks a free port and releases it before the service binds; another process can take it in between, and the service then fails readiness.
-- **`bun install` fails in setup** with `unable to write files to tempdir: EPERM`, because `~/.bun/install/cache` is outside `HOME_CACHES`. Until the fence names it, point `BUN_INSTALL_CACHE_DIR` and `TMPDIR` inside the worktree in the setup command; a Vite dev server then serves and hot-reloads through the proxy.
-- **Unbuilt declaration sections are refused.** `[data]` other than `none`, `[teardown]`, `[setup] cache_key` and `copy_from_source` return a validation error until implemented.
-- **Nothing routes agents into the worktree yet.** Workflows and `coding_agent.run` still use project folders; `writable_folder` would refuse `.rushdino/worktrees` under the home until it admits environment worktrees by ID.
+- **The dedicated proxy is best effort.** If `environments.proxy_port` (28849) is taken the server only logs a warning; `dedicated` environments are then reachable on their direct ports only.
+- **Unbuilt declaration sections are refused.** `[data]` strategies other than `none`, `sqlite-copy` and `postgres-template`, `[teardown]`, `[setup] cache_key` and `copy_from_source` return a validation error until implemented.
+- **`postgres-template` uses one fixed admin login.** `createdb` and `dropdb` connect with the server's `DATABASE_ADMIN_URL` (TCP loopback only), and the URL services and sessions receive carries the same user and password; there is no per-environment role. A declaration cannot name another server variable for it.
+- **A Postgres environment needs the admin URL to go away.** `remove` drops `rushdino_env_<id>` first and keeps the environment when the drop fails, including when `DATABASE_ADMIN_URL` or `dropdb` is missing; the collector then retries and logs a warning every 10 minutes until someone fixes the server or drops the database by hand.
+- **`sqlite-copy` copies the whole file.** `VACUUM INTO` writes a full, compacted copy rather than an APFS clone, so a large database costs its size and copy time per environment.
+- **Seed shares setup's timeout and log.** `[data] seed` runs after `[setup] run` with `[setup] timeout_s` and in the `setup` log; a failed seed leaves the environment `failed`.
+- **v3 has no `coding_agent.run` with an environment.** v3 sessions work in an environment through its ID in their input; `environmentId` on `coding_agent.run` is a v4 command argument only.
 
 ## Model selection (ADR 0019)
 
@@ -45,7 +58,8 @@ Gaps we shipped with on purpose. Each entry says what is missing, why it matters
 ## Studios (ADR 0035)
 
 - **Teammates reached through the inbox lose the Studio.** Main and teammates it delegates to synchronously keep `studio_action` because the Studio session is their root chat, but `inbox_dispatcher.rs` runs an asynchronous inbox turn with `root_chat: None`, so a teammate messaged that way cannot reach the Studio. Carry the root chat on the inbox message.
-- **The bridge has no Project files.** `files.read/write/list` and `permissions.projectFiles` are not accepted yet; agents reach Project files only through their own tools. Add them over the Library's managed folder with the same widening rule.
+- **Bridge file writes record no document version.** `files.write` replaces Project files atomically, but the Library has no document-version table yet (ADR 0011), so an app's write cannot be reverted from RushDino. Record a version per write once that table exists.
+- **The macOS app does not show `projectFiles`.** `StudioPermissions` in `macos/Sources/RushDinoCore/StudioModels.swift` ignores the key, so the native approval card omits Project file access. Add it with the macOS bridge.
 - **Action calls reach the page by polling.** The open page claims calls every second; a page that vanishes without saying so (killed tab) counts as open for 75 seconds, because background tabs only run timers about once a minute. Move delivery to the runtime WebSocket when the web app subscribes to it.
 - **Runs do not record the Studio revision** they ran against, so a session's history cannot say which app version the agent saw.
 

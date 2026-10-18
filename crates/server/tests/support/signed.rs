@@ -128,6 +128,30 @@ impl Signed {
         (status, response.json().await.unwrap_or(Value::Null))
     }
 
+    /// Sends a signed request with a raw text body.
+    pub async fn call_text(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        text: &str,
+    ) -> (reqwest::StatusCode, Value) {
+        let url = format!("{}{path}", self.base);
+        let response = self
+            .client
+            .request(method.clone(), &url)
+            .header(
+                "authorization",
+                self.authorization(method.as_str(), &path_of(&url), text.as_bytes()),
+            )
+            .header("content-type", "text/plain; charset=utf-8")
+            .body(text.to_owned())
+            .send()
+            .await
+            .expect("request");
+        let status = response.status();
+        (status, response.json().await.unwrap_or(Value::Null))
+    }
+
     pub async fn get(&self, path: &str) -> Value {
         let (status, body) = self.call(reqwest::Method::GET, path, None).await;
         assert!(status.is_success(), "GET {path}: {status} {body}");

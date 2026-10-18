@@ -5,6 +5,7 @@ mod caller;
 mod catalog_commands;
 mod channel;
 mod checks;
+mod environment;
 mod errors;
 pub mod events;
 mod files;

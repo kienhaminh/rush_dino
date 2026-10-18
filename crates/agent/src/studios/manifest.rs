@@ -44,6 +44,17 @@ pub struct Permissions {
     /// Bridge `agent.send`: messages that admit Runs in the Studio session.
     #[serde(default)]
     pub agent: bool,
+    /// Bridge `files.*` in the managed folder of the session's Project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_files: Option<ProjectFiles>,
+}
+
+/// Ordered by reach: `readwrite` includes `read`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProjectFiles {
+    Read,
+    ReadWrite,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -164,6 +175,7 @@ impl Permissions {
         self.network.iter().all(|d| approved.network.contains(d))
             && (!self.storage || approved.storage)
             && (!self.agent || approved.agent)
+            && self.project_files <= approved.project_files
     }
 
     pub fn union(&self, other: &Self) -> Self {
@@ -172,6 +184,7 @@ impl Permissions {
             network: network.into_iter().cloned().collect(),
             storage: self.storage || other.storage,
             agent: self.agent || other.agent,
+            project_files: self.project_files.max(other.project_files),
         }
     }
 

@@ -211,8 +211,13 @@ Version 3 edges map producer JSON values into consumer inputs with JSON Pointers
 Admission validates the DAG and declared schemas; dispatch validates assembled
 inputs and completed outputs before scheduling consumers. The supported schema
 subset is explicit and rejects unsupported keywords. Built-in functions are
-`json.identity`, `library.read` and `library.search`; Library reads stay inside the
-bound Project and do not execute arbitrary scripts.
+`json.identity`, `library.read`, `library.search` and `environment.create`,
+`environment.probe` and `environment.release`; Library reads stay inside the
+bound Project and do not execute arbitrary scripts. Environment functions create,
+probe and release a runnable environment of the bound Project, owned by the
+creating Workflow node and its Task phase. A session node whose input names an
+environment works in its worktree; v4 scripts reach the same environments
+through the `environment.*` commands and `coding_agent.run` with `environmentId`.
 
 Named Workflow templates have immutable versions and declared input schemas.
 `template_save`, `template_list`, `template_get` and `template_run` share the

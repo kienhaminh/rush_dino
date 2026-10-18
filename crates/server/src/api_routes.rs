@@ -221,6 +221,10 @@ api_routes! {
     "/api/environments/:id/logs" {
         GET routes::environments::environment_logs => "Tail an environment service log",
     }
+    "/api/environments/:id/handoff" {
+        GET routes::environments::handoff_preflight => "What a handoff of an environment would meet",
+        POST routes::environments::hand_off_environment => "Open a draft PR, merge or discard an environment",
+    }
     "/api/projects" {
         GET routes::projects::list_projects => "List projects",
         POST routes::projects::create_project => "Create a project",
@@ -506,6 +510,13 @@ api_routes! {
     }
     "/api/studios/:id/sessions/:conversation/actions/:call" {
         POST routes::studios::resolve_action => "Return the app's result for an action call",
+    }
+    "/api/studios/:id/sessions/:conversation/files" {
+        GET routes::studios::project_files_list => "List the bound Project's managed files",
+    }
+    "/api/studios/:id/sessions/:conversation/files/*path" {
+        GET routes::studios::project_file_read => "Read a bound Project's managed text file",
+        PUT routes::studios::project_file_write => "Write a bound Project's managed text file",
     }
     "/api/skill-catalog" {
         GET routes::skills::skill_catalog => "Skills available to install",

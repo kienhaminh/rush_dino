@@ -219,3 +219,58 @@ fn bundle_paths_are_plain_relative_segments() {
         assert!(validate_path(bad).is_err(), "{bad:?}");
     }
 }
+
+#[test]
+fn project_files_is_read_or_readwrite() {
+    let parse = |access: &str| {
+        manifest(&format!(
+            r#"{{"schema":1,"name":"A","entry":"index.html","permissions":{{"projectFiles":{access}}}}}"#
+        ))
+    };
+    assert_eq!(
+        parse(r#""read""#).unwrap().permissions.project_files,
+        Some(ProjectFiles::Read)
+    );
+    assert_eq!(
+        parse(r#""readwrite""#).unwrap().permissions.project_files,
+        Some(ProjectFiles::ReadWrite)
+    );
+    for refused in [r#""write""#, r#""READ""#, "true", r#""""#] {
+        assert!(parse(refused).is_err(), "{refused} should be refused");
+    }
+    assert_eq!(
+        manifest(r#"{"schema":1,"name":"A","entry":"index.html"}"#)
+            .unwrap()
+            .permissions
+            .project_files,
+        None
+    );
+}
+
+#[test]
+fn project_files_widens_from_none_to_read_to_readwrite() {
+    let at = |access| Permissions {
+        project_files: access,
+        ..Permissions::default()
+    };
+    let none = at(None);
+    let read = at(Some(ProjectFiles::Read));
+    let readwrite = at(Some(ProjectFiles::ReadWrite));
+    assert!(!read.within(&none), "read widens");
+    assert!(!readwrite.within(&read), "readwrite widens read");
+    assert!(read.within(&readwrite), "read narrows readwrite");
+    assert!(none.within(&read));
+    assert_eq!(
+        read.union(&readwrite).project_files,
+        readwrite.project_files
+    );
+    assert_eq!(none.union(&read).project_files, read.project_files);
+    assert_eq!(
+        serde_json::to_value(&readwrite).unwrap()["projectFiles"],
+        "readwrite"
+    );
+    assert!(serde_json::to_value(&none)
+        .unwrap()
+        .get("projectFiles")
+        .is_none());
+}

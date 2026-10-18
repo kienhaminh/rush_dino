@@ -4,6 +4,7 @@
 pub mod actions;
 pub mod bridge;
 pub mod manifest;
+pub mod project_files;
 
 use std::{
     collections::BTreeMap,

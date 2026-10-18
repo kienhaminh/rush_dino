@@ -10,6 +10,8 @@ export class ApiError extends Error {
 type RequestOptions = {
   method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
   body?: unknown;
+  /** A raw UTF-8 body, sent instead of `body` as JSON. */
+  text?: string;
   signal?: AbortSignal;
   /** Lets the request finish after the page unloads. */
   keepalive?: boolean;
@@ -17,16 +19,21 @@ type RequestOptions = {
 
 export async function request<T>(
   path: string,
-  { method = "GET", body, signal, keepalive }: RequestOptions = {},
+  { method = "GET", body, text: raw, signal, keepalive }: RequestOptions = {},
 ): Promise<T> {
+  const sent =
+    raw !== undefined
+      ? { type: "text/plain; charset=utf-8", data: raw }
+      : body !== undefined
+        ? { type: "application/json", data: JSON.stringify(body) }
+        : undefined;
   const response = await fetch(path, {
     method,
     signal,
     keepalive,
     cache: "no-store",
-    headers:
-      body === undefined ? undefined : { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    headers: sent && { "Content-Type": sent.type },
+    body: sent?.data,
   });
   const text = await response.text();
   let data: unknown;

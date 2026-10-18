@@ -137,6 +137,8 @@ struct Execution {
     session: Option<Session>,
     /// When members were first seen gone while output was still draining.
     idle_since: Option<Instant>,
+    /// A long-lived service launch: no deadline, output past the bound is discarded.
+    service: bool,
 }
 
 impl Execution {

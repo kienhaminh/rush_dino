@@ -16,9 +16,16 @@ use rushdino_common::{jev::JevClient, Result};
 
 use crate::project_scope::ProjectScope;
 
+/// The folders from the runtime home down to a Project's managed folder.
+pub fn managed_parts(project_id: &str) -> [&str; 3] {
+    ["projects", project_id, "library"]
+}
+
 /// The folder of a Project's Library that RushDino manages.
 pub fn managed_dir(home: &Path, project_id: &str) -> PathBuf {
-    home.join("projects").join(project_id).join("library")
+    managed_parts(project_id)
+        .iter()
+        .fold(home.to_path_buf(), |path, part| path.join(part))
 }
 
 #[derive(Debug, Clone)]
@@ -193,6 +200,17 @@ impl Library {
         }
         Ok(None)
     }
+}
+
+/// Whether `name` names `folder` on a file system that folds Unicode case,
+/// as APFS does (`ſpecs` is `specs`).
+pub(crate) fn names_folder(name: &std::ffi::OsStr, folder: &str) -> bool {
+    name.to_str().is_some_and(|name| {
+        name.chars()
+            .flat_map(char::to_uppercase)
+            .flat_map(char::to_lowercase)
+            .eq(folder.chars())
+    })
 }
 
 /// `path` with its longest existing ancestor resolved.

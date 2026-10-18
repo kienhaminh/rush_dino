@@ -131,3 +131,57 @@ pub(crate) async fn remove_worktree(root: &Path, path: &Path) -> Result<()> {
     git(root, &["worktree", "prune"]).await?;
     Ok(())
 }
+
+/// The branch checked out at `dir`, or `None` on a detached HEAD.
+pub(crate) async fn current_branch(dir: &Path) -> Result<Option<String>> {
+    Ok(git(dir, &["symbolic-ref", "--quiet", "--short", "HEAD"])
+        .await
+        .ok()
+        .filter(|branch| !branch.is_empty()))
+}
+
+/// Whether `dir` has uncommitted changes or untracked files (environment worktrees excluded).
+pub(crate) async fn is_dirty(dir: &Path) -> Result<bool> {
+    Ok(!git(dir, &["status", "--porcelain"]).await?.is_empty())
+}
+
+/// Whether `commit` is already contained in `into`.
+pub(crate) async fn is_merged(root: &Path, commit: &str, into: &str) -> bool {
+    git(root, &["merge-base", "--is-ancestor", commit, into])
+        .await
+        .is_ok()
+}
+
+pub(crate) async fn remote_url(root: &Path, remote: &str) -> Option<String> {
+    git(root, &["remote", "get-url", remote]).await.ok()
+}
+
+/// Merges `reference` into the branch checked out at `dir`, aborting a merge that stops on a
+/// conflict so `dir` is left as it was.
+pub(crate) async fn merge(dir: &Path, reference: &str, no_ff: bool) -> Result<()> {
+    let mut args = vec!["merge", "--no-edit"];
+    if no_ff {
+        args.push("--no-ff");
+    }
+    args.push(reference);
+    let merged = git(dir, &args).await;
+    if merged.is_err() {
+        let _ = git(dir, &["merge", "--abort"]).await;
+    }
+    merged.map(|_| ())
+}
+
+pub(crate) async fn push(root: &Path, remote: &str, branch: &str) -> Result<()> {
+    git(root, &["push", "--set-upstream", remote, branch])
+        .await
+        .map(|_| ())
+}
+
+/// `git branch -d`: refuses a branch that is not merged.
+pub(crate) async fn delete_merged_branch(root: &Path, branch: &str) -> Result<()> {
+    git(root, &["branch", "-d", branch]).await.map(|_| ())
+}
+
+pub(crate) async fn subject(root: &Path, commit: &str) -> Result<String> {
+    git(root, &["log", "-1", "--format=%s", commit]).await
+}

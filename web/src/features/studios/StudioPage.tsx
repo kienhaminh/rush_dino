@@ -23,14 +23,16 @@ import {
   studioKeys,
   studiosApi,
 } from "./api";
-import type { StudioDetail, StudioRevision } from "./api";
+import type { BridgePermission, StudioDetail, StudioRevision } from "./api";
 import { StudioSessionPanel } from "./StudioSessionPanel";
 import { useStudioBridge } from "./useStudioBridge";
 
-const bridgeLabel = {
+const bridgeLabel: Record<BridgePermission, string> = {
   storage: "Keep its own data on this computer",
   agent: "Send messages to the agents in its session",
-} as const;
+  projectFilesRead: "Read the files of its session's Project",
+  projectFilesReadWrite: "Read and write the files of its session's Project",
+};
 
 /** `agent:main` reads as "Agent main"; operators keep their own name. */
 function authorLabel(author: string): string {
@@ -148,7 +150,9 @@ function RevisionList({
                 Network: {revision.permissions.network.join(", ")}
               </p>
             ) : null}
-            {revision.permissions.storage || revision.permissions.agent ? (
+            {revision.permissions.storage ||
+            revision.permissions.agent ||
+            revision.permissions.projectFiles ? (
               <p className="text-xs text-muted-foreground">
                 {bridgePermissions(revision)
                   .map((permission) => bridgeLabel[permission])
@@ -324,7 +328,11 @@ function StudioView({ studio }: { studio: StudioDetail }) {
           />
         ) : (
           <div className="studio-frame studio-frame-empty">
-            <p>This studio has no revision you can open yet.</p>
+            <p>
+              {active && session.isPending
+                ? "Opening the studio session…"
+                : "This studio has no revision you can open yet."}
+            </p>
           </div>
         )}
         <Tabs className="studio-side" defaultValue="session">

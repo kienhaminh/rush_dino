@@ -37,6 +37,7 @@ struct GraphDispatcher {
     preparing: Mutex<HashSet<String>>,
     home: std::path::PathBuf,
     commands: Option<Arc<crate::commands::CommandService>>,
+    environments: Option<Arc<crate::environments::EnvironmentService>>,
     script_traces: Arc<rushdino_agent::tracing::TraceStore>,
 }
 
@@ -98,6 +99,7 @@ impl OrchestrationService {
             preparing: Mutex::default(),
             home: self.home.clone(),
             commands: self.commands.get().cloned(),
+            environments: self.environments.get().cloned(),
             script_traces: rushdino_agent::tracing::TraceStore::new(
                 Arc::new(self.store.pool().clone()),
                 Vec::new(),
@@ -483,14 +485,30 @@ impl GraphDispatcher {
             }
         };
         let run = async {
-            let value = super::workflow_functions::execute(
-                self.store.pool(),
-                &self.home,
-                project.as_deref(),
-                launch.node.function.as_deref().unwrap_or_default(),
-                &launch.inputs,
-            )
-            .await?;
+            let function = launch.node.function.as_deref().unwrap_or_default();
+            let value = if environment_function(launch) {
+                super::workflow_environment_functions::execute(
+                    self.environments.as_deref(),
+                    self.store.pool(),
+                    &super::workflow_environment_functions::Caller {
+                        workflow_id: &launch.workflow_id,
+                        node_id: &launch.node.id,
+                        project: project.as_deref(),
+                    },
+                    function,
+                    &launch.inputs,
+                )
+                .await?
+            } else {
+                super::workflow_functions::execute(
+                    self.store.pool(),
+                    &self.home,
+                    project.as_deref(),
+                    function,
+                    &launch.inputs,
+                )
+                .await?
+            };
             serde_json::to_string(&value).map_err(|e| AppError::Validation(e.to_string()))
         };
         let execution = self.execute_effectful(launch, run).await;
@@ -506,6 +524,24 @@ impl GraphDispatcher {
     ) {
         let project = match self.bound_project(launch).await {
             Ok(project) => project,
+            Err(error) => {
+                self.no_launch(launch, attempt, &error.to_string()).await;
+                return;
+            }
+        };
+        let workspace = match super::workflow_environment_functions::session_workspace(
+            self.environments.as_deref(),
+            self.store.pool(),
+            &super::workflow_environment_functions::Caller {
+                workflow_id: &launch.workflow_id,
+                node_id: &launch.node.id,
+                project: project.as_deref(),
+            },
+            &launch.inputs,
+        )
+        .await
+        {
+            Ok(workspace) => workspace,
             Err(error) => {
                 self.no_launch(launch, attempt, &error.to_string()).await;
                 return;
@@ -527,6 +563,7 @@ impl GraphDispatcher {
                         .as_ref()
                         .map(|effort| effort.as_str().to_owned()),
                     project_id: project.as_deref(),
+                    environment_workspace: workspace.as_deref(),
                     trace: Some(attempt),
                 }),
             )
@@ -543,10 +580,7 @@ impl GraphDispatcher {
     {
         let execution = tokio::time::timeout(Duration::from_secs(launch.node.timeout_seconds), run);
         tokio::pin!(execution);
-        let effects = matches!(
-            launch.node.capability,
-            WorkflowGraphCapability::AgentSession | WorkflowGraphCapability::Script
-        );
+        let effects = effectful(launch);
         let mut changes = tokio::time::interval(Duration::from_millis(250));
         loop {
             tokio::select! {
@@ -582,10 +616,7 @@ impl GraphDispatcher {
     ) {
         match execution {
             Execution::Killed => {
-                if matches!(
-                    launch.node.capability,
-                    WorkflowGraphCapability::AgentSession | WorkflowGraphCapability::Script
-                ) {
+                if effectful(launch) {
                     self.finish(
                         launch,
                         launch.node.agent_id.as_deref(),
@@ -736,4 +767,23 @@ fn script_outcome(outcome: &Value) -> Result<()> {
             "Script effects are uncertain. Reconcile the execution before retrying.".into(),
         )),
     }
+}
+
+/// Whether the node runs an `environment.*` function.
+fn environment_function(launch: &GraphLaunch) -> bool {
+    launch.node.capability == WorkflowGraphCapability::Function
+        && launch
+            .node
+            .function
+            .as_deref()
+            .is_some_and(super::workflow_environment_functions::is_environment_function)
+}
+
+/// Whether an interrupted attempt may have left effects: sessions and scripts run tools, and
+/// `environment.*` functions start processes and write worktrees.
+fn effectful(launch: &GraphLaunch) -> bool {
+    matches!(
+        launch.node.capability,
+        WorkflowGraphCapability::AgentSession | WorkflowGraphCapability::Script
+    ) || environment_function(launch)
 }

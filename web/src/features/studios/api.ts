@@ -5,6 +5,7 @@ export type StudioPermissions = {
   network: string[];
   storage?: boolean;
   agent?: boolean;
+  projectFiles?: "read" | "readwrite";
 };
 
 export type StudioAction = {
@@ -25,6 +26,20 @@ export type StudioSession = {
 export type StudioActionCall = { id: string; name: string; input: unknown };
 
 export type StorageEntry = { key: string; bytes: number };
+
+export type ProjectFileEntry = { path: string; bytes: number };
+
+export type ProjectFile = { path: string; content: string; digest: string };
+
+export type ProjectFileWritten = {
+  path: string;
+  digest: string;
+  created: boolean;
+};
+
+/** A bridge capability the operator approves. */
+export type BridgePermission =
+  "storage" | "agent" | "projectFilesRead" | "projectFilesReadWrite";
 
 export type RevisionStatus = "ready" | "awaiting_approval" | "rejected";
 
@@ -150,6 +165,33 @@ export const studiosApi = {
       `${sessionPath(id, conversationId)}/actions?host=${segment(host)}`,
       { signal },
     ),
+  projectFilesList: (id: string, conversationId: string, revision: number) =>
+    request<{ entries: ProjectFileEntry[]; truncated: boolean }>(
+      `${sessionPath(id, conversationId)}/files?revision=${revision}`,
+    ),
+  projectFileRead: (
+    id: string,
+    conversationId: string,
+    revision: number,
+    path: string,
+  ) =>
+    request<ProjectFile>(
+      `${projectFilePath(id, conversationId, path)}?revision=${revision}`,
+    ),
+  projectFileWrite: (
+    id: string,
+    conversationId: string,
+    revision: number,
+    path: string,
+    content: string,
+    baseDigest?: string,
+  ) =>
+    request<ProjectFileWritten>(
+      `${projectFilePath(id, conversationId, path)}?revision=${revision}${
+        baseDigest ? `&baseDigest=${baseDigest}` : ""
+      }`,
+      { method: "PUT", text: content },
+    ),
   /** Page `host` closed; the calls it took fail at once. */
   closeActions: (
     id: string,
@@ -176,6 +218,9 @@ export const studiosApi = {
 const sessionPath = (id: string, conversationId: string) =>
   `/api/studios/${segment(id)}/sessions/${segment(conversationId)}`;
 
+const projectFilePath = (id: string, conversationId: string, path: string) =>
+  `${sessionPath(id, conversationId)}/files/${path.split("/").map(segment).join("/")}`;
+
 /** Address of a revision's document in the sandboxed frame route. */
 export function studioFrameSource(
   id: string,
@@ -190,21 +235,24 @@ export function studioFrameSource(
 /** Every bridge capability a revision asks for. */
 export function bridgePermissions(
   revision: StudioRevision,
-): ("storage" | "agent")[] {
-  const asked: ("storage" | "agent")[] = [];
-  if (revision.permissions.storage) asked.push("storage");
-  if (revision.permissions.agent) asked.push("agent");
-  return asked;
+): BridgePermission[] {
+  return requestedBridge(revision, { network: [] });
 }
 
 /** Bridge capabilities a revision asks for beyond what the operator approved. */
 export function requestedBridge(
   revision: StudioRevision,
   approved: StudioPermissions,
-): ("storage" | "agent")[] {
-  return bridgePermissions(revision).filter(
-    (permission) => !approved[permission],
-  );
+): BridgePermission[] {
+  const asked: BridgePermission[] = [];
+  if (revision.permissions.storage && !approved.storage) asked.push("storage");
+  if (revision.permissions.agent && !approved.agent) asked.push("agent");
+  const files = revision.permissions.projectFiles;
+  if (files === "readwrite" && approved.projectFiles !== "readwrite")
+    asked.push("projectFilesReadWrite");
+  else if (files === "read" && !approved.projectFiles)
+    asked.push("projectFilesRead");
+  return asked;
 }
 
 /**

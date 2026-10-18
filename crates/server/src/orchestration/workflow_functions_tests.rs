@@ -67,3 +67,66 @@ async fn functions_read_only_the_bound_project_and_reject_path_escape() {
         .is_err());
     }
 }
+
+/// The Software Factory Delivery template builds in a runtime-owned environment rather than a
+/// worktree its agents create by instruction, and releases it after the draft PR.
+#[test]
+fn delivery_template_prepares_its_checkout_as_an_environment() {
+    let payload: Value = serde_json::from_str(include_str!(
+        "../../../../docs/workflows/software-factory/02-delivery.template.json"
+    ))
+    .unwrap();
+    let mut graph: WorkflowGraph = serde_json::from_value(payload["graph"].clone()).unwrap();
+    graph.input_schema = Some(payload["inputSchema"].clone());
+    rushdino_common::orchestration::validate_workflow_template(&graph)
+        .unwrap_or_else(|diagnostics| panic!("{diagnostics:?}"));
+    validate(&graph).unwrap();
+
+    let nodes = payload["graph"]["nodes"].as_array().unwrap();
+    let node = |id: &str| {
+        nodes
+            .iter()
+            .find(|node| node["id"] == id)
+            .unwrap_or_else(|| panic!("missing node {id}"))
+    };
+    let prepare = node("prepare");
+    assert_eq!(prepare["capability"], "function");
+    assert_eq!(prepare["function"], "environment.create");
+    // Setup (600 s) and the service's readiness (1800 s) both fit in the node's deadline.
+    assert!(prepare["timeoutSeconds"].as_u64().unwrap() >= 2400);
+    let release = node("release");
+    assert_eq!(release["function"], "environment.release");
+    assert!(release["dependsOn"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("draft_pr")));
+
+    let edges = payload["graph"]["edges"].as_array().unwrap();
+    assert!(
+        edges.iter().any(|edge| edge["from"] == "draft_pr"
+            && edge["to"] == "release"
+            && edge["mappings"] == json!([{"fromPointer": "/pr_url", "toPointer": "/prUrl"}])),
+        "release records the draft PR on the environment"
+    );
+    for session in nodes
+        .iter()
+        .filter(|node| node["capability"] == "agent_session")
+    {
+        let id = session["id"].as_str().unwrap();
+        let instructions = session["instructions"].as_str().unwrap();
+        assert!(
+            !instructions.contains("git worktree") && !instructions.contains("/Users/"),
+            "{id} still creates its own checkout or names a local path"
+        );
+        assert!(
+            edges.iter().any(|edge| edge["from"] == "prepare"
+                && edge["to"] == id
+                && edge["mappings"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|mapping| mapping["toPointer"] == "/environment/id")),
+            "{id} does not work in the prepared environment"
+        );
+    }
+}

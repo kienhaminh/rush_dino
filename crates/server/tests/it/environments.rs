@@ -36,6 +36,18 @@ async fn app(home: &Path) -> (axum::Router, rushdino_server::AppState) {
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("home");
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("config");
     config.profiles = vec![profile];
+    let supervisor = std::env::current_exe()
+        .expect("test executable")
+        .parent()
+        .and_then(Path::parent)
+        .expect("target directory")
+        .join("rushdino-supervisor");
+    assert!(
+        supervisor.is_file(),
+        "build the rushdino-supervisor helper before this test: {}",
+        supervisor.display()
+    );
+    config.commands.process.supervisor_path = Some(supervisor);
     support::build_test_app_with_state(home, config, CredentialsConfig::default()).await
 }
 
@@ -113,7 +125,8 @@ async fn through_proxy(proxy: u16, host: &str, path: &str) -> Option<(u16, Strin
 async fn environment_serves_its_worktree_through_the_proxy_until_removed() {
     let home = tempfile::tempdir().expect("home");
     let (app, state) = app(home.path()).await;
-    let repo = home.path().join("work/shop");
+    let work = tempfile::tempdir().expect("projects");
+    let repo = work.path().join("shop");
     repository(&repo, Some(SPEC));
     let project_id = project(&app, "Shop Front", &repo).await;
 
@@ -136,6 +149,7 @@ async fn environment_serves_its_worktree_through_the_proxy_until_removed() {
     .await;
     assert_eq!(status, StatusCode::OK, "{first}");
     assert_eq!(first["state"], "ready");
+    assert_eq!(first["proxy"], "dedicated", "auto without a web listener");
     let id = first["id"].as_str().expect("id").to_owned();
     let worktree = repo.join(".rushdino/worktrees").join(&id);
     assert_eq!(
@@ -295,19 +309,26 @@ async fn environment_serves_its_worktree_through_the_proxy_until_removed() {
 async fn unsupported_declarations_and_folders_are_refused_before_any_worktree() {
     let home = tempfile::tempdir().expect("home");
     let (app, _state) = app(home.path()).await;
+    let work = tempfile::tempdir().expect("projects");
 
-    let data = home.path().join("work/data");
+    let data = work.path().join("data");
     repository(
         &data,
         Some("version = 1\n[[services]]\nname = \"web\"\nrun = \"x\"\n[data]\nstrategy = \"sqlite-copy\"\n"),
     );
-    let missing = home.path().join("work/missing");
+    let missing = work.path().join("missing");
     repository(&missing, None);
-    let plain = home.path().join("work/plain");
+    let plain = work.path().join("plain");
     std::fs::create_dir_all(&plain).unwrap();
+    let shared = work.path().join("shared");
+    repository(
+        &shared,
+        Some(&format!("{SPEC}\n[access]\nproxy = \"shared\"\n")),
+    );
 
     for (name, folder, expected) in [
         ("Data", &data, "[data]"),
+        ("Shared", &shared, "needs the web listener"),
         ("Missing", &missing, "is not committed"),
         ("Plain", &plain, "not a Git repository"),
     ] {
@@ -327,11 +348,18 @@ async fn unsupported_declarations_and_folders_are_refused_before_any_worktree() 
     assert_eq!(list["items"], json!([]));
 }
 
+async fn accepting(port: u16) -> bool {
+    tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .is_ok()
+}
+
 #[tokio::test]
-async fn environments_stay_readable_during_setup_and_reload_as_stopped() {
+async fn a_restart_reaps_services_a_crashed_server_left_running() {
     let home = tempfile::tempdir().expect("home");
+    let work = tempfile::tempdir().expect("projects");
     let (app, state) = app(home.path()).await;
-    let repo = home.path().join("work/slow");
+    let repo = work.path().join("slow");
     repository(
         &repo,
         Some(&SPEC.replace("echo built > built.txt", "sleep 3")),
@@ -365,29 +393,64 @@ async fn environments_stay_readable_during_setup_and_reload_as_stopped() {
     .await;
     assert_eq!(listed["items"][0]["state"], "provisioning");
     let id = listed["items"][0]["id"].as_str().unwrap().to_owned();
-    let (_, single) = send(
+
+    let (status, created) = creating.await.expect("create task");
+    assert_eq!(status, StatusCode::OK, "{created}");
+    assert_eq!(created["state"], "ready");
+    let port = created["services"][0]["port"].as_u64().unwrap() as u16;
+    assert!(accepting(port).await);
+
+    // A crash: the server goes away without stopping anything; the Supervisor keeps the
+    // service alive.
+    drop(app);
+    drop(state);
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(accepting(port).await, "the service outlived its server");
+
+    let (app, _state) = self::app(home.path()).await;
+    assert!(
+        !accepting(port).await,
+        "the restarted server reaped the orphan"
+    );
+    let (_, reloaded) = send(
         &app,
         Method::GET,
         &format!("/api/environments/{id}"),
         Value::Null,
     )
     .await;
-    assert_eq!(single["state"], "provisioning");
-
-    let (status, created) = creating.await.expect("create task");
-    assert_eq!(status, StatusCode::OK, "{created}");
-    assert_eq!(created["state"], "ready");
-
-    let reloaded = rushdino_server::environments::EnvironmentService::new(
-        &state.config().data_dir,
-        state.pool(),
+    assert_eq!(reloaded["state"], "stopped", "{reloaded}");
+    assert_eq!(reloaded["services"][0]["state"], "stopped");
+    assert_eq!(reloaded["services"][0]["running"], false);
+    assert_eq!(reloaded["url"], Value::Null);
+    let (_, logs) = send(
+        &app,
+        Method::GET,
+        &format!("/api/environments/{id}/logs"),
+        Value::Null,
+    )
+    .await;
+    assert!(
+        logs["text"].as_str().unwrap_or_default().contains("GET /"),
+        "the service log survives the restart: {logs}"
     );
-    let record = reloaded.get(&id).await.expect("manifest reloads");
-    assert_eq!(
-        serde_json::to_value(record.state).unwrap(),
-        "stopped",
-        "services do not survive a restart"
-    );
+
+    let (_, restarted) = send(
+        &app,
+        Method::POST,
+        &format!("/api/environments/{id}/start"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(restarted["state"], "ready", "{restarted}");
+    let direct = restarted["direct_url"].as_str().unwrap().to_owned();
+    let body = reqwest::get(format!("{direct}hello.txt"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert_eq!(body, "hello from main\n");
 
     let (status, _) = send(
         &app,
@@ -397,4 +460,844 @@ async fn environments_stay_readable_during_setup_and_reload_as_stopped() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
+    let restarted_port = restarted["services"][0]["port"].as_u64().unwrap() as u16;
+    assert!(
+        !accepting(restarted_port).await,
+        "removal stops the service"
+    );
+    support::server::write_artifact(
+        "environments_restart_e2e.json",
+        &json!({ "created": created, "reloaded": reloaded, "logs": logs, "restarted": restarted }),
+    );
+}
+
+async fn get_with_host(
+    port: u16,
+    host: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+) -> (u16, Option<String>, String) {
+    let mut request = reqwest::Client::new()
+        .get(format!("http://127.0.0.1:{port}{path}"))
+        .header("host", host);
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    let response = request.send().await.expect("response");
+    let status = response.status().as_u16();
+    let csp = response
+        .headers()
+        .get("content-security-policy")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    (status, csp, response.text().await.unwrap_or_default())
+}
+
+#[tokio::test]
+async fn shared_environments_route_on_the_web_listener_without_operator_admission() {
+    let home = tempfile::tempdir().expect("home");
+    let work = tempfile::tempdir().expect("projects");
+    let (app, state) = app(home.path()).await;
+    let repo = work.path().join("shop");
+    repository(&repo, Some(SPEC));
+    let project_id = project(&app, "Shop", &repo).await;
+
+    let web_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("web");
+    let web = web_listener.local_addr().unwrap().port();
+    let mut web_config = state.config().web.clone();
+    web_config.port = web;
+    let web_app = rushdino_server::web_host::router(app.clone(), &web_config).expect("web app");
+    state.environments.set_shared_port(web);
+    let (stop_web, stopped_web) = tokio::sync::oneshot::channel::<()>();
+    let web_task = tokio::spawn(rushdino_server::web_listener::serve(
+        web_listener,
+        web_app,
+        state.environments.clone(),
+        std::sync::Arc::new(rushdino_server::web_host::operator_hosts(&web_config)),
+        async {
+            let _ = stopped_web.await;
+        },
+    ));
+    let proxy_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("proxy");
+    let proxy = proxy_listener.local_addr().unwrap().port();
+    state.environments.set_proxy_port(proxy);
+    let proxy_task = tokio::spawn(rushdino_server::environments::proxy::serve(
+        proxy_listener,
+        state.environments.clone(),
+    ));
+
+    let (_, shared) = send(
+        &app,
+        Method::POST,
+        "/api/environments",
+        json!({ "project_id": project_id }),
+    )
+    .await;
+    assert_eq!(shared["state"], "ready", "{shared}");
+    assert_eq!(shared["proxy"], "shared", "auto prefers the web listener");
+    let shared_id = shared["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        shared["url"],
+        format!("http://{shared_id}.shop.localhost:{web}/")
+    );
+    let (_, dedicated) = send(
+        &app,
+        Method::POST,
+        "/api/environments",
+        json!({ "project_id": project_id, "proxy": "dedicated" }),
+    )
+    .await;
+    assert_eq!(dedicated["proxy"], "dedicated", "{dedicated}");
+    let dedicated_id = dedicated["id"].as_str().unwrap().to_owned();
+    let shared_host = format!("{shared_id}.shop.localhost:{web}");
+
+    let (status, csp, body) = get_with_host(web, &shared_host, "/hello.txt", &[]).await;
+    assert_eq!((status, body.as_str()), (200, "hello from main\n"));
+    assert_eq!(
+        csp, None,
+        "environment bytes are not rewritten by the workspace"
+    );
+
+    let (status, _, body) = get_with_host(web, &shared_host, "/api/environments", &[]).await;
+    assert_eq!(
+        status, 404,
+        "the service answers, not the operator API: {body}"
+    );
+    assert!(!body.contains(&shared_id), "{body}");
+
+    let (status, _, body) =
+        get_with_host(web, &format!("localhost:{web}"), "/api/environments", &[]).await;
+    assert_eq!(status, 200, "the operator workspace still answers: {body}");
+    assert!(body.contains(&shared_id));
+
+    let funnel = get_with_host(
+        web,
+        &shared_host,
+        "/hello.txt",
+        &[("tailscale-funnel-request", "?1")],
+    )
+    .await;
+    assert_eq!(funnel.0, 403, "Funnel requests are refused");
+
+    let (status, _, _) = get_with_host(
+        web,
+        &format!("{dedicated_id}.shop.localhost:{web}"),
+        "/hello.txt",
+        &[],
+    )
+    .await;
+    assert_eq!(
+        status, 404,
+        "a dedicated environment is not on the web listener"
+    );
+    let (status, _, _) = get_with_host(
+        proxy,
+        &format!("{shared_id}.shop.localhost:{proxy}"),
+        "/hello.txt",
+        &[],
+    )
+    .await;
+    assert_eq!(
+        status, 404,
+        "a shared environment is not on the dedicated proxy"
+    );
+    let (status, _, body) = get_with_host(
+        proxy,
+        &format!("{dedicated_id}.shop.localhost:{proxy}"),
+        "/hello.txt",
+        &[],
+    )
+    .await;
+    assert_eq!((status, body.as_str()), (200, "hello from main\n"));
+
+    // The HMR path: an upgrade reaches the service and the connection stays open to it.
+    let mut socket = tokio::net::TcpStream::connect(("127.0.0.1", web))
+        .await
+        .unwrap();
+    tokio::io::AsyncWriteExt::write_all(
+        &mut socket,
+        format!(
+            "GET /hello.txt HTTP/1.1\r\nHost: {shared_host}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"
+        )
+        .as_bytes(),
+    )
+    .await
+    .unwrap();
+    let mut reply = vec![0u8; 512];
+    let read = tokio::io::AsyncReadExt::read(&mut socket, &mut reply)
+        .await
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&reply[..read]).starts_with("HTTP/1.0 200"),
+        "the upgrade request was forwarded to the service: {}",
+        String::from_utf8_lossy(&reply[..read])
+    );
+
+    for id in [&shared_id, &dedicated_id] {
+        let (status, removed) = send(
+            &app,
+            Method::DELETE,
+            &format!("/api/environments/{id}"),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{removed}");
+    }
+    let (status, _, _) = get_with_host(web, &shared_host, "/hello.txt", &[]).await;
+    assert_eq!(status, 404);
+    let _ = stop_web.send(());
+    web_task.await.expect("web listener stops");
+    proxy_task.abort();
+    support::server::write_artifact(
+        "environments_shared_e2e.json",
+        &json!({ "shared": shared, "dedicated": dedicated }),
+    );
+}
+
+#[tokio::test]
+async fn owned_environments_are_reused_probed_for_staleness_and_collected_after_release() {
+    use rushdino_server::environments::{CreateRequest, Owner, ProxyRequest};
+
+    let home = tempfile::tempdir().expect("home");
+    let work = tempfile::tempdir().expect("projects");
+    let (app, state) = app(home.path()).await;
+    let repo = work.path().join("shop");
+    repository(
+        &repo,
+        Some(&SPEC.replace(
+            "echo built > built.txt",
+            "printf %s \\\"$RUSHDINO_ENV_URL\\\" > url.txt",
+        )),
+    );
+    let project_id = project(&app, "Shop", &repo).await;
+    state.environments.set_proxy_port(28999);
+    let owner = Owner {
+        workflow_id: Some("work_delivery".into()),
+        node_id: Some("prepare".into()),
+        ..Owner::default()
+    };
+    let request = || CreateRequest {
+        project_id: project_id.clone(),
+        folder_id: None,
+        base: None,
+        proxy: Some(ProxyRequest::Dedicated),
+        owner: owner.clone(),
+    };
+    let created = state.environments.create(request()).await.expect("create");
+    let again = state.environments.create(request()).await.expect("reuse");
+    assert_eq!(again.id, created.id, "an attempt creates one environment");
+    assert_eq!(created.owner.workflow_id.as_deref(), Some("work_delivery"));
+    assert_eq!(
+        created.candidate_commit.as_deref(),
+        Some(created.base_commit.as_str())
+    );
+    let url = format!("http://{}.shop.localhost:28999/", created.id);
+    assert_eq!(
+        std::fs::read_to_string(created.worktree.join("url.txt")).expect("url"),
+        url,
+        "setup sees RUSHDINO_ENV_URL"
+    );
+
+    let probe = state
+        .environments
+        .probe(&created.id, "/hello.txt")
+        .await
+        .expect("probe");
+    assert_eq!(
+        (probe.status, probe.body.as_str()),
+        (200, "hello from main\n")
+    );
+    assert!(!probe.stale && !probe.truncated);
+
+    std::fs::write(
+        created.worktree.join("hello.txt"),
+        "hello from the change\n",
+    )
+    .unwrap();
+    git(&created.worktree, &["commit", "--quiet", "-am", "change"]);
+    let probe = state
+        .environments
+        .probe(&created.id, "/hello.txt")
+        .await
+        .expect("probe after commit");
+    assert!(probe.stale, "a commit after start makes the evidence stale");
+    assert_ne!(probe.head_commit, created.base_commit);
+
+    let port = created.services[0].port.unwrap();
+    let released = state
+        .environments
+        .release(&created.id, std::time::Duration::ZERO)
+        .await
+        .expect("release");
+    assert_eq!(serde_json::to_value(released.state).unwrap(), "stopped");
+    assert!(released.expires_at.is_some());
+    assert!(!accepting(port).await, "release stops the services");
+    assert!(state.environments.probe(&created.id, "/").await.is_err());
+
+    assert_eq!(state.environments.collect_expired().await, 1);
+    assert!(state.environments.get(&created.id).await.is_err());
+    assert!(
+        !created.worktree.exists(),
+        "collection removes the worktree"
+    );
+    support::server::write_artifact(
+        "environments_owned_e2e.json",
+        &json!({ "created": state.environments.view(&created), "probe": serde_json::to_value(&probe).unwrap() }),
+    );
+}
+
+fn sqlite_rows(path: &Path) -> String {
+    let output = Command::new("python3")
+        .arg("-c")
+        .arg("import sqlite3, sys; print(sqlite3.connect(sys.argv[1]).execute('SELECT group_concat(name) FROM items').fetchone()[0])")
+        .arg(path)
+        .output()
+        .expect("python3");
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+const SQLITE_SPEC: &str = r#"version = 1
+
+[setup]
+run = ["env > setup-env.txt"]
+
+[data]
+strategy = "sqlite-copy"
+source = "data/dev.sqlite"
+seed = "python3 -c \"import os, sqlite3; db = sqlite3.connect(os.environ['RUSHDINO_ENV_DATABASE_PATH']); db.execute(\\\"INSERT INTO items VALUES ('seeded')\\\"); db.commit()\""
+
+[[services]]
+name = "web"
+run = "printf '%s' \"$RUSHDINO_ENV_DATABASE_PATH\" > service-db.txt; exec python3 -m http.server $PORT --bind 127.0.0.1"
+ready = { http = "/", timeout_s = 20 }
+"#;
+
+/// The prototype gets its own copy of the project's SQLite file: seed and services write the
+/// copy, the user's database stays as it was, and removing the environment removes the copy.
+#[tokio::test]
+async fn sqlite_copy_gives_the_prototype_its_own_seeded_database() {
+    let home = tempfile::tempdir().expect("home");
+    let (app, _state) = app(home.path()).await;
+    let work = tempfile::tempdir().expect("projects");
+    let repo = work.path().join("notes");
+    std::fs::create_dir_all(repo.join("data")).unwrap();
+    std::fs::write(repo.join(".gitignore"), "data/\n").unwrap();
+    repository(&repo, Some(SQLITE_SPEC));
+    let source = repo.join("data/dev.sqlite");
+    let made = Command::new("python3")
+        .arg("-c")
+        .arg("import sqlite3, sys; db = sqlite3.connect(sys.argv[1]); db.execute('PRAGMA journal_mode=WAL'); db.execute('CREATE TABLE items (name TEXT)'); db.execute(\"INSERT INTO items VALUES ('a'), ('b')\"); db.commit()")
+        .arg(&source)
+        .status()
+        .expect("python3");
+    assert!(made.success());
+    let project_id = project(&app, "Notes", &repo).await;
+
+    let (status, created) = send(
+        &app,
+        Method::POST,
+        "/api/environments",
+        json!({ "project_id": project_id }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    assert_eq!(created["data_strategy"], "sqlite-copy");
+    assert_eq!(created["data_ref"], "data/dev.sqlite");
+    let id = created["id"].as_str().unwrap().to_owned();
+    let worktree = repo.join(".rushdino/worktrees").join(&id);
+    let copy = worktree.join("data/dev.sqlite");
+    assert_eq!(sqlite_rows(&copy), "a,b,seeded", "seed wrote the copy");
+    assert_eq!(
+        sqlite_rows(&source),
+        "a,b",
+        "the user's database is untouched"
+    );
+    let served = std::fs::read_to_string(worktree.join("service-db.txt")).unwrap();
+    assert_eq!(
+        Path::new(&served).canonicalize().unwrap(),
+        copy.canonicalize().unwrap()
+    );
+    let setup_env = std::fs::read_to_string(worktree.join("setup-env.txt")).unwrap();
+    assert!(setup_env.contains("RUSHDINO_ENV_DATABASE_PATH="));
+    assert!(
+        !setup_env.contains("CARGO_MANIFEST_DIR"),
+        "setup gets none of the server's variables"
+    );
+
+    for action in ["stop", "start"] {
+        let (_, record) = send(
+            &app,
+            Method::POST,
+            &format!("/api/environments/{id}/{action}"),
+            Value::Null,
+        )
+        .await;
+        assert_ne!(record["state"], "failed", "{record}");
+    }
+    assert_eq!(
+        sqlite_rows(&copy),
+        "a,b,seeded",
+        "start does not seed again"
+    );
+
+    let (status, removed) = send(
+        &app,
+        Method::DELETE,
+        &format!("/api/environments/{id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{removed}");
+    assert!(!copy.exists(), "the copy goes with the worktree");
+    assert_eq!(sqlite_rows(&source), "a,b");
+}
+
+fn fake_pg_tool(dir: &Path, name: &str, log: &Path, fail: bool) {
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.join(name);
+    let tail = if fail {
+        "echo 'database is being accessed by other users' >&2; exit 1"
+    } else {
+        "exit 0"
+    };
+    std::fs::write(
+        &path,
+        format!(
+            "#!/bin/sh\nprintf '%s %s|%s\\n' \"$(basename \"$0\")\" \"$*\" \"$PGPASSWORD\" >> '{}'\n{tail}\n",
+            log.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// `postgres-template` clones the template as `rushdino_env_<id>`, hands its URL to services,
+/// and drops it on removal; a failed drop keeps the environment so it can be retried.
+#[tokio::test]
+async fn postgres_template_clones_a_database_and_drops_it_on_remove() {
+    let home = tempfile::tempdir().expect("home");
+    let (app, state) = app(home.path()).await;
+    let tools = tempfile::tempdir().expect("tools");
+    let log = tools.path().join("calls.log");
+    fake_pg_tool(tools.path(), "createdb", &log, false);
+    fake_pg_tool(tools.path(), "dropdb", &log, true);
+    state
+        .environments
+        .set_postgres(
+            tools.path().to_path_buf(),
+            "postgres://app:s3cret@127.0.0.1:55432/postgres",
+        )
+        .unwrap();
+    let work = tempfile::tempdir().expect("projects");
+    let repo = work.path().join("shop");
+    repository(
+        &repo,
+        Some(
+            r#"version = 1
+
+[data]
+strategy = "postgres-template"
+source = "shop_seed"
+
+[[services]]
+name = "web"
+run = "printf '%s %s' \"$DATABASE_URL\" \"$RUSHDINO_ENV_DATABASE_URL\" > service-db.txt; exec python3 -m http.server $PORT --bind 127.0.0.1"
+ready = { http = "/", timeout_s = 20 }
+"#,
+        ),
+    );
+    let project_id = project(&app, "Shop", &repo).await;
+
+    let (status, created) = send(
+        &app,
+        Method::POST,
+        "/api/environments",
+        json!({ "project_id": project_id }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let id = created["id"].as_str().unwrap().to_owned();
+    let database = format!("rushdino_env_{id}");
+    assert_eq!(created["data_strategy"], "postgres-template");
+    assert_eq!(created["data_ref"], database.as_str());
+    assert!(!created.to_string().contains("s3cret"), "{created}");
+    let url = format!("postgres://app:s3cret@127.0.0.1:55432/{database}");
+    let worktree = repo.join(".rushdino/worktrees").join(&id);
+    assert_eq!(
+        std::fs::read_to_string(worktree.join("service-db.txt")).unwrap(),
+        format!("{url} {url}")
+    );
+    assert_eq!(
+        std::fs::read_to_string(&log).unwrap(),
+        format!("createdb -T shop_seed {database}|s3cret\n")
+    );
+
+    let (status, refused) = send(
+        &app,
+        Method::DELETE,
+        &format!("/api/environments/{id}"),
+        Value::Null,
+    )
+    .await;
+    assert!(!status.is_success(), "{status} {refused}");
+    assert!(refused.to_string().contains("being accessed"), "{refused}");
+    let (_, kept) = send(
+        &app,
+        Method::GET,
+        &format!("/api/environments/{id}"),
+        Value::Null,
+    )
+    .await;
+    assert!(
+        kept["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains(&database),
+        "{kept}"
+    );
+    assert!(
+        worktree.exists(),
+        "the worktree stays until the drop succeeds"
+    );
+
+    fake_pg_tool(tools.path(), "dropdb", &log, false);
+    let (status, removed) = send(
+        &app,
+        Method::DELETE,
+        &format!("/api/environments/{id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{removed}");
+    assert!(!worktree.exists());
+    let calls = std::fs::read_to_string(&log).unwrap();
+    assert!(
+        calls.ends_with(&format!("dropdb --if-exists {database}|s3cret\n")),
+        "{calls}"
+    );
+    assert!(
+        !calls.contains("s3cret@"),
+        "the password never goes on a command line"
+    );
+}
+
+fn git_out(dir: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .expect("git");
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+/// A repository whose own config carries the identity merges commit with and which ignores
+/// what setup builds.
+fn handoff_repository(dir: &Path) {
+    repository(dir, Some(SPEC));
+    git(dir, &["config", "user.name", "Test"]);
+    git(dir, &["config", "user.email", "test@example.com"]);
+    std::fs::write(dir.join(".gitignore"), "built.txt\n").unwrap();
+    git(dir, &["add", ".gitignore"]);
+    git(dir, &["commit", "--quiet", "-m", "Ignore build output"]);
+}
+
+async fn create_environment(app: &axum::Router, project_id: &str) -> (String, std::path::PathBuf) {
+    let (status, created) = send(
+        app,
+        Method::POST,
+        "/api/environments",
+        json!({ "project_id": project_id }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    (
+        created["id"].as_str().unwrap().to_owned(),
+        Path::new(created["worktree"].as_str().unwrap()).to_path_buf(),
+    )
+}
+
+async fn hand_off(app: &axum::Router, id: &str, body: Value) -> (StatusCode, Value) {
+    send(
+        app,
+        Method::POST,
+        &format!("/api/environments/{id}/handoff"),
+        body,
+    )
+    .await
+}
+
+/// Merge goes through the worktree first, so a conflict never reaches the user's checkout; a
+/// merged or discarded environment keeps its row without worktree, and a second click returns
+/// the first result.
+#[tokio::test]
+async fn handoff_merges_into_the_checked_out_base_or_discards_and_keeps_a_trace() {
+    let home = tempfile::tempdir().expect("home");
+    let (app, _state) = app(home.path()).await;
+    let work = tempfile::tempdir().expect("projects");
+    let repo = work.path().join("shop");
+    handoff_repository(&repo);
+    let project_id = project(&app, "Shop", &repo).await;
+
+    let (id, worktree) = create_environment(&app, &project_id).await;
+    std::fs::write(worktree.join("prototype.txt"), "prototype\n").unwrap();
+    let (_, preflight) = send(
+        &app,
+        Method::GET,
+        &format!("/api/environments/{id}/handoff"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(preflight["base_ref"], "main", "{preflight}");
+    assert_eq!(preflight["checkout_branch"], "main");
+    assert_eq!(preflight["worktree_dirty"], true);
+    let (status, dirty) = hand_off(&app, &id, json!({"action": "merge"})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{dirty}");
+    assert_eq!(dirty["code"], "worktree_dirty");
+    git(&worktree, &["add", "prototype.txt"]);
+    git(&worktree, &["commit", "--quiet", "-m", "Add the prototype"]);
+
+    // The user moved on meanwhile: main has its own commit and a dirty checkout.
+    std::fs::write(repo.join("notes.txt"), "user work\n").unwrap();
+    let (_, checkout_dirty) = hand_off(&app, &id, json!({"action": "merge"})).await;
+    assert_eq!(checkout_dirty["code"], "checkout_dirty", "{checkout_dirty}");
+    git(&repo, &["add", "notes.txt"]);
+    git(&repo, &["commit", "--quiet", "-m", "User work"]);
+
+    let (status, merged) = hand_off(&app, &id, json!({"action": "merge"})).await;
+    assert_eq!(status, StatusCode::OK, "{merged}");
+    assert_eq!(merged["environment"]["state"], "handed_off");
+    assert_eq!(merged["outcome"]["changed"], true);
+    assert!(merged["environment"]["expires_at"].is_string());
+    assert_eq!(
+        std::fs::read_to_string(repo.join("prototype.txt")).unwrap(),
+        "prototype\n"
+    );
+    assert!(git_out(&repo, &["log", "-1", "--format=%s"]).starts_with("Merge branch"));
+    assert!(!worktree.exists(), "the worktree goes with the handoff");
+    let (_, again) = hand_off(&app, &id, json!({"action": "merge"})).await;
+    assert_eq!(again["outcome"]["changed"], false, "{again}");
+    let (status, restart) = send(
+        &app,
+        Method::POST,
+        &format!("/api/environments/{id}/start"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{restart}");
+
+    // A conflicting prototype stops in its worktree; main does not move.
+    let (conflicting, conflict_tree) = create_environment(&app, &project_id).await;
+    std::fs::write(conflict_tree.join("hello.txt"), "from the prototype\n").unwrap();
+    git(
+        &conflict_tree,
+        &["commit", "--quiet", "-am", "Prototype hello"],
+    );
+    std::fs::write(repo.join("hello.txt"), "from the user\n").unwrap();
+    git(&repo, &["commit", "--quiet", "-am", "User hello"]);
+    let main_before = git_out(&repo, &["rev-parse", "HEAD"]);
+    let (status, refused) = hand_off(&app, &conflicting, json!({"action": "merge"})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(refused["code"], "merge_conflict");
+    assert_eq!(git_out(&repo, &["rev-parse", "HEAD"]), main_before);
+    assert!(git_out(&repo, &["status", "--porcelain"]).is_empty());
+    assert!(
+        git_out(&conflict_tree, &["status", "--porcelain"]).is_empty(),
+        "merge aborted"
+    );
+
+    let (_, unmerged) = hand_off(
+        &app,
+        &conflicting,
+        json!({"action": "discard", "delete_branch": true}),
+    )
+    .await;
+    assert_eq!(unmerged["code"], "branch_not_merged", "{unmerged}");
+    let (status, discarded) = hand_off(&app, &conflicting, json!({"action": "discard"})).await;
+    assert_eq!(status, StatusCode::OK, "{discarded}");
+    assert_eq!(discarded["environment"]["state"], "discarded");
+    assert!(!conflict_tree.exists());
+    let branch = discarded["environment"]["branch"].as_str().unwrap();
+    assert!(
+        !git_out(&repo, &["branch", "--list", branch]).is_empty(),
+        "discard keeps the branch"
+    );
+    let (_, list) = send(&app, Method::GET, "/api/environments", Value::Null).await;
+    assert_eq!(
+        list["items"].as_array().unwrap().len(),
+        2,
+        "rows stay as a trace"
+    );
+    let (_, none) = send(
+        &app,
+        Method::GET,
+        "/api/environments?taskId=task_none",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(none["items"], json!([]));
+}
+
+/// A pull request pushes the branch and opens a draft through `gh` once; a later click, or a
+/// pull request that already exists, returns the recorded URL.
+#[tokio::test]
+async fn handoff_opens_one_draft_pull_request_through_gh() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().expect("home");
+    let (app, state) = app(home.path()).await;
+    let tools = tempfile::tempdir().expect("tools");
+    let calls = tools.path().join("calls.log");
+    let gh = tools.path().join("gh");
+    let signed_out = tools.path().join("signed-out");
+    let existing = tools.path().join("existing");
+    std::fs::write(
+        &gh,
+        format!(
+            r#"#!/bin/sh
+echo "$*" >> '{calls}'
+case "$1 $2" in
+  "auth status") [ -e '{signed_out}' ] && exit 1; exit 0 ;;
+  "pr list") if [ -e '{existing}' ]; then echo '[{{"url":"https://github.com/acme/shop/pull/3","state":"OPEN","isDraft":true}}]'; else echo '[]'; fi ;;
+  "pr create") echo 'Creating draft pull request'; echo 'https://github.com/acme/shop/pull/7' ;;
+esac
+"#,
+            calls = calls.display(),
+            signed_out = signed_out.display(),
+            existing = existing.display(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    state.environments.set_gh(gh);
+
+    let work = tempfile::tempdir().expect("projects");
+    let repo = work.path().join("shop");
+    handoff_repository(&repo);
+    let project_id = project(&app, "Shop", &repo).await;
+    let (lonely, _) = create_environment(&app, &project_id).await;
+    let (_, no_remote) = hand_off(&app, &lonely, json!({"action": "pull_request"})).await;
+    assert_eq!(no_remote["code"], "no_remote", "{no_remote}");
+
+    let origin = work.path().join("origin.git");
+    git(
+        work.path(),
+        &["init", "--quiet", "--bare", origin.to_str().unwrap()],
+    );
+    git(
+        &repo,
+        &["remote", "add", "origin", origin.to_str().unwrap()],
+    );
+    std::fs::write(&signed_out, "").unwrap();
+    let (_, signed) = hand_off(&app, &lonely, json!({"action": "pull_request"})).await;
+    assert_eq!(signed["code"], "gh_signed_out", "{signed}");
+    std::fs::remove_file(&signed_out).unwrap();
+
+    let (status, opened) = hand_off(&app, &lonely, json!({"action": "pull_request"})).await;
+    assert_eq!(status, StatusCode::OK, "{opened}");
+    assert_eq!(
+        opened["outcome"]["pr_url"],
+        "https://github.com/acme/shop/pull/7"
+    );
+    assert_eq!(opened["outcome"]["changed"], true);
+    assert_eq!(
+        opened["environment"]["pr_url"],
+        "https://github.com/acme/shop/pull/7"
+    );
+    assert_eq!(
+        opened["environment"]["state"], "ready",
+        "the prototype keeps running"
+    );
+    let branch = opened["environment"]["branch"].as_str().unwrap().to_owned();
+    assert!(
+        !git_out(&origin, &["branch", "--list", &branch]).is_empty(),
+        "branch pushed"
+    );
+    let (_, again) = hand_off(&app, &lonely, json!({"action": "pull_request"})).await;
+    assert_eq!(again["outcome"]["changed"], false, "{again}");
+    let log = std::fs::read_to_string(&calls).unwrap();
+    assert_eq!(log.matches("pr create").count(), 1, "{log}");
+    let create = log
+        .lines()
+        .find(|line| line.starts_with("pr create"))
+        .unwrap();
+    assert!(
+        create.contains("--draft --base main --head ") && create.contains("--body-file "),
+        "{create}"
+    );
+
+    std::fs::write(&existing, "").unwrap();
+    let (second, _) = create_environment(&app, &project_id).await;
+    let (_, adopted) = hand_off(&app, &second, json!({"action": "pull_request"})).await;
+    assert_eq!(
+        adopted["outcome"]["pr_url"], "https://github.com/acme/shop/pull/3",
+        "{adopted}"
+    );
+    assert_eq!(adopted["outcome"]["changed"], false);
+    let log = std::fs::read_to_string(&calls).unwrap();
+    assert_eq!(
+        log.matches("pr create").count(),
+        1,
+        "no second pull request: {log}"
+    );
+
+    for id in [&lonely, &second] {
+        let (status, removed) = send(
+            &app,
+            Method::DELETE,
+            &format!("/api/environments/{id}"),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{removed}");
+    }
+}
+
+/// A node retried after the operator discarded its environment gets a new one; the old row
+/// stays, detached from the node.
+#[tokio::test]
+async fn a_retried_node_creates_again_after_its_environment_was_discarded() {
+    use rushdino_server::environments::{CreateRequest, HandoffAction, Owner};
+
+    let home = tempfile::tempdir().expect("home");
+    let work = tempfile::tempdir().expect("projects");
+    let (app, state) = app(home.path()).await;
+    let repo = work.path().join("shop");
+    handoff_repository(&repo);
+    let project_id = project(&app, "Shop", &repo).await;
+    let request = || CreateRequest {
+        project_id: project_id.clone(),
+        folder_id: None,
+        base: Some("main".into()),
+        proxy: None,
+        owner: Owner {
+            workflow_id: Some("work_delivery".into()),
+            node_id: Some("prepare".into()),
+            ..Owner::default()
+        },
+    };
+    let first = state.environments.create(request()).await.expect("create");
+    assert_eq!(first.base_ref.as_deref(), Some("main"));
+    state
+        .environments
+        .handoff(
+            &first.id,
+            HandoffAction::Discard {
+                delete_branch: false,
+            },
+            None,
+        )
+        .await
+        .expect("discard");
+    let second = state.environments.create(request()).await.expect("retry");
+    assert_ne!(second.id, first.id);
+    let old = state.environments.get(&first.id).await.expect("trace");
+    assert_eq!(old.state.as_str(), "discarded");
+    assert_eq!(old.owner.workflow_id.as_deref(), Some("work_delivery"));
+    assert_eq!(old.owner.node_id, None);
+    state.environments.remove(&second.id).await.expect("remove");
 }

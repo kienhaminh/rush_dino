@@ -292,6 +292,36 @@
       ]
     },
     {
+      "id": "environment",
+      "purpose": "Create, read, probe and release the runnable environments of a Workflow.",
+      "resourceBoundary": "Environments the calling stage's Workflow or Task created, in its bound Project.",
+      "delivery": "coding",
+      "neighbors": [
+        {
+          "scope": "workspace",
+          "distinction": "workspace.isolate makes a scratch checkout; environment.create makes a branch worktree with running services and a URL."
+        },
+        {
+          "scope": "exec",
+          "distinction": "exec.process runs one bounded program; an environment keeps its declared services running until it is released."
+        },
+        {
+          "scope": "coding_agent",
+          "distinction": "coding_agent.run with environmentId works inside an environment; environment commands manage the environment itself."
+        }
+      ],
+      "routingExamples": [
+        {
+          "request": "Start a prototype of this branch the user can open",
+          "scope": "environment"
+        },
+        {
+          "request": "Check that the running prototype answers on /health",
+          "scope": "environment"
+        }
+      ]
+    },
+    {
       "id": "conversation",
       "purpose": "Recall and route messages.",
       "resourceBoundary": "Authorized conversation IDs and separately granted send targets.",
@@ -1165,13 +1195,18 @@
         {
           "resource": "coding-agent session",
           "selector": "the selected supported agent and prompt supplied by this call"
+        },
+        {
+          "resource": "environment",
+          "selector": "environmentId created by the calling Workflow or its Task"
         }
       ],
       "preconditions": [
         "the caller is a running workflow-bound script task with a live Project binding",
         "the workflow attempt and node are still running and its deadline has not passed",
         "the workspace belongs to the bound Project",
-        "the kill switch is released and the configured agent adapter is available"
+        "the kill switch is released and the configured agent adapter is available",
+        "exactly one of workspaceId and environmentId is given; an environment must be ready"
       ],
       "authority": "Only a persisted workflow script binding grants access; the command does not grant general coding-agent access to command tasks.",
       "idempotency": "the same task requestId and payload return the first receipt; callers must not retry an unknown session with a new requestId",
@@ -1197,15 +1232,25 @@
             "maxLength": 32768
           },
           "workspaceId": {
-            "type": "string",
-            "description": "A folder belonging to the bound Project."
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A folder belonging to the bound Project; pass this or environmentId."
+          },
+          "environmentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An environment of this Workflow or Task; the session works in its worktree and receives RUSHDINO_ENV_* variables."
           },
           "cwd": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Optional path under workspaceId."
+            "description": "Optional path under workspaceId, or relative to the environment's worktree."
           },
           "resumeSessionId": {
             "type": [
@@ -1222,8 +1267,7 @@
         },
         "required": [
           "agent",
-          "prompt",
-          "workspaceId"
+          "prompt"
         ],
         "additionalProperties": false
       },
@@ -1295,8 +1339,592 @@
             "workspaceId": "fld_1",
             "timeoutSecs": 900
           }
+        },
+        {
+          "description": "Implement a stage inside the Workflow's environment",
+          "arguments": {
+            "agent": "claude-code",
+            "prompt": "Implement the current stage against the running prototype.",
+            "environmentId": "a1b2c3d4"
+          }
         }
       ]
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "environment.probe",
+        "coding_agent.run",
+        "environment.release"
+      ],
+      "id": "environment.create",
+      "scope": "environment",
+      "purpose": "Create the calling node's environment: a branch worktree of a Project folder with its declared services running and a URL.",
+      "fits": [
+        "A Workflow stage needs a running prototype of a branch for the user or a validator.",
+        "Later stages must work in and check the same worktree."
+      ],
+      "doesNotFit": [
+        "You need a one-shot command; use exec.process.",
+        "You need a scratch copy without services; use workspace.isolate.",
+        "The repository has no committed .rushdino/environment.toml."
+      ],
+      "effects": [
+        "process_execution",
+        "project_modification"
+      ],
+      "requiredCapabilities": [
+        "environment.manage"
+      ],
+      "resources": [
+        {
+          "resource": "workflow",
+          "selector": "the live workflow attempt and node bound to the calling command task"
+        },
+        {
+          "resource": "folder",
+          "selector": "folderId of the bound Project, or its only Git folder"
+        }
+      ],
+      "preconditions": [
+        "the caller is a running workflow-bound script task with a live Project binding",
+        "the workflow attempt and node are still running",
+        "the base commit holds .rushdino/environment.toml",
+        "the kill switch is released"
+      ],
+      "authority": "Only a persisted workflow script binding grants access; the environment is owned by the calling Workflow node and its Task phase.",
+      "idempotency": "one environment per Workflow node: calling again returns it, starts it again if stopped, and recreates it if it failed",
+      "recovery": "If the call ends unknown, call environment.create again from the same node; it returns the node's environment rather than making a second one.",
+      "completionSignals": [
+        "data.state is ready and data.url or data.directUrl answers",
+        "a failure leaves the worktree in state failed for inspection"
+      ],
+      "artifactPolicy": "Setup and service output stay in the environment's logs; the result is the compact environment summary.",
+      "errors": [
+        {
+          "code": "capability_denied",
+          "when": "the calling task is not bound to a running workflow stage or lacks the capability"
+        },
+        {
+          "code": "command_unavailable",
+          "when": "runnable environments are unavailable in this server"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "the folder, base, proxy or declaration is invalid"
+        },
+        {
+          "code": "task_active",
+          "when": "the node's environment is still being set up"
+        },
+        {
+          "code": "halted",
+          "when": "the kill switch is engaged"
+        },
+        {
+          "code": "execution_failed",
+          "when": "setup or a service failed to become ready"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Create the node's environment from the default branch",
+          "arguments": {}
+        },
+        {
+          "description": "Create it from a branch with a dedicated proxy",
+          "arguments": {
+            "base": "feature/cart",
+            "proxy": "dedicated"
+          }
+        }
+      ],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "folderId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A folder of the bound Project; defaults to its only Git folder."
+          },
+          "base": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The commit or branch to start from; defaults to HEAD."
+          },
+          "proxy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "auto",
+              "shared",
+              "dedicated",
+              null
+            ],
+            "description": "Overrides the declaration's [access] proxy."
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "provisioning",
+              "ready",
+              "stopped",
+              "failed"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "directUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "worktree": {
+            "type": "string"
+          },
+          "branch": {
+            "type": "string"
+          },
+          "baseCommit": {
+            "type": "string"
+          },
+          "candidateCommit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "url",
+          "directUrl",
+          "worktree",
+          "branch",
+          "baseCommit",
+          "candidateCommit"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "environment.probe",
+        "environment.release"
+      ],
+      "id": "environment.get",
+      "scope": "environment",
+      "purpose": "Read the state, URL, worktree and candidate commit of an environment of the calling Workflow or Task.",
+      "fits": [
+        "A stage received an environmentId and needs its URL or worktree.",
+        "A validator needs the commit the services run."
+      ],
+      "doesNotFit": [
+        "You need to know whether it answers; use environment.probe.",
+        "You need its services' output; read the environment logs in the operator UI."
+      ],
+      "effects": [
+        "observation"
+      ],
+      "requiredCapabilities": [
+        "environment.read"
+      ],
+      "resources": [
+        {
+          "resource": "environment",
+          "selector": "environmentId created by the calling Workflow or its Task, in the bound Project"
+        }
+      ],
+      "preconditions": [
+        "the caller is a running workflow-bound script task with a live Project binding",
+        "the workflow attempt and node are still running"
+      ],
+      "authority": "none",
+      "idempotency": "repeatable observation; any fresh requestId is accepted",
+      "recovery": "not_found means the Workflow or Task did not create this environment or it was removed; it is not retried.",
+      "completionSignals": [
+        "data.state reports provisioning, ready, stopped or failed"
+      ],
+      "artifactPolicy": "The compact environment summary is returned inline.",
+      "errors": [
+        {
+          "code": "capability_denied",
+          "when": "the calling task is not bound to a running workflow stage or lacks the capability"
+        },
+        {
+          "code": "command_unavailable",
+          "when": "runnable environments are unavailable in this server"
+        },
+        {
+          "code": "not_found",
+          "when": "no environment with this ID belongs to the calling Workflow or Task"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Read an environment",
+          "arguments": {
+            "environmentId": "a1b2c3d4"
+          }
+        }
+      ],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environmentId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "An environment this Workflow or its Task created."
+          }
+        },
+        "required": [
+          "environmentId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "provisioning",
+              "ready",
+              "stopped",
+              "failed"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "directUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "worktree": {
+            "type": "string"
+          },
+          "branch": {
+            "type": "string"
+          },
+          "baseCommit": {
+            "type": "string"
+          },
+          "candidateCommit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "url",
+          "directUrl",
+          "worktree",
+          "branch",
+          "baseCommit",
+          "candidateCommit"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "environment.get",
+        "environment.release"
+      ],
+      "id": "environment.probe",
+      "scope": "environment",
+      "purpose": "GET one path from a ready environment's primary service over loopback and report whether the worktree moved past the commit the services run.",
+      "fits": [
+        "A validator checks that the prototype answers before passing a stage.",
+        "A stage confirms its change is served before handing it to the user."
+      ],
+      "doesNotFit": [
+        "You need an arbitrary network call; scripts have no general HTTP command.",
+        "The environment is stopped; create or start it first."
+      ],
+      "effects": [
+        "observation"
+      ],
+      "requiredCapabilities": [
+        "environment.read"
+      ],
+      "resources": [
+        {
+          "resource": "environment",
+          "selector": "environmentId created by the calling Workflow or its Task, in the bound Project"
+        }
+      ],
+      "preconditions": [
+        "the caller is a running workflow-bound script task with a live Project binding",
+        "the workflow attempt and node are still running",
+        "the environment is ready and its primary service runs"
+      ],
+      "authority": "none",
+      "idempotency": "repeatable observation of a GET request; any fresh requestId is accepted",
+      "recovery": "A stale result means the worktree HEAD changed after the services started; restart or recreate the environment before trusting the answer.",
+      "completionSignals": [
+        "data.status is the HTTP status",
+        "data.stale is false when the answer comes from the current HEAD"
+      ],
+      "artifactPolicy": "At most 65536 body bytes are returned inline; data.truncated reports a cut body. Redirects are not followed.",
+      "errors": [
+        {
+          "code": "capability_denied",
+          "when": "the calling task is not bound to a running workflow stage or lacks the capability"
+        },
+        {
+          "code": "command_unavailable",
+          "when": "runnable environments are unavailable in this server"
+        },
+        {
+          "code": "not_found",
+          "when": "no environment with this ID belongs to the calling Workflow or Task"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "the path does not start with / or contains spaces or control characters, or the service did not answer"
+        },
+        {
+          "code": "task_active",
+          "when": "the environment is not ready"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Probe the home page",
+          "arguments": {
+            "environmentId": "a1b2c3d4",
+            "path": "/"
+          }
+        }
+      ],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environmentId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "An environment this Workflow or its Task created."
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Absolute path to GET; defaults to /."
+          }
+        },
+        "required": [
+          "environmentId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "environmentId": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer"
+          },
+          "body": {
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "candidateCommit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "headCommit": {
+            "type": "string"
+          },
+          "stale": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "environmentId",
+          "status",
+          "body",
+          "truncated",
+          "candidateCommit",
+          "headCommit",
+          "stale"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "contractVersion": 1,
+      "declared": "delivered",
+      "audience": "task",
+      "backend": null,
+      "followUps": [
+        "environment.get"
+      ],
+      "id": "environment.release",
+      "scope": "environment",
+      "purpose": "Stop an environment's services and schedule its worktree for removal after a time to live.",
+      "fits": [
+        "The stage handed the prototype off and its services are no longer needed.",
+        "A Workflow finishes and leaves the branch for review."
+      ],
+      "doesNotFit": [
+        "You need it removed now; the operator removes environments.",
+        "You only want to check it; use environment.get."
+      ],
+      "effects": [
+        "process_execution"
+      ],
+      "requiredCapabilities": [
+        "environment.manage"
+      ],
+      "resources": [
+        {
+          "resource": "environment",
+          "selector": "environmentId created by the calling Workflow or its Task, in the bound Project"
+        }
+      ],
+      "preconditions": [
+        "the caller is a running workflow-bound script task with a live Project binding",
+        "the workflow attempt and node are still running",
+        "the kill switch is released"
+      ],
+      "authority": "Only a persisted workflow script binding grants access to environments of its Workflow or Task.",
+      "idempotency": "releasing again stops nothing new and moves the removal time to now plus ttlHours",
+      "recovery": "If the call ends unknown, call it again; release is safe to repeat.",
+      "completionSignals": [
+        "data.state is stopped and data.expiresAt is set"
+      ],
+      "artifactPolicy": "The worktree and branch stay until expiresAt; nothing is returned beyond the state.",
+      "errors": [
+        {
+          "code": "capability_denied",
+          "when": "the calling task is not bound to a running workflow stage or lacks the capability"
+        },
+        {
+          "code": "command_unavailable",
+          "when": "runnable environments are unavailable in this server"
+        },
+        {
+          "code": "not_found",
+          "when": "no environment with this ID belongs to the calling Workflow or Task"
+        },
+        {
+          "code": "invalid_arguments",
+          "when": "ttlHours is outside 1 to 720 or prUrl is not an https URL"
+        },
+        {
+          "code": "halted",
+          "when": "the kill switch is engaged"
+        }
+      ],
+      "examples": [
+        {
+          "description": "Release an environment for three days",
+          "arguments": {
+            "environmentId": "a1b2c3d4",
+            "ttlHours": 72
+          }
+        }
+      ],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environmentId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "An environment this Workflow or its Task created."
+          },
+          "ttlHours": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 720,
+            "description": "Hours before removal; defaults to 72."
+          },
+          "prUrl": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The https pull request opened from the environment's branch, recorded on it."
+          }
+        },
+        "required": [
+          "environmentId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "expiresAt"
+        ],
+        "additionalProperties": false
+      }
     },
     {
       "contractVersion": 1,
