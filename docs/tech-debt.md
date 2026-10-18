@@ -25,9 +25,12 @@ Gaps we shipped with on purpose. Each entry says what is missing, why it matters
 
 ## Runnable environments
 
-`rushdino env`, `/api/environments` and the Workflow `environment.*` functions and commands are phases 0 to 2 of [workflow environments](design/workflow-environments.md).
+`rushdino env`, `/api/environments` and the Workflow `environment.*` functions and commands are phases 0 to 4 of [workflow environments](design/workflow-environments.md).
 
 - **Reads stay open in service domains.** Services run as Supervisor service launches with `Network::HttpsAndLoopback` and writes confined to the worktree, the temp directories and the home caches, but they read the whole disk except the runtime home, like `bash`. Closing reads needs per-toolchain read roots (Homebrew, `~/.bun`, Xcode) that a deny-default domain would grant.
+- **Handoff runs outside the fence and past the kill switch.** `POST /api/environments/:id/handoff` is an operator action, so the kill switch does not block it, and its `git merge`, `git push` and `gh` run in the server with the user's git hooks and credentials. A merge needs the base branch checked out and clean in the project folder; there is no merge into a branch that is not checked out.
+- **Pull requests need GitHub.** Draft pull requests go through `gh`; without it the branch is pushed and the card shows a compare URL that only GitHub remotes get. Other forges get the push and no link.
+- **Final rows wait 30 days.** A merged or discarded environment keeps its row (no worktree, no database) until the collector removes it at `expires_at`; there is no UI to remove it sooner. Its branch stays; only a branch already merged into the base can be deleted from the discard dialog.
 - **Setup is not supervised.** `[setup] run` commands still run in the server under the shell fence. A crash during setup leaves their process groups running; the restarted server marks the environment `failed` but does not reap them.
 - **Service logs stop at 64 MiB per launch.** The drainer discards output past the bound without stopping the service; there is no rotation.
 - **The kill switch does not stop environment services.** It refuses `environment.create` and `environment.release` commands, but running services keep running; stop or remove them with `rushdino env`.
