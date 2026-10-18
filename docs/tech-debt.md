@@ -22,6 +22,19 @@ Gaps we shipped with on purpose. Each entry says what is missing, why it matters
 - **Project folder shell-write eligibility is checked at execution.** Admission now rejects missing, unreadable, non-directory and relative paths before saving new or changed folders. `coding_agents::writable_folder` still rejects unsafe write roots only when a shell or coding agent uses them; registration does not promise shell-write access.
 - **`bash_sandbox` writes to the real home.** It creates `rushdino-sandbox-*` directories and, if the fence fails, `~/.rushdino-sandbox-probe`, because the server reads the user's `$HOME` and a checkout under a hidden directory (`.worktrees`) is refused as a project folder. Let the test pass the home to the server instead.
 
+## Runnable environments (spike)
+
+`rushdino env` and `/api/environments` are the phase 0 spike of [workflow environments](design/workflow-environments.md).
+
+- **State is a JSON manifest, not SQLite.** `<data_dir>/environments/<id>/state.json` holds each environment. Move it to a `workflow_environments` table with a migration before Workflows or Tasks reference environments.
+- **Services do not survive a crash.** A graceful shutdown stops every service; after a crash or `kill -9` of the server, their process groups keep running and the environment comes back `stopped` with its old port possibly still taken. Track process groups in the Supervisor (domain label per service) and reap them on start.
+- **Only the dedicated proxy exists.** `[access] proxy = "shared"` is refused because the web listener's Host admission rejects `*.localhost` names. `auto` uses the dedicated proxy on `environments.proxy_port` (28849); if that port is taken the server only logs a warning and environments are reachable on their direct ports.
+- **Services run under the shell fence, not loopback-only.** Writes are confined to the worktree and the home caches, but reads and the network stay open like `bash`. The design's loopback-only policy needs a Supervisor launch class with `Network::HttpsAndLoopback`.
+- **Automatic ports can race.** The server picks a free port and releases it before the service binds; another process can take it in between, and the service then fails readiness.
+- **`bun install` fails in setup** with `unable to write files to tempdir: EPERM`, because `~/.bun/install/cache` is outside `HOME_CACHES`. Until the fence names it, point `BUN_INSTALL_CACHE_DIR` and `TMPDIR` inside the worktree in the setup command; a Vite dev server then serves and hot-reloads through the proxy.
+- **Unbuilt declaration sections are refused.** `[data]` other than `none`, `[teardown]`, `[setup] cache_key` and `copy_from_source` return a validation error until implemented.
+- **Nothing routes agents into the worktree yet.** Workflows and `coding_agent.run` still use project folders; `writable_folder` would refuse `.rushdino/worktrees` under the home until it admits environment worktrees by ID.
+
 ## Model selection (ADR 0019)
 
 - **The last chat pick lives only as long as desktop run history.** It is read from `runtime_runs`; if those rows are pruned, background work falls back to the first profile that resolves. Project requests retain their admitted profile, model and thinking policy separately.

@@ -1,6 +1,6 @@
 # Môi trường chạy thử cho từng Workflow run
 
-Ngày: 2026-10-18. Trạng thái: **đề xuất thiết kế, đã chốt hướng chính (xem cuối tài liệu), chưa triển khai**.
+Ngày: 2026-10-18. Trạng thái: **đề xuất thiết kế, đã chốt hướng chính (xem cuối tài liệu)**. Đợt 0 (spike) đã triển khai: `rushdino env` và `/api/environments` tạo worktree có branch, chạy setup và service dưới shell fence, định tuyến `*.localhost` qua proxy riêng (cổng 28849). Giới hạn của spike nằm trong [tech-debt](../tech-debt.md#runnable-environments-spike).
 
 Mục tiêu: khi giao một yêu cầu, ngoài diff/PR, người dùng nhận được một **bản
 prototype chạy độc lập** — mở URL, bấm thử bằng tay, rồi quyết định nhận, sửa
