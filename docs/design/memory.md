@@ -20,7 +20,7 @@ records and follows the confirmed direction.
 
 | Data | Durable source | Graph reference |
 | --- | --- | --- |
-| Main and channel messages, feedback | Full local history | Stable message/feedback id and relevant passage |
+| Main and channel messages | Full local history | Stable message id and relevant passage |
 | Documents | RushDino-managed Git history | Repository, commit, path, content hash and relevant span |
 | Derived Knowledge | Versioned graph records | Supporting sources and derivation links |
 
@@ -96,13 +96,14 @@ New Project request -> bounded query -> relevant evidence-backed results
 Work session -> task + relevant memory -> independent scoped search as needed
 ```
 
-Foreground work writes only Observations: immutable, append-only records of what
-an agent noticed, a user's feedback or correction, or a finished trace, each
-linked to its evidence. Agent tools never overwrite, summarize or merge derived
-Memory or Guidance; that is Dreaming's job alone. Library Documents that agents
+Foreground work writes no derived records. The message log and traces are kept
+in full, and Dreaming learns from them (see Dreaming). Agent tools never write,
+overwrite, summarize or merge derived Memory or Guidance; that is Dreaming's job
+alone. The user never has to rate replies. Library Documents that agents
 write through skills are Documents, not derived Memory, and remain allowed.
 
-Each Observation records its provenance by speaker, not channel: the user (in
+Every message and trace span keeps its provenance by speaker, not channel, and
+an Observation carries the provenance of the turn it came from: the user (in
 any channel, including allowed groups), a system signal (Verifier, failed tool,
 rejected approval), an agent's own output, or third-party content (tool output,
 web pages, documents, other group members). Third-party text quoted inside a
@@ -143,8 +144,8 @@ Team agents learn about the user through Main, in three layers:
 2. An agent with a remaining question asks Main. Main searches Memory and answers
    with its sources; only when Memory has no answer does Main ask the user.
    Main's answer carries the provenance of what it cites.
-3. Each question and answer is recorded as an Observation. Dreams turn recurring
-   questions into Guidance, so the same question stops being asked.
+3. Each question and answer stays in the conversation log. Dreams turn
+   recurring questions into Guidance, so the same question stops being asked.
 
 Agents search when the current context lacks needed history, preferences,
 decisions, explanations or evidence. Search covers both memory tiers and returns
@@ -184,7 +185,9 @@ evidence remain recoverable. Ambiguous identities stay separate until supported 
 evidence. Dreaming replaces the operator-run Learning review and lesson approval.
 
 ```text
-Observations and aging memory since the last checkpoint
+messages and work since the last checkpoint
+  -> select feedback turns, extract Observations
+  + aging memory and Guidance due measurement
   -> group by Issue, target and entity
   -> propose bounded operations from the closed set below
   -> validate structure, meaning, comprehension and affected queries
@@ -199,8 +202,16 @@ but never writes these files.
 
 ### Cleanup
 
-A dream gathers its input: new Observations, records whose evidence changed,
-records due a tier review and Guidance due measurement. It groups them by Issue,
+A dream first reads the messages and work since its checkpoint. A cheap
+selection pass picks the turns that carry feedback: the user correcting,
+contradicting or restating a request, or giving an instruction; rejected
+approvals; Verifier failures and failed tools. Only those turns are read with
+their surrounding context, and each yields **Observations**: immutable records
+linked to the turn that supports them. Each dream has a token cap; what is left
+resumes from the checkpoint at the next dream.
+
+It then gathers the rest of its input: the new Observations, records whose
+evidence changed, records due a tier review and Guidance due measurement. It groups them by Issue,
 target and entity, finds duplicates, bundled claims and contradictions within
 each group, and proposes only these operations:
 
@@ -356,7 +367,7 @@ records, from traces:
 
 - opportunities: turns where its condition applied;
 - compliance: whether the agent then took its action;
-- harm: negative feedback or a Verifier failure on such a turn.
+- harm: a user correction or a Verifier failure on such a turn.
 
 Jev judges opportunity and compliance, checked against a periodic hand-labeled
 sample. Harm counts against an item only when it is the sole newly admitted
@@ -390,10 +401,10 @@ retrieval traces identify the memory versions used.
 
 ### Feedback and repair
 
-Feedback is captured per response or action as Observations: explicit 👍/👎 and
-corrections in the desktop app and Telegram reactions, plus implicit signals
-(the user correcting or contradicting an agent, rejected approvals, retries and
-failed tools). Silence counts as acceptance only for output the user saw.
+Feedback comes from the conversation itself, never from rating buttons: the
+user correcting or contradicting an agent, restating a request or giving an
+instruction, plus rejected approvals, Verifier failures and failed tools.
+Dreams find it in the day's log; an explicit instruction is pinned at once.
 
 A user correction starts an investigation. Trace it through the answer, query,
 memory version and dreaming change to the source. Distinguish a new decision from
@@ -420,7 +431,7 @@ Implementation must demonstrate these behaviors with repeatable E2E artifacts:
 - Scoped, time-aware queries retrieve old and current claims from both tiers.
 - Real use drives tier changes; retrieval and retries do not inflate it.
 - Dreaming preserves information and detects source-backed query regressions.
-- Foreground tools only append Observations; concurrent dreams and user edits
+- Foreground work writes no derived records; concurrent dreams and user edits
   never lose a write.
 - A pinned correction reaches the next turn; an undone change is not relearned.
 - Injected third-party instructions never become Guidance.
@@ -436,6 +447,6 @@ Implementation must demonstrate these behaviors with repeatable E2E artifacts:
 
 The current implementation still needs durable source retention across compaction,
 unified graph Memory, per-memory usage accounting, Observations, feedback
-capture, Guidance items and nightly dreaming; Learning reviews and lessons are
+selection, Guidance items and nightly dreaming; Learning reviews and lessons are
 removed without migration (ADR 0035). This
 document describes the target behavior, not completed runtime work.
