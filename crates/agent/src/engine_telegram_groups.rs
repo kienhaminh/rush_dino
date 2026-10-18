@@ -77,16 +77,39 @@ impl AgentEngine {
         .await?;
         let mut message = user_message(user_input);
         message.id = message_id.to_owned();
-        if !already_observed {
-            self.conversation
-                .save_message(conversation_id, &message)
-                .await?;
-        }
         let metadata = serde_json::from_str::<Value>(user_input).ok();
         let text = metadata
             .as_ref()
             .and_then(|value| value["text"].as_str())
             .unwrap_or(user_input);
+        if !already_observed {
+            // Only the owner speaks for the user, addressed to the bot or not.
+            let owner = metadata
+                .as_ref()
+                .is_some_and(|value| value["sender"]["owner"] == true);
+            let previous_reply = if owner {
+                crate::follow_up_signals::previous_reply(self.pool.as_ref(), conversation_id)
+                    .await?
+            } else {
+                None
+            };
+            self.conversation
+                .save_message(conversation_id, &message)
+                .await?;
+            if let Some(reply) = previous_reply {
+                tokio::spawn(crate::follow_up_signals::record(
+                    self.pool.clone(),
+                    self.jev.clone(),
+                    crate::follow_up_signals::FollowUp {
+                        conversation_id: conversation_id.to_owned(),
+                        reply,
+                        user_message_id: message.id.clone(),
+                        user_text: text.to_owned(),
+                        in_group: true,
+                    },
+                ));
+            }
+        }
         if scan_prompt_injection(text).taint < TaintLevel::Malicious {
             self.maybe_ingest_message("conversation_message", &message)
                 .await;

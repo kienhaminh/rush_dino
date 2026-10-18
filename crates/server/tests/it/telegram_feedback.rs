@@ -1240,42 +1240,69 @@ async fn correction_jev(
         "usage": {"input_tokens": 10, "output_tokens": 1}}))
 }
 
+/// A connected Telegram server whose Jev rates follow-ups with `correction_jev`.
+struct CorrectionsServer {
+    telegram: TelegramApi,
+    asked: JevQuestions,
+    pool: sqlx::SqlitePool,
+    home: tempfile::TempDir,
+    server: support::server::ServerProcess,
+    _fixture_server: tokio::task::JoinHandle<()>,
+    _jev: support::signed::OwnedServer,
+}
+
+impl CorrectionsServer {
+    async fn start() -> Self {
+        let telegram = TelegramApi::default();
+        let provider = ProviderApi::default();
+        let (fixture_base, _fixture_server) =
+            start_fixture_servers(telegram.clone(), provider.clone()).await;
+        let asked = JevQuestions::default();
+        let jev = support::signed::OwnedServer::start(
+            Router::new()
+                .route("/jev", post(correction_jev))
+                .with_state(asked.clone()),
+        )
+        .await;
+        let home = tempfile::tempdir().expect("create isolated server home");
+        let port = free_port().await;
+        write_process_config(home.path(), port, &fixture_base).await;
+        let credentials_path = home.path().join("credentials.toml");
+        let mut credentials =
+            CredentialsConfig::load_from_path(&credentials_path).expect("load credentials");
+        credentials.typesafe_api_key = Some("group-corrections-key".to_owned());
+        credentials
+            .save_to_path(&credentials_path)
+            .expect("save credentials");
+        let endpoint = format!("{}/jev", jev.base);
+        let server = support::server::start_server_with_env(
+            home.path(),
+            port,
+            API_SECRET,
+            &[("TYPESAFE_ENDPOINT", &endpoint)],
+        )
+        .await;
+        wait_for_status(&server.api, "disabled").await;
+        patch_config(&server.api, json!({"telegram": {"enabled": true}})).await;
+        wait_for_status(&server.api, "connected").await;
+        let pool = support::server::open_db(home.path()).await;
+        Self {
+            telegram,
+            asked,
+            pool,
+            home,
+            server,
+            _fixture_server,
+            _jev: jev,
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_owners_group_corrections_count_and_other_members_do_not() {
     const MEMBER_ID: i64 = 118_004_998;
-    let telegram = TelegramApi::default();
-    let provider = ProviderApi::default();
-    let (fixture_base, _fixture_server) =
-        start_fixture_servers(telegram.clone(), provider.clone()).await;
-    let asked = JevQuestions::default();
-    let jev = support::signed::OwnedServer::start(
-        Router::new()
-            .route("/jev", post(correction_jev))
-            .with_state(asked.clone()),
-    )
-    .await;
-    let home = tempfile::tempdir().expect("create isolated server home");
-    let port = free_port().await;
-    write_process_config(home.path(), port, &fixture_base).await;
-    let credentials_path = home.path().join("credentials.toml");
-    let mut credentials =
-        CredentialsConfig::load_from_path(&credentials_path).expect("load credentials");
-    credentials.typesafe_api_key = Some("group-corrections-key".to_owned());
-    credentials
-        .save_to_path(&credentials_path)
-        .expect("save credentials");
-    let endpoint = format!("{}/jev", jev.base);
-    let server = support::server::start_server_with_env(
-        home.path(),
-        port,
-        API_SECRET,
-        &[("TYPESAFE_ENDPOINT", &endpoint)],
-    )
-    .await;
-    wait_for_status(&server.api, "disabled").await;
-    patch_config(&server.api, json!({"telegram": {"enabled": true}})).await;
-    wait_for_status(&server.api, "connected").await;
-    let pool = support::server::open_db(home.path()).await;
+    let env = CorrectionsServer::start().await;
+    let (telegram, asked, pool) = (&env.telegram, &env.asked, env.pool.clone());
     let from_member = |mut update: Value| {
         update["message"]["from"] = json!({"id": MEMBER_ID, "is_bot": false, "first_name": "Bob"});
         update
@@ -1336,5 +1363,86 @@ async fn the_owners_group_corrections_count_and_other_members_do_not() {
         &json!({"observations": rows.iter().map(|row| json!({
             "provenance": row.0, "kind": row.1, "signal": row.2, "content": row.3,
         })).collect::<Vec<_>>(), "judged": judged}),
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_owners_unaddressed_group_correction_counts() {
+    const MEMBER_ID: i64 = 118_004_998;
+    let env = CorrectionsServer::start().await;
+    patch_config(
+        &env.server.api,
+        json!({"telegram": {"allowed_group_ids": [GROUP_ID], "group_response_mode": "mentions_only"}}),
+    )
+    .await;
+    env.telegram
+        .push_update(group_update(1, GROUP_ID, "What bucket do we use?", true));
+    wait_for_sent_count(&env.telegram, 1).await;
+    // Neither message names the bot, so it only observes them.
+    let mut member = group_update(
+        2,
+        GROUP_ID,
+        "CORRECTION_MARKER no, the bucket is public.",
+        false,
+    );
+    member["message"]["from"] = json!({"id": MEMBER_ID, "is_bot": false, "first_name": "Bob"});
+    env.telegram.push_update(member);
+    // A neutral owner message: in a group it is never an acceptance.
+    env.telegram
+        .push_update(group_update(3, GROUP_ID, "Thanks, carry on.", false));
+    env.telegram.push_update(group_update(
+        4,
+        GROUP_ID,
+        "CORRECTION_MARKER no, use the staging bucket.",
+        false,
+    ));
+    for update in 2..=4 {
+        assert_eq!(
+            wait_for_update_terminal(env.home.path(), update).await,
+            "completed"
+        );
+    }
+
+    let rows: Vec<(String, String, String, Value)> =
+        support::server::wait_until("the owner's unaddressed correction", || async {
+            let rows: Vec<(String, String, String, String)> = sqlx::query_as(
+                "SELECT provenance, kind, content, evidence_json FROM observations \
+                 WHERE kind IN ('feedback','correction') ORDER BY sequence",
+            )
+            .fetch_all(&env.pool)
+            .await
+            .expect("feedback rows");
+            (!rows.is_empty() && env.asked.lock().unwrap().len() >= 2).then(|| {
+                rows.into_iter()
+                    .map(|(p, k, c, e)| (p, k, c, serde_json::from_str(&e).unwrap()))
+                    .collect()
+            })
+        })
+        .await;
+    let reply: String = sqlx::query_scalar(
+        "SELECT id FROM messages WHERE role='assistant' ORDER BY created_at, rowid LIMIT 1",
+    )
+    .fetch_one(&env.pool)
+    .await
+    .expect("the bot's reply");
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(
+        (rows[0].0.as_str(), rows[0].1.as_str()),
+        ("user", "correction")
+    );
+    assert!(rows[0].2.contains("use the staging bucket"), "{rows:?}");
+    assert_eq!(rows[0].3["messageId"], json!(reply), "{rows:?}");
+    let judged = env.asked.lock().unwrap().clone();
+    assert_eq!(judged.len(), 2, "{judged:?}");
+    assert!(
+        judged.iter().all(|text| !text.contains("public")),
+        "a member's message was judged as the user's: {judged:?}"
+    );
+
+    support::server::write_artifact(
+        "telegram_unaddressed_group_correction.json",
+        &json!({"observations": rows.iter().map(|row| json!({
+            "provenance": row.0, "kind": row.1, "content": row.2, "evidence": row.3,
+        })).collect::<Vec<_>>(), "judged": judged, "reply": reply}),
     );
 }
