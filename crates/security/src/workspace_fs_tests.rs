@@ -93,3 +93,12 @@ fn open_below_needs_a_base_folder() {
         ));
     }
 }
+
+#[test]
+fn a_relative_path_lists_its_names() {
+    let (_dir, base) = base();
+    let root = WorkspaceRoot::open_below(&base, &[], false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(root.relative("a/./b.md").unwrap().parts(), ["a", "b.md"]);
+}

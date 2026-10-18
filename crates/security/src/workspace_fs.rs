@@ -80,6 +80,11 @@ impl RelPath {
         self.parts.join("/")
     }
 
+    /// The names, outermost first.
+    pub fn parts(&self) -> &[String] {
+        &self.parts
+    }
+
     fn split(&self) -> (&[String], &str) {
         let (name, parents) = self.parts.split_last().expect("non-empty path");
         (parents, name)
