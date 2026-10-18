@@ -467,6 +467,28 @@ api_routes! {
     "/api/studios/:id/revisions/:revision/files/*path" {
         GET routes::studios::file => "Read a ready revision's file with its policy",
     }
+    "/api/studios/:id/storage" {
+        GET routes::studios::storage_list => "List a Studio's storage keys for a revision",
+    }
+    "/api/studios/:id/storage/:key" {
+        GET routes::studios::storage_get => "Read a Studio storage value",
+        PUT routes::studios::storage_set => "Write or remove a Studio storage value",
+    }
+    "/api/studios/:id/sessions" {
+        POST routes::studios::open_session => "Open the Studio session for a Project or none",
+    }
+    "/api/studios/:id/sessions/:conversation/state" {
+        PUT routes::studios::publish_state => "Publish the app's state summary",
+    }
+    "/api/studios/:id/sessions/:conversation/messages" {
+        POST routes::studios::send_message => "Admit a Run in the Studio session",
+    }
+    "/api/studios/:id/sessions/:conversation/actions" {
+        GET routes::studios::pending_actions => "Claim Studio action calls for the open page",
+    }
+    "/api/studios/:id/sessions/:conversation/actions/:call" {
+        POST routes::studios::resolve_action => "Return the app's result for an action call",
+    }
     "/api/skill-catalog" {
         GET routes::skills::skill_catalog => "Skills available to install",
     }
