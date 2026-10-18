@@ -57,6 +57,7 @@ const BLOCKED_TOOLS: &[&str] = &[
     "session_send",
     "spec",
     "spawn_agents",
+    "studio",
     "task",
     "workflow",
 ];
