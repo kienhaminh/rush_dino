@@ -22,6 +22,7 @@ func smokeSettle(timeout: TimeInterval, until predicate: @MainActor () async -> 
         if await predicate() { return true }
         try? await Task.sleep(for: .milliseconds(20))
     }
+    guard !Task.isCancelled else { return false }
     return await predicate()
 }
 

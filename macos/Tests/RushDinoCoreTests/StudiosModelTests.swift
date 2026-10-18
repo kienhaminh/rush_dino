@@ -239,6 +239,7 @@ final class StudiosModelTests: XCTestCase {
         XCTAssertEqual(service.deleted, ["beats"])
 
         await model.open("music", api: service)
+        XCTAssertTrue(model.busy, "Studio A's action still runs when A reopens")
         service.actions.release()
         await activation.value
         XCTAssertFalse(model.busy)

@@ -29,7 +29,7 @@ public final class Studios {
     public private(set) var actionError: String?
     /// An action on the open Studio is running; one left running on another
     /// Studio does not block this one.
-    public var busy: Bool { busySession == session }
+    public var busy: Bool { openID.map(busyStudios.contains) ?? false }
     /// The frame stopped or could not load its entry; cleared when another
     /// revision becomes active.
     public var frameNotice: String?
@@ -41,7 +41,7 @@ public final class Studios {
     /// Bumped whenever the open Studio changes; an action finishing after
     /// the operator moved on leaves the newly open Studio alone.
     private var session = 0
-    private var busySession: Int?
+    private var busyStudios: Set<String> = []
 
     public init() {}
 
@@ -116,7 +116,7 @@ public final class Studios {
     public func delete(api: any StudioService) async {
         guard let id = openID, !busy else { return }
         let started = begin()
-        defer { end(started) }
+        defer { end(id) }
         do {
             try await api.deleteStudio(id)
             if session == started { close() }
@@ -135,21 +135,21 @@ public final class Studios {
 
     /// Starts an action on the open Studio and returns its session.
     private func begin() -> Int {
-        busySession = session
+        if let openID { busyStudios.insert(openID) }
         actionError = nil
         detailGeneration += 1
         listGeneration += 1
         return session
     }
 
-    private func end(_ started: Int) {
-        if busySession == started { busySession = nil }
+    private func end(_ id: String) {
+        busyStudios.remove(id)
     }
 
     private func act(api: any StudioService, fallback: String, _ work: (String) async throws -> Void) async {
         guard let id = openID, !busy else { return }
         let started = begin()
-        defer { end(started) }
+        defer { end(id) }
         var failure: Error?
         do {
             try await work(id)

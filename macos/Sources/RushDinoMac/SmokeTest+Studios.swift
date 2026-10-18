@@ -79,9 +79,14 @@ func studioRoundTrip() async throws {
         violations = report["violations"] as? [String] ?? []
         return violations.count >= 2
     }
+    let blocked = { (prefix: String) in violations.contains { $0.hasPrefix("connect-src \(prefix)") } }
+    let approvedRefused = await smokeSettle(timeout: 1) {
+        report = (try? await frame.evaluateJavaScript("window.studioSmoke ?? null")) as? [String: Any] ?? [:]
+        violations = report["violations"] as? [String] ?? []
+        return blocked("https://\(approvedHost)")
+    }
     // The policy WebKit enforces, as delivered by the scheme handler.
     let policy = report["policy"] as? String ?? ""
-    let blocked = { (prefix: String) in violations.contains { $0.hasPrefix("connect-src \(prefix)") } }
     var checks: [(String, Bool)] = [
         ("inline and file scripts ran", report["inline"] as? Bool == true && report["file"] as? Bool == true),
         ("stylesheet applied", report["styled"] as? Bool == true),
@@ -93,9 +98,7 @@ func studioRoundTrip() async throws {
         ("approved host is the only connect source in the enforced policy",
          policy.split(separator: ";").map { $0.trimmingCharacters(in: .whitespaces) }
             .first { $0.hasPrefix("connect-src ") } == "connect-src https://\(approvedHost)"),
-        // Network may be down, so the outcome of the fetch proves nothing; a refusal by the policy does.
-        ("approved host not refused by the policy",
-         report["approved"] is String && !blocked("https://\(approvedHost)")),
+        ("approved host not refused by the policy", report["approved"] is String && !approvedRefused),
         ("window.open refused", report["popup"] as? String == "refused"),
         ("same-revision script and image load", report["ownScript"] as? String == "loaded" && report["ownImage"] as? String == "loaded"),
         // CSP allows these ('self'), so only the scheme handler can refuse them.
@@ -127,7 +130,11 @@ func studioRoundTrip() async throws {
     // A missing page beside the entry loads as an empty page inside the frame, not a frame failure.
     let sibling = StudioAddress(studioID: id, revision: 1, path: "absent.html")!
     _ = try? await navigationFrame?.evaluateJavaScript("location.href = 'absent.html'")
-    let siblingCommitted = await smokeSettle(timeout: 5) { navigationFrame?.url == sibling.url }
+    // WKWebView.url turns provisional at once; the document's own location changes only on commit.
+    let siblingCommitted = await smokeSettle(timeout: 5) {
+        await (try? navigationFrame?.evaluateJavaScript("location.href")) as? String == sibling.url.absoluteString
+    }
+    _ = await smokeSettle(timeout: 1) { navigationFailure != nil }
     checks.append(("missing sibling page keeps the frame",
                    siblingCommitted && navigationFailure == nil && smokeFindWebView(in: navigation.contentView) != nil))
 
