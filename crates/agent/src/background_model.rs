@@ -99,6 +99,17 @@ impl BackgroundModels {
         (self.fallback.clone(), self.fallback_name.clone())
     }
 
+    /// The background provider's own model, without Jev routing.
+    pub(crate) async fn runtime(&self) -> BackgroundChoice {
+        let (provider, provider_name) = self.provider().await;
+        BackgroundChoice {
+            model: provider.model().to_owned(),
+            provider,
+            provider_name,
+            effort: None,
+        }
+    }
+
     pub(crate) async fn choose(
         &self,
         input: &str,

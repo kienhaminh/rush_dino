@@ -42,7 +42,11 @@ async fn start_due_dream(state: &AppState, booted: DateTime<Utc>) -> Result<()> 
     ) {
         return Ok(());
     }
-    match engine.dreamer().start(scope, DreamTrigger::Schedule).await {
+    match engine
+        .dreamer()
+        .start(scope, DreamTrigger::Schedule, settings)
+        .await
+    {
         Ok(_) | Err(AppError::Conflict(_)) => Ok(()),
         Err(error) => Err(error),
     }

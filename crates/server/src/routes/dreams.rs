@@ -5,7 +5,10 @@ use axum::{
     http::StatusCode,
     Extension, Json,
 };
-use rushdino_agent::dreaming::{self, DreamRun, DreamScope, DreamTrigger};
+use rushdino_agent::{
+    dreaming::{self, DreamRun, DreamScope, DreamTrigger},
+    observations::ObservationStore,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -37,7 +40,7 @@ pub async fn start(
     let run = state
         .engine()?
         .dreamer()
-        .start(scope, DreamTrigger::Manual)
+        .start(scope, DreamTrigger::Manual, state.config().dreaming.clone())
         .await?;
     Ok((StatusCode::ACCEPTED, Json(json!({"run": run}))))
 }
@@ -61,4 +64,18 @@ pub async fn get(
 ) -> std::result::Result<Json<DreamRun>, PilotApiError> {
     state.orchestration.owner(principal)?;
     Ok(Json(dreaming::runs::get(state.pool().as_ref(), &id).await?))
+}
+
+/// The Observations a dream extracted, oldest first.
+pub async fn observations(
+    State(state): State<AppState>,
+    principal: Option<Extension<AuthenticatedOperator>>,
+    Path(id): Path<String>,
+) -> std::result::Result<Json<Value>, PilotApiError> {
+    state.orchestration.owner(principal)?;
+    dreaming::runs::get(state.pool().as_ref(), &id).await?;
+    let observations = ObservationStore::new(state.pool().clone())
+        .by_dream(&id)
+        .await?;
+    Ok(Json(json!({"observations": observations})))
 }

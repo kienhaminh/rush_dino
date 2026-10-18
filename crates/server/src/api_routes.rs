@@ -306,6 +306,9 @@ api_routes! {
     "/api/dreams/:id" {
         GET routes::dreams::get => "Read one dream",
     }
+    "/api/dreams/:id/observations" {
+        GET routes::dreams::observations => "List the Observations a dream extracted",
+    }
     "/api/pinned-instructions" {
         GET routes::pinned_instructions::list => "List the user's active pinned instructions",
         POST routes::pinned_instructions::create => "Pin an instruction, superseding the pin on its claim key",

@@ -139,6 +139,31 @@ pub(crate) async fn finish(
     Ok(())
 }
 
+pub(crate) async fn set_trace(pool: &SqlitePool, id: &str, trace_id: &str) -> Result<()> {
+    sqlx::query("UPDATE dream_runs SET trace_id=?2 WHERE id=?1")
+        .bind(id)
+        .bind(trace_id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Adds to the dream's counters, in the transaction that wrote what they count.
+pub(crate) async fn count(
+    tx: &mut Transaction<'_, Sqlite>,
+    id: &str,
+    observations: i64,
+    tokens: i64,
+) -> Result<()> {
+    sqlx::query("UPDATE dream_runs SET observations=observations+?2, tokens=tokens+?3 WHERE id=?1")
+        .bind(id)
+        .bind(observations)
+        .bind(tokens)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
 /// Marks dreams left running by a stopped server as interrupted; their checkpoints hold.
 pub async fn interrupt_stale(pool: &SqlitePool) -> Result<()> {
     sqlx::query(

@@ -17,6 +17,7 @@ pub enum Purpose {
     Inbox,
     TrialJudge,
     Drift,
+    Dreaming,
 }
 
 impl Purpose {
@@ -36,6 +37,7 @@ impl Purpose {
             Self::Inbox => "inbox",
             Self::TrialJudge => "trial_judge",
             Self::Drift => "drift",
+            Self::Dreaming => "dreaming",
         }
     }
 
@@ -48,6 +50,7 @@ impl Purpose {
                 | Self::KgExtraction
                 | Self::WebFetch
                 | Self::TrialJudge
+                | Self::Dreaming
         )
     }
 }

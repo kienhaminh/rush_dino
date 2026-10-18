@@ -15,6 +15,7 @@ use axum::{
     routing::post,
     Json, Router,
 };
+use reqwest::Method;
 use rushdino_common::{
     config::{AuthMethod, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
@@ -101,6 +102,8 @@ pub struct DreamEnv {
     pub server: ServerProcess,
     pub llm: Llm,
     pub jev: Jev,
+    port: u16,
+    jev_endpoint: String,
     _llm_server: OwnedServer,
     _jev_server: OwnedServer,
 }
@@ -148,13 +151,16 @@ impl DreamEnv {
         }
         .save_to_path(&home.join("credentials.toml"))
         .expect("save credentials");
-        let endpoint = format!("{}/jev", jev_server.base);
+        let jev_endpoint = format!("{}/jev", jev_server.base);
         let server =
-            start_server_with_env(home, port, SECRET, &[("TYPESAFE_ENDPOINT", &endpoint)]).await;
+            start_server_with_env(home, port, SECRET, &[("TYPESAFE_ENDPOINT", &jev_endpoint)])
+                .await;
         Self {
             server,
             llm,
             jev,
+            port,
+            jev_endpoint,
             _llm_server: llm_server,
             _jev_server: jev_server,
         }
@@ -195,6 +201,69 @@ impl DreamEnv {
         answer
     }
 
+    /// Kills the server mid-work, as a crash would, and starts it again on the same home.
+    pub async fn restart(&mut self, home: &Path) {
+        self.server.crash().await;
+        self.server = start_server_with_env(
+            home,
+            self.port,
+            SECRET,
+            &[("TYPESAFE_ENDPOINT", &self.jev_endpoint)],
+        )
+        .await;
+    }
+
+    /// The Observations `dream` extracted, oldest first.
+    pub async fn observations(&self, dream: &Value) -> Vec<Value> {
+        let id = dream["id"].as_str().expect("dream id");
+        self.api()
+            .get(&format!("/api/dreams/{id}/observations"))
+            .await["observations"]
+            .as_array()
+            .cloned()
+            .unwrap_or_else(|| panic!("observations of {dream}"))
+    }
+
+    /// Starts a Main run on `message` and answers each question it asks with `decision`,
+    /// until the run ends.
+    pub async fn run_answering(&self, message: Value, decision: &str) {
+        let (status, run) = self
+            .api()
+            .call(
+                Method::POST,
+                "/api/runs",
+                Some(json!({"message": message.to_string(), "conversationId": "desktop"})),
+            )
+            .await;
+        assert!(status.is_success(), "{run}");
+        let run = run["id"].as_str().expect("run id").to_owned();
+        wait_until("the run to end", || async {
+            let pending = self.api().get("/api/input-requests").await;
+            if let Some(card) = pending["items"].as_array().and_then(|items| items.first()) {
+                let id = card["requestId"].as_str().expect("request id");
+                self.api()
+                    .post(
+                        &format!("/api/input-requests/{id}"),
+                        json!({"status": "submitted", "values": {"decision": decision}}),
+                    )
+                    .await;
+                return None;
+            }
+            let waited = self
+                .api()
+                .get(&format!(
+                    "/api/runs/{run}/wait?timeoutMs=200&requireTerminal=true"
+                ))
+                .await;
+            matches!(
+                waited["state"].as_str(),
+                Some("completed" | "failed" | "aborted")
+            )
+            .then_some(())
+        })
+        .await;
+    }
+
     pub async fn kill_switch(&self, engaged: bool) {
         self.api()
             .post("/api/system/kill-switch", json!({"engaged": engaged}))
@@ -220,6 +289,26 @@ pub fn request_text(body: &Value) -> String {
         .map(super::text_of)
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// The `[label] text` lines of a dream's extraction prompt, in order.
+pub fn labeled_lines(body: &Value) -> Vec<(String, String)> {
+    request_text(body)
+        .lines()
+        .filter_map(|line| {
+            let rest = line.strip_prefix('[')?;
+            let (label, text) = rest.split_once("] ")?;
+            (!label.contains(':')).then(|| (label.to_owned(), text.to_owned()))
+        })
+        .collect()
+}
+
+/// The label of the first line of a dream's extraction prompt containing `needle`.
+pub fn label_of(body: &Value, needle: &str) -> Option<String> {
+    labeled_lines(body)
+        .into_iter()
+        .find(|(_, text)| text.contains(needle))
+        .map(|(label, _)| label)
 }
 
 /// Whether `body` is a dream's model call of `stage` (its prompt carries `[dreaming:<stage>]`).

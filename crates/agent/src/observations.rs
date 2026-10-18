@@ -2,14 +2,14 @@
 //! feedback (ADR 0035); foreground work appends none.
 //! A record's scope is its Project, or global when `project_id` is `None`. Appending is
 //! idempotent on `source_id`: reprocessing a source returns the record it already produced.
-//! No dream has consolidated anything yet, so every record counts as unconsolidated.
+//! No dream consolidates records yet, so every record counts as unconsolidated.
 
 use std::{cmp::Reverse, collections::BinaryHeap, sync::Arc};
 
 use chrono::Utc;
 use futures::TryStreamExt;
 use serde::{Deserialize, Serialize};
-use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
+use sqlx::{sqlite::SqliteRow, Row, Sqlite, SqlitePool, Transaction};
 use uuid::Uuid;
 
 use rushdino_common::{AppError, Result};
@@ -152,24 +152,7 @@ impl ObservationStore {
 
     /// Appends `observation`, or returns the record its `source_id` already produced.
     pub async fn append(&self, observation: NewObservation) -> Result<Observation> {
-        let evidence = serde_json::to_string(&observation.evidence)
-            .map_err(|error| AppError::Agent(error.to_string()))?;
-        sqlx::query(
-            "INSERT OR IGNORE INTO observations \
-             (id,source_id,project_id,provenance,kind,signal,content,evidence_json,created_at) \
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-        )
-        .bind(Uuid::new_v4().to_string())
-        .bind(&observation.source_id)
-        .bind(&observation.project_id)
-        .bind(observation.provenance.as_str())
-        .bind(observation.kind.as_str())
-        .bind(&observation.signal)
-        .bind(&observation.content)
-        .bind(evidence)
-        .bind(Utc::now().to_rfc3339())
-        .execute(self.pool.as_ref())
-        .await?;
+        insert(self.pool.as_ref(), &observation, None).await?;
         let row = sqlx::query(&format!(
             "SELECT {COLUMNS} FROM observations WHERE source_id=?1"
         ))
@@ -177,6 +160,19 @@ impl ObservationStore {
         .fetch_one(self.pool.as_ref())
         .await?;
         map_row(&row)
+    }
+
+    /// The records `dream_id` extracted, oldest first.
+    pub async fn by_dream(&self, dream_id: &str) -> Result<Vec<Observation>> {
+        sqlx::query(&format!(
+            "SELECT {COLUMNS} FROM observations WHERE dream_id=?1 ORDER BY sequence"
+        ))
+        .bind(dream_id)
+        .fetch_all(self.pool.as_ref())
+        .await?
+        .iter()
+        .map(map_row)
+        .collect()
     }
 
     /// Records of one scope appended after `after_sequence`, oldest first.
@@ -255,6 +251,43 @@ impl ObservationStore {
             .map(|Reverse(ranked)| ranked.observation)
             .collect())
     }
+}
+
+/// Appends `observation` as extracted by `dream_id`, in the dream's transaction; `false` when
+/// its source already produced a record.
+pub(crate) async fn append_in(
+    tx: &mut Transaction<'_, Sqlite>,
+    observation: &NewObservation,
+    dream_id: &str,
+) -> Result<bool> {
+    insert(&mut **tx, observation, Some(dream_id)).await
+}
+
+async fn insert<'c>(
+    executor: impl sqlx::Executor<'c, Database = Sqlite>,
+    observation: &NewObservation,
+    dream_id: Option<&str>,
+) -> Result<bool> {
+    let evidence = serde_json::to_string(&observation.evidence)
+        .map_err(|error| AppError::Agent(error.to_string()))?;
+    let inserted = sqlx::query(
+        "INSERT OR IGNORE INTO observations \
+         (id,source_id,project_id,provenance,kind,signal,content,evidence_json,created_at,dream_id) \
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(&observation.source_id)
+    .bind(&observation.project_id)
+    .bind(observation.provenance.as_str())
+    .bind(observation.kind.as_str())
+    .bind(&observation.signal)
+    .bind(&observation.content)
+    .bind(evidence)
+    .bind(Utc::now().to_rfc3339())
+    .bind(dream_id)
+    .execute(executor)
+    .await?;
+    Ok(inserted.rows_affected() > 0)
 }
 
 /// A search hit, ordered by matching terms, then by recency.
