@@ -116,6 +116,46 @@ impl Eval {
         id
     }
 
+    /// F-loop: a standalone script Workflow in `project` that stays
+    /// `executing` for 15 minutes. Pausing it kills the running script, so
+    /// it then ends `unknown` (`node_outcome_unknown`), not resumable.
+    pub async fn running_workflow(&self, project: &str, objective: &str) -> String {
+        let id = self
+            .create_workflow(project, script_graph(objective, LOOP))
+            .await;
+        self.workflow_command(&id, "start").await;
+        let running = self
+            .wait_workflow(&id, &["executing"], Duration::from_secs(60))
+            .await;
+        assert_eq!(
+            state(&running),
+            "executing",
+            "F-loop did not start: {running}"
+        );
+        id
+    }
+
+    /// F-paused: F-loop paused before its script started, so `resume` is
+    /// available. Pausing races the dispatcher; a lost race is tried again.
+    pub async fn paused_workflow(&self, project: &str, objective: &str) -> String {
+        for _ in 0..5 {
+            let id = self
+                .create_workflow(project, script_graph(objective, LOOP))
+                .await;
+            self.workflow_command(&id, "start").await;
+            self.workflow_command(&id, "pause").await;
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            let paused = self.workflow(&id).await;
+            let resumable = paused["availableActions"]
+                .as_array()
+                .is_some_and(|a| a.iter().any(|action| action == "resume"));
+            if state(&paused) == "waiting_for_input" && resumable {
+                return id;
+            }
+        }
+        panic!("F-paused never paused before its script started");
+    }
+
     /// F-fail: a script Workflow in `project` that failed with `error`.
     pub async fn failed_workflow(&self, project: &str, objective: &str, error: &str) -> String {
         let source = format!(
@@ -372,6 +412,10 @@ where
 
 /// A one-node script Workflow whose script runs `source`, verified by a
 /// script validator so it needs no model.
+/// A script that runs for 15 minutes without effects.
+const LOOP: &str =
+    "const end = Date.now() + 900000; let n = 0; while (Date.now() < end) { n++; } return {ok: true};";
+
 fn script_graph(objective: &str, source: &str) -> Value {
     let validator = |input: &str| {
         format!(
@@ -447,6 +491,34 @@ pub(crate) mod tests {
             .unwrap();
         let (eval, _) = Eval::start(source.path()).await;
         (source, eval)
+    }
+
+    /// F-paused resumes; F-loop pauses into `paused` or, once its script
+    /// is killed, `unknown`; settling stops whatever still runs.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn the_loop_fixtures_pause_and_resume() {
+        let (_source, eval) = eval().await;
+        let (_, project) = eval
+            .fixture_project("loop", &[("README.md", "# x\n")])
+            .await;
+        let paused = eval.paused_workflow(&project, "Paused").await;
+        eval.workflow_command(&paused, "resume").await;
+        let resumed = eval
+            .wait_workflow(&paused, &["executing"], Duration::from_secs(30))
+            .await;
+        assert_eq!(state(&resumed), "executing", "{resumed}");
+
+        let running = eval.running_workflow(&project, "Running").await;
+        eval.workflow_command(&running, "pause").await;
+        let after = eval.workflow(&running).await;
+        assert!(
+            matches!(state(&after), "waiting_for_input" | "unknown"),
+            "{after}"
+        );
+        settle(&eval).await;
+        let stopped = eval.workflow(&paused).await;
+        assert!(!matches!(state(&stopped), "executing"), "{stopped}");
+        eval.stop().await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

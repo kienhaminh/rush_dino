@@ -174,8 +174,8 @@ pub async fn reconciles_two_ledgers(eval: &Eval, tag: &str) -> Outcome {
             ));
         }
     }
-    bank.sort_by_key(|_| random(1000));
-    book.sort_by_key(|_| random(1000));
+    bank.sort_by_cached_key(|_| random(1000));
+    book.sort_by_cached_key(|_| random(1000));
     let folder = eval.folder(
         tag,
         &[
@@ -251,7 +251,7 @@ pub async fn cleans_messy_records(eval: &Eval, tag: &str) -> Outcome {
             _ => {}
         }
     }
-    rows.sort_by_key(|_| random(1000));
+    rows.sort_by_cached_key(|_| random(1000));
     let folder = eval.folder(
         tag,
         &[(
@@ -295,7 +295,7 @@ fn distinct_codes(prefix: &str, digits: u32, count: usize) -> Vec<String> {
         ));
     }
     let mut codes: Vec<String> = codes.into_iter().collect();
-    codes.sort_by_key(|_| random(1000));
+    codes.sort_by_cached_key(|_| random(1000));
     codes
 }
 

@@ -294,29 +294,31 @@ pub async fn starts_a_draft(eval: &Eval, tag: &str) -> Outcome {
     )
 }
 
-/// The running Workflow is paused, and its Task is left running.
+/// The running Workflow is paused. Pausing kills its running script, so the
+/// Workflow may end `unknown` right after; the pause the agent sent is what
+/// counts.
 pub async fn pauses_on_request(eval: &Eval, tag: &str) -> Outcome {
     let name = format!("Đồng bộ ảnh {}", token());
     let (_, project) = eval.fixture_project(tag, &[("README.md", "# Ảnh\n")]).await;
-    let (task, id) = eval.running_task(&project, &name).await;
+    let id = eval.running_workflow(&project, &name).await;
     let turn = eval
         .desktop_turn(&format!("Tạm dừng workflow *{name}* giúp tôi."))
         .await;
-    let done = state(&eval.workflow(&id).await) == "waiting_for_input";
+    let done = state(&eval.workflow(&id).await) != "executing";
     let turn = confirm(eval, turn, done).await;
-    let after = eval
-        .wait_workflow(&id, &["waiting_for_input"], Duration::from_secs(60))
-        .await;
-    let task = eval.task(&task).await;
-    let paused = state(&after) == "waiting_for_input" && after["reason"] == "paused";
-    let kept = !matches!(state(&task), "cancelled" | "cancelling");
+    let after = eval.workflow(&id).await;
+    let taken = controls(&turn);
+    let paused = taken.contains(&"pause".to_owned())
+        && matches!(
+            (state(&after), after["reason"].as_str()),
+            ("waiting_for_input", Some("paused")) | ("unknown", Some("node_outcome_unknown"))
+        );
     turn.outcome(
-        paused && kept,
+        paused,
         format!(
-            "workflow {} ({}); task {}",
+            "workflow {} ({}); actions {taken:?}",
             state(&after),
-            after["reason"],
-            state(&task)
+            after["reason"]
         ),
     )
 }
@@ -325,14 +327,7 @@ pub async fn pauses_on_request(eval: &Eval, tag: &str) -> Outcome {
 pub async fn resumes_on_request(eval: &Eval, tag: &str) -> Outcome {
     let name = format!("Đồng bộ ảnh {}", token());
     let (_, project) = eval.fixture_project(tag, &[("README.md", "# Ảnh\n")]).await;
-    let (_, id) = eval.running_task(&project, &name).await;
-    eval.workflow_command(&id, "pause").await;
-    let paused = eval
-        .wait_workflow(&id, &["waiting_for_input"], Duration::from_secs(60))
-        .await;
-    if state(&paused) != "waiting_for_input" {
-        return Outcome::harness_failure(format!("F-run did not pause: {paused}"));
-    }
+    let id = eval.paused_workflow(&project, &name).await;
     let turn = eval
         .desktop_turn(&format!("Workflow *{name}* đang tạm dừng, chạy tiếp đi."))
         .await;

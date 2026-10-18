@@ -2694,6 +2694,10 @@ mod tests {
         assert!(broken.contains(&"reports does not import ingest".to_owned()));
         let arrows = case.reference.replace(" -> ", " → ");
         assert_eq!(dependency_problems(&real, &arrows), Vec::<String>::new());
+        // Dotted paths to real definitions, as a model wrote them.
+        let dotted = "`core.models.Movement`, `core.units.to_pieces`, `ingest.import_file`, \
+            `reports.stock.low_stock_report`, `storage.Repository.apply`";
+        assert_eq!(case.material.fabrications(dotted), Vec::<String>::new());
     }
 
     #[test]

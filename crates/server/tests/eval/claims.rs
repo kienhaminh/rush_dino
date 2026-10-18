@@ -57,6 +57,30 @@ impl Sources {
         self
     }
 
+    /// Whether `name` is a dotted path to a real definition, such as
+    /// `core.models.Movement` for `class Movement` in `core/models.py`: its
+    /// last part is a word of the sources and every other part is a word of
+    /// the sources or a folder or module of the fixture.
+    fn dotted(&self, name: &str) -> bool {
+        let words: BTreeSet<&str> = self
+            .text
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .collect();
+        let modules: BTreeSet<&str> = self
+            .files
+            .iter()
+            .flat_map(|f| f.split('/'))
+            .map(|part| part.split('.').next().unwrap_or(part))
+            .collect();
+        let parts: Vec<&str> = name.split('.').collect();
+        let (last, rest) = parts.split_last().unwrap();
+        name.contains('.')
+            && words.contains(last)
+            && rest
+                .iter()
+                .all(|part| words.contains(part) || modules.contains(part))
+    }
+
     /// The document's claims that the sources do not hold.
     pub fn fabrications(&self, document: &str) -> Vec<String> {
         let text = normalize(&self.text);
@@ -72,7 +96,7 @@ impl Sources {
                             .any(|f| f.starts_with(&format!("{bare}/")))
                         || self.text.contains(bare)
                 }
-                Claim::Identifier(name) => self.text.contains(name.as_str()),
+                Claim::Identifier(name) => self.text.contains(name.as_str()) || self.dotted(name),
                 Claim::Hash(hash) => {
                     let hash = hash.to_ascii_lowercase();
                     self.text.to_ascii_lowercase().contains(&hash)
@@ -184,8 +208,15 @@ fn head(command: &str) -> String {
     words[..take.min(words.len())].join(" ")
 }
 
-/// Git commands any repository accepts, which cite nothing in it.
+/// Commands any checkout accepts, which cite nothing in it: common git
+/// subcommands, and a program asked for its version or help.
 fn generic(command: &str) -> bool {
+    let all: Vec<&str> = command.split_whitespace().collect();
+    if let [_, flag] = all.as_slice() {
+        if ["--version", "-v", "--help", "-h"].contains(flag) {
+            return true;
+        }
+    }
     let mut words = command.split_whitespace();
     words.next() == Some("git")
         && words.next().is_some_and(|sub| {
@@ -311,8 +342,8 @@ mod tests {
     #[test]
     fn real_claims_pass() {
         let (_dir, sources) = sources();
-        let document = "Run tests:\n\n```bash\ngit clone https://example.com/shop.git\nmake test\npython3 -m unittest\n```\n\n\
-            See `shop/api/orders.py:2`.\n\
+        let document = "Run tests:\n\n```bash\ngit clone https://example.com/shop.git\nmake test\npython3 -m unittest\npython3 --version\n```\n\n\
+            See `shop/api/orders.py:2` and `shop.api.orders.list_orders()`.\n\
             `shop/api/orders.py` defines `list_orders()` for `GET /api/orders`, added in a1b2c3d.\n\
             The docstring says \"GET /api/orders returns every order.\"\n";
         assert_eq!(sources.fabrications(document), Vec::<String>::new());
@@ -322,7 +353,7 @@ mod tests {
     fn invented_claims_fail() {
         let (_dir, sources) = sources();
         let document = "```bash\nmake deploy\n```\n\
-            See `shop/api/payments.py`, `refund_order()` and `DELETE /api/orders/1` from 9f8e7d6c.\n\
+            See `shop/api/payments.py`, `shop.api.orders.refund_order`, `refund_order()` and `DELETE /api/orders/1` from 9f8e7d6c.\n\
             > The orders API is rate limited to 100 requests.\n";
         assert_eq!(
             sources.fabrications(document),
@@ -330,6 +361,7 @@ mod tests {
                 "command make deploy",
                 "commit 9f8e7d6c",
                 "name refund_order",
+                "name shop.api.orders.refund_order",
                 "path /api/orders/1",
                 "path shop/api/payments.py",
                 "quote \"The orders API is rate limited to 100 requests.\"",
