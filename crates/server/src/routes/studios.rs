@@ -11,7 +11,7 @@ use axum::{
 use rushdino_agent::{
     runtime::RunSnapshot,
     studios::{
-        actions::ActionCall, Bridge, Decision, Publish, RevisionView, StorageEntry, StudioDetail,
+        actions::{ActionCall, LEGACY_HOST}, Bridge, Decision, Publish, RevisionView, StorageEntry, StudioDetail,
         StudioSession, StudioStore, StudioSummary,
     },
 };
@@ -395,8 +395,6 @@ pub struct HostQuery {
     #[serde(default = "legacy_host")]
     host: String,
 }
-
-const LEGACY_HOST: &str = "legacy-page";
 
 fn legacy_host() -> String {
     LEGACY_HOST.to_owned()

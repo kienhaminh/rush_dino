@@ -97,11 +97,14 @@ agent sửa code thành revision mới.
   đổi Project) hoặc bị ẩn (`pagehide`, gửi bằng `fetch` keepalive) thì báo
   `DELETE .../actions?host=`: lời gọi trang đó đã claim nhận ngay
   `studio_unavailable`, lời gọi chưa ai claim chỉ hỏng khi không còn trang nào
-  mở. Host đã đóng không mở lại được, kể cả bởi lần poll đến sau lệnh đóng.
+  mở. Trong 75 giây sau lệnh đóng, host đó không mở lại session được, kể cả
+  bởi lần poll đến sau lệnh đóng; việc ghi nhớ này tính riêng cho từng
+  conversation.
   Trang hiện lại (`pageshow`) poll tiếp với host id mới và bỏ mọi lời gọi cũ
   đang xếp hàng. Trang mất đi mà không báo được coi là đóng sau 75 giây không
-  poll. Trang mở từ trước khi có host id (không gửi `host`) dùng chung một host
-  mặc định. App không trả lời
+  poll. Trang mở từ trước khi có host id (không gửi `host`) dùng chung host
+  `legacy-page`; host này không bị ghi nhớ là đã đóng, nên riêng các trang đó
+  vẫn có race poll/close cũ. App không trả lời
   trong 60 giây cũng nhận `studio_unavailable`. Kết quả tối đa 64 KiB, lỗi của
   app cắt còn 2000 ký tự. Run bị huỷ thì lời gọi của nó bị bỏ.
 - **Vòng đời bridge**: mỗi document trong frame mở bằng `bridge.ready` (id 1)

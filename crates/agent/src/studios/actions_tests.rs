@@ -237,3 +237,37 @@ async fn a_poll_that_lands_after_its_close_does_not_reopen_the_page() {
     gate.poll("conv", "page-again");
     assert!(gate.is_open("conv"));
 }
+
+#[tokio::test]
+async fn a_closed_page_stays_closed_only_in_its_own_session() {
+    let gate = gate();
+    gate.poll("conv", "page");
+    gate.poll("other", "page");
+    gate.close("conv", "page");
+    gate.poll("other", "page");
+    assert!(gate.is_open("other"), "the same host id elsewhere still polls");
+}
+
+#[tokio::test]
+async fn a_closed_page_may_poll_again_once_its_close_is_old() {
+    let gate = StudioActionGate::with_timeouts(Duration::from_secs(60), Duration::from_secs(5));
+    gate.poll("conv", "page");
+    gate.close("conv", "page");
+    for at in gate.closed().values_mut() {
+        *at -= Duration::from_secs(61);
+    }
+    gate.poll("conv", "page");
+    assert!(gate.is_open("conv"));
+}
+
+#[tokio::test]
+async fn legacy_pages_are_never_remembered_as_closed() {
+    let gate = gate();
+    gate.poll("conv-a", LEGACY_HOST);
+    gate.poll("conv-b", LEGACY_HOST);
+    gate.close("conv-a", LEGACY_HOST);
+    gate.poll("conv-b", LEGACY_HOST);
+    assert!(gate.is_open("conv-b"));
+    gate.poll("conv-a", LEGACY_HOST);
+    assert!(gate.is_open("conv-a"), "a reloaded legacy page polls again");
+}

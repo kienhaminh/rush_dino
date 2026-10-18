@@ -16,6 +16,9 @@ use rushdino_common::{AppError, Result};
 
 /// Prefix of the error an agent gets when no page hosts the session.
 pub const UNAVAILABLE: &str = "studio_unavailable";
+/// The host shared by pages loaded before host ids existed. It is never
+/// remembered as closed, since its next page polls with the same id.
+pub const LEGACY_HOST: &str = "legacy-page";
 /// A page that has not polled for this long no longer hosts the session.
 const OPEN_FOR: Duration = Duration::from_secs(75);
 const ANSWER_WITHIN: Duration = Duration::from_secs(60);
@@ -62,9 +65,9 @@ pub struct StudioActionGate {
     open_for: Duration,
     answer_within: Duration,
     sessions: Mutex<HashMap<String, Session>>,
-    /// Hosts that said they closed, so a poll already in flight cannot
-    /// reopen them. Locked after `sessions`.
-    closed: Mutex<HashMap<String, Instant>>,
+    /// Hosts that said they closed, by conversation and host, so a poll
+    /// already in flight cannot reopen them. Locked after `sessions`.
+    closed: Mutex<HashMap<(String, String), Instant>>,
 }
 
 impl Default for StudioActionGate {
@@ -87,7 +90,7 @@ impl StudioActionGate {
         self.sessions.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn closed(&self) -> std::sync::MutexGuard<'_, HashMap<String, Instant>> {
+    fn closed(&self) -> std::sync::MutexGuard<'_, HashMap<(String, String), Instant>> {
         self.closed.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -95,7 +98,12 @@ impl StudioActionGate {
     /// no page has claimed yet. A host that closed stays closed.
     pub fn poll(&self, conversation: &str, host: &str) -> Vec<ActionCall> {
         let mut sessions = self.sessions();
-        if self.closed().contains_key(host) {
+        let key = (conversation.to_owned(), host.to_owned());
+        if self
+            .closed()
+            .get(&key)
+            .is_some_and(|at| at.elapsed() < self.open_for)
+        {
             return Vec::new();
         }
         let session = sessions.entry(conversation.to_owned()).or_default();
@@ -121,11 +129,11 @@ impl StudioActionGate {
     /// unclaimed ones when no other page still hosts the session.
     pub fn close(&self, conversation: &str, host: &str) {
         let mut sessions = self.sessions();
-        {
+        if host != LEGACY_HOST {
             let mut closed = self.closed();
             let open_for = self.open_for;
             closed.retain(|_, at| at.elapsed() < open_for);
-            closed.insert(host.to_owned(), Instant::now());
+            closed.insert((conversation.to_owned(), host.to_owned()), Instant::now());
         }
         let Some(session) = sessions.get_mut(conversation) else {
             return;
