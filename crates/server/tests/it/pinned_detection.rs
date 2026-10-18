@@ -13,8 +13,9 @@
 //! - a newer instruction on the same attribute leaves the older one active;
 //! - Jev judging an older instruction after a newer one, or after the user edited the pin,
 //!   lets the older win the key;
-//! - a pin from a Project follow-up is timed after the user sent it, so it takes the key from
-//!   a pin the user set in the Project meanwhile;
+//! - a pin from a Project follow-up is timed when Jev answers, so it takes the key from a pin
+//!   the user set in the Project meanwhile (a pin timed when the follow-up is committed, a few
+//!   milliseconds after it was stored, is not caught: see docs/tech-debt.md);
 //! - a manual pin is timed when Jev named its attribute, so it takes the key from a pin the
 //!   user sent after it;
 //! - Jev judging an older instruction after the user removed the newer one brings the
@@ -334,8 +335,9 @@ async fn explicit_instructions_in_follow_ups_become_pins_in_their_scope() {
         [pin(latest, "response language", None)]
     );
 
-    // A Project pin counts as given when the user sent the follow-up: one the user set in
-    // the Project while Jev named the follow-up's attribute is newer and keeps the key.
+    // A Project pin is not timed when Jev answers: one the user set in the Project while Jev
+    // named the follow-up's attribute is newer and keeps the key. Timing it at commit rather
+    // than at the message's created_at still passes here; no step overlaps that window.
     let slow_tabs = "FROM NOW ON indent with tabs in every file here, SLOWLY.";
     let spaces = "Indent with two spaces in this repo.";
     follow_up(&env, slow_tabs, Some(&project)).await;
