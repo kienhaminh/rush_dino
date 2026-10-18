@@ -3,11 +3,13 @@
 #
 # Worktrees live in <repo>/.rushdino/worktrees/<name>, beside the server's environments. Each one
 # these scripts create is marked in its Git admin directory, so remove.sh and gc.sh never touch
-# a worktree the RushDino server owns.
+# a worktree the RushDino server owns. The marker also records the commit the worktree started
+# at, and a second marker records a finished setup.
 
 WORKTREES_DIR=".rushdino/worktrees"
 EXCLUDE_LINE="/.rushdino/worktrees/"
 MARKER="rushdino-worktree"
+SETUP_MARKER="rushdino-worktree-setup"
 
 die() {
   printf 'worktree: %s\n' "$*" >&2
@@ -35,25 +37,53 @@ valid_branch() {
   [[ "$1" != -* ]] && git check-ref-format --branch "$1" >/dev/null 2>&1
 }
 
-# Resolves a name or branch to the worktree path under the root; empty when unknown.
+# Resolves a name or branch to the worktree path under the root; empty when unknown. Branches
+# feat/a-b and feat-a/b share a directory name, so a key with a slash must be the branch the
+# directory holds.
 find_worktree() {
-  local root="$1" key="$2" path
+  local root="$1" key="$2" path held
   path="$root/$WORKTREES_DIR/$(worktree_name "$key")"
-  if [[ -d "$path" ]]; then
-    printf '%s' "$path"
+  [[ -d "$path" ]] || return 0
+  if [[ "$key" == */* ]]; then
+    held="$(git -C "$path" symbolic-ref --quiet --short HEAD || true)"
+    [[ "$held" == "$key" ]] || die "$path holds ${held:-a detached HEAD}, not $key"
   fi
+  printf '%s' "$path"
+}
+
+admin_dir() {
+  git -C "$1" rev-parse --path-format=absolute --git-dir 2>/dev/null
 }
 
 is_ours() {
   local admin
-  admin="$(git -C "$1" rev-parse --path-format=absolute --git-dir 2>/dev/null)" || return 1
+  admin="$(admin_dir "$1")" || return 1
   [[ -f "$admin/$MARKER" ]]
 }
 
+# Marks a worktree as created here, recording the commit it starts at.
 mark_ours() {
   local admin
-  admin="$(git -C "$1" rev-parse --path-format=absolute --git-dir)"
-  printf 'scripts\n' >"$admin/$MARKER"
+  admin="$(admin_dir "$1")"
+  printf 'scripts\n%s\n' "$(git -C "$1" rev-parse HEAD)" >"$admin/$MARKER"
+}
+
+# Whether HEAD is still the commit the worktree was created at: nothing committed in it yet.
+is_new() {
+  local admin start
+  admin="$(admin_dir "$1")" || return 1
+  start="$(sed -n 2p "$admin/$MARKER" 2>/dev/null)"
+  [[ -n "$start" && "$start" == "$(git -C "$1" rev-parse HEAD)" ]]
+}
+
+mark_setup_done() {
+  local admin
+  admin="$(admin_dir "$1")" && : >"$admin/$SETUP_MARKER"
+}
+
+is_setup_done() {
+  local admin
+  admin="$(admin_dir "$1")" && [[ -f "$admin/$SETUP_MARKER" ]]
 }
 
 is_dirty() {

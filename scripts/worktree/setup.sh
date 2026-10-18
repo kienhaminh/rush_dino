@@ -17,8 +17,9 @@ hook="$path/.rushdino/hooks/worktree-setup"
 
 if [[ ! -e "$hook" ]]; then
   log "no setup hook"
-  exit 0
+else
+  [[ -x "$hook" ]] || die "$hook is not executable"
+  log "running setup hook"
+  (cd "$path" && RUSHDINO_WORKTREE="$path" RUSHDINO_WORKTREE_SOURCE="$root" "$hook")
 fi
-[[ -x "$hook" ]] || die "$hook is not executable"
-log "running setup hook"
-(cd "$path" && RUSHDINO_WORKTREE="$path" RUSHDINO_WORKTREE_SOURCE="$root" "$hook")
+mark_setup_done "$path"

@@ -5,7 +5,8 @@
 #
 # A new branch starts at --base, resolved where the script runs (default: that checkout's HEAD);
 # an existing branch is checked out as is. Gitignored files matching .worktreeinclude are copied
-# from the main checkout, then setup.sh runs the repository's setup hook. Logs go to stderr; the last stdout line is the path.
+# from the main checkout, then setup.sh runs the repository's setup hook; reopening reruns a setup
+# that has not finished. Logs go to stderr; the last stdout line is the path.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -28,6 +29,9 @@ if [[ -d "$path" ]]; then
   current="$(git -C "$path" symbolic-ref --quiet --short HEAD || true)"
   [[ "$current" == "$branch" ]] || die "$path already holds ${current:-a detached HEAD}"
   log "reopening $branch"
+  if ((setup)) && ! is_setup_done "$path"; then
+    "$(dirname "${BASH_SOURCE[0]}")/setup.sh" "$path" >&2
+  fi
   printf '%s\n' "$path"
   exit 0
 fi

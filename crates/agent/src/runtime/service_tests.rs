@@ -325,6 +325,10 @@ async fn allow_writes(pool: &sqlx::SqlitePool) {
 }
 
 async fn insert_run(runtime: &AgentRuntime, run_id: &str) {
+    insert_run_from(runtime, run_id, None).await;
+}
+
+async fn insert_run_from(runtime: &AgentRuntime, run_id: &str, source: Option<&str>) {
     runtime
         .insert_assistant_run(
             run_id,
@@ -336,7 +340,9 @@ async fn insert_run(runtime: &AgentRuntime, run_id: &str) {
                 provider: "openai",
                 model: "gpt-5",
                 fallback_profile_id: None,
-                origin: RunOriginMetadata::default(),
+                origin: RunOriginMetadata {
+                    source: source.map(str::to_owned),
+                },
                 parent_session_id: None,
                 parent_run_id: None,
                 selected_skills: &[],
@@ -347,12 +353,49 @@ async fn insert_run(runtime: &AgentRuntime, run_id: &str) {
 }
 
 #[tokio::test]
+async fn a_command_task_runs_in_its_own_lane_beside_a_busy_conversation() {
+    let runtime = AgentRuntime::in_memory().await.0;
+    for run_id in ["active", "waiting"] {
+        insert_run(&runtime, run_id).await;
+        runtime
+            .start_admitted_run(run_id, "conv-1", None)
+            .await
+            .expect("admit");
+    }
+    insert_run_from(&runtime, "task", Some(COMMAND_TASK_SOURCE)).await;
+
+    let (_, start_now) = runtime
+        .start_admitted_run("task", "conv-1", Some(COMMAND_TASK_SOURCE))
+        .await
+        .expect("admit task");
+    assert!(start_now);
+    assert!(runtime.is_admitted("command-task:task", "task").await);
+    assert!(!runtime.is_admitted("conv-1", "task").await);
+
+    runtime
+        .mark_completed("task", "done")
+        .await
+        .expect("complete task");
+    let next = runtime
+        .finish_assistant_run("task")
+        .await
+        .expect("release task");
+    assert_eq!(next, None);
+    assert!(!runtime.is_admitted("command-task:task", "task").await);
+    assert!(runtime.is_admitted("conv-1", "active").await);
+    assert_eq!(
+        runtime.get_run("waiting").await.expect("waiting").state,
+        RunState::Queued
+    );
+}
+
+#[tokio::test]
 async fn a_failed_admission_to_an_idle_lane_leaves_it_free() {
     let (runtime, pool) = AgentRuntime::in_memory().await;
     insert_run(&runtime, "refused").await;
     refuse_writes_to(&pool, "refused").await;
     assert!(runtime
-        .start_admitted_run("refused", "conv-1")
+        .start_admitted_run("refused", "conv-1", None)
         .await
         .is_err());
     allow_writes(&pool).await;
@@ -360,7 +403,7 @@ async fn a_failed_admission_to_an_idle_lane_leaves_it_free() {
     assert!(!runtime.is_admitted("conv-1", "refused").await);
     insert_run(&runtime, "next").await;
     let (_, start_now) = runtime
-        .start_admitted_run("next", "conv-1")
+        .start_admitted_run("next", "conv-1", None)
         .await
         .expect("admit next");
     assert!(start_now);
@@ -372,20 +415,20 @@ async fn a_failed_admission_to_a_busy_lane_keeps_the_queue_in_order() {
     for run_id in ["active", "first"] {
         insert_run(&runtime, run_id).await;
         runtime
-            .start_admitted_run(run_id, "conv-1")
+            .start_admitted_run(run_id, "conv-1", None)
             .await
             .expect("admit");
     }
     insert_run(&runtime, "refused").await;
     refuse_writes_to(&pool, "refused").await;
     assert!(runtime
-        .start_admitted_run("refused", "conv-1")
+        .start_admitted_run("refused", "conv-1", None)
         .await
         .is_err());
     allow_writes(&pool).await;
     insert_run(&runtime, "second").await;
     runtime
-        .start_admitted_run("second", "conv-1")
+        .start_admitted_run("second", "conv-1", None)
         .await
         .expect("admit second");
 

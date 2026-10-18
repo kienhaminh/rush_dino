@@ -4,7 +4,8 @@
 #   scripts/worktree/status.sh [--into <ref>]
 #
 # Columns: name, branch, clean|dirty, merged|unmerged into --into (default: the main checkout's
-# HEAD), and owner: "scripts" for worktrees these scripts created, "server" for environments.
+# HEAD) or new when nothing was committed in it yet, and owner: "scripts" for worktrees these
+# scripts created, "server" for environments.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -22,6 +23,7 @@ list_worktrees "$root" | while IFS= read -r path; do
   branch="$(git -C "$path" symbolic-ref --quiet --short HEAD || printf '(detached)')"
   state=clean; is_dirty "$path" && state=dirty
   merged=unmerged; is_merged "$path" "$into" && merged=merged
+  is_new "$path" && merged=new
   owner=server; is_ours "$path" && owner=scripts
   printf '%s\t%s\t%s\t%s\t%s\n' "$(basename "$path")" "$branch" "$state" "$merged" "$owner"
 done
