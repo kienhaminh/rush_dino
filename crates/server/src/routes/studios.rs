@@ -222,11 +222,14 @@ pub struct SessionMessage {
     revision: Option<i64>,
 }
 
+/// The content travels as the raw UTF-8 body, so JSON escaping never
+/// pushes a 1 MiB file past the request body limit.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProjectFileWrite {
     revision: i64,
-    content: String,
+    #[serde(default)]
+    base_digest: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -425,7 +428,8 @@ pub async fn project_file_write(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
     Path((id, conversation, path)): Path<(String, String, String)>,
-    Json(request): Json<ProjectFileWrite>,
+    Query(query): Query<ProjectFileWrite>,
+    content: String,
 ) -> ApiResult<Json<ProjectFileWritten>> {
     state.orchestration.owner(principal)?;
     Ok(Json(
@@ -433,9 +437,10 @@ pub async fn project_file_write(
             .project_file_write(
                 &id,
                 &conversation,
-                request.revision,
+                query.revision,
                 &path,
-                &request.content,
+                &content,
+                query.base_digest.as_deref(),
             )
             .await?,
     ))

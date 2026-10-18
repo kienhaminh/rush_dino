@@ -23,8 +23,13 @@ async fn store() -> (tempfile::TempDir, StudioStore) {
     (home, store)
 }
 
-/// Publishes a revision asking for `permissions` and approves it when it waits.
 async fn ready(store: &StudioStore, permissions: Value) -> i64 {
+    ready_in(store, "music", permissions).await
+}
+
+/// Publishes a revision of `studio` asking for `permissions` and approves it
+/// when it waits.
+async fn ready_in(store: &StudioStore, studio: &str, permissions: Value) -> i64 {
     let manifest = json!({
         "schema": 1,
         "name": "Music studio",
@@ -37,7 +42,7 @@ async fn ready(store: &StudioStore, permissions: Value) -> i64 {
     ]);
     let view = store
         .publish(Publish {
-            studio: "music",
+            studio,
             files,
             delete: Vec::new(),
             author: "operator",
@@ -46,7 +51,7 @@ async fn ready(store: &StudioStore, permissions: Value) -> i64 {
         .unwrap();
     if view.status != "ready" {
         store
-            .decide("music", view.revision, Decision::Approve, "local")
+            .decide(studio, view.revision, Decision::Approve, "local")
             .await
             .unwrap();
     }
@@ -59,6 +64,26 @@ async fn bound(store: &StudioStore) -> String {
         .await
         .unwrap()
         .conversation_id
+}
+
+/// A write with no base digest.
+async fn write(
+    store: &StudioStore,
+    session: &str,
+    revision: i64,
+    path: &str,
+    content: &str,
+) -> Result<ProjectFileWritten> {
+    store
+        .project_file_write("music", session, revision, path, content, None)
+        .await
+}
+
+fn invalid(result: Result<impl std::fmt::Debug>, what: &str) {
+    assert!(
+        matches!(result, Err(AppError::Validation(_))),
+        "{what}: expected a validation refusal, got {result:?}"
+    );
 }
 
 fn refused_with(result: Result<impl std::fmt::Debug>, expected: &str) {
@@ -74,8 +99,7 @@ async fn readwrite_round_trips_text_in_the_managed_folder() {
     let revision = ready(&store, json!({"projectFiles": "readwrite"})).await;
     let session = bound(&store).await;
 
-    let written = store
-        .project_file_write("music", &session, revision, "notes/set-list.md", "# Set\n")
+    let written = write(&store, &session, revision, "notes/set-list.md", "# Set\n")
         .await
         .unwrap();
     assert!(written.created);
@@ -89,14 +113,7 @@ async fn readwrite_round_trips_text_in_the_managed_folder() {
     assert_eq!(read.content, "# Set\n");
     assert_eq!(read.digest, written.digest);
 
-    let replaced = store
-        .project_file_write(
-            "music",
-            &session,
-            revision,
-            "notes/set-list.md",
-            "# Set 2\n",
-        )
+    let replaced = write(&store, &session, revision, "notes/set-list.md", "# Set 2\n")
         .await
         .unwrap();
     assert!(!replaced.created);
@@ -137,9 +154,7 @@ async fn an_unbound_session_has_no_project_files() {
         SESSION_UNBOUND,
     );
     refused_with(
-        store
-            .project_file_write("music", &unbound, revision, "a.md", "x")
-            .await,
+        write(&store, &unbound, revision, "a.md", "x").await,
         SESSION_UNBOUND,
     );
 }
@@ -167,9 +182,7 @@ async fn read_access_reads_but_never_writes() {
         "brief"
     );
     refused_with(
-        store
-            .project_file_write("music", &session, read, "brief.md", "changed")
-            .await,
+        write(&store, &session, read, "brief.md", "changed").await,
         PERMISSION_MISSING,
     );
     assert_eq!(
@@ -183,43 +196,68 @@ async fn files_stay_inside_the_managed_folder() {
     let (home, store) = store().await;
     let revision = ready(&store, json!({"projectFiles": "readwrite"})).await;
     let session = bound(&store).await;
-    std::fs::create_dir_all(home.path().join("projects")).unwrap();
-    std::fs::write(home.path().join("projects/secret.md"), "secret").unwrap();
+    // `..` from the managed folder lands here.
+    let outside = home.path().join("projects/album/secret.md");
+    std::fs::create_dir_all(home.path().join("projects/album/library")).unwrap();
+    std::fs::write(&outside, "secret").unwrap();
     for path in [
         "../secret.md",
-        "/etc/hosts",
+        "a/../../secret.md",
+        outside.to_str().unwrap(),
         "",
         ".git/config",
         ".env",
-        "a/../../secret.md",
+        ".ENV",
     ] {
-        assert!(
+        invalid(
             store
                 .project_file_read("music", &session, revision, path)
-                .await
-                .is_err(),
-            "read {path:?} should be refused"
+                .await,
+            path,
         );
-        assert!(
-            store
-                .project_file_write("music", &session, revision, path, "x")
-                .await
-                .is_err(),
-            "write {path:?} should be refused"
-        );
+        invalid(write(&store, &session, revision, path, "x").await, path);
     }
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "secret");
     let managed = home.path().join("projects/album/library");
-    std::fs::create_dir_all(&managed).unwrap();
-    std::os::unix::fs::symlink(home.path().join("projects"), managed.join("out")).unwrap();
-    assert!(store
-        .project_file_read("music", &session, revision, "out/secret.md")
-        .await
-        .is_err());
-    assert!(store
-        .project_file_write("music", &session, revision, "out/new.md", "x")
-        .await
-        .is_err());
-    assert!(!home.path().join("projects/new.md").exists());
+    std::os::unix::fs::symlink(home.path().join("projects/album"), managed.join("out")).unwrap();
+    invalid(
+        store
+            .project_file_read("music", &session, revision, "out/secret.md")
+            .await,
+        "linked folder",
+    );
+    invalid(
+        write(&store, &session, revision, "out/new.md", "x").await,
+        "linked folder",
+    );
+    assert!(!home.path().join("projects/album/new.md").exists());
+}
+
+#[tokio::test]
+async fn a_linked_managed_folder_is_refused() {
+    let (home, store) = store().await;
+    let revision = ready(&store, json!({"projectFiles": "readwrite"})).await;
+    let session = bound(&store).await;
+    let elsewhere = tempfile::tempdir().unwrap();
+    std::fs::write(elsewhere.path().join("secret.md"), "secret").unwrap();
+    std::fs::create_dir_all(home.path().join("projects/album")).unwrap();
+    std::os::unix::fs::symlink(elsewhere.path(), home.path().join("projects/album/library"))
+        .unwrap();
+    invalid(
+        store
+            .project_file_read("music", &session, revision, "secret.md")
+            .await,
+        "read through a linked library",
+    );
+    invalid(
+        store.project_files_list("music", &session, revision).await,
+        "list through a linked library",
+    );
+    invalid(
+        write(&store, &session, revision, "new.md", "x").await,
+        "write through a linked library",
+    );
+    assert!(!elsewhere.path().join("new.md").exists());
 }
 
 #[tokio::test]
@@ -236,13 +274,14 @@ async fn approved_specs_and_uploads_are_read_only() {
     for path in [
         "specs/tour.md",
         "specs/new.md",
+        "Specs/new.md",
+        "SPECS/tour.md",
         "uploads/rider.pdf",
         "uploads/new.txt",
+        "Uploads/new.txt",
     ] {
         refused_with(
-            store
-                .project_file_write("music", &session, revision, path, "x")
-                .await,
+            write(&store, &session, revision, path, "x").await,
             READ_ONLY,
         );
     }
@@ -250,8 +289,7 @@ async fn approved_specs_and_uploads_are_read_only() {
         std::fs::read_to_string(managed.join("specs/tour.md")).unwrap(),
         "approved"
     );
-    store
-        .project_file_write("music", &session, revision, "specs/tour.draft.md", "draft")
+    write(&store, &session, revision, "specs/tour.draft.md", "draft")
         .await
         .unwrap();
     assert_eq!(
@@ -265,22 +303,41 @@ async fn approved_specs_and_uploads_are_read_only() {
 }
 
 #[tokio::test]
-async fn content_is_bounded_utf8_text() {
+async fn content_is_bounded_regular_utf8_text() {
     let (home, store) = store().await;
     let revision = ready(&store, json!({"projectFiles": "readwrite"})).await;
     let session = bound(&store).await;
     let big = "a".repeat(MAX_PROJECT_FILE_BYTES + 1);
-    assert!(store
-        .project_file_write("music", &session, revision, "big.md", &big)
-        .await
-        .is_err());
+    invalid(
+        write(&store, &session, revision, "big.md", &big).await,
+        "oversized write",
+    );
     let managed = home.path().join("projects/album/library");
-    std::fs::create_dir_all(&managed).unwrap();
+    std::fs::create_dir_all(managed.join("folder")).unwrap();
+    std::fs::write(managed.join("big.md"), &big).unwrap();
+    invalid(
+        store
+            .project_file_read("music", &session, revision, "big.md")
+            .await,
+        "oversized read",
+    );
     std::fs::write(managed.join("cover.png"), [0xff, 0xd8, 0x00]).unwrap();
-    assert!(store
-        .project_file_read("music", &session, revision, "cover.png")
-        .await
-        .is_err());
+    invalid(
+        store
+            .project_file_read("music", &session, revision, "cover.png")
+            .await,
+        "binary read",
+    );
+    invalid(
+        store
+            .project_file_read("music", &session, revision, "folder")
+            .await,
+        "directory read",
+    );
+    invalid(
+        write(&store, &session, revision, "folder", "x").await,
+        "directory write",
+    );
     assert!(matches!(
         store
             .project_file_read("music", &session, revision, "missing.md")
@@ -290,14 +347,107 @@ async fn content_is_bounded_utf8_text() {
 }
 
 #[tokio::test]
+async fn a_base_digest_refuses_a_lost_update() {
+    let (home, store) = store().await;
+    let revision = ready(&store, json!({"projectFiles": "readwrite"})).await;
+    let session = bound(&store).await;
+    let read = write(&store, &session, revision, "set.md", "app\n")
+        .await
+        .unwrap();
+    let on_disk = home.path().join("projects/album/library/set.md");
+    std::fs::write(&on_disk, "agent\n").unwrap();
+    let stale = store
+        .project_file_write(
+            "music",
+            &session,
+            revision,
+            "set.md",
+            "app again\n",
+            Some(&read.digest),
+        )
+        .await;
+    match stale {
+        Err(AppError::Refused { code, message, .. }) => {
+            assert_eq!(code, CHANGED);
+            let current = rushdino_security::workspace_fs::digest(b"agent\n");
+            assert!(message.contains(&current), "{message}");
+        }
+        other => panic!("expected a conflict, got {other:?}"),
+    }
+    assert_eq!(std::fs::read_to_string(&on_disk).unwrap(), "agent\n");
+    let current = store
+        .project_file_read("music", &session, revision, "set.md")
+        .await
+        .unwrap();
+    store
+        .project_file_write(
+            "music",
+            &session,
+            revision,
+            "set.md",
+            "merged\n",
+            Some(&current.digest),
+        )
+        .await
+        .unwrap();
+    refused_with(
+        store
+            .project_file_write(
+                "music",
+                &session,
+                revision,
+                "gone.md",
+                "x",
+                Some(&current.digest),
+            )
+            .await,
+        CHANGED,
+    );
+}
+
+#[tokio::test]
+async fn listing_counts_files_and_reports_truncation() {
+    let (home, store) = store().await;
+    let revision = ready(&store, json!({"projectFiles": "read"})).await;
+    let session = bound(&store).await;
+    let managed = home.path().join("projects/album/library");
+    for dir in 0..10 {
+        std::fs::create_dir_all(managed.join(format!("d{dir}"))).unwrap();
+    }
+    for file in 0..MAX_LISTED - 5 {
+        std::fs::write(managed.join(format!("d{}/f{file}.md", file % 10)), "").unwrap();
+    }
+    let listing = store
+        .project_files_list("music", &session, revision)
+        .await
+        .unwrap();
+    assert_eq!(
+        listing.entries.len(),
+        MAX_LISTED - 5,
+        "directories are not counted"
+    );
+    assert!(!listing.truncated);
+    for file in 0..10 {
+        std::fs::write(managed.join(format!("extra{file}.md")), "").unwrap();
+    }
+    let listing = store
+        .project_files_list("music", &session, revision)
+        .await
+        .unwrap();
+    assert_eq!(listing.entries.len(), MAX_LISTED);
+    assert!(listing.truncated);
+}
+
+#[tokio::test]
 async fn a_session_of_another_studio_is_not_found() {
     let (_home, store) = store().await;
     let revision = ready(&store, json!({"projectFiles": "read"})).await;
+    let other = ready_in(&store, "other", json!({"projectFiles": "read"})).await;
     let session = bound(&store).await;
-    assert!(matches!(
-        store.project_files_list("other", &session, revision).await,
-        Err(AppError::NotFound(_))
-    ));
+    match store.project_files_list("other", &session, other).await {
+        Err(AppError::NotFound(message)) => assert!(message.contains("session"), "{message}"),
+        other => panic!("expected the session to be missing, got {other:?}"),
+    }
     assert!(matches!(
         store
             .project_files_list("music", "no-such-conversation", revision)

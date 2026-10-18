@@ -35,7 +35,9 @@ pub fn contains(home: &Path, path: &Path) -> bool {
         return false;
     };
     let parts: Vec<_> = relative.components().collect();
-    parts.len() >= 4 && parts[1].as_os_str() == "library" && parts[2].as_os_str() == "uploads"
+    parts.len() >= 4
+        && parts[1].as_os_str().eq_ignore_ascii_case("library")
+        && parts[2].as_os_str().eq_ignore_ascii_case("uploads")
 }
 
 /// `path` is the extracted text of an upload: `<name>.txt` beside `<name>`.
