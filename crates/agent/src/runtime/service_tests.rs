@@ -327,3 +327,94 @@ async fn moving_the_lane_on_passes_over_a_queued_row_already_gone() {
         .expect("renumbering skips the missing row");
     assert_eq!(next.as_deref(), Some(runs[1].as_str()));
 }
+
+/// Makes every write to `run_id`'s row fail while the row stays.
+async fn refuse_writes_to(pool: &sqlx::SqlitePool, run_id: &str) {
+    sqlx::query(&format!(
+        "CREATE TRIGGER fail_patch BEFORE UPDATE ON runtime_runs WHEN OLD.id = '{run_id}' \
+         BEGIN SELECT RAISE(ABORT, 'refused'); END"
+    ))
+    .execute(pool)
+    .await
+    .expect("create trigger");
+}
+
+async fn allow_writes(pool: &sqlx::SqlitePool) {
+    sqlx::query("DROP TRIGGER fail_patch")
+        .execute(pool)
+        .await
+        .expect("drop trigger");
+}
+
+async fn insert_run(runtime: &AgentRuntime, run_id: &str) {
+    runtime
+        .insert_assistant_run(
+            run_id,
+            AssistantRunParams {
+                session_id: "conv-1",
+                conversation_id: "conv-1",
+                title: run_id,
+                input_text: run_id,
+                provider: "openai",
+                model: "gpt-5",
+                fallback_profile_id: None,
+                origin: RunOriginMetadata::default(),
+                parent_session_id: None,
+                parent_run_id: None,
+                selected_skills: &[],
+            },
+        )
+        .await
+        .expect("insert run");
+}
+
+#[tokio::test]
+async fn a_failed_admission_to_an_idle_lane_leaves_it_free() {
+    let (runtime, pool) = create_runtime_with_pool().await;
+    insert_run(&runtime, "refused").await;
+    refuse_writes_to(&pool, "refused").await;
+    assert!(runtime.start_admitted_run("refused", "conv-1").await.is_err());
+    allow_writes(&pool).await;
+
+    assert!(!runtime.is_admitted("conv-1", "refused").await);
+    insert_run(&runtime, "next").await;
+    let (_, start_now) = runtime
+        .start_admitted_run("next", "conv-1")
+        .await
+        .expect("admit next");
+    assert!(start_now);
+}
+
+#[tokio::test]
+async fn a_failed_admission_to_a_busy_lane_keeps_the_queue_in_order() {
+    let (runtime, pool) = create_runtime_with_pool().await;
+    for run_id in ["active", "first"] {
+        insert_run(&runtime, run_id).await;
+        runtime
+            .start_admitted_run(run_id, "conv-1")
+            .await
+            .expect("admit");
+    }
+    insert_run(&runtime, "refused").await;
+    refuse_writes_to(&pool, "refused").await;
+    assert!(runtime.start_admitted_run("refused", "conv-1").await.is_err());
+    allow_writes(&pool).await;
+    insert_run(&runtime, "second").await;
+    runtime
+        .start_admitted_run("second", "conv-1")
+        .await
+        .expect("admit second");
+
+    assert!(!runtime.is_admitted("conv-1", "refused").await);
+    let mut order = Vec::new();
+    let mut finished = "active".to_owned();
+    while let Some(next) = runtime
+        .finish_assistant_run(&finished)
+        .await
+        .expect("move the lane on")
+    {
+        order.push(next.clone());
+        finished = next;
+    }
+    assert_eq!(order, ["first", "second"]);
+}
