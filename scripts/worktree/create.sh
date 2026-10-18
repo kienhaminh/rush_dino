@@ -5,7 +5,8 @@
 #
 # A new branch starts at --base, resolved where the script runs (default: that checkout's HEAD);
 # an existing branch is checked out as is. Gitignored files matching .worktreeinclude are copied
-# from the main checkout, then setup.sh runs the repository's setup hook. Logs go to stderr; the last stdout line is the path.
+# from the main checkout, then setup.sh runs the repository's setup hook. Logs go to stderr; the
+# last stdout line is the path.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
