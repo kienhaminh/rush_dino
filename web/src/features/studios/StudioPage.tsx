@@ -10,6 +10,7 @@ import { Modal } from "@/components/Modal";
 import { AsyncContent, ErrorNotice } from "../../components/AsyncContent";
 import {
   requestedDomains,
+  revisionToReview,
   studioFrameSource,
   studioKeys,
   studiosApi,
@@ -208,12 +209,7 @@ function DeleteStudio({
 function StudioView({ studio }: { studio: StudioDetail }) {
   const [deleting, setDeleting] = useState(false);
   const [chosen, setChosen] = useState<number>();
-  const awaiting = studio.revisions.filter(
-    (revision) => revision.status === "awaiting_approval",
-  );
-  // The newest revision awaiting approval, unless the operator picked another.
-  const pending =
-    awaiting.find((revision) => revision.revision === chosen) ?? awaiting[0];
+  const pending = revisionToReview(studio.revisions, chosen);
   const active = studio.activeRevision;
   return (
     <div className="studio-page">

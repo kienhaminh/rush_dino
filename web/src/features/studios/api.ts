@@ -80,6 +80,22 @@ export function studioFrameSource(
   return `/studio-frame/${segment(id)}/${revision}/${segment(key)}/${path}`;
 }
 
+/**
+ * The revision awaiting approval the banner shows: the one the operator chose,
+ * else the newest. Revisions arrive newest first.
+ */
+export function revisionToReview(
+  revisions: StudioRevision[],
+  chosen: number | undefined,
+): StudioRevision | undefined {
+  const awaiting = revisions.filter(
+    (revision) => revision.status === "awaiting_approval",
+  );
+  return (
+    awaiting.find((revision) => revision.revision === chosen) ?? awaiting[0]
+  );
+}
+
 /** Network domains a revision asks for beyond what the operator approved. */
 export function requestedDomains(
   revision: StudioRevision,

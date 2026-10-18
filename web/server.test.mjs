@@ -353,6 +353,11 @@ test("serves Studio frames through the signed file route with the revision polic
       { headers: { "sec-fetch-dest": "document", "sec-fetch-site": "none" } },
       403,
     ],
+    [
+      "/api/studios/music/revisions/2/files/index.html",
+      { headers: { "sec-fetch-dest": "document", "sec-fetch-site": "none" } },
+      403,
+    ],
     ["/api/studios", { headers: opaque }, 403],
   ]) {
     const response = await fetch(`${url}${path}`, init);

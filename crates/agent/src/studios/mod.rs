@@ -167,6 +167,45 @@ impl StudioStore {
         self.home.join("studios").join(id)
     }
 
+    /// Where `delete` moves a Studio's files until its row is gone.
+    fn deleted_dir(&self, id: &str) -> PathBuf {
+        self.home.join("studios").join(format!(".deleted-{id}"))
+    }
+
+    /// Settles files left aside by a delete that stopped before its commit or
+    /// its cleanup. The caller holds the write lock: a Studio whose row still
+    /// exists gets its files back, otherwise they are removed.
+    async fn settle_deleted(&self, id: &str, row_exists: bool) -> Result<()> {
+        let deleted = self.deleted_dir(id);
+        if !deleted.exists() {
+            return Ok(());
+        }
+        let dir = self.studio_dir(id);
+        if row_exists && !dir.exists() {
+            tokio::fs::rename(&deleted, &dir).await?;
+        } else {
+            tokio::fs::remove_dir_all(&deleted).await?;
+        }
+        Ok(())
+    }
+
+    /// [`Self::settle_deleted`] for readers, which take the write lock only
+    /// when a delete left files aside.
+    async fn recover_deleted(&self, id: &str) -> Result<()> {
+        if !self.deleted_dir(id).exists() {
+            return Ok(());
+        }
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let row_exists = sqlx::query("SELECT 1 FROM studios WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .is_some();
+        self.settle_deleted(id, row_exists).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     fn revision_dir(&self, id: &str, revision: i64) -> PathBuf {
         self.studio_dir(id)
             .join("revisions")
@@ -276,6 +315,7 @@ impl StudioStore {
             ),
             None => (Permissions::default(), None),
         };
+        self.settle_deleted(id, existing.is_some()).await?;
 
         let mut files = match latest {
             Some(latest) => read_bundle(&self.revision_dir(id, latest))?,
@@ -350,8 +390,9 @@ impl StudioStore {
     }
 
     /// The operator's decision on a revision awaiting approval. Approving adds
-    /// its permissions to the approved set and activates it unless a newer
-    /// revision is already active.
+    /// its permissions to the approved set, activates it unless a newer
+    /// revision is already active, and rejects older revisions still awaiting
+    /// approval, which it supersedes.
     pub async fn decide(
         &self,
         id: &str,
@@ -394,6 +435,16 @@ impl StudioStore {
         .execute(&mut *tx)
         .await?;
         if decision == Decision::Approve {
+            sqlx::query(
+                "UPDATE studio_revisions SET status = 'rejected', decided_by = ?, decided_at = ? \
+                 WHERE studio_id = ? AND revision < ? AND status = 'awaiting_approval'",
+            )
+            .bind(operator)
+            .bind(&at)
+            .bind(id)
+            .bind(revision)
+            .execute(&mut *tx)
+            .await?;
             let approved = permissions(&row.try_get::<String, _>("approved_permissions_json")?)?
                 .union(&permissions(
                     &row.try_get::<String, _>("permissions_json")?,
@@ -458,6 +509,7 @@ impl StudioStore {
     pub async fn file(&self, id: &str, revision: i64, path: &str) -> Result<StudioFile> {
         validate_id(id)?;
         validate_path(path)?;
+        self.recover_deleted(id).await?;
         let row = sqlx::query(
             "SELECT permissions_json FROM studio_revisions \
              WHERE studio_id = ? AND revision = ? AND status = 'ready'",
@@ -488,6 +540,7 @@ impl StudioStore {
     /// it. Without a revision this is the latest one.
     pub async fn bundle(&self, id: &str, revision: Option<i64>) -> Result<StudioBundle> {
         validate_id(id)?;
+        self.recover_deleted(id).await?;
         let revision: Option<i64> = sqlx::query_scalar(
             "SELECT MAX(revision) FROM studio_revisions \
              WHERE studio_id = ? AND (? IS NULL OR revision = ?)",
@@ -518,23 +571,15 @@ impl StudioStore {
         if deleted == 0 {
             return Err(not_found(id));
         }
+        self.settle_deleted(id, true).await?;
         let dir = self.studio_dir(id);
-        let trash = self
-            .home
-            .join("studios")
-            .join(format!(".deleted-{id}-{}", uuid::Uuid::new_v4()));
-        let moved = dir.exists();
-        if moved {
-            tokio::fs::rename(&dir, &trash).await?;
+        let aside = self.deleted_dir(id);
+        if dir.exists() {
+            tokio::fs::rename(&dir, &aside).await?;
         }
-        if let Err(error) = tx.commit().await {
-            if moved {
-                tokio::fs::rename(&trash, &dir).await?;
-            }
-            return Err(error.into());
-        }
-        if moved {
-            tokio::fs::remove_dir_all(trash).await?;
+        tx.commit().await?;
+        if let Err(error) = self.settle_deleted(id, false).await {
+            tracing::warn!(studio = id, %error, "Studio files stay aside after delete");
         }
         Ok(())
     }
@@ -559,14 +604,20 @@ fn validate_bundle(files: &BTreeMap<String, Vec<u8>>) -> Result<Manifest> {
             "{path} is larger than {MAX_FILE_BYTES} bytes"
         )));
     }
-    // Studio homes may sit on a case-insensitive file system, where these
-    // paths would overwrite each other.
-    let mut folded = BTreeMap::new();
+    // Paths and their directories are unique ignoring letter case.
+    let mut folded: BTreeMap<String, &str> = BTreeMap::new();
     for path in files.keys() {
-        if let Some(other) = folded.insert(path.to_lowercase(), path) {
-            return Err(AppError::Validation(format!(
-                "{other} and {path} differ only in letter case"
-            )));
+        let prefixes = path
+            .match_indices('/')
+            .map(|(end, _)| &path[..end])
+            .chain([path.as_str()]);
+        for prefix in prefixes {
+            let other = *folded.entry(prefix.to_lowercase()).or_insert(prefix);
+            if other != prefix {
+                return Err(AppError::Validation(format!(
+                    "{other} and {prefix} differ only in letter case"
+                )));
+            }
         }
     }
     if files.values().map(Vec::len).sum::<usize>() > MAX_BUNDLE_BYTES {

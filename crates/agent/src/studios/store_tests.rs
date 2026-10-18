@@ -229,6 +229,15 @@ async fn invalid_bundles_are_refused_without_a_revision() {
             ]),
             "differ only in letter case",
         ),
+        (
+            files(&[
+                ("studio.json", &manifest(&[])),
+                ("index.html", "x"),
+                ("Lib/a.js", "a"),
+                ("lib/b.js", "b"),
+            ]),
+            "Lib and lib differ only in letter case",
+        ),
         (too_many, "at most 200 files"),
         (oversized_file, "big.js is larger than"),
         (oversized_bundle, "bundle may hold at most"),
@@ -398,4 +407,77 @@ async fn bundle_reads_any_revision_for_authoring() {
     assert!(!first.files.contains_key("app.js"));
     assert!(store.bundle("music", Some(9)).await.is_err());
     assert!(store.bundle("other", None).await.is_err());
+}
+
+#[tokio::test]
+async fn an_interrupted_delete_is_settled_by_the_next_reader() {
+    let (home, store) = store().await;
+    store
+        .publish(publish(
+            "music",
+            files(&[("studio.json", &manifest(&[])), ("index.html", "v1")]),
+        ))
+        .await
+        .unwrap();
+    // The delete moved the files aside, then stopped before its commit.
+    let studios = home.path().join("studios");
+    std::fs::rename(studios.join("music"), studios.join(".deleted-music")).unwrap();
+    assert_eq!(
+        store.file("music", 1, "index.html").await.unwrap().bytes,
+        b"v1"
+    );
+    assert!(!studios.join(".deleted-music").exists());
+
+    // A delete that committed but stopped before cleanup leaves no row.
+    store.delete("music").await.unwrap();
+    std::fs::create_dir_all(studios.join(".deleted-music/revisions/1")).unwrap();
+    store
+        .publish(publish(
+            "music",
+            files(&[("studio.json", &manifest(&[])), ("index.html", "new")]),
+        ))
+        .await
+        .unwrap();
+    assert!(!studios.join(".deleted-music").exists());
+    assert_eq!(
+        store.bundle("music", None).await.unwrap().files["index.html"],
+        b"new"
+    );
+}
+
+#[tokio::test]
+async fn approving_supersedes_older_revisions_awaiting_approval() {
+    let (_home, store) = store().await;
+    store
+        .publish(publish(
+            "music",
+            files(&[("studio.json", &manifest(&[])), ("index.html", "v1")]),
+        ))
+        .await
+        .unwrap();
+    store
+        .publish(publish(
+            "music",
+            files(&[("studio.json", &manifest(&["cdn.jsdelivr.net"]))]),
+        ))
+        .await
+        .unwrap();
+    let iterated = store
+        .publish(publish("music", files(&[("index.html", "v3")])))
+        .await
+        .unwrap();
+    assert_eq!(iterated.status, "awaiting_approval");
+
+    store
+        .decide("music", 3, Decision::Approve, "operator")
+        .await
+        .unwrap();
+    let detail = store.detail("music").await.unwrap();
+    assert_eq!(detail.active_revision, Some(3));
+    let older = detail.revisions.iter().find(|r| r.revision == 2).unwrap();
+    assert_eq!(older.status, "rejected");
+    assert!(detail
+        .revisions
+        .iter()
+        .all(|revision| revision.status != "awaiting_approval"));
 }
