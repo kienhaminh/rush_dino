@@ -20,9 +20,10 @@ agent sửa code thành revision mới.
   (200 file, 1 MiB mỗi file, 4 MiB mỗi bundle), rồi ghi revision mới trong một
   transaction `BEGIN IMMEDIATE`.
 - **Quyền**: `approved_permissions_json` chỉ tăng. Revision nằm trong bộ đã duyệt
-  thì `ready` và chạy ngay; rộng hơn thì `awaiting_approval`. Approve lấy hợp hai
-  bộ và chỉ kích hoạt revision nếu nó mới hơn revision đang chạy. Reject giữ
-  nguyên. Rollback kích hoạt bất kỳ revision `ready` nào. Chỉ revision `ready`
+  thì `ready` và chạy ngay; rộng hơn thì `awaiting_approval`. Revision `ready`
+  mới, dù do publish hay approve, reject mọi revision cũ hơn còn chờ duyệt, nên
+  revision chờ duyệt luôn mới hơn revision đang chạy. Approve lấy hợp hai bộ và
+  kích hoạt revision. Reject giữ nguyên. Rollback kích hoạt bất kỳ revision `ready` nào. Chỉ revision `ready`
   được phục vụ.
 - **API** (operator, HMAC): `GET /api/studios`, `GET|DELETE /api/studios/:id`,
   `POST /api/studios/:id/revisions`, `POST .../revisions/:n/decision`,
@@ -45,8 +46,9 @@ agent sửa code thành revision mới.
 
   Chỉ thị `sandbox` khiến document có origin opaque cả khi bị mở trực tiếp, nên
   code của Studio không bao giờ chạy trong origin của app. Route frame chỉ nhận
-  GET/HEAD với `Origin` rỗng, `null` hoặc cùng origin, và từ chối
-  `Sec-Fetch-Dest: document` để Studio chỉ chạy trong frame của shell;
+  GET/HEAD với `Origin` rỗng, `null` hoặc cùng origin. Cả route frame và route
+  file đều từ chối `Sec-Fetch-Dest: document` để Studio chỉ chạy trong frame
+  của shell;
   `/api/*` vẫn từ chối origin `null`. Phản hồi frame có
   `Access-Control-Allow-Origin: *` để module script chạy được từ origin opaque.
   Phản hồi không có policy nhận `sandbox; default-src 'none'`.
