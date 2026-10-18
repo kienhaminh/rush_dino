@@ -3,23 +3,22 @@ import Foundation
 import RushDinoCore
 import WebKit
 
-/// Polls `predicate` until it holds, or throws `failure` after `timeout`.
+/// Polls `predicate` until it holds, or throws `failure` after `timeout`;
+/// throws `CancellationError` when the smoke is cancelled.
 @MainActor
 func smokeWait(_ failure: String, timeout: TimeInterval, until predicate: @MainActor () async -> Bool) async throws {
-    let deadline = Date().addingTimeInterval(timeout)
-    while Date() < deadline {
-        if await predicate() { return }
-        try await Task.sleep(for: .milliseconds(20))
+    guard await smokeSettle(timeout: timeout, until: predicate) else {
+        try Task.checkCancellation()
+        throw APIError(message: failure)
     }
-    throw APIError(message: failure)
 }
 
 /// Polls `predicate` for up to `timeout` and reports whether it held; for
-/// waits whose outcome a check reports.
+/// waits whose outcome a check reports. Stops early when cancelled.
 @MainActor
 func smokeSettle(timeout: TimeInterval, until predicate: @MainActor () async -> Bool) async -> Bool {
     let deadline = Date().addingTimeInterval(timeout)
-    while Date() < deadline {
+    while Date() < deadline, !Task.isCancelled {
         if await predicate() { return true }
         try? await Task.sleep(for: .milliseconds(20))
     }

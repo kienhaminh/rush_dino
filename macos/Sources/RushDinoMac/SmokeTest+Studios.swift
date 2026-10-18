@@ -13,10 +13,11 @@ import WebKit
 /// - the scheme handler does not serve the revision, or scripts do not run;
 /// - the frame runs in a real origin, with storage or cookies;
 /// - a fetch to the API or to a host outside the approved set leaves the frame;
-/// - the approved host is missing from the policy WebKit enforces on the frame;
+/// - the policy WebKit enforces on the frame does not allow exactly the approved host;
 /// - the frame loads files of another, servable revision;
 /// - the frame navigates or opens a window away from its revision;
-/// - an entry that cannot be served leaves an empty frame instead of a notice.
+/// - an entry that cannot be served leaves an empty frame instead of a notice;
+/// - a missing page beside the entry takes the whole frame down.
 @MainActor
 func studioRoundTrip() async throws {
     let backend = try await BackendProcess.start()
@@ -89,7 +90,12 @@ func studioRoundTrip() async throws {
         ("no cookies", report["cookies"] as? String == "blocked"),
         ("API fetch blocked", report["api"] as? String == "blocked" && blocked(backend.baseURL)),
         ("unapproved host blocked", report["outside"] as? String == "blocked" && blocked("https://example.com")),
-        ("approved host in the enforced policy", policy.contains("connect-src https://\(approvedHost);")),
+        ("approved host is the only connect source in the enforced policy",
+         policy.split(separator: ";").map { $0.trimmingCharacters(in: .whitespaces) }
+            .first { $0.hasPrefix("connect-src ") } == "connect-src https://\(approvedHost)"),
+        // Network may be down, so the outcome of the fetch proves nothing; a refusal by the policy does.
+        ("approved host not refused by the policy",
+         report["approved"] is String && !blocked("https://\(approvedHost)")),
         ("window.open refused", report["popup"] as? String == "refused"),
         ("same-revision script and image load", report["ownScript"] as? String == "loaded" && report["ownImage"] as? String == "loaded"),
         // CSP allows these ('self'), so only the scheme handler can refuse them.
@@ -101,8 +107,12 @@ func studioRoundTrip() async throws {
 
     // Navigation away from the revision is cancelled and the frame stays put.
     var refused: [URL] = []
+    var navigationFailure: String?
     let navigation = studioSmokeWindow(
-        StudioFrame(api: api, entry: entry, onRefusedNavigation: { refused.append($0) }), width: 600, height: 400
+        StudioFrame(
+            api: api, entry: entry, onFailure: { navigationFailure = $0 }, onRefusedNavigation: { refused.append($0) }
+        ),
+        width: 600, height: 400
     )
     defer { navigation.close() }
     var navigationFrame: WKWebView?
@@ -113,6 +123,13 @@ func studioRoundTrip() async throws {
     _ = try? await navigationFrame?.evaluateJavaScript("location.href = 'https://example.com/'")
     let navigationRefused = await smokeSettle(timeout: 5) { refused.contains { $0.host == "example.com" } }
     checks.append(("navigation stayed in the revision", navigationRefused && navigationFrame?.url == entry.url))
+
+    // A missing page beside the entry loads as an empty page inside the frame, not a frame failure.
+    let sibling = StudioAddress(studioID: id, revision: 1, path: "absent.html")!
+    _ = try? await navigationFrame?.evaluateJavaScript("location.href = 'absent.html'")
+    let siblingCommitted = await smokeSettle(timeout: 5) { navigationFrame?.url == sibling.url }
+    checks.append(("missing sibling page keeps the frame",
+                   siblingCommitted && navigationFailure == nil && smokeFindWebView(in: navigation.contentView) != nil))
 
     // An entry the server cannot serve fails the navigation and reports it.
     var failure: String?
@@ -173,12 +190,14 @@ private func studioSmokeBundle(apiBase: String, approvedHost: String) -> [String
         Promise.all([
           attempt('\(apiBase)/api/studios'),
           attempt('https://example.com/data'),
+          fetch('https://\(approvedHost)/npm/', { mode: 'no-cors', signal: AbortSignal.timeout(2000) })
+            .then(() => 'reached', (error) => error.name),
           load('script', 'probe.js'),
           load('img', 'pixel.svg'),
           load('script', other + 'probe.js'),
           load('img', other + 'pixel.svg'),
-        ]).then(([api, outside, ownScript, ownImage, otherScript, otherImage]) => {
-          Object.assign(report, { api, outside, ownScript, ownImage, otherScript, otherImage, probes: window.probes });
+        ]).then(([api, outside, approved, ownScript, ownImage, otherScript, otherImage]) => {
+          Object.assign(report, { api, outside, approved, ownScript, ownImage, otherScript, otherImage, probes: window.probes });
           report.done = true;
           document.getElementById('status').textContent = 'Scripts ran in revision 1.';
         });

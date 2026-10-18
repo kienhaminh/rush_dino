@@ -202,6 +202,48 @@ final class StudiosModelTests: XCTestCase {
         XCTAssertEqual(model.entryAddress?.revision, 1)
     }
 
+    func testActionLeftBehindDoesNotDropTheNextStudiosFirstLoad() async {
+        let service = FakeStudioService()
+        let model = Studios()
+        await model.open("music", api: service)
+        let pending = try! XCTUnwrap(model.detail?.pendingRevision)
+        service.actions.hold = true
+        let decision = Task { await model.decide(pending, .approve, api: service) }
+        await service.actions.waitUntilHeld()
+
+        model.close()
+        service.holdNextDetail = true
+        let opening = Task { await model.open("beats", api: service) }
+        await service.waitUntilHeld()
+        service.actions.release()
+        await decision.value
+        service.release(with: FakeStudioService.studio(id: "beats", active: 1))
+        await opening.value
+
+        XCTAssertEqual(model.detail?.id, "beats")
+    }
+
+    func testActionLeftBehindDoesNotBlockTheNextStudio() async {
+        let service = FakeStudioService()
+        let model = Studios()
+        await model.open("music", api: service)
+        service.actions.hold = true
+        let activation = Task { await model.activate(service.detail.revisions[1], api: service) }
+        await service.actions.waitUntilHeld()
+        XCTAssertTrue(model.busy)
+
+        model.close()
+        await model.open("beats", api: service)
+        XCTAssertFalse(model.busy, "Studio A's action must not disable Studio B")
+        await model.delete(api: service)
+        XCTAssertEqual(service.deleted, ["beats"])
+
+        await model.open("music", api: service)
+        service.actions.release()
+        await activation.value
+        XCTAssertFalse(model.busy)
+    }
+
     func testStaleListLoadIsDropped() async {
         let service = FakeStudioService()
         let model = Studios()

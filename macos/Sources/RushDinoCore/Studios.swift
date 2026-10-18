@@ -27,7 +27,9 @@ public final class Studios {
     /// The last operator action's failure; kept until the next action, so a
     /// refresh cannot hide it.
     public private(set) var actionError: String?
-    public private(set) var busy = false
+    /// An action on the open Studio is running; one left running on another
+    /// Studio does not block this one.
+    public var busy: Bool { busySession == session }
     /// The frame stopped or could not load its entry; cleared when another
     /// revision becomes active.
     public var frameNotice: String?
@@ -38,7 +40,8 @@ public final class Studios {
     @ObservationIgnored private var listGeneration = 0
     /// Bumped whenever the open Studio changes; an action finishing after
     /// the operator moved on leaves the newly open Studio alone.
-    @ObservationIgnored private var session = 0
+    private var session = 0
+    private var busySession: Int?
 
     public init() {}
 
@@ -113,7 +116,7 @@ public final class Studios {
     public func delete(api: any StudioService) async {
         guard let id = openID, !busy else { return }
         let started = begin()
-        defer { busy = false }
+        defer { end(started) }
         do {
             try await api.deleteStudio(id)
             if session == started { close() }
@@ -132,27 +135,30 @@ public final class Studios {
 
     /// Starts an action on the open Studio and returns its session.
     private func begin() -> Int {
-        busy = true
+        busySession = session
         actionError = nil
         detailGeneration += 1
         listGeneration += 1
         return session
     }
 
+    private func end(_ started: Int) {
+        if busySession == started { busySession = nil }
+    }
+
     private func act(api: any StudioService, fallback: String, _ work: (String) async throws -> Void) async {
         guard let id = openID, !busy else { return }
         let started = begin()
-        defer { busy = false }
+        defer { end(started) }
         var failure: Error?
         do {
             try await work(id)
         } catch {
             failure = error
         }
-        // A load that started while the action ran saw the state before it.
-        detailGeneration += 1
         listGeneration += 1
         if session == started {
+            detailGeneration += 1
             if let failure { actionError = Self.describe(failure, fallback: fallback) }
             await loadDetail(api: api)
         }
