@@ -48,8 +48,11 @@ impl PendingAssistantRuns {
     ) -> Result<(RunSnapshot, bool)> {
         let run_id = job.run_id.clone();
         let conversation_id = job.conversation_id.clone();
+        let source = job.source.clone();
         self.hold(job).await;
-        let admitted = runtime.start_admitted_run(&run_id, &conversation_id).await;
+        let admitted = runtime
+            .start_admitted_run(&run_id, &conversation_id, source.as_deref())
+            .await;
         if admitted.is_err() {
             self.take(&run_id).await;
         }
@@ -268,6 +271,7 @@ impl crate::engine::AgentEngine {
             (selected_model, overrides.thinking_level)
         };
         let run_id = Uuid::new_v4().to_string();
+        let source: Option<String> = background.then(|| "ui_action".into());
         self.runtime
             .insert_assistant_run(
                 &run_id,
@@ -284,7 +288,7 @@ impl crate::engine::AgentEngine {
                     model: &model,
                     fallback_profile_id: overrides.profile_id.as_deref(),
                     origin: RunOriginMetadata {
-                        source: background.then(|| "ui_action".into()),
+                        source: source.clone(),
                     },
                     parent_session_id: conversation.parent_id.as_deref(),
                     parent_run_id: None,
@@ -310,6 +314,7 @@ impl crate::engine::AgentEngine {
                 ws_event_tx,
                 completion_tx,
                 task_id: None,
+                source,
             })
             .await?;
         Ok(snapshot)

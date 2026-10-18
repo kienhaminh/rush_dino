@@ -8,7 +8,7 @@ use rushdino_common::Result;
 
 use crate::runtime::types::{
     RunDetail, RunEventRecord, RunKind, RunListFilter, RunOriginMetadata, RunPolicySnapshot,
-    RunSnapshot, RunState,
+    RunSnapshot, RunState, PROJECT_SYNTHESIS_SOURCE,
 };
 
 #[derive(Debug, Clone)]
@@ -58,11 +58,18 @@ pub struct RunPatch {
 
 pub struct RunStore {
     pool: Arc<SqlitePool>,
+    /// Run reads left to fail as a transient database error.
+    #[cfg(test)]
+    pub(crate) failing_reads: std::sync::atomic::AtomicUsize,
 }
 
 impl RunStore {
     pub fn new(pool: Arc<SqlitePool>) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            #[cfg(test)]
+            failing_reads: Default::default(),
+        }
     }
 
     /// Fails the runs created before `booted_at` that never reached a terminal state.
@@ -72,9 +79,10 @@ impl RunStore {
         // Collect IDs of non-terminal runs before the batch update (for event insertion).
         let stale_ids: Vec<String> = sqlx::query(
             "SELECT id FROM runtime_runs WHERE state NOT IN ('completed', 'failed', 'aborted') \
-             AND created_at < ?1 AND COALESCE(source,'') != 'project_synthesis' AND NOT EXISTS (SELECT 1 FROM project_requests p WHERE p.run_id=runtime_runs.id) LIMIT 500",
+             AND created_at < ?1 AND COALESCE(source,'') != ?2 AND NOT EXISTS (SELECT 1 FROM project_requests p WHERE p.run_id=runtime_runs.id) LIMIT 500",
         )
         .bind(booted_at)
+        .bind(PROJECT_SYNTHESIS_SOURCE)
         .fetch_all(self.pool.as_ref())
         .await?
         .into_iter()
@@ -96,11 +104,12 @@ impl RunStore {
                 completed_at = ?1,
                 updated_at   = ?1
             WHERE state NOT IN ('completed', 'failed', 'aborted') AND created_at < ?2
-              AND COALESCE(source,'') != 'project_synthesis' AND NOT EXISTS (SELECT 1 FROM project_requests p WHERE p.run_id=runtime_runs.id)
+              AND COALESCE(source,'') != ?3 AND NOT EXISTS (SELECT 1 FROM project_requests p WHERE p.run_id=runtime_runs.id)
             "#,
         )
         .bind(&now)
         .bind(booted_at)
+        .bind(PROJECT_SYNTHESIS_SOURCE)
         .execute(self.pool.as_ref())
         .await?;
 
@@ -187,6 +196,18 @@ impl RunStore {
     }
 
     pub async fn get_run(&self, run_id: &str) -> Result<RunSnapshot> {
+        #[cfg(test)]
+        if self
+            .failing_reads
+            .fetch_update(
+                std::sync::atomic::Ordering::SeqCst,
+                std::sync::atomic::Ordering::SeqCst,
+                |left| left.checked_sub(1),
+            )
+            .is_ok()
+        {
+            return Err(sqlx::Error::PoolTimedOut.into());
+        }
         let row = sqlx::query(
             r#"
             SELECT
@@ -383,6 +404,50 @@ impl RunStore {
         Ok(current)
     }
 
+    /// Ends a still-queued run as failed, or aborted if an abort was
+    /// requested, without reading it first; false when no queued row matched.
+    pub async fn fail_queued_run(&self, run_id: &str, error: &str) -> Result<bool> {
+        let now = Utc::now().to_rfc3339();
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let state: Option<String> = sqlx::query_scalar(
+            "UPDATE runtime_runs \
+             SET state = CASE WHEN abort_requested THEN 'aborted' ELSE 'failed' END, \
+                 error = ?2, queue_position = NULL, active_tool = NULL, \
+                 started_at = COALESCE(started_at, ?3), completed_at = ?3, updated_at = ?3 \
+             WHERE id = ?1 AND state = 'queued' \
+             RETURNING state",
+        )
+        .bind(run_id)
+        .bind(error)
+        .bind(&now)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(state) = state else {
+            return Ok(false);
+        };
+        let state = RunState::parse(&state)?;
+        let (event_type, message) = if state == RunState::Aborted {
+            (
+                "aborted",
+                "Run was aborted before the failing work was committed.",
+            )
+        } else {
+            ("failed", error)
+        };
+        event_insert(
+            run_id,
+            event_type,
+            Some(state),
+            None,
+            Some(message.to_owned()),
+            &RunPolicySnapshot::default(),
+        )
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(true)
+    }
+
     async fn insert_event(
         &self,
         run_id: &str,
@@ -404,11 +469,12 @@ impl RunStore {
     pub async fn delete_by_conversation_id(&self, conversation_id: &str) -> Result<Vec<String>> {
         Ok(sqlx::query_scalar(
             "DELETE FROM runtime_runs WHERE conversation_id = ?1 \
-             AND NOT (COALESCE(source, '') = 'project_synthesis' \
+             AND NOT (COALESCE(source, '') = ?2 \
                       AND state NOT IN ('completed','failed','aborted')) \
              RETURNING id",
         )
         .bind(conversation_id)
+        .bind(PROJECT_SYNTHESIS_SOURCE)
         .fetch_all(self.pool.as_ref())
         .await?)
     }

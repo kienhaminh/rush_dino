@@ -13,6 +13,7 @@ use rushdino_common::Result;
 use crate::runtime::{
     store::{FieldUpdate, RunPatch, RunStore},
     RunDetail, RunKind, RunListFilter, RunOriginMetadata, RunPolicySnapshot, RunSnapshot, RunState,
+    COMMAND_TASK_SOURCE, PROJECT_SYNTHESIS_SOURCE,
 };
 use crate::system_broker::InputRequestStatus;
 
@@ -127,6 +128,14 @@ impl AgentRuntime {
         (Self::new(pool.clone()), pool)
     }
 
+    /// Fails the next `count` run reads as a transient database error.
+    #[cfg(test)]
+    pub(crate) fn fail_next_reads(&self, count: usize) {
+        self.store
+            .failing_reads
+            .store(count, std::sync::atomic::Ordering::SeqCst);
+    }
+
     #[cfg(test)]
     pub async fn submit_assistant_run(
         &self,
@@ -160,8 +169,10 @@ impl AgentRuntime {
     ) -> Result<(RunSnapshot, bool)> {
         let run_id = Uuid::new_v4().to_string();
         let conversation_id = p.conversation_id.to_owned();
+        let source = p.origin.source.clone();
         self.insert_assistant_run(&run_id, p).await?;
-        self.start_admitted_run(&run_id, &conversation_id).await
+        self.start_admitted_run(&run_id, &conversation_id, source.as_deref())
+            .await
     }
 
     /// Writes a queued assistant run; it enters the conversation lane only
@@ -187,20 +198,37 @@ impl AgentRuntime {
         RunStore::insert_run_in(conn, &assistant_record(run_id, p)).await
     }
 
+    /// Enters `run_id` in its lane. `source` is the one its caller inserted
+    /// the run with; it decides the run's fate only when the row cannot be
+    /// read.
     pub async fn start_admitted_run(
         &self,
         run_id: &str,
         conversation_id: &str,
+        source: Option<&str>,
     ) -> Result<(RunSnapshot, bool)> {
         // Lane changes and their run rows move together under the lanes lock,
         // so a session reset never lands between them.
         let mut lanes = self.lanes.lock().await;
-        let run = self.store.get_run(run_id).await?;
-        let lane_id = if run.source.as_deref() == Some("command_task") {
-            format!("command-task:{run_id}")
-        } else {
-            conversation_id.to_owned()
+        let run = match self.store.get_run(run_id).await {
+            Ok(run) => run,
+            Err(error) => {
+                // Outside a lane, a run is failed, except a Project synthesis:
+                // it stays queued for the next dispatch pass. The failure
+                // write does not read the row, which may still be unreadable.
+                if source != Some(PROJECT_SYNTHESIS_SOURCE) {
+                    match self.store.fail_queued_run(run_id, UNADMITTED_ERROR).await {
+                        Ok(true) => self.notify_run(run_id).await,
+                        Ok(false) => {}
+                        Err(error) => {
+                            tracing::warn!(run_id = %run_id, %error, "failed to fail an unread run");
+                        }
+                    }
+                }
+                return Err(error);
+            }
         };
+        let lane_id = lane_id(run.source.as_deref(), conversation_id, run_id);
         let (start_now, queue_position) = enqueue_run(&mut lanes, &lane_id, run_id);
         let next = if start_now {
             self.mark_running(run_id, "Run entered active execution.")
@@ -236,15 +264,8 @@ impl AgentRuntime {
                         lanes.remove(&lane_id);
                     }
                 }
-                // Outside a lane, a run is failed, except a Project synthesis:
-                // it stays queued for the next dispatch pass.
                 if !run.is_project_synthesis() {
-                    if let Err(error) = self
-                        .mark_failed(run_id, "The run could not enter its conversation lane.")
-                        .await
-                    {
-                        tracing::debug!(run_id = %run_id, %error, "failed to fail an unadmitted run");
-                    }
+                    self.fail_unadmitted(run_id).await;
                 }
                 return Err(error);
             }
@@ -252,6 +273,12 @@ impl AgentRuntime {
         drop(lanes);
         self.notify_run(run_id).await;
         Ok((next, start_now))
+    }
+
+    async fn fail_unadmitted(&self, run_id: &str) {
+        if let Err(error) = self.mark_failed(run_id, UNADMITTED_ERROR).await {
+            tracing::debug!(run_id = %run_id, %error, "failed to fail an unadmitted run");
+        }
     }
 
     pub async fn mark_running(&self, run_id: &str, message: &str) -> Result<RunSnapshot> {
@@ -504,11 +531,7 @@ impl AgentRuntime {
             return Ok(None);
         };
 
-        let lane_id = if current.source.as_deref() == Some("command_task") {
-            format!("command-task:{run_id}")
-        } else {
-            conversation_id.to_owned()
-        };
+        let lane_id = lane_id(current.source.as_deref(), conversation_id, run_id);
         let next_run = self.advance_lane(&lane_id, run_id).await?;
         self.notify_run(run_id).await;
         Ok(next_run)
@@ -525,11 +548,7 @@ impl AgentRuntime {
 
         if snapshot.state == RunState::Queued {
             let removed = if let Some(conversation_id) = snapshot.conversation_id.as_deref() {
-                let lane_id = if snapshot.source.as_deref() == Some("command_task") {
-                    format!("command-task:{run_id}")
-                } else {
-                    conversation_id.to_owned()
-                };
+                let lane_id = lane_id(snapshot.source.as_deref(), conversation_id, run_id);
                 self.remove_queued_run(&lane_id, run_id).await?
             } else {
                 false
@@ -860,6 +879,17 @@ fn enqueue_run(
     }
     lane.queue.push_back(run_id.to_owned());
     (false, lane.queue.len())
+}
+
+const UNADMITTED_ERROR: &str = "The run could not enter its conversation lane.";
+
+/// The lane a run enters: its own for a command task, else its conversation's.
+fn lane_id(source: Option<&str>, conversation_id: &str, run_id: &str) -> String {
+    if source == Some(COMMAND_TASK_SOURCE) {
+        format!("command-task:{run_id}")
+    } else {
+        conversation_id.to_owned()
+    }
 }
 
 fn row_missing(error: &rushdino_common::AppError) -> bool {

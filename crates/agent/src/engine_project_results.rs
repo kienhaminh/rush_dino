@@ -166,6 +166,7 @@ impl crate::engine::AgentEngine {
             ws_event_tx: None,
             completion_tx: None,
             task_id: None,
+            source: Some(crate::runtime::PROJECT_SYNTHESIS_SOURCE.into()),
         })
         .await?;
         Ok(())

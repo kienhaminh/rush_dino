@@ -66,7 +66,9 @@ mod recovery {
 
     use super::super::PendingAssistantRuns;
     use crate::engine::{AssistantRunJob, AssistantRunOutput};
-    use crate::runtime::{AgentRuntime, AssistantRunParams, RunOriginMetadata, RunState};
+    use crate::runtime::{
+        AgentRuntime, AssistantRunParams, RunOriginMetadata, RunState, PROJECT_SYNTHESIS_SOURCE,
+    };
 
     type Reply = oneshot::Receiver<Result<AssistantRunOutput, String>>;
 
@@ -99,6 +101,10 @@ mod recovery {
     }
 
     fn job(run_id: &str) -> (AssistantRunJob, Reply) {
+        job_from(run_id, None)
+    }
+
+    fn job_from(run_id: &str, source: Option<&str>) -> (AssistantRunJob, Reply) {
         let (tx, rx) = oneshot::channel();
         let job = AssistantRunJob {
             run_id: run_id.to_owned(),
@@ -112,6 +118,7 @@ mod recovery {
             ws_event_tx: None,
             completion_tx: Some(tx),
             task_id: None,
+            source: source.map(str::to_owned),
         };
         (job, rx)
     }
@@ -164,17 +171,84 @@ mod recovery {
     async fn a_synthesis_refused_its_lane_stays_queued_for_the_next_dispatch() {
         let (runtime, pool) = AgentRuntime::in_memory().await;
         let pending = PendingAssistantRuns::default();
-        insert_from(&runtime, "synthesis", Some("project_synthesis")).await;
+        insert_from(&runtime, "synthesis", Some(PROJECT_SYNTHESIS_SOURCE)).await;
         refuse_starts(&pool).await;
 
-        let (held, _rx) = job("synthesis");
+        let (held, _rx) = job_from("synthesis", Some(PROJECT_SYNTHESIS_SOURCE));
         assert!(pending.admit(&runtime, held).await.is_err());
         assert!(pending.take("synthesis").await.is_none());
         let run = runtime.get_run("synthesis").await.expect("run");
         assert_eq!(run.state, RunState::Queued);
 
         allow_starts(&pool).await;
-        let (held, _rx) = job("synthesis");
+        let (held, _rx) = job_from("synthesis", Some(PROJECT_SYNTHESIS_SOURCE));
+        let (_, started) = pending.admit(&runtime, held).await.expect("admit again");
+        assert!(started);
+    }
+
+    #[tokio::test]
+    async fn a_run_whose_admission_read_fails_is_failed() {
+        let runtime = AgentRuntime::in_memory().await.0;
+        let pending = PendingAssistantRuns::default();
+        insert(&runtime, "unread").await;
+        runtime.fail_next_reads(1);
+
+        let (held, _rx) = job("unread");
+        assert!(pending.admit(&runtime, held).await.is_err());
+        assert!(pending.take("unread").await.is_none());
+        let run = runtime.get_run("unread").await.expect("run");
+        assert_eq!(run.state, RunState::Failed);
+    }
+
+    #[tokio::test]
+    async fn a_run_whose_rows_stay_unreadable_through_admission_is_failed() {
+        let runtime = AgentRuntime::in_memory().await.0;
+        let pending = PendingAssistantRuns::default();
+        insert(&runtime, "unread").await;
+        runtime.fail_next_reads(3);
+
+        let (held, _rx) = job("unread");
+        assert!(pending.admit(&runtime, held).await.is_err());
+        runtime.fail_next_reads(0);
+        let run = runtime.get_run("unread").await.expect("run");
+        assert_eq!(run.state, RunState::Failed);
+        assert_eq!(
+            run.error.as_deref(),
+            Some("The run could not enter its conversation lane.")
+        );
+    }
+
+    #[tokio::test]
+    async fn an_aborted_run_whose_admission_read_fails_ends_aborted() {
+        let (runtime, pool) = AgentRuntime::in_memory().await;
+        let pending = PendingAssistantRuns::default();
+        insert(&runtime, "aborting").await;
+        sqlx::query("UPDATE runtime_runs SET abort_requested=1 WHERE id='aborting'")
+            .execute(pool.as_ref())
+            .await
+            .expect("request abort");
+        runtime.fail_next_reads(1);
+
+        let (held, _rx) = job("aborting");
+        assert!(pending.admit(&runtime, held).await.is_err());
+        let run = runtime.get_run("aborting").await.expect("run");
+        assert_eq!(run.state, RunState::Aborted);
+    }
+
+    #[tokio::test]
+    async fn a_synthesis_whose_admission_read_fails_stays_queued_for_the_next_dispatch() {
+        let runtime = AgentRuntime::in_memory().await.0;
+        let pending = PendingAssistantRuns::default();
+        insert_from(&runtime, "synthesis", Some(PROJECT_SYNTHESIS_SOURCE)).await;
+        runtime.fail_next_reads(1);
+
+        let (held, _rx) = job_from("synthesis", Some(PROJECT_SYNTHESIS_SOURCE));
+        assert!(pending.admit(&runtime, held).await.is_err());
+        assert!(pending.take("synthesis").await.is_none());
+        let run = runtime.get_run("synthesis").await.expect("run");
+        assert_eq!(run.state, RunState::Queued);
+
+        let (held, _rx) = job_from("synthesis", Some(PROJECT_SYNTHESIS_SOURCE));
         let (_, started) = pending.admit(&runtime, held).await.expect("admit again");
         assert!(started);
     }
@@ -224,7 +298,7 @@ mod recovery {
         pending.take("active").await.expect("the worker takes it");
         insert(&runtime, "orphan").await;
         runtime
-            .start_admitted_run("orphan", "conv-1")
+            .start_admitted_run("orphan", "conv-1", None)
             .await
             .expect("queue a run with no job");
         admit(&runtime, &pending, "next").await;
