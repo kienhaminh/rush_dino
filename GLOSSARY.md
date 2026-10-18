@@ -217,28 +217,6 @@ _Avoid_: Benchmark, eval set
 **Drift run**:
 A scheduled Suite run against current configuration. The operator creates/enables its schedule; results are for review only.
 
-### Studios
-
-**Studio**:
-A local app, agent-built and operator-permitted, that runs sandboxed inside RushDino for one kind of work, optionally bound to a Project per Studio session (ADR 0035).
-_Avoid_: Space, mini-app, plugin, canvas
-
-**Studio revision**:
-One immutable version of a Studio's manifest and bundle; revisions that widen permissions wait for operator approval (ADR 0035).
-_Avoid_: Studio version, build
-
-**Studio bridge**:
-The only channel between a Studio and RushDino, admitted against the Studio's approved permissions: storage, published state, agent messages, Studio actions and the bound Project's managed files (ADR 0035).
-_Avoid_: Studio API, SDK
-
-**Studio action**:
-A named, typed operation an open Studio offers to the agents in its session through `studio_action` (ADR 0035).
-_Avoid_: Studio tool, command
-
-**Studio session**:
-The conversation for one Studio and one Project, or the Studio with no Project, where the operator, the open app and agents work together (ADR 0035).
-_Avoid_: Studio chat, app session
-
 ### Plugins
 
 **Plugin**:
