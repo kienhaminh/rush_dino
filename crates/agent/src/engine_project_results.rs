@@ -154,25 +154,20 @@ impl crate::engine::AgentEngine {
             .await?;
         }
         tx.commit().await?;
-        self.pending_assistant_runs
-            .hold(AssistantRunJob {
-                run_id: run.clone(),
-                session_id: conversation.clone(),
-                conversation_id: conversation.clone(),
-                user_input: input,
-                provider_override: choice.provider,
-                provider_name: provider_name.to_owned(),
-                model: model.to_owned(),
-                thinking_level_override: choice.thinking_level,
-                ws_event_tx: None,
-                completion_tx: None,
-                task_id: None,
-            })
-            .await;
-        let (_, start_now) = self.runtime.start_admitted_run(&run, &conversation).await?;
-        if start_now {
-            self.launch_held_run(&run).await;
-        }
+        self.admit_held_run(AssistantRunJob {
+            run_id: run.clone(),
+            session_id: conversation.clone(),
+            conversation_id: conversation.clone(),
+            user_input: input,
+            provider_override: choice.provider,
+            provider_name: provider_name.to_owned(),
+            model: model.to_owned(),
+            thinking_level_override: choice.thinking_level,
+            ws_event_tx: None,
+            completion_tx: None,
+            task_id: None,
+        })
+        .await?;
         Ok(())
     }
 }

@@ -208,36 +208,39 @@ impl crate::engine::AgentEngine {
         } else {
             (selected_model, overrides.thinking_level)
         };
-        let (snapshot, start_now) = self
-            .runtime
-            .submit_assistant_run_with_origin(AssistantRunParams {
-                session_id,
-                conversation_id,
-                title: if background {
-                    &conversation.title
-                } else {
-                    title_from(user_input)
+        let run_id = Uuid::new_v4().to_string();
+        self.runtime
+            .insert_assistant_run(
+                &run_id,
+                AssistantRunParams {
+                    session_id,
+                    conversation_id,
+                    title: if background {
+                        &conversation.title
+                    } else {
+                        title_from(user_input)
+                    },
+                    input_text: user_input,
+                    provider: &provider_name,
+                    model: &model,
+                    fallback_profile_id: overrides.profile_id.as_deref(),
+                    origin: RunOriginMetadata {
+                        source: background.then(|| "ui_action".into()),
+                    },
+                    parent_session_id: conversation.parent_id.as_deref(),
+                    parent_run_id: None,
+                    selected_skills: &overrides.selected_skills,
                 },
-                input_text: user_input,
-                provider: &provider_name,
-                model: &model,
-                fallback_profile_id: overrides.profile_id.as_deref(),
-                origin: RunOriginMetadata {
-                    source: background.then(|| "ui_action".into()),
-                },
-                parent_session_id: conversation.parent_id.as_deref(),
-                parent_run_id: None,
-                selected_skills: &overrides.selected_skills,
-            })
+            )
             .await?;
 
         let (ws_event_tx, completion_tx) = match reply {
             RunReply::Completion(tx) => (None, Some(tx)),
             RunReply::Stream(tx) => (Some(tx), None),
         };
-        self.pending_assistant_runs
-            .hold(AssistantRunJob {
-                run_id: snapshot.id.clone(),
+        let (snapshot, _) = self
+            .admit_held_run(AssistantRunJob {
+                run_id,
                 session_id: session_id.to_owned(),
                 conversation_id: conversation_id.to_owned(),
                 user_input: user_input.to_owned(),
@@ -249,11 +252,36 @@ impl crate::engine::AgentEngine {
                 completion_tx,
                 task_id: None,
             })
-            .await;
-        if start_now {
-            self.launch_held_run(&snapshot.id).await;
-        }
+            .await?;
         Ok(snapshot)
+    }
+
+    /// Holds `job` before its run enters the lane, so whoever moves the lane
+    /// to it, or a reset that takes it out of the queue, finds the job; a run
+    /// that starts now is spawned here.
+    pub(crate) async fn admit_held_run(
+        self: &Arc<Self>,
+        job: AssistantRunJob,
+    ) -> Result<(RunSnapshot, bool)> {
+        let run_id = job.run_id.clone();
+        let conversation_id = job.conversation_id.clone();
+        self.pending_assistant_runs.hold(job).await;
+        match self
+            .runtime
+            .start_admitted_run(&run_id, &conversation_id)
+            .await
+        {
+            Ok((snapshot, start_now)) => {
+                if start_now {
+                    self.launch_held_run(&run_id).await;
+                }
+                Ok((snapshot, start_now))
+            }
+            Err(error) => {
+                self.pending_assistant_runs.take(&run_id).await;
+                Err(error)
+            }
+        }
     }
 
     /// Spawns a held run; a run its lane has already taken is left alone.
@@ -467,20 +495,39 @@ impl crate::engine::AgentEngine {
                 self.project_requests.notify.notify_one();
             }
             match self.runtime.finish_assistant_run(&run_id).await {
-                Ok(Some(next_run_id)) => {
-                    let Some(next_job) = self.pending_assistant_runs.take(&next_run_id).await
-                    else {
-                        return;
-                    };
-                    job = next_job;
-                }
-                Ok(None) => return,
+                Ok(next_run_id) => match self.next_job(next_run_id).await {
+                    Some(next_job) => job = next_job,
+                    None => return,
+                },
                 Err(err) => {
                     tracing::error!(run_id = %run_id, error = %err, "failed to advance session lane");
                     return;
                 }
             }
         }
+    }
+
+    /// The job of the run the lane moved to. A run without a held job has no
+    /// worker to end it, so it is failed and the lane moves past it.
+    async fn next_job(&self, mut next_run_id: Option<String>) -> Option<AssistantRunJob> {
+        while let Some(run_id) = next_run_id {
+            if let Some(job) = self.pending_assistant_runs.take(&run_id).await {
+                return Some(job);
+            }
+            tracing::error!(run_id = %run_id, "lane moved to a run with no held job");
+            let _ = self
+                .runtime
+                .mark_failed(&run_id, "The run lost its worker before it started.")
+                .await;
+            next_run_id = match self.runtime.finish_assistant_run(&run_id).await {
+                Ok(next) => next,
+                Err(err) => {
+                    tracing::error!(run_id = %run_id, error = %err, "failed to advance session lane");
+                    None
+                }
+            };
+        }
+        None
     }
 
     #[allow(clippy::too_many_arguments)]
