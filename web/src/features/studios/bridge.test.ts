@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  actionEvent,
   BridgeDocument,
   leave,
   MAX_REQUEST_BYTES,
@@ -213,12 +214,18 @@ describe("bridge document lifecycle", () => {
 
   test("actions are stamped with the opening they are sent under", () => {
     const frame = new BridgeDocument();
+    const action = { id: "c1", name: "addTrack", input: { n: 1 } };
     expect(frame.opened).toBeNull();
     frame.accept(request(1, "bridge.ready", {}));
-    expect(frame.opened).toBe(1);
+    expect(actionEvent(frame, action)).toEqual({
+      rushdinoStudio: 1,
+      event: "action",
+      doc: DOC,
+      data: { callId: "c1", name: "addTrack", input: { n: 1 }, opened: 1 },
+    });
     frame.accept(request(2, "bridge.closing", {}));
     frame.accept(request(3, "bridge.ready", {}));
-    expect(frame.opened).toBe(3);
+    expect(actionEvent(frame, action).data.opened).toBe(3);
     frame.reset();
     expect(frame.opened).toBeNull();
   });
