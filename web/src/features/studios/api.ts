@@ -61,6 +61,8 @@ export type StudioDetail = {
   activeRevision?: number | null;
   entry?: string | null;
   approvedPermissions: StudioPermissions;
+  /** What the active revision asked for, which the bridge grants it. */
+  activePermissions?: StudioPermissions | null;
   actions?: StudioAction[];
   revisions: StudioRevision[];
 };
@@ -140,6 +142,11 @@ export const studiosApi = {
       `${sessionPath(id, conversationId)}/actions`,
       { signal },
     ),
+  /** The page hosting the session closed; waiting calls fail at once. */
+  closeActions: (id: string, conversationId: string) =>
+    request<void>(`${sessionPath(id, conversationId)}/actions`, {
+      method: "DELETE",
+    }),
   resolveAction: (
     id: string,
     conversationId: string,

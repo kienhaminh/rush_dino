@@ -342,6 +342,10 @@ pub async fn send_message(
     Ok(Json(run))
 }
 
+/// What an app may return to an agent from one action call.
+const MAX_ACTION_RESULT_BYTES: usize = 64 * 1024;
+const MAX_ACTION_ERROR_CHARS: usize = 2_000;
+
 pub async fn pending_actions(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
@@ -352,6 +356,17 @@ pub async fn pending_actions(
     Ok(Json(PendingActions {
         calls: state.engine()?.studio_actions.poll(&conversation),
     }))
+}
+
+pub async fn close_actions(
+    State(state): State<AppState>,
+    principal: Option<Extension<AuthenticatedOperator>>,
+    Path((id, conversation)): Path<(String, String)>,
+) -> ApiResult<StatusCode> {
+    state.orchestration.owner(principal)?;
+    session_of(&store(&state), &id, &conversation).await?;
+    state.engine()?.studio_actions.close(&conversation);
+    Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn resolve_action(
@@ -368,12 +383,12 @@ pub async fn resolve_action(
         Err(request
             .error
             .filter(|e| !e.trim().is_empty())
-            .map(|e| e.chars().take(2_000).collect())
+            .map(|e| e.chars().take(MAX_ACTION_ERROR_CHARS).collect())
             .unwrap_or_else(|| "the app reported an error".to_owned()))
     };
     if outcome
         .as_ref()
-        .is_ok_and(|value| value.to_string().len() > 64 * 1024)
+        .is_ok_and(|value| value.to_string().len() > MAX_ACTION_RESULT_BYTES)
     {
         return Err(AppError::Validation("an action result is larger than 64 KiB".into()).into());
     }

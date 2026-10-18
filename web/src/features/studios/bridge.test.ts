@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  BridgeDocument,
   MAX_REQUEST_BYTES,
   parseBridgeRequest,
   permissionFor,
@@ -97,5 +98,58 @@ describe("studio bridge requests", () => {
       ok: true,
       result: 1,
     });
+  });
+});
+
+describe("bridge document lifecycle", () => {
+  const call = (id: string) => ({ id });
+
+  test("calls wait for bridge.ready, then go to the document", () => {
+    const frame = new BridgeDocument();
+    expect(frame.offer(call("c1"))).toBe(false);
+    const opened = frame.accept(request(1, "bridge.ready", {}));
+    expect(opened?.lost).toEqual([]);
+    expect(frame.open()).toEqual([call("c1")]);
+    expect(frame.offer(call("c2"))).toBe(true);
+    expect(frame.answer("c2")).toBe(true);
+    expect(frame.answer("c2")).toBe(false);
+  });
+
+  test("a reloaded document restarts its ids and fails unanswered calls", () => {
+    const frame = new BridgeDocument();
+    frame.accept(request(1, "bridge.ready", {}));
+    frame.open();
+    frame.offer(call("c1"));
+    expect(frame.accept(request(5, "storage.list", {}))).not.toBeNull();
+    // The app navigated: its new SDK starts again at id 1.
+    const reopened = frame.accept(request(1, "bridge.ready", {}));
+    expect(reopened?.lost).toEqual(["c1"]);
+    expect(frame.ready).toBe(false);
+    expect(frame.accept(request(2, "storage.list", {}))).not.toBeNull();
+    expect(frame.answer("c1")).toBe(false);
+  });
+
+  test("late completions belong to their own generation", () => {
+    const frame = new BridgeDocument();
+    frame.accept(request(1, "bridge.ready", {}));
+    const sent = frame.generation;
+    frame.accept(request(2, "storage.list", {}));
+    expect(frame.isCurrent(sent)).toBe(true);
+    // The session changed (or the frame reloaded) before the reply came back.
+    frame.reset();
+    expect(frame.isCurrent(sent)).toBe(false);
+  });
+
+  test("a session change drops queued calls and fails delivered ones", () => {
+    const frame = new BridgeDocument();
+    frame.offer(call("queued"));
+    frame.accept(request(1, "bridge.ready", {}));
+    frame.open();
+    frame.offer(call("delivered"));
+    frame.offer(call("later"));
+    expect(frame.reset().sort()).toEqual(["delivered", "later"]);
+    frame.clearQueue();
+    frame.accept(request(1, "bridge.ready", {}));
+    expect(frame.open()).toEqual([]);
   });
 });

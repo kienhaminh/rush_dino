@@ -6,6 +6,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Textarea } from "@/components/ui/textarea";
 import { ErrorNotice } from "../../components/AsyncContent";
 import { MarkdownContent } from "../chat/MarkdownContent";
+import { QuestionForm } from "../chat/QuestionForm";
 import type { Conversation } from "../chat/api";
 import { projectKeys, projectsApi } from "../projects/api";
 import { studioKeys, studiosApi } from "./api";
@@ -58,6 +59,7 @@ export function StudioSessionPanel({
       (message.role === "user" || message.role === "assistant") &&
       message.content.trim(),
   );
+  const questions = conversation?.pendingInputRequests ?? [];
   const submit = () => {
     const message = draft.trim();
     if (message && session && !send.isPending) send.mutate(message);
@@ -108,7 +110,7 @@ export function StudioSessionPanel({
         className="studio-session-messages"
         viewportProps={{ "aria-label": "Session messages" }}
       >
-        {messages.length ? (
+        {messages.length || questions.length ? (
           <ol>
             {messages.map((message) => (
               <li data-role={message.role} key={message.id}>
@@ -122,6 +124,16 @@ export function StudioSessionPanel({
                     {message.content}
                   </p>
                 )}
+              </li>
+            ))}
+            {questions.map((request) => (
+              <li key={request.requestId}>
+                <QuestionForm
+                  conversationKey={studioKeys.conversation(
+                    session!.conversationId,
+                  )}
+                  request={request}
+                />
               </li>
             ))}
           </ol>

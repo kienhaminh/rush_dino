@@ -36,6 +36,18 @@ fn bundle(permissions: Value) -> Value {
     }})
 }
 
+/// Polls as the open page until an action call arrives; returns its id.
+async fn claim(api: &crate::support::signed::Signed, actions: &str) -> String {
+    for _ in 0..400 {
+        let pending = api.get(actions).await;
+        if let Some(call) = pending["calls"].as_array().and_then(|c| c.first()) {
+            return call["id"].as_str().expect("call id").to_owned();
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("the action call never reached the page");
+}
+
 async fn run_turn(h: &ToolHarness, path: &str, body: Value) -> Value {
     let (status, run) = h.api.call(Method::POST, path, Some(body)).await;
     assert_eq!(status, StatusCode::OK, "{run}");
@@ -226,6 +238,76 @@ async fn studio_bridge_reaches_storage_state_actions_and_the_session() {
     assert_eq!(returned["result"], json!({"trackId": 2}));
     evidence
         .push(json!({"case": "action_round_trip", "delivered": delivered, "returned": returned}));
+
+    // Results are capped at 64 KiB and app errors are cut to 2000 characters.
+    let page = {
+        let api = h.api.clone();
+        let actions = actions.clone();
+        tokio::spawn(async move {
+            let id = claim(&api, &actions).await;
+            let (status, _) = api
+                .call(
+                    Method::POST,
+                    &format!("{actions}/{id}"),
+                    Some(json!({"ok": true, "result": "x".repeat(64 * 1024 + 1)})),
+                )
+                .await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "oversized result");
+            let (status, _) = api
+                .call(
+                    Method::POST,
+                    &format!("{actions}/{id}"),
+                    Some(json!({"ok": false, "error": "e".repeat(5_000)})),
+                )
+                .await;
+            assert_eq!(status, StatusCode::NO_CONTENT);
+        })
+    };
+    let call_capped = json!({"tool": "studio_action", "args": {
+        "action": "call", "name": "addTrack", "input": {"name": "Long"}
+    }, "n": 3})
+    .to_string();
+    run_turn(
+        &h,
+        &format!("/api/studios/music/sessions/{conversation}/messages"),
+        json!({"message": call_capped}),
+    )
+    .await;
+    page.await.expect("page");
+    let capped = tool_result(&h, &call_capped);
+    assert!(capped.contains(&"e".repeat(2_000)), "{capped}");
+    assert!(!capped.contains(&"e".repeat(2_001)), "error is cut");
+    evidence.push(json!({"case": "result_limits", "errorChars": capped.matches('e').count()}));
+
+    // A page that closes fails the waiting call at once.
+    let page = {
+        let api = h.api.clone();
+        let actions = actions.clone();
+        tokio::spawn(async move {
+            claim(&api, &actions).await;
+            let (status, _) = api.call(Method::DELETE, &actions, None).await;
+            assert_eq!(status, StatusCode::NO_CONTENT);
+        })
+    };
+    let call_closed = json!({"tool": "studio_action", "args": {
+        "action": "call", "name": "addTrack", "input": {"name": "Gone"}
+    }, "n": 4})
+    .to_string();
+    let started = std::time::Instant::now();
+    run_turn(
+        &h,
+        &format!("/api/studios/music/sessions/{conversation}/messages"),
+        json!({"message": call_closed}),
+    )
+    .await;
+    page.await.expect("page");
+    let closed_page = tool_result(&h, &call_closed);
+    assert!(closed_page.contains("studio_unavailable"), "{closed_page}");
+    assert!(
+        started.elapsed() < Duration::from_secs(30),
+        "no answer timeout"
+    );
+    evidence.push(json!({"case": "page_closed", "result": closed_page}));
 
     // A bound session is admitted in its Project.
     run_turn(

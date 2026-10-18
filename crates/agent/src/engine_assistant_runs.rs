@@ -154,16 +154,13 @@ impl crate::engine::AgentEngine {
             .conversation
             .get_owned_conversation("local", conversation_id)
             .await?;
-        // A Studio session bound to a Project runs in that Project's scope.
-        let studio = conversation.source == crate::studios::STUDIO_SESSION_SOURCE;
-        if (conversation.project_id.is_some() && !studio)
-            || (studio && background)
-            || (conversation.source == "background" && !background)
-            || (background
-                && (conversation.source != "background" || conversation.id != session_id))
-            || (conversation.source == "desktop"
-                && conversation.id != rushdino_common::models::DESKTOP_CONVERSATION_ID)
-        {
+        if !accepts_new_work(
+            &conversation.source,
+            conversation.project_id.is_some(),
+            &conversation.id,
+            session_id,
+            background,
+        ) {
             return Err(rushdino_common::AppError::Validation(
                 "Historical chats are read-only; send work through Main".into(),
             ));
@@ -937,3 +934,25 @@ pub(crate) async fn forward_runtime_events(
         }
     }
 }
+
+/// Whether a conversation takes a new Run. A Studio session bound to a
+/// Project runs in that Project's scope, but never as background work.
+fn accepts_new_work(
+    source: &str,
+    project_bound: bool,
+    conversation_id: &str,
+    session_id: &str,
+    background: bool,
+) -> bool {
+    let studio = source == crate::studios::STUDIO_SESSION_SOURCE;
+    !((project_bound && !studio)
+        || (studio && background)
+        || (source == "background" && !background)
+        || (background && (source != "background" || conversation_id != session_id))
+        || (source == "desktop"
+            && conversation_id != rushdino_common::models::DESKTOP_CONVERSATION_ID))
+}
+
+#[cfg(test)]
+#[path = "engine_assistant_runs_tests.rs"]
+mod tests;

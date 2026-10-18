@@ -128,3 +128,72 @@ export function reply(id: number, outcome: Reply) {
 export function event(name: "action" | "agent.message", data: unknown) {
   return { rushdinoStudio: PROTOCOL, event: name, data };
 }
+
+/**
+ * The bridge state of the document now in the Studio frame. Each document's
+ * SDK opens with `bridge.ready`, which starts a new generation: request ids
+ * restart, and calls the previous document never answered are handed back
+ * so the host can fail them. Work finishing for an older generation must
+ * not reach the new document.
+ */
+export class BridgeDocument<Call extends { id: string } = { id: string }> {
+  generation = 0;
+  ready = false;
+  private lastId = 0;
+  private queued: Call[] = [];
+  private inFlight = new Set<string>();
+
+  /** The request in `value` for this document, starting a new one on `bridge.ready`. */
+  accept(value: unknown): { request: BridgeRequest; lost: string[] } | null {
+    const opening = parseBridgeRequest(value, 0);
+    if (opening?.method === "bridge.ready") {
+      const lost = this.reset();
+      this.lastId = opening.id;
+      return { request: opening, lost };
+    }
+    const request = parseBridgeRequest(value, this.lastId);
+    if (!request) return null;
+    this.lastId = request.id;
+    return { request, lost: [] };
+  }
+
+  /** Forgets the current document; returns the calls it never answered. */
+  reset(): string[] {
+    this.generation += 1;
+    this.lastId = 0;
+    this.ready = false;
+    const lost = [...this.inFlight];
+    this.inFlight.clear();
+    return lost;
+  }
+
+  /** Marks the document ready; returns the calls that waited for it. */
+  open(): Call[] {
+    this.ready = true;
+    return this.queued.splice(0);
+  }
+
+  /** Whether `call` can go to the document now; otherwise it waits. */
+  offer(call: Call): boolean {
+    if (!this.ready) {
+      this.queued.push(call);
+      return false;
+    }
+    this.inFlight.add(call.id);
+    return true;
+  }
+
+  /** Whether `callId` was waiting on this document; it no longer is. */
+  answer(callId: string): boolean {
+    return this.inFlight.delete(callId);
+  }
+
+  /** Drops queued calls, e.g. when the session changes. */
+  clearQueue() {
+    this.queued = [];
+  }
+
+  isCurrent(generation: number) {
+    return generation === this.generation;
+  }
+}

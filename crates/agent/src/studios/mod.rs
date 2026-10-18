@@ -67,6 +67,8 @@ pub struct StudioDetail {
     pub active_revision: Option<i64>,
     pub entry: Option<String>,
     pub approved_permissions: Permissions,
+    /// What the active revision asked for, which the bridge grants it.
+    pub active_permissions: Option<Permissions>,
     /// Studio actions the active revision declares.
     pub actions: Vec<manifest::ActionSpec>,
     pub revisions: Vec<RevisionView>,
@@ -213,7 +215,8 @@ impl StudioStore {
     pub async fn detail(&self, id: &str) -> Result<StudioDetail> {
         validate_id(id)?;
         let row = sqlx::query(
-            "SELECT s.name, s.active_revision, s.approved_permissions_json, a.manifest_json \
+            "SELECT s.name, s.active_revision, s.approved_permissions_json, a.manifest_json, \
+             a.permissions_json \
              FROM studios s \
              LEFT JOIN studio_revisions a ON a.studio_id = s.id AND a.revision = s.active_revision \
              WHERE s.id = ?",
@@ -247,6 +250,10 @@ impl StudioStore {
             approved_permissions: permissions(
                 &row.try_get::<String, _>("approved_permissions_json")?,
             )?,
+            active_permissions: row
+                .try_get::<Option<String>, _>("permissions_json")?
+                .map(|json| permissions(&json))
+                .transpose()?,
             revisions,
         })
     }

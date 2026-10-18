@@ -13,14 +13,20 @@ import { AgentForm } from "./AgentForm";
 import { chatApi, chatKeys } from "./api";
 import type { InputRequest } from "./api";
 
-export function QuestionForm({ request }: { request: InputRequest }) {
+export function QuestionForm({
+  request,
+  conversationKey = chatKeys.conversation,
+}: {
+  request: InputRequest;
+  /** The query to refresh once answered; defaults to Main's conversation. */
+  conversationKey?: readonly unknown[];
+}) {
   const client = useQueryClient();
   const { spec } = request.payload;
   const mutation = useMutation({
     mutationFn: (values?: Record<string, unknown>) =>
       chatApi.answer(request.requestId, values),
-    onSuccess: () =>
-      client.invalidateQueries({ queryKey: chatKeys.conversation }),
+    onSuccess: () => client.invalidateQueries({ queryKey: conversationKey }),
   });
   if ((spec.version ?? 1) !== 1)
     return (

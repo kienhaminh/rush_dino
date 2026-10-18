@@ -81,9 +81,18 @@ agent sửa code thành revision mới.
   thẳng trong scope Project, chưa qua PM/team (xem [tech debt](../tech-debt.md)).
 - **Studio action**: tool `studio_action` (`list`, `call`) chỉ chạy trong Studio
   session. `call` chỉ nhận action có trong manifest đang chạy. Trang đang mở
-  claim lời gọi qua polling mỗi giây; không có trang nào mở trong 10 giây thì
-  agent nhận ngay `studio_unavailable`; app không trả lời trong 60 giây cũng vậy.
-  Frame reload giữa chừng thì host báo lỗi cho lời gọi đang chờ.
+  claim lời gọi qua polling mỗi giây. Trang đóng thì báo server
+  (`DELETE .../actions`) và lời gọi đang chờ nhận ngay `studio_unavailable`;
+  trang mất đi mà không báo (tab bị kill) được coi là đóng sau 75 giây, vì
+  trình duyệt chỉ cho timer của tab nền chạy khoảng mỗi phút. App không trả lời
+  trong 60 giây cũng nhận `studio_unavailable`. Kết quả tối đa 64 KiB, lỗi của
+  app cắt còn 2000 ký tự. Run bị huỷ thì lời gọi của nó bị bỏ.
+- **Vòng đời bridge**: mỗi document trong frame mở bằng `bridge.ready` (id 1),
+  bắt đầu một chuỗi id mới. App tự reload hay điều hướng thì lời gọi document cũ
+  chưa trả lời bị báo lỗi ngay, và phản hồi trễ của document cũ không tới
+  document mới. Frame được key theo revision và session, nên đổi Project là nạp
+  lại app. Action tới trước khi app gọi `actions.handle(name)` được giữ tối đa
+  10 giây. Câu hỏi `request_user_input` của agent hiện ngay trong tab Session.
 - **API bridge** (operator, HMAC): `GET .../storage?revision=n`,
   `GET|PUT .../storage/:key`, `POST .../sessions`, `PUT .../sessions/:c/state`,
   `POST .../sessions/:c/messages`, `GET .../sessions/:c/actions`,
@@ -171,10 +180,10 @@ render cuối do agent chạy ffmpeg trên host qua `sessionTools: ["bash"]`.
 | `ready()` | luôn có | Trả studio, revision, quyền, action, Project đang gắn |
 | `storage.get/set/list` | `storage` | Chỉ trong `data/` của Studio, 8 MiB mỗi Studio |
 | `files.read/write/list` | `projectFiles` | Chưa có (để sau slice 3) |
-| `agent.send(text)` | `agent` | Admit một Run bình thường trong Studio session |
-| `agent.onMessage` | `agent` | Nhận kết quả và tiến trình của session |
+| `agent.send(text)` | `agent` | Admit một Run bình thường trong Studio session; tối đa 8000 ký tự |
+| `agent.onMessage` | `agent` | Nhận các tin trả lời có nội dung của agent (chưa có tiến trình) |
 | `state.publish(summary)` | luôn có | Bản tóm tắt có giới hạn, agent đọc được |
-| `actions.handle(name, fn)` | khai báo trong `actions` | Agent gọi qua tool `studio_action` |
+| `actions.handle(name, fn)` | khai báo trong `actions` | Agent gọi qua tool `studio_action`; kết quả tối đa 64 KiB |
 
 App không gọi được `/api/*`: origin opaque gửi `Origin: null` nên bị Host/Origin
 check từ chối. App cũng không có network ngoài các domain trong allowlist đã duyệt.

@@ -168,6 +168,30 @@ async fn rollback_activates_an_earlier_ready_revision() {
 }
 
 #[tokio::test]
+async fn detail_reports_the_active_revisions_own_permissions() {
+    let (_home, store) = store().await;
+    for network in [&[][..], &["cdn.example.com"][..]] {
+        store
+            .publish(publish(
+                "music",
+                files(&[("studio.json", &manifest(network)), ("index.html", "x")]),
+            ))
+            .await
+            .unwrap();
+    }
+    store
+        .decide("music", 2, Decision::Approve, "operator")
+        .await
+        .unwrap();
+    let active = store.detail("music").await.unwrap().active_permissions;
+    assert_eq!(active.unwrap().network, ["cdn.example.com"]);
+    store.activate("music", 1).await.unwrap();
+    let detail = store.detail("music").await.unwrap();
+    assert!(detail.active_permissions.unwrap().network.is_empty());
+    assert_eq!(detail.approved_permissions.network, ["cdn.example.com"]);
+}
+
+#[tokio::test]
 async fn invalid_bundles_are_refused_without_a_revision() {
     let (home, store) = store().await;
     for bundle in [

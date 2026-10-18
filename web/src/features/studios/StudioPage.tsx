@@ -132,13 +132,9 @@ function RevisionList({ studio }: { studio: StudioDetail }) {
             ) : null}
             {revision.permissions.storage || revision.permissions.agent ? (
               <p className="text-xs text-muted-foreground">
-                Bridge:{" "}
-                {[
-                  revision.permissions.storage ? "storage" : null,
-                  revision.permissions.agent ? "agent" : null,
-                ]
-                  .filter(Boolean)
-                  .join(", ")}
+                {requestedBridge(revision, { network: [] })
+                  .map((permission) => bridgeLabel[permission])
+                  .join(" · ")}
               </p>
             ) : null}
             {revision.status === "ready" && !revision.active ? (
@@ -202,7 +198,10 @@ function DeleteStudio({
         </div>
       }
     >
-      <p>This removes every revision and its files. removed too.</p>
+      <p>
+        This removes every revision, its files and the studio's stored data. Its
+        session chats stay in history.
+      </p>
       <ErrorNotice error={remove.error} />
     </Modal>
   );
@@ -217,9 +216,7 @@ function StudioView({ studio }: { studio: StudioDetail }) {
     (revision) => revision.status === "awaiting_approval",
   );
   const active = studio.activeRevision;
-  const activePermissions = studio.revisions.find(
-    (revision) => revision.revision === active,
-  )?.permissions ?? { network: [] };
+  const activePermissions = studio.activePermissions ?? { network: [] };
   const session = useQuery({
     queryKey: studioKeys.session(studio.id, projectId),
     queryFn: () => studiosApi.openSession(studio.id, projectId),
@@ -271,10 +268,16 @@ function StudioView({ studio }: { studio: StudioDetail }) {
       </header>
       {pending ? <ApprovalBanner revision={pending} studio={studio} /> : null}
       <div className="studio-body">
-        {active && studio.entry ? (
+        {active && studio.entry && session.isPending ? (
+          <div className="studio-frame studio-frame-empty">
+            <p>Opening the studio session…</p>
+          </div>
+        ) : active && studio.entry ? (
+          // One document per revision and session: switching Project
+          // reloads the app so it starts a fresh bridge.
           <iframe
             className="studio-frame"
-            key={active}
+            key={`${active}:${conversationId ?? ""}`}
             ref={frame}
             sandbox="allow-scripts"
             src={studioFrameSource(studio.id, active, studio.entry)}

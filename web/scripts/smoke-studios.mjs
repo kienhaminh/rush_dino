@@ -241,6 +241,47 @@ export async function smokeStudios({
   await screenshot("studio-bridge-session");
   pass("agent.send runs in the Studio session and replies reach the app");
 
+  // A question an agent asks in the session is answered right there.
+  await input(
+    'textarea[aria-label="Message the studio session"]',
+    "web-smoke-question in the studio",
+  );
+  await click("Send");
+  await wait(
+    `document.querySelector('.studio-session-messages')?.innerText.includes('Which smoke option?')`,
+    "agent question shows in the Studio session",
+    30000,
+  );
+  await screenshot("studio-bridge-question");
+  await click("Cancel");
+  await wait(
+    `!document.querySelector('.studio-session-messages')?.innerText.includes('Which smoke option?')`,
+    "answered question leaves the session",
+    30000,
+  );
+  pass("Questions from a Studio session's agents are answered in its panel");
+
+  // The app reloads itself: its new document restarts the bridge and the
+  // next agent action reaches it.
+  await inFrame("location.reload()");
+  await waitLog((entry) => entry.published, "bridge restarts after reload");
+  await input(
+    'textarea[aria-label="Message the studio session"]',
+    "web-smoke-studio-action after reload",
+  );
+  await click("Send");
+  await waitLog(
+    (entry) => entry.action === "addNote",
+    "action reaches the reloaded app",
+    30000,
+  );
+  await wait(
+    `document.body.innerText.includes('2 handled')`,
+    "the reloaded app answered",
+    30000,
+  );
+  pass("A reloaded Studio restarts its bridge and keeps serving actions");
+
   const sessions = await post(`/api/studios/${STUDIO}/sessions`, {});
   const conversation = await api(
     `/api/conversations/${encodeURIComponent(sessions.body.conversationId)}`,

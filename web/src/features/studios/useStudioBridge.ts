@@ -9,8 +9,8 @@ import type {
   StudioSession,
 } from "./api";
 import {
+  BridgeDocument,
   event,
-  parseBridgeRequest,
   permissionFor,
   reply,
   storageKeyProblem,
@@ -18,6 +18,7 @@ import {
 } from "./bridge";
 
 const ACTION_POLL_MS = 1000;
+const RELOADED = "The Studio reloaded before it answered.";
 
 type Options = {
   frame: RefObject<HTMLIFrameElement | null>;
@@ -35,10 +36,22 @@ function postTo(frame: RefObject<HTMLIFrameElement | null>, message: unknown) {
   frame.current?.contentWindow?.postMessage(message, "*");
 }
 
+function failCalls(studioId: string, conversationId: string, ids: string[]) {
+  for (const callId of ids)
+    void studiosApi
+      .resolveAction(studioId, conversationId, callId, {
+        ok: false,
+        error: RELOADED,
+      })
+      .catch(() => {});
+}
+
 /**
  * Hosts the bridge for one mounted Studio frame: validates the frame's
  * requests, relays them to the server with the frame's revision, delivers
- * agent action calls and forwards the session's new agent messages.
+ * agent action calls and forwards the session's new agent messages. The
+ * frame is keyed by revision and session, so each document belongs to one
+ * session; `BridgeDocument` tracks which document is current.
  */
 export function useStudioBridge({
   frame,
@@ -49,10 +62,7 @@ export function useStudioBridge({
   messages,
 }: Options): BridgeActivity {
   const conversationId = session?.conversationId ?? null;
-  const lastId = useRef(0);
-  const ready = useRef(false);
-  const queued = useRef<StudioActionCall[]>([]);
-  const inFlight = useRef(new Set<string>());
+  const [frameDoc] = useState(() => new BridgeDocument<StudioActionCall>());
   const seenMessages = useRef<Set<string> | null>(null);
   const [activity, setActivity] = useState<BridgeActivity>({
     actions: 0,
@@ -66,37 +76,27 @@ export function useStudioBridge({
 
   const deliver = useCallback(
     (call: StudioActionCall) => {
-      inFlight.current.add(call.id);
-      post(
-        event("action", {
-          callId: call.id,
-          name: call.name,
-          input: call.input,
-        }),
-      );
+      if (frameDoc.offer(call))
+        post(
+          event("action", {
+            callId: call.id,
+            name: call.name,
+            input: call.input,
+          }),
+        );
     },
-    [post],
+    [frameDoc, post],
   );
 
   useEffect(() => {
-    lastId.current = 0;
-    ready.current = false;
-    queued.current = [];
     seenMessages.current = null;
-    const pending = inFlight.current;
     return () => {
-      // A reloaded frame never answers; tell the waiting agent now.
-      if (conversationId)
-        for (const callId of pending)
-          void studiosApi
-            .resolveAction(studio.id, conversationId, callId, {
-              ok: false,
-              error: "The Studio reloaded before it answered.",
-            })
-            .catch(() => {});
-      pending.clear();
+      // Late answers from this session's document must not reach the next.
+      const lost = frameDoc.reset();
+      frameDoc.clearQueue();
+      if (conversationId) failCalls(studio.id, conversationId, lost);
     };
-  }, [conversationId, revision, studio.id]);
+  }, [conversationId, frameDoc, revision, studio.id]);
 
   const handle = useCallback(
     async (request: BridgeRequest): Promise<unknown> => {
@@ -109,8 +109,7 @@ export function useStudioBridge({
       }
       switch (request.method) {
         case "bridge.ready":
-          ready.current = true;
-          for (const call of queued.current.splice(0)) deliver(call);
+          for (const call of frameDoc.open()) deliver(call);
           return {
             studio: studio.id,
             revision,
@@ -154,7 +153,7 @@ export function useStudioBridge({
         }
         case "actions.result": {
           const { callId, ok, result, error } = request.params;
-          if (!conversationId || !inFlight.current.delete(callId))
+          if (!conversationId || !frameDoc.answer(callId))
             throw new Error(`No action call ${callId} is waiting.`);
           await studiosApi.resolveAction(
             studio.id,
@@ -173,6 +172,7 @@ export function useStudioBridge({
     [
       conversationId,
       deliver,
+      frameDoc,
       permissions,
       revision,
       session?.projectId,
@@ -187,21 +187,26 @@ export function useStudioBridge({
         message.origin !== "null"
       )
         return;
-      const request = parseBridgeRequest(message.data, lastId.current);
-      if (!request) return;
-      lastId.current = request.id;
+      const accepted = frameDoc.accept(message.data);
+      if (!accepted) return;
+      const { request, lost } = accepted;
+      if (conversationId) failCalls(studio.id, conversationId, lost);
+      const generation = frameDoc.generation;
+      const finish = (outcome: Parameters<typeof reply>[1]) => {
+        if (frameDoc.isCurrent(generation)) post(reply(request.id, outcome));
+      };
       handle(request).then(
-        (result) => post(reply(request.id, { ok: true, result })),
+        (result) => finish({ ok: true, result }),
         (error: unknown) => {
           const text = error instanceof Error ? error.message : String(error);
           setActivity((current) => ({ ...current, error: text }));
-          post(reply(request.id, { ok: false, error: text }));
+          finish({ ok: false, error: text });
         },
       );
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [frame, handle, post]);
+  }, [conversationId, frameDoc, frame, handle, post, studio.id]);
 
   useEffect(() => {
     if (!conversationId) return;
@@ -214,9 +219,7 @@ export function useStudioBridge({
           conversationId,
           controller.signal,
         );
-        for (const call of calls)
-          if (ready.current) deliver(call);
-          else queued.current.push(call);
+        if (!controller.signal.aborted) for (const call of calls) deliver(call);
       } catch {
         // The next poll retries; the server times out unanswered calls.
       }
@@ -227,6 +230,8 @@ export function useStudioBridge({
     return () => {
       controller.abort();
       window.clearTimeout(timer);
+      // Agents waiting on this page learn at once that it is gone.
+      void studiosApi.closeActions(studio.id, conversationId).catch(() => {});
     };
   }, [conversationId, deliver, studio.id]);
 
@@ -241,7 +246,7 @@ export function useStudioBridge({
       seenMessages.current.add(message.id);
       if (
         permissions.agent &&
-        ready.current &&
+        frameDoc.ready &&
         message.role === "assistant" &&
         message.content.trim()
       )
@@ -254,7 +259,7 @@ export function useStudioBridge({
           }),
         );
     }
-  }, [messages, permissions.agent, post]);
+  }, [frameDoc, messages, permissions.agent, post]);
 
   return activity;
 }
