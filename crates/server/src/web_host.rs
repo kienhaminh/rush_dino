@@ -272,9 +272,20 @@ fn check(state: &WebHost, request: &mut Request) -> Option<Response> {
 /// A Studio file through the frame route or the operator's file route.
 fn is_studio_file(path: &str) -> bool {
     path.starts_with(STUDIO_FRAME_PREFIX)
-        || path
-            .strip_prefix("/api/studios/")
-            .is_some_and(|rest| rest.contains("/files/"))
+        || path.strip_prefix("/api/studios/").is_some_and(|rest| {
+            let mut segments = rest.splitn(5, '/');
+            matches!(
+                (
+                    segments.next(),
+                    segments.next(),
+                    segments.next(),
+                    segments.next(),
+                    segments.next(),
+                ),
+                (Some(id), Some("revisions"), Some(n), Some("files"), Some(_))
+                    if !id.is_empty() && !n.is_empty()
+            )
+        })
 }
 
 fn is_panel_asset(path: &str) -> bool {

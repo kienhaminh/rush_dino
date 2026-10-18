@@ -238,6 +238,15 @@ async fn invalid_bundles_are_refused_without_a_revision() {
             ]),
             "Lib and lib differ only in letter case",
         ),
+        (
+            files(&[
+                ("studio.json", &manifest(&[])),
+                ("index.html", "x"),
+                ("lib", "a"),
+                ("lib/b.js", "b"),
+            ]),
+            "lib is both a file and a directory",
+        ),
         (too_many, "at most 200 files"),
         (oversized_file, "big.js is larger than"),
         (oversized_bundle, "bundle may hold at most"),
@@ -307,38 +316,6 @@ async fn delete_removes_rows_and_files() {
 }
 
 #[tokio::test]
-async fn approving_an_older_revision_keeps_the_newer_active_one() {
-    let (_home, store) = store().await;
-    store
-        .publish(publish(
-            "music",
-            files(&[("studio.json", &manifest(&[])), ("index.html", "v1")]),
-        ))
-        .await
-        .unwrap();
-    store
-        .publish(publish(
-            "music",
-            files(&[("studio.json", &manifest(&["cdn.jsdelivr.net"]))]),
-        ))
-        .await
-        .unwrap();
-    let mut back = publish("music", files(&[("studio.json", &manifest(&[]))]));
-    back.files.insert("index.html".into(), "v3".into());
-    assert!(store.publish(back).await.unwrap().active);
-
-    let approved = store
-        .decide("music", 2, Decision::Approve, "operator")
-        .await
-        .unwrap();
-    assert_eq!(approved.status, "ready");
-    assert!(!approved.active, "revision 3 is newer and stays live");
-    let detail = store.detail("music").await.unwrap();
-    assert_eq!(detail.active_revision, Some(3));
-    assert_eq!(detail.approved_permissions.network, ["cdn.jsdelivr.net"]);
-}
-
-#[tokio::test]
 async fn detail_keeps_pending_and_active_revisions_beyond_the_window() {
     let (_home, store) = store().await;
     store
@@ -355,12 +332,14 @@ async fn detail_keeps_pending_and_active_revisions_beyond_the_window() {
         ))
         .await
         .unwrap();
+    // Code changes on top of a pending revision keep waiting too.
     for n in 0..LISTED_REVISIONS {
-        let mut code = publish("music", files(&[("index.html", &n.to_string())]));
-        code.files.insert("studio.json".into(), manifest(&[]));
-        store.publish(code).await.unwrap();
+        let pending = store
+            .publish(publish("music", files(&[("index.html", &n.to_string())])))
+            .await
+            .unwrap();
+        assert_eq!(pending.status, "awaiting_approval");
     }
-    store.activate("music", 1).await.unwrap();
 
     let revisions: Vec<i64> = store
         .detail("music")
@@ -370,9 +349,8 @@ async fn detail_keeps_pending_and_active_revisions_beyond_the_window() {
         .iter()
         .map(|revision| revision.revision)
         .collect();
-    let latest = LISTED_REVISIONS + 2;
     assert_eq!(revisions.len() as i64, LISTED_REVISIONS + 2);
-    assert_eq!(revisions[0], latest);
+    assert_eq!(revisions[0], LISTED_REVISIONS + 2);
     assert_eq!(&revisions[revisions.len() - 2..], [2, 1]);
 }
 
@@ -480,4 +458,71 @@ async fn approving_supersedes_older_revisions_awaiting_approval() {
         .revisions
         .iter()
         .all(|revision| revision.status != "awaiting_approval"));
+}
+
+#[tokio::test]
+async fn delete_cleanup_never_removes_files_of_a_live_studio() {
+    let (home, store) = store().await;
+    store
+        .publish(publish(
+            "music",
+            files(&[("studio.json", &manifest(&[])), ("index.html", "v1")]),
+        ))
+        .await
+        .unwrap();
+    let studios = home.path().join("studios");
+    // A later delete moved the files aside and rolled back; an earlier
+    // delete's cleanup then runs.
+    std::fs::rename(studios.join("music"), studios.join(".deleted-music")).unwrap();
+    store.recover_deleted("music").await.unwrap();
+    assert_eq!(
+        store.bundle("music", None).await.unwrap().files["index.html"],
+        b"v1"
+    );
+
+    // Readers through `bundle` restore files too.
+    std::fs::rename(studios.join("music"), studios.join(".deleted-music")).unwrap();
+    assert_eq!(store.bundle("music", None).await.unwrap().revision, 1);
+
+    // A delete that finds an earlier delete's files aside still removes all.
+    std::fs::create_dir_all(studios.join(".deleted-music/revisions/9")).unwrap();
+    store.delete("music").await.unwrap();
+    assert_eq!(std::fs::read_dir(&studios).unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn a_ready_revision_supersedes_older_pending_ones() {
+    let (_home, store) = store().await;
+    store
+        .publish(publish(
+            "music",
+            files(&[("studio.json", &manifest(&[])), ("index.html", "v1")]),
+        ))
+        .await
+        .unwrap();
+    store
+        .publish(publish(
+            "music",
+            files(&[("studio.json", &manifest(&["cdn.jsdelivr.net"]))]),
+        ))
+        .await
+        .unwrap();
+    let narrowed = store
+        .publish(publish("music", files(&[("studio.json", &manifest(&[]))])))
+        .await
+        .unwrap();
+    assert!(narrowed.active);
+    let detail = store.detail("music").await.unwrap();
+    let pending = detail.revisions.iter().find(|r| r.revision == 2).unwrap();
+    assert_eq!(pending.status, "rejected");
+    assert_eq!(pending.decided_by.as_deref(), Some("agent:main"));
+}
+
+#[tokio::test]
+async fn listing_settles_files_left_aside_by_any_delete() {
+    let (home, store) = store().await;
+    let studios = home.path().join("studios");
+    std::fs::create_dir_all(studios.join(".deleted-gone/revisions/1")).unwrap();
+    assert!(store.list().await.unwrap().is_empty());
+    assert!(!studios.join(".deleted-gone").exists());
 }

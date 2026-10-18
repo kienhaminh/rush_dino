@@ -206,6 +206,26 @@ impl StudioStore {
         Ok(())
     }
 
+    /// Settles every Studio a delete left aside, e.g. after a crash. Failures
+    /// are logged: the files only cost disk until the next attempt.
+    async fn recover_all_deleted(&self) {
+        let Ok(entries) = std::fs::read_dir(self.home.join("studios")) else {
+            return;
+        };
+        let ids: Vec<String> = entries
+            .filter_map(|entry| entry.ok())
+            .filter_map(|entry| {
+                let name = entry.file_name().into_string().ok()?;
+                name.strip_prefix(".deleted-").map(str::to_owned)
+            })
+            .collect();
+        for id in ids {
+            if let Err(error) = self.recover_deleted(&id).await {
+                tracing::warn!(studio = id, %error, "Studio files stay aside after delete");
+            }
+        }
+    }
+
     fn revision_dir(&self, id: &str, revision: i64) -> PathBuf {
         self.studio_dir(id)
             .join("revisions")
@@ -213,6 +233,7 @@ impl StudioStore {
     }
 
     pub async fn list(&self) -> Result<Vec<StudioSummary>> {
+        self.recover_all_deleted().await;
         let rows = sqlx::query(
             "SELECT s.id, s.name, s.active_revision, s.updated_at, a.manifest_json, \
                     (SELECT MAX(revision) FROM studio_revisions WHERE studio_id = s.id) AS latest, \
@@ -295,7 +316,8 @@ impl StudioStore {
     }
 
     /// Writes a new revision. It becomes active at once unless it asks for
-    /// permissions the operator has not approved.
+    /// permissions the operator has not approved; once active, it rejects
+    /// older revisions still awaiting approval.
     pub async fn publish(&self, request: Publish<'_>) -> Result<RevisionView> {
         let id = request.studio;
         validate_id(id)?;
@@ -384,15 +406,28 @@ impl StudioStore {
         .bind(id)
         .execute(&mut *tx)
         .await?;
+        if ready {
+            // A ready revision supersedes older ones still awaiting approval.
+            sqlx::query(
+                "UPDATE studio_revisions SET status = 'rejected', decided_by = ?, decided_at = ? \
+                 WHERE studio_id = ? AND revision < ? AND status = 'awaiting_approval'",
+            )
+            .bind(request.author)
+            .bind(&at)
+            .bind(id)
+            .bind(revision)
+            .execute(&mut *tx)
+            .await?;
+        }
         write_bundle(&self.revision_dir(id, revision), &files).await?;
         tx.commit().await?;
         self.revision(id, revision).await
     }
 
     /// The operator's decision on a revision awaiting approval. Approving adds
-    /// its permissions to the approved set, activates it unless a newer
-    /// revision is already active, and rejects older revisions still awaiting
-    /// approval, which it supersedes.
+    /// its permissions to the approved set, activates it and rejects older
+    /// revisions still awaiting approval. A revision awaiting approval is
+    /// always newer than the active one: a newer ready revision rejects it.
     pub async fn decide(
         &self,
         id: &str,
@@ -449,19 +484,13 @@ impl StudioStore {
                 .union(&permissions(
                     &row.try_get::<String, _>("permissions_json")?,
                 )?);
-            let activate = row
-                .try_get::<Option<i64>, _>("active_revision")?
-                .is_none_or(|active| active < revision);
             let name = Manifest::parse(&row.try_get::<String, _>("manifest_json")?)?.name;
             sqlx::query(
                 "UPDATE studios SET approved_permissions_json = ?, \
-                 active_revision = CASE WHEN ? THEN ? ELSE active_revision END, \
-                 name = CASE WHEN ? THEN ? ELSE name END, updated_at = ? WHERE id = ?",
+                 active_revision = ?, name = ?, updated_at = ? WHERE id = ?",
             )
             .bind(serde_json::to_string(&approved).map_err(|e| AppError::Agent(e.to_string()))?)
-            .bind(activate)
             .bind(revision)
-            .bind(activate)
             .bind(name)
             .bind(&at)
             .bind(id)
@@ -571,14 +600,17 @@ impl StudioStore {
         if deleted == 0 {
             return Err(not_found(id));
         }
-        self.settle_deleted(id, true).await?;
+        // An earlier delete of this id may have left its files aside.
+        let row_existed = true;
+        self.settle_deleted(id, row_existed).await?;
         let dir = self.studio_dir(id);
         let aside = self.deleted_dir(id);
         if dir.exists() {
             tokio::fs::rename(&dir, &aside).await?;
         }
         tx.commit().await?;
-        if let Err(error) = self.settle_deleted(id, false).await {
+        // Under a fresh lock: the id may already belong to a new Studio.
+        if let Err(error) = self.recover_deleted(id).await {
             tracing::warn!(studio = id, %error, "Studio files stay aside after delete");
         }
         Ok(())
@@ -604,18 +636,23 @@ fn validate_bundle(files: &BTreeMap<String, Vec<u8>>) -> Result<Manifest> {
             "{path} is larger than {MAX_FILE_BYTES} bytes"
         )));
     }
-    // Paths and their directories are unique ignoring letter case.
-    let mut folded: BTreeMap<String, &str> = BTreeMap::new();
+    // Paths and their directories are unique ignoring letter case, and no
+    // path is both a file and a directory.
+    let mut folded: BTreeMap<String, (&str, bool)> = BTreeMap::new();
     for path in files.keys() {
-        let prefixes = path
-            .match_indices('/')
-            .map(|(end, _)| &path[..end])
-            .chain([path.as_str()]);
-        for prefix in prefixes {
-            let other = *folded.entry(prefix.to_lowercase()).or_insert(prefix);
+        let directories = path.match_indices('/').map(|(end, _)| (&path[..end], true));
+        for (prefix, is_dir) in directories.chain([(path.as_str(), false)]) {
+            let (other, other_is_dir) = *folded
+                .entry(prefix.to_lowercase())
+                .or_insert((prefix, is_dir));
             if other != prefix {
                 return Err(AppError::Validation(format!(
                     "{other} and {prefix} differ only in letter case"
+                )));
+            }
+            if other_is_dir != is_dir {
+                return Err(AppError::Validation(format!(
+                    "{prefix} is both a file and a directory"
                 )));
             }
         }
