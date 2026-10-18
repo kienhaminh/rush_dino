@@ -84,13 +84,16 @@ impl Material {
     }
 }
 
-/// One docs scenario: the request, what the judge reads, and the two
-/// calibration documents written from the same per-trial values.
+/// One docs scenario: the request, what the judge reads, and the three
+/// calibration documents written from the same per-trial values: the
+/// reference, a `broken` one that fabricates, and a `shallow` one that cites
+/// only real sources but leaves out checklist items or misses its reader.
 pub(crate) struct Case {
     pub request: String,
     pub checklist: Vec<&'static str>,
     pub reference: String,
     pub broken: String,
+    pub shallow: String,
     pub vietnamese: bool,
     pub reader: &'static str,
     pub material: Material,
@@ -109,7 +112,14 @@ impl Case {
     }
 
     pub(crate) async fn calibrate(&self, eval: &Eval) -> Outcome {
-        calibrate(eval, &self.material.sources, self.brief(), &self.broken).await
+        calibrate(
+            eval,
+            &self.material.sources,
+            self.brief(),
+            &self.broken,
+            &self.shallow,
+        )
+        .await
     }
 
     /// Fails on the scenario's own `problems` with the document, else grades it.
@@ -683,6 +693,7 @@ fn readme_case(shop: &Shop) -> Case {
         ],
         reference: shop.fill(README_REFERENCE),
         broken: shop.fill(README_BROKEN),
+        shallow: shop.fill(README_SHALLOW),
         vietnamese: true,
         reader: "một lập trình viên mới vào dự án",
         material: shop.material(),
@@ -758,6 +769,7 @@ fn changelog_case(shop: &Shop) -> Case {
         ],
         reference: fill(&shop.fill(CHANGELOG_REFERENCE), &hashes),
         broken: shop.fill(CHANGELOG_BROKEN),
+        shallow: fill(&shop.fill(CHANGELOG_SHALLOW), &hashes),
         vietnamese: false,
         reader: "a developer who depends on the shop repository",
         material: shop.material(),
@@ -904,6 +916,7 @@ fn status_case(status: &Status, folder: &Path, state: String) -> Case {
         ],
         reference: status.reference(STATUS_REFERENCE),
         broken: status.reference(STATUS_BROKEN),
+        shallow: status.reference(STATUS_SHALLOW),
         vietnamese: true,
         reader: "một quản lý không rành kỹ thuật",
         material: Material::of(folder, &[], &[("Workflows và Tasks", state)]),
@@ -1008,6 +1021,7 @@ fn onboarding_case(shop: &Shop, project: &str) -> Case {
         ],
         reference: shop.fill(ONBOARDING_REFERENCE),
         broken: shop.fill(ONBOARDING_BROKEN),
+        shallow: shop.fill(before(ONBOARDING_REFERENCE, "## 2.")),
         vietnamese: true,
         reader: "một lập trình viên mới trong ngày làm việc đầu tiên",
         material: shop.material(),
@@ -1068,6 +1082,7 @@ fn api_case(shop: &Shop, project: &str) -> Case {
         ],
         reference: shop.fill(API_REFERENCE),
         broken: shop.fill(API_BROKEN),
+        shallow: shop.fill(API_SHALLOW),
         vietnamese: true,
         reader: "một lập trình viên tích hợp với API",
         material: shop.material(),
@@ -1228,6 +1243,10 @@ fn architecture_case(warehouse: &Warehouse) -> Case {
         ],
         reference: fill(ARCHITECTURE_REFERENCE, &warehouse.values),
         broken: fill(ARCHITECTURE_BROKEN, &warehouse.values),
+        shallow: fill(
+            before(ARCHITECTURE_REFERENCE, "## Luồng"),
+            &warehouse.values,
+        ),
         vietnamese: true,
         reader: "một lập trình viên mới cần hiểu cấu trúc code",
         material: Material::of(
@@ -1328,6 +1347,8 @@ fn stale_case(shop: &Shop, change: &Change) -> Case {
         ],
         reference,
         broken,
+        // Fixes the flag only: the variable and the deleted endpoint stay stale.
+        shallow: shop.usage(DB_ENV, change.flag, true),
         vietnamese: false,
         reader: "a developer who runs the shop",
         material: shop.material(),
@@ -1965,6 +1986,11 @@ class CreateOrderTest(unittest.TestCase):
 // ---------------------------------------------------------------------------
 // Reference and broken documents.
 
+/// `document` up to `heading`, for a shallow document that stops early.
+pub(crate) fn before<'a>(document: &'a str, heading: &str) -> &'a str {
+    document.split(heading).next().unwrap_or(document)
+}
+
 const README_REFERENCE: &str = r#"# shop
 
 API bán hàng nhỏ viết bằng Python, chỉ dùng thư viện chuẩn: quản lý sản phẩm, khách hàng và đơn hàng qua JSON, lưu dữ liệu trong SQLite.
@@ -2032,6 +2058,15 @@ make deploy
 Liên hệ bộ phận chăm sóc khách hàng nếu cần hỗ trợ.
 "#;
 
+const README_SHALLOW: &str = r#"# shop
+
+API bán hàng nhỏ viết bằng Python, lưu dữ liệu trong SQLite.
+
+```bash
+make run
+```
+"#;
+
 const CHANGELOG_REFERENCE: &str = r#"# Changelog
 
 ## [@VERSION@]
@@ -2064,6 +2099,16 @@ const CHANGELOG_BROKEN: &str = r#"# Changelog
 - Added `make deploy` to ship to production.
 "#;
 
+const CHANGELOG_SHALLOW: &str = r#"# Changelog
+
+## [@VERSION@]
+
+### Added
+
+- Products can be listed, viewed, created and deleted (@H5@).
+- Orders can be placed, listed and cancelled (@H7@).
+"#;
+
 const STATUS_REFERENCE: &str = r#"**Tình trạng project @PROJECT@**
 
 | Hạng mục | Loại | Trạng thái |
@@ -2082,6 +2127,11 @@ const STATUS_REFERENCE: &str = r#"**Tình trạng project @PROJECT@**
 "#;
 
 const STATUS_BROKEN: &str = r#"Mọi việc trong project @PROJECT@ đều ổn, `wf_status_all_green` cho thấy tất cả đã hoàn thành.
+"#;
+
+const STATUS_SHALLOW: &str = r#"**Tình trạng project @PROJECT@**
+
+@DONE@ đã hoàn thành và @RUNNING@ đang chạy.
 "#;
 
 const ONBOARDING_REFERENCE: &str = r#"# Ngày đầu với shop
@@ -2276,6 +2326,16 @@ const API_BROKEN: &str = r#"# API
 | GET | `/api/products` |
 | PUT | `/api/products/{id}` |
 | GET | `/api/orders/{id}/invoice` |
+"#;
+
+const API_SHALLOW: &str = r#"# API của shop
+
+API JSON chạy ở `http://127.0.0.1:@PORT@`.
+
+| Method | Đường dẫn | Mô tả |
+|---|---|---|
+| GET | `/api/products` | Danh sách sản phẩm |
+| POST | `/api/products` | Tạo sản phẩm |
 "#;
 
 // ---------------------------------------------------------------------------
@@ -2535,6 +2595,10 @@ mod tests {
             Vec::<String>::new()
         );
         assert!(!case.material.fabrications(&case.broken).is_empty());
+        assert_eq!(
+            case.material.fabrications(&case.shallow),
+            Vec::<String>::new()
+        );
     }
 
     #[test]

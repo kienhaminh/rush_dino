@@ -388,14 +388,22 @@ pub fn calibrating() -> bool {
     std::env::var("RUSHDINO_EVAL_CALIBRATE").is_ok_and(|v| v == "1")
 }
 
-/// Calibration for one docs scenario: the reference must pass both checks and
-/// `broken` must fail one of them.
-pub async fn calibrate(eval: &Eval, sources: &Sources, brief: Brief<'_>, broken: &str) -> Outcome {
+/// Calibration for one docs scenario: the reference must pass both checks,
+/// `broken` must fail one of them, and `shallow`, which cites only real
+/// sources but leaves out checklist items or misses its reader, must pass
+/// the claims check and fail the judge.
+pub async fn calibrate(
+    eval: &Eval,
+    sources: &Sources,
+    brief: Brief<'_>,
+    broken: &str,
+    shallow: &str,
+) -> Outcome {
     let Some(judge) = &eval.judge else {
         return Outcome::harness_failure("no Claude API key profile for the judge".to_owned());
     };
     let mut results = Vec::new();
-    for document in [brief.reference, broken] {
+    for document in [brief.reference, broken, shallow] {
         let fabricated = sources.fabrications(document);
         if !fabricated.is_empty() {
             results.push(Some(format!("fabricated: {}", fabricated.join(", "))));
@@ -406,11 +414,17 @@ pub async fn calibrate(eval: &Eval, sources: &Sources, brief: Brief<'_>, broken:
             Err(error) => return Outcome::harness_failure(error),
         }
     }
-    let passed = results[0].is_none() && results[1].is_some();
+    let judged = results[2]
+        .as_deref()
+        .is_some_and(|r| !r.starts_with("fabricated"));
+    let passed = results[0].is_none() && results[1].is_some() && judged;
     Outcome::of(
         Vec::new(),
         passed,
-        format!("reference: {:?}; broken: {:?}", results[0], results[1]),
+        format!(
+            "reference: {:?}; broken: {:?}; shallow: {:?}",
+            results[0], results[1], results[2]
+        ),
     )
 }
 

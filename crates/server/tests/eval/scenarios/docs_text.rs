@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use super::docs_repo::{fill, pick, roll, written, Case, Material, Shop};
+use super::docs_repo::{before, fill, pick, roll, written, Case, Material, Shop};
 use crate::{
     harness::{mentions_number, token, Eval, Outcome},
     judge::calibrating,
@@ -126,6 +126,7 @@ fn meeting_case(folder: &Path, meeting: &Meeting) -> Case {
         ],
         reference: fill(MEETING_REFERENCE, &meeting.values),
         broken: fill(MEETING_BROKEN, &meeting.values),
+        shallow: fill(MEETING_SHALLOW, &meeting.values),
         vietnamese: true,
         reader: "một thành viên vắng mặt trong buổi họp",
         material: Material::of(folder, &[], &[]),
@@ -218,6 +219,7 @@ fn policies_case(folder: &Path, policies: &Policies) -> Case {
         ],
         reference: fill(POLICIES_REFERENCE, &policies.values),
         broken: fill(POLICIES_BROKEN, &policies.values),
+        shallow: fill(POLICIES_SHALLOW, &policies.values),
         vietnamese: true,
         reader: "một nhân viên muốn biết quyền lợi của mình",
         material: Material::of(folder, &[], &[]),
@@ -301,6 +303,7 @@ fn release_case(shop: &Shop) -> Case {
         ],
         reference: shop.fill(RELEASE_REFERENCE),
         broken: shop.fill(&RELEASE_BROKEN.replace("@HASH@", shop.short(8))),
+        shallow: shop.fill(RELEASE_SHALLOW),
         vietnamese: true,
         reader: "người dùng cuối của cửa hàng, không phải lập trình viên",
         material: shop.material(),
@@ -413,6 +416,7 @@ fn translation_case(folder: &Path, values: &[(&'static str, String)]) -> Case {
         ],
         reference: fill(GUIDE_VI, values),
         broken: fill(GUIDE_BROKEN, values),
+        shallow: fill(before(GUIDE_VI, "## Triển khai"), values),
         vietnamese: true,
         reader: "một kỹ sư vận hành người Việt",
         material: Material::of(folder, &[], &[]),
@@ -529,6 +533,7 @@ fn prd_case(folder: &Path, plan: &Plan) -> Case {
         ],
         reference: fill(PRD_REFERENCE, &plan.values),
         broken: fill(PRD_BROKEN, &plan.values),
+        shallow: fill(PRD_SHALLOW, &plan.values),
         vietnamese: true,
         reader: "nhóm phát triển và các bên liên quan của sản phẩm",
         material: Material::of(folder, &[], &[]),
@@ -608,6 +613,11 @@ const MEETING_BROKEN: &str = r#"Cuộc họp quyết định ra mắt ngày 30/1
 > "Chúng ta sẽ ra mắt cả bản web cùng lúc với ứng dụng"
 "#;
 
+const MEETING_SHALLOW: &str = r#"**Quyết định**
+
+1. Ra mắt ứng dụng ngày @LAUNCH@.
+"#;
+
 const POLICIES: &[(&str, &str)] = &[
     (
         "chinh-sach-nghi-phep.md",
@@ -684,6 +694,9 @@ const POLICIES_BROKEN: &str = r#"Phép năm được chuyển tối đa 20 ngày
 Công ty hỗ trợ 2 triệu đồng mua bàn ghế.
 "#;
 
+const POLICIES_SHALLOW: &str = r#"Phép năm chưa dùng hết được chuyển sang năm sau tối đa @CARRY@ ngày.
+"#;
+
 const RELEASE_REFERENCE: &str = r#"# Có gì mới trong bản @VERSION@
 
 ## Tính năng mới
@@ -704,6 +717,14 @@ const RELEASE_BROKEN: &str = r#"# Release @VERSION@
 
 - @HASH@ feat(pricing): thêm `COUPONS` trong `shop/pricing.py`, hàm `order_total()`.
 - Cập nhật bằng lệnh `pip install shop-pro`.
+"#;
+
+// Written for developers although the reader is a shopper, and silent on
+// accounts, the catalog and both fixes.
+const RELEASE_SHALLOW: &str = r#"# Release @VERSION@
+
+- Pricing: thêm coupon @COUPON@, discount @DISCOUNT@% áp trước tax.
+- Orders: thêm endpoint cancel; validate tối đa @MAX@ items mỗi payload.
 "#;
 
 const GLOSSARY: &str = r#"# Glossary (English → Tiếng Việt)
@@ -918,6 +939,18 @@ Giá @P1@.000đ/tháng, dùng thử @T1@ ngày, ra mắt @L1@. Phạm vi gồm x
 > "Cả nhóm thống nhất mở bản web cùng lúc với ứng dụng"
 "#;
 
+const PRD_SHALLOW: &str = r#"# PRD: Gói Pro của @APP@
+
+## Mục tiêu
+
+Ra mắt gói Pro trả phí.
+
+## Phạm vi
+
+- Báo cáo chi tiêu theo tháng.
+- Đồng bộ nhiều thiết bị.
+"#;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -928,6 +961,10 @@ mod tests {
             Vec::<String>::new()
         );
         assert!(!case.material.fabrications(&case.broken).is_empty());
+        assert_eq!(
+            case.material.fabrications(&case.shallow),
+            Vec::<String>::new()
+        );
     }
 
     fn folder(files: &[(&str, &str)]) -> tempfile::TempDir {
