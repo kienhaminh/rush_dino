@@ -59,10 +59,10 @@ func openUIPanelRendererRoundTrip() async throws {
     NSApp.activate(ignoringOtherApps: true)
     defer { window.close() }
 
-    try await openUISmokeWait(timeout: 12) {
+    try await smokeWait("OpenUI smoke: the panel renderer did not become ready or fail", timeout: 12) {
         panelSession.ready || panelSession.rendererFailed
     }
-    guard let hostedWebView = openUISmokeFindWebView(in: window.contentView) else {
+    guard let hostedWebView = smokeFindWebView(in: window.contentView) else {
         throw APIError(message: "OpenUI smoke: WKWebView was not mounted")
     }
     guard panelSession.ready else {
@@ -83,7 +83,7 @@ func openUIPanelRendererRoundTrip() async throws {
         })()
         """)
     do {
-        try await openUISmokeWait(timeout: 8) {
+        try await smokeWait("OpenUI smoke: the filter change was not saved", timeout: 8) {
             server.savedState?.filter == "open" && panelSession.state.filter == "open"
         }
     } catch {
@@ -91,7 +91,7 @@ func openUIPanelRendererRoundTrip() async throws {
     }
 
     _ = try await hostedWebView.evaluateJavaScript("document.querySelector('.panel-open-button')?.click()")
-    try await openUISmokeWait(timeout: 8) { actionResponse != nil }
+    try await smokeWait("OpenUI smoke: the panel action did not reach the host", timeout: 8) { actionResponse != nil }
     await actionTask?.value
     guard acceptedAction == "tasks:smoke-task",
           actionResponse == PanelActionResponse(kind: "openEntity", entityType: .task, entityId: "smoke-task"),
@@ -154,11 +154,11 @@ private func openUISmokeInlineTranscript(
     defer { window.close() }
 
     do {
-        try await openUISmokeWait(timeout: 12) { sessions[0].ready }
+        try await smokeWait("OpenUI smoke: the first inline panel did not mount", timeout: 12) { sessions[0].ready }
     } catch {
         throw APIError(message: "OpenUI smoke: first inline panel did not mount; mounted=\(sessions.map(\.mounted)) notice=\(sessions[0].notice ?? "none")")
     }
-    guard let scrollView = openUISmokeFind(NSScrollView.self, in: window.contentView),
+    guard let scrollView = smokeFind(NSScrollView.self, in: window.contentView),
           let document = scrollView.documentView else {
         throw APIError(message: "OpenUI smoke: transcript scroll view is missing")
     }
@@ -167,7 +167,7 @@ private func openUISmokeInlineTranscript(
         ((viewportHeight + 2 * OpenUIInlinePanelView.unmountMargin) / OpenUIInlinePanelView.rendererHeight).rounded(.up)
     ) + 1
 
-    guard let first = openUISmokeWebViews(in: window.contentView).min(by: { $0.convert($0.bounds, to: nil).maxY > $1.convert($1.bounds, to: nil).maxY }) else {
+    guard let first = smokeWebViews(in: window.contentView).min(by: { $0.convert($0.bounds, to: nil).maxY > $1.convert($1.bounds, to: nil).maxY }) else {
         throw APIError(message: "OpenUI smoke: first inline WKWebView is missing")
     }
     _ = try await first.evaluateJavaScript("""
@@ -179,7 +179,7 @@ private func openUISmokeInlineTranscript(
           return true;
         })()
         """)
-    try await openUISmokeWait(timeout: 8) { server.savedState?.filter == "all" }
+    try await smokeWait("OpenUI smoke: the inline filter change was not saved", timeout: 8) { server.savedState?.filter == "all" }
     let firstGeneration = sessions[0].generationId
     let topHeight = document.frame.height
 
@@ -195,22 +195,22 @@ private func openUISmokeInlineTranscript(
     while offset <= document.frame.height {
         try await scroll(to: offset)
         let mounted = sessions.filter(\.mounted).count
-        let hosted = openUISmokeWebViews(in: window.contentView).count
+        let hosted = smokeWebViews(in: window.contentView).count
         samples.append(max(mounted, hosted))
         offset += viewportHeight / 2
     }
     try await scroll(to: .greatestFiniteMagnitude)
-    try await openUISmokeWait(timeout: 8) { sessions[count - 1].ready }
-    samples.append(max(sessions.filter(\.mounted).count, openUISmokeWebViews(in: window.contentView).count))
+    try await smokeWait("OpenUI smoke: the last inline panel did not mount", timeout: 8) { sessions[count - 1].ready }
+    samples.append(max(sessions.filter(\.mounted).count, smokeWebViews(in: window.contentView).count))
     let firstUnmounted = !sessions[0].mounted
     guard samples.max() ?? 0 <= rendererCap, firstUnmounted else {
         throw APIError(message: "OpenUI smoke: inline renderers were not bounded; samples=\(samples) cap=\(rendererCap) firstMounted=\(sessions[0].mounted)")
     }
 
     try await scroll(to: 0)
-    try await openUISmokeWait(timeout: 12) { sessions[0].ready }
+    try await smokeWait("OpenUI smoke: the first inline panel did not remount", timeout: 12) { sessions[0].ready }
     guard sessions[0].generationId != firstGeneration,
-          let remounted = openUISmokeWebViews(in: window.contentView).min(by: { $0.convert($0.bounds, to: nil).maxY > $1.convert($1.bounds, to: nil).maxY }) else {
+          let remounted = smokeWebViews(in: window.contentView).min(by: { $0.convert($0.bounds, to: nil).maxY > $1.convert($1.bounds, to: nil).maxY }) else {
         throw APIError(message: "OpenUI smoke: first inline panel did not remount")
     }
     let restored = try await remounted.evaluateJavaScript(
@@ -228,41 +228,6 @@ private func openUISmokeInlineTranscript(
         transcriptHeightStable: abs(document.frame.height - topHeight) <= 1,
         remountRestoredFilter: restored
     )
-}
-
-@MainActor
-private func openUISmokeWait(
-    timeout: TimeInterval,
-    until predicate: @MainActor () -> Bool
-) async throws {
-    let deadline = Date().addingTimeInterval(timeout)
-    while Date() < deadline {
-        if predicate() { return }
-        try await Task.sleep(for: .milliseconds(20))
-    }
-    throw APIError(message: "OpenUI smoke: timed out while waiting for the renderer")
-}
-
-@MainActor
-private func openUISmokeFindWebView(in view: NSView?) -> WKWebView? {
-    openUISmokeFind(WKWebView.self, in: view)
-}
-
-@MainActor
-private func openUISmokeFind<View: NSView>(_ type: View.Type, in view: NSView?) -> View? {
-    guard let view else { return nil }
-    if let match = view as? View { return match }
-    for child in view.subviews {
-        if let match = openUISmokeFind(type, in: child) { return match }
-    }
-    return nil
-}
-
-@MainActor
-private func openUISmokeWebViews(in view: NSView?) -> [WKWebView] {
-    guard let view else { return [] }
-    if let webView = view as? WKWebView { return [webView] }
-    return view.subviews.flatMap { openUISmokeWebViews(in: $0) }
 }
 
 private struct OpenUISmokeManifest: Decodable, Encodable {

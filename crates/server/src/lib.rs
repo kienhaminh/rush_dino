@@ -11,6 +11,7 @@ mod codex_oauth;
 pub mod coding_agents;
 pub mod commands;
 pub mod cron_runtime;
+pub mod environments;
 mod epoch_retention;
 mod host_metrics;
 #[cfg(target_os = "macos")]
@@ -145,7 +146,7 @@ pub async fn run_server() -> Result<()> {
 
     let pool = Arc::new(db::open_and_migrate(&config.db_path).await?);
 
-    let app = build_app(
+    let (app, state) = build_app_with_state(
         config.clone(),
         credentials,
         config_path,
@@ -173,6 +174,26 @@ pub async fn run_server() -> Result<()> {
         None
     };
 
+    if config.environments.proxy_enabled {
+        let proxy_addr = ("127.0.0.1", config.environments.proxy_port);
+        match TcpListener::bind(proxy_addr).await {
+            Ok(listener) => {
+                let port = listener.local_addr()?.port();
+                state.environments.set_proxy_port(port);
+                tracing::info!("environment proxy listening on http://*.localhost:{port}");
+                tokio::spawn(environments::proxy::serve(
+                    listener,
+                    state.environments.clone(),
+                ));
+            }
+            Err(error) => tracing::warn!(
+                %error,
+                port = config.environments.proxy_port,
+                "environment proxy cannot bind; environments are reachable on their direct ports"
+            ),
+        }
+    }
+
     let asset_home = init::default_home_dir();
     tokio::spawn(async move {
         if let Err(e) = asset_sync::sync_bundled_assets(&asset_home).await {
@@ -188,6 +209,7 @@ pub async fn run_server() -> Result<()> {
         }
         None => api.await,
     };
+    state.environments.stop_all().await;
     served.map_err(|e| AppError::Agent(format!("server error: {e}")))
 }
 
