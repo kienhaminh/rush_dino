@@ -239,6 +239,7 @@ export function bridgePermissions(
   return requestedBridge(revision, { network: [] });
 }
 
+/** Bridge capabilities a revision asks for beyond what the operator approved. */
 export function requestedBridge(
   revision: StudioRevision,
   approved: StudioPermissions,
