@@ -77,7 +77,7 @@ Before creating or revising, check that the name communicates the outcome in one
 
 ## Workflows that implement a Spec
 
-In a Project, a Workflow that delivers any criterion of an approved Spec binds it. List each Spec under the graph's `specs` as `{"slug": "login", "revision": 2, "outOfScope": ["AC-3"]}` using the approved revision number, and give each node the criteria it delivers in `covers`, such as `["login#AC-1"]`. Every criterion of a bound revision is covered by a node or listed in `outOfScope`; admission refuses a stale revision or an uncovered criterion, and the Workflow validator must report each covered criterion. When a request changes a Spec's goal, scope or criteria, the Spec needs a new approved revision before the Workflow binds it. The `spec-verification` skill covers refusals and Spec drift.
+In a Project, a Workflow that delivers any criterion of an approved Spec binds it. List each Spec under the graph's `specs` as `{"slug": "login", "revision": 2, "outOfScope": ["AC-3"]}` using the approved revision number, and give each node the criteria it delivers in `covers`, such as `["login#AC-1"]`. Every criterion of a bound revision is covered by a node or listed in `outOfScope`; admission refuses a stale revision or an uncovered criterion, and the bound criteria are not passed to the Workflow validator automatically, so include the ones the run must prove in `graph.criteria`. When a request changes a Spec's goal, scope or criteria, the Spec needs a new approved revision before the Workflow binds it. The `spec-verification` skill covers refusals and Spec drift.
 
 ## Graph shape
 
