@@ -114,6 +114,9 @@ function envelopeBytes(value: Record<string, unknown>): number {
 
 /** Why `content` cannot be written as a Project file, or null. */
 export function projectFileContentProblem(content: string): string | null {
+  // A lone surrogate would be replaced silently when encoded as UTF-8.
+  if (/\p{Cs}/u.test(content))
+    return "A Project file must be valid Unicode text; this one has a lone surrogate.";
   // A UTF-16 unit is at least one UTF-8 byte: skip encoding a huge string.
   const bytes =
     content.length > MAX_PROJECT_FILE_BYTES

@@ -101,6 +101,24 @@ describe("studio bridge requests", () => {
     ).toEqual({ id: 2, refused: expect.stringContaining("Project file") });
   });
 
+  test("content that cannot be encoded is refused with a reply", () => {
+    expect(
+      parseBridgeRequest(
+        request(1, "files.write", { path: "a.md", content: "half \ud800" }),
+        0,
+      ),
+    ).toEqual({ id: 1, refused: expect.stringContaining("lone surrogate") });
+    expect(
+      parseBridgeRequest(
+        request(2, "files.write", { path: "a.md", content: "pair \u{1f3b5}" }),
+        1,
+      ),
+    ).toMatchObject({ id: 2, method: "files.write" });
+    expect(
+      parseBridgeRequest(request(3, "storage.set", { key: "a", value: 1n }), 2),
+    ).toEqual({ id: 3, refused: expect.stringContaining("JSON") });
+  });
+
   test("a 1 MiB file write fits however JSON escapes it", () => {
     const content = "\n".repeat(MAX_PROJECT_FILE_BYTES);
     expect(
