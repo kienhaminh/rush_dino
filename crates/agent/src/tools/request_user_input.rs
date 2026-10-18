@@ -7,7 +7,7 @@ use uuid::Uuid;
 use rushdino_common::{AppError, Result};
 
 use crate::{
-    input_validation::{validate_field_definition, validate_input_spec},
+    input_validation::{validate_field_definition, validate_input_spec, MAX_TITLE_CHARS},
     system_broker::{
         InputFieldCondition, InputFieldOption, InputFieldSpec, InputFieldType, InputFormSection,
         InputRequest, InputRequestKind, InputRequestPayload, InputRequestSpec, SharedSystemBroker,
@@ -323,12 +323,13 @@ fn normalize_spec(args: RequestUserInputArgs) -> Result<InputRequestSpec> {
                 section: args.section,
                 visible_when: args.visible_when,
             })?;
+            let (title, description) = question_title(prompt, optional_trimmed(args.description));
             InputRequestSpec {
                 version,
                 columns,
                 kind: InputRequestKind::Question,
-                title: prompt,
-                description: optional_trimmed(args.description),
+                title,
+                description,
                 submit_label: optional_trimmed(args.submit_label),
                 cancel_label: optional_trimmed(args.cancel_label),
                 fields: vec![field],
@@ -416,6 +417,27 @@ fn normalize_field(field: InputFieldArgs) -> Result<InputFieldSpec> {
     };
     validate_field_definition(&field)?;
     Ok(field)
+}
+
+/// A question's prompt is its title; a prompt too long for a title keeps its
+/// first line, shortened, as the title and moves in full to the description.
+fn question_title(prompt: String, description: Option<String>) -> (String, Option<String>) {
+    if prompt.chars().count() <= MAX_TITLE_CHARS {
+        return (prompt, description);
+    }
+    let first_line = prompt.lines().next().unwrap_or_default().trim_end();
+    let title = if first_line.chars().count() <= MAX_TITLE_CHARS {
+        first_line.to_owned()
+    } else {
+        let mut short: String = first_line.chars().take(MAX_TITLE_CHARS - 1).collect();
+        short.push('…');
+        short
+    };
+    let description = match description {
+        Some(extra) => format!("{prompt}\n\n{extra}"),
+        None => prompt,
+    };
+    (title, Some(description))
 }
 
 fn required_trimmed(value: Option<String>, field_name: &str) -> Result<String> {
@@ -529,6 +551,52 @@ mod tests {
         let parsed: Value = serde_json::from_str(&output).expect("output should be valid JSON");
         assert_eq!(parsed["status"], "submitted");
         assert_eq!(parsed["values"]["answer"], "rushdino");
+    }
+
+    #[tokio::test]
+    async fn a_long_question_keeps_its_first_line_as_title_and_all_of_it_as_description() {
+        let broker = Arc::new(MockBroker {
+            last_request: Mutex::new(None),
+            response: InputRequestResult::submitted(json!({"answer": "yes"})),
+        });
+        let tool = RequestUserInputTool::new(broker.clone());
+        let path = format!("/var/folders/{}/draft.md", "x".repeat(300));
+        let prompt = format!("Confirm I should rename:\n{path}\n-> final.md");
+
+        with_tool_execution_context(
+            context(),
+            tool.execute(json!({
+                "kind": "question",
+                "prompt": prompt,
+                "type": "radio",
+                "choices": ["yes", "no"],
+                "description": "final.md does not exist yet."
+            })),
+        )
+        .await
+        .expect("a long prompt should not fail validation");
+
+        let spec = broker
+            .last_request
+            .lock()
+            .expect("mock broker mutex should not be poisoned")
+            .clone()
+            .expect("broker should receive request")
+            .payload
+            .spec;
+        assert_eq!(spec.title, "Confirm I should rename:");
+        let description = spec.description.expect("description keeps the prompt");
+        assert!(description.contains(&path));
+        assert!(description.ends_with("final.md does not exist yet."));
+    }
+
+    #[test]
+    fn a_long_single_line_question_is_shortened_to_fit_the_title() {
+        let prompt = "y".repeat(500);
+        let (title, description) = question_title(prompt.clone(), None);
+        assert_eq!(title.chars().count(), MAX_TITLE_CHARS);
+        assert!(title.ends_with('…'));
+        assert_eq!(description.as_deref(), Some(prompt.as_str()));
     }
 
     #[tokio::test]
