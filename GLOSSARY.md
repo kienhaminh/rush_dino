@@ -165,16 +165,16 @@ The short-term Memory supplied for the current conversation scope, retained unti
 Periodic overnight or idle background pass, the only writer of derived Memory and Guidance items: it distills Observations, organizes Memory and its short-term or long-term classification, preserves evidence and history, and measures, retires or reverts its own changes (planned). A global dream owns global Memory and Guidance; each Project has its own dream that owns its Project Memory and Guidance and proposes Library changes.
 
 **Pinned instruction**:
-An explicit user instruction or correction that reaches briefs and Main's context verbatim without waiting for Dreaming, scoped to a Project or global; a newer one on the same claim key supersedes it. Only the user edits or removes it; Dreaming never rephrases, merges or retires it.
+An explicit user instruction or correction that reaches briefs and Main's context verbatim without waiting for Dreaming, scoped to a Project or global; Dreaming never rephrases, merges or retires it (planned).
 
 **Isolated Project**:
 A Project whose dream raises no Observations about the user to global Memory (planned).
 
 **Observation**:
-An immutable, append-only record of what an agent noticed, a user's feedback or correction, or a finished trace, linked to its evidence and its provenance by speaker; foreground work writes only Observations. `memory_write` appends one; Dreaming, which consolidates them, is planned.
+An immutable record a dream extracts from a turn in the day's messages or work that carries feedback (a user correction or instruction, a rejected approval, a Verifier failure or failed tool), linked to that turn; foreground work writes none (planned).
 
 **Guidance item**:
-One learned instruction in the form "when ‹condition›, ‹action›" with a target, evidence and Issue, written and measured by Dreaming within a shared prompt budget; replaces Learning lessons, which have been removed (planned).
+One learned instruction in the form "when ‹condition›, ‹action›" with a target, evidence and Issue, written and measured by Dreaming within a shared prompt budget; replaces Learning lessons, which are removed (planned).
 _Avoid_: Lesson (for the planned model)
 
 ### Quality and improvement
@@ -216,6 +216,28 @@ _Avoid_: Benchmark, eval set
 
 **Drift run**:
 A scheduled Suite run against current configuration. The operator creates/enables its schedule; results are for review only.
+
+### Studios
+
+**Studio**:
+A local app, agent-built and operator-permitted, that runs sandboxed inside RushDino for one kind of work, optionally bound to a Project per Studio session (ADR 0035).
+_Avoid_: Space, mini-app, plugin, canvas
+
+**Studio revision**:
+One immutable version of a Studio's manifest and bundle; revisions that widen permissions wait for operator approval (ADR 0035).
+_Avoid_: Studio version, build
+
+**Studio bridge**:
+The only channel between a Studio and RushDino, admitted against the Studio's approved permissions: storage, published state, agent messages, Studio actions and the bound Project's managed files (ADR 0035).
+_Avoid_: Studio API, SDK
+
+**Studio action**:
+A named, typed operation an open Studio offers to the agents in its session through `studio_action` (ADR 0035).
+_Avoid_: Studio tool, command
+
+**Studio session**:
+The conversation for one Studio and one Project, or the Studio with no Project, where the operator, the open app and agents work together (ADR 0035).
+_Avoid_: Studio chat, app session
 
 ### Plugins
 
