@@ -1,6 +1,7 @@
 //! Studios: sandboxed apps agents build and operators permit (ADR 0035).
 //! SQLite owns revision status and the approved permission set; each
 //! revision's bundle lives under `studios/<id>/revisions/<n>/` in the home.
+pub mod actions;
 pub mod bridge;
 pub mod manifest;
 
@@ -16,6 +17,7 @@ use walkdir::WalkDir;
 
 use rushdino_common::{digest::sha256_hex, AppError, Result};
 
+pub use bridge::{Bridge, StorageEntry, StudioSession, STUDIO_SESSION_SOURCE};
 use manifest::{validate_path, Manifest, Permissions, MANIFEST_FILE};
 
 const MAX_FILES: usize = 200;

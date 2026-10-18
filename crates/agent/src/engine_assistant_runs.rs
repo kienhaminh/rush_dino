@@ -154,7 +154,10 @@ impl crate::engine::AgentEngine {
             .conversation
             .get_owned_conversation("local", conversation_id)
             .await?;
-        if conversation.project_id.is_some()
+        // A Studio session bound to a Project runs in that Project's scope.
+        let studio = conversation.source == crate::studios::STUDIO_SESSION_SOURCE;
+        if (conversation.project_id.is_some() && !studio)
+            || (studio && background)
             || (conversation.source == "background" && !background)
             || (background
                 && (conversation.source != "background" || conversation.id != session_id))
