@@ -186,6 +186,13 @@ fn create_copies_included_files_runs_the_setup_hook_and_reopens_by_branch() {
             .to_string_lossy(),
         "run from a worktree, it still creates beside the others"
     );
+    assert!(
+        !repo
+            .root
+            .join(".rushdino/worktrees/feat-nested/.rushdino/worktrees")
+            .exists(),
+        "included files are not copied out of sibling worktrees"
+    );
 
     let refused = repo.run(&repo.root.clone(), "create.sh", &["-x"]);
     assert!(!refused.status.success());
