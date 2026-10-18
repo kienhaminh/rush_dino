@@ -235,14 +235,23 @@ impl Eval {
         created["id"].as_str().expect("task id").to_owned()
     }
 
-    /// F-tpl: an operator template named `name` that needs a `topic`; returns its id.
-    pub async fn template(&self, name: &str, instructions: &str) -> String {
+    /// F-tpl: an operator template named `name` whose run needs the string
+    /// `inputs`; returns its id.
+    pub async fn template(&self, name: &str, instructions: &str, inputs: &[&str]) -> String {
+        let properties: serde_json::Map<String, Value> = inputs
+            .iter()
+            .map(|i| (i.to_string(), json!({"type": "string", "minLength": 1})))
+            .collect();
         let schema = json!({
             "type": "object",
-            "properties": {"topic": {"type": "string", "minLength": 1}},
-            "required": ["topic"],
+            "properties": properties,
+            "required": inputs,
             "additionalProperties": false
         });
+        let mappings: Vec<Value> = inputs
+            .iter()
+            .map(|i| json!({"fromPointer": format!("/{i}"), "toPointer": format!("/{i}")}))
+            .collect();
         let saved = self
             .call(
                 Method::POST,
@@ -274,7 +283,7 @@ impl Eval {
                         "edges": [{
                             "from": "__input",
                             "to": "write",
-                            "mappings": [{"fromPointer": "/topic", "toPointer": "/topic"}]
+                            "mappings": mappings
                         }]
                     }
                 })),
@@ -451,7 +460,11 @@ mod tests {
         let draft = eval.draft_workflow(&project, "Bản nháp").await;
         assert_eq!(state(&eval.workflow(&draft).await), "queued");
         let template = eval
-            .template("Tóm tắt chủ đề", "Summarize the topic.")
+            .template(
+                "Tóm tắt chủ đề",
+                "Summarize the topic.",
+                &["topic", "language"],
+            )
             .await;
         assert!(!template.is_empty());
         let task = eval.create_task(&project, "Viết báo cáo tuần", None).await;
