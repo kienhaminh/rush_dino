@@ -1,0 +1,347 @@
+//! E2E for `scripts/worktree/*.sh` on a disposable repository.
+use std::{
+    net::TcpListener,
+    path::{Path, PathBuf},
+    process::{Command, Output},
+};
+
+use serde_json::{json, Value};
+
+fn script(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../scripts/worktree")
+        .join(name)
+}
+
+struct Repo {
+    _home: tempfile::TempDir,
+    home: PathBuf,
+    root: PathBuf,
+    events: Vec<Value>,
+}
+
+impl Repo {
+    fn new() -> Self {
+        let home = tempfile::tempdir().expect("home");
+        let home_path = home.path().canonicalize().expect("canonical home");
+        let root = home_path.join("project");
+        std::fs::create_dir_all(&root).expect("project");
+        let repo = Self {
+            _home: home,
+            home: home_path,
+            root,
+            events: Vec::new(),
+        };
+        repo.git(&repo.root, &["init", "--quiet", "--initial-branch=dev"]);
+        std::fs::write(
+            repo.root.join(".gitignore"),
+            ".env\n.cargo/\nsetup-ran\nport.txt\n",
+        )
+        .expect("gitignore");
+        std::fs::write(repo.root.join(".worktreeinclude"), ".env\n.cargo/\n").expect("include");
+        std::fs::write(repo.root.join("README.md"), "demo\n").expect("readme");
+        let hooks = repo.root.join(".rushdino/hooks");
+        std::fs::create_dir_all(&hooks).expect("hooks");
+        let hook = hooks.join("worktree-setup");
+        std::fs::write(
+            &hook,
+            "#!/bin/sh\nprintf '%s\\n' \"$RUSHDINO_WORKTREE_SOURCE\" > setup-ran\n",
+        )
+        .expect("hook");
+        Command::new("chmod")
+            .arg("+x")
+            .arg(&hook)
+            .status()
+            .expect("chmod");
+        repo.git(&repo.root, &["add", "-A"]);
+        repo.git(&repo.root, &["commit", "--quiet", "-m", "init"]);
+        std::fs::write(repo.root.join(".env"), "SECRET=local\n").expect("env");
+        std::fs::create_dir_all(repo.root.join(".cargo")).expect("cargo dir");
+        std::fs::write(repo.root.join(".cargo/config.toml"), "[build]\n").expect("cargo config");
+        repo
+    }
+
+    fn command(&self, program: impl AsRef<std::ffi::OsStr>, dir: &Path) -> Command {
+        let mut command = Command::new(program);
+        command
+            .current_dir(dir)
+            .env("HOME", &self.home)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_AUTHOR_NAME", "Test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+            .env("GIT_COMMITTER_NAME", "Test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.invalid");
+        command
+    }
+
+    fn git(&self, dir: &Path, args: &[&str]) -> String {
+        let output = self.command("git", dir).args(args).output().expect("git");
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    }
+
+    fn run(&mut self, dir: &Path, name: &str, args: &[&str]) -> Output {
+        let output = self
+            .command(script(name), dir)
+            .args(args)
+            .output()
+            .expect("run script");
+        self.events.push(json!({
+            "script": name,
+            "args": args,
+            "status": output.status.code(),
+            "stdout": String::from_utf8_lossy(&output.stdout),
+            "stderr": String::from_utf8_lossy(&output.stderr),
+        }));
+        output
+    }
+
+    fn ok(&mut self, name: &str, args: &[&str]) -> String {
+        let root = self.root.clone();
+        let output = self.run(&root, name, args);
+        assert!(
+            output.status.success(),
+            "{name} {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    }
+
+    fn create(&mut self, branch: &str) -> PathBuf {
+        let stdout = self.ok("create.sh", &[branch]);
+        PathBuf::from(
+            stdout
+                .lines()
+                .rev()
+                .find(|l| !l.trim().is_empty())
+                .expect("path"),
+        )
+    }
+
+    fn commit_in(&self, worktree: &Path, file: &str) {
+        std::fs::write(worktree.join(file), file).expect("write file");
+        self.git(worktree, &["add", file]);
+        self.git(worktree, &["commit", "--quiet", "-m", file]);
+    }
+
+    fn save_evidence(&self, test: &str) {
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join("worktree_scripts")
+            .join(test);
+        std::fs::create_dir_all(&dir).expect("evidence dir");
+        let artifact = json!({
+            "test": test,
+            "repository": "disposable git repo in a tempdir",
+            "events": self.events,
+            "replay": format!("cargo test -p rushdino-server --test it worktree_scripts::{test}"),
+        });
+        std::fs::write(
+            dir.join("evidence.json"),
+            serde_json::to_vec_pretty(&artifact).expect("serialize"),
+        )
+        .expect("write evidence");
+    }
+}
+
+#[test]
+fn create_copies_included_files_runs_the_setup_hook_and_reopens_by_branch() {
+    let mut repo = Repo::new();
+    let path = repo.create("feat/demo");
+
+    assert_eq!(path, repo.root.join(".rushdino/worktrees/feat-demo"));
+    assert_eq!(
+        repo.git(&path, &["symbolic-ref", "--short", "HEAD"]),
+        "feat/demo"
+    );
+    assert_eq!(
+        std::fs::read_to_string(path.join(".env")).expect("copied .env"),
+        "SECRET=local\n"
+    );
+    assert!(path.join(".cargo/config.toml").is_file());
+    assert_eq!(
+        std::fs::read_to_string(path.join("setup-ran"))
+            .expect("hook ran")
+            .trim(),
+        repo.root.to_string_lossy()
+    );
+    assert_eq!(repo.git(&repo.root, &["status", "--porcelain"]), "");
+
+    std::fs::write(path.join("work.txt"), "in progress").expect("work");
+    let again = repo.create("feat/demo");
+    assert_eq!(again, path);
+    assert!(path.join("work.txt").is_file(), "reopening keeps work");
+
+    let inside = repo.run(&path, "create.sh", &["feat/nested"]);
+    assert!(inside.status.success());
+    let nested = String::from_utf8_lossy(&inside.stdout);
+    assert_eq!(
+        nested.trim(),
+        repo.root
+            .join(".rushdino/worktrees/feat-nested")
+            .to_string_lossy(),
+        "run from a worktree, it still creates beside the others"
+    );
+
+    let refused = repo.run(&repo.root.clone(), "create.sh", &["-x"]);
+    assert!(!refused.status.success());
+    repo.save_evidence("create_copies_included_files_runs_the_setup_hook_and_reopens_by_branch");
+}
+
+#[test]
+fn start_runs_a_launch_configuration_in_the_worktree_on_a_free_port() {
+    let mut repo = Repo::new();
+    let path = repo.create("feat/web");
+    let busy = TcpListener::bind("127.0.0.1:0").expect("busy port");
+    let busy_port = busy.local_addr().expect("addr").port();
+    std::fs::create_dir_all(repo.root.join(".claude")).expect("claude dir");
+    std::fs::write(
+        repo.root.join(".claude/launch.json"),
+        serde_json::to_vec(&json!({
+            "version": "0.0.1",
+            "configurations": [
+                {
+                    "name": "web",
+                    "runtimeExecutable": "sh",
+                    "runtimeArgs": ["-c", "echo \"$PORT $GREETING\" > port.txt"],
+                    "port": busy_port,
+                    "env": {"GREETING": "hi"}
+                },
+                {
+                    "name": "fixed",
+                    "runtimeExecutable": "sh",
+                    "runtimeArgs": ["-c", "true"],
+                    "port": busy_port,
+                    "autoPort": false
+                }
+            ]
+        }))
+        .expect("json"),
+    )
+    .expect("launch.json");
+
+    let path_text = path.to_string_lossy().into_owned();
+    repo.ok("start.sh", &["web", "--worktree", &path_text]);
+    let written = std::fs::read_to_string(path.join("port.txt")).expect("service ran in worktree");
+    let (port, greeting) = written.trim().split_once(' ').expect("port and env");
+    assert_eq!(greeting, "hi");
+    let port: u16 = port.parse().expect("numeric PORT");
+    assert_ne!(port, busy_port, "a busy port is replaced");
+
+    let root = repo.root.clone();
+    let fixed = repo.run(&root, "start.sh", &["fixed", "--worktree", &path_text]);
+    assert!(
+        !fixed.status.success(),
+        "autoPort false refuses a busy port"
+    );
+    let missing = repo.run(&root, "start.sh", &["nope", "--worktree", &path_text]);
+    assert!(!missing.status.success());
+    drop(busy);
+    repo.save_evidence("start_runs_a_launch_configuration_in_the_worktree_on_a_free_port");
+}
+
+#[test]
+fn remove_and_gc_only_touch_clean_script_worktrees_and_keep_branches() {
+    let mut repo = Repo::new();
+    let merged = repo.create("feat/merged");
+    repo.commit_in(&merged, "merged.txt");
+    repo.git(
+        &repo.root,
+        &["merge", "--quiet", "--no-ff", "-m", "merge", "feat/merged"],
+    );
+    let open = repo.create("feat/open");
+    repo.commit_in(&open, "open.txt");
+    let dirty = repo.create("feat/dirty");
+    std::fs::write(dirty.join("scratch.txt"), "unsaved").expect("dirty");
+    let server = repo.root.join(".rushdino/worktrees/abc123");
+    repo.git(
+        &repo.root,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            "rushdino/demo-abc123",
+            &server.to_string_lossy(),
+        ],
+    );
+
+    let status = repo.ok("status.sh", &[]);
+    let line = |name: &str| {
+        status
+            .lines()
+            .find(|l| l.starts_with(&format!("{name}\t")))
+            .unwrap_or_else(|| panic!("{name} in status:\n{status}"))
+            .to_owned()
+    };
+    assert!(line("feat-merged").contains("clean\tmerged\tscripts"));
+    assert!(line("feat-open").contains("clean\tunmerged\tscripts"));
+    assert!(line("feat-dirty").contains("dirty"));
+    assert!(line("abc123").ends_with("server"));
+    let against_head = repo.ok("status.sh", &["--into", "HEAD"]);
+    assert!(
+        against_head.contains("feat-open\tfeat/open\tclean\tunmerged"),
+        "HEAD means the caller's checkout, not each worktree's own:\n{against_head}"
+    );
+
+    let dry = repo.ok("gc.sh", &["--dry-run"]);
+    assert!(dry.contains("feat-merged") && !dry.contains("feat-open"));
+    assert!(merged.exists(), "dry run removes nothing");
+
+    repo.ok("gc.sh", &[]);
+    assert!(!merged.exists());
+    assert!(open.exists() && dirty.exists() && server.exists());
+    assert_eq!(
+        repo.git(
+            &repo.root,
+            &[
+                "branch",
+                "--format=%(refname:short)",
+                "--list",
+                "feat/merged"
+            ]
+        ),
+        "feat/merged"
+    );
+
+    let root = repo.root.clone();
+    let refused = repo.run(&root, "remove.sh", &["feat-dirty"]);
+    assert!(!refused.status.success(), "dirty worktrees are kept");
+    assert!(dirty.join("scratch.txt").is_file());
+    let refused = repo.run(&root, "remove.sh", &["abc123"]);
+    assert!(
+        !refused.status.success(),
+        "server environments are not ours"
+    );
+    assert!(server.exists());
+
+    let unmerged = repo.run(&root, "remove.sh", &["feat/open", "--delete-branch"]);
+    assert!(
+        !unmerged.status.success(),
+        "unmerged branches are not deleted"
+    );
+    assert_eq!(
+        repo.git(
+            &repo.root,
+            &["branch", "--format=%(refname:short)", "--list", "feat/open"]
+        ),
+        "feat/open"
+    );
+    repo.ok("remove.sh", &["feat/open"]);
+    assert!(!open.exists());
+    assert_eq!(
+        repo.git(
+            &repo.root,
+            &["branch", "--format=%(refname:short)", "--list", "feat/open"]
+        ),
+        "feat/open"
+    );
+
+    repo.ok("remove.sh", &["feat-dirty", "--force"]);
+    assert!(!dirty.exists());
+    repo.save_evidence("remove_and_gc_only_touch_clean_script_worktrees_and_keep_branches");
+}

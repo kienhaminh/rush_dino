@@ -113,6 +113,7 @@ mod workflow_environments;
 mod workflow_json_sessions;
 mod workflow_run_admission_epoch;
 mod workflow_templates;
+mod worktree_scripts;
 mod ws_chat_overrides;
 
 mod system_learning;
