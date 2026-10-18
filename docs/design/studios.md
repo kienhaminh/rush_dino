@@ -84,9 +84,12 @@ agent sửa code thành revision mới.
   và chọn teammate; Studio session là root chat, nên Main, teammate được
   delegate đồng bộ, câu hỏi và kết quả tổng hợp đều về session. Session không
   nhận lời xác nhận "Main is coordinating…", nên app nghe đúng một câu trả lời
-  cho mỗi message. Mỗi session chỉ có một request mở (tới khi câu trả lời về);
+  cho mỗi message. Mỗi session chỉ có một request mở, tới khi câu trả lời được
+  giao (biên nhận `project_result_messages`, còn nguyên sau khi reset session);
   message thứ hai bị từ chối `409`. Trong lúc đó `activeRun` của conversation
-  là run của Main. Chỉ route Studio tạo được request này: `/api/runs` và WS
+  là run của Main, theo cùng điều kiện. Lane của Main dùng chung cho mọi nguồn
+  nên không chứa câu trả lời đã giao cho session; Main nhận thêm tối đa 10 lượt
+  gần nhất của Studio session (mỗi lượt cắt ở 2.000 ký tự) trong ngữ cảnh. Chỉ route Studio tạo được request này: `/api/runs` và WS
   không admit Run hay Project request vào session gắn Project.
 - **Studio action**: tool `studio_action` (`list`, `call`) chỉ chạy trong Studio
   session, kể cả khi session là root chat của Run (Project Main và teammate). `call` chỉ nhận action có trong manifest đang chạy. Trang đang mở

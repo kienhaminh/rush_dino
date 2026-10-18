@@ -14,7 +14,9 @@
 //!   runs API, bypassing the Studio route;
 //! - a bound session holds two open Project requests, or the app hears an
 //!   acknowledgement it may answer, doubling requests;
-//! - the session shows no active Run while Main works;
+//! - the session shows no active Run while Main works, or stays busy after a
+//!   stopped request or after its history is cleared;
+//! - Main answers without the Studio session's earlier turns;
 //! - published state does not reach the agent;
 //! - an agent's action call never reaches the open page, its result never
 //!   returns, or a call while closed blocks the Run instead of failing;
@@ -90,6 +92,17 @@ async fn message_in(h: &ToolHarness, conversation: &str, id: &str) -> Value {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     panic!("message {id} never reached {conversation}");
+}
+
+/// Sends `message` in the Studio session and waits for its answer there.
+async fn send_and_wait(h: &ToolHarness, path: &str, conversation: &str, message: &str) -> Value {
+    let (status, run) = h
+        .api
+        .call(Method::POST, path, Some(json!({"message": message})))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{run}");
+    let id = run["id"].as_str().expect("run id");
+    message_in(h, conversation, &format!("project-result-{id}")).await
 }
 
 #[tokio::test]
@@ -223,12 +236,60 @@ async fn a_project_bound_studio_session_works_through_the_projects_main() {
         "{ids:?}"
     );
 
-    // With the answer delivered, the session takes the next request.
-    let (status, next) = h
+    // With the answer delivered, the session takes the next request, and
+    // Main sees the session's earlier turns, which its own lane lacks.
+    let next = send_and_wait(&h, &messages, &conversation, "next").await;
+    let saw_session = h.requests.lock().unwrap().iter().any(|request| {
+        let all = request["messages"].as_array().cloned().unwrap_or_default();
+        all.iter().any(|m| m["content"] == "next")
+            && all.iter().any(|m| {
+                m["content"].as_str().is_some_and(|c| {
+                    c.contains("Recent turns of the Studio session")
+                        && c.contains("Scout listed the music Studio.")
+                })
+            })
+    });
+    assert!(saw_session, "Main is not given the Studio session's turns");
+
+    // A stopped request frees the session once its answer arrives.
+    let stopping = h.llm.pause_request_containing("stop this request");
+    let (status, stopped) = h
         .api
-        .call(Method::POST, &messages, Some(json!({"message": "next"})))
+        .call(
+            Method::POST,
+            &messages,
+            Some(json!({"message": "stop this request"})),
+        )
         .await;
-    assert_eq!(status, StatusCode::OK, "{next}");
+    assert_eq!(status, StatusCode::OK, "{stopped}");
+    let stopped_id = stopped["id"].as_str().expect("run id").to_owned();
+    stopping.wait_for_request().await;
+    let (status, _) = h
+        .api
+        .call(Method::POST, &format!("/api/runs/{stopped_id}/abort"), None)
+        .await;
+    assert!(status.is_success(), "{status}");
+    stopping.release();
+    message_in(&h, &conversation, &format!("project-result-{stopped_id}")).await;
+    let after_stop = send_and_wait(&h, &messages, &conversation, "after stop").await;
+
+    // Clearing the session's history keeps it usable: the answers it held
+    // were delivered, so no request is open.
+    let (status, _) = h
+        .api
+        .call(
+            Method::POST,
+            &format!("/api/sessions/{conversation}/reset"),
+            None,
+        )
+        .await;
+    assert!(status.is_success(), "{status}");
+    let cleared = h
+        .api
+        .get(&format!("/api/conversations/{conversation}"))
+        .await;
+    assert!(cleared["activeRun"].is_null(), "{cleared}");
+    let after_reset = send_and_wait(&h, &messages, &conversation, "after reset").await;
 
     // Nothing else admits work in the session: not a direct Run, and not a
     // Project request through the runs API, for its Project or another.
@@ -254,7 +315,15 @@ async fn a_project_bound_studio_session_works_through_the_projects_main() {
 
     write_artifact(
         "studio_bound_session.json",
-        &json!({"run": run, "teammateList": listed, "answer": answered}),
+        &json!({
+            "run": run,
+            "teammateList": listed,
+            "answer": answered,
+            "next": next,
+            "stopped": stopped,
+            "afterStop": after_stop,
+            "afterReset": after_reset,
+        }),
     );
     h.stop().await;
 }

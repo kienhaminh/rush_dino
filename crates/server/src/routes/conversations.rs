@@ -135,7 +135,7 @@ pub async fn get_conversation(
     // A Project-bound Studio session's work runs in the Project's Main.
     let active_run = match active_run {
         None if conversation.source == rushdino_agent::studios::STUDIO_SESSION_SOURCE => {
-            engine.project_requests.working_request_from(&id).await?
+            engine.project_requests.open_studio_request(&id).await?
         }
         run => run,
     };

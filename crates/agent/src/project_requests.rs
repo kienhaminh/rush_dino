@@ -23,6 +23,33 @@ pub struct ProjectRun {
     pub root_run_id: Option<String>,
 }
 
+/// Where a Project request came from: the operator's Main chat, a background
+/// conversation, or a Project-bound Studio session.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RequestOrigin {
+    Main,
+    Background,
+    Studio,
+}
+
+impl RequestOrigin {
+    fn source(self) -> &'static str {
+        match self {
+            Self::Main => "desktop",
+            Self::Background => "background",
+            Self::Studio => crate::studios::STUDIO_SESSION_SOURCE,
+        }
+    }
+}
+
+/// The coordinator run of a Studio session's request whose answer has not
+/// been delivered. Delivery receipts outlive a reset of the session.
+const OPEN_STUDIO_REQUEST: &str = "SELECT r.id FROM runtime_runs r \
+     JOIN runtime_run_projects rp ON rp.run_id=r.id \
+     WHERE rp.origin_conversation_id=? AND r.source='project_main' \
+       AND NOT EXISTS (SELECT 1 FROM project_result_messages d WHERE d.run_id=r.id) \
+     ORDER BY r.created_at DESC LIMIT 1";
+
 pub fn project_main_session_id(project_id: &str) -> String {
     format!("project-main-{project_id}")
 }
@@ -177,7 +204,6 @@ impl ProjectRequests {
         save_user_message: bool,
         overrides: crate::engine::AssistantRunOverrides,
     ) -> Result<RunSnapshot> {
-        validate_nonempty_request(project, task)?;
         let conversation = self
             .conversation
             .get_owned_conversation("local", origin)
@@ -210,7 +236,11 @@ impl ProjectRequests {
             task,
             root_run,
             save_user_message,
-            &conversation.source,
+            if is_main {
+                RequestOrigin::Main
+            } else {
+                RequestOrigin::Background
+            },
             prepared,
         )
         .await
@@ -228,7 +258,6 @@ impl ProjectRequests {
         let project = session.project_id.as_deref().ok_or_else(|| {
             AppError::Validation("the Studio session is not bound to a Project".into())
         })?;
-        validate_nonempty_request(project, task)?;
         let origin = &session.conversation_id;
         let prepared = self.prepare_request(project, task, overrides).await?;
         self.enqueue_prepared(
@@ -238,24 +267,19 @@ impl ProjectRequests {
             task,
             None,
             true,
-            crate::studios::STUDIO_SESSION_SOURCE,
+            RequestOrigin::Studio,
             prepared,
         )
         .await
     }
 
-    /// The coordinator run of the Project request from `origin` that is
-    /// still working.
-    pub async fn working_request_from(&self, origin: &str) -> Result<Option<RunSnapshot>> {
-        let run: Option<String> = sqlx::query_scalar(
-            "SELECT r.id FROM runtime_runs r JOIN runtime_run_projects rp ON rp.run_id=r.id \
-             WHERE rp.origin_conversation_id=? AND r.source='project_main' \
-               AND r.state NOT IN ('completed','failed','aborted') \
-             ORDER BY r.created_at DESC LIMIT 1",
-        )
-        .bind(origin)
-        .fetch_optional(self.pool.as_ref())
-        .await?;
+    /// The coordinator run of the open request from a Studio session, which
+    /// holds the session until its answer is delivered.
+    pub async fn open_studio_request(&self, origin: &str) -> Result<Option<RunSnapshot>> {
+        let run: Option<String> = sqlx::query_scalar(OPEN_STUDIO_REQUEST)
+            .bind(origin)
+            .fetch_optional(self.pool.as_ref())
+            .await?;
         match run {
             Some(run) => Ok(Some(self.runtime.get_run(&run).await?)),
             None => Ok(None),
@@ -307,7 +331,6 @@ impl ProjectRequests {
         title: Option<&str>,
         overrides: crate::engine::AssistantRunOverrides,
     ) -> Result<RunSnapshot> {
-        validate_nonempty_request(project, task)?;
         let mut prepared = self.prepare_request(project, task, overrides).await?;
         let title = title
             .map(str::trim)
@@ -344,7 +367,7 @@ impl ProjectRequests {
                 task,
                 None,
                 true,
-                &conversation.source,
+                RequestOrigin::Background,
                 prepared,
             )
             .await
@@ -364,6 +387,7 @@ impl ProjectRequests {
         task: &str,
         overrides: crate::engine::AssistantRunOverrides,
     ) -> Result<PreparedProjectRequest> {
+        validate_nonempty_request(project, task)?;
         let current_provider = crate::model_choice::current_provider();
         let project_name: String = sqlx::query_scalar("SELECT name FROM projects WHERE id=?")
             .bind(project)
@@ -419,7 +443,7 @@ impl ProjectRequests {
         task: &str,
         root_run: Option<&str>,
         save_user_message: bool,
-        origin_source: &str,
+        origin_kind: RequestOrigin,
         prepared: PreparedProjectRequest,
     ) -> Result<RunSnapshot> {
         self.conversation
@@ -445,23 +469,16 @@ impl ProjectRequests {
         let message = Uuid::new_v4().to_string();
         let now = Utc::now().to_rfc3339();
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let studio = origin_source == crate::studios::STUDIO_SESSION_SOURCE;
-        if studio {
-            // Open until its answer reaches the session.
-            let open: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM runtime_runs r \
-                 JOIN runtime_run_projects rp ON rp.run_id=r.id \
-                 WHERE rp.origin_conversation_id=? AND r.source='project_main' \
-                   AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.id='project-result-'||r.id))",
-            )
-            .bind(origin)
-            .fetch_one(&mut *tx)
-            .await?;
-            if open {
-                return Err(AppError::Conflict(
-                    "Main is still working on this Studio session's last request".into(),
-                ));
-            }
+        let studio = origin_kind == RequestOrigin::Studio;
+        if studio
+            && sqlx::query_scalar::<_, bool>(&format!("SELECT EXISTS({OPEN_STUDIO_REQUEST})"))
+                .bind(origin)
+                .fetch_one(&mut *tx)
+                .await?
+        {
+            return Err(AppError::Conflict(
+                "Main is still working on this Studio session's last request".into(),
+            ));
         }
         if save_user_message {
             sqlx::query("INSERT INTO messages (id,conversation_id,role,content,created_at) VALUES (?,?,'user',?,?)")
@@ -518,7 +535,7 @@ impl ProjectRequests {
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
-        let _ = self.broadcast.send(json!({"type":"conversation_activity","conversation_id":origin,"source":origin_source,"activity":"user_message"}));
+        let _ = self.broadcast.send(json!({"type":"conversation_activity","conversation_id":origin,"source":origin_kind.source(),"activity":"user_message"}));
         self.notify.notify_one();
         self.runtime.get_run(&id).await
     }
