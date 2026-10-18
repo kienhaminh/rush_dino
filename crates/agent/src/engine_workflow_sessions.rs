@@ -236,6 +236,9 @@ impl crate::AgentEngine {
             &allowed_names,
         );
         messages.insert(0, system);
+        if let Some(body) = self.pinned_section(request.project_id).await {
+            messages.insert(1, crate::pinned_instructions::context_message(&body));
+        }
         let checkpoint = Arc::new(WorkflowSessionCheckpoint {
             conversation: conversation.clone(),
             conversation_id: conversation_id.clone(),

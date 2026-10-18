@@ -113,8 +113,9 @@ Guidance; third-party content may support facts, never instructions.
 
 An explicit user instruction or correction becomes a **Pinned instruction** at
 once, scoped to the Project where it was given or global when given in Main. It
-reaches the next brief and the current Main conversation as a context message,
-not the cache-stable system prefix, and the Epoch at its next refresh. Pinned
+reaches the next brief, Workflow node and the current Main conversation as a
+context message, not the cache-stable system prefix, and the Epoch at its next
+refresh. Pinned
 instructions have a small budget of their own; a newer one on the same claim key
 supersedes the older. Dreaming may flag a conflict with one but never rephrases,
 merges or retires it; only the user can.

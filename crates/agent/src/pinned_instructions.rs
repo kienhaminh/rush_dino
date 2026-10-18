@@ -11,7 +11,11 @@ use serde::Serialize;
 use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 use uuid::Uuid;
 
-use rushdino_common::{jev::JevClient, AppError, Result};
+use rushdino_common::{
+    jev::JevClient,
+    models::{Message, Role},
+    AppError, Result,
+};
 
 /// Characters of pin text delivered to one context when the configuration names no budget.
 pub const DEFAULT_BUDGET_CHARS: usize = 2000;
@@ -326,6 +330,14 @@ pub const TITLE: &str = "Pinned instructions";
 /// `body` under its `## Pinned instructions` heading.
 pub fn titled(body: &str) -> String {
     format!("## {TITLE}\n\n{body}")
+}
+
+/// An ephemeral context message carrying `body` under its heading, for a request whose
+/// system prompt is cached and so cannot hold the current pins.
+pub fn context_message(body: &str) -> Message {
+    let mut message = Message::new(Uuid::new_v4().to_string(), Role::User, titled(body));
+    message.is_ephemeral = Some(true);
+    message
 }
 
 /// The body listing `pins`; with `in_project`, the Project's pins and global ones apart.

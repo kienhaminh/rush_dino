@@ -5,7 +5,9 @@
 //! - an agent edit after Start does not reach the node prompt;
 //! - root Project AGENTS instructions reach both node capabilities and stay frozen;
 //! - a node naming an agent created after Start fails with `agent_not_in_epoch`;
-//! - a scheduled Run started by cron binds its own Epoch.
+//! - a scheduled Run started by cron binds its own Epoch;
+//! - pins made after Start reach both node capabilities at launch, outside the cached
+//!   system prompt: the bound Project's and global ones, never another Project's.
 //!
 //! Writes the timeline to `$CARGO_TARGET_TMPDIR/workflow_run_admission_epoch.json`.
 //!
@@ -14,7 +16,9 @@
 //!   enter the Run;
 //! - a Project binding is ignored at admission or nodes read Project instructions live;
 //! - a missing agent fails with a generic validation error;
-//! - scheduled Runs start without an Epoch.
+//! - scheduled Runs start without an Epoch;
+//! - a Workflow node runs without the user's pinned instructions, or with another
+//!   Project's, or they enter the cached system prompt.
 use crate::support;
 use crate::support::text_of;
 use crate::support::{signed, signed::serve};
@@ -41,6 +45,9 @@ use tokio_tungstenite::{
 const SECRET: &str = "workflow-admission-epoch-secret";
 const AGENT_MARKER: &str = "ADMISSION_EPOCH_AGENT_MARKER";
 const PROJECT_MARKER: &str = "ADMISSION_EPOCH_PROJECT_MARKER";
+const PROJECT_PIN: &str = "Run cargo fmt before every commit in this repo.";
+const GLOBAL_PIN: &str = "Answer me in Vietnamese.";
+const OTHER_PIN: &str = "Never touch the billing tables.";
 
 #[derive(Clone)]
 struct Mock {
@@ -426,6 +433,25 @@ async fn workflow_runs_bind_their_epoch_at_admission() {
         "---\nname: late-agent\ndescription: Created after Start\n---\n\nYou are late.\n",
     )
     .expect("create late agent");
+    let other = h
+        .request(
+            reqwest::Method::POST,
+            "/api/projects",
+            Some(json!({"name": "Other Project"})),
+        )
+        .await;
+    for (text, attribute, project) in [
+        (PROJECT_PIN, "commit checks", Some(project_id)),
+        (GLOBAL_PIN, "response language", None),
+        (OTHER_PIN, "billing tables", other["id"].as_str()),
+    ] {
+        h.request(
+            reqwest::Method::POST,
+            "/api/pinned-instructions",
+            Some(json!({"text": text, "attribute": attribute, "projectId": project})),
+        )
+        .await;
+    }
     h.mock.release.add_permits(64);
 
     let failed = h.wait_for_workflow(&target_id, "failed").await;
@@ -453,6 +479,22 @@ async fn workflow_runs_bind_their_epoch_at_admission() {
             && !session_system.contains(&format!("{PROJECT_MARKER}_V2")),
         "agent_session did not receive the frozen Project instructions: {session_system}"
     );
+    for (capability, request) in [("node", &node_a[0]), ("agent_session", &session_node[0])] {
+        let messages = request["messages"].as_array().expect("messages");
+        let system = text_of(&messages[0]);
+        let context: String = messages[1..].iter().map(text_of).collect();
+        assert!(
+            context.contains("## Pinned instructions")
+                && context.contains(PROJECT_PIN)
+                && context.contains(GLOBAL_PIN)
+                && !context.contains(OTHER_PIN),
+            "{capability} did not get the Project's and global pins: {context}"
+        );
+        assert!(
+            !system.contains(PROJECT_PIN) && !system.contains(GLOBAL_PIN),
+            "{capability} pins entered the cached system prompt: {system}"
+        );
+    }
     let b_error = failed["attempts"]
         .as_array()
         .unwrap()
@@ -504,6 +546,7 @@ async fn workflow_runs_bind_their_epoch_at_admission() {
         "nodeAWithoutEdit": true,
         "projectInstructionsFrozen": true,
         "agentSessionProjectInstructionsFrozen": true,
+        "pinsReachBothCapabilities": true,
         "sessionPlan": session_target_id,
         "sessionEpoch": session_completed["epochId"],
         "missingAgentError": b_error,

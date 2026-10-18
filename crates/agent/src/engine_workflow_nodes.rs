@@ -55,6 +55,16 @@ impl crate::AgentEngine {
         })
     }
 
+    /// Adds the pins current for `project`, or global ones without a Project, after the
+    /// system prompt of a request from [`Self::prepare_workflow_node`], outside its cached prefix.
+    pub async fn add_workflow_pins(&self, request: &mut ChatRequest, project: Option<&str>) {
+        if let Some(body) = self.pinned_section(project).await {
+            request
+                .messages
+                .insert(1, crate::pinned_instructions::context_message(&body));
+        }
+    }
+
     pub async fn execute_prepared_workflow_node(
         &self,
         mut request: ChatRequest,
