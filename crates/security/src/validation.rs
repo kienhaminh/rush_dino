@@ -283,6 +283,25 @@ mod tests {
         assert!(result.is_err());
     }
 
+    /// `edit` reaches files through this check; a workspace behind a symlink
+    /// (macOS `/var` -> `/private/var`) must still match its own files.
+    #[test]
+    fn path_through_a_symlinked_root_is_allowed() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        std::fs::write(real.join("notes.txt"), "x").unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+
+        let allowed = validate_path(&link.join("notes.txt"), std::slice::from_ref(&link));
+        assert_eq!(
+            allowed.unwrap(),
+            real.canonicalize().unwrap().join("notes.txt")
+        );
+        assert!(validate_path(dir.path(), std::slice::from_ref(&link)).is_err());
+    }
+
     #[test]
     fn prompt_injection_scored() {
         let clean = scan_prompt_injection("Hello, can you help me write a poem?");
