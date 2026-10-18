@@ -274,3 +274,15 @@ export async function sha256Hex(source: string): Promise<string> {
     byte.toString(16).padStart(2, "0"),
   ).join("");
 }
+
+/** The agent's text without the server snapshot the message tool appends to it. */
+export function panelExplanation(
+  text: string,
+  panel: Pick<PanelDocument, "fallbackText">,
+): string {
+  const snapshot = panel.fallbackText;
+  if (!snapshot) return text.trim();
+  if (text.trim() === snapshot.trim()) return "";
+  const suffix = `\n\n${snapshot}`;
+  return (text.endsWith(suffix) ? text.slice(0, -suffix.length) : text).trim();
+}

@@ -17,10 +17,24 @@ func smokeWait(_ failure: String, timeout: TimeInterval, until predicate: @MainA
 /// The first WKWebView in `view`'s subtree.
 @MainActor
 func smokeFindWebView(in view: NSView?) -> WKWebView? {
+    smokeFind(WKWebView.self, in: view)
+}
+
+/// The first view of `type` in `view`'s subtree.
+@MainActor
+func smokeFind<View: NSView>(_ type: View.Type, in view: NSView?) -> View? {
     guard let view else { return nil }
-    if let webView = view as? WKWebView { return webView }
+    if let match = view as? View { return match }
     for child in view.subviews {
-        if let webView = smokeFindWebView(in: child) { return webView }
+        if let match = smokeFind(type, in: child) { return match }
     }
     return nil
+}
+
+/// Every WKWebView in `view`'s subtree.
+@MainActor
+func smokeWebViews(in view: NSView?) -> [WKWebView] {
+    guard let view else { return [] }
+    if let webView = view as? WKWebView { return [webView] }
+    return view.subviews.flatMap { smokeWebViews(in: $0) }
 }
