@@ -13,7 +13,8 @@ public struct PinnedInstruction: Codable, Identifiable, Hashable, Sendable {
     public let sourceMessageId: String?
     public let createdAt: String
     public let updatedAt: String
-    /// Whether it fits the delivery budget, so prompts carry it.
+    /// Whether it fits the delivery budget of its own scope: Main's for a global pin, its
+    /// Project's for a Project pin. A global pin can still be left out of a Project's briefs.
     public let delivered: Bool
 }
 

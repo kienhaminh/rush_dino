@@ -120,6 +120,12 @@ private struct PinRow: View {
     let edit: () -> Void
     let remove: () -> Void
 
+    private var overBudgetHint: String {
+        let shorten = "Newer pins use the budget. Shorten or remove some to send this one."
+        return pin.projectId == nil
+            ? shorten + " In a Project, its own pins use the budget first." : shorten
+    }
+
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 4) {
@@ -131,9 +137,12 @@ private struct PinRow: View {
                 HStack(spacing: 8) {
                     Text(pin.attribute)
                     if !pin.delivered {
-                        Label("Over budget, not sent", systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(Theme.attention)
-                            .hoverHint("Newer pins use the budget. Shorten or remove some to send this one.")
+                        Label(
+                            pin.projectId == nil ? "Over budget in Main, not sent" : "Over budget, not sent",
+                            systemImage: "exclamationmark.triangle"
+                        )
+                        .foregroundStyle(Theme.attention)
+                        .hoverHint(overBudgetHint)
                     }
                 }
                 .font(.system(size: Theme.secondary))

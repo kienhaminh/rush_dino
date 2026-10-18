@@ -46,6 +46,9 @@ pub struct EditRequest {
 pub struct PinView {
     #[serde(flatten)]
     pin: PinnedInstruction,
+    /// Whether it fits the budget of its own scope: Main's for a global pin, its Project's for
+    /// a Project pin. A Project's own pins come first there, so a global pin delivered in Main
+    /// can still be left out of that Project's briefs.
     delivered: bool,
 }
 
