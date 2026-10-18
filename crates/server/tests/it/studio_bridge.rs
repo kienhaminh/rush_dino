@@ -395,7 +395,11 @@ async fn a_project_bound_studio_session_works_through_the_projects_main() {
         .await;
     assert!(status.is_success(), "{status}");
     answering.release();
-    message_in(&h, &conversation, &format!("project-result-{held_id}")).await;
+    let held_answer = message_in(&h, &conversation, &format!("project-result-{held_id}")).await;
+    assert_eq!(
+        held_answer["content"], "Scout listed the music Studio.",
+        "the answer fell back instead of being written: {held_answer}"
+    );
     let after_answer_reset =
         send_and_wait(&h, &messages, &conversation, "after answer reset").await;
 
