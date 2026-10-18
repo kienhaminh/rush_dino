@@ -225,6 +225,14 @@ function studioFileRoute(pathname) {
     : null;
 }
 
+// A Studio file through the frame route or the operator's file route.
+function isStudioFile(pathname) {
+  return (
+    pathname.startsWith(STUDIO_FRAME_PREFIX) ||
+    /^\/api\/studios\/[^/]+\/revisions\/[^/]+\/files\//.test(pathname)
+  );
+}
+
 function validateBrowserRequest(request, port, developmentOrigins, pathname) {
   const match = /^(localhost|127\.0\.0\.1):(\d+)$/.exec(
     request.headers.host ?? "",
@@ -247,17 +255,21 @@ function validateBrowserRequest(request, port, developmentOrigins, pathname) {
   )
     return { ok: true };
 
+  // A Studio runs only inside the shell's frame, never as a top-level page.
+  if (
+    isStudioFile(pathname) &&
+    request.headers["sec-fetch-dest"] === "document"
+  )
+    return { ok: false, status: 403, message: "Forbidden" };
+
   // Opaque-origin Studio frames load their own files cross-site; the frame
-  // key in the path keeps other sites out. A Studio runs only inside the
-  // shell's frame, never as a top-level page.
+  // key in the path keeps other sites out.
   if (
     pathname.startsWith(STUDIO_FRAME_PREFIX) &&
     (request.method === "GET" || request.method === "HEAD") &&
     (originHeader === undefined || originHeader === "null" || allowedOrigin)
   )
-    return request.headers["sec-fetch-dest"] === "document"
-      ? { ok: false, status: 403, message: "Forbidden" }
-      : { ok: true };
+    return { ok: true };
 
   const fetchSite = request.headers["sec-fetch-site"];
   if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") {
@@ -499,7 +511,7 @@ function forwardedResponseHeaders(source, response, studioFrame) {
     );
     response.setHeader("x-frame-options", "SAMEORIGIN");
   }
-  // The frame's opaque origin fetches module scripts in CORS mode.
+  // Studio frame responses are readable from any origin.
   if (studioFrame) response.setHeader("access-control-allow-origin", "*");
 }
 

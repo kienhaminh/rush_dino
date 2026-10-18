@@ -134,6 +134,14 @@ adapters currently support Claude Code and Pi; other CLIs require an adapter.
 
 - **Factory runs still require bounded handoffs.** Uncertain attempts from long coding sessions need trace inspection and explicit reconciliation before continuation. This run also exposed nested macOS sandbox restrictions for full CLI/browser checks. The operator verified the same candidate externally rather than relaxing containment. Split future delivery templates into smaller implementation/check stages with durable evidence handoffs.
 
+## Studios (ADR 0035)
+
+- **Agents read every Studio's pending revisions.** The `studio` tool's `get` and `read` take any Studio id, so an agent can read another agent's revision awaiting approval. Studios are workspace-wide and agents can already publish to any of them, so this leaks nothing the agent could not write; scope reads to the Studio session once slice 3 binds sessions to Studios.
+- **Frame keys change when the server restarts.** `frame_key` uses a per-process secret, so an open Studio page 404s until its detail refetches (within four seconds). Persist the secret if reloads become visible.
+- **Browser coverage of the frame lives in the bridge smoke.** `web/scripts/smoke-studios.mjs` (slice 3) drives a real iframe; slice 1 and 2 have unit, gateway and integration tests only.
+- **Older ready revisions fall out of the Studio page.** Detail returns the latest 50 revisions plus those awaiting approval and the active one; an older ready revision is still reachable through the `studio` tool's `rollback` but has no "Use this revision" button. Page older revisions if Studios grow that long.
+- **Small cleanups.** `status` is a `String` rather than an enum, `content_type` is duplicated between the store and the route, test helpers duplicate `manifest()`, and the Studio integration test imports fixtures from `web_host`.
+
 ## Server API
 
 - **Unknown run ids answer 500.** `GET /api/runs/:id` for an id that does not exist returns 500 instead of 404, so `rushdino runs get` reports an internal error. Map the store's missing-row error to `AppError::NotFound`.

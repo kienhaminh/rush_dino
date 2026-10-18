@@ -218,6 +218,14 @@ fn check(state: &WebHost, request: &mut Request) -> Option<Response> {
     let same_origin =
         origin.is_some_and(|o| o == format!("http://{host}") || o == format!("https://{host}"));
     let read_only = matches!(*request.method(), Method::GET | Method::HEAD);
+    // A Studio runs only inside the shell's frame, never as a top-level page.
+    if is_studio_file(request.uri().path())
+        && headers
+            .get("sec-fetch-dest")
+            .is_some_and(|dest| dest == "document")
+    {
+        return Some(text(StatusCode::FORBIDDEN, "Forbidden"));
+    }
     if read_only
         && is_panel_asset(request.uri().path())
         && (origin.is_none() || origin == Some("null"))
@@ -225,16 +233,12 @@ fn check(state: &WebHost, request: &mut Request) -> Option<Response> {
         return None;
     }
     // Opaque-origin Studio frames load their own files cross-site; the frame
-    // key in the path keeps other sites out. A Studio runs only inside the
-    // shell's frame, never as a top-level page.
+    // key in the path keeps other sites out.
     if read_only
         && request.uri().path().starts_with(STUDIO_FRAME_PREFIX)
         && (origin.is_none() || origin == Some("null") || same_origin)
     {
-        let top_level = headers
-            .get("sec-fetch-dest")
-            .is_some_and(|dest| dest == "document");
-        return top_level.then(|| text(StatusCode::FORBIDDEN, "Forbidden"));
+        return None;
     }
     if origin.is_some() && !same_origin {
         return Some(text(StatusCode::FORBIDDEN, "Forbidden"));
@@ -263,6 +267,25 @@ fn check(state: &WebHost, request: &mut Request) -> Option<Response> {
     headers.remove(crate::commands::http::TASK_TOKEN_HEADER);
     request.extensions_mut().insert(WebGatewayRequest);
     None
+}
+
+/// A Studio file through the frame route or the operator's file route.
+fn is_studio_file(path: &str) -> bool {
+    path.starts_with(STUDIO_FRAME_PREFIX)
+        || path.strip_prefix("/api/studios/").is_some_and(|rest| {
+            let mut segments = rest.splitn(5, '/');
+            matches!(
+                (
+                    segments.next(),
+                    segments.next(),
+                    segments.next(),
+                    segments.next(),
+                    segments.next(),
+                ),
+                (Some(id), Some("revisions"), Some(n), Some("files"), Some(_))
+                    if !id.is_empty() && !n.is_empty()
+            )
+        })
 }
 
 fn is_panel_asset(path: &str) -> bool {
@@ -388,7 +411,7 @@ fn secure(headers: &mut HeaderMap, document: Document) {
     };
     headers.insert(header::CONTENT_SECURITY_POLICY, policy);
     if document == Document::Studio {
-        // The frame's opaque origin fetches module scripts in CORS mode.
+        // Studio frame responses are readable from any origin.
         headers.insert(
             header::ACCESS_CONTROL_ALLOW_ORIGIN,
             HeaderValue::from_static("*"),

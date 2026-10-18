@@ -17,6 +17,7 @@ import { AsyncContent, ErrorNotice } from "../../components/AsyncContent";
 import {
   requestedBridge,
   requestedDomains,
+  revisionToReview,
   studioFrameSource,
   studioKeys,
   studiosApi,
@@ -240,12 +241,7 @@ function StudioView({ studio }: { studio: StudioDetail }) {
   const [params, setParams] = useSearchParams();
   const projectId = params.get("project") || null;
   const frame = useRef<HTMLIFrameElement>(null);
-  const awaiting = studio.revisions.filter(
-    (revision) => revision.status === "awaiting_approval",
-  );
-  // The newest revision awaiting approval, unless the operator picked another.
-  const pending =
-    awaiting.find((revision) => revision.revision === chosen) ?? awaiting[0];
+  const pending = revisionToReview(studio.revisions, chosen);
   const active = studio.activeRevision;
   const activePermissions = studio.activePermissions ?? { network: [] };
   const session = useQuery({
