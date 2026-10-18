@@ -437,6 +437,8 @@ describe("bridge host", () => {
       }),
       h,
     );
+    // A refused request still uses up its id, so it cannot be replayed.
+    expect(receive(frame, request(2, "storage.list", {}), h)).toBeNull();
     await receive(frame, request(3, "files.list", {}), {
       ...h,
       handle: async () => {
