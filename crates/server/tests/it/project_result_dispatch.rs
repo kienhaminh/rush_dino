@@ -130,13 +130,29 @@ async fn a_synthesis_refused_its_lane_once_is_summarized_on_the_next_pass() {
         assert!(tokio::time::Instant::now() < deadline, "no synthesis run");
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     };
-    // The admission right after the insert has been refused by now.
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-    let state: String = sqlx::query_scalar("SELECT state FROM runtime_runs WHERE id=?")
-        .bind(&synthesis)
+    // Dispatch passes run one at a time, so a retry pass rewriting the row
+    // shows the admission after the insert was refused.
+    let row = |pool: std::sync::Arc<sqlx::SqlitePool>, id: String| async move {
+        sqlx::query_as::<_, (String, String)>(
+            "SELECT state, updated_at FROM runtime_runs WHERE id=?",
+        )
+        .bind(id)
         .fetch_one(pool.as_ref())
         .await
-        .expect("synthesis state");
+        .expect("synthesis run")
+    };
+    let (_, inserted_at) = row(pool.clone(), synthesis.clone()).await;
+    let state = loop {
+        let (state, updated_at) = row(pool.clone(), synthesis.clone()).await;
+        if state != "queued" || updated_at != inserted_at {
+            break state;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "no retry pass");
+        if let Some(engine) = h.state.engine_opt() {
+            engine.project_requests.notify.notify_one();
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    };
     assert_eq!(
         state, "queued",
         "a refused synthesis waits for the next pass"
