@@ -85,13 +85,14 @@ async fn blocking<T: Send + 'static>(
 /// `create` is off.
 fn managed_root(home: &Path, project: &str, create: bool) -> Result<Option<WorkspaceRoot>> {
     let home = std::fs::canonicalize(home)?;
-    WorkspaceRoot::open_below(&home, &["projects", project, "library"], create).map_err(|e| match e
-    {
-        FsError::Denied(_) | FsError::NotFound(_) => AppError::Validation(format!(
-            "the managed folder of Project {project} is not a plain directory"
-        )),
-        other => fs_error(other),
-    })
+    WorkspaceRoot::open_below(&home, &library::managed_parts(project), create).map_err(
+        |e| match e {
+            FsError::Denied(_) | FsError::NotFound(_) => AppError::Validation(format!(
+                "the managed folder of Project {project} is not a plain directory"
+            )),
+            other => fs_error(other),
+        },
+    )
 }
 
 /// The size of the regular file at `relative`, or `None` when it is absent.
