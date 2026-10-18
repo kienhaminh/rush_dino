@@ -381,92 +381,86 @@ impl crate::engine::AgentEngine {
 
             match result {
                 Ok(response) => {
-                    let snapshot = match self
+                    match self
                         .runtime
                         .mark_completed(&run_id, &response.content)
                         .await
                     {
-                        Ok(snapshot) => snapshot,
+                        // A failed finalization (a reset may have deleted the
+                        // run) still releases the lane below.
                         Err(err) => {
                             tracing::error!(run_id = %run_id, error = %err, "failed to finalize completed run");
-                            if internal {
-                                self.project_requests.notify.notify_one();
-                                if let Ok(Some(next)) =
-                                    self.runtime.finish_assistant_run(&run_id).await
-                                {
-                                    if let Some(next_job) =
-                                        self.pending_assistant_runs.take(&next).await
-                                    {
-                                        job = next_job;
-                                        continue;
-                                    }
+                            if let Some(tx) = completion_tx {
+                                let _ = tx.send(Err(err.to_string()));
+                            }
+                        }
+                        Ok(snapshot) => {
+                            if snapshot.state == crate::runtime::RunState::Completed {
+                                if let Some(ws_event_tx) = ws_event_tx.as_ref() {
+                                    let _ = ws_event_tx
+                                        .send(WsStreamEvent::AssistantMessage {
+                                            run_id: run_id.clone(),
+                                            conversation_id: conversation_id.clone(),
+                                            content: response.content.clone(),
+                                            rich_content: response.rich_content.clone(),
+                                        })
+                                        .await;
                                 }
                             }
-                            return;
+                            if let Some(tx) = completion_tx {
+                                let _ = tx.send(
+                                    if snapshot.state == crate::runtime::RunState::Completed {
+                                        Ok(crate::engine::AssistantRunOutput { response })
+                                    } else {
+                                        Err(snapshot
+                                            .policy
+                                            .reason
+                                            .clone()
+                                            .unwrap_or_else(|| "run aborted".to_owned()))
+                                    },
+                                );
+                            }
                         }
-                    };
-                    if snapshot.state == crate::runtime::RunState::Completed {
-                        if let Some(ws_event_tx) = ws_event_tx.as_ref() {
-                            let _ = ws_event_tx
-                                .send(WsStreamEvent::AssistantMessage {
-                                    run_id: run_id.clone(),
-                                    conversation_id: conversation_id.clone(),
-                                    content: response.content.clone(),
-                                    rich_content: response.rich_content.clone(),
-                                })
-                                .await;
-                        }
-                    }
-                    if let Some(tx) = completion_tx {
-                        let _ = tx.send(if snapshot.state == crate::runtime::RunState::Completed {
-                            Ok(crate::engine::AssistantRunOutput { response })
-                        } else {
-                            Err(snapshot
-                                .policy
-                                .reason
-                                .clone()
-                                .unwrap_or_else(|| "run aborted".to_owned()))
-                        });
                     }
                 }
-                Err(err) => {
-                    let snapshot = match self.runtime.mark_failed(&run_id, &err.to_string()).await {
-                        Ok(snapshot) => snapshot,
-                        Err(persist_err) => {
-                            tracing::error!(
-                                run_id = %run_id,
-                                error = %persist_err,
-                                "failed to persist failed run state"
-                            );
-                            return;
-                        }
-                    };
-
-                    if snapshot.state != crate::runtime::RunState::Aborted {
-                        if let Some(ws_event_tx) = ws_event_tx.as_ref() {
-                            let _ = ws_event_tx
-                                .send(WsStreamEvent::Error {
-                                    run_id: run_id.clone(),
-                                    conversation_id: conversation_id.clone(),
-                                    message: err.to_string(),
-                                })
-                                .await;
+                Err(err) => match self.runtime.mark_failed(&run_id, &err.to_string()).await {
+                    Err(persist_err) => {
+                        tracing::error!(
+                            run_id = %run_id,
+                            error = %persist_err,
+                            "failed to persist failed run state"
+                        );
+                        if let Some(tx) = completion_tx {
+                            let _ = tx.send(Err(err.to_string()));
                         }
                     }
+                    Ok(snapshot) => {
+                        if snapshot.state != crate::runtime::RunState::Aborted {
+                            if let Some(ws_event_tx) = ws_event_tx.as_ref() {
+                                let _ = ws_event_tx
+                                    .send(WsStreamEvent::Error {
+                                        run_id: run_id.clone(),
+                                        conversation_id: conversation_id.clone(),
+                                        message: err.to_string(),
+                                    })
+                                    .await;
+                            }
+                        }
 
-                    if let Some(tx) = completion_tx {
-                        let message = if snapshot.state == crate::runtime::RunState::Aborted {
-                            snapshot
-                                .policy
-                                .reason
-                                .clone()
-                                .unwrap_or_else(|| "run aborted".to_owned())
-                        } else {
-                            snapshot.error.clone().unwrap_or_else(|| err.to_string())
-                        };
-                        let _ = tx.send(Err(message));
+                        if let Some(tx) = completion_tx {
+                            let message = if snapshot.state == crate::runtime::RunState::Aborted {
+                                snapshot
+                                    .policy
+                                    .reason
+                                    .clone()
+                                    .unwrap_or_else(|| "run aborted".to_owned())
+                            } else {
+                                snapshot.error.clone().unwrap_or_else(|| err.to_string())
+                            };
+                            let _ = tx.send(Err(message));
+                        }
                     }
-                }
+                },
             }
 
             if internal {
