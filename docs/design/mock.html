@@ -2493,11 +2493,15 @@ const KFONT='-apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif';
 const kfact=l=>KFS.find(f=>f.id===l.id);
 const kHi=f=>{const K=kgS();return f.id===K.fact||!!(K.ent&&(f.s===K.ent||f.o===K.ent))};
 const kDim=f=>{const q=kq();return !!q&&!kmatch(f,q)};
+/* Nodes are circles; the radius grows with the facts pointing at the entity (in-degree) */
+const kIn=id=>KFS.filter(f=>f.o===id&&f.s!==id).length;
+const kR=id=>Math.min(5+4*kIn(id),25);
 function kNode(n){const K=kgS(),q=kq(),k=KN[n.id],hub=!!k.hub,F=KFS.find(f=>f.id===K.fact),on=n.id===K.ent||!!(F&&(F.s===n.id||F.o===n.id)),
-  dim=!!q&&!KFS.some(f=>kmatch(f,q)&&(f.s===n.id||f.o===n.id)),th=hub?14:12,t=new SpriteText(k.l,th,hub?kcol('--accent-t'):kcol('--text'));
- t.fontFace=KFONT;t.fontWeight=hub?'600':'500';t.backgroundColor=hub?kcol('--accent-s'):kcol('--panel');
- t.borderColor=on?kcol('--accent'):hub?krgba(kcol('--accent'),.4):kcol('--line2');t.borderWidth=th*(on?.18:.1);t.borderRadius=th*.85;t.padding=[th*.55,th*.34];
- t.material.depthWrite=false;t.material.opacity=dim?.28:1;return t}
+  dim=!!q&&!KFS.some(f=>kmatch(f,q)&&(f.s===n.id||f.o===n.id)),r=kR(n.id),o=new THREE.Group(),
+  m=new THREE.Mesh(new THREE.SphereGeometry(r,32,20),new THREE.MeshBasicMaterial({color:kcol(on?'--accent-t':'--accent'),transparent:true,opacity:(on||hub?1:.55)*(dim?.3:1),depthWrite:false})),
+  t=new SpriteText(k.l,hub?12:11,on||hub?kcol('--accent-t'):kcol('--text'));
+ t.fontFace=KFONT;t.fontWeight=on||hub?'600':'500';t.backgroundColor=krgba(kcol('--ink'),.75);t.padding=[2,1];t.borderRadius=2;t.position.y=-(r+8);
+ t.material.depthWrite=false;t.material.opacity=dim?.28:1;o.add(m);o.add(t);return o}
 function kLink(l){const f=kfact(l),on=kHi(f),t=new SpriteText(f.p,9.5,on?kcol('--accent-t'):kcol('--t3'));
  t.fontFace=KFONT;t.fontWeight=on?'600':'400';t.backgroundColor=krgba(kcol('--panel'),.85);t.padding=[1.4,.8];t.borderRadius=2;t.material.depthWrite=false;t.material.opacity=kDim(f)?.25:1;return t}
 const kLinkCol=l=>{const f=kfact(l);if(kHi(f))return kcol('--accent');return krgba(f.c<KLOW?kcol('--warn-dot'):kcol('--t3'),kDim(f)?.12:f.c<KLOW?.9:.6)};
@@ -2534,7 +2538,7 @@ function kgData(){return{nodes:kids().map((id,i)=>K3.nodes[id]||(K3.nodes[id]={i
 function kgDim(){const g=K3.g,d2=K3.dim==='2d',c=g.controls();g.numDimensions(d2?2:3);c.enableRotate=!d2;c.mouseButtons=d2?{LEFT:2,MIDDLE:1,RIGHT:2}:{LEFT:0,MIDDLE:1,RIGHT:2};if(d2)Object.values(K3.nodes).forEach(n=>{n.z=0;n.vz=0})}
 function kgSync(){const g=K3.g;if(K3.dimOn!==K3.dim){K3.dimOn=K3.dim;K3.key='';kgDim()}const key=KFS.map(f=>f.id).join(),first=!K3.key;
  if(key!==K3.key){K3.key=key;g.d3Force('link').distance(KSCOPE==='user'?155:105);g.d3Force('charge').strength(KSCOPE==='user'?-560:-340);g.graphData(kgData())}
- g.nodeThreeObject(n=>kNode(n)).linkThreeObject(l=>kLink(l)).linkColor(l=>kLinkCol(l)).linkDirectionalArrowColor(l=>kLinkCol(l))
+ g.nodeRelSize(1).nodeVal(n=>kR(n.id)**3).nodeThreeObject(n=>kNode(n)).linkThreeObject(l=>kLink(l)).linkColor(l=>kLinkCol(l)).linkDirectionalArrowColor(l=>kLinkCol(l))
   .linkWidth(l=>kHi(kfact(l))?1.1:0).linkDirectionalArrowLength(l=>kHi(kfact(l))?7:5.5);
  if(first){g.cameraPosition(K3.dim==='2d'?{x:0,y:0,z:360}:{x:170,y:110,z:360},{x:0,y:0,z:0},0);setTimeout(()=>kFit(0),150)}else kZl()}
 function kgResize(){if(K3.dim==='2d'){k2draw();return}const host=document.querySelector('.k3');if(!host||!K3.g)return;
@@ -2592,7 +2596,7 @@ function k2make(){
    for(const[a,b]of E){const dx=P[a].x-P[b].x,dy=P[a].y-P[b].y,d=Math.max(Math.hypot(dx,dy),.01),fc=d*d/150;sh[a].x-=dx/d*fc;sh[a].y-=dy/d*fc;sh[b].x+=dx/d*fc;sh[b].y+=dy/d*fc}
    for(let i=0;i<n;i++){if(i===pin)continue;sh[i].x-=P[i].x*.8;sh[i].y-=P[i].y*.8;const l=Math.max(Math.hypot(sh[i].x,sh[i].y),.01),st=Math.min(l,T);P[i].x+=sh[i].x/l*st;P[i].y+=sh[i].y/l*st}
    T=Math.max(T*.985,.5)}}
- const Z=ids.map(id=>{const h=id===hub,fs=h?13:12;return{w:Math.ceil(k2tw(k2lab(KN[id].l),fs,h?600:500))+22,h:Math.ceil(k2th(fs))+10}});
+ const R=ids.map(kR),Z=ids.map((id,i)=>{const h=id===hub,fs=h?12:11.5;return{w:Math.max(2*R[i],Math.ceil(k2tw(k2lab(KN[id].l),fs,h?600:500))+8),h:2*(R[i]+6+Math.ceil(k2th(fs)))}});
  for(let it=0;it<60;it++){let mv=false;
   for(let i=0;i<n;i++)for(let j=i+1;j<n;j++){const dx=P[j].x-P[i].x,dy=P[j].y-P[i].y,ox=(Z[i].w+Z[j].w)/2+14-Math.abs(dx),oy=(Z[i].h+Z[j].h)/2+14-Math.abs(dy);
    if(!(ox>0&&oy>0))continue;mv=true;
@@ -2601,12 +2605,12 @@ function k2make(){
   if(!mv)break}
  const box=()=>{let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;P.forEach((p,i)=>{x0=Math.min(x0,p.x-Z[i].w/2);x1=Math.max(x1,p.x+Z[i].w/2);y0=Math.min(y0,p.y-Z[i].h/2);y1=Math.max(y1,p.y+Z[i].h/2)});return{x:x0,y:y0,w:x1-x0,h:y1-y0}};
  let b=box();const mx=b.x+b.w/2,my=b.y+b.h/2;P.forEach(p=>{p.x-=mx;p.y-=my});L.b=box();L.hub=hub;
- ids.forEach((id,i)=>{L.nodes[id]={x:P[i].x,y:P[i].y,w:Z[i].w,h:Z[i].h,t:k2lab(KN[id].l)}});
+ ids.forEach((id,i)=>{L.nodes[id]={x:P[i].x,y:P[i].y,w:Z[i].w,h:Z[i].h,r:R[i],t:k2lab(KN[id].l)}});
  return L}
 function k2frame(W,H){const r=K2.res,v=k2v(),b=K2.lay.b,aw=Math.max(W-r.l-r.r,80),ah=Math.max(H-r.t-r.b,80),
   fit=b.w>0&&b.h>0?Math.min(aw/(b.w+40),ah/(b.h+40),1.4):1;return{s:fit*v.zoom,cx:r.l+aw/2,cy:r.t+ah/2}}
 const k2pt=(F,v,x,y)=>[F.cx+x*F.s+v.pan[0],F.cy+y*F.s+v.pan[1]];
-function k2clip(n,tx,ty){const dx=tx-n.x,dy=ty-n.y;if(!dx&&!dy)return[n.x,n.y];const t=Math.min(dx?n.w/2/Math.abs(dx):1/0,dy?n.h/2/Math.abs(dy):1/0);return[n.x+dx*t,n.y+dy*t]}
+function k2clip(n,tx,ty){const dx=tx-n.x,dy=ty-n.y,d=Math.hypot(dx,dy);if(!d)return[n.x,n.y];const t=(n.r+2)/d;return[n.x+dx*t,n.y+dy*t]}
 const k2ends=(f)=>{const A=K2.lay.nodes[f.s],B=K2.lay.nodes[f.o];return[k2clip(A,B.x,B.y),k2clip(B,A.x,A.y)]};
 function k2draw(){const host=K2.host&&K2.host.isConnected?K2.host:null,svg=host&&host.querySelector('.k2');if(!svg)return;
  const W=host.clientWidth,H=host.clientHeight,v=k2v(),F=K2.fr=k2frame(W,H),L=K2.lay,K=kgS(),q=kq(),F0=KFS.find(f=>f.id===K.fact),
@@ -2619,10 +2623,10 @@ function k2draw(){const host=K2.host&&K2.host.isConnected?K2.host:null,svg=host&
    +`<path d="M${f1(tx)} ${f1(ty)}L${f1(tx-Math.cos(ang-.45)*al)} ${f1(ty-Math.sin(ang-.45)*al)}L${f1(tx-Math.cos(ang+.45)*al)} ${f1(ty-Math.sin(ang+.45)*al)}Z" fill="${col}" fill-opacity="${op}"/>`;
   lb+=`<rect x="${f1(mx-tw/2-3)}" y="${f1(my-th/2-1)}" width="${f1(tw+6)}" height="${f1(th+2)}" rx="3" fill="var(--ink)" fill-opacity="${dim?.4:.9}"/><text x="${f1(mx)}" y="${f1(my+.3555*fs)}" text-anchor="middle" font-size="${fs}" font-weight="${wt}" fill="${on?'var(--accent-t)':'var(--t3)'}" opacity="${dim?.3:1}">${esc(f.p)}</text>`});
  let nd='';
- Object.keys(L.nodes).sort((a,b)=>{const x=KN[a].l,y=KN[b].l;return x<y?-1:x>y?1:0}).forEach(id=>{const n=L.nodes[id],hub=id===L.hub,c=k2pt(F,v,n.x,n.y),w=n.w*F.s,h=n.h*F.s,
-   sel=id===K.ent||!!(F0&&(F0.s===id||F0.o===id)),faded=!!ok&&!KFS.some(f=>ok.has(f.id)&&(f.s===id||f.o===id)),fs=(hub?13:12)*F.s;
-  nd+=`<g opacity="${faded?.28:1}"><rect x="${f1(c[0]-w/2)}" y="${f1(c[1]-h/2)}" width="${f1(w)}" height="${f1(h)}" rx="${f1(Math.min(h/2,12*F.s))}" fill="${hub?'var(--accent-s)':'var(--panel)'}" stroke="${sel?'var(--accent)':hub?'var(--accent)':'var(--line2)'}" stroke-opacity="${!sel&&hub?.4:1}" stroke-width="${sel?2:1}"/>`
-   +`<text x="${f1(c[0])}" y="${f1(c[1]+.3555*fs)}" text-anchor="middle" font-size="${f1(fs)}" font-weight="${hub?600:500}" fill="${hub?'var(--accent-t)':'var(--text)'}">${esc(n.t)}</text></g>`});
+ Object.keys(L.nodes).sort((a,b)=>{const x=KN[a].l,y=KN[b].l;return x<y?-1:x>y?1:0}).forEach(id=>{const n=L.nodes[id],hub=id===L.hub,c=k2pt(F,v,n.x,n.y),r=n.r*F.s,
+   sel=id===K.ent||!!(F0&&(F0.s===id||F0.o===id)),faded=!!ok&&!KFS.some(f=>ok.has(f.id)&&(f.s===id||f.o===id)),fs=(hub?12:11.5)*F.s;
+  nd+=`<g opacity="${faded?.28:1}">${sel?`<circle cx="${f1(c[0])}" cy="${f1(c[1])}" r="${f1(r+4*F.s)}" fill="none" stroke="var(--accent)" stroke-width="1.5"/>`:''}<circle cx="${f1(c[0])}" cy="${f1(c[1])}" r="${f1(r)}" fill="var(--accent)" fill-opacity="${sel||hub?1:.55}"/>`
+   +`<text x="${f1(c[0])}" y="${f1(c[1]+r+6*F.s+.82*fs)}" text-anchor="middle" font-size="${f1(fs)}" font-weight="${sel||hub?600:500}" fill="${sel||hub?'var(--accent-t)':'var(--text)'}" paint-order="stroke" stroke="var(--ink)" stroke-width="${f1(3*F.s)}" stroke-linejoin="round">${esc(n.t)}</text></g>`});
  svg.innerHTML=g+nd+lb;
  const zl=host.querySelector('.gzoom .zl');if(zl)zl.textContent=Math.round(v.zoom*100)+'%'}
 function k2mount(host){K2.host=host;const v=k2v(),key=KSCOPE+':'+KFS.map(f=>f.id).join();
@@ -2634,7 +2638,7 @@ function k2z(m,x,y){const v=k2v(),a=v.zoom,b=clamp(a*m,.3,4);if(b===a)return;con
  if(x!=null){v.pan[0]=(x-F.cx)-((x-F.cx)-v.pan[0])*r;v.pan[1]=(y-F.cy)-((y-F.cy)-v.pan[1])*r}v.zoom=b;k2draw()}
 function k2zoom(m){const v=k2v();if(m==='fit'){v.zoom=1;v.pan=[0,0];k2draw()}else k2z(m==='in'?1.2:1/1.2)}
 function k2pick(x,y){const F=k2frame(K2.host.clientWidth,K2.host.clientHeight),v=k2v(),L=K2.lay;
- for(const id in L.nodes){const n=L.nodes[id],c=k2pt(F,v,n.x,n.y);if(Math.abs(x-c[0])<=n.w*F.s/2&&Math.abs(y-c[1])<=n.h*F.s/2){kPickEnt(id);return}}
+ for(const id in L.nodes){const n=L.nodes[id],c=k2pt(F,v,n.x,n.y);if(Math.hypot(x-c[0],y-c[1])<=(n.r+3)*F.s||(Math.abs(x-c[0])<=n.w*F.s/2&&y>c[1]&&y<=c[1]+n.h*F.s/2)){kPickEnt(id);return}}
  let best=null,bd=7;KFS.forEach(f=>{if(f.s===f.o)return;const[s,e]=k2ends(f),a=k2pt(F,v,s[0],s[1]),b=k2pt(F,v,e[0],e[1]),dx=b[0]-a[0],dy=b[1]-a[1],l2=dx*dx+dy*dy,
   t=l2?clamp(((x-a[0])*dx+(y-a[1])*dy)/l2,0,1):0,d=Math.hypot(x-(a[0]+t*dx),y-(a[1]+t*dy));if(d<bd){bd=d;best=f}});
  if(best)kPickFact(best.id)}
@@ -3500,7 +3504,7 @@ project:{label:'Project · RushDino',build:project,notes:()=>({overview:['Projec
   library:['Library dùng cây thư mục cố định bên trái và trình đọc bên phải. Bản web hiện hỗ trợ library/specs/ và library/uploads/ từ dữ liệu thật; Spec đã retire nằm dưới specs/retired/. Dữ liệu research, runbooks, decisions và chế độ Knowledge trong mock vẫn là đề xuất theo ADR 0011.', 'Cây bắt đầu ở library/, mỗi thư mục có chevron, icon và số tài liệu. Các cấp thụt lề và có đường nối để làm rõ quan hệ thư mục–file. Mỗi tài liệu có tên file, tiêu đề và trạng thái; mỗi Spec chỉ có một mục trong cây, lịch sử revision nằm trong trình đọc.', 'Bấm file mở nội dung ngay bên phải và đánh dấu mục đang chọn. Cây vẫn hiện cả khi chưa chọn tài liệu; lúc đó vùng phải hướng dẫn chọn file. Upload chỉ đọc. Spec có trình đọc, lịch sử revision và các thao tác gửi duyệt, yêu cầu sửa, duyệt, retire và reinstate theo quyền hiện có.', 'Bấm chevron để thu gọn hoặc mở rộng thư mục. Tìm kiếm lọc theo tên file và tiêu đề; các nhánh chứa kết quả tự mở. Bộ lọc All / Project files / Specs / Needs review / Uploads / By agents là một ô chọn ở đầu cột cây và dùng chung cây, không dựng danh sách tài liệu thứ hai; thanh trên chỉ giữ Documents / Knowledge, người đang viết và ô tìm. Cây có hai gốc Library và thư mục liên kết; mỗi file một dòng (tên file, tiêu đề và loại ở tooltip), chấm amber là cần review. Không có nút tạo Part trong bố cục này.', 'Trạng thái tải, lỗi và thư mục trống hiện ngay trong khu vực tương ứng. Trên màn hình nhỏ, cây nằm phía trên trình đọc. Đường dẫn tài liệu được giữ nguyên; không dùng số thứ tự Part/Document làm tham chiếu.', 'Knowledge trong mock là đồ thị đề xuất riêng cho Project: fact suy ra từ tài liệu và Run, bằng chứng là đường dẫn tài liệu, có thể cũ hoặc sai và không ghi đè Document. Dữ liệu mock là mẫu; cây thư mục trong bản web chỉ hiển thị các nguồn mà API hiện hỗ trợ.'],
  activity:['Tab Activity: dòng thời gian nhóm theo ngày: biểu tượng trạng thái, tên run, cuộc trò chuyện, trạng thái bằng chữ (Running, Awaiting input…), tóm tắt execution (N executions · failed · unresolved · running, bấm để xem execution của task), thời lượng (“—” khi run còn mở) và giờ. Bộ lọc All / Active / Failed / Completed. Run trợ lý chưa thuộc Workflow có nút Stop: #pja=stop.','Đề xuất, app chưa có: “Worked against” cùng chip Spec revision của run (domain ghi revision theo Workflow, không theo Activity) và mở đồ thị Workflow từ dòng run thuộc Workflow. App mở trace nếu run có trace, ngược lại mở cuộc trò chuyện nguồn: run lỗi “Verify rollback notes” mở trace timeout, các run còn lại mở trang Chat. Dữ liệu là mẫu.']})[S.proj.tab]},
  brain:{label:'Brain',build:brain,notes:()=>S.brain.tab==='graph'?[
-  'Đồ thị 2D mặc định là bản port của app (BrainGraphLayout và BrainGraphCanvas): layout giả lập lực tất định (hub là thực thể nhiều fact nhất, ghim ở giữa; 320 bước, khoảng lý tưởng 150, rồi tách các pill chồng nhau), pill 12 pt (hub 13 pt đậm), tự co vào vùng bên trái popup (tối đa 1,4×), kéo để dịch, lăn chuột để zoom quanh con trỏ (0,3 đến 4×), nút zoom nhân hoặc chia 1,2 và nút fit. Cùng dữ liệu thì ra cùng một bức tranh với app. Danh sách Facts vẫn là đường chính cho bàn phím và VoiceOver; đồ thị chỉ phản chiếu việc chọn.',
+  'Đồ thị 2D mặc định là bản port của app (BrainGraphLayout và BrainGraphCanvas): layout giả lập lực tất định (hub là thực thể nhiều fact nhất, ghim ở giữa; 320 bước, khoảng lý tưởng 150, rồi tách các node chồng nhau). Đề xuất khác app: mỗi thực thể là một node tròn, bán kính 5 + 4 × số fact trỏ đến nó (tối đa 25), nhãn nằm dưới. Hub và node đang chọn tô đậm, node đang chọn có thêm vòng ngoài; các node khác nhạt 55%. 3D preview vẽ cùng cỡ bằng hình cầu. Đồ thị tự co vào vùng bên trái popup (tối đa 1,4×), kéo để dịch, lăn chuột để zoom quanh con trỏ (0,3 đến 4×), nút zoom nhân hoặc chia 1,2 và nút fit. Danh sách Facts vẫn là đường chính cho bàn phím và VoiceOver; đồ thị chỉ phản chiếu việc chọn.',
   'Đề xuất, app chưa có: chế độ “3D preview” ở góc dưới trái (#kdim=3d), dựng bằng 3d-force-graph (three.js) và three-spritetext với nhãn luôn quay về camera; kéo để xoay, kéo chuột phải để dịch, lăn để zoom, tooltip khi rê lên node chỉ có ở 3D. Hạn chế: khó đọc hơn 2D khi node chồng nhau, khó điều khiển bằng bàn phím. Thư viện chỉ nạp từ unpkg khi bấm 3D preview (cần mạng; three@0.159 chỉ để three-spritetext tìm thấy window.THREE nên trang có hai bản three); app thật sẽ cần WKWebView hoặc SceneKit.',
   'Popup ở góc trên phải có hai tab Facts và Details (đúng app): mở ở Facts với fact đầu tiên được chọn sẵn; bấm một dòng hoặc một cạnh thì chuyển sang Details, bấm một node thì lọc Facts theo thực thể (chip có nút x). Thu gọn bằng chevron. Ô tìm kiếm góc trên trái làm mờ node và cạnh không khớp. Tên thực thể trên node và trong danh sách là cùng một chuỗi.',
   'Độ tin cậy trên canvas: cạnh xám là fact chắc chắn, cạnh hổ phách là confidence dưới 75% (đúng ngưỡng brainLowConfidence của app); tab Details nhắc kiểm tra evidence trước khi dựa vào. Knowledge là dữ liệu suy ra nên có thể cũ hoặc sai và không bao giờ ghi đè Document (GLOSSARY.md). Forget Fact là nút viền đỏ, hỏi lại ngay trong popup với câu chữ của app (“This removes the fact and its evidence from the knowledge graph.”).',
