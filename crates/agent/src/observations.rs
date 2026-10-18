@@ -214,10 +214,10 @@ impl ObservationStore {
         // only the best `limit` in memory.
         let sql = format!("SELECT {COLUMNS} FROM observations WHERE project_id IS ?");
         let mut rows = sqlx::query(&sql).bind(project_id).fetch(self.pool.as_ref());
-        let mut best = BinaryHeap::with_capacity(limit.saturating_add(1));
+        let mut best: BinaryHeap<Reverse<Ranked>> =
+            BinaryHeap::with_capacity(limit.saturating_add(1));
         while let Some(row) = rows.try_next().await? {
-            let observation = map_row(&row)?;
-            let content = observation.content.to_lowercase();
+            let content = row.try_get::<&str, _>("content")?.to_lowercase();
             let words: Vec<&str> = content.split(|ch: char| !ch.is_alphanumeric()).collect();
             let score = terms
                 .iter()
@@ -229,11 +229,23 @@ impl ObservationStore {
                     }
                 })
                 .count();
-            if score > 0 {
-                best.push(Reverse(Ranked { score, observation }));
-                if best.len() > limit {
-                    best.pop();
-                }
+            if score == 0 {
+                continue;
+            }
+            let sequence: i64 = row.try_get("sequence")?;
+            let outranked = best.len() >= limit
+                && best
+                    .peek()
+                    .is_some_and(|Reverse(worst)| worst.key() >= (score, sequence));
+            if outranked {
+                continue;
+            }
+            best.push(Reverse(Ranked {
+                score,
+                observation: map_row(&row)?,
+            }));
+            if best.len() > limit {
+                best.pop();
             }
         }
         Ok(best
