@@ -56,7 +56,10 @@ async fn the_open_page_receives_the_call_and_its_result_reaches_the_agent() {
     let call = next_call(&gate).await;
     assert_eq!(call.name, "addTrack");
     assert_eq!(call.input, json!({"name": "Bass"}));
-    assert!(gate.poll("conv", "page").is_empty(), "a call is delivered once");
+    assert!(
+        gate.poll("conv", "page").is_empty(),
+        "a call is delivered once"
+    );
     gate.resolve("conv", &call.id, Ok(json!({"id": 3})))
         .unwrap();
     assert_eq!(caller.await.unwrap().unwrap(), json!({"id": 3}));
@@ -244,7 +247,10 @@ async fn a_closed_page_stays_closed_only_in_its_own_session() {
     gate.poll("conv", "page");
     gate.close("conv", "page");
     gate.poll("other", "page");
-    assert!(gate.is_open("other"), "the same host id elsewhere still polls");
+    assert!(
+        gate.is_open("other"),
+        "the same host id elsewhere still polls"
+    );
 }
 
 #[tokio::test]
