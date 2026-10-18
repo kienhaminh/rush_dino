@@ -134,3 +134,45 @@ async fn runs_from_different_sessions_on_one_conversation_are_serialized() {
     let telegram = runtime.get_run(&telegram.id).await.expect("reload");
     assert_eq!(telegram.state, RunState::Running);
 }
+
+#[tokio::test]
+async fn reset_deletes_a_conversations_runs_but_an_unfinished_synthesis() {
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .expect("connect runtime test sqlite");
+    run_migrations(&pool).await.expect("run migrations");
+    let pool = Arc::new(pool);
+    let runtime = AgentRuntime::new(pool.clone());
+    let mut runs = Vec::new();
+    for title in ["running", "queued", "synthesizing", "synthesized"] {
+        let (run, _) = runtime
+            .submit_assistant_run("conv-1", "conv-1", title, title, "openai", "gpt-5")
+            .await
+            .expect("submit run");
+        runs.push(run.id);
+    }
+    sqlx::query("UPDATE runtime_runs SET source='project_synthesis' WHERE id IN (?,?)")
+        .bind(&runs[2])
+        .bind(&runs[3])
+        .execute(pool.as_ref())
+        .await
+        .expect("mark synthesis runs");
+    sqlx::query("UPDATE runtime_runs SET state='completed' WHERE id=?")
+        .bind(&runs[3])
+        .execute(pool.as_ref())
+        .await
+        .expect("finish one synthesis");
+
+    runtime
+        .delete_session_runs("conv-1")
+        .await
+        .expect("reset runs");
+
+    let left: Vec<String> = sqlx::query_scalar("SELECT id FROM runtime_runs")
+        .fetch_all(pool.as_ref())
+        .await
+        .expect("remaining runs");
+    assert_eq!(left, vec![runs[2].clone()]);
+}

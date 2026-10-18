@@ -404,7 +404,7 @@ impl RunStore {
     pub async fn delete_by_conversation_id(&self, conversation_id: &str) -> Result<()> {
         sqlx::query(
             "DELETE FROM runtime_runs WHERE conversation_id = ?1 \
-             AND NOT (source = 'project_synthesis' \
+             AND NOT (COALESCE(source, '') = 'project_synthesis' \
                       AND state NOT IN ('completed','failed','aborted'))",
         )
         .bind(conversation_id)
