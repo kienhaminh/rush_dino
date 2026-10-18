@@ -82,15 +82,23 @@ impl AgentEngine {
             .as_ref()
             .and_then(|value| value["text"].as_str())
             .unwrap_or(user_input);
+        let flagged = scan_prompt_injection(text).taint >= TaintLevel::Malicious;
         if !already_observed {
-            // Only the owner speaks for the user, addressed to the bot or not.
+            // Only the owner speaks for the user, addressed to the bot or not, and never in
+            // a message flagged as an injection.
             let owner = metadata
                 .as_ref()
                 .is_some_and(|value| value["sender"]["owner"] == true);
-            self.save_user_message_with_follow_up(conversation_id, &message, text, owner, true)
-                .await?;
+            self.save_user_message_with_follow_up(
+                conversation_id,
+                &message,
+                text,
+                owner && !flagged,
+                true,
+            )
+            .await?;
         }
-        if scan_prompt_injection(text).taint < TaintLevel::Malicious {
+        if !flagged {
             self.maybe_ingest_message("conversation_message", &message)
                 .await;
         }

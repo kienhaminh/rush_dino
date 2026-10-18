@@ -121,11 +121,7 @@ pub(crate) async fn previous_reply(
 }
 
 /// Judges `follow_up` and appends at most one Observation; failures are logged, never raised.
-async fn record(
-    pool: Arc<SqlitePool>,
-    jev: Option<Arc<JevClient>>,
-    follow_up: FollowUp,
-) {
+async fn record(pool: Arc<SqlitePool>, jev: Option<Arc<JevClient>>, follow_up: FollowUp) {
     let retried = follow_up
         .reply
         .prompt
