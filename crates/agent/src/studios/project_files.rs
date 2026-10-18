@@ -80,31 +80,18 @@ async fn blocking<T: Send + 'static>(
         .map_err(|e| AppError::Agent(format!("Project file task failed: {e}")))?
 }
 
-/// The Project's managed folder, opened only when no link lies between the
-/// runtime home and it; `None` while it does not exist and `create` is off.
+/// The Project's managed folder, opened from the runtime home's descriptor
+/// so no link on the way is followed; `None` while it does not exist and
+/// `create` is off.
 fn managed_root(home: &Path, project: &str, create: bool) -> Result<Option<WorkspaceRoot>> {
     let home = std::fs::canonicalize(home)?;
-    let managed = library::managed_dir(&home, project);
-    let mut path = home.clone();
-    for part in managed.strip_prefix(&home).unwrap_or(Path::new("")) {
-        path.push(part);
-        match std::fs::symlink_metadata(&path) {
-            Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
-                return Err(AppError::Validation(format!(
-                    "the managed folder of Project {project} is not a plain directory"
-                )))
-            }
-            Ok(_) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound && create => {
-                std::fs::create_dir(&path)?
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e.into()),
-        }
-    }
-    WorkspaceRoot::open_owned(&managed, &[])
-        .map(Some)
-        .map_err(fs_error)
+    WorkspaceRoot::open_below(&home, &["projects", project, "library"], create).map_err(|e| match e
+    {
+        FsError::Denied(_) | FsError::NotFound(_) => AppError::Validation(format!(
+            "the managed folder of Project {project} is not a plain directory"
+        )),
+        other => fs_error(other),
+    })
 }
 
 /// The size of the regular file at `relative`, or `None` when it is absent.

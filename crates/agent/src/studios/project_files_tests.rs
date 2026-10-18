@@ -260,6 +260,22 @@ async fn a_linked_managed_folder_is_refused() {
     assert!(!elsewhere.path().join("new.md").exists());
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_first_writes_share_the_new_managed_folder() {
+    let (home, store) = store().await;
+    let revision = ready(&store, json!({"projectFiles": "readwrite"})).await;
+    let session = bound(&store).await;
+    let writes = (0..32).map(|n| {
+        let (store, session) = (&store, &session);
+        async move { write(store, session, revision, &format!("n/{n}.md"), "x").await }
+    });
+    for written in futures::future::join_all(writes).await {
+        written.unwrap();
+    }
+    let library = home.path().join("projects/album/library/n");
+    assert_eq!(std::fs::read_dir(library).unwrap().count(), 32);
+}
+
 #[tokio::test]
 async fn approved_specs_and_uploads_are_read_only() {
     let (home, store) = store().await;
