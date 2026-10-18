@@ -139,16 +139,28 @@ export const studiosApi = {
       method: "POST",
       body,
     }),
-  pendingActions: (id: string, conversationId: string, signal?: AbortSignal) =>
+  /** Page `host`'s heartbeat; claims the calls no page has taken yet. */
+  pendingActions: (
+    id: string,
+    conversationId: string,
+    host: string,
+    signal?: AbortSignal,
+  ) =>
     request<{ calls: StudioActionCall[] }>(
-      `${sessionPath(id, conversationId)}/actions`,
+      `${sessionPath(id, conversationId)}/actions?host=${segment(host)}`,
       { signal },
     ),
-  /** The page hosting the session closed; waiting calls fail at once. */
-  closeActions: (id: string, conversationId: string) =>
-    request<void>(`${sessionPath(id, conversationId)}/actions`, {
-      method: "DELETE",
-    }),
+  /** Page `host` closed; the calls it took fail at once. */
+  closeActions: (
+    id: string,
+    conversationId: string,
+    host: string,
+    keepalive = false,
+  ) =>
+    request<void>(
+      `${sessionPath(id, conversationId)}/actions?host=${segment(host)}`,
+      { method: "DELETE", keepalive },
+    ),
   resolveAction: (
     id: string,
     conversationId: string,
@@ -175,15 +187,24 @@ export function studioFrameSource(
   return `/studio-frame/${segment(id)}/${revision}/${segment(key)}/${path}`;
 }
 
+/** Every bridge capability a revision asks for. */
+export function bridgePermissions(
+  revision: StudioRevision,
+): ("storage" | "agent")[] {
+  const asked: ("storage" | "agent")[] = [];
+  if (revision.permissions.storage) asked.push("storage");
+  if (revision.permissions.agent) asked.push("agent");
+  return asked;
+}
+
 /** Bridge capabilities a revision asks for beyond what the operator approved. */
 export function requestedBridge(
   revision: StudioRevision,
   approved: StudioPermissions,
 ): ("storage" | "agent")[] {
-  const asked: ("storage" | "agent")[] = [];
-  if (revision.permissions.storage && !approved.storage) asked.push("storage");
-  if (revision.permissions.agent && !approved.agent) asked.push("agent");
-  return asked;
+  return bridgePermissions(revision).filter(
+    (permission) => !approved[permission],
+  );
 }
 
 /**

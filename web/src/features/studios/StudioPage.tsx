@@ -15,6 +15,7 @@ import { QuietIcon } from "@/components/QuietIcon";
 import { Modal } from "@/components/Modal";
 import { AsyncContent, ErrorNotice } from "../../components/AsyncContent";
 import {
+  bridgePermissions,
   requestedBridge,
   requestedDomains,
   revisionToReview,
@@ -149,7 +150,7 @@ function RevisionList({
             ) : null}
             {revision.permissions.storage || revision.permissions.agent ? (
               <p className="text-xs text-muted-foreground">
-                {requestedBridge(revision, { network: [] })
+                {bridgePermissions(revision)
                   .map((permission) => bridgeLabel[permission])
                   .join(" · ")}
               </p>

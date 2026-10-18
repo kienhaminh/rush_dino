@@ -13,9 +13,14 @@ fn gate() -> Arc<StudioActionGate> {
 
 /// The next call the page claims, or a panic after five seconds.
 async fn next_call(gate: &StudioActionGate) -> ActionCall {
+    claim(gate, "page").await
+}
+
+/// The next call page `host` claims, or a panic after five seconds.
+async fn claim(gate: &StudioActionGate, host: &str) -> ActionCall {
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
-            if let Some(call) = gate.poll("conv").pop() {
+            if let Some(call) = gate.poll("conv", host).pop() {
                 return call;
             }
             tokio::time::sleep(Duration::from_millis(5)).await;
@@ -36,7 +41,7 @@ async fn a_call_without_an_open_studio_is_unavailable_at_once() {
 async fn the_open_page_receives_the_call_and_its_result_reaches_the_agent() {
     let gate = gate();
     assert!(
-        gate.poll("conv").is_empty(),
+        gate.poll("conv", "page").is_empty(),
         "opening the page claims nothing"
     );
     let caller = {
@@ -46,7 +51,7 @@ async fn the_open_page_receives_the_call_and_its_result_reaches_the_agent() {
     let call = next_call(&gate).await;
     assert_eq!(call.name, "addTrack");
     assert_eq!(call.input, json!({"name": "Bass"}));
-    assert!(gate.poll("conv").is_empty(), "a call is delivered once");
+    assert!(gate.poll("conv", "page").is_empty(), "a call is delivered once");
     gate.resolve("conv", &call.id, Ok(json!({"id": 3})))
         .unwrap();
     assert_eq!(caller.await.unwrap().unwrap(), json!({"id": 3}));
@@ -55,7 +60,7 @@ async fn the_open_page_receives_the_call_and_its_result_reaches_the_agent() {
 #[tokio::test]
 async fn an_app_error_reaches_the_agent() {
     let gate = gate();
-    gate.poll("conv");
+    gate.poll("conv", "page");
     let caller = {
         let gate = gate.clone();
         tokio::spawn(async move { gate.call("conv", "addTrack", json!({})).await })
@@ -73,7 +78,7 @@ async fn an_unanswered_call_times_out_and_is_forgotten() {
         Duration::from_secs(30),
         Duration::from_millis(300),
     ));
-    gate.poll("conv");
+    gate.poll("conv", "page");
     let caller = {
         let gate = gate.clone();
         tokio::spawn(async move { gate.call("conv", "addTrack", json!({})).await })
@@ -84,12 +89,23 @@ async fn an_unanswered_call_times_out_and_is_forgotten() {
     assert!(gate.resolve("conv", &call.id, Ok(json!(1))).is_err());
 }
 
+/// Moves every page's last poll `by` into the past.
+fn age(gate: &StudioActionGate, by: Duration) {
+    for session in gate.sessions().values_mut() {
+        for seen in session.hosts.values_mut() {
+            *seen -= by;
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_page_that_stopped_polling_is_closed() {
-    let gate = StudioActionGate::with_timeouts(Duration::from_millis(200), Duration::from_secs(5));
-    gate.poll("conv");
+    let gate = StudioActionGate::with_timeouts(Duration::from_secs(60), Duration::from_secs(5));
+    gate.poll("conv", "page");
     assert!(gate.is_open("conv"));
-    tokio::time::sleep(Duration::from_millis(250)).await;
+    age(&gate, Duration::from_secs(59));
+    assert!(gate.is_open("conv"));
+    age(&gate, Duration::from_secs(2));
     assert!(!gate.is_open("conv"));
     assert!(gate
         .call("conv", "addTrack", json!({}))
@@ -102,14 +118,14 @@ async fn a_page_that_stopped_polling_is_closed() {
 #[tokio::test]
 async fn results_are_scoped_to_their_session() {
     let gate = gate();
-    gate.poll("conv");
-    gate.poll("other");
+    gate.poll("conv", "page");
+    gate.poll("other", "page");
     let caller = {
         let gate = gate.clone();
         tokio::spawn(async move { gate.call("conv", "addTrack", json!({})).await })
     };
     let call = next_call(&gate).await;
-    assert!(gate.poll("other").is_empty());
+    assert!(gate.poll("other", "page").is_empty());
     assert!(gate.resolve("other", &call.id, Ok(json!(1))).is_err());
     gate.resolve("conv", &call.id, Ok(json!(2))).unwrap();
     assert_eq!(caller.await.unwrap().unwrap(), json!(2));
@@ -118,13 +134,13 @@ async fn results_are_scoped_to_their_session() {
 #[tokio::test]
 async fn closing_the_page_fails_waiting_calls_at_once() {
     let gate = gate();
-    gate.poll("conv");
+    gate.poll("conv", "page");
     let caller = {
         let gate = gate.clone();
         tokio::spawn(async move { gate.call("conv", "addTrack", json!({})).await })
     };
     let call = next_call(&gate).await;
-    gate.close("conv");
+    gate.close("conv", "page");
     let error = tokio::time::timeout(Duration::from_secs(1), caller)
         .await
         .expect("the call ends before its timeout")
@@ -139,7 +155,7 @@ async fn closing_the_page_fails_waiting_calls_at_once() {
 #[tokio::test]
 async fn a_cancelled_call_leaves_nothing_behind() {
     let gate = gate();
-    gate.poll("conv");
+    gate.poll("conv", "page");
     let caller = {
         let gate = gate.clone();
         tokio::spawn(async move { gate.call("conv", "addTrack", json!({})).await })
@@ -158,8 +174,66 @@ async fn a_cancelled_call_leaves_nothing_behind() {
     caller.abort();
     let _ = caller.await;
     assert!(
-        gate.poll("conv").is_empty(),
+        gate.poll("conv", "page").is_empty(),
         "the cancelled call is not delivered"
     );
     assert!(gate.sessions()["conv"].waiting.is_empty());
+}
+
+fn spawn_call(gate: &Arc<StudioActionGate>) -> tokio::task::JoinHandle<Result<Value>> {
+    let gate = gate.clone();
+    tokio::spawn(async move { gate.call("conv", "addTrack", json!({})).await })
+}
+
+#[tokio::test]
+async fn closing_one_page_leaves_calls_another_page_claimed() {
+    let gate = gate();
+    gate.poll("conv", "a");
+    gate.poll("conv", "b");
+    let caller = spawn_call(&gate);
+    let call = claim(&gate, "b").await;
+    gate.close("conv", "a");
+    assert!(gate.is_open("conv"), "page b still hosts the session");
+    gate.resolve("conv", &call.id, Ok(json!("done"))).unwrap();
+    assert_eq!(caller.await.unwrap().unwrap(), json!("done"));
+}
+
+#[tokio::test]
+async fn unclaimed_calls_wait_for_a_page_still_open() {
+    let gate = gate();
+    gate.poll("conv", "a");
+    gate.poll("conv", "b");
+    let caller = spawn_call(&gate);
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    gate.close("conv", "a");
+    let call = claim(&gate, "b").await;
+    gate.resolve("conv", &call.id, Ok(json!(1))).unwrap();
+    assert_eq!(caller.await.unwrap().unwrap(), json!(1));
+}
+
+#[tokio::test]
+async fn closing_the_last_page_fails_unclaimed_calls() {
+    let gate = gate();
+    gate.poll("conv", "page");
+    let caller = spawn_call(&gate);
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    gate.close("conv", "page");
+    let error = tokio::time::timeout(Duration::from_secs(1), caller)
+        .await
+        .expect("the call ends before its timeout")
+        .unwrap()
+        .unwrap_err();
+    assert!(error.to_string().contains("was closed"), "{error}");
+}
+
+#[tokio::test]
+async fn an_app_error_that_looks_like_unavailable_is_still_an_app_error() {
+    let gate = gate();
+    gate.poll("conv", "page");
+    let caller = spawn_call(&gate);
+    let call = next_call(&gate).await;
+    gate.resolve("conv", &call.id, Err(format!("{UNAVAILABLE}: spoofed")))
+        .unwrap();
+    let error = caller.await.unwrap().unwrap_err();
+    assert!(error.to_string().contains("failed:"), "{error}");
 }

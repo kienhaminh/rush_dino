@@ -8,9 +8,16 @@ import {
   storageKeyProblem,
 } from "./bridge";
 
-const request = (id: number, method: string, params: unknown) => ({
+const DOC = "doc0first";
+const request = (
+  id: number,
+  method: string,
+  params: unknown,
+  doc: string = DOC,
+) => ({
   rushdinoStudio: 1,
   id,
+  doc,
   method,
   params,
 });
@@ -19,6 +26,7 @@ describe("studio bridge requests", () => {
   test("accepts each v1 method with exact params", () => {
     for (const [method, params] of [
       ["bridge.ready", {}],
+      ["bridge.closing", {}],
       ["storage.get", { key: "song" }],
       ["storage.set", { key: "song", value: { tempo: 120 } }],
       ["storage.set", { key: "song", value: null }],
@@ -30,6 +38,7 @@ describe("studio bridge requests", () => {
     ] as const) {
       expect(parseBridgeRequest(request(1, method, params), 0)).toEqual({
         id: 1,
+        doc: DOC,
         method,
         params,
       } as never);
@@ -53,6 +62,9 @@ describe("studio bridge requests", () => {
       request(1, "actions.result", { callId: "c", ok: false }),
       request(1.5, "storage.list", {}),
       request(1, "storage.list", []),
+      request(1, "storage.list", {}, "short"),
+      request(1, "storage.list", {}, "not/a-token"),
+      { rushdinoStudio: 1, id: 1, method: "storage.list", params: {} },
     ]) {
       expect(parseBridgeRequest(value, 0)).toBeNull();
     }
@@ -91,10 +103,11 @@ describe("studio bridge requests", () => {
       expect(storageKeyProblem(key)).toContain("Storage key");
   });
 
-  test("replies carry the request id", () => {
-    expect(reply(4, { ok: true, result: 1 })).toEqual({
+  test("replies carry the request id and its document", () => {
+    expect(reply(4, DOC, { ok: true, result: 1 })).toEqual({
       rushdinoStudio: 1,
       re: 4,
+      doc: DOC,
       ok: true,
       result: 1,
     });
@@ -122,10 +135,14 @@ describe("bridge document lifecycle", () => {
     frame.offer(call("c1"));
     expect(frame.accept(request(5, "storage.list", {}))).not.toBeNull();
     // The app navigated: its new SDK starts again at id 1.
-    const reopened = frame.accept(request(1, "bridge.ready", {}));
+    const reopened = frame.accept(request(1, "bridge.ready", {}, "doc0second"));
     expect(reopened?.lost).toEqual(["c1"]);
     expect(frame.ready).toBe(false);
-    expect(frame.accept(request(2, "storage.list", {}))).not.toBeNull();
+    expect(frame.doc).toBe("doc0second");
+    expect(frame.accept(request(6, "storage.list", {}))).toBeNull();
+    expect(
+      frame.accept(request(2, "storage.list", {}, "doc0second")),
+    ).not.toBeNull();
     expect(frame.answer("c1")).toBe(false);
   });
 
@@ -148,8 +165,29 @@ describe("bridge document lifecycle", () => {
     frame.offer(call("delivered"));
     frame.offer(call("later"));
     expect(frame.reset().sort()).toEqual(["delivered", "later"]);
-    frame.clearQueue();
+    frame.offer(call("waiting"));
+    expect(frame.clearQueue()).toEqual(["waiting"]);
     frame.accept(request(1, "bridge.ready", {}));
     expect(frame.open()).toEqual([]);
+  });
+
+  test("an unloading document holds new calls until the next one is ready", () => {
+    const frame = new BridgeDocument();
+    frame.accept(request(1, "bridge.ready", {}));
+    frame.open();
+    frame.offer(call("taken"));
+    const before = frame.generation;
+    // Another document cannot close this one.
+    expect(
+      frame.accept(request(2, "bridge.closing", {}, "doc0other")),
+    ).toBeNull();
+    const closing = frame.accept(request(2, "bridge.closing", {}));
+    expect(closing?.lost).toEqual(["taken"]);
+    expect(frame.isCurrent(before)).toBe(false);
+    expect(frame.offer(call("during reload"))).toBe(false);
+    // The old document's late requests no longer count.
+    expect(frame.accept(request(3, "storage.list", {}))).toBeNull();
+    frame.accept(request(1, "bridge.ready", {}, "doc0second"));
+    expect(frame.open()).toEqual([call("during reload")]);
   });
 });

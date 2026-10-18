@@ -8,22 +8,22 @@ export const PROTOCOL = 1;
 export const MAX_REQUEST_BYTES = 600 * 1024;
 const MAX_MESSAGE_CHARS = 8000;
 
-export type BridgeRequest =
-  | { id: number; method: "bridge.ready"; params: Record<string, never> }
-  | { id: number; method: "storage.get"; params: { key: string } }
+/** The random token one document's SDK sends with every request. */
+const DOCUMENT_TOKEN = /^[A-Za-z0-9]{8,64}$/;
+
+export type BridgeRequest = { id: number; doc: string } & (
+  | { method: "bridge.ready"; params: Record<string, never> }
+  | { method: "bridge.closing"; params: Record<string, never> }
+  | { method: "storage.get"; params: { key: string } }
+  | { method: "storage.set"; params: { key: string; value: unknown } }
+  | { method: "storage.list"; params: Record<string, never> }
+  | { method: "state.publish"; params: { summary: unknown } }
+  | { method: "agent.send"; params: { text: string } }
   | {
-      id: number;
-      method: "storage.set";
-      params: { key: string; value: unknown };
-    }
-  | { id: number; method: "storage.list"; params: Record<string, never> }
-  | { id: number; method: "state.publish"; params: { summary: unknown } }
-  | { id: number; method: "agent.send"; params: { text: string } }
-  | {
-      id: number;
       method: "actions.result";
       params: { callId: string; ok: boolean; result?: unknown; error?: string };
-    };
+    }
+);
 
 export type BridgeMethod = BridgeRequest["method"];
 
@@ -43,6 +43,7 @@ function exactKeys(record: Record<string, unknown>, keys: string[]): boolean {
 function validParams(method: string, params: Record<string, unknown>): boolean {
   switch (method) {
     case "bridge.ready":
+    case "bridge.closing":
     case "storage.list":
       return exactKeys(params, []);
     case "storage.get":
@@ -88,8 +89,10 @@ export function parseBridgeRequest(
     return null;
   }
   if (
-    !exactKeys(value, ["rushdinoStudio", "id", "method", "params"]) ||
+    !exactKeys(value, ["rushdinoStudio", "id", "doc", "method", "params"]) ||
     value.rushdinoStudio !== PROTOCOL ||
+    typeof value.doc !== "string" ||
+    !DOCUMENT_TOKEN.test(value.doc) ||
     !Number.isSafeInteger(value.id) ||
     (value.id as number) <= lastId ||
     typeof value.method !== "string" ||
@@ -99,6 +102,7 @@ export function parseBridgeRequest(
     return null;
   return {
     id: value.id as number,
+    doc: value.doc,
     method: value.method,
     params: value.params,
   } as BridgeRequest;
@@ -121,24 +125,33 @@ export function permissionFor(
   return null;
 }
 
-export function reply(id: number, outcome: Reply) {
-  return { rushdinoStudio: PROTOCOL, re: id, ...outcome };
+/** A reply to request `id` of document `doc`; other documents ignore it. */
+export function reply(id: number, doc: string, outcome: Reply) {
+  return { rushdinoStudio: PROTOCOL, re: id, doc, ...outcome };
 }
 
-export function event(name: "action" | "agent.message", data: unknown) {
-  return { rushdinoStudio: PROTOCOL, event: name, data };
+export function event(
+  name: "action" | "agent.message",
+  doc: string,
+  data: unknown,
+) {
+  return { rushdinoStudio: PROTOCOL, event: name, doc, data };
 }
 
 /**
  * The bridge state of the document now in the Studio frame. Each document's
- * SDK opens with `bridge.ready`, which starts a new generation: request ids
- * restart, and calls the previous document never answered are handed back
- * so the host can fail them. Work finishing for an older generation must
- * not reach the new document.
+ * SDK names itself with a random token, opens with `bridge.ready` and says
+ * `bridge.closing` when it unloads. Opening starts a new generation; closing
+ * leaves none, so calls wait for the next document. Either way, calls the
+ * previous document never answered are handed back so the host can fail
+ * them. Requests from any other document are dropped, and the SDK drops
+ * replies and events not meant for it.
  */
 export class BridgeDocument<Call extends { id: string } = { id: string }> {
   generation = 0;
   ready = false;
+  /** The current document's token, once it is ready. */
+  doc: string | null = null;
   private lastId = 0;
   private queued: Call[] = [];
   private inFlight = new Set<string>();
@@ -148,11 +161,14 @@ export class BridgeDocument<Call extends { id: string } = { id: string }> {
     const opening = parseBridgeRequest(value, 0);
     if (opening?.method === "bridge.ready") {
       const lost = this.reset();
+      this.doc = opening.doc;
       this.lastId = opening.id;
       return { request: opening, lost };
     }
     const request = parseBridgeRequest(value, this.lastId);
-    if (!request) return null;
+    if (!request || request.doc !== this.doc) return null;
+    if (request.method === "bridge.closing")
+      return { request, lost: this.reset() };
     this.lastId = request.id;
     return { request, lost: [] };
   }
@@ -162,6 +178,7 @@ export class BridgeDocument<Call extends { id: string } = { id: string }> {
     this.generation += 1;
     this.lastId = 0;
     this.ready = false;
+    this.doc = null;
     const lost = [...this.inFlight];
     this.inFlight.clear();
     return lost;
@@ -188,9 +205,9 @@ export class BridgeDocument<Call extends { id: string } = { id: string }> {
     return this.inFlight.delete(callId);
   }
 
-  /** Drops queued calls, e.g. when the session changes. */
-  clearQueue() {
-    this.queued = [];
+  /** Drops queued calls, e.g. when the session changes; returns their ids. */
+  clearQueue(): string[] {
+    return this.queued.splice(0).map((call) => call.id);
   }
 
   isCurrent(generation: number) {

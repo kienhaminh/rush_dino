@@ -78,9 +78,11 @@ agent sửa code thành revision mới.
   ([`useStudioBridge`](../../web/src/features/studios/useStudioBridge.ts)) chỉ
   nhận message có `event.source === frame.contentWindow` và origin `null`, đúng
   khoá, id tăng dần, tối đa 600 KiB, rồi gọi API với revision của frame; server
-  kiểm tra quyền lần nữa. Protocol: app gửi `{rushdinoStudio:1, id, method,
-  params}`, host trả `{rushdinoStudio:1, re, ok, result|error}` và đẩy sự kiện
-  `{rushdinoStudio:1, event: "action"|"agent.message", data}`.
+  kiểm tra quyền lần nữa. Protocol: app gửi `{rushdinoStudio:1, id, doc,
+  method, params}`, host trả `{rushdinoStudio:1, re, doc, ok, result|error}` và
+  đẩy sự kiện `{rushdinoStudio:1, event: "action"|"agent.message", doc, data}`.
+  `doc` là token ngẫu nhiên của từng document; SDK bỏ qua phản hồi và sự kiện
+  mang token khác.
 - **Storage**: `studios/<id>/data/<key>`, khoá là một đoạn `[A-Za-z0-9._-]`
   (không bắt đầu bằng `.`, tối đa 128 ký tự), mỗi giá trị JSON tối đa 512 KiB,
   cả Studio tối đa 8 MiB. Ghi qua file tạm rồi rename; `null` xoá khoá.
@@ -89,23 +91,27 @@ agent sửa code thành revision mới.
   publish tối đa 16 KiB, lưu trên session. Run trong session gắn Project chạy
   thẳng trong scope Project, chưa qua PM/team (xem [tech debt](../tech-debt.md)).
 - **Studio action**: tool `studio_action` (`list`, `call`) chỉ chạy trong Studio
-  session. `call` chỉ nhận action có trong manifest đang chạy. Trang đang mở
-  claim lời gọi qua polling mỗi giây. Trang đóng thì báo server
-  (`DELETE .../actions`) và lời gọi đang chờ nhận ngay `studio_unavailable`;
-  trang mất đi mà không báo (tab bị kill) được coi là đóng sau 75 giây, vì
-  trình duyệt chỉ cho timer của tab nền chạy khoảng mỗi phút. App không trả lời
+  session. `call` chỉ nhận action có trong manifest đang chạy. Mỗi trang đang
+  mở poll mỗi giây với host id riêng (`?host=`) và claim lời gọi chưa ai nhận;
+  hai tab cùng Studio và Project dùng chung session. Trang rời session (unmount,
+  đổi Project) hoặc bị ẩn (`pagehide`, gửi bằng `fetch` keepalive) thì báo
+  `DELETE .../actions?host=`: lời gọi trang đó đã claim nhận ngay
+  `studio_unavailable`, lời gọi chưa ai claim chỉ hỏng khi không còn trang nào
+  mở. Trang hiện lại (`pageshow`) poll tiếp với host id mới. Trang mất đi mà
+  không báo được coi là đóng sau 75 giây không poll. App không trả lời
   trong 60 giây cũng nhận `studio_unavailable`. Kết quả tối đa 64 KiB, lỗi của
   app cắt còn 2000 ký tự. Run bị huỷ thì lời gọi của nó bị bỏ.
 - **Vòng đời bridge**: mỗi document trong frame mở bằng `bridge.ready` (id 1),
-  bắt đầu một chuỗi id mới. App tự reload hay điều hướng thì lời gọi document cũ
-  chưa trả lời bị báo lỗi ngay, và phản hồi trễ của document cũ không tới
-  document mới. Frame được key theo revision và session, nên đổi Project là nạp
+  bắt đầu một chuỗi id mới, và báo `bridge.closing` khi `pagehide`. Từ lúc đó
+  tới `bridge.ready` kế tiếp, host giữ lời gọi mới cho document sau và bỏ mọi
+  request của document cũ. Lời gọi document cũ đã nhận mà chưa trả lời bị báo
+  lỗi ngay, và phản hồi trễ của nó không tới document mới. Frame được key theo revision và session, nên đổi Project là nạp
   lại app. Action tới trước khi app gọi `actions.handle(name)` được giữ tối đa
   10 giây. Câu hỏi `request_user_input` của agent hiện ngay trong tab Session.
 - **API bridge** (operator, HMAC): `GET .../storage?revision=n`,
   `GET|PUT .../storage/:key`, `POST .../sessions`, `PUT .../sessions/:c/state`,
-  `POST .../sessions/:c/messages`, `GET .../sessions/:c/actions`,
-  `DELETE .../sessions/:c/actions`, `POST .../sessions/:c/actions/:call`.
+  `POST .../sessions/:c/messages`, `GET|DELETE .../sessions/:c/actions?host=`,
+  `POST .../sessions/:c/actions/:call`.
 - **Web**: trang Studio có tab Session (chọn Project, chat của session, trạng
   thái bridge) và Revisions. Thẻ duyệt hiện cả quyền bridge.
 - **Không bí mật**: bundle là code đọc được bởi trang local bất kỳ có quyền gọi

@@ -386,15 +386,43 @@ pub async fn send_message(
 const MAX_ACTION_RESULT_BYTES: usize = 64 * 1024;
 const MAX_ACTION_ERROR_CHARS: usize = 2_000;
 
+/// The page hosting a Studio session names itself on every poll and close, so
+/// one closing tab never fails the calls another tab is running.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostQuery {
+    host: String,
+}
+
+impl HostQuery {
+    fn checked(self) -> std::result::Result<Self, AppError> {
+        let valid = !self.host.is_empty()
+            && self.host.len() <= 64
+            && self
+                .host
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-');
+        if valid {
+            Ok(self)
+        } else {
+            Err(AppError::Validation(
+                "host must be 1-64 letters, digits or dashes".into(),
+            ))
+        }
+    }
+}
+
 pub async fn pending_actions(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
     Path((id, conversation)): Path<(String, String)>,
+    Query(host): Query<HostQuery>,
 ) -> ApiResult<Json<PendingActions>> {
     state.orchestration.owner(principal)?;
+    let host = host.checked()?;
     session_of(&store(&state), &id, &conversation).await?;
     Ok(Json(PendingActions {
-        calls: state.engine()?.studio_actions.poll(&conversation),
+        calls: state.engine()?.studio_actions.poll(&conversation, &host.host),
     }))
 }
 
@@ -402,10 +430,15 @@ pub async fn close_actions(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
     Path((id, conversation)): Path<(String, String)>,
+    Query(host): Query<HostQuery>,
 ) -> ApiResult<StatusCode> {
     state.orchestration.owner(principal)?;
+    let host = host.checked()?;
     session_of(&store(&state), &id, &conversation).await?;
-    state.engine()?.studio_actions.close(&conversation);
+    state
+        .engine()?
+        .studio_actions
+        .close(&conversation, &host.host);
     Ok(StatusCode::NO_CONTENT)
 }
 

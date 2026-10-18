@@ -9,16 +9,24 @@
   // Calls that arrived before the app registered their handler.
   const early = new Map();
   const HANDLER_WAIT_MS = 10000;
+  // Names this document, so replies meant for an earlier one are ignored.
+  const doc = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
   let next = 0;
 
-  function request(method, params) {
+  function post(method, params) {
     const id = ++next;
+    window.parent.postMessage(
+      { rushdinoStudio: PROTOCOL, id, doc, method, params: params ?? {} },
+      "*",
+    );
+    return id;
+  }
+
+  function request(method, params) {
     return new Promise((resolve, reject) => {
-      pending.set(id, { resolve, reject });
-      window.parent.postMessage(
-        { rushdinoStudio: PROTOCOL, id, method, params: params ?? {} },
-        "*",
-      );
+      pending.set(post(method, params), { resolve, reject });
     });
   }
 
@@ -57,7 +65,8 @@
   window.addEventListener("message", (event) => {
     if (event.source !== window.parent) return;
     const message = event.data;
-    if (!message || message.rushdinoStudio !== PROTOCOL) return;
+    if (!message || message.rushdinoStudio !== PROTOCOL || message.doc !== doc)
+      return;
     if (typeof message.re === "number") {
       const waiter = pending.get(message.re);
       if (!waiter) return;
@@ -72,6 +81,12 @@
   });
 
   const ready = request("bridge.ready");
+  // The host holds new calls while no document is open, and fails the ones
+  // this document took but never answered.
+  window.addEventListener("pagehide", () => post("bridge.closing"));
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) void request("bridge.ready").catch(() => {});
+  });
 
   window.rushdino = Object.freeze({
     studio: Object.freeze({

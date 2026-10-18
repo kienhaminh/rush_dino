@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import type { Message } from "../chat/api";
+import { hostActions } from "./actionHost";
 import { studiosApi } from "./api";
 import type {
   StudioActionCall,
@@ -17,7 +18,6 @@ import {
   type BridgeRequest,
 } from "./bridge";
 
-const ACTION_POLL_MS = 1000;
 const RELOADED = "The Studio reloaded before it answered.";
 
 type Options = {
@@ -78,7 +78,7 @@ export function useStudioBridge({
     (call: StudioActionCall) => {
       if (frameDoc.offer(call))
         post(
-          event("action", {
+          event("action", frameDoc.doc ?? "", {
             callId: call.id,
             name: call.name,
             input: call.input,
@@ -92,8 +92,7 @@ export function useStudioBridge({
     seenMessages.current = null;
     return () => {
       // Late answers from this session's document must not reach the next.
-      const lost = frameDoc.reset();
-      frameDoc.clearQueue();
+      const lost = [...frameDoc.reset(), ...frameDoc.clearQueue()];
       if (conversationId) failCalls(studio.id, conversationId, lost);
     };
   }, [conversationId, frameDoc, revision, studio.id]);
@@ -191,9 +190,11 @@ export function useStudioBridge({
       if (!accepted) return;
       const { request, lost } = accepted;
       if (conversationId) failCalls(studio.id, conversationId, lost);
+      if (request.method === "bridge.closing") return;
       const generation = frameDoc.generation;
-      const finish = (outcome: Parameters<typeof reply>[1]) => {
-        if (frameDoc.isCurrent(generation)) post(reply(request.id, outcome));
+      const finish = (outcome: Parameters<typeof reply>[2]) => {
+        if (frameDoc.isCurrent(generation))
+          post(reply(request.id, request.doc, outcome));
       };
       handle(request).then(
         (result) => finish({ ok: true, result }),
@@ -210,29 +211,13 @@ export function useStudioBridge({
 
   useEffect(() => {
     if (!conversationId) return;
-    const controller = new AbortController();
-    let timer = 0;
-    const poll = async () => {
-      try {
-        const { calls } = await studiosApi.pendingActions(
-          studio.id,
-          conversationId,
-          controller.signal,
-        );
-        if (!controller.signal.aborted) for (const call of calls) deliver(call);
-      } catch {
-        // The next poll retries; the server times out unanswered calls.
-      }
-      if (!controller.signal.aborted)
-        timer = window.setTimeout(poll, ACTION_POLL_MS);
-    };
-    void poll();
-    return () => {
-      controller.abort();
-      window.clearTimeout(timer);
-      // Agents waiting on this page learn at once that it is gone.
-      void studiosApi.closeActions(studio.id, conversationId).catch(() => {});
-    };
+    // Agents waiting on this page learn at once that it is gone.
+    return hostActions({
+      studioId: studio.id,
+      conversationId,
+      deliver,
+      api: studiosApi,
+    });
   }, [conversationId, deliver, studio.id]);
 
   useEffect(() => {
@@ -251,7 +236,7 @@ export function useStudioBridge({
         message.content.trim()
       )
         post(
-          event("agent.message", {
+          event("agent.message", frameDoc.doc ?? "", {
             id: message.id,
             role: message.role,
             content: message.content,
