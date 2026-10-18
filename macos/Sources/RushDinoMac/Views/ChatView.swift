@@ -127,6 +127,7 @@ struct ChatTranscriptView: View {
               store.streamingMessageId.map(agent.messageIDs.contains) != true
         else { return nil }
         return ReplyFeedback(
+            messageID: messageID,
             rating: store.responseRatings[messageID],
             seen: { store.reportResponseSeen(conversationID: conversationID, messageID: messageID) },
             rate: { rating, correction in

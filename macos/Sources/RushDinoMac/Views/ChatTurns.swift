@@ -171,7 +171,8 @@ struct AgentTurnView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .onHover { hover.inside = $0 }
-        .onAppear { feedback?.seen() }
+        // Keyed on the reply id: a live turn appears before its reply is saved.
+        .task(id: feedback?.messageID) { feedback?.seen() }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("RushDino: \(turn.text.isEmpty ? outcome ?? "No reply" : turn.text)")
     }
@@ -187,6 +188,7 @@ struct AgentTurnView: View {
 
 /// What the Main chat can do with a finished reply: report it displayed and rate it.
 struct ReplyFeedback {
+    let messageID: String
     let rating: ResponseRating?
     let seen: () -> Void
     let rate: (ResponseRating, String?) -> Void
