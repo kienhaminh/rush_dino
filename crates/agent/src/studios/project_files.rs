@@ -176,6 +176,22 @@ fn replace_text(
     unreachable!("the second attempt returns")
 }
 
+/// Up to `listed` files found among the first `walked` entries.
+fn listing(root: &WorkspaceRoot, listed: usize, walked: usize) -> Result<ProjectFileListing> {
+    let (entries, walk_truncated) = root.walk(walked).map_err(fs_error)?;
+    let mut entries: Vec<ProjectFileEntry> = entries
+        .into_iter()
+        .filter(|entry| entry.kind == EntryKind::File)
+        .map(|entry| ProjectFileEntry {
+            path: entry.path,
+            bytes: entry.size,
+        })
+        .collect();
+    let truncated = walk_truncated || entries.len() > listed;
+    entries.truncate(listed);
+    Ok(ProjectFileListing { entries, truncated })
+}
+
 impl StudioStore {
     /// The Project `conversation` is bound to, once `revision` holds `access`.
     async fn bound_project(
@@ -219,18 +235,7 @@ impl StudioStore {
                     truncated: false,
                 });
             };
-            let (walked, walk_truncated) = root.walk(MAX_WALKED).map_err(fs_error)?;
-            let mut entries: Vec<ProjectFileEntry> = walked
-                .into_iter()
-                .filter(|entry| entry.kind == EntryKind::File)
-                .map(|entry| ProjectFileEntry {
-                    path: entry.path,
-                    bytes: entry.size,
-                })
-                .collect();
-            let truncated = walk_truncated || entries.len() > MAX_LISTED;
-            entries.truncate(MAX_LISTED);
-            Ok(ProjectFileListing { entries, truncated })
+            listing(&root, MAX_LISTED, MAX_WALKED)
         })
         .await
     }

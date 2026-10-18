@@ -599,3 +599,20 @@ fn a_conflict_names_the_current_digest_when_known() {
     assert!(error.contains("changed since it was read"), "{error}");
     assert!(!error.contains("no longer exists"), "{error}");
 }
+
+#[test]
+fn a_listing_stops_at_its_walk_limit() {
+    let (home, root, _, _) = race_root();
+    let managed = home.path().join("projects/album/library");
+    for dir in 0..4 {
+        std::fs::create_dir(managed.join(format!("d{dir}"))).unwrap();
+    }
+    std::fs::write(managed.join("d3/late.md"), "").unwrap();
+    let full = listing(&root, 10, 10).unwrap();
+    assert_eq!(full.entries.len(), 1);
+    assert!(!full.truncated);
+    // Four folders fill a walk of four: the file is never reached.
+    let cut = listing(&root, 10, 4).unwrap();
+    assert!(cut.entries.is_empty());
+    assert!(cut.truncated);
+}
