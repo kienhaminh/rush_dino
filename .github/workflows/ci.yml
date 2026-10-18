@@ -33,6 +33,10 @@ jobs:
         run: cargo test --workspace
       - name: Dead code
         run: python3 scripts/deadcode.py
+      - name: Script tests
+        run: |
+          command -v sqlite3 || { sudo apt-get update && sudo apt-get install -y sqlite3; }
+          python3 -m unittest discover -s scripts/tests
 
   web:
     runs-on: ubuntu-latest
