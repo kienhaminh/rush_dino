@@ -262,8 +262,6 @@ pub struct SessionMessage {
     revision: Option<i64>,
 }
 
-/// The content travels as the raw UTF-8 body, so JSON escaping never
-/// pushes a 1 MiB file past the request body limit.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProjectFileWrite {
