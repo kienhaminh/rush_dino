@@ -55,9 +55,14 @@ struct Session {
     waiting: HashMap<String, Waiter>,
 }
 
+/// Whether `at` lies within the last `open_for`.
+fn recent(at: &Instant, open_for: Duration) -> bool {
+    at.elapsed() < open_for
+}
+
 impl Session {
     fn is_open(&self, open_for: Duration) -> bool {
-        self.hosts.values().any(|seen| seen.elapsed() < open_for)
+        self.hosts.values().any(|seen| recent(seen, open_for))
     }
 }
 
@@ -102,13 +107,13 @@ impl StudioActionGate {
         if self
             .closed()
             .get(&key)
-            .is_some_and(|at| at.elapsed() < self.open_for)
+            .is_some_and(|at| recent(at, self.open_for))
         {
             return Vec::new();
         }
         let session = sessions.entry(conversation.to_owned()).or_default();
         let open_for = self.open_for;
-        session.hosts.retain(|_, seen| seen.elapsed() < open_for);
+        session.hosts.retain(|_, seen| recent(seen, open_for));
         session.hosts.insert(host.to_owned(), Instant::now());
         let claimed = std::mem::take(&mut session.queued);
         for call in &claimed {
@@ -132,7 +137,7 @@ impl StudioActionGate {
         if host != LEGACY_HOST {
             let mut closed = self.closed();
             let open_for = self.open_for;
-            closed.retain(|_, at| at.elapsed() < open_for);
+            closed.retain(|_, at| recent(at, open_for));
             closed.insert((conversation.to_owned(), host.to_owned()), Instant::now());
         }
         let Some(session) = sessions.get_mut(conversation) else {
