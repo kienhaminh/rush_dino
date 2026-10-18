@@ -133,6 +133,7 @@ adapters currently support Claude Code and Pi; other CLIs require an adapter.
 - **Frame keys change when the server restarts.** `frame_key` uses a per-process secret, so an open Studio page 404s until its detail refetches (within four seconds). Persist the secret if reloads become visible.
 - **Browser coverage of the frame lives in the bridge smoke.** `web/scripts/smoke-studios.mjs` (slice 3) drives a real iframe; slice 1 and 2 have unit, gateway and integration tests only.
 - **Older ready revisions fall out of the Studio page.** Detail returns the latest 50 revisions plus those awaiting approval and the active one; an older ready revision is still reachable through the `studio` tool's `rollback` but has no "Use this revision" button. Page older revisions if Studios grow that long.
+- **Nothing tests that Studio files are removed outside the write lock.** `remove_trash` runs after each commit in `crates/agent/src/studios`; moving it back inside the transaction passes every test. Add a timing check if deletes of large Studios start blocking writers.
 - **Small cleanups.** `status` is a `String` rather than an enum, `content_type` is duplicated between the store and the route, test helpers duplicate `manifest()`, and the Studio integration test imports fixtures from `web_host`.
 
 ## Server API
