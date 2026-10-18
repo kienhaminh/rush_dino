@@ -83,6 +83,7 @@ export function useStudioBridge({
             callId: call.id,
             name: call.name,
             input: call.input,
+            opened: frameDoc.opened,
           }),
         );
     },

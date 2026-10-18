@@ -155,6 +155,8 @@ export class BridgeDocument<Call extends { id: string } = { id: string }> {
   ready = false;
   /** The current document's token, once it opened. */
   doc: string | null = null;
+  /** The id of the `bridge.ready` that last opened it; actions carry it. */
+  opened: number | null = null;
   private lastId = 0;
   private queued: Call[] = [];
   private inFlight = new Set<string>();
@@ -166,6 +168,7 @@ export class BridgeDocument<Call extends { id: string } = { id: string }> {
       const lost = opening.doc === this.doc ? this.hide() : this.reset();
       this.doc = opening.doc;
       this.lastId = opening.id;
+      this.opened = opening.id;
       return { request: opening, lost };
     }
     const request = parseBridgeRequest(value, this.lastId);
@@ -181,6 +184,7 @@ export class BridgeDocument<Call extends { id: string } = { id: string }> {
     this.generation += 1;
     this.lastId = 0;
     this.doc = null;
+    this.opened = null;
     return this.hide();
   }
 

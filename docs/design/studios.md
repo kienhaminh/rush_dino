@@ -114,7 +114,9 @@ agent sửa code thành revision mới.
   `storage.set` trong `pagehide` của chính app, vẫn được xử lý. Document mới
   bắt đầu chuỗi id mới và nhận các action được giữ; phản hồi trễ của document
   cũ không tới nó. Cùng document được khôi phục từ back/forward cache thì gửi
-  lại `bridge.ready` và mở tiếp. Frame được key theo revision và session, nên đổi Project là nạp
+  lại `bridge.ready` và mở tiếp. Mỗi action mang id của `bridge.ready` đã mở
+  document khi host gửi nó; SDK bỏ action của lần mở trước, vì host đã báo
+  lỗi lời gọi đó. Frame được key theo revision và session, nên đổi Project là nạp
   lại app. Action tới trước khi app gọi `actions.handle(name)` được giữ tối đa
   10 giây. Câu hỏi `request_user_input` của agent hiện ngay trong tab Session.
 - **API bridge** (operator, HMAC): `GET .../storage?revision=n`,

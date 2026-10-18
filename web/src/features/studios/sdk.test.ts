@@ -191,3 +191,28 @@ test("a document restored from the back/forward cache opens again", async () => 
   });
   expect(await ready).toEqual({ revision: 2 });
 });
+
+test("an action from before hiding that arrives after a restore never runs", async () => {
+  const sdk = load();
+  const first = sdk.posted[0].id;
+  let runs = 0;
+  sdk.studio.actions.handle("addNote", () => (runs += 1));
+  sdk.fire("pagehide");
+  sdk.fire("pageshow", { persisted: true });
+  const second = sdk.posted.at(-1)?.id;
+  sdk.fromHost({
+    rushdinoStudio: 1,
+    event: "action",
+    data: { callId: "old", name: "addNote", input: {}, opened: first },
+  });
+  sdk.fromHost({
+    rushdinoStudio: 1,
+    event: "action",
+    data: { callId: "new", name: "addNote", input: {}, opened: second },
+  });
+  await settle();
+  expect(runs).toBe(1);
+  expect(sdk.results()).toEqual([
+    expect.objectContaining({ params: expect.objectContaining({ callId: "new" }) }),
+  ]);
+});

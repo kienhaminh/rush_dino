@@ -14,6 +14,10 @@
     byte.toString(16).padStart(2, "0"),
   ).join("");
   let next = 0;
+  // The id of the `bridge.ready` that opened this document now, or null
+  // while it is hidden. The host stamps each action with the opening it
+  // was sent under; actions from an earlier opening were already failed.
+  let opened = null;
 
   function post(method, params) {
     const id = ++next;
@@ -30,7 +34,14 @@
     });
   }
 
+  function live(call) {
+    return (
+      opened !== null && (call.opened === undefined || call.opened === opened)
+    );
+  }
+
   function receiveAction(call) {
+    if (!live(call)) return;
     if (handlers.has(call.name)) return void runAction(call);
     const waiting = early.get(call.name) ?? [];
     waiting.push(call);
@@ -82,7 +93,10 @@
 
   // Apps that never ask for readiness should not see it rejected.
   const open = () => {
-    const opening = request("bridge.ready");
+    const opening = new Promise((resolve, reject) => {
+      opened = post("bridge.ready");
+      pending.set(opened, { resolve, reject });
+    });
     opening.catch(() => {});
     return opening;
   };
@@ -92,6 +106,7 @@
   // Requests sent while hiding (from the app's own pagehide) still go
   // through. Shown again from the back/forward cache, it opens again.
   window.addEventListener("pagehide", () => {
+    opened = null;
     post("bridge.closing");
     early.clear();
     for (const [id, waiter] of pending) {

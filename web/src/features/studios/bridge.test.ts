@@ -211,6 +211,18 @@ describe("bridge document lifecycle", () => {
     expect(frame.open()).toEqual([call("held")]);
   });
 
+  test("actions are stamped with the opening they are sent under", () => {
+    const frame = new BridgeDocument();
+    expect(frame.opened).toBeNull();
+    frame.accept(request(1, "bridge.ready", {}));
+    expect(frame.opened).toBe(1);
+    frame.accept(request(2, "bridge.closing", {}));
+    frame.accept(request(3, "bridge.ready", {}));
+    expect(frame.opened).toBe(3);
+    frame.reset();
+    expect(frame.opened).toBeNull();
+  });
+
   test("letting go of the session forgets every call", () => {
     const frame = new BridgeDocument();
     frame.offer(call("queued"));
