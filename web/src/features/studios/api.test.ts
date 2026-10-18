@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { requestedDomains, revisionToReview, studioFrameSource } from "./api";
+import {
+  bridgePermissions,
+  requestedBridge,
+  requestedDomains,
+  revisionToReview,
+  studioFrameSource,
+} from "./api";
 import type { StudioRevision } from "./api";
 
 const revision = (network: string[]): StudioRevision => ({
@@ -47,5 +53,17 @@ describe("studios", () => {
     expect(revisionToReview(revisions, 2)?.revision).toBe(2);
     expect(revisionToReview(revisions, 1)?.revision).toBe(3);
     expect(revisionToReview([at(1, "ready")], undefined)).toBeUndefined();
+  });
+
+  test("bridge permissions list all asked for, requested only the new ones", () => {
+    const both = {
+      ...revision([]),
+      permissions: { network: [], storage: true, agent: true },
+    };
+    expect(bridgePermissions(both)).toEqual(["storage", "agent"]);
+    expect(bridgePermissions(revision([]))).toEqual([]);
+    expect(requestedBridge(both, { network: [], storage: true })).toEqual([
+      "agent",
+    ]);
   });
 });

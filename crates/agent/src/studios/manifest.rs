@@ -10,6 +10,10 @@ pub const MANIFEST_FILE: &str = "studio.json";
 const MAX_DOMAINS: usize = 20;
 const MAX_PATH_LEN: usize = 200;
 const MAX_PATH_DEPTH: usize = 8;
+const MAX_ACTIONS: usize = 40;
+const MAX_ACTION_NAME: usize = 64;
+const MAX_ACTION_DESCRIPTION: usize = 500;
+const MAX_ACTION_INPUT_BYTES: usize = 8 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -21,14 +25,40 @@ pub struct Manifest {
     pub entry: String,
     #[serde(default)]
     pub permissions: Permissions,
+    /// Studio actions the app handles and agents in its session may call.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<ActionSpec>,
 }
 
+/// Fields default to off so approved sets stored before a field existed
+/// still parse.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Permissions {
     /// Hosts the Studio may load from and connect to over HTTPS.
     #[serde(default)]
     pub network: Vec<String>,
+    /// Bridge `storage.*` in the Studio's own `data/` directory.
+    #[serde(default)]
+    pub storage: bool,
+    /// Bridge `agent.send`: messages that admit Runs in the Studio session.
+    #[serde(default)]
+    pub agent: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ActionSpec {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// JSON Schema of the action's input; always an object schema.
+    #[serde(default = "object_schema")]
+    pub input: serde_json::Value,
+}
+
+fn object_schema() -> serde_json::Value {
+    serde_json::json!({"type": "object"})
 }
 
 impl Manifest {
@@ -54,8 +84,60 @@ impl Manifest {
             )));
         }
         manifest.permissions = manifest.permissions.normalized()?;
+        validate_actions(&manifest.actions)?;
         Ok(manifest)
     }
+
+    pub fn action(&self, name: &str) -> Option<&ActionSpec> {
+        self.actions.iter().find(|action| action.name == name)
+    }
+}
+
+fn validate_actions(actions: &[ActionSpec]) -> Result<()> {
+    if actions.len() > MAX_ACTIONS {
+        return Err(AppError::Validation(format!(
+            "a Studio may declare at most {MAX_ACTIONS} actions"
+        )));
+    }
+    let mut names = BTreeSet::new();
+    for action in actions {
+        let name = &action.name;
+        let valid = name.len() <= MAX_ACTION_NAME
+            && name.starts_with(|c: char| c.is_ascii_alphabetic())
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+        if !valid {
+            return Err(AppError::Validation(format!(
+                "action name {name:?} must start with a letter and use letters, digits, '_' \
+                 or '-'"
+            )));
+        }
+        if !names.insert(name.as_str()) {
+            return Err(AppError::Validation(format!(
+                "action {name} is declared twice"
+            )));
+        }
+        if action
+            .description
+            .as_ref()
+            .is_some_and(|d| d.chars().count() > MAX_ACTION_DESCRIPTION)
+        {
+            return Err(AppError::Validation(format!(
+                "action {name} description is longer than {MAX_ACTION_DESCRIPTION} characters"
+            )));
+        }
+        let object = action.input.as_object().is_some_and(|schema| {
+            schema.get("type").and_then(serde_json::Value::as_str) == Some("object")
+        });
+        if !object || action.input.to_string().len() > MAX_ACTION_INPUT_BYTES {
+            return Err(AppError::Validation(format!(
+                "action {name} input must be an object JSON Schema of at most \
+                 {MAX_ACTION_INPUT_BYTES} bytes"
+            )));
+        }
+    }
+    Ok(())
 }
 
 impl Permissions {
@@ -73,18 +155,23 @@ impl Permissions {
         }
         Ok(Self {
             network: network.into_iter().collect(),
+            ..self
         })
     }
 
     /// Whether these permissions ask for nothing outside `approved`.
     pub fn within(&self, approved: &Self) -> bool {
         self.network.iter().all(|d| approved.network.contains(d))
+            && (!self.storage || approved.storage)
+            && (!self.agent || approved.agent)
     }
 
     pub fn union(&self, other: &Self) -> Self {
         let network: BTreeSet<&String> = self.network.iter().chain(&other.network).collect();
         Self {
             network: network.into_iter().cloned().collect(),
+            storage: self.storage || other.storage,
+            agent: self.agent || other.agent,
         }
     }
 

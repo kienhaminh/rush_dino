@@ -11,15 +11,18 @@ type RequestOptions = {
   method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
   body?: unknown;
   signal?: AbortSignal;
+  /** Lets the request finish after the page unloads. */
+  keepalive?: boolean;
 };
 
 export async function request<T>(
   path: string,
-  { method = "GET", body, signal }: RequestOptions = {},
+  { method = "GET", body, signal, keepalive }: RequestOptions = {},
 ): Promise<T> {
   const response = await fetch(path, {
     method,
     signal,
+    keepalive,
     cache: "no-store",
     headers:
       body === undefined ? undefined : { "Content-Type": "application/json" },

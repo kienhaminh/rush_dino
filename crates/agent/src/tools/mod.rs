@@ -29,6 +29,7 @@ pub mod skill_search;
 pub mod spawn_agent;
 pub mod spec;
 pub mod studio;
+pub mod studio_action;
 pub mod task;
 pub mod tool_search;
 pub mod web_fetch;

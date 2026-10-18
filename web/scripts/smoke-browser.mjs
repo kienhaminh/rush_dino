@@ -7,6 +7,7 @@ import { createServer } from "node:net";
 import { smokeQuestions } from "./smoke-questions.mjs";
 import { smokeMetrics } from "./smoke-metrics.mjs";
 import { smokeSkills } from "./smoke-skills.mjs";
+import { smokeStudios } from "./smoke-studios.mjs";
 import { smokeProjectFiles } from "./smoke-project-files.mjs";
 
 const base = process.argv[2];
@@ -140,7 +141,7 @@ try {
       ? entry.reject(new Error(frame.error.message))
       : entry.resolve(frame.result);
   });
-  const send = (method, params = {}) =>
+  const send = (method, params = {}, sessionId) =>
     new Promise((resolveSend, reject) => {
       const id = ++sequence;
       const timer = setTimeout(() => {
@@ -148,7 +149,7 @@ try {
         reject(new Error(`${method} timed out`));
       }, 30000);
       pending.set(id, { resolve: resolveSend, reject, timer });
-      socket.send(JSON.stringify({ id, method, params }));
+      socket.send(JSON.stringify({ id, method, params, sessionId }));
     });
   const evaluate = async (expression) => {
     const result = await send("Runtime.evaluate", {
@@ -441,6 +442,18 @@ try {
   } else if (process.argv.includes("--skills")) {
     await smokeSkills({
       base,
+      send,
+      evaluate,
+      wait,
+      click,
+      input,
+      screenshot,
+      pass,
+    });
+  } else if (process.argv.includes("--studios")) {
+    await smokeStudios({
+      base,
+      output,
       send,
       evaluate,
       wait,

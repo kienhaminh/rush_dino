@@ -1,8 +1,9 @@
 # Studio: app do agent dựng, chạy trong RushDino
 
 Ngày: 2026-10-18. Trạng thái: **đã chấp nhận, đang triển khai; xem [ADR 0035](../adr/0035-studios-are-sandboxed-agent-built-apps.md)**.
-Slice 1, 2 và phần frame của slice 4 đã có code (xem [Đã triển khai](#đã-triển-khai));
-bridge và export/import chưa có.
+Slice 1, 2, 3 và phần frame của slice 4 đã có code (xem
+[Đã triển khai](#đã-triển-khai)); Project files qua bridge, bridge trên macOS và
+export/import chưa có.
 
 ## Mục tiêu
 
@@ -77,6 +78,58 @@ agent sửa code thành revision mới.
   Agent đọc được revision đang chờ duyệt của chính mình; approve/reject và xoá
   chỉ operator làm được. Tác giả ghi là `agent:<actor>`. Tool bị chặn trong
   Workflow session và Trial.
+- **Bridge v1** (slice 3): SDK `rushdino-bridge.js` do store phục vụ cạnh mọi
+  revision `ready` (bundle không được chứa file cùng tên). Trang host
+  ([`useStudioBridge`](../../web/src/features/studios/useStudioBridge.ts)) chỉ
+  nhận message có `event.source === frame.contentWindow` và origin `null`, đúng
+  khoá, id tăng dần, tối đa 600 KiB, rồi gọi API với revision của frame; server
+  kiểm tra quyền lần nữa. Protocol: app gửi `{rushdinoStudio:1, id, doc,
+  method, params}`, host trả `{rushdinoStudio:1, re, doc, ok, result|error}` và
+  đẩy sự kiện `{rushdinoStudio:1, event: "action"|"agent.message", doc, data}`.
+  `doc` là token ngẫu nhiên của từng document; SDK bỏ qua phản hồi và sự kiện
+  mang token khác.
+- **Storage**: `studios/<id>/data/<key>`, khoá là một đoạn `[A-Za-z0-9._-]`
+  (không bắt đầu bằng `.`, tối đa 128 ký tự), mỗi giá trị JSON tối đa 512 KiB,
+  cả Studio tối đa 8 MiB. Ghi qua file tạm rồi rename; `null` xoá khoá.
+- **Studio session**: bảng `studio_sessions`, một conversation (`source =
+  'studio'`) cho mỗi Studio + Project hoặc Studio không gắn Project. State
+  publish tối đa 16 KiB, lưu trên session. Run trong session gắn Project chạy
+  thẳng trong scope Project, chưa qua PM/team (xem [tech debt](../tech-debt.md)).
+- **Studio action**: tool `studio_action` (`list`, `call`) chỉ chạy trong Studio
+  session. `call` chỉ nhận action có trong manifest đang chạy. Mỗi trang đang
+  mở poll mỗi giây với host id riêng (`?host=`) và claim lời gọi chưa ai nhận;
+  hai tab cùng Studio và Project dùng chung session. Trang rời session (unmount,
+  đổi Project) hoặc bị ẩn (`pagehide`, gửi bằng `fetch` keepalive) thì báo
+  `DELETE .../actions?host=`: lời gọi trang đó đã claim nhận ngay
+  `studio_unavailable`, lời gọi chưa ai claim chỉ hỏng khi không còn trang nào
+  mở. Trong 75 giây sau lệnh đóng, host đó không mở lại session được, kể cả
+  bởi lần poll đến sau lệnh đóng; việc ghi nhớ này tính riêng cho từng
+  conversation.
+  Trang hiện lại (`pageshow`) poll tiếp với host id mới và bỏ mọi lời gọi cũ
+  đang xếp hàng. Trang mất đi mà không báo được coi là đóng sau 75 giây không
+  poll. Trang mở từ trước khi có host id (không gửi `host`) dùng chung host
+  `legacy-page`; host này không bị ghi nhớ là đã đóng, nên riêng các trang đó
+  vẫn có race poll/close cũ. App không trả lời
+  trong 60 giây cũng nhận `studio_unavailable`. Kết quả tối đa 64 KiB, lỗi của
+  app cắt còn 2000 ký tự. Run bị huỷ thì lời gọi của nó bị bỏ.
+- **Vòng đời bridge**: mỗi document trong frame mở bằng `bridge.ready` (id 1)
+  và báo `bridge.closing` khi `pagehide`. Lúc đó action document đang giữ bị
+  báo lỗi ngay, action mới được giữ tới `bridge.ready` kế tiếp, SDK reject các
+  request đang chờ và bỏ action đang đợi handler. Request gửi sau đó, như lệnh
+  `storage.set` trong `pagehide` của chính app, vẫn được xử lý. Document mới
+  bắt đầu chuỗi id mới và nhận các action được giữ; phản hồi trễ của document
+  cũ không tới nó. Cùng document được khôi phục từ back/forward cache thì gửi
+  lại `bridge.ready` và mở tiếp. Mỗi action mang id của `bridge.ready` đã mở
+  document khi host gửi nó; SDK bỏ action của lần mở trước, vì host đã báo
+  lỗi lời gọi đó. Frame được key theo revision và session, nên đổi Project là nạp
+  lại app. Action tới trước khi app gọi `actions.handle(name)` được giữ tối đa
+  10 giây. Câu hỏi `request_user_input` của agent hiện ngay trong tab Session.
+- **API bridge** (operator, HMAC): `GET .../storage?revision=n`,
+  `GET|PUT .../storage/:key`, `POST .../sessions`, `PUT .../sessions/:c/state`,
+  `POST .../sessions/:c/messages`, `GET|DELETE .../sessions/:c/actions?host=`,
+  `POST .../sessions/:c/actions/:call`.
+- **Web**: trang Studio có tab Session (chọn Project, chat của session, trạng
+  thái bridge) và Revisions. Thẻ duyệt hiện cả quyền bridge.
 - **Không bí mật**: bundle là code đọc được bởi trang local bất kỳ có quyền gọi
   web host, giống asset của panel. Đừng để agent đặt secret vào Studio.
 
@@ -126,7 +179,11 @@ v1 chỉ nhận đúng các trường dưới đây; trường lạ bị từ ch
 }
 ```
 
-Các khóa dự kiến cho bridge (slice 3 trở đi), chưa được nhận:
+Slice 3 nhận thêm `permissions.storage`, `permissions.agent` (bool, mặc định
+`false`, bật lên là mở rộng quyền nên phải chờ duyệt) và `actions` (tối đa 40;
+tên bắt đầu bằng chữ, gồm chữ, số, `_`, `-`, tối đa 64 ký tự; `input` là JSON
+Schema kiểu object, tối đa 8 KiB). Khai báo action không cần duyệt. Các khóa
+còn lại dưới đây vẫn chưa được nhận:
 
 ```json
 {
@@ -151,12 +208,13 @@ render cuối do agent chạy ffmpeg trên host qua `sessionTools: ["bash"]`.
 
 | Gọi từ app | Quyền | Ghi chú |
 | --- | --- | --- |
-| `storage.get/set/list` | `storage` | Chỉ trong `data/` của Studio, có giới hạn dung lượng |
-| `files.read/write/list` | `projectFiles` | Chỉ trong Project đang gắn; ghi vào thư mục managed |
-| `agent.send(text)` | `agent` | Admit một Run bình thường trong Studio session |
-| `agent.onMessage` | `agent` | Nhận kết quả và tiến trình của session |
+| `ready()` | luôn có | Trả studio, revision, quyền, action, Project đang gắn |
+| `storage.get/set/list` | `storage` | Chỉ trong `data/` của Studio, 8 MiB mỗi Studio |
+| `files.read/write/list` | `projectFiles` | Chưa có (để sau slice 3) |
+| `agent.send(text)` | `agent` | Admit một Run bình thường trong Studio session; tối đa 8000 ký tự |
+| `agent.onMessage` | `agent` | Nhận các tin trả lời có nội dung của agent (chưa có tiến trình) |
 | `state.publish(summary)` | luôn có | Bản tóm tắt có giới hạn, agent đọc được |
-| `actions.handle(name, fn)` | khai báo trong `actions` | Agent gọi qua tool `studio_action` |
+| `actions.handle(name, fn)` | khai báo trong `actions` | Agent gọi qua tool `studio_action`; kết quả tối đa 64 KiB |
 
 App không gọi được `/api/*`: origin opaque gửi `Origin: null` nên bị Host/Origin
 check từ chối. App cũng không có network ngoài các domain trong allowlist đã duyệt.
@@ -197,8 +255,11 @@ stateDiagram-v2
 - `studio_revisions`: `studio_id`, `revision`, `status`, `manifest_json`,
   `permissions_json`, `bundle_hash`, `file_count`, `byte_size`, `author`,
   `decided_by`, `decided_at`, `created_at`.
-- Dự kiến cho slice 3: `studio_sessions` (`studio_id`, `project_id` nullable,
-  `conversation_id`), storage `data/` riêng, và Run lưu `studio_revision`.
+- `studio_sessions`: `conversation_id` (khoá chính), `studio_id`, `project_id`
+  nullable (unique theo Studio + Project, và một session không gắn Project mỗi
+  Studio), `state_json`, `state_revision`, `state_updated_at`, `created_at`.
+  Xoá Studio hoặc Project thì xoá session nhưng giữ conversation làm lịch sử.
+- Chưa có: Run lưu `studio_revision`.
 
 Đọc [docs/schema.md](../schema.md) trước khi viết migration.
 
@@ -207,9 +268,9 @@ stateDiagram-v2
 1. **Store và frame** (xong). Bảng, file store, document server với CSP theo Studio,
    iframe sandbox trên web. Sidebar có mục Studios.
 2. **Authoring** (xong). Tool `studio`, revision, thẻ duyệt quyền, rollback, reload.
-3. **Bridge v1.** Storage, Project files, `agent.send`, state, Studio actions và
-   tool `studio_action` trong Studio session.
-4. **macOS.** WKWebView với scheme handler (xong); bridge đi cùng slice 3.
+3. **Bridge v1** (xong). Storage, `agent.send`, state, Studio actions và tool
+   `studio_action` trong Studio session. Project files để sau.
+4. **macOS.** WKWebView với scheme handler (xong); bridge trên macOS chưa có.
 5. **Network allowlist, session tools, export/import.**
 
 Ngoài phạm vi v1: marketplace, ký gói, nhiều người dùng cùng lúc, app chạy nền
@@ -217,9 +278,6 @@ khi đã đóng.
 
 ## Câu hỏi mở
 
-- Giới hạn storage cho mỗi Studio là bao nhiêu (bundle đã chốt 4 MiB)?
 - Studio action nên tự chạy luôn, hay có thể được đánh dấu "cần operator xác
-  nhận" (ví dụ xoá track)?
-- Khi đóng app giữa lúc agent đang gọi action thì trả `unavailable` cho agent
-  hay chờ app mở lại?
+  nhận" (ví dụ xoá track)? v1 tự chạy luôn.
 - Studio có hiện trên Telegram không (chỉ tóm tắt state), hay chỉ web và macOS?

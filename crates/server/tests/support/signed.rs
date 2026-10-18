@@ -82,6 +82,7 @@ pub fn path_of(url: &str) -> String {
     format!("/{}", path.split('?').next().unwrap_or_default())
 }
 
+#[derive(Clone)]
 pub struct Signed {
     pub base: String,
     secret: String,
