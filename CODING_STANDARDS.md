@@ -16,7 +16,7 @@
 
 - Write unit tests before the implementation they cover. Highly prefer E2E tests as the sole testing mechanism; use them for complex behavior and save a verifiable, repeatable artifact at the end of each E2E run. When isolation is necessary, enumerate failure modes before writing the test and implementation.
 - Assert observable behavior and cover distinct failure modes; keep meaningful checks intact.
-- Put Rust unit tests in sibling `foo_tests.rs` files wired from `foo.rs` with `#[cfg(test)]` and `#[path = "foo_tests.rs"]`. Register integration modules in `crates/<crate>/tests/it/main.rs`; use `tests/support/` for shared fixtures.
+- Put Rust unit tests in sibling `foo_tests.rs` files wired from `foo.rs` with `#[cfg(test)]` and `#[path = "foo_tests.rs"]`. Register integration modules in `crates/<crate>/tests/it/main.rs`; use `tests/support/` for shared fixtures. Real-model evals are the exception: they live in the ignored `crates/server/tests/eval` target.
 - Test modules run in parallel in one process. Give each test its own temporary state and `RUSHDINO_HOME`, bind listeners to `127.0.0.1:0`, and pass child environment with `Command::env` rather than setting process-wide variables.
 
 ## Runtime and product

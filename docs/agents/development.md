@@ -34,3 +34,4 @@
 - For macOS live development, `./scripts/dev-watch.sh` rebuilds and reloads when `macos/Sources` changes.
 - `python3 -m unittest discover -s scripts/tests` tests `dev-build.sh` and `inspect.sh` against stub tools and a disposable database.
 - To inspect a manual or sanity run's database read-only, use `RUSHDINO_HOME=<disposable home> scripts/sanity/inspect.sh messages|runs|works|folders|spans`.
+- Main-agent behaviour (what Dino does, says, or asks) is checked by evals against a real model, not by asserting prompt wording in unit tests. Run `RUSHDINO_EVAL_HOME=<home with config.toml and credentials.toml> RUSHDINO_EVAL_PROFILE=<API-key profile> cargo test -p rushdino-server --test eval -- --ignored --nocapture` and read `target/tmp/main_agent_eval.json`. Add a scenario to `crates/server/tests/eval/main.rs` scored on an outcome (files, database rows, events) when you change the prompt or a behaviour it steers.
