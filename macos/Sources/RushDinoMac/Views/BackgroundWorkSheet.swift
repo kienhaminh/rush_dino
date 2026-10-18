@@ -126,7 +126,7 @@ struct BackgroundWorkSheet: View {
         .onDisappear { store.selectedBackgroundRunID = nil }
         .sheet(item: $sourceTarget) { target in
             if let api = store.api {
-                SourceConversationView(store: store, api: api, conversationID: target.id, title: sourceTitle) {
+                SourceConversationView(api: api, conversationID: target.id, title: sourceTitle) {
                     sourceTarget = nil
                 }
                 .hintHost()

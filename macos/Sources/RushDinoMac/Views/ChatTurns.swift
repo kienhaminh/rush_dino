@@ -93,12 +93,8 @@ struct AgentTurnView: View {
     /// Set on the latest finished turn: sends the prompt that produced it again.
     var askAgain: (() -> Void)?
     var openTrace: (() -> Void)?
-    /// Set where the reply is the operator's to rate.
-    var feedback: ReplyFeedback?
 
     @State private var hover = TurnHover()
-    @State private var correcting = false
-    @State private var correction = ""
 
     var body: some View {
         if let streamingSince {
@@ -138,16 +134,6 @@ struct AgentTurnView: View {
 
             TurnActions(hover: hover) {
                 if !turn.text.isEmpty { CopyButton(text: turn.text) }
-                if let feedback {
-                    TurnActionButton(
-                        symbol: feedback.rating == .up ? "hand.thumbsup.fill" : "hand.thumbsup",
-                        help: "Good reply"
-                    ) { feedback.rate(.up, nil) }
-                    TurnActionButton(
-                        symbol: feedback.rating == .down ? "hand.thumbsdown.fill" : "hand.thumbsdown",
-                        help: "Bad reply"
-                    ) { correcting = true }
-                }
                 if let askAgain {
                     TurnActionButton(symbol: "arrow.clockwise", help: "Retry", action: askAgain)
                 }
@@ -157,22 +143,10 @@ struct AgentTurnView: View {
                 if let time = turn.repliedAt.map(shortTime) { TurnTime(text: time) }
             }
             .padding(.leading, 4)
-            // Outside the hover strip, whose content is rebuilt when the pointer leaves.
-            .popover(isPresented: $correcting, arrowEdge: .bottom) {
-                CorrectionForm(correction: $correction) { text in
-                    feedback?.rate(.down, text)
-                    correction = ""
-                    correcting = false
-                } cancel: {
-                    correcting = false
-                }
-            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .onHover { hover.inside = $0 }
-        // Keyed on the reply id: a live turn appears before its reply is saved.
-        .task(id: feedback?.messageID) { feedback?.seen() }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("RushDino: \(turn.text.isEmpty ? outcome ?? "No reply" : turn.text)")
     }
@@ -183,44 +157,6 @@ struct AgentTurnView: View {
         if stopped { return stepCount > 0 ? "Stopped · \(steps)" : "Stopped" }
         if turn.text.isEmpty { return stepCount > 0 ? "Done · \(steps)" : "No reply" }
         return nil
-    }
-}
-
-/// What the app can do with a finished reply: report it displayed and rate it.
-struct ReplyFeedback {
-    let messageID: String
-    let rating: ResponseRating?
-    let seen: () -> Void
-    let rate: (ResponseRating, String?) -> Void
-}
-
-/// 👎 asks what the reply should have said; the answer is optional.
-private struct CorrectionForm: View {
-    @Binding var correction: String
-    let send: (String?) -> Void
-    let cancel: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("What should it have said?")
-                .font(.system(size: 13, weight: .semibold))
-            TextField("Optional correction", text: $correction, axis: .vertical)
-                .lineLimit(3...6)
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 300)
-            let problem = ResponseFeedback.correctionProblem(correction)
-            Text(problem ?? "Saved as your feedback for this reply.")
-                .font(.system(size: 11.5))
-                .foregroundStyle(problem == nil ? Theme.textMuted : Theme.danger)
-            HStack {
-                Spacer()
-                Button("Cancel", action: cancel)
-                Button("Send") { send(correction) }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(problem != nil)
-            }
-        }
-        .padding(14)
     }
 }
 

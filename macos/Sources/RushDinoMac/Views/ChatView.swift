@@ -176,8 +176,7 @@ struct ChatTranscriptView: View {
                             stopped: agent.messageIDs.contains(where: store.stoppedMessageIDs.contains),
                             askAgain: !live && turn.id == turns.last?.id
                                 ? lastUser.map { user in { store.sendMessage(user.content, projectID: user.projectId) } } : nil,
-                            openTrace: agent.traceId == nil ? nil : { store.openTrace(for: agent) },
-                            feedback: store.replyFeedback(conversationID: store.selectedConversationID, turn: agent)
+                            openTrace: agent.traceId == nil ? nil : { store.openTrace(for: agent) }
                         )
                     }
                     ForEach(answered.filter { question in

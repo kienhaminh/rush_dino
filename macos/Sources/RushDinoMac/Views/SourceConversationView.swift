@@ -12,7 +12,6 @@ struct SourceConversationTarget: Identifiable {
 }
 
 struct SourceConversationView: View {
-    let store: AppStore
     let api: APIClient
     let conversationID: String
     let title: String
@@ -56,10 +55,7 @@ struct SourceConversationView: View {
                             case .user(let message):
                                 UserTurn(message: message)
                             case .agent(let agent):
-                                AgentTurnView(
-                                    turn: agent, streamingSince: nil,
-                                    feedback: store.replyFeedback(conversationID: conversationID, turn: agent)
-                                )
+                                AgentTurnView(turn: agent, streamingSince: nil)
                             }
                         }
                     }

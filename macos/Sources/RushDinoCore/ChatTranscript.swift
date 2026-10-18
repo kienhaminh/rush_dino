@@ -71,15 +71,6 @@ public struct AgentTurn: Identifiable, Hashable, Sendable {
         .joined(separator: "\n\n")
     }
 
-    /// The saved final reply of the turn: its last text message that calls no tools. The one
-    /// the server can mark seen and take feedback on.
-    public var replyMessageID: String? {
-        for case .text(let message) in segments.reversed() where (message.toolCalls ?? []).isEmpty {
-            return message.id.isEmpty ? nil : message.id
-        }
-        return nil
-    }
-
     public var steps: [ToolStep] {
         segments.flatMap {
             if case .steps(let steps) = $0 { return steps }

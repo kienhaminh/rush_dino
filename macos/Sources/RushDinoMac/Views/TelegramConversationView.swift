@@ -104,10 +104,7 @@ struct TelegramConversationView: View {
                             UserTurn(message: message)
                         }
                     case .agent(let agent):
-                        AgentTurnView(
-                            turn: agent, streamingSince: nil,
-                            feedback: store.replyFeedback(conversationID: conversationID, turn: agent)
-                        )
+                        AgentTurnView(turn: agent, streamingSince: nil)
                     }
                 }
             }
