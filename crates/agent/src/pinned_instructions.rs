@@ -81,8 +81,9 @@ impl PinnedInstructions {
         self.budget_chars
     }
 
-    /// Creates `pin`, superseding the active pin on its claim key unless that one was given
-    /// later: then `pin` is stored already superseded by it. A pin already created from the
+    /// Creates `pin`, superseding the active pin on its claim key unless a pin on the key, even
+    /// a removed or superseded one, was given later: then `pin` is stored already superseded by
+    /// the newest such pin. A pin already created from the
     /// same source message is returned unchanged.
     pub async fn create(&self, pin: NewPin) -> Result<PinnedInstruction> {
         let text = self.checked_text(&pin.text)?;
@@ -96,20 +97,21 @@ impl PinnedInstructions {
         let attribute = resolve_attribute(&mut tx, &pin.attribute, &text).await?;
         let id = Uuid::new_v4().to_string();
         let now = Utc::now().to_rfc3339();
-        let current: Option<(String, String)> = sqlx::query_as(&format!(
+        let on_key: Vec<(String, String)> = sqlx::query_as(
             "SELECT id, COALESCE(instructed_at, created_at) FROM pinned_instructions \
-             WHERE project_id IS ?1 AND subject=?2 AND attribute=?3 AND {ACTIVE}"
-        ))
+             WHERE project_id IS ?1 AND subject=?2 AND attribute=?3",
+        )
         .bind(&pin.project_id)
         .bind(SUBJECT)
         .bind(&attribute)
-        .fetch_optional(&mut *tx)
+        .fetch_all(&mut *tx)
         .await?;
-        let newer = current
-            .filter(|(_, given)| {
-                DateTime::parse_from_rfc3339(given).is_ok_and(|given| given > instructed_at)
-            })
-            .map(|(newer, _)| newer);
+        let newer = on_key
+            .into_iter()
+            .filter_map(|(id, given)| Some((DateTime::parse_from_rfc3339(&given).ok()?, id)))
+            .filter(|(given, _)| *given > instructed_at)
+            .max()
+            .map(|(_, newer)| newer);
         if newer.is_none() {
             sqlx::query(&format!(
                 "UPDATE pinned_instructions SET superseded_by=?1, updated_at=?2 \

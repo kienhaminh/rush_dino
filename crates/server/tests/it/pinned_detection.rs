@@ -15,6 +15,8 @@
 //! - a pin from a Project follow-up is timed after the follow-up was stored, not when sent;
 //! - a manual pin is timed when Jev named its attribute, so it takes the key from a pin the
 //!   user sent after it;
+//! - Jev judging an older instruction after the user removed the newer one brings the
+//!   replaced instruction back;
 //! - an instruction sent to a Project is pinned globally, or one said in Main lands in a
 //!   Project;
 //! - a pin loses the conversation and user message it came from;
@@ -376,8 +378,34 @@ async fn explicit_instructions_in_follow_ups_become_pins_in_their_scope() {
         [pin(meanwhile, "response language", None)]
     );
 
+    // The user removes a newer pin before Jev judges an older follow-up: the older one does
+    // not come back, since the user had replaced it.
+    let replaced = "FROM NOW ON answer me in Vietnamese once more, SLOWLY.";
+    let removed = "FROM NOW ON answer me in English, nothing else.";
+    follow_up(&env, replaced, None).await;
+    follow_up(&env, removed, None).await;
+    let removed_id = wait_until("the newer pin", || async {
+        listed(api, "scope=global")
+            .await
+            .into_iter()
+            .find(|pin| pin["text"] == removed)
+            .and_then(|pin| pin["id"].as_str().map(str::to_owned))
+    })
+    .await;
+    api.call(
+        reqwest::Method::DELETE,
+        &format!("/api/pinned-instructions/{removed_id}"),
+        None,
+    )
+    .await;
+    assert!(
+        superseded(replaced).await,
+        "a replaced instruction came back"
+    );
+    assert_eq!(pins(api, "scope=global").await, []);
+
     let all = api.get("/api/pinned-instructions?scope=all").await;
-    assert_eq!(all["pins"].as_array().unwrap().len(), 2, "{all}");
+    assert_eq!(all["pins"].as_array().unwrap().len(), 1, "{all}");
     assert_eq!(
         asked(&env.seen, "correction"),
         0,
