@@ -2,6 +2,8 @@ use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
 
+use rushdino_security::workspace_fs::digest;
+
 use super::*;
 use crate::studios::{bridge::PERMISSION_MISSING, Decision, Publish, StudioStore};
 
@@ -514,4 +516,86 @@ async fn a_project_without_a_managed_folder_lists_nothing() {
         .await
         .unwrap();
     assert!(listing.entries.is_empty());
+}
+
+/// A root on a fresh managed folder and the path `notes.md` in it.
+fn race_root() -> (
+    tempfile::TempDir,
+    WorkspaceRoot,
+    RelPath,
+    std::path::PathBuf,
+) {
+    let home = tempfile::tempdir().unwrap();
+    let root = managed_root(home.path(), "album", true).unwrap().unwrap();
+    let relative = root.relative("notes.md").unwrap();
+    let file = home.path().join("projects/album/library/notes.md");
+    (home, root, relative, file)
+}
+
+#[test]
+fn a_file_removed_before_the_replace_is_a_conflict_or_a_retry() {
+    let (_home, root, relative, file) = race_root();
+    std::fs::write(&file, "v1").unwrap();
+    let base = digest(b"v1");
+    let removed = replace_text(&root, &relative, Some(&base), b"mine", |_| {
+        std::fs::remove_file(&file).unwrap()
+    });
+    refused_with(removed, CHANGED);
+    assert!(!file.exists());
+
+    std::fs::write(&file, "v1").unwrap();
+    let written = replace_text(&root, &relative, None, b"mine", |attempt| {
+        if attempt == 0 {
+            std::fs::remove_file(&file).unwrap()
+        }
+    })
+    .unwrap();
+    assert!(written.created);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "mine");
+}
+
+#[test]
+fn a_write_without_a_base_retries_one_race_only() {
+    let (_home, root, relative, file) = race_root();
+    std::fs::write(&file, "v1").unwrap();
+    let written = replace_text(&root, &relative, None, b"mine", |attempt| {
+        if attempt == 0 {
+            std::fs::write(&file, "theirs").unwrap()
+        }
+    })
+    .unwrap();
+    assert!(!written.created);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "mine");
+
+    let mut n = 0;
+    let lost = replace_text(&root, &relative, None, b"again", |_| {
+        n += 1;
+        std::fs::write(&file, format!("theirs {n}")).unwrap()
+    });
+    refused_with(lost, CHANGED);
+    assert_eq!(n, 2);
+}
+
+#[test]
+fn a_conflict_names_the_current_digest_when_known() {
+    let (_home, root, relative, file) = race_root();
+    std::fs::write(&file, "v1").unwrap();
+    let error = replace_text(&root, &relative, Some(&digest(b"v0")), b"mine", |_| {})
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains(&digest(b"v1")), "{error}");
+    std::fs::remove_file(&file).unwrap();
+    // Created by another writer on each attempt: no digest was ever read.
+    let error = replace_text(&root, &relative, None, b"mine", |attempt| {
+        if attempt == 0 {
+            std::fs::write(&file, "theirs").unwrap()
+        } else {
+            std::fs::remove_file(&file).unwrap();
+            std::fs::write(&file, "theirs again").unwrap()
+        }
+    })
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("changed since it was read"), "{error}");
+    assert!(!error.contains("no longer exists"), "{error}");
 }

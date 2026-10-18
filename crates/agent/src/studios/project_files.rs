@@ -107,16 +107,73 @@ fn regular_file(root: &WorkspaceRoot, relative: &RelPath) -> Result<Option<u64>>
 }
 
 fn changed(path: &str, current: Option<&str>) -> AppError {
+    let message = match current {
+        Some(digest) => {
+            format!("Project file {path} changed since it was read; its current digest is {digest}")
+        }
+        None => format!("Project file {path} changed since it was read"),
+    };
     AppError::Refused {
         kind: RefusalKind::Conflict,
         code: CHANGED,
-        message: match current {
-            Some(digest) => format!(
-                "Project file {path} changed since it was read; its current digest is {digest}"
-            ),
-            None => format!("Project file {path} no longer exists"),
-        },
+        message,
     }
+}
+
+fn vanished(path: &str) -> AppError {
+    AppError::Refused {
+        kind: RefusalKind::Conflict,
+        code: CHANGED,
+        message: format!("Project file {path} no longer exists"),
+    }
+}
+
+/// Replaces `relative` with `content` when it still holds `base`; with no
+/// base, whatever it holds, retrying once when another write races it.
+/// `race` runs before each replace so tests can interleave a writer.
+fn replace_text(
+    root: &WorkspaceRoot,
+    relative: &RelPath,
+    base: Option<&str>,
+    content: &[u8],
+    mut race: impl FnMut(usize),
+) -> Result<ProjectFileWritten> {
+    let path = relative.display();
+    for attempt in 0..2 {
+        root.create_parents(relative).map_err(fs_error)?;
+        let current = match regular_file(root, relative)? {
+            Some(_) => match root.read(relative) {
+                Ok(read) => Some(read.digest),
+                Err(FsError::NotFound(_)) => None,
+                Err(error) => return Err(fs_error(error)),
+            },
+            None => None,
+        };
+        let condition = match (base, &current) {
+            (Some(base), Some(_)) => Condition::Digest(base),
+            (Some(_), None) => return Err(vanished(&path)),
+            (None, Some(current)) => Condition::Digest(current),
+            (None, None) => Condition::CreateOnly,
+        };
+        race(attempt);
+        let retry = base.is_none() && attempt == 0;
+        match root.replace(relative, condition, content, |_| Ok(())) {
+            Ok(replaced) => {
+                return Ok(ProjectFileWritten {
+                    path,
+                    digest: replaced.new_digest,
+                    created: replaced.created,
+                })
+            }
+            Err(FsError::Conflict { .. } | FsError::NotFound(_)) if retry => {}
+            Err(FsError::Conflict { current, .. }) => {
+                return Err(changed(&path, current.as_deref()))
+            }
+            Err(FsError::NotFound(_)) => return Err(vanished(&path)),
+            Err(error) => return Err(fs_error(error)),
+        }
+    }
+    unreachable!("the second attempt returns")
 }
 
 impl StudioStore {
@@ -209,9 +266,7 @@ impl StudioStore {
         .await
     }
 
-    /// Creates or replaces one text file atomically. With `base_digest` the
-    /// file must still hold that content, or be absent when it is `None`
-    /// and the write races another: the race is retried once.
+    /// Creates or replaces one text file atomically; see `replace_text`.
     pub async fn project_file_write(
         &self,
         id: &str,
@@ -245,34 +300,13 @@ impl StudioStore {
                     ),
                 });
             }
-            root.create_parents(&relative).map_err(fs_error)?;
-            for attempt in 0..2 {
-                let current = match regular_file(&root, &relative)? {
-                    Some(_) => Some(root.read(&relative).map_err(fs_error)?.digest),
-                    None => None,
-                };
-                let condition = match (&base, &current) {
-                    (Some(base), Some(_)) => Condition::Digest(base),
-                    (Some(_), None) => return Err(changed(&path, None)),
-                    (None, Some(current)) => Condition::Digest(current),
-                    (None, None) => Condition::CreateOnly,
-                };
-                match root.replace(&relative, condition, content.as_bytes(), |_| Ok(())) {
-                    Ok(replaced) => {
-                        return Ok(ProjectFileWritten {
-                            path: relative.display(),
-                            digest: replaced.new_digest,
-                            created: replaced.created,
-                        })
-                    }
-                    Err(FsError::Conflict { .. }) if base.is_none() && attempt == 0 => {}
-                    Err(FsError::Conflict { current, .. }) => {
-                        return Err(changed(&path, current.as_deref()))
-                    }
-                    Err(error) => return Err(fs_error(error)),
-                }
-            }
-            unreachable!("the second attempt returns")
+            replace_text(
+                &root,
+                &relative,
+                base.as_deref(),
+                content.as_bytes(),
+                |_| {},
+            )
         })
         .await
     }

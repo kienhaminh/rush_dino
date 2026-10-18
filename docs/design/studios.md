@@ -92,12 +92,12 @@ agent sửa code thành revision mới.
   đường tuyệt đối, symlink, `.git`, `.env*` bị từ chối. Chỉ văn bản UTF-8, tối đa
   1 MiB mỗi file; danh sách tối đa 2.000 mục (`truncated`). Ghi là atomic (file
   tạm rồi rename, so digest lúc áp dụng). `files.write(path, text,
-  {baseDigest})` chỉ ghi khi file vẫn mang digest đã `read`, nếu không trả 409
-  `studio_project_file_changed` kèm digest hiện tại; không có `baseDigest` thì
-  ghi đè (thử lại một lần nếu đua). Spec đã duyệt và `uploads/` (không phân biệt
-  hoa thường) chỉ đọc (`studio_project_file_read_only`), như với file tools của
-  agent. Ghi chưa tạo
-  document version vì Library chưa có bảng đó (ADR 0011).
+  {baseDigest})` chỉ ghi khi file vẫn mang digest đã `read`, nếu không (kể cả
+  khi file đã bị xoá) trả 409 `studio_project_file_changed` kèm digest hiện tại
+  nếu biết; không có `baseDigest` thì ghi đè (thử lại một lần nếu đua). Spec đã
+  duyệt và `uploads/` chỉ đọc (`studio_project_file_read_only`), như với file
+  tools của agent; tên thư mục được so sau khi fold hoa thường Unicode như APFS
+  (`ſpecs` là `specs`). Ghi chưa tạo document version vì Library chưa có bảng đó (ADR 0011).
 - **Studio session**: bảng `studio_sessions`, một conversation (`source =
   'studio'`) cho mỗi Studio + Project hoặc Studio không gắn Project. State
   publish tối đa 16 KiB, lưu trên session. Run trong session gắn Project chạy
