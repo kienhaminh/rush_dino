@@ -82,9 +82,12 @@ agent sửa code thành revision mới.
   thành Project request (ADR 0026): Main điều phối trong session
   `project-main-<projectId>` (dùng chung với request từ Main chat của Project đó)
   và chọn teammate; Studio session là root chat, nên Main, teammate được
-  delegate đồng bộ, câu hỏi và kết quả tổng hợp đều về session. Session nhận
-  thêm lời xác nhận "Main is coordinating…", và app cũng nghe nó qua
-  `agent.onMessage`. Không thể admit Run trực tiếp trong session gắn Project.
+  delegate đồng bộ, câu hỏi và kết quả tổng hợp đều về session. Session không
+  nhận lời xác nhận "Main is coordinating…", nên app nghe đúng một câu trả lời
+  cho mỗi message. Mỗi session chỉ có một request mở (tới khi câu trả lời về);
+  message thứ hai bị từ chối `409`. Trong lúc đó `activeRun` của conversation
+  là run của Main. Chỉ route Studio tạo được request này: `/api/runs` và WS
+  không admit Run hay Project request vào session gắn Project.
 - **Studio action**: tool `studio_action` (`list`, `call`) chỉ chạy trong Studio
   session, kể cả khi session là root chat của Run (Project Main và teammate). `call` chỉ nhận action có trong manifest đang chạy. Trang đang mở
   claim lời gọi qua polling mỗi giây; không có trang nào mở trong 10 giây thì

@@ -10,7 +10,11 @@
 //! - a bound session's message runs outside the Project's Main, so it skips
 //!   teammate selection (ADR 0026), or Main and its teammates lose
 //!   `studio_action`, or the answer never returns to the Studio session;
-//! - a bound session admits a Run directly, bypassing the Project's Main;
+//! - a bound session admits a Run directly, or a Project request through the
+//!   runs API, bypassing the Studio route;
+//! - a bound session holds two open Project requests, or the app hears an
+//!   acknowledgement it may answer, doubling requests;
+//! - the session shows no active Run while Main works;
 //! - published state does not reach the agent;
 //! - an agent's action call never reaches the open page, its result never
 //!   returns, or a call while closed blocks the Run instead of failing;
@@ -132,14 +136,52 @@ async fn a_project_bound_studio_session_works_through_the_projects_main() {
         json!({"tool": "studio_action", "args": {"action": "list"}, "by": "scout"}).to_string();
     let message =
         json!({"tool": "delegate", "args": {"agent_name": "scout", "task": teammate}}).to_string();
-    let run = run_turn(
-        &h,
-        &format!("/api/studios/music/sessions/{conversation}/messages"),
-        json!({"message": message, "fromApp": true, "revision": 1}),
-    )
-    .await;
+    *h.llm.no_tools_reply.lock().unwrap() = Some("Scout listed the music Studio.".into());
+    let main_working = h.llm.pause_request_containing("session of Studio `music`");
+    let messages = format!("/api/studios/music/sessions/{conversation}/messages");
+    let (status, run) = h
+        .api
+        .call(
+            Method::POST,
+            &messages,
+            Some(json!({"message": message, "fromApp": true, "revision": 1})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{run}");
     assert_eq!(run["source"], "project_main", "{run}");
     assert_eq!(run["conversationId"], coordinator.as_str(), "{run}");
+    let run_id = run["id"].as_str().expect("run id").to_owned();
+    main_working.wait_for_request().await;
+
+    // While Main works, the session shows its run and takes no second request.
+    let working = h
+        .api
+        .get(&format!("/api/conversations/{conversation}"))
+        .await;
+    assert_eq!(working["activeRun"]["id"], run_id.as_str(), "{working}");
+    let (status, busy) = h
+        .api
+        .call(
+            Method::POST,
+            &messages,
+            Some(json!({"message": "again", "fromApp": true, "revision": 1})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{busy}");
+    assert!(
+        busy.to_string()
+            .contains("still working on this Studio session"),
+        "{busy}"
+    );
+    main_working.release();
+    let waited = h
+        .api
+        .get(&format!(
+            "/api/runs/{run_id}/wait?timeoutMs=30000&requireTerminal=true"
+        ))
+        .await;
+    assert_eq!(waited["state"], "completed", "{waited}");
+
     let coordinator_saw_studio = h.requests.lock().unwrap().iter().any(|request| {
         let all = request["messages"].as_array().cloned().unwrap_or_default();
         all.iter().any(|m| m["content"] == message.as_str())
@@ -157,25 +199,58 @@ async fn a_project_bound_studio_session_works_through_the_projects_main() {
     assert_eq!(listed["studio"], "music", "{listed}");
     assert_eq!(listed["project"], project.as_str(), "{listed}");
 
-    // The operator's message and Main's answer stay in the Studio session.
-    let run_id = run["id"].as_str().expect("run id");
+    // The operator's message and Main's answer stay in the Studio session,
+    // with no acknowledgement for the app to answer.
     let asked = message_in(&h, &conversation, &format!("project-user-{run_id}")).await;
     assert_eq!(asked["content"], message.as_str());
     let answered = message_in(&h, &conversation, &format!("project-result-{run_id}")).await;
-    assert_eq!(answered["role"], "assistant");
-
-    // Nothing admits a Run in the session directly.
-    let (status, refused) = h
+    assert_eq!(
+        answered["content"], "Scout listed the music Studio.",
+        "{answered}"
+    );
+    let session_messages = h
         .api
-        .call(
-            Method::POST,
-            "/api/runs",
-            Some(
-                json!({"message": "hi", "conversationId": conversation, "sessionId": conversation}),
-            ),
-        )
+        .get(&format!("/api/conversations/{conversation}"))
         .await;
-    assert!(status.is_client_error(), "{status} {refused}");
+    let ids: Vec<&str> = session_messages["messages"]
+        .as_array()
+        .expect("messages")
+        .iter()
+        .filter_map(|m| m["id"].as_str())
+        .collect();
+    assert!(
+        !ids.contains(&format!("project-ack-{run_id}").as_str()),
+        "{ids:?}"
+    );
+
+    // With the answer delivered, the session takes the next request.
+    let (status, next) = h
+        .api
+        .call(Method::POST, &messages, Some(json!({"message": "next"})))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{next}");
+
+    // Nothing else admits work in the session: not a direct Run, and not a
+    // Project request through the runs API, for its Project or another.
+    let (other, _) = h.create_project("Other album").await;
+    for (body, refusal) in [
+        (
+            json!({"message": "hi", "conversationId": conversation, "sessionId": conversation}),
+            "send work through Main",
+        ),
+        (
+            json!({"message": "hi", "conversationId": conversation, "sessionId": conversation, "projectId": project}),
+            "Project requests require Main",
+        ),
+        (
+            json!({"message": "hi", "conversationId": conversation, "sessionId": conversation, "projectId": other}),
+            "Project requests require Main",
+        ),
+    ] {
+        let (status, refused) = h.api.call(Method::POST, "/api/runs", Some(body)).await;
+        assert!(status.is_client_error(), "{status} {refused}");
+        assert!(refused.to_string().contains(refusal), "{refused}");
+    }
 
     write_artifact(
         "studio_bound_session.json",

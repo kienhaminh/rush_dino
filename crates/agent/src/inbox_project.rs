@@ -367,7 +367,10 @@ impl InboxDispatcher {
                     "Task history",
                     self.task_memory.load_task_log(&binding.session_id),
                 ),
-                ("Studio", studio_origin(requests, binding).await?),
+                (
+                    "Studio",
+                    studio_origin(requests, binding, &self.home_dir).await?,
+                ),
             ],
         );
         let durable_history = self
@@ -946,17 +949,20 @@ impl InboxDispatcher {
 
 /// Tells Main that a request came from a Studio session, whose app it and the
 /// teammates it delegates to reach with `studio_action` (ADR 0035).
-async fn studio_origin(requests: &ProjectRequests, binding: &ProjectRun) -> Result<Option<String>> {
-    let studio: Option<String> =
-        sqlx::query_scalar("SELECT studio_id FROM studio_sessions WHERE conversation_id = ?")
-            .bind(&binding.origin_conversation_id)
-            .fetch_optional(requests.pool.as_ref())
-            .await?;
-    Ok(studio.map(|studio| {
+async fn studio_origin(
+    requests: &ProjectRequests,
+    binding: &ProjectRun,
+    home: &Path,
+) -> Result<Option<String>> {
+    let session = crate::studios::StudioStore::new((*requests.pool).clone(), home.to_owned())
+        .session_by_conversation(&binding.origin_conversation_id)
+        .await?;
+    Ok(session.map(|session| {
         format!(
-            "This request comes from the session of Studio `{studio}`, an app the operator \
+            "This request comes from the session of Studio `{}`, an app the operator \
              works in. Read its state and call its actions with `studio_action`; teammates \
-             you delegate to can do the same."
+             you delegate to can do the same.",
+            session.studio_id
         )
     }))
 }

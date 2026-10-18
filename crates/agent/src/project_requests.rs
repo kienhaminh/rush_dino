@@ -184,25 +184,19 @@ impl ProjectRequests {
             .await
             .map_err(|error| match error {
                 AppError::NotFound(_) => AppError::Validation(
-                    "Project requests require Main, or a background or Studio session of that Project"
-                        .into(),
+                    "Project requests require Main or a matching background conversation".into(),
                 ),
                 error => error,
             })?;
         let is_main = origin == DESKTOP_CONVERSATION_ID
             && conversation.source == "desktop"
             && conversation.project_id.is_none();
-        // Background and Studio sessions are bound to one Project and are
-        // their own delivery session.
-        let is_bound_session = matches!(
-            conversation.source.as_str(),
-            "background" | crate::studios::STUDIO_SESSION_SOURCE
-        ) && conversation.project_id.as_deref() == Some(project)
+        let is_background = conversation.source == "background"
+            && conversation.project_id.as_deref() == Some(project)
             && session == origin;
-        if !is_main && !is_bound_session {
+        if !is_main && !is_background {
             return Err(AppError::Validation(
-                "Project requests require Main, or a background or Studio session of that Project"
-                    .into(),
+                "Project requests require Main or a matching background conversation".into(),
             ));
         }
         let overrides = self
@@ -220,6 +214,52 @@ impl ProjectRequests {
             prepared,
         )
         .await
+    }
+
+    /// Sends a message in a Project-bound Studio session to the Project's Main.
+    /// The session holds one open request at a time and gets no
+    /// acknowledgement, so the app hears one answer per message.
+    pub async fn enqueue_studio(
+        &self,
+        session: &crate::studios::StudioSession,
+        task: &str,
+        overrides: crate::engine::AssistantRunOverrides,
+    ) -> Result<RunSnapshot> {
+        let project = session.project_id.as_deref().ok_or_else(|| {
+            AppError::Validation("the Studio session is not bound to a Project".into())
+        })?;
+        validate_nonempty_request(project, task)?;
+        let origin = &session.conversation_id;
+        let prepared = self.prepare_request(project, task, overrides).await?;
+        self.enqueue_prepared(
+            project,
+            origin,
+            origin,
+            task,
+            None,
+            true,
+            crate::studios::STUDIO_SESSION_SOURCE,
+            prepared,
+        )
+        .await
+    }
+
+    /// The coordinator run of the Project request from `origin` that is
+    /// still working.
+    pub async fn working_request_from(&self, origin: &str) -> Result<Option<RunSnapshot>> {
+        let run: Option<String> = sqlx::query_scalar(
+            "SELECT r.id FROM runtime_runs r JOIN runtime_run_projects rp ON rp.run_id=r.id \
+             WHERE rp.origin_conversation_id=? AND r.source='project_main' \
+               AND r.state NOT IN ('completed','failed','aborted') \
+             ORDER BY r.created_at DESC LIMIT 1",
+        )
+        .bind(origin)
+        .fetch_optional(self.pool.as_ref())
+        .await?;
+        match run {
+            Some(run) => Ok(Some(self.runtime.get_run(&run).await?)),
+            None => Ok(None),
+        }
     }
 
     /// A Main-originated Project dispatch should keep the concrete model that
@@ -405,6 +445,24 @@ impl ProjectRequests {
         let message = Uuid::new_v4().to_string();
         let now = Utc::now().to_rfc3339();
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let studio = origin_source == crate::studios::STUDIO_SESSION_SOURCE;
+        if studio {
+            // Open until its answer reaches the session.
+            let open: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM runtime_runs r \
+                 JOIN runtime_run_projects rp ON rp.run_id=r.id \
+                 WHERE rp.origin_conversation_id=? AND r.source='project_main' \
+                   AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.id='project-result-'||r.id))",
+            )
+            .bind(origin)
+            .fetch_one(&mut *tx)
+            .await?;
+            if open {
+                return Err(AppError::Conflict(
+                    "Main is still working on this Studio session's last request".into(),
+                ));
+            }
+        }
         if save_user_message {
             sqlx::query("INSERT INTO messages (id,conversation_id,role,content,created_at) VALUES (?,?,'user',?,?)")
                 .bind(format!("project-user-{id}")).bind(origin).bind(task).bind(&now).execute(&mut *tx).await?;
@@ -413,14 +471,16 @@ impl ProjectRequests {
                 .bind(origin)
                 .execute(&mut *tx)
                 .await?;
-            let name = prepared
-                .project_name
-                .replace('\\', "\\\\")
-                .replace('[', "\\[")
-                .replace(']', "\\]")
-                .replace('\n', " ");
-            sqlx::query("INSERT INTO messages (id,conversation_id,role,content,created_at) VALUES (?,?,'assistant',?,?)")
-                .bind(format!("project-ack-{id}")).bind(origin).bind(format!("Main is coordinating this Project request. [{name}](rushdino://projects/{project})")).bind(&now).execute(&mut *tx).await?;
+            if !studio {
+                let name = prepared
+                    .project_name
+                    .replace('\\', "\\\\")
+                    .replace('[', "\\[")
+                    .replace(']', "\\]")
+                    .replace('\n', " ");
+                sqlx::query("INSERT INTO messages (id,conversation_id,role,content,created_at) VALUES (?,?,'assistant',?,?)")
+                    .bind(format!("project-ack-{id}")).bind(origin).bind(format!("Main is coordinating this Project request. [{name}](rushdino://projects/{project})")).bind(&now).execute(&mut *tx).await?;
+            }
         }
         AgentRuntime::insert_assistant_run_in(
             &mut tx,
