@@ -1992,6 +1992,9 @@
   display: grid;
   gap: 8px;
 }
+.studio-domains-scroll {
+  max-height: 120px;
+}
 .studio-domains {
   padding-left: 16px;
   list-style: disc;

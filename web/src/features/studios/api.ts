@@ -38,6 +38,8 @@ export type StudioDetail = {
   entry?: string | null;
   approvedPermissions: StudioPermissions;
   revisions: StudioRevision[];
+  /** Capability in the active revision's frame address; changes on restart. */
+  frameKey?: string | null;
 };
 
 export const studioKeys = {
@@ -71,10 +73,11 @@ export const studiosApi = {
 export function studioFrameSource(
   id: string,
   revision: number,
+  key: string,
   entry: string,
 ): string {
   const path = entry.split("/").map(segment).join("/");
-  return `/studio-frame/${segment(id)}/${revision}/${path}`;
+  return `/studio-frame/${segment(id)}/${revision}/${segment(key)}/${path}`;
 }
 
 /** Network domains a revision asks for beyond what the operator approved. */
