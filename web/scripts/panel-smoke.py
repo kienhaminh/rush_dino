@@ -1035,17 +1035,24 @@ def main():
             assert invalid_action == 404, f"Unknown action was not rejected: HTTP {invalid_action}"
             url_before_forgery = page2.url
             action_requests_before_forgery = len(page2_actions)
-            ready_generations = """() => (window.__openuiTestMessages ?? [])
-              .filter(entry => entry.data?.type === 'ready')
-              .map(entry => entry.data.generationId)"""
-            generations_before_forgery = page2.evaluate(ready_generations)
+            bridge_generations = """() => {
+              const entries = window.__openuiTestMessages ?? [];
+              return {
+                ready: entries.filter(entry => entry.data?.type === 'ready').map(entry => entry.data.generationId),
+                mountReceived: entries
+                  .filter(entry => entry.data?.__openuiTestDiagnostic?.type === 'mountReceived')
+                  .map(entry => entry.data.__openuiTestDiagnostic.generationId),
+              };
+            }"""
+            generations_before_forgery = page2.evaluate(bridge_generations)
             frames_before_forgery = mounted_frames(page2)
             mount = frame2.locator("body").evaluate(
                 """async () => {
                   for (let i = 0; i < 100 && !window.__openuiTestMount; i++)
                     await new Promise(resolve => setTimeout(resolve, 50));
                   const mount = window.__openuiTestMount;
-                  if (!mount) throw new Error('Panel mount was not delivered');
+                  if (!mount) return {missing: true, readyState: document.readyState,
+                    text: document.body.innerText.slice(0, 200)};
                   parent.postMessage({
                     protocolVersion:1, panelId:mount.panel.panelId,
                     generationId:mount.generationId, eventId:1000000,
@@ -1053,17 +1060,19 @@ def main():
                   }, '*');
                   await new Promise(requestAnimationFrame);
                   await new Promise(requestAnimationFrame);
-                  return {panelId:mount.panel.panelId, origin:self.origin};
+                  return {panelId:mount.panel.panelId, origin:self.origin,
+                    generationId:mount.generationId};
                 }"""
             )
             report["diagnostics"] = {
-                "secondClientReadyGenerations": {
+                "secondClientBridge": {
                     "beforeForgery": generations_before_forgery,
-                    "afterForgery": page2.evaluate(ready_generations),
+                    "afterForgery": page2.evaluate(bridge_generations),
                     "mountedFramesBeforeForgery": frames_before_forgery,
-                    "scrollTop": transcript_viewport(page2).evaluate("element => element.scrollTop"),
+                    "frameMount": mount,
                 }
             }
+            assert not mount.get("missing"), report["diagnostics"]
             assert mount["panelId"] == panel["panelId"]
             assert mount["origin"] == "null"
             assert len(page2_actions) == action_requests_before_forgery, page2_actions
