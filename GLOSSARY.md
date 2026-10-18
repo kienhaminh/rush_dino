@@ -215,7 +215,7 @@ One immutable version of a Studio's manifest and bundle; revisions that widen pe
 _Avoid_: Studio version, build
 
 **Studio bridge**:
-The only channel between a Studio and RushDino, admitted against the Studio's approved permissions: storage, published state, agent messages and Studio actions (ADR 0035).
+The only channel between a Studio and RushDino, admitted against the Studio's approved permissions: storage, published state, agent messages, Studio actions and the bound Project's managed files (ADR 0035).
 _Avoid_: Studio API, SDK
 
 **Studio action**:

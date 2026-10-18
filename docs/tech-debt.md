@@ -31,7 +31,8 @@ Gaps we shipped with on purpose. Each entry says what is missing, why it matters
 ## Studios (ADR 0035)
 
 - **Runs in a Project-bound Studio session skip PM and team selection.** `admit_assistant_run` admits source `studio` conversations directly in Project scope, so they get the Project's tools and profile but not ADR 0026 teammates. Route them through the Project's PM once a Studio session can carry a mission.
-- **The bridge has no Project files.** `files.read/write/list` and `permissions.projectFiles` are not accepted yet; agents reach Project files only through their own tools. Add them over the Library's managed folder with the same widening rule.
+- **Bridge file writes record no document version.** `files.write` replaces Project files atomically, but the Library has no document-version table yet (ADR 0011), so an app's write cannot be reverted from RushDino. Record a version per write once that table exists.
+- **The macOS app does not show `projectFiles`.** `StudioPermissions` in `macos/Sources/RushDinoCore/StudioModels.swift` ignores the key, so the native approval card omits Project file access. Add it with the macOS bridge.
 - **Action calls reach the page by polling.** The open page claims calls every second and the gate treats a page silent for 10 seconds as closed. Move delivery to the runtime WebSocket when the web app subscribes to it.
 - **Runs do not record the Studio revision** they ran against, so a session's history cannot say which app version the agent saw.
 
