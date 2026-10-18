@@ -13,7 +13,7 @@ import {
   event,
   missingPermission,
   projectFilePathProblem,
-  reply,
+  serveRequest,
   storageKeyProblem,
   type BridgeRequest,
 } from "./bridge";
@@ -223,26 +223,15 @@ export function useStudioBridge({
         message.origin !== "null"
       )
         return;
-      const accepted = frameDoc.accept(message.data);
-      if (!accepted) return;
-      const { request, lost } = accepted;
-      if (conversationId) failCalls(studio.id, conversationId, lost);
-      const generation = frameDoc.generation;
-      const finish = (outcome: Parameters<typeof reply>[1]) => {
-        if (frameDoc.isCurrent(generation)) post(reply(request.id, outcome));
-      };
-      if ("refused" in request) {
-        setActivity((current) => ({ ...current, error: request.refused }));
-        finish({ ok: false, error: request.refused });
-        return;
-      }
-      handle(request).then(
-        (result) => finish({ ok: true, result }),
-        (error: unknown) => {
-          const text = error instanceof Error ? error.message : String(error);
-          setActivity((current) => ({ ...current, error: text }));
-          finish({ ok: false, error: text });
+      serveRequest(
+        frameDoc,
+        message.data,
+        handle,
+        post,
+        (lost) => {
+          if (conversationId) failCalls(studio.id, conversationId, lost);
         },
+        (text) => setActivity((current) => ({ ...current, error: text })),
       );
     };
     window.addEventListener("message", onMessage);

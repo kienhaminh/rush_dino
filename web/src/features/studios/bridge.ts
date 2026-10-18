@@ -279,3 +279,40 @@ export class BridgeDocument<Call extends { id: string } = { id: string }> {
     return generation === this.generation;
   }
 }
+
+/**
+ * Accepts `value` for `doc` and runs it through `handle`, posting the reply
+ * only while the document that asked is current: a session change resets
+ * `doc`, so a late answer never reaches the next frame. Null when `value`
+ * is not a request for `doc`.
+ */
+export function serveRequest<Call extends { id: string }>(
+  doc: BridgeDocument<Call>,
+  value: unknown,
+  handle: (request: BridgeRequest) => Promise<unknown>,
+  post: (message: ReturnType<typeof reply>) => void,
+  onLost: (callIds: string[]) => void,
+  onError: (text: string) => void,
+): Promise<void> | null {
+  const accepted = doc.accept(value);
+  if (!accepted) return null;
+  const { request, lost } = accepted;
+  onLost(lost);
+  const generation = doc.generation;
+  const finish = (outcome: Reply) => {
+    if (doc.isCurrent(generation)) post(reply(request.id, outcome));
+  };
+  const fail = (text: string) => {
+    onError(text);
+    finish({ ok: false, error: text });
+  };
+  if ("refused" in request) {
+    fail(request.refused);
+    return Promise.resolve();
+  }
+  return handle(request).then(
+    (result) => finish({ ok: true, result }),
+    (error: unknown) =>
+      fail(error instanceof Error ? error.message : String(error)),
+  );
+}

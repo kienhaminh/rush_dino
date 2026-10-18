@@ -7,6 +7,7 @@ import {
   missingPermission,
   projectFilePathProblem,
   reply,
+  serveRequest,
   storageKeyProblem,
 } from "./bridge";
 
@@ -255,5 +256,88 @@ describe("bridge document lifecycle", () => {
     frame.clearQueue();
     frame.accept(request(1, "bridge.ready", {}));
     expect(frame.open()).toEqual([]);
+  });
+
+  test("a late reply from the old Project never reaches the new frame", async () => {
+    const frame = new BridgeDocument();
+    const posted: unknown[] = [];
+    const post = (message: unknown) => posted.push(message);
+    let finishRead: (value: unknown) => void = () => {};
+    const slowRead = () =>
+      new Promise((resolve) => {
+        finishRead = resolve;
+      });
+    serveRequest(
+      frame,
+      request(1, "bridge.ready", {}),
+      async () => ({}),
+      post,
+      () => {},
+      () => {},
+    );
+    const pending = serveRequest(
+      frame,
+      request(2, "files.read", { path: "a.md" }),
+      slowRead,
+      post,
+      () => {},
+      () => {},
+    );
+    // Project B: the hook resets the document and the new frame starts over.
+    frame.reset();
+    await serveRequest(
+      frame,
+      request(1, "bridge.ready", {}),
+      async () => ({}),
+      post,
+      () => {},
+      () => {},
+    );
+    posted.length = 0;
+    finishRead({ path: "a.md", content: "from Project A" });
+    await pending;
+    expect(posted).toEqual([]);
+    await serveRequest(
+      frame,
+      request(2, "files.read", { path: "a.md" }),
+      async () => ({ content: "from Project B" }),
+      post,
+      () => {},
+      () => {},
+    );
+    expect(posted).toEqual([
+      reply(2, { ok: true, result: { content: "from Project B" } }),
+    ]);
+  });
+
+  test("refusals and failures are replied to and reported", async () => {
+    const frame = new BridgeDocument();
+    const posted: unknown[] = [];
+    const errors: string[] = [];
+    const serve = (value: unknown, handle = async () => ({})) =>
+      serveRequest(
+        frame,
+        value,
+        handle,
+        (m) => posted.push(m),
+        () => {},
+        (e) => errors.push(e),
+      );
+    await serve(request(1, "bridge.ready", {}));
+    await serve(
+      request(2, "files.write", {
+        path: "a.md",
+        content: "x".repeat(MAX_PROJECT_FILE_BYTES + 1),
+      }),
+    );
+    await serve(request(3, "files.list", {}), async () => {
+      throw new Error("no Project");
+    });
+    expect(posted.slice(1)).toEqual([
+      reply(2, { ok: false, error: errors[0] }),
+      reply(3, { ok: false, error: "no Project" }),
+    ]);
+    expect(errors[0]).toContain("Project file");
+    expect(serve({ hello: 1 })).toBeNull();
   });
 });
