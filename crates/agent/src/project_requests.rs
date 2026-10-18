@@ -469,6 +469,7 @@ impl ProjectRequests {
                 conversation_id: origin,
                 message_id: &format!("project-user-{id}"),
                 text: task,
+                said_at: Utc::now(),
                 project: Some(project),
             },
         );

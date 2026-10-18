@@ -3,13 +3,15 @@
 //!
 //! The server runs as a child process with `TYPESAFE_ENDPOINT` pointed at a mock Jev, which
 //! rates a follow-up as an instruction when it contains `FROM NOW ON`, and names the attribute
-//! an instruction about a language or about tabs sets.
+//! an instruction about a language or about tabs sets, taking its time over one marked `SLOWLY`.
 //!
 //! Failure scenarios this E2E guards:
 //! - an explicit instruction in a follow-up is never pinned, or is pinned reworded;
 //! - a one-off follow-up is pinned;
 //! - quoted third-party text is pinned as the user's words;
 //! - a newer instruction on the same attribute leaves the older one active;
+//! - Jev judging an older instruction after a newer one, or after the user edited the pin,
+//!   lets the older win the key;
 //! - an instruction sent to a Project is pinned globally, or one said in Main lands in a
 //!   Project;
 //! - a pin loses the conversation and user message it came from;
@@ -27,13 +29,16 @@ use rushdino_common::{
 use serde_json::{json, Value};
 
 use crate::support::{
-    server::{start_server_with_env, wait_until, write_artifact, ServerProcess},
+    server::{open_db, start_server_with_env, wait_until, write_artifact, ServerProcess},
     signed::{OwnedServer, Signed},
     tool_llm::{serve_llm, Llm},
 };
 
 const SECRET: &str = "pinned-detection-secret";
 const JEV_KEY: &str = "pinned-detection-key";
+/// How long Jev takes to name the attribute of an instruction marked `SLOWLY`: longer than the
+/// next follow-up takes to be pinned.
+const SLOW_JEV: std::time::Duration = std::time::Duration::from_secs(6);
 
 type Seen = Arc<Mutex<Vec<Value>>>;
 
@@ -71,6 +76,9 @@ async fn jev(State(seen): State<Seen>, Json(request): Json<Value>) -> Json<Value
         } else {
             "-"
         };
+        if instruction.contains("SLOWLY") {
+            tokio::time::sleep(SLOW_JEV).await;
+        }
         let choice = option_for(&questions["attribute"]["criteria"], attribute);
         json!({"attribute": {"type": "choice", "choice": choice}})
     } else {
@@ -275,6 +283,61 @@ async fn explicit_instructions_in_follow_ups_become_pins_in_their_scope() {
     assert_eq!(
         pins(api, "scope=global").await,
         [pin(english, "response language", None)]
+    );
+
+    // Jev names the older instruction's attribute after the newer one is pinned: the newer
+    // keeps the key and the older is kept as history, already superseded.
+    let slow = "FROM NOW ON answer me in Vietnamese, SLOWLY decided.";
+    let latest = "FROM NOW ON answer me in English only.";
+    follow_up(&env, slow, None).await;
+    follow_up(&env, latest, None).await;
+    wait_until("the latest pin", || async {
+        (pins(api, "scope=global").await == [pin(latest, "response language", None)])
+            .then_some(())
+    })
+    .await;
+    let db = open_db(home.path()).await;
+    let superseded = |text: &'static str| {
+        let db = db.clone();
+        async move {
+            wait_until("the late judgment's pin", || async {
+                sqlx::query_scalar::<_, Option<String>>(
+                    "SELECT superseded_by FROM pinned_instructions WHERE text=?1",
+                )
+                .bind(text)
+                .fetch_optional(&db)
+                .await
+                .expect("read pins")
+            })
+            .await
+            .is_some()
+        }
+    };
+    assert!(superseded(slow).await, "the older instruction took the key");
+    assert_eq!(
+        pins(api, "scope=global").await,
+        [pin(latest, "response language", None)]
+    );
+
+    // The user's own edit counts as given when it is made: a judgment of an earlier
+    // message that lands afterwards does not replace it.
+    let late = "FROM NOW ON answer me in Vietnamese again, SLOWLY.";
+    follow_up(&env, late, None).await;
+    let edited = "Answer me in English, briefly.";
+    let id = listed(api, "scope=global").await[0]["id"]
+        .as_str()
+        .expect("pin id")
+        .to_owned();
+    api.send(
+        reqwest::Method::PATCH,
+        &format!("/api/pinned-instructions/{id}"),
+        json!({"text": edited}),
+    )
+    .await;
+    assert!(superseded(late).await, "a late judgment replaced the edit");
+    assert_eq!(
+        pins(api, "scope=global").await,
+        [pin(edited, "response language", None)]
     );
 
     let all = api.get("/api/pinned-instructions?scope=all").await;

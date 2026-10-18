@@ -6,6 +6,7 @@
 //! dreams find it in the message log.
 use std::sync::Arc;
 
+use chrono::{DateTime, Utc};
 use rushdino_common::{jev::JevClient, models::Message, Result};
 use sqlx::SqlitePool;
 
@@ -22,6 +23,8 @@ struct FollowUp {
     reply: PreviousReply,
     user_message_id: String,
     user_text: String,
+    /// When the user sent it.
+    said_at: DateTime<Utc>,
     /// The Project the message was sent to, when it was.
     project: Option<String>,
     /// The pinned-instruction delivery budget, which also bounds one pin's text.
@@ -59,6 +62,7 @@ impl AgentEngine {
                 conversation_id,
                 message_id: &message.id,
                 text: spoken,
+                said_at: message.created_at,
                 project: None,
             },
         );
@@ -71,6 +75,8 @@ pub(crate) struct Spoken<'a> {
     pub conversation_id: &'a str,
     pub message_id: &'a str,
     pub text: &'a str,
+    /// When the user sent it; a later judgment of an earlier message does not win its key.
+    pub said_at: DateTime<Utc>,
     /// The Project the message was sent to, when it was.
     pub project: Option<&'a str>,
 }
@@ -92,6 +98,7 @@ pub(crate) fn spawn(
         reply,
         user_message_id: spoken.message_id.to_owned(),
         user_text: spoken.text.to_owned(),
+        said_at: spoken.said_at,
         project: spoken.project.map(str::to_owned),
         pin_budget,
     };
@@ -157,6 +164,7 @@ async fn pin_instruction(
             attribute,
             source_message_id: Some(follow_up.user_message_id),
             conversation_id: Some(follow_up.conversation_id),
+            instructed_at: Some(follow_up.said_at),
         })
         .await?;
     Ok(())

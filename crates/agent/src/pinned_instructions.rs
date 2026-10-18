@@ -2,11 +2,12 @@
 //! to briefs at once, without waiting for Dreaming (ADR 0035). A pin's scope is its Project, or
 //! global when `project_id` is `None`. Its claim key is (subject, attribute, scope); the attribute
 //! comes from the claim attribute registry, where aliases name the same attribute. A newer pin on
-//! the same key supersedes the older. Only the user edits or removes pins; nothing is deleted.
+//! the same key supersedes the older: the one the user gave later, whichever was stored first.
+//! Only the user edits or removes pins; nothing is deleted.
 
 use std::{collections::HashSet, sync::Arc};
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
@@ -49,6 +50,8 @@ pub struct NewPin {
     /// The user message that carried the instruction; creating twice from it adds nothing.
     pub source_message_id: Option<String>,
     pub conversation_id: Option<String>,
+    /// When the user gave the instruction; now when unset.
+    pub instructed_at: Option<DateTime<Utc>>,
 }
 
 /// Which active pins to list.
@@ -78,8 +81,9 @@ impl PinnedInstructions {
         self.budget_chars
     }
 
-    /// Creates `pin`, superseding the active pin on its claim key. A pin already created from
-    /// the same source message is returned unchanged.
+    /// Creates `pin`, superseding the active pin on its claim key unless that one was given
+    /// later: then `pin` is stored already superseded by it. A pin already created from the
+    /// same source message is returned unchanged.
     pub async fn create(&self, pin: NewPin) -> Result<PinnedInstruction> {
         let text = self.checked_text(&pin.text)?;
         if let Some(source) = &pin.source_message_id {
@@ -87,25 +91,43 @@ impl PinnedInstructions {
                 return Ok(existing);
             }
         }
+        let instructed_at = pin.instructed_at.unwrap_or_else(Utc::now);
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let attribute = resolve_attribute(&mut tx, &pin.attribute, &text).await?;
         let id = Uuid::new_v4().to_string();
         let now = Utc::now().to_rfc3339();
-        sqlx::query(&format!(
-            "UPDATE pinned_instructions SET superseded_by=?1, updated_at=?2 \
-             WHERE project_id IS ?3 AND subject=?4 AND attribute=?5 AND {ACTIVE}"
+        let current: Option<(String, String)> = sqlx::query_as(&format!(
+            "SELECT id, COALESCE(instructed_at, created_at) FROM pinned_instructions \
+             WHERE project_id IS ?1 AND subject=?2 AND attribute=?3 AND {ACTIVE}"
         ))
-        .bind(&id)
-        .bind(&now)
         .bind(&pin.project_id)
         .bind(SUBJECT)
         .bind(&attribute)
-        .execute(&mut *tx)
+        .fetch_optional(&mut *tx)
         .await?;
+        let newer = current
+            .filter(|(_, given)| {
+                DateTime::parse_from_rfc3339(given).is_ok_and(|given| given > instructed_at)
+            })
+            .map(|(newer, _)| newer);
+        if newer.is_none() {
+            sqlx::query(&format!(
+                "UPDATE pinned_instructions SET superseded_by=?1, updated_at=?2 \
+                 WHERE project_id IS ?3 AND subject=?4 AND attribute=?5 AND {ACTIVE}"
+            ))
+            .bind(&id)
+            .bind(&now)
+            .bind(&pin.project_id)
+            .bind(SUBJECT)
+            .bind(&attribute)
+            .execute(&mut *tx)
+            .await?;
+        }
         sqlx::query(
             "INSERT INTO pinned_instructions \
-             (id,project_id,text,subject,attribute,source_message_id,conversation_id,created_at,updated_at) \
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?8)",
+             (id,project_id,text,subject,attribute,source_message_id,conversation_id,created_at,\
+              updated_at,instructed_at,superseded_by) \
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?8,?9,?10)",
         )
         .bind(&id)
         .bind(&pin.project_id)
@@ -115,14 +137,16 @@ impl PinnedInstructions {
         .bind(&pin.source_message_id)
         .bind(&pin.conversation_id)
         .bind(&now)
+        .bind(instructed_at.to_rfc3339())
+        .bind(&newer)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
-        self.active_pin(&id).await
+        self.stored_pin(&id).await?.ok_or_else(not_found)
     }
 
     /// Replaces an active pin's text and, when given, its attribute; a changed key supersedes
-    /// the pin active on it.
+    /// the pin active on it. The edited pin counts as given now.
     pub async fn edit(
         &self,
         id: &str,
@@ -154,8 +178,8 @@ impl PinnedInstructions {
             .await?;
         }
         let updated = sqlx::query(&format!(
-            "UPDATE pinned_instructions SET text=?2, attribute=?3, updated_at=?4 \
-             WHERE id=?1 AND {ACTIVE}"
+            "UPDATE pinned_instructions SET text=?2, attribute=?3, updated_at=?4, \
+             instructed_at=?4 WHERE id=?1 AND {ACTIVE}"
         ))
         .bind(id)
         .bind(&text)
@@ -305,6 +329,18 @@ impl PinnedInstructions {
             "SELECT {COLUMNS} FROM pinned_instructions WHERE source_message_id=?1"
         ))
         .bind(source)
+        .fetch_optional(self.pool.as_ref())
+        .await?
+        .as_ref()
+        .map(map_row)
+        .transpose()
+    }
+
+    async fn stored_pin(&self, id: &str) -> Result<Option<PinnedInstruction>> {
+        sqlx::query(&format!(
+            "SELECT {COLUMNS} FROM pinned_instructions WHERE id=?1"
+        ))
+        .bind(id)
         .fetch_optional(self.pool.as_ref())
         .await?
         .as_ref()
