@@ -10,7 +10,9 @@
 //! - a dream does not turn the logged questions into Observations, or gives them provenance
 //!   other than what Main cited;
 //! - a line the user quoted in an answer becomes part of the user's claim;
-//! - a team agent still reads global Memory through `memory_search`.
+//! - a team agent still reads global Memory through `memory_search`;
+//! - Guidance drawn from a recurring question cannot pass its comprehension test, because the
+//!   question gives it no held-out episode.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/ask_main.json`.
 use std::sync::{
@@ -66,11 +68,21 @@ fn evaluate(env: &DreamEnv) {
     });
 }
 
+/// Guidance the dream draws from the recurring editor question.
+const EDITOR_GUIDANCE: &str = "When choosing an editor for the user, pick Helix.";
+
 /// The model extracts the user's own words after "Actually, " and, in the first dream only,
-/// adds them as global Memory.
+/// adds them as global Memory. Once two answers name Helix, it proposes Guidance from them with
+/// a near-miss request that is not about editors, and reads that Guidance as applying exactly
+/// to the editor question.
 fn model(env: &DreamEnv) {
     let proposed = Arc::new(AtomicBool::new(false));
+    let guided = Arc::new(AtomicBool::new(false));
     env.respond_with(move |body| {
+        if is_stage(body, "comprehend") {
+            let applies = text_of(&body["messages"][1]).contains(EDITOR_QUESTION);
+            return Some(json!({"applies": applies, "action": "answer"}).to_string());
+        }
         if is_stage(body, "extract") {
             let lines = labeled_lines(body);
             let observations: Vec<Value> = lines
@@ -91,7 +103,7 @@ fn model(env: &DreamEnv) {
             .filter(|(label, text)| label.starts_with('o') && text.contains("Porto"))
             .map(|(label, _)| label)
             .collect();
-        let operations = if !porto.is_empty() && !proposed.swap(true, Ordering::SeqCst) {
+        let mut operations = if !porto.is_empty() && !proposed.swap(true, Ordering::SeqCst) {
             vec![
                 json!({"op": "add", "kind": "memory", "subject": "user", "attribute": "home",
                 "scope": "global", "polarity": "positive", "conditions": "",
@@ -100,6 +112,25 @@ fn model(env: &DreamEnv) {
         } else {
             Vec::new()
         };
+        let lines = labeled_lines(body);
+        let helix: Vec<&String> = lines
+            .iter()
+            .filter(|(label, text)| label.starts_with('o') && text.contains("Answer: Helix"))
+            .map(|(label, _)| label)
+            .collect();
+        let near_miss = lines
+            .iter()
+            .find(|(label, text)| label.starts_with('q') && !text.contains("editor"))
+            .map(|(label, _)| label);
+        if let (2.., Some(near_miss)) = (helix.len(), near_miss) {
+            if !guided.swap(true, Ordering::SeqCst) {
+                operations.push(json!({"op": "add", "kind": "guidance", "subject": "user",
+                    "attribute": "editor", "scope": "global", "polarity": "positive",
+                    "conditions": "when choosing an editor", "target": "main",
+                    "text": EDITOR_GUIDANCE, "qualifiers": ["Helix"], "evidence": helix,
+                    "near_miss": near_miss}));
+            }
+        }
         Some(json!({"operations": operations}).to_string())
     });
 }
@@ -359,6 +390,33 @@ async fn a_team_agent_asks_main_and_the_answers_become_observations() {
         editor_answer["evidence"]["inputRequestId"], id,
         "{editor_answer}"
     );
+
+    // Guidance from the recurring question is tested on that question, held out, and passes.
+    let tested: Vec<String> = env
+        .llm
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|body| is_stage(body, "comprehend"))
+        .filter_map(|body| {
+            let asked = text_of(&body["messages"][1]);
+            let (_, episode) = asked.split_once("A new request arrives:\n")?;
+            Some(episode.split_once("\nWould you apply")?.0.to_owned())
+        })
+        .collect();
+    assert!(
+        tested.iter().any(|episode| episode == EDITOR_QUESTION),
+        "the question, without its answer, is the held-out episode: {tested:#?}"
+    );
+    let journal = env.journal().await;
+    let guidance = journal["changes"]
+        .as_array()
+        .expect("changes")
+        .iter()
+        .find(|change| change["operation"] == "add" && change["text"] == EDITOR_GUIDANCE)
+        .unwrap_or_else(|| panic!("no Guidance from the question: {journal:#}"));
+    assert_eq!(guidance["status"], "proposed", "{guidance}");
 
     write_artifact(
         "ask_main.json",

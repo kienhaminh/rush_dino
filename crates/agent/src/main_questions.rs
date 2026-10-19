@@ -169,6 +169,17 @@ impl MainQuestions {
         Ok(())
     }
 
+    /// Question `id`.
+    pub async fn find(&self, id: &str) -> Result<Option<MainQuestion>> {
+        sqlx::query(&format!("SELECT {COLUMNS} FROM main_questions WHERE id=?1"))
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?
+            .as_ref()
+            .map(map_row)
+            .transpose()
+    }
+
     /// The newest answer to the question with `key` in the scope of `project_id`.
     pub async fn earlier_answer(
         &self,

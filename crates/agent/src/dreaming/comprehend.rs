@@ -19,6 +19,7 @@ use super::{
     records, runs,
 };
 use crate::{
+    main_questions::MainQuestions,
     observations::ObservationStore,
     tracing::{traced, Purpose},
 };
@@ -189,12 +190,19 @@ impl Consolidator<'_> {
         Ok(())
     }
 
-    /// The request that led to the reply Observation `id` evaluates, without quoted lines.
+    /// The request that led to the reply Observation `id` evaluates, without quoted lines; for
+    /// a question to Main, the question.
     async fn episode(&self, id: &str) -> Checked<Option<String>> {
         let store = ObservationStore::new(self.pool.clone());
         let Some(observation) = store.by_ids(&[id.to_owned()]).await?.into_iter().next() else {
             return Ok(None);
         };
+        if let Some(question) = observation.source_id.strip_prefix("question:") {
+            let asked = MainQuestions::new((**self.pool).clone())
+                .find(question)
+                .await?;
+            return Ok(asked.map(|asked| asked.question));
+        }
         let (Some(conversation), Some(reply)) = (
             observation.evidence.conversation_id,
             observation.evidence.message_id,
