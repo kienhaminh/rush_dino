@@ -8,6 +8,7 @@ use super::{
     OrchestrationService,
 };
 use rushdino_common::{
+    commands::Catalog,
     models::{Message, Role, DESKTOP_CONVERSATION_ID},
     orchestration::{validate_workflow_graph, WorkflowGraph},
     AppError, Result,
@@ -514,6 +515,12 @@ impl OrchestrationService {
                             ],
                         )
                         .await
+                        .and_then(|repaired| match plan_error(&repaired, &task["criteria"]) {
+                            None => Ok(repaired),
+                            Some(error) => Err(AppError::Validation(format!(
+                                "The PM plan is still invalid after one repair: {error}"
+                            ))),
+                        })
                     }
                 },
                 Err(e) => Err(e),
@@ -599,15 +606,23 @@ fn decision(response: &str, criteria: &Value) -> serde_json::Result<Value> {
     Ok(decision)
 }
 
-/// Why a PM reply cannot be decoded into a decision and graph, if it cannot.
+/// Why a PM reply cannot be decoded into a decision and graph, or why the
+/// scripts of a graph it wrote would fail when run, if either holds.
 fn plan_error(response: &str, criteria: &Value) -> Option<String> {
     let decision = match decision(response, criteria) {
         Ok(decision) => decision,
         Err(error) => return Some(error.to_string()),
     };
-    serde_json::from_value::<WorkflowGraph>(decision["graph"].clone())
-        .err()
-        .map(|error| format!("graph: {error}"))
+    let graph = match serde_json::from_value::<WorkflowGraph>(decision["graph"].clone()) {
+        Ok(graph) => graph,
+        Err(error) => return Some(format!("graph: {error}")),
+    };
+    // A selected fixed Workflow runs its own reviewed graph.
+    if decision["processId"].is_string() {
+        return None;
+    }
+    let problems = super::script_lint::graph_problems(&graph, Catalog::compiled());
+    (!problems.is_empty()).then(|| format!("its scripts would fail: {}", problems.join("; ")))
 }
 
 /// Each failed node's latest error, bounded, for an attention reason.

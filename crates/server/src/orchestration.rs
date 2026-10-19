@@ -3,6 +3,7 @@
 #[path = "orchestration/activation.rs"]
 mod activation;
 pub(crate) mod process;
+mod script_lint;
 pub(crate) mod task;
 mod task_dispatch;
 mod task_scripts;

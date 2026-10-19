@@ -74,13 +74,19 @@ impl Harness {
 
     /// The script planner (PM) answers every request with `reply`.
     async fn start_with_planner(reply: String) -> Self {
+        Self::start_with_planner_replies(vec![reply]).await
+    }
+
+    /// The script planner (PM) answers its requests with `replies` in turn, cycling.
+    async fn start_with_planner_replies(replies: Vec<String>) -> Self {
         let planned = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let seen = planned.clone();
         let planner = OwnedServer::start(axum::Router::new().route(
             "/v1/chat/completions",
             axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
-                let reply = reply.clone();
-                seen.lock().unwrap().push(body);
+                let mut seen = seen.lock().unwrap();
+                let reply = replies[seen.len() % replies.len()].clone();
+                seen.push(body);
                 async move { planner_sse(&reply) }
             }),
         ))
@@ -1675,15 +1681,8 @@ fn failing_graph() -> Value {
     })
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn consecutive_failed_batches_stop_the_phase_with_the_script_error() {
-    let plan =
-        json!({"processId": null, "graph": failing_graph(), "reason": "Retry the inspection."});
-    let mut h = Harness::start_with_planner(plan.to_string()).await;
-    let mut evidence = Evidence::new(
-        "script_workflows_failed_batches",
-        "script_workflows::consecutive_failed_batches_stop_the_phase_with_the_script_error",
-    );
+/// Runs an adaptive Task whose approved first batch is `failing_graph`, to its end.
+async fn run_failing_task(h: &Harness, key: &str) -> Value {
     let project_id = h.project("Failing batches project").await;
     let (create_status, process) = h
         .api
@@ -1707,10 +1706,90 @@ async fn consecutive_failed_batches_stop_the_phase_with_the_script_error() {
         )
         .await;
     assert_eq!(approval_status, StatusCode::OK, "{approved}");
-    let task = create_adaptive_task(&h.api, &project_id, &process_id, "failing-batches").await;
+    let task = create_adaptive_task(&h.api, &project_id, &process_id, key).await;
     let task_id = task["id"].as_str().expect("Task ID").to_owned();
-    start_task(&h.api, &task_id, "failing-batches").await;
-    let terminal = wait_for_task_terminal(&h.api, &task_id).await;
+    start_task(&h.api, &task_id, key).await;
+    wait_for_task_terminal(&h.api, &task_id).await
+}
+
+/// `failing_graph` with a script that reads the validator's `inputs`, which
+/// the script worker does not bind.
+fn unbound_plan() -> String {
+    let mut graph = failing_graph();
+    graph["nodes"][0]["script"]["source"] = json!("return {checked: inputs.outputs.file};");
+    json!({"processId": null, "graph": graph, "reason": "Inspect again."}).to_string()
+}
+
+/// The user messages of one planner request, joined.
+fn planner_user_text(request: &Value) -> String {
+    request["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|m| m["role"] == "user")
+        .filter_map(|m| m["content"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_plan_whose_script_would_fail_gets_one_repair_naming_the_problem() {
+    let good =
+        json!({"processId": null, "graph": failing_graph(), "reason": "Retry the inspection."});
+    let mut h = Harness::start_with_planner_replies(vec![unbound_plan(), good.to_string()]).await;
+    let terminal = run_failing_task(&h, "lint-repair").await;
+    let task_id = terminal["id"].as_str().expect("Task ID").to_owned();
+    assert_eq!(terminal["state"], "needs_attention", "{terminal}");
+    // Each planned batch took a plan and its repair; only repaired plans ran.
+    assert_eq!(script_planning_counts(&h, &task_id).await, (2, 3));
+    let planned = h.planned.lock().unwrap().clone();
+    assert_eq!(planned.len(), 4, "two plans, each repaired once");
+    let repair = planner_user_text(&planned[1]);
+    assert!(
+        repair.contains("node inspect script: line 1: `inputs` is not defined"),
+        "the repair turn must name the script problem: {repair}"
+    );
+    let reason = terminal["reason"].as_str().unwrap_or_default();
+    assert!(reason.contains(FAILING_SCRIPT_MARKER), "{reason}");
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_plan_still_failing_its_script_check_after_repair_is_not_run() {
+    let mut h = Harness::start_with_planner_replies(vec![unbound_plan()]).await;
+    let terminal = run_failing_task(&h, "lint-unrepaired").await;
+    let task_id = terminal["id"].as_str().expect("Task ID").to_owned();
+    assert_eq!(terminal["state"], "needs_attention", "{terminal}");
+    assert_eq!(
+        script_planning_counts(&h, &task_id).await,
+        (1, 1),
+        "only the approved first batch ran"
+    );
+    assert_eq!(
+        h.planned.lock().unwrap().len(),
+        2,
+        "one plan and one repair"
+    );
+    let reason = terminal["reason"].as_str().unwrap_or_default();
+    assert!(
+        reason.contains("still invalid after one repair")
+            && reason.contains("`inputs` is not defined"),
+        "{reason}"
+    );
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn consecutive_failed_batches_stop_the_phase_with_the_script_error() {
+    let plan =
+        json!({"processId": null, "graph": failing_graph(), "reason": "Retry the inspection."});
+    let mut h = Harness::start_with_planner(plan.to_string()).await;
+    let mut evidence = Evidence::new(
+        "script_workflows_failed_batches",
+        "script_workflows::consecutive_failed_batches_stop_the_phase_with_the_script_error",
+    );
+    let terminal = run_failing_task(&h, "failing-batches").await;
+    let task_id = terminal["id"].as_str().expect("Task ID").to_owned();
     let batches = terminal["phases"][0]["batches"]
         .as_array()
         .cloned()
@@ -1749,13 +1828,7 @@ async fn consecutive_failed_batches_stop_the_phase_with_the_script_error() {
         .first()
         .cloned()
         .expect("a planner call");
-    let user = first["messages"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|m| m["role"] == "user")
-        .filter_map(|m| m["content"].as_str())
-        .collect::<String>();
+    let user = planner_user_text(&first);
     let request: Value = serde_json::from_str(&user).expect("planner request JSON");
     let agents = request["codingAgents"]
         .as_array()
