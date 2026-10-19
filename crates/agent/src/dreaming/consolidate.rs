@@ -964,10 +964,12 @@ impl Consolidator<'_> {
         for change in gated {
             if change.gate.as_deref() == Some("auto") {
                 // An earlier change of this batch moved the record on: this one cannot apply.
-                if let Err(AppError::Conflict(reason)) =
-                    records::apply_auto(&mut tx, &change.id).await
-                {
-                    records::drop_change(&mut tx, &change.id, &reason).await?;
+                match records::apply_auto(&mut tx, &change.id).await {
+                    Ok(()) => {}
+                    Err(AppError::Conflict(reason)) => {
+                        records::drop_change(&mut tx, &change.id, &reason).await?;
+                    }
+                    Err(error) => return Err(error),
                 }
             } else {
                 approvals += 1;
