@@ -312,6 +312,9 @@ api_routes! {
     "/api/dreams/journal/:id/reject" {
         POST routes::dreams::reject => "Reject a dream proposal as wrong, unclear or not now",
     }
+    "/api/dreams/journal/:id/undo" {
+        POST routes::dreams::undo => "Undo an applied dream change as wrong, unclear or not now",
+    }
     "/api/dreams/records" {
         GET routes::dreams::records => "List a scope's derived Memory records and Guidance items",
     }

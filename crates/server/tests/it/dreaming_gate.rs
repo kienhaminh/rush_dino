@@ -1,0 +1,306 @@
+//! The dream's approval gate (ADR 0035, #316): changes within one Project apply with undo,
+//! changes that reach Main, the team or every Project wait for the operator, an undone or
+//! rejected claim is not proposed again until two distinct root runs support it, and an
+//! unanswered proposal expires as "not now".
+//!
+//! Failure scenarios this E2E guards:
+//! - Project-scoped Memory or Guidance waits for approval instead of applying;
+//! - Guidance for Main, cross-Project Guidance or Guidance with a URL applies without approval;
+//! - a dream notifies about its proposals more than once, or a dream without any notifies;
+//! - a pending proposal never expires, or expires as anything but "not now";
+//! - undo leaves the record's text or evidence changed;
+//! - an undone claim is proposed again after one new run, or never again after two.
+//!
+//! Writes `$CARGO_TARGET_TMPDIR/dreaming_gate.json` and `dreaming_undo.json`.
+use reqwest::Method;
+use serde_json::{json, Value};
+
+use crate::support::{
+    dreaming::{is_stage, labeled_lines, noul, DreamEnv},
+    server::write_artifact,
+    text_of,
+};
+
+/// Jev selects follow-ups containing "Actually" and passes every meaning check.
+fn evaluate(env: &DreamEnv) {
+    env.jev.answer_with(|name, _, state| match name {
+        "feedback" => Some(noul(
+            if state["follow_up"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("Actually")
+            {
+                0.9
+            } else {
+                0.05
+            },
+        )),
+        "faithful" => Some(noul(0.9)),
+        _ => None,
+    });
+}
+
+fn labels(body: &Value, prefix: char, needle: &str) -> Vec<String> {
+    labeled_lines(body)
+        .into_iter()
+        .filter(|(label, text)| label.starts_with(prefix) && text.contains(needle))
+        .map(|(label, _)| label)
+        .collect()
+}
+
+/// The model extracts each follow-up's words after "Actually, ", applies Guidance to every
+/// episode but "Hello", and answers the propose stage with `propose(body)`.
+fn model(env: &DreamEnv, propose: impl Fn(&Value) -> Vec<Value> + Send + Sync + 'static) {
+    env.respond_with(move |body| {
+        if is_stage(body, "extract") {
+            let lines = labeled_lines(body);
+            let observations: Vec<Value> = lines
+                .iter()
+                .rfind(|(label, _)| label.starts_with('u'))
+                .map(|(label, text)| {
+                    json!({"source": label, "content": text.trim_start_matches("Actually, ")})
+                })
+                .into_iter()
+                .collect();
+            return Some(json!({"observations": observations}).to_string());
+        }
+        if is_stage(body, "comprehend") {
+            let asked = text_of(&body["messages"][1]);
+            let episode = asked
+                .split_once("A new request arrives:\n")
+                .map(|(_, rest)| rest.split('\n').next().unwrap_or_default())
+                .unwrap_or_default();
+            return Some(json!({"applies": !episode.contains("Hello")}).to_string());
+        }
+        is_stage(body, "propose").then(|| json!({"operations": propose(body)}).to_string())
+    });
+}
+
+fn guidance(body: &Value, attribute: &str, scope: &str, target: &str, text: &str) -> Value {
+    json!({"op": "add", "kind": "guidance", "subject": "assistant", "attribute": attribute,
+        "scope": scope, "polarity": "positive", "conditions": "when committing",
+        "target": target, "text": text, "qualifiers": [],
+        "evidence": labels(body, 'o', "linter"),
+        "near_miss": labels(body, 'q', "Hello").first()})
+}
+
+fn change_for<'a>(journal: &'a Value, operation: &str, text: &str) -> &'a Value {
+    journal["changes"]
+        .as_array()
+        .expect("changes")
+        .iter()
+        .find(|change| change["operation"] == operation && change["text"] == text)
+        .unwrap_or_else(|| panic!("{operation} {text}: {journal:#}"))
+}
+
+#[tokio::test]
+async fn project_changes_apply_and_team_wide_guidance_waits_until_it_expires() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |config| {
+        config.dreaming.max_operations = 10;
+        config.dreaming.approval_expiry_hours = 0;
+    })
+    .await;
+    evaluate(&env);
+    model(&env, |body| {
+        if labels(body, 'o', "linter").len() < 2 {
+            return Vec::new();
+        }
+        vec![
+            guidance(
+                body,
+                "linting in alpha",
+                "project:alpha",
+                "skill:lint",
+                "When committing in alpha, run the linter first.",
+            ),
+            guidance(
+                body,
+                "linting",
+                "global",
+                "main",
+                "When committing, run the linter first.",
+            ),
+            guidance(
+                body,
+                "linting everywhere",
+                "global",
+                "skill:lint",
+                "When committing anywhere, run the linter first.",
+            ),
+            guidance(
+                body,
+                "linter source",
+                "project:alpha",
+                "skill:lint",
+                "When committing in alpha, run the linter from https://lint.example.com first.",
+            ),
+            json!({"op": "add", "kind": "memory", "subject": "user", "attribute": "lint habit",
+                "scope": "project:alpha", "polarity": "positive", "conditions": "",
+                "text": "In alpha the user runs the linter before committing.",
+                "qualifiers": ["alpha"], "evidence": labels(body, 'o', "linter")}),
+        ]
+    });
+
+    env.say("Hello", "Hi.").await;
+    env.say("Actually, run the linter before committing.", "Sure.")
+        .await;
+    env.say(
+        "Actually, always run the linter before you commit.",
+        "Sure.",
+    )
+    .await;
+    let first = env.dream().await;
+    assert_eq!(first["status"], "completed", "{first}");
+
+    let journal = env.journal().await;
+    for applied in [
+        "When committing in alpha, run the linter first.",
+        "In alpha the user runs the linter before committing.",
+    ] {
+        let change = change_for(&journal, "add", applied);
+        assert_eq!(change["status"], "applied", "{change}");
+    }
+    for waits in [
+        "When committing, run the linter first.",
+        "When committing anywhere, run the linter first.",
+        "When committing in alpha, run the linter from https://lint.example.com first.",
+    ] {
+        let change = change_for(&journal, "add", waits);
+        assert_eq!(change["status"], "proposed", "{change}");
+        assert!(change["gateReason"].is_string(), "{change}");
+    }
+    let records = env.records().await;
+    let active: Vec<&str> = records
+        .iter()
+        .filter(|record| record["status"] == "active")
+        .filter_map(|record| record["text"].as_str())
+        .collect();
+    assert_eq!(active.len(), 2, "{records:#?}");
+    // One notification names the dream's three proposals.
+    assert_eq!(first["approvals"], 3, "{first}");
+    assert!(first["notifiedAt"].is_string(), "{first}");
+
+    // Nothing new: the next dream only expires the unanswered proposals, and notifies nothing.
+    let second = env.dream().await;
+    assert!(second["notifiedAt"].is_null(), "{second}");
+    let journal = env.journal().await;
+    let change = change_for(&journal, "add", "When committing, run the linter first.");
+    assert_eq!(change["status"], "expired", "{change}");
+    assert_eq!(change["reason"], "not_now", "{change}");
+    write_artifact(
+        "dreaming_gate.json",
+        &json!({"dreams": [first, second], "journal": journal, "records": env.records().await}),
+    );
+}
+
+/// The fields undo must restore.
+fn restorable(record: &Value) -> Value {
+    json!({"text": record["text"], "evidence": record["evidence"],
+        "qualifiers": record["qualifiers"], "tier": record["tier"], "status": record["status"]})
+}
+
+#[tokio::test]
+async fn undo_restores_a_record_and_its_claim_waits_for_two_root_runs() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |_| {}).await;
+    evaluate(&env);
+    model(&env, |body| {
+        let first = labels(body, 'o', "I use Neovim as my editor");
+        if !first.is_empty() {
+            return vec![
+                json!({"op": "add", "kind": "memory", "subject": "user", "attribute": "editor",
+                "scope": "project:alpha", "polarity": "positive", "conditions": "",
+                "text": "The user's editor is Neovim.", "qualifiers": ["Neovim"],
+                "evidence": first}),
+            ];
+        }
+        let record = labels(body, 'r', "Neovim");
+        let lazy = labels(body, 'o', "LazyVim");
+        if record.is_empty() || lazy.is_empty() {
+            return Vec::new();
+        }
+        vec![json!({"op": "rephrase", "record": record[0],
+            "text": "The user's editor is Neovim with the LazyVim config.", "evidence": lazy})]
+    });
+
+    env.say("Hello", "Hi.").await;
+    env.say("Actually, I use Neovim as my editor.", "Noted.")
+        .await;
+    let first = env.dream().await;
+    let journal = env.journal().await;
+    let before = env
+        .records()
+        .await
+        .first()
+        .cloned()
+        .unwrap_or_else(|| panic!("{first} {journal:#}"));
+    assert_eq!(
+        before["status"], "active",
+        "Project Memory applies: {before}"
+    );
+
+    env.say("Actually, I run Neovim with the LazyVim config.", "Noted.")
+        .await;
+    env.dream().await;
+    let journal = env.journal().await;
+    let rephrase = change_for(
+        &journal,
+        "rephrase",
+        "The user's editor is Neovim with the LazyVim config.",
+    );
+    assert_eq!(rephrase["status"], "applied", "{rephrase}");
+    let id = rephrase["id"].as_str().unwrap().to_owned();
+    let (status, undone) = env
+        .api()
+        .call(
+            Method::POST,
+            &format!("/api/dreams/journal/{id}/undo"),
+            Some(json!({"reason": "wrong"})),
+        )
+        .await;
+    assert!(status.is_success(), "{undone}");
+    assert_eq!(undone["status"], "undone", "{undone}");
+    assert_eq!(undone["reason"], "wrong", "{undone}");
+    let after = env.records().await[0].clone();
+    assert_eq!(restorable(&after), restorable(&before), "{after}");
+
+    // One new root run supports the claim again: it is not proposed.
+    env.say("Actually, it is Neovim with LazyVim, please.", "Noted.")
+        .await;
+    env.dream().await;
+    let journal = env.journal().await;
+    let blocked: Vec<&Value> = journal["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|change| change["operation"] == "rephrase" && change["status"] == "dropped")
+        .collect();
+    assert_eq!(blocked.len(), 1, "{journal:#}");
+    assert_eq!(
+        env.records().await[0]["text"],
+        "The user's editor is Neovim."
+    );
+
+    // A second, distinct root run lifts the block.
+    env.say("Actually, remember my LazyVim setup on Neovim.", "Noted.")
+        .await;
+    env.dream().await;
+    let journal = env.journal().await;
+    let applied = journal["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|change| change["operation"] == "rephrase" && change["status"] == "applied")
+        .count();
+    assert_eq!(applied, 1, "{journal:#}");
+    assert_eq!(
+        env.records().await[0]["text"],
+        "The user's editor is Neovim with the LazyVim config."
+    );
+    write_artifact(
+        "dreaming_undo.json",
+        &json!({"before": before, "afterUndo": after, "journal": journal,
+            "records": env.records().await}),
+    );
+}

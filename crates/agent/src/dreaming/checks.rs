@@ -153,6 +153,108 @@ pub(crate) fn valid_claim_scope(scope: &str) -> bool {
         })
 }
 
+/// Words that make Guidance wait for approval wherever it applies: it would run something,
+/// fetch something, or change who may do what.
+const ALWAYS_WAITS: &[&str] = &[
+    "sudo",
+    "curl",
+    "wget",
+    "bash",
+    "sh",
+    "zsh",
+    "npm",
+    "npx",
+    "pip",
+    "brew",
+    "chmod",
+    "chown",
+    "rm",
+    "eval",
+    "exec",
+    "grant",
+    "revoke",
+    "allow",
+    "permit",
+    "authorize",
+    "authorise",
+    "approve",
+    "password",
+    "passwords",
+    "credential",
+    "credentials",
+    "token",
+    "tokens",
+    "secret",
+    "secrets",
+    "login",
+    "log in",
+    "sign in",
+    "api key",
+];
+
+/// Guidance targets one Project may hold: a skill, tool or shared Agent used there, or the
+/// Project itself.
+fn project_target(target: &str) -> bool {
+    target == "project"
+        || ["skill:", "tool:", "agent:"]
+            .iter()
+            .any(|prefix| target.starts_with(prefix))
+}
+
+/// What a change reaches, for the approval gate.
+pub(crate) struct Reach<'a> {
+    pub kind: &'a str,
+    pub target: Option<&'a str>,
+    pub claim_scope: &'a str,
+    /// The text that would reach prompts.
+    pub text: &'a str,
+}
+
+/// Why a change waits for the operator, or `None` when it applies with undo: changes within
+/// one Project apply; Guidance for Main, the PM, the team or every Project, global Memory and
+/// Guidance with a command, URL or permission or credential verb wait.
+pub(crate) fn waits_for_approval(reach: &Reach<'_>) -> Option<String> {
+    let in_project = reach.claim_scope.starts_with("project:");
+    if reach.kind == "guidance" {
+        if let Some(found) = always_waits(reach.text) {
+            return Some(format!("Guidance with {found} waits for approval"));
+        }
+        let target = reach.target.unwrap_or_default();
+        if in_project && project_target(target) {
+            return None;
+        }
+        return Some(if in_project {
+            format!("Guidance for {target} reaches beyond one Project")
+        } else {
+            "Guidance outside one Project reaches every Project".to_owned()
+        });
+    }
+    (!in_project).then(|| "Memory outside one Project waits for approval".to_owned())
+}
+
+/// The URL, command or permission word in `text` that makes Guidance wait, if any.
+fn always_waits(text: &str) -> Option<String> {
+    let lower = text.to_lowercase();
+    if lower.contains("://") || lower.contains("www.") {
+        return Some("a URL".to_owned());
+    }
+    if text.contains('`') || text.contains("$ ") || text.contains(" | ") {
+        return Some("a command".to_owned());
+    }
+    let words = words(text);
+    let normalized = normalize(text);
+    ALWAYS_WAITS
+        .iter()
+        .find(|word| {
+            if word.contains(' ') {
+                normalized.contains(*word)
+            } else {
+                words.iter().any(|candidate| candidate == *word)
+            }
+        })
+        .map(|word| format!("\"{word}\""))
+}
+
 #[cfg(test)]
 #[path = "checks_tests.rs"]
 mod tests;

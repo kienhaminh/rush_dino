@@ -88,6 +88,8 @@ pub(crate) struct Consolidator<'a> {
 /// Why an operation is not written.
 pub(super) enum Stop {
     Drop(String),
+    /// An undo or rejection of the claim key, named by its change id, blocks the operation.
+    Block(String, String),
     Defer(String),
     Fail(AppError),
 }
@@ -187,6 +189,11 @@ impl Consolidator<'_> {
                     Err(Stop::Drop(reason)) => plan
                         .changes
                         .push(self.dropped(&op, &proposed, &labels, reason)),
+                    Err(Stop::Block(reason, rejection)) => {
+                        let mut dropped = self.dropped(&op, &proposed, &labels, reason);
+                        dropped.detail["blockedBy"] = Value::from(rejection);
+                        plan.changes.push(dropped);
+                    }
                     Err(Stop::Defer(reason)) => {
                         self.commit(Plan::default(), None, tokens + plan.tokens)
                             .await?;
@@ -289,7 +296,7 @@ impl Consolidator<'_> {
             "rephrase" => self.rephrase(proposed, labels, known, plan).await,
             "merge" => self.merge(proposed, labels, known, plan).await,
             "split" => self.split(proposed, labels, known, plan).await,
-            "retire" | "reclassify" => self.status_change(proposed, labels, known, plan),
+            "retire" | "reclassify" => self.status_change(proposed, labels, known, plan).await,
             "flag_conflict" => self.flag_conflict(proposed, labels, known, plan),
             other => Err(Stop::Drop(format!("{other} is not an operation"))),
         }
@@ -360,6 +367,7 @@ impl Consolidator<'_> {
                 Relation::Different => {}
             }
         }
+        self.unblocked(&claim, &ids).await?;
         let written_from = if kind == "guidance" {
             held_in(&evidence)
         } else {
@@ -409,6 +417,9 @@ impl Consolidator<'_> {
             updated_at: now,
         };
         let mut change = self.change("add", status);
+        if status == "proposed" {
+            change.gated(Self::waits(&record, &text));
+        }
         change.record_id = Some(record.id.clone());
         change.base_version = Some(0);
         change.text = Some(text);
@@ -447,6 +458,9 @@ impl Consolidator<'_> {
         let text = text_of(proposed, &record.kind)?;
         kept_qualifiers(&record.qualifiers, &text)?;
         let mut evidence = cited_optional(&proposed.evidence, labels)?;
+        let cited_ids: Vec<String> = evidence.iter().map(|o| o.id.clone()).collect();
+        self.unblocked(&claim_of_record(&record), &cited_ids)
+            .await?;
         evidence.sort_by_key(|observation| observation.sequence);
         let new: Vec<String> = evidence
             .iter()
@@ -495,6 +509,7 @@ impl Consolidator<'_> {
                     .push((record.id.clone(), change.id.clone(), episode, applies));
             }
         }
+        change.gated(Self::waits(&record, &text));
         change.record_id = Some(record.id.clone());
         change.base_version = Some(record.version);
         change.text = Some(text);
@@ -571,6 +586,7 @@ impl Consolidator<'_> {
             ..first.clone()
         };
         let mut change = self.change("merge", "proposed");
+        change.gated(Self::waits(&merged, &merged.text));
         change.record_id = Some(merged.id.clone());
         change.base_version = Some(0);
         change.inputs = inputs.iter().map(|input| input.id.clone()).collect();
@@ -621,6 +637,7 @@ impl Consolidator<'_> {
         let joined: Vec<&str> = parts.iter().map(|part| part.text.as_str()).collect();
         kept_qualifiers(&input.qualifiers, &joined.join("\n"))?;
         let mut change = self.change("split", "proposed");
+        change.gated(Self::waits(&input, &joined.join("\n")));
         change.record_id = parts.first().map(|part| part.id.clone());
         change.base_version = Some(0);
         change.inputs = vec![input.id.clone()];
@@ -636,7 +653,7 @@ impl Consolidator<'_> {
         Ok(())
     }
 
-    fn status_change(
+    async fn status_change(
         &self,
         proposed: &Proposed,
         labels: &Labels<'_>,
@@ -654,6 +671,7 @@ impl Consolidator<'_> {
                     Stop::Drop("a reclassify names short_term or long_term".to_owned())
                 })?;
             change.detail = json!({"tier": tier});
+            change.gated(None);
         } else {
             let reason = proposed
                 .reason
@@ -661,6 +679,7 @@ impl Consolidator<'_> {
                 .filter(|reason| !reason.trim().is_empty())
                 .ok_or_else(|| Stop::Drop("a retire gives its reason".to_owned()))?;
             change.reason = Some(reason);
+            change.gated(Self::waits(&record, &record.text));
         }
         change.record_id = Some(record.id.clone());
         change.base_version = Some(record.version);
@@ -738,6 +757,7 @@ impl Consolidator<'_> {
                         .push((record.id.clone(), waiting.id.clone(), episode, applies));
                 }
                 waiting.status = "proposed".to_owned();
+                waiting.gated(Self::waits(record, &text));
                 waiting.detail = with_near_miss(detail, near_miss.as_deref());
                 waiting.text = Some(text.clone());
                 record.text = text;
@@ -768,6 +788,88 @@ impl Consolidator<'_> {
             .into_iter()
             .map(|content| user_speaker(&content).own.trim().to_owned())
             .collect())
+    }
+
+    /// Why a change to `record` that would put `text` in prompts waits for approval, if it
+    /// does.
+    fn waits(record: &DerivedRecord, text: &str) -> Option<String> {
+        checks::waits_for_approval(&checks::Reach {
+            kind: &record.kind,
+            target: record.target.as_deref(),
+            claim_scope: &record.claim_scope,
+            text,
+        })
+    }
+
+    /// Refuses a claim whose key was undone, rejected or expired, until Observations from two
+    /// distinct root runs after that support it (counting those of operations it blocked
+    /// since), or the user pinned an instruction on its attribute.
+    async fn unblocked(&self, claim: &Claim, evidence: &[String]) -> Checked<()> {
+        let Some((rejection, at)) = records::rejection_of(
+            self.pool,
+            self.scope,
+            &claim.subject,
+            &claim.attribute,
+            &claim.scope,
+        )
+        .await?
+        else {
+            return Ok(());
+        };
+        if self.pinned_since(&claim.attribute, at).await? {
+            return Ok(());
+        }
+        let mut ids = evidence.to_vec();
+        ids.extend(records::blocked_evidence(self.pool, &rejection).await?);
+        let mut roots = std::collections::HashSet::new();
+        for observation in self.observations(&ids).await? {
+            if self.happened_at(&observation).await? > at {
+                roots.insert(root_run(&observation));
+            }
+        }
+        if roots.len() >= 2 {
+            return Ok(());
+        }
+        Err(Stop::Block(
+            format!(
+                "this claim was turned down; it waits for support from two distinct runs since \
+                 (now {}) or the user stating it",
+                roots.len()
+            ),
+            rejection,
+        ))
+    }
+
+    /// Whether the user pinned an instruction on `attribute` after `at`.
+    async fn pinned_since(&self, attribute: &str, at: chrono::DateTime<Utc>) -> Result<bool> {
+        let rows: Vec<(String, Option<String>)> = sqlx::query_as(
+            "SELECT attribute, instructed_at FROM pinned_instructions WHERE removed_at IS NULL",
+        )
+        .fetch_all(&**self.pool)
+        .await?;
+        let attribute = checks::normalize(attribute);
+        Ok(rows.into_iter().any(|(pinned, instructed)| {
+            checks::normalize(&pinned) == attribute
+                && instructed
+                    .as_deref()
+                    .and_then(parse_time)
+                    .is_some_and(|instructed| instructed > at)
+        }))
+    }
+
+    /// When the turn behind `observation` happened: its user message, else its extraction.
+    async fn happened_at(&self, observation: &Observation) -> Result<chrono::DateTime<Utc>> {
+        if let Some(message) = &observation.evidence.user_message_id {
+            let sent: Option<String> =
+                sqlx::query_scalar("SELECT created_at FROM messages WHERE id=?1")
+                    .bind(message)
+                    .fetch_optional(&**self.pool)
+                    .await?;
+            if let Some(sent) = sent.as_deref().and_then(parse_time) {
+                return Ok(sent);
+            }
+        }
+        Ok(parse_time(&observation.created_at).unwrap_or_else(Utc::now))
     }
 
     /// Jev's meaning pass: `text` must say only what `sources` say.
@@ -853,6 +955,25 @@ impl Consolidator<'_> {
         for (record, change, episode, applies) in &plan.cases {
             records::insert_case(&mut tx, record, change, episode, *applies, self.model).await?;
         }
+        let gated = plan
+            .changes
+            .iter()
+            .chain(plan.settled.iter().map(|(change, _)| change))
+            .filter(|change| change.status == "proposed");
+        let mut approvals = 0;
+        for change in gated {
+            if change.gate.as_deref() == Some("auto") {
+                // An earlier change of this batch moved the record on: this one cannot apply.
+                if let Err(AppError::Conflict(reason)) =
+                    records::apply_auto(&mut tx, &change.id).await
+                {
+                    records::drop_change(&mut tx, &change.id, &reason).await?;
+                }
+            } else {
+                approvals += 1;
+            }
+        }
+        runs::count_approvals(&mut tx, self.dream_id, approvals).await?;
         if let Some(sequence) = through {
             runs::advance(
                 &mut tx,
@@ -882,6 +1003,24 @@ fn parse(content: &str) -> Result<Proposal> {
     let json = super::embedded_json(content).unwrap_or(content);
     serde_json::from_str(json)
         .map_err(|error| AppError::Agent(format!("the dream proposal is not JSON: {error}")))
+}
+
+fn parse_time(value: &str) -> Option<chrono::DateTime<Utc>> {
+    chrono::DateTime::parse_from_rfc3339(value)
+        .ok()
+        .map(|time| time.with_timezone(&Utc))
+}
+
+/// The root run an Observation came from: each user turn in Main starts one.
+fn root_run(observation: &Observation) -> String {
+    let evidence = &observation.evidence;
+    evidence
+        .run_id
+        .clone()
+        .or_else(|| evidence.user_message_id.clone())
+        .or_else(|| evidence.message_id.clone())
+        .or_else(|| evidence.tool_call_id.clone())
+        .unwrap_or_else(|| observation.id.clone())
 }
 
 fn one_line(text: &str) -> String {

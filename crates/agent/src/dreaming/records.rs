@@ -6,7 +6,7 @@ use std::collections::HashSet;
 
 use chrono::Utc;
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 use sqlx::{sqlite::SqliteRow, Row, Sqlite, SqlitePool, Transaction};
 use uuid::Uuid;
 
@@ -54,10 +54,17 @@ pub struct DreamChange {
     pub text: Option<String>,
     pub detail: Value,
     pub evidence: Vec<String>,
+    /// `waiting`, `proposed`, `applied`, `approved`, `rejected`, `expired` (rejected as not now
+    /// because nobody answered), `undone`, `dropped` or `logged`.
     pub status: String,
     pub reason: Option<String>,
     pub created_at: String,
     pub decided_at: Option<String>,
+    /// `auto` when the change applies with undo, `approval` when it waits for the operator.
+    pub gate: Option<String>,
+    /// Why the change waits for approval.
+    pub gate_reason: Option<String>,
+    pub undone_at: Option<String>,
 }
 
 /// A comprehension case a Guidance item passed.
@@ -80,7 +87,8 @@ pub const REJECTION_REASONS: [&str; 3] = ["wrong", "unclear", "not_now"];
 const RECORD_COLUMNS: &str = "id,scope,kind,subject,attribute,claim_scope,polarity,conditions,\
      target,tier,text,qualifiers_json,evidence_json,status,version,created_at,updated_at";
 const CHANGE_COLUMNS: &str = "id,dream_id,scope,operation,record_id,inputs_json,base_version,\
-     text,detail_json,evidence_json,status,reason,created_at,decided_at";
+     text,detail_json,evidence_json,status,reason,created_at,decided_at,gate,gate_reason,undone_at,\
+     decided_by";
 
 /// The scope's records that are not rejected, dropped or replaced: what a dream builds on.
 pub(crate) async fn current(pool: &SqlitePool, scope: DreamScope) -> Result<Vec<DerivedRecord>> {
@@ -154,14 +162,16 @@ pub(crate) fn edit_key(
     Some((operation.to_owned(), records))
 }
 
-/// The scope's approved Guidance, by target then age: what the next Epoch carries.
+/// The scope's approved Guidance outside any one Project, by target then age: what Main's next
+/// Epoch carries. Project Guidance never reaches Main.
 pub(crate) async fn active_guidance(
     pool: &SqlitePool,
     scope: DreamScope,
 ) -> Result<Vec<DerivedRecord>> {
     sqlx::query(&format!(
         "SELECT {RECORD_COLUMNS} FROM derived_records \
-         WHERE scope=?1 AND kind='guidance' AND status='active' ORDER BY target, created_at, id"
+         WHERE scope=?1 AND kind='guidance' AND status='active' \
+         AND claim_scope NOT LIKE 'project:%' ORDER BY target, created_at, id"
     ))
     .bind(scope.as_str())
     .fetch_all(pool)
@@ -248,7 +258,7 @@ pub(crate) async fn insert_change(
 ) -> Result<()> {
     sqlx::query(&format!(
         "INSERT INTO dream_changes ({CHANGE_COLUMNS}) \
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)"
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,NULL,NULL)"
     ))
     .bind(&change.id)
     .bind(&change.dream_id)
@@ -264,6 +274,8 @@ pub(crate) async fn insert_change(
     .bind(&change.reason)
     .bind(&change.created_at)
     .bind(&change.decided_at)
+    .bind(&change.gate)
+    .bind(&change.gate_reason)
     .execute(&mut **tx)
     .await?;
     Ok(())
@@ -410,7 +422,16 @@ impl DreamChange {
             reason: None,
             created_at: Utc::now().to_rfc3339(),
             decided_at: None,
+            gate: None,
+            gate_reason: None,
+            undone_at: None,
         }
+    }
+
+    /// Sets the gate: applied with undo when `waits` is `None`, else waiting for approval.
+    pub(crate) fn gated(&mut self, waits: Option<String>) {
+        self.gate = Some(if waits.is_some() { "approval" } else { "auto" }.to_owned());
+        self.gate_reason = waits;
     }
 }
 
@@ -423,11 +444,50 @@ pub async fn approve(
 ) -> Result<DreamChange> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let change = pending(&mut tx, id).await?;
+    apply_in(&mut tx, &change, expected_version).await?;
+    decide(&mut tx, id, "approved", None, "operator").await?;
+    let approved = change_in(&mut tx, id).await?;
+    tx.commit().await?;
+    Ok(approved)
+}
+
+/// Applies a change the gate lets through, in the dream's transaction.
+pub(crate) async fn apply_auto(tx: &mut Transaction<'_, Sqlite>, id: &str) -> Result<()> {
+    let change = change_in(tx, id).await?;
+    apply_in(tx, &change, None).await?;
+    sqlx::query("UPDATE dream_changes SET status='applied', decided_at=?2 WHERE id=?1")
+        .bind(id)
+        .bind(Utc::now().to_rfc3339())
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
+/// Drops a change that could not apply, with `reason`.
+pub(crate) async fn drop_change(
+    tx: &mut Transaction<'_, Sqlite>,
+    id: &str,
+    reason: &str,
+) -> Result<()> {
+    sqlx::query("UPDATE dream_changes SET status='dropped', reason=?2 WHERE id=?1")
+        .bind(id)
+        .bind(reason)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
+/// Writes `change` to its records and keeps what undo needs to restore them.
+async fn apply_in(
+    tx: &mut Transaction<'_, Sqlite>,
+    change: &DreamChange,
+    expected_version: Option<i64>,
+) -> Result<()> {
     let record_id = change
         .record_id
         .clone()
         .ok_or_else(|| AppError::Conflict(format!("{} cannot be approved", change.operation)))?;
-    let record = record_in(&mut tx, &record_id).await?;
+    let record = record_in(tx, &record_id).await?;
     if !matches!(record.status.as_str(), "waiting" | "proposed" | "active") {
         return Err(AppError::Conflict(format!(
             "the record is {} since this proposal",
@@ -451,26 +511,35 @@ pub async fn approve(
             record.version
         )));
     }
+    let mut replaced = Vec::new();
     for input in &change.inputs {
-        let replaced = record_in(&mut tx, input).await?;
+        let input_record = record_in(tx, input).await?;
         let proposed_on = change.detail["inputVersions"][input.as_str()].as_i64();
-        if proposed_on.is_some_and(|version| version != replaced.version)
-            || !matches!(replaced.status.as_str(), "waiting" | "proposed" | "active")
+        if proposed_on.is_some_and(|version| version != input_record.version)
+            || !matches!(
+                input_record.status.as_str(),
+                "waiting" | "proposed" | "active"
+            )
         {
             return Err(AppError::Conflict(format!(
                 "record {input} changed since this proposal"
             )));
         }
+        replaced.push(input_record);
     }
+    let created = created_by(change);
+    let restore: Vec<DerivedRecord> = if creates {
+        replaced.clone()
+    } else {
+        vec![record.clone()]
+    };
     let now = Utc::now().to_rfc3339();
     match change.operation.as_str() {
         "add" | "merge" | "split" => {
-            set_record(&mut tx, &record, "active", None, None, &change.id).await?;
-            for extra in change.detail["parts"].as_array().into_iter().flatten() {
-                if let Some(part) = extra.as_str().filter(|part| *part != record_id) {
-                    let part = record_in(&mut tx, part).await?;
-                    set_record(&mut tx, &part, "active", None, None, &change.id).await?;
-                }
+            set_record(tx, &record, "active", None, None, &change.id).await?;
+            for part in created.iter().filter(|part| **part != record_id) {
+                let part = record_in(tx, part).await?;
+                set_record(tx, &part, "active", None, None, &change.id).await?;
             }
             for input in &change.inputs {
                 sqlx::query(
@@ -478,74 +547,337 @@ pub async fn approve(
                 )
                 .bind(input)
                 .bind(&now)
-                .execute(&mut *tx)
+                .execute(&mut **tx)
                 .await?;
             }
         }
         "rephrase" => {
             let text = change.text.as_deref().unwrap_or(&record.text);
-            set_record(&mut tx, &record, "active", Some(text), None, &change.id).await?;
-            attach(&mut tx, &record_id, &change.evidence).await?;
+            set_record(tx, &record, "active", Some(text), None, &change.id).await?;
+            attach(tx, &record_id, &change.evidence).await?;
         }
-        "retire" => set_record(&mut tx, &record, "retired", None, None, &change.id).await?,
+        "retire" => set_record(tx, &record, "retired", None, None, &change.id).await?,
         "reclassify" => {
             let tier = change.detail["tier"].as_str().unwrap_or(&record.tier);
-            set_record(
-                &mut tx,
-                &record,
-                &record.status,
-                None,
-                Some(tier),
-                &change.id,
-            )
-            .await?;
+            set_record(tx, &record, &record.status, None, Some(tier), &change.id).await?;
         }
         other => return Err(AppError::Conflict(format!("{other} cannot be approved"))),
     }
-    decide(&mut tx, id, "approved", None).await?;
-    let approved = change_in(&mut tx, id).await?;
+    let mut versions = serde_json::Map::new();
+    for id in created
+        .iter()
+        .chain(restore.iter().map(|record| &record.id))
+    {
+        versions.insert(id.clone(), Value::from(record_in(tx, id).await?.version));
+    }
+    let mut detail = change.detail.clone();
+    if let Some(object) = detail.as_object_mut() {
+        object.insert(
+            "undo".to_owned(),
+            json!({"created": created, "restore": restore, "versions": versions}),
+        );
+    }
+    sqlx::query("UPDATE dream_changes SET detail_json=?2 WHERE id=?1")
+        .bind(&change.id)
+        .bind(detail.to_string())
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
+/// The records an `add`, `merge` or `split` creates.
+fn created_by(change: &DreamChange) -> Vec<String> {
+    if !matches!(change.operation.as_str(), "add" | "merge" | "split") {
+        return Vec::new();
+    }
+    let mut created: Vec<String> = change.record_id.iter().cloned().collect();
+    for part in change.detail["parts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        if !created.iter().any(|id| id == part) {
+            created.push(part.to_owned());
+        }
+    }
+    created
+}
+
+/// Undoes applied change `id` for `reason`: its records return to what they were before it,
+/// as new versions, and its claim key waits for new support before it is proposed again.
+/// Refuses when a record changed since, so later work is never overwritten.
+pub async fn undo(pool: &SqlitePool, id: &str, reason: &str) -> Result<DreamChange> {
+    valid_reason(reason)?;
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let change = change_in(&mut tx, id).await?;
+    if !matches!(change.status.as_str(), "applied" | "approved") {
+        return Err(AppError::Conflict(format!(
+            "this change is {}, not an applied change",
+            change.status
+        )));
+    }
+    if change.operation == "attach" {
+        detach(
+            &mut tx,
+            change.record_id.as_deref().unwrap_or_default(),
+            &change.evidence,
+        )
+        .await?;
+    } else {
+        let undo = &change.detail["undo"];
+        for (record, version) in undo["versions"].as_object().into_iter().flatten() {
+            let current = record_in(&mut tx, record).await?;
+            if version.as_i64() != Some(current.version) {
+                return Err(AppError::Conflict(format!(
+                    "record {record} changed since this change; undo would overwrite it"
+                )));
+            }
+        }
+        for created in undo["created"].as_array().into_iter().flatten() {
+            let current = record_in(&mut tx, created.as_str().unwrap_or_default()).await?;
+            restore(&mut tx, &current, "rejected", &current, id).await?;
+        }
+        for before in undo["restore"].as_array().into_iter().flatten() {
+            let before = record_from_json(before)?;
+            let current = record_in(&mut tx, &before.id).await?;
+            restore(&mut tx, &current, &before.status, &before, id).await?;
+        }
+    }
+    sqlx::query("UPDATE dream_changes SET undone_at=?2, reason=?3 WHERE id=?1")
+        .bind(id)
+        .bind(Utc::now().to_rfc3339())
+        .bind(reason)
+        .execute(&mut *tx)
+        .await?;
+    let undone = change_in(&mut tx, id).await?;
     tx.commit().await?;
-    Ok(approved)
+    Ok(undone)
+}
+
+fn record_from_json(value: &Value) -> Result<DerivedRecord> {
+    let field = |name: &str| value[name].as_str().unwrap_or_default().to_owned();
+    let list = |name: &str| -> Vec<String> {
+        value[name]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect()
+    };
+    if value["id"].as_str().is_none() {
+        return Err(AppError::Conflict(
+            "this change keeps nothing to undo".to_owned(),
+        ));
+    }
+    Ok(DerivedRecord {
+        id: field("id"),
+        scope: field("scope"),
+        kind: field("kind"),
+        subject: field("subject"),
+        attribute: field("attribute"),
+        claim_scope: field("claimScope"),
+        polarity: field("polarity"),
+        conditions: field("conditions"),
+        target: value["target"].as_str().map(str::to_owned),
+        tier: field("tier"),
+        text: field("text"),
+        qualifiers: list("qualifiers"),
+        evidence: list("evidence"),
+        status: field("status"),
+        version: value["version"].as_i64().unwrap_or_default(),
+        created_at: field("createdAt"),
+        updated_at: field("updatedAt"),
+    })
+}
+
+/// Writes `current`'s next version with `before`'s text, tier, qualifiers and evidence.
+async fn restore(
+    tx: &mut Transaction<'_, Sqlite>,
+    current: &DerivedRecord,
+    status: &str,
+    before: &DerivedRecord,
+    change_id: &str,
+) -> Result<()> {
+    let version = current.version + 1;
+    let now = Utc::now().to_rfc3339();
+    sqlx::query(
+        "UPDATE derived_records SET status=?2, text=?3, tier=?4, qualifiers_json=?5, \
+         evidence_json=?6, version=?7, updated_at=?8 WHERE id=?1 AND version=?9",
+    )
+    .bind(&current.id)
+    .bind(status)
+    .bind(&before.text)
+    .bind(&before.tier)
+    .bind(to_json(&before.qualifiers))
+    .bind(to_json(&before.evidence))
+    .bind(version)
+    .bind(&now)
+    .bind(current.version)
+    .execute(&mut **tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO derived_record_versions \
+         (record_id,version,text,qualifiers_json,evidence_json,change_id,created_at) \
+         VALUES (?1,?2,?3,?4,?5,?6,?7)",
+    )
+    .bind(&current.id)
+    .bind(version)
+    .bind(&before.text)
+    .bind(to_json(&before.qualifiers))
+    .bind(to_json(&before.evidence))
+    .bind(change_id)
+    .bind(&now)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// Removes `evidence` an attach added.
+async fn detach(
+    tx: &mut Transaction<'_, Sqlite>,
+    record_id: &str,
+    evidence: &[String],
+) -> Result<()> {
+    let record = record_in(tx, record_id).await?;
+    let kept: Vec<String> = record
+        .evidence
+        .into_iter()
+        .filter(|id| !evidence.contains(id))
+        .collect();
+    sqlx::query("UPDATE derived_records SET evidence_json=?2, updated_at=?3 WHERE id=?1")
+        .bind(record_id)
+        .bind(to_json(&kept))
+        .bind(Utc::now().to_rfc3339())
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
+fn valid_reason(reason: &str) -> Result<()> {
+    if REJECTION_REASONS.contains(&reason) {
+        Ok(())
+    } else {
+        Err(AppError::Validation(format!(
+            "a rejection reason is one of {}",
+            REJECTION_REASONS.join(", ")
+        )))
+    }
 }
 
 /// Rejects proposal `id` for `reason` (wrong, unclear or not now); records it proposed are
 /// kept as rejected.
 pub async fn reject(pool: &SqlitePool, id: &str, reason: &str) -> Result<DreamChange> {
-    if !REJECTION_REASONS.contains(&reason) {
-        return Err(AppError::Validation(format!(
-            "a rejection reason is one of {}",
-            REJECTION_REASONS.join(", ")
-        )));
-    }
+    valid_reason(reason)?;
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let change = pending(&mut tx, id).await?;
-    if matches!(change.operation.as_str(), "add" | "merge" | "split") {
-        let mut created: Vec<String> = change.record_id.iter().cloned().collect();
-        created.extend(
-            change.detail["parts"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .map(str::to_owned),
-        );
-        for record in created {
-            sqlx::query(
-                "UPDATE derived_records SET status='rejected', updated_at=?2 \
-                 WHERE id=?1 AND status IN ('waiting','proposed')",
-            )
-            .bind(record)
-            .bind(Utc::now().to_rfc3339())
-            .execute(&mut *tx)
-            .await?;
-        }
-    }
-    decide(&mut tx, id, "rejected", Some(reason)).await?;
+    reject_in(&mut tx, &change, reason, "operator").await?;
     let rejected = change_in(&mut tx, id).await?;
     tx.commit().await?;
     Ok(rejected)
 }
 
+async fn reject_in(
+    tx: &mut Transaction<'_, Sqlite>,
+    change: &DreamChange,
+    reason: &str,
+    by: &str,
+) -> Result<()> {
+    for record in created_by(change) {
+        sqlx::query(
+            "UPDATE derived_records SET status='rejected', updated_at=?2 \
+             WHERE id=?1 AND status IN ('waiting','proposed')",
+        )
+        .bind(record)
+        .bind(Utc::now().to_rfc3339())
+        .execute(&mut **tx)
+        .await?;
+    }
+    decide(tx, &change.id, "rejected", Some(reason), by).await
+}
+
+/// Rejects as "not now" the scope's proposals that waited longer than `hours`.
+pub(crate) async fn expire(pool: &SqlitePool, scope: DreamScope, hours: u32) -> Result<()> {
+    let cutoff = Utc::now() - chrono::Duration::hours(i64::from(hours));
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let proposals: Vec<DreamChange> = sqlx::query(&format!(
+        "SELECT {CHANGE_COLUMNS} FROM dream_changes WHERE scope=?1 AND status='proposed'"
+    ))
+    .bind(scope.as_str())
+    .fetch_all(&mut *tx)
+    .await?
+    .iter()
+    .map(map_change)
+    .collect::<Result<_>>()?;
+    for change in proposals {
+        let created = chrono::DateTime::parse_from_rfc3339(&change.created_at)
+            .map_err(|error| AppError::Agent(format!("change time: {error}")))?;
+        if created <= cutoff {
+            reject_in(&mut tx, &change, "not_now", "expiry").await?;
+        }
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// The newest undo, rejection or expiry of a change that wrote the claim key (subject,
+/// attribute, claim scope) in `scope`: its change id and when it was decided.
+pub(crate) async fn rejection_of(
+    pool: &SqlitePool,
+    scope: DreamScope,
+    subject: &str,
+    attribute: &str,
+    claim_scope: &str,
+) -> Result<Option<(String, chrono::DateTime<Utc>)>> {
+    let rows = sqlx::query(
+        "SELECT c.id, COALESCE(c.undone_at, c.decided_at) AS at, r.subject, r.attribute, \
+         r.claim_scope FROM dream_changes c JOIN derived_records r ON r.id=c.record_id \
+         WHERE c.scope=?1 AND c.operation IN ('add','merge','split','rephrase') \
+         AND (c.status='rejected' OR c.undone_at IS NOT NULL)",
+    )
+    .bind(scope.as_str())
+    .fetch_all(pool)
+    .await?;
+    let key = |subject: &str, attribute: &str, claim_scope: &str| {
+        [subject, attribute, claim_scope].map(super::checks::normalize)
+    };
+    let wanted = key(subject, attribute, claim_scope);
+    let mut newest: Option<(String, chrono::DateTime<Utc>)> = None;
+    for row in rows {
+        let found = key(
+            &row.try_get::<String, _>("subject")?,
+            &row.try_get::<String, _>("attribute")?,
+            &row.try_get::<String, _>("claim_scope")?,
+        );
+        let Some(at) = row
+            .try_get::<Option<String>, _>("at")?
+            .and_then(|at| chrono::DateTime::parse_from_rfc3339(&at).ok())
+            .map(|at| at.with_timezone(&Utc))
+        else {
+            continue;
+        };
+        if found == wanted && newest.as_ref().is_none_or(|(_, newer)| at > *newer) {
+            newest = Some((row.try_get("id")?, at));
+        }
+    }
+    Ok(newest)
+}
+
+/// Observations cited by operations dropped because rejection `change_id` blocked them.
+pub(crate) async fn blocked_evidence(pool: &SqlitePool, change_id: &str) -> Result<Vec<String>> {
+    let rows: Vec<String> = sqlx::query_scalar(
+        "SELECT evidence_json FROM dream_changes WHERE status='dropped' \
+         AND json_extract(detail_json,'$.blockedBy')=?1",
+    )
+    .bind(change_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .iter()
+        .flat_map(|raw| serde_json::from_str::<Vec<String>>(raw).unwrap_or_default())
+        .collect())
+}
 async fn pending(tx: &mut Transaction<'_, Sqlite>, id: &str) -> Result<DreamChange> {
     let change = change_in(tx, id).await?;
     if change.status != "proposed" {
@@ -562,14 +894,17 @@ async fn decide(
     id: &str,
     status: &str,
     reason: Option<&str>,
+    by: &str,
 ) -> Result<()> {
     sqlx::query(
-        "UPDATE dream_changes SET status=?2, reason=COALESCE(?3, reason), decided_at=?4 WHERE id=?1",
+        "UPDATE dream_changes SET status=?2, reason=COALESCE(?3, reason), decided_at=?4, \
+         decided_by=?5 WHERE id=?1",
     )
     .bind(id)
     .bind(status)
     .bind(reason)
     .bind(Utc::now().to_rfc3339())
+    .bind(by)
     .execute(&mut **tx)
     .await?;
     Ok(())
@@ -691,9 +1026,27 @@ fn map_change(row: &SqliteRow) -> Result<DreamChange> {
         text: row.try_get("text")?,
         detail: serde_json::from_str(&detail).unwrap_or(Value::Null),
         evidence: from_json(row, "evidence_json")?,
-        status: row.try_get("status")?,
+        status: shown_status(row)?,
         reason: row.try_get("reason")?,
         created_at: row.try_get("created_at")?,
         decided_at: row.try_get("decided_at")?,
+        gate: row.try_get("gate")?,
+        gate_reason: row.try_get("gate_reason")?,
+        undone_at: row.try_get("undone_at")?,
+    })
+}
+
+/// The stored status, or `undone` and `expired` for an undone change and a proposal that
+/// expired unanswered.
+fn shown_status(row: &SqliteRow) -> Result<String> {
+    let status: String = row.try_get("status")?;
+    let undone: Option<String> = row.try_get("undone_at")?;
+    let decided_by: Option<String> = row.try_get("decided_by")?;
+    Ok(if undone.is_some() {
+        "undone".to_owned()
+    } else if decided_by.as_deref() == Some("expiry") {
+        "expired".to_owned()
+    } else {
+        status
     })
 }

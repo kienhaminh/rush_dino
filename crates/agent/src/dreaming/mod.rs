@@ -102,6 +102,7 @@ impl Dreamer {
         id: &str,
         settings: &DreamingConfig,
     ) -> Result<Outcome> {
+        records::expire(&self.pool, scope, settings.approval_expiry_hours).await?;
         let checkpoint = runs::checkpoint(&self.pool, scope).await?;
         let latest = latest(&self.pool, scope).await?;
         if !latest.is_beyond(&checkpoint) {

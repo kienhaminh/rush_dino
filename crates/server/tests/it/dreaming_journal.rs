@@ -435,7 +435,8 @@ async fn a_rephrase_that_drops_a_negation_leaves_the_record() {
         "{rejected_record:?}"
     );
 
-    // The same claim again is a new proposal; the rejected record gains nothing.
+    // One new run does not bring the rejected claim back (#316); the rejected record gains
+    // nothing.
     env.say(
         "Actually, never use emoji in commit messages, I said.",
         "Understood.",
@@ -444,7 +445,7 @@ async fn a_rephrase_that_drops_a_negation_leaves_the_record() {
     env.dream().await;
     env.dream().await;
     let records = helix(&env.records().await);
-    assert_eq!(records.len(), 2, "{records:#?}");
+    assert_eq!(records.len(), 1, "{records:#?}");
     let old = records
         .iter()
         .find(|record| record["id"] == rejected_record[0]["id"])
@@ -1216,16 +1217,15 @@ async fn a_bounded_dream_does_not_propose_the_same_edit_again() {
         1,
         "{journal:#}"
     );
+    // A tier change applies with undo (#316).
     assert_eq!(
-        entries(&journal, "reclassify", "proposed").len(),
+        entries(&journal, "reclassify", "applied").len(),
         1,
         "{journal:#}"
     );
     assert_eq!(env.dream().await["status"], "skipped");
 
     // Once the record moves on, the stale rephrase no longer holds back a new one.
-    env.approve(entries(&journal, "reclassify", "proposed")[0])
-        .await;
     env.say("Actually, it is a Lenovo laptop.", "Noted.").await;
     env.dream().await;
     let journal = env.journal().await;

@@ -152,3 +152,16 @@ pub async fn reject(
         dreaming::records::reject(state.pool().as_ref(), &id, &request.reason).await?,
     ))
 }
+
+/// Undoes an applied change for a reason; its records return to what they were before it.
+pub async fn undo(
+    State(state): State<AppState>,
+    principal: Option<Extension<AuthenticatedOperator>>,
+    Path(id): Path<String>,
+    Json(request): Json<RejectRequest>,
+) -> std::result::Result<Json<dreaming::records::DreamChange>, PilotApiError> {
+    state.orchestration.owner(principal)?;
+    Ok(Json(
+        dreaming::records::undo(state.pool().as_ref(), &id, &request.reason).await?,
+    ))
+}
