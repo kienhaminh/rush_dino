@@ -10,7 +10,8 @@
 //! - a human-edited or repository document is marked or repaired without approval;
 //! - a move applies, or its approval moves anything;
 //! - an undone mark still shows on the document;
-//! - a mark still shows once its document changed, or holds back a mark of the new content;
+//! - a mark, applied or waiting, still shows once its document changed, or holds back a mark
+//!   of the new content;
 //! - an undone, rejected or expired mark returns before two runs after it support it;
 //! - a link to an existing file the dream does not read (an upload) is repaired;
 //! - an agent searching the Library does not see a mark or repair;
@@ -522,5 +523,36 @@ async fn a_failed_library_stage_resumes_at_the_next_dream() {
     assert_eq!(
         marked["status"], "applied",
         "the Observations of the failed dream reach the Library: {marked}"
+    );
+}
+
+#[tokio::test]
+async fn a_waiting_mark_of_a_changed_note_does_not_hold_back_a_new_one() {
+    let home = tempfile::tempdir().expect("temp home");
+    let (env, atlas) = redis_note(home.path()).await;
+    let note = home
+        .path()
+        .join("projects")
+        .join(&atlas)
+        .join("library/decisions/sessions.md");
+    std::fs::write(&note, "# Sessions\nSessions live in Redis today.\n").unwrap();
+
+    env.say_to(&atlas, "Actually, sessions moved to Postgres.", "Noted.")
+        .await;
+    let first = env.dream_of(&atlas).await;
+    assert_eq!(
+        sessions_mark(&env, &atlas, &first).await["status"],
+        "proposed",
+        "a human-edited note's mark waits for approval"
+    );
+    std::fs::write(&note, "# Sessions\nSessions live in Redis, replicated.\n").unwrap();
+
+    env.say_to(&atlas, "Actually, Postgres keeps the sessions.", "Noted.")
+        .await;
+    let second = env.dream_of(&atlas).await;
+    let again = sessions_mark(&env, &atlas, &second).await;
+    assert_eq!(
+        again["status"], "proposed",
+        "the waiting mark of the old content does not hold back one of the new: {again}"
     );
 }

@@ -342,7 +342,7 @@ impl Housekeeper<'_> {
         })
     }
 
-    /// Whether `change` waits behind an earlier change of it: one that waits, or stands on the
+    /// Whether `change` waits behind an earlier change of it: one that waits or stands on the
     /// document's current content, or a
     /// turned-down one until cited Observations from two distinct root runs after it (counting
     /// those of the changes it blocked since) support it. A turned-down link repair has no
@@ -352,10 +352,10 @@ impl Housekeeper<'_> {
             return Ok(Blocked::No);
         }
         let earlier = same(change, decided);
-        // An applied mark lapses once its document changes, and no longer holds a new one back.
+        // A waiting or applied mark lapses once its document changes, and no longer holds a new
+        // one back.
         let stands = |earlier: &DreamChange| match earlier.status.as_str() {
-            "proposed" => true,
-            "applied" | "approved" => {
+            "proposed" | "applied" | "approved" => {
                 earlier.detail["hash"].is_null() || earlier.detail["hash"] == change.detail["hash"]
             }
             _ => false,
