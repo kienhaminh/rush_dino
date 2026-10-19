@@ -10,6 +10,7 @@
 //! - a human-edited or repository document is marked or repaired without approval;
 //! - a move applies, or its approval moves anything;
 //! - an undone mark still shows on the document;
+//! - a mark still shows once its document changed;
 //! - a link to an existing file the dream does not read (an upload) is repaired;
 //! - an agent searching the Library does not see a mark or repair;
 //! - a dropped proposal counts toward the dream's operations.
@@ -312,9 +313,22 @@ async fn project_dream_marks_outdated_notes_and_repairs_links() {
         CACHE
     );
 
+    std::fs::write(
+        managed.join("decisions/storage.md"),
+        "# Storage\nSessions live in Postgres. See [the runbook](../runbooks/runbook.md).\n",
+    )
+    .unwrap();
+    let rewritten = env.api().get(&marks).await;
+    assert_eq!(
+        kinds_and_paths(&rewritten),
+        vec![("outdated".to_owned(), "notes/cache.md".to_owned())],
+        "a mark lapses once its document changes: {rewritten}"
+    );
+
     write_artifact(
         "dreaming_library.json",
         &json!({"dream": dreamed, "journal": journal, "marksBeforeUndo": before_undo,
-                "marksAfter": after, "moveApproval": refused, "search": found}),
+                "marksAfter": after, "marksAfterRewrite": rewritten, "moveApproval": refused,
+                "search": found}),
     );
 }

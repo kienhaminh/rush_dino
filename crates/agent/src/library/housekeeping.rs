@@ -54,6 +54,9 @@ pub struct Mark {
     pub reason: Option<String>,
     pub change_id: String,
     pub created_at: String,
+    /// The SHA-256 of the document text the mark was judged on.
+    #[serde(skip)]
+    pub hash: Option<String>,
 }
 
 impl Library {
@@ -162,15 +165,33 @@ impl Library {
         Ok(())
     }
 
-    /// The Project's marks that stand, oldest first.
+    /// The Project's marks that stand, oldest first. A mark lapses once its document's content
+    /// is no longer the content it was judged on.
     pub async fn marks(&self, project_id: &str) -> Result<Vec<Mark>> {
-        marks(&self.pool, project_id).await
+        let roots = self.roots(project_id).await?;
+        let marks = marks(&self.pool, project_id).await?;
+        tokio::task::spawn_blocking(move || {
+            marks
+                .into_iter()
+                .filter(|mark| {
+                    let Some(root) = roots.iter().find(|root| root.name == mark.root) else {
+                        return false;
+                    };
+                    mark.hash.as_ref().is_none_or(|hash| {
+                        std::fs::read(root.path.join(&mark.path))
+                            .is_ok_and(|bytes| sha256_hex(&bytes) == *hash)
+                    })
+                })
+                .collect()
+        })
+        .await
+        .map_err(|error| rushdino_common::AppError::Agent(format!("Library marks failed: {error}")))
     }
 }
 
-pub async fn marks(pool: &SqlitePool, project_id: &str) -> Result<Vec<Mark>> {
+async fn marks(pool: &SqlitePool, project_id: &str) -> Result<Vec<Mark>> {
     sqlx::query(
-        "SELECT id, root, path, kind, link, target, reason, change_id, created_at \
+        "SELECT id, root, path, kind, link, target, reason, change_id, created_at, hash \
          FROM library_marks WHERE project_id=?1 AND undone_at IS NULL ORDER BY created_at, rowid",
     )
     .bind(project_id)
@@ -188,6 +209,7 @@ pub async fn marks(pool: &SqlitePool, project_id: &str) -> Result<Vec<Mark>> {
             reason: row.try_get("reason")?,
             change_id: row.try_get("change_id")?,
             created_at: row.try_get("created_at")?,
+            hash: row.try_get("hash")?,
         })
     })
     .collect()
@@ -202,8 +224,8 @@ pub(crate) async fn insert_mark(
     let id = uuid::Uuid::new_v4().to_string();
     sqlx::query(
         "INSERT INTO library_marks \
-         (id, project_id, root, path, kind, link, target, reason, change_id, created_at) \
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+         (id, project_id, root, path, kind, link, target, reason, change_id, created_at, hash) \
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
     )
     .bind(&id)
     .bind(project_id)
@@ -215,6 +237,7 @@ pub(crate) async fn insert_mark(
     .bind(&mark.reason)
     .bind(&mark.change_id)
     .bind(Utc::now().to_rfc3339())
+    .bind(&mark.hash)
     .execute(&mut **tx)
     .await?;
     Ok(id)

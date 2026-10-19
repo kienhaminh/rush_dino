@@ -79,10 +79,16 @@ pub async fn document_text(
     ))
 }
 
-/// The outdated marks and link repairs that stand on the Project's Library documents.
+/// The outdated marks and link repairs that stand on the Project's Library documents as they
+/// are now.
 pub async fn marks(Path(id): Path<String>, State(state): State<AppState>) -> Result<Json<Value>> {
     crate::project_store::ensure_project(state.pool().as_ref(), &id).await?;
-    let marks = rushdino_agent::library::housekeeping::marks(state.pool().as_ref(), &id).await?;
+    let library = rushdino_agent::library::Library::new(
+        (*state.pool()).clone(),
+        state.config().data_dir.clone(),
+        None,
+    );
+    let marks = library.marks(&id).await?;
     Ok(Json(json!({ "marks": marks })))
 }
 

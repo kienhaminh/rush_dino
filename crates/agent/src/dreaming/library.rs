@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use chrono::Utc;
 use rushdino_common::{
+    digest::sha256_hex,
     models::{Message, Role},
     AppError, Result,
 };
@@ -253,7 +254,8 @@ impl Housekeeper<'_> {
 
     fn change(&self, operation: &str, document: &DreamDocument) -> DreamChange {
         let mut change = DreamChange::new(self.dream_id, self.scope, operation, "proposed");
-        change.detail = json!({"root": document.root, "path": document.path});
+        change.detail = json!({"root": document.root, "path": document.path,
+            "hash": sha256_hex(document.text.as_bytes())});
         change
     }
 
@@ -338,6 +340,7 @@ pub(super) async fn apply(tx: &mut Transaction<'_, Sqlite>, change: &DreamChange
         reason: text("reason"),
         change_id: change.id.clone(),
         created_at: String::new(),
+        hash: text("hash"),
     };
     let id = housekeeping::insert_mark(tx, &change.scope, &mark).await?;
     Ok(json!({"mark": id}))

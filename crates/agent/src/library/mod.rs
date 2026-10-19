@@ -179,7 +179,7 @@ impl Library {
         let mut marks = Vec::new();
         for project in projects {
             let roots = self.roots(project).await?;
-            for mark in housekeeping::marks(&self.pool, project).await? {
+            for mark in self.marks(project).await? {
                 if let Some(root) = roots.iter().find(|root| root.name == mark.root) {
                     marks.push((project.to_owned(), root.path.join(&mark.path), mark));
                 }
