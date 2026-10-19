@@ -36,6 +36,21 @@ fn change<'a>(journal: &'a Value, operation: &str, path: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("no {operation} of {path}: {journal:#}"))
 }
 
+/// Each mark `GET /library/marks` lists, as its kind and path.
+fn kinds_and_paths(marks: &Value) -> Vec<(String, String)> {
+    marks["marks"]
+        .as_array()
+        .expect("marks")
+        .iter()
+        .map(|mark| {
+            (
+                mark["kind"].as_str().unwrap().to_owned(),
+                mark["path"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
 /// The newest `library_search` result a Project agent received.
 fn search_result(env: &DreamEnv) -> Value {
     let requests = env.llm.requests.lock().unwrap();
@@ -248,17 +263,7 @@ async fn project_dream_marks_outdated_notes_and_repairs_links() {
 
     let marks = format!("/api/projects/{atlas}/library/marks");
     let before_undo = env.api().get(&marks).await;
-    let shown: Vec<(String, String)> = before_undo["marks"]
-        .as_array()
-        .expect("marks")
-        .iter()
-        .map(|mark| {
-            (
-                mark["kind"].as_str().unwrap().to_owned(),
-                mark["path"].as_str().unwrap().to_owned(),
-            )
-        })
-        .collect();
+    let shown = kinds_and_paths(&before_undo);
     assert_eq!(
         shown,
         vec![
@@ -283,17 +288,7 @@ async fn project_dream_marks_outdated_notes_and_repairs_links() {
     assert_eq!(undone["status"], "undone", "{undone}");
     env.approve(human).await;
     let after = env.api().get(&marks).await;
-    let shown: Vec<(String, String)> = after["marks"]
-        .as_array()
-        .expect("marks")
-        .iter()
-        .map(|mark| {
-            (
-                mark["kind"].as_str().unwrap().to_owned(),
-                mark["path"].as_str().unwrap().to_owned(),
-            )
-        })
-        .collect();
+    let shown = kinds_and_paths(&after);
     assert_eq!(
         shown,
         vec![
