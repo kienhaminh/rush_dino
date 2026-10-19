@@ -163,15 +163,29 @@ struct LearningView: View {
         }
     }
 
+    /// Starts a dream, or follows the one already running, and reloads the journal when it ends.
     private func dream() async {
         guard let api = store.api else { return }
         dreaming = true
         defer { dreaming = false }
+        let id: String?
         do {
-            try await api.startDream()
+            id = try await api.startDream()
         } catch {
             self.error = "A dream could not start. \(error.localizedDescription)"
+            return
         }
+        do {
+            if let id {
+                while try await api.isDreamRunning(id) {
+                    try await Task.sleep(for: .seconds(2))
+                }
+            }
+        } catch {
+            guard !Task.isCancelled else { return }
+            self.error = "The dream's progress could not be read. \(error.localizedDescription)"
+        }
+        await load()
     }
 
     /// Saves `text` and returns whether the server took it.

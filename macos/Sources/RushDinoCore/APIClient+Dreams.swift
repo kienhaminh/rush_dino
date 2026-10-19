@@ -22,8 +22,30 @@ extension APIClient {
         try await send("POST", changePath(change.id, "reject"), body: .object(["reason": .string(reason.rawValue)]))
     }
 
-    /// Starts a global dream now.
-    public func startDream() async throws {
-        try await send("POST", "/api/dreams", body: .object(["scope": .string("global")]))
+    /// Starts a global dream now and returns its id to follow; while one is already running,
+    /// returns that one's.
+    public func startDream() async throws -> String? {
+        do {
+            let started = try await send("POST", "/api/dreams", body: .object(["scope": .string("global")]))
+            return started["run"]?["id"]?.stringValue
+        } catch let error as APIError where error.statusCode == 409 {
+            let recent: DreamRunsResponse = try await get("/api/dreams?scope=global&limit=5")
+            return recent.runs.first { $0.status == "running" }?.id
+        }
     }
+
+    /// Whether dream `id` is still running.
+    public func isDreamRunning(_ id: String) async throws -> Bool {
+        let run: DreamRunState = try await get("/api/dreams/\(Self.pathSegment(id))")
+        return run.status == "running"
+    }
+}
+
+private struct DreamRunState: Decodable {
+    let id: String
+    let status: String
+}
+
+private struct DreamRunsResponse: Decodable {
+    let runs: [DreamRunState]
 }
