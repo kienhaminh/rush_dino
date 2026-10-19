@@ -7,6 +7,7 @@ mod comprehend;
 mod consolidate;
 mod gather;
 pub mod measure;
+mod raise;
 pub mod records;
 pub mod runs;
 pub mod schedule;

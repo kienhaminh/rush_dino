@@ -96,6 +96,8 @@ pub(super) enum Stop {
     Fail(AppError),
 }
 
+mod promote;
+
 impl From<AppError> for Stop {
     fn from(error: AppError) -> Self {
         Self::Fail(error)
@@ -323,6 +325,12 @@ impl Consolidator<'_> {
         let kind = kind_of(proposed)?;
         let claim = claim_of(proposed, None, self.own_scope().as_deref())?;
         let text = text_of(proposed, &kind)?;
+        let origin = self.origin(&evidence).await?;
+        if kind == "guidance" && !origin.projects.is_empty() {
+            return Err(Stop::Drop(
+                "an Observation raised from a Project never supports global Guidance".to_owned(),
+            ));
+        }
         let target = if kind == "guidance" {
             supports_guidance(&evidence)?;
             Some(
@@ -367,7 +375,9 @@ impl Consolidator<'_> {
                     }
                     plan.changes.push(change);
                     plan.operations += 1;
-                    if record.status == "waiting" {
+                    if record.status == "waiting" && record.kind == "memory" {
+                        self.settle_memory(record, plan).await?;
+                    } else if record.status == "waiting" {
                         self.test_waiting(record, near_miss, plan).await?;
                     }
                     return Ok(());
@@ -411,6 +421,8 @@ impl Consolidator<'_> {
                     cases,
                 } => ("proposed", text, detail, cases),
             }
+        } else if origin.waits() {
+            ("waiting", text, json!({}), vec![])
         } else {
             ("proposed", text, json!({}), vec![])
         };
@@ -436,14 +448,16 @@ impl Consolidator<'_> {
             updated_at: now,
         };
         let mut change = self.change("add", status);
-        if status == "proposed" {
-            change.gated(Self::waits(&record, &text));
-        }
         change.record_id = Some(record.id.clone());
         change.base_version = Some(0);
-        change.text = Some(text);
         change.evidence = ids;
         change.detail = with_near_miss(detail, near_miss.as_deref());
+        if record.kind == "memory" && status == "proposed" {
+            Self::gate_memory(&mut change, &record, &text, &origin);
+        } else if status == "proposed" {
+            change.gated(Self::waits(&record, &text));
+        }
+        change.text = Some(text);
         for (episode, applies) in cases {
             plan.cases
                 .push((record.id.clone(), change.id.clone(), episode, applies));
@@ -831,6 +845,7 @@ impl Consolidator<'_> {
             target: record.target.as_deref(),
             claim_scope: &record.claim_scope,
             text,
+            stated: false,
         })
     }
 

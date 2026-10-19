@@ -465,6 +465,7 @@ impl Measurer<'_> {
             target: item.target.as_deref(),
             claim_scope: &item.claim_scope,
             text: &item.text,
+            stated: false,
         }));
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         records::insert_gated(&mut tx, &change, self.dream_id).await?;

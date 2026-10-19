@@ -1,6 +1,8 @@
 //! Project dreams (ADR 0035, #318): each Project has its own dream, which reads what the user
 //! sent that Project and writes that Project's Memory and Guidance. Project Guidance reaches
-//! only that Project's prompts.
+//! only that Project's prompts. A Project user Observation about the user is raised to the
+//! global scope without its Project; the global dream applies it once the user states it in
+//! Main and proposes it, labeled with its Projects, once two Projects raise it.
 //!
 //! Failure scenarios this E2E guards:
 //! - a Project dream reads nothing the user sent its Project, or reads another Project's turns;
@@ -9,7 +11,8 @@
 //! - Project Guidance reaches Main or another Project's Main session;
 //! - Project Guidance never reaches its own Project's next Epoch.
 //!
-//! Writes `$CARGO_TARGET_TMPDIR/dreaming_project_guidance.json`.
+//! Writes `$CARGO_TARGET_TMPDIR/dreaming_project_guidance.json`,
+//! `dreaming_project_promotion_stated.json` and `dreaming_project_promotion_two.json`.
 use serde_json::{json, Value};
 
 use crate::support::{
@@ -191,5 +194,167 @@ async fn project_guidance_reaches_only_its_project() {
         &json!({"dream": dreamed, "observations": observations, "journal": journal,
                 "records": env.records_of(&atlas).await, "atlasSystem": own,
                 "borealisSystem": other, "mainSystem": main}),
+    );
+}
+
+const PREFERENCE: &str = "The user prefers concise replies.";
+
+/// A runtime model that extracts the user's last line, raises what is about reply length
+/// without its Project, and proposes Memory of reply length in the dream's own scope.
+fn promote(env: &DreamEnv) {
+    env.respond_with(|body| {
+        if is_stage(body, "extract") {
+            let (label, text) = labeled_lines(body)
+                .into_iter()
+                .rfind(|(label, _)| label.starts_with('u'))?;
+            return Some(json!({"observations": [{"source": label, "content": text}]}).to_string());
+        }
+        if is_stage(body, "raise") {
+            let raised: Vec<Value> = labeled_lines(body)
+                .into_iter()
+                .filter(|(label, text)| label.starts_with('o') && text.contains("concise"))
+                .map(|(label, _)| json!({"source": label, "content": PREFERENCE}))
+                .collect();
+            return Some(json!({"raised": raised}).to_string());
+        }
+        if !is_stage(body, "propose") {
+            return None;
+        }
+        let text = crate::support::dreaming::request_text(body);
+        let scope = text
+            .split("every claim's scope is ")
+            .nth(1)
+            .and_then(|rest| rest.split_whitespace().next())
+            .map(|scope| scope.trim_end_matches('.').to_owned())
+            .unwrap_or_else(|| "global".to_owned());
+        let cited: Vec<String> = labeled_lines(body)
+            .into_iter()
+            .filter(|(label, text)| label.starts_with('o') && text.contains("concise"))
+            .map(|(label, _)| label)
+            .collect();
+        let operations: Vec<Value> = if cited.is_empty() {
+            Vec::new()
+        } else {
+            vec![json!({"op": "add", "kind": "memory", "subject": "user",
+                "attribute": "reply length", "scope": scope, "polarity": "positive",
+                "conditions": "", "text": PREFERENCE, "evidence": cited})]
+        };
+        Some(json!({"operations": operations}).to_string())
+    });
+}
+
+/// The global Memory record of reply length.
+async fn global_preference(env: &DreamEnv) -> Value {
+    env.records()
+        .await
+        .into_iter()
+        .find(|record| record["attribute"] == "reply length")
+        .unwrap_or_else(|| panic!("no global Memory of reply length"))
+}
+
+/// The global journal's `add` of `record`.
+async fn add_of(env: &DreamEnv, record: &Value) -> Value {
+    env.journal().await["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|change| change["operation"] == "add" && change["recordId"] == record["id"])
+        .cloned()
+        .unwrap_or_else(|| panic!("no add of {record}"))
+}
+
+/// Failure scenarios: a Project user Observation reaches global Memory without the user
+/// stating it in Main, or keeps its Project's name; stated in Main, it still waits.
+#[tokio::test]
+async fn project_preference_waits_until_stated_in_main() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |_| {}).await;
+    evaluate(&env);
+    promote(&env);
+    let atlas = env.create_project("Atlas").await;
+
+    env.say_to(&atlas, "Summarize the Atlas report", "A long summary.")
+        .await;
+    env.say_to(&atlas, "Actually, keep replies concise.", "Sure.")
+        .await;
+    let dreamed = env.dream_of(&atlas).await;
+    assert_eq!(dreamed["status"], "completed", "{dreamed}");
+    let observations = env.observations(&dreamed).await;
+    let raised = observations
+        .iter()
+        .find(|observation| observation["projectId"].is_null())
+        .unwrap_or_else(|| panic!("a user Observation is raised: {observations:#?}"));
+    assert_eq!(raised["content"], PREFERENCE, "{raised}");
+    assert_eq!(raised["evidence"]["raisedFrom"], atlas.as_str(), "{raised}");
+    let project = env.records_of(&atlas).await;
+    assert!(
+        project
+            .iter()
+            .any(|record| record["attribute"] == "reply length" && record["status"] == "active"),
+        "the claim is in Project Memory: {project:#?}"
+    );
+
+    let global = env.dream().await;
+    assert_eq!(global["status"], "completed", "{global}");
+    let waiting = global_preference(&env).await;
+    assert_eq!(
+        waiting["status"], "waiting",
+        "raised from one Project, the claim stays out of global Memory: {waiting}"
+    );
+
+    env.say("Write the weekly note", "A long note.").await;
+    env.say("Actually, keep replies concise.", "Sure.").await;
+    let stated = env.dream().await;
+    assert_eq!(stated["status"], "completed", "{stated}");
+    let record = global_preference(&env).await;
+    assert_eq!(
+        record["status"], "active",
+        "stated in Main, the claim is global Memory: {record}"
+    );
+    let add = add_of(&env, &record).await;
+    assert_eq!(add["status"], "applied", "{add}");
+    assert_eq!(add["gate"], "auto", "{add}");
+    write_artifact(
+        "dreaming_project_promotion_stated.json",
+        &json!({"projectDream": dreamed, "observations": observations,
+                "projectRecords": project, "record": record, "add": add}),
+    );
+}
+
+/// Failure scenarios: a claim seen under two Project scopes applies without approval, or its
+/// proposal does not say which Projects it comes from.
+#[tokio::test]
+async fn preference_seen_in_two_projects_is_proposed() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |_| {}).await;
+    evaluate(&env);
+    promote(&env);
+    let atlas = env.create_project("Atlas").await;
+    let borealis = env.create_project("Borealis").await;
+    for project in [&atlas, &borealis] {
+        env.say_to(project, "Summarize the report", "A long summary.")
+            .await;
+        env.say_to(project, "Actually, keep replies concise.", "Sure.")
+            .await;
+        let dreamed = env.dream_of(project).await;
+        assert_eq!(dreamed["status"], "completed", "{dreamed}");
+        let global = env.dream().await;
+        assert_eq!(global["status"], "completed", "{global}");
+    }
+    let record = global_preference(&env).await;
+    assert_eq!(record["status"], "proposed", "{record}");
+    let add = add_of(&env, &record).await;
+    assert_eq!(add["status"], "proposed", "{add}");
+    assert_eq!(add["gate"], "approval", "{add}");
+    let names: Vec<&str> = add["detail"]["projects"]
+        .as_array()
+        .unwrap_or_else(|| panic!("the proposal names its Projects: {add}"))
+        .iter()
+        .filter_map(|project| project["name"].as_str())
+        .collect();
+    assert_eq!(names, ["Atlas", "Borealis"], "{add}");
+    write_artifact(
+        "dreaming_project_promotion_two.json",
+        &json!({"record": record, "add": add}),
     );
 }

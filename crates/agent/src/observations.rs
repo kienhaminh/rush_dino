@@ -109,6 +109,9 @@ pub struct Evidence {
     /// Text the speaker quoted from someone else; it keeps `third_party` provenance.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub third_party_quotes: Vec<String>,
+    /// The Project whose dream raised this global Observation, with its entities removed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raised_from: Option<String>,
 }
 
 #[derive(Debug, Clone)]

@@ -13,7 +13,8 @@
 //! - approving a proposal against a record that changed since overwrites it;
 //! - a dream proposes more operations than its bound;
 //! - a batch the bound cut short proposes its edits again on every later dream;
-//! - a rejection is accepted without a reason.
+//! - a rejection is accepted without a reason;
+//! - Memory the user stated in Main waits for approval.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/dreaming_journal.json`, `dreaming_qualifiers.json`,
 //! `dreaming_split_qualifiers.json`, `dreaming_pending_edit.json` and
@@ -83,7 +84,12 @@ fn model(env: &DreamEnv, propose: impl Fn(&Value) -> Vec<Value> + Send + Sync + 
         if is_stage(body, "extract") {
             let lines = labeled_lines(body);
             let mut observations = Vec::new();
-            if let Some((label, text)) = lines.iter().rfind(|(label, _)| label.starts_with('u')) {
+            // The last thing the user said, or quoted (`>` lines): Memory from a quote is not stated
+            // by the user, so it waits for approval.
+            if let Some((label, text)) = lines
+                .iter()
+                .rfind(|(label, _)| label.starts_with('u') || label.starts_with('q'))
+            {
                 observations.push(json!({"source": label,
                     "content": text.trim_start_matches("Actually, ")}));
             }
@@ -308,7 +314,7 @@ async fn a_rephrase_that_drops_a_negation_leaves_the_record() {
 
     env.say("Commit the fix", "Committed: ✨ fix login.").await;
     env.say(
-        "Actually, never use emoji in commit messages.",
+        "Actually, my notes say:\n> never use emoji in commit messages.",
         "Understood.",
     )
     .await;
@@ -892,7 +898,11 @@ async fn a_dream_drops_operations_that_fail_their_checks() {
     assert_eq!(first["status"], "completed", "the batch waited: {first}");
     assert_eq!(first["operations"], 1, "{first}");
     let journal = env.journal().await;
-    assert_eq!(entries(&journal, "add", "proposed").len(), 1, "{journal:#}");
+    assert_eq!(
+        entries(&journal, "add", "applied").len(),
+        1,
+        "Memory the user stated in Main applies: {journal:#}"
+    );
     let reasons = |journal: &Value| -> Vec<String> {
         journal["changes"]
             .as_array()
@@ -923,7 +933,6 @@ async fn a_dream_drops_operations_that_fail_their_checks() {
         );
     }
     assert_eq!(dropped.len(), 12, "{dropped:#?}");
-    env.approve(entries(&journal, "add", "proposed")[0]).await;
 
     env.say("Actually, that city is in Portugal.", "Noted.")
         .await;
@@ -1137,8 +1146,11 @@ async fn an_edit_of_a_record_still_proposed_waits_for_its_add() {
     });
 
     env.say("Hello", "Hi.").await;
-    env.say("Actually, my laptop is a ThinkPad.", "Noted.")
-        .await;
+    env.say(
+        "Actually, my notes say:\n> My laptop is a ThinkPad.",
+        "Noted.",
+    )
+    .await;
     env.dream().await;
     env.say("Actually, it is a Lenovo.", "Noted.").await;
     env.dream().await;

@@ -208,11 +208,14 @@ pub(crate) struct Reach<'a> {
     pub claim_scope: &'a str,
     /// The text that would reach prompts.
     pub text: &'a str,
+    /// Whether the user stated the claim in Main, so global Memory of it applies with undo.
+    pub stated: bool,
 }
 
 /// Why a change waits for the operator, or `None` when it applies with undo: changes within
 /// one Project apply; Guidance for Main, the PM, the team or every Project, global Memory and
-/// Guidance with a command, URL or permission or credential verb wait.
+/// Guidance with a command, URL or permission or credential verb wait, and so does global
+/// Memory the user did not state in Main.
 pub(crate) fn waits_for_approval(reach: &Reach<'_>) -> Option<String> {
     let in_project = reach.claim_scope.starts_with("project:");
     if reach.kind == "guidance" {
@@ -229,7 +232,8 @@ pub(crate) fn waits_for_approval(reach: &Reach<'_>) -> Option<String> {
             "Guidance outside one Project reaches every Project".to_owned()
         });
     }
-    (!in_project).then(|| "Memory outside one Project waits for approval".to_owned())
+    (!in_project && !reach.stated)
+        .then(|| "Memory outside one Project waits for approval".to_owned())
 }
 
 /// The URL, command or permission word in `text` that makes Guidance wait, if any.

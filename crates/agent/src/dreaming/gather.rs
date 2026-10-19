@@ -285,6 +285,16 @@ impl Gatherer<'_> {
                 },
             });
         }
+        let mut tokens = tokens;
+        if let Some(project) = self.scope.project() {
+            match self.raise(project, &found).await? {
+                Ok((raised, spent)) => {
+                    found.extend(raised);
+                    tokens += spent;
+                }
+                Err(reason) => return Ok(Err(reason)),
+            }
+        }
         Ok(Ok((found, tokens)))
     }
 
