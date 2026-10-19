@@ -153,7 +153,11 @@ pub(super) fn summary(workflows: &[Value]) -> String {
                         .chars()
                         .take(200)
                         .collect();
-                    format!("{}: {error}", a["nodeId"].as_str().unwrap_or("?"))
+                    format!(
+                        "{}: {error}{}",
+                        a["nodeId"].as_str().unwrap_or("?"),
+                        unmet(&a["output"])
+                    )
                 })
                 .collect();
             format!(
@@ -170,6 +174,35 @@ pub(super) fn summary(workflows: &[Value]) -> String {
         })
         .collect();
     format!("workflows [{}]", each.join(", "))
+}
+
+/// The criteria a failed Verifier did not pass and its summary, from its output.
+fn unmet(output: &Value) -> String {
+    let parsed = match output {
+        Value::String(text) => serde_json::from_str(text).unwrap_or(Value::Null),
+        other => other.clone(),
+    };
+    let criteria: Vec<String> = parsed["criteria"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|c| c["passed"] == false)
+        .map(|c| {
+            c["criterion"]
+                .as_str()
+                .unwrap_or("?")
+                .chars()
+                .take(120)
+                .collect()
+        })
+        .collect();
+    match parsed["summary"].as_str() {
+        Some(summary) => format!(
+            " unmet {criteria:?} ({})",
+            summary.chars().take(300).collect::<String>()
+        ),
+        None => String::new(),
+    }
 }
 
 pub(super) fn completed(workflows: &[Value]) -> bool {
