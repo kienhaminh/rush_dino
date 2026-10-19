@@ -37,7 +37,7 @@ use crate::{
 
 /// The journal operations of Library housekeeping.
 pub(super) const OPERATIONS: [&str; 3] = ["mark_outdated", "repair_link", "move"];
-/// New Observations shown to the model.
+/// New Observations shown to the model at a time.
 const OBSERVATIONS_SHOWN: i64 = 20;
 const EXCERPT_CHARS: usize = 300;
 const MAX_TOKENS: u32 = 2_000;
@@ -75,33 +75,61 @@ pub(crate) struct Housekeeper<'a> {
     pub dream_id: &'a str,
     pub scope: &'a DreamScope,
     pub project: &'a str,
-    /// The Observation sequence the dream started from: later Observations are new work.
-    pub after: i64,
     pub recent_hours: u32,
     pub max_operations: usize,
+    /// Tokens the stage may spend.
+    pub token_budget: u64,
+}
+
+/// How a dream's Library stage ended.
+pub(super) enum Housekept {
+    Done,
+    /// The dream's bound cut it short; the rest waits for the next dream.
+    Bounded,
+    OverBudget,
 }
 
 impl Housekeeper<'_> {
-    pub async fn run(&self) -> Result<()> {
+    /// Reads the Observations after the Library checkpoint in batches, then the documents'
+    /// broken links. The checkpoint moves past a batch only with all of its changes written.
+    pub async fn run(&self) -> Result<Housekept> {
         let documents = self.library.dream_documents(self.project).await?;
         if documents.is_empty() {
-            return Ok(());
+            let latest = super::latest_observation(self.pool, self.scope).await?;
+            let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+            runs::advance_library(&mut tx, self.scope, latest).await?;
+            tx.commit().await?;
+            return Ok(Housekept::Done);
         }
-        let decided = self.decided().await?;
-        let observations = ObservationStore::new(self.pool.clone())
-            .list_since(Some(self.project), self.after, OBSERVATIONS_SHOWN)
-            .await?;
-        let mut changes = Vec::new();
-        let mut tokens = 0;
-        if !observations.is_empty() {
-            let (proposal, spent) = self.propose(&documents, &observations).await?;
-            tokens = spent;
-            for proposed in proposal.operations {
-                if let Some(change) = self.planned(&proposed, &documents, &observations) {
-                    changes.push(change);
-                }
+        let store = ObservationStore::new(self.pool.clone());
+        let mut after = runs::library_sequence(self.pool, self.scope).await?;
+        let mut spent = 0;
+        loop {
+            let observations = store
+                .list_since(Some(self.project), after, OBSERVATIONS_SHOWN)
+                .await?;
+            let Some(last) = observations.last().map(|observation| observation.sequence) else {
+                break;
+            };
+            if self.remaining().await? == 0 {
+                return Ok(Housekept::Bounded);
             }
+            if spent >= self.token_budget {
+                return Ok(Housekept::OverBudget);
+            }
+            let (proposal, tokens) = self.propose(&documents, &observations).await?;
+            spent += tokens;
+            let changes = proposal
+                .operations
+                .iter()
+                .filter_map(|proposed| self.planned(proposed, &documents, &observations))
+                .collect();
+            if !self.write(changes, tokens, Some(last)).await? {
+                return Ok(Housekept::Bounded);
+            }
+            after = last;
         }
+        let mut changes = Vec::new();
         for document in &documents {
             let root: Vec<&DreamDocument> = documents
                 .iter()
@@ -115,6 +143,29 @@ impl Housekeeper<'_> {
                 changes.push(change);
             }
         }
+        Ok(if self.write(changes, 0, None).await? {
+            Housekept::Done
+        } else {
+            Housekept::Bounded
+        })
+    }
+
+    /// Operations the dream's bound leaves, after what it already wrote.
+    async fn remaining(&self) -> Result<usize> {
+        let done = usize::try_from(runs::get(self.pool, self.dream_id).await?.operations)
+            .unwrap_or(usize::MAX);
+        Ok(self.max_operations.saturating_sub(done))
+    }
+
+    /// Writes `changes` that are not held back, up to the dream's bound, with `tokens`, and
+    /// moves the Library checkpoint to `through` when the bound cut none; `false` when it did.
+    async fn write(
+        &self,
+        changes: Vec<DreamChange>,
+        tokens: u64,
+        through: Option<i64>,
+    ) -> Result<bool> {
+        let decided = self.decided().await?;
         let mut admitted = Vec::new();
         for mut change in changes {
             match self.blocked(&change, &decided).await? {
@@ -131,25 +182,24 @@ impl Housekeeper<'_> {
             }
             admitted.push(change);
         }
-        let mut changes = admitted;
-        // The dream's bound covers what consolidation already wrote; drops do not count.
-        let done = usize::try_from(runs::get(self.pool, self.dream_id).await?.operations)
-            .unwrap_or(usize::MAX);
-        let mut remaining = self.max_operations.saturating_sub(done);
-        changes.retain(|change| {
+        // Drops do not count toward the bound.
+        let mut remaining = self.remaining().await?;
+        let mut complete = true;
+        admitted.retain(|change| {
             if change.status == "dropped" {
                 return true;
             }
             let kept = remaining > 0;
+            complete &= kept;
             remaining = remaining.saturating_sub(1);
             kept
         });
-        let written = changes
+        let written = admitted
             .iter()
             .filter(|change| change.status != "dropped")
             .count();
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        for change in &changes {
+        for change in &admitted {
             if change.status == "dropped" {
                 records::insert_change(&mut tx, change).await?;
             } else {
@@ -163,8 +213,11 @@ impl Housekeeper<'_> {
             i64::try_from(tokens).unwrap_or(i64::MAX),
         )
         .await?;
+        if let Some(sequence) = through.filter(|_| complete) {
+            runs::advance_library(&mut tx, self.scope, sequence).await?;
+        }
         tx.commit().await?;
-        Ok(())
+        Ok(complete)
     }
 
     async fn propose(

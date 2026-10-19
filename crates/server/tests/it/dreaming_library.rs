@@ -14,7 +14,8 @@
 //! - an undone, rejected or expired mark returns before two runs after it support it;
 //! - a link to an existing file the dream does not read (an upload) is repaired;
 //! - an agent searching the Library does not see a mark or repair;
-//! - a dropped proposal counts toward the dream's operations.
+//! - a dropped proposal counts toward the dream's operations;
+//! - the Observations of a dream whose Library stage failed never reach the Library.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/dreaming_library.json` and `dreaming_library_rejection.json`.
 use reqwest::Method;
@@ -334,6 +335,38 @@ async fn project_dream_marks_outdated_notes_and_repairs_links() {
     );
 }
 
+/// The dream's replies: one Observation of the newest Postgres message, no Memory, and an
+/// outdated mark on every Redis document citing the Postgres Observations.
+fn mark_redis(body: &Value) -> Option<String> {
+    if is_stage(body, "extract") {
+        let (label, text) = labeled_lines(body)
+            .into_iter()
+            .rfind(|(label, text)| label.starts_with('u') && text.contains("Postgres"))?;
+        return Some(json!({"observations": [{"source": label, "content": text}]}).to_string());
+    }
+    if is_stage(body, "propose") {
+        return Some(json!({"operations": []}).to_string());
+    }
+    if !is_stage(body, "library") {
+        return None;
+    }
+    let lines = labeled_lines(body);
+    let evidence: Vec<String> = lines
+        .iter()
+        .filter(|(label, text)| label.starts_with('o') && text.contains("Postgres"))
+        .map(|(label, _)| label.clone())
+        .collect();
+    let operations: Vec<Value> = lines
+        .iter()
+        .filter(|(label, text)| label.starts_with('d') && text.contains("Redis"))
+        .map(|(label, _)| {
+            json!({"op": "mark_outdated", "document": label,
+                "reason": "Sessions moved to Postgres", "evidence": evidence})
+        })
+        .collect();
+    Some(json!({"operations": operations}).to_string())
+}
+
 /// A Project with one agent-written note that says sessions live in Redis, and a dream whose
 /// Library stage marks every Redis document outdated from the Postgres Observations.
 async fn redis_note(home: &std::path::Path) -> (DreamEnv, String) {
@@ -365,35 +398,7 @@ async fn redis_note(home: &std::path::Path) -> (DreamEnv, String) {
         "path": note.to_str().unwrap(), "content": "# Sessions\nSessions live in Redis.\n"}})
     .to_string();
     env.say_to(&atlas, &write, "Written.").await;
-    env.respond_with(|body| {
-        if is_stage(body, "extract") {
-            let (label, text) = labeled_lines(body)
-                .into_iter()
-                .rfind(|(label, text)| label.starts_with('u') && text.contains("Postgres"))?;
-            return Some(json!({"observations": [{"source": label, "content": text}]}).to_string());
-        }
-        if is_stage(body, "propose") {
-            return Some(json!({"operations": []}).to_string());
-        }
-        if !is_stage(body, "library") {
-            return None;
-        }
-        let lines = labeled_lines(body);
-        let evidence: Vec<String> = lines
-            .iter()
-            .filter(|(label, text)| label.starts_with('o') && text.contains("Postgres"))
-            .map(|(label, _)| label.clone())
-            .collect();
-        let operations: Vec<Value> = lines
-            .iter()
-            .filter(|(label, text)| label.starts_with('d') && text.contains("Redis"))
-            .map(|(label, _)| {
-                json!({"op": "mark_outdated", "document": label,
-                    "reason": "Sessions moved to Postgres", "evidence": evidence})
-            })
-            .collect();
-        Some(json!({"operations": operations}).to_string())
-    });
+    env.respond_with(mark_redis);
     (env, atlas)
 }
 
@@ -488,5 +493,34 @@ async fn a_changed_note_can_be_marked_again() {
     assert_eq!(
         again["status"], "proposed",
         "the lapsed mark does not hold back a mark of the new content: {again}"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_library_stage_resumes_at_the_next_dream() {
+    let home = tempfile::tempdir().expect("temp home");
+    let (env, atlas) = redis_note(home.path()).await;
+    env.respond_with(|body| {
+        if is_stage(body, "library") {
+            return Some("not an operation list".to_owned());
+        }
+        mark_redis(body)
+    });
+
+    env.say_to(&atlas, "Actually, sessions moved to Postgres.", "Noted.")
+        .await;
+    let failed = env.dream_of(&atlas).await;
+    assert_eq!(failed["status"], "failed", "{failed}");
+
+    env.respond_with(mark_redis);
+    let resumed = env.dream_of(&atlas).await;
+    assert_eq!(
+        resumed["status"], "completed",
+        "the Library stage still has Observations to read: {resumed}"
+    );
+    let marked = sessions_mark(&env, &atlas, &resumed).await;
+    assert_eq!(
+        marked["status"], "applied",
+        "the Observations of the failed dream reach the Library: {marked}"
     );
 }

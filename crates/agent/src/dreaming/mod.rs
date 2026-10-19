@@ -127,7 +127,10 @@ impl Dreamer {
         let checkpoint = runs::checkpoint(&self.pool, scope).await?;
         let latest = latest(&self.pool, scope).await?;
         let runtime = self.background.runtime().await;
+        let library_behind = scope.project().is_some()
+            && latest.observation_sequence > runs::library_sequence(&self.pool, scope).await?;
         if !latest.is_beyond(&checkpoint)
+            && !library_behind
             && !records::stale_regressions(&self.pool, scope, &runtime.model).await?
         {
             return Ok((
@@ -189,19 +192,14 @@ impl Dreamer {
                 .observation_sequence;
             let outcome = match consolidator.run(after).await? {
                 Consolidated::Done => (DreamStatus::Completed, None),
-                Consolidated::Bounded => (
-                    DreamStatus::Completed,
-                    Some(format!(
-                        "stopped at {} operations; the rest waits for the next dream",
-                        settings.max_operations
-                    )),
-                ),
+                Consolidated::Bounded => bounded(settings),
                 Consolidated::OverBudget => return Ok(over_budget()),
                 Consolidated::Deferred(reason) => return Ok((DreamStatus::Deferred, Some(reason))),
             };
             if let Some(project) = scope.project() {
                 let library = Library::new((*self.pool).clone(), self.home.clone(), None);
-                library::Housekeeper {
+                let spent = u64::try_from(runs::get(&self.pool, id).await?.tokens).unwrap_or(0);
+                let housekept = library::Housekeeper {
                     pool: &self.pool,
                     library: &library,
                     provider: &runtime.provider,
@@ -209,12 +207,17 @@ impl Dreamer {
                     dream_id: id,
                     scope,
                     project,
-                    after: checkpoint.observation_sequence,
                     recent_hours: settings.recent_document_hours,
                     max_operations: settings.max_operations,
+                    token_budget: settings.token_budget.saturating_sub(spent),
                 }
                 .run()
                 .await?;
+                match housekept {
+                    library::Housekept::Done => {}
+                    library::Housekept::Bounded => return Ok(bounded(settings)),
+                    library::Housekept::OverBudget => return Ok(over_budget()),
+                }
             }
             Ok(outcome)
         })
@@ -225,6 +228,16 @@ impl Dreamer {
         }
         outcome
     }
+}
+
+fn bounded(settings: &DreamingConfig) -> Outcome {
+    (
+        DreamStatus::Completed,
+        Some(format!(
+            "stopped at {} operations; the rest waits for the next dream",
+            settings.max_operations
+        )),
+    )
 }
 
 fn over_budget() -> Outcome {
