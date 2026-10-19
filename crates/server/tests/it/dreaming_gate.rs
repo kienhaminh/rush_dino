@@ -14,7 +14,8 @@
 //! - an undone retire applies again after one new run, or never again after two;
 //! - undoing an add that a merge consumed succeeds and leaves the merged claim in prompts.
 //!
-//! Writes `$CARGO_TARGET_TMPDIR/dreaming_gate.json` and `dreaming_undo.json`.
+//! Writes `$CARGO_TARGET_TMPDIR/dreaming_gate.json`, `dreaming_undo.json`,
+//! `dreaming_undo_merge.json`, `dreaming_reestablished.json` and `dreaming_undo_retire.json`.
 use reqwest::Method;
 use serde_json::{json, Value};
 
@@ -375,6 +376,11 @@ async fn undo_of_a_merged_add_is_refused_and_undo_of_the_merge_restores_its_inpu
         ],
         "{records:#?}"
     );
+    write_artifact(
+        "dreaming_undo_merge.json",
+        &json!({"refused": refused, "undone": undone, "journal": env.journal().await,
+            "records": records}),
+    );
 }
 
 #[tokio::test]
@@ -454,6 +460,10 @@ async fn a_claim_re_established_after_undo_takes_a_one_run_rephrase() {
         "The user's editor is Neovim with LazyVim and Telescope.",
     );
     assert_eq!(refined["status"], "applied", "{refined}");
+    write_artifact(
+        "dreaming_reestablished.json",
+        &json!({"journal": journal, "records": env.records().await}),
+    );
 }
 
 #[tokio::test]
@@ -516,6 +526,10 @@ async fn an_undone_retire_waits_for_two_root_runs_before_it_applies_again() {
         .await;
     env.dream().await;
     assert_eq!(env.records().await[0]["status"], "retired");
+    write_artifact(
+        "dreaming_undo_retire.json",
+        &json!({"journal": env.journal().await, "records": env.records().await}),
+    );
 }
 
 async fn undo(env: &DreamEnv, change: &Value) -> (reqwest::StatusCode, Value) {
