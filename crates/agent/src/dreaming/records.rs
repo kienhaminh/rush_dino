@@ -818,7 +818,8 @@ pub(crate) async fn expire(pool: &SqlitePool, scope: DreamScope, hours: u32) -> 
 }
 
 /// The newest undo, rejection or expiry of a change that wrote the claim key (subject,
-/// attribute, claim scope) in `scope`: its change id and when it was decided.
+/// attribute, claim scope) in `scope`: its change id and when it was decided. None once a
+/// later change of the key applied or was approved and stands.
 pub(crate) async fn rejection_of(
     pool: &SqlitePool,
     scope: DreamScope,
@@ -828,9 +829,10 @@ pub(crate) async fn rejection_of(
 ) -> Result<Option<(String, chrono::DateTime<Utc>)>> {
     let rows = sqlx::query(
         "SELECT c.id, COALESCE(c.undone_at, c.decided_at) AS at, r.subject, r.attribute, \
-         r.claim_scope FROM dream_changes c JOIN derived_records r ON r.id=c.record_id \
+         r.claim_scope, c.status, c.undone_at \
+         FROM dream_changes c JOIN derived_records r ON r.id=c.record_id \
          WHERE c.scope=?1 AND c.operation IN ('add','merge','split','rephrase') \
-         AND (c.status='rejected' OR c.undone_at IS NOT NULL)",
+         AND c.status IN ('rejected','applied','approved')",
     )
     .bind(scope.as_str())
     .fetch_all(pool)
@@ -840,6 +842,7 @@ pub(crate) async fn rejection_of(
     };
     let wanted = key(subject, attribute, claim_scope);
     let mut newest: Option<(String, chrono::DateTime<Utc>)> = None;
+    let mut standing: Option<chrono::DateTime<Utc>> = None;
     for row in rows {
         let found = key(
             &row.try_get::<String, _>("subject")?,
@@ -853,11 +856,18 @@ pub(crate) async fn rejection_of(
         else {
             continue;
         };
-        if found == wanted && newest.as_ref().is_none_or(|(_, newer)| at > *newer) {
+        if found != wanted {
+            continue;
+        }
+        let turned_down = row.try_get::<String, _>("status")? == "rejected"
+            || row.try_get::<Option<String>, _>("undone_at")?.is_some();
+        if !turned_down {
+            standing = standing.max(Some(at));
+        } else if newest.as_ref().is_none_or(|(_, newer)| at > *newer) {
             newest = Some((row.try_get("id")?, at));
         }
     }
-    Ok(newest)
+    Ok(newest.filter(|(_, at)| standing.is_none_or(|standing| standing < *at)))
 }
 
 /// Observations cited by operations dropped because rejection `change_id` blocked them.

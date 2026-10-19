@@ -374,6 +374,85 @@ async fn undo_of_a_merged_add_is_refused_and_undo_of_the_merge_restores_its_inpu
     );
 }
 
+#[tokio::test]
+async fn a_claim_re_established_after_undo_takes_a_one_run_rephrase() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |_| {}).await;
+    evaluate(&env);
+    model(&env, |body| {
+        let rephrase = |text: &str, evidence: Vec<String>| {
+            let record = labels(body, 'r', "Neovim");
+            record
+                .first()
+                .map(|record| {
+                    json!({"op": "rephrase", "record": record, "text": text,
+                    "evidence": evidence})
+                })
+                .into_iter()
+                .collect::<Vec<_>>()
+        };
+        let first = labels(body, 'o', "I use Neovim as my editor");
+        if !first.is_empty() {
+            return vec![
+                json!({"op": "add", "kind": "memory", "subject": "user", "attribute": "editor",
+                "scope": "project:alpha", "polarity": "positive", "conditions": "",
+                "text": "The user's editor is Neovim.", "qualifiers": ["Neovim"],
+                "evidence": first}),
+            ];
+        }
+        let telescope = labels(body, 'o', "Telescope");
+        if !telescope.is_empty() {
+            return rephrase(
+                "The user's editor is Neovim with LazyVim and Telescope.",
+                telescope,
+            );
+        }
+        let lazy = labels(body, 'o', "LazyVim");
+        if lazy.is_empty() {
+            return Vec::new();
+        }
+        rephrase("The user's editor is Neovim with LazyVim.", lazy)
+    });
+
+    env.say("Hello", "Hi.").await;
+    env.say("Actually, I use Neovim as my editor.", "Noted.")
+        .await;
+    env.dream().await;
+    env.say("Actually, I run Neovim with LazyVim.", "Noted.")
+        .await;
+    env.dream().await;
+    let journal = env.journal().await;
+    let rephrase = change_for(
+        &journal,
+        "rephrase",
+        "The user's editor is Neovim with LazyVim.",
+    );
+    let (status, undone) = undo(&env, rephrase).await;
+    assert!(status.is_success(), "{undone}");
+
+    // Two distinct root runs in one dream re-establish the claim, with nothing dropped.
+    env.say("Actually, LazyVim is my Neovim config.", "Noted.")
+        .await;
+    env.say("Actually, yes, LazyVim on Neovim.", "Noted.").await;
+    env.dream().await;
+    assert_eq!(
+        env.records().await[0]["text"],
+        "The user's editor is Neovim with LazyVim."
+    );
+
+    // The rejection is behind the claim now: one new run refines it.
+    env.say("Actually, I added Telescope to Neovim.", "Noted.")
+        .await;
+    env.dream().await;
+    let journal = env.journal().await;
+    let refined = change_for(
+        &journal,
+        "rephrase",
+        "The user's editor is Neovim with LazyVim and Telescope.",
+    );
+    assert_eq!(refined["status"], "applied", "{refined}");
+}
+
 async fn undo(env: &DreamEnv, change: &Value) -> (reqwest::StatusCode, Value) {
     let path = format!(
         "/api/dreams/journal/{}/undo",
