@@ -15,7 +15,8 @@
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/dreaming_project_guidance.json`,
 //! `dreaming_project_promotion_stated.json`, `dreaming_project_promotion_two.json`,
-//! `dreaming_project_promotion_same_dream.json`, `dreaming_project_isolated.json`,
+//! `dreaming_project_promotion_same_dream.json`, `dreaming_project_promotion_proposed_stated.json`,
+//! `dreaming_project_isolated.json`,
 //! `dreaming_project_raise_not_json.json` and `dreaming_project_hand_off.json`.
 use reqwest::Method;
 use serde_json::{json, Value};
@@ -231,15 +232,27 @@ const PREFERENCE: &str = "The user prefers concise replies.";
 /// follows the propose prompt: a claim already recorded gets its `add` again only when the
 /// prompt asks for one to cite new evidence.
 fn promote(env: &DreamEnv) {
-    promote_with(env, false);
+    promote_with(env, Adds::One);
 }
 
 /// `promote`, proposing one `add` per cited Observation, in the order the prompt lists them.
 fn promote_each(env: &DreamEnv) {
-    promote_with(env, true);
+    promote_with(env, Adds::Each);
 }
 
-fn promote_with(env: &DreamEnv, each: bool) {
+/// `promote`, proposing one `add` citing every Observation but the last, then one citing it.
+fn promote_last_apart(env: &DreamEnv) {
+    promote_with(env, Adds::LastApart);
+}
+
+#[derive(Clone, Copy)]
+enum Adds {
+    One,
+    Each,
+    LastApart,
+}
+
+fn promote_with(env: &DreamEnv, adds: Adds) {
     env.respond_with(move |body| {
         if is_stage(body, "extract") {
             let (label, text) = labeled_lines(body)
@@ -281,10 +294,17 @@ fn promote_with(env: &DreamEnv, each: bool) {
         };
         let operations: Vec<Value> = if cited.is_empty() || (recorded && !cites_again) {
             Vec::new()
-        } else if each {
-            cited.into_iter().map(|label| add(vec![label])).collect()
         } else {
-            vec![add(cited)]
+            match adds {
+                Adds::One => vec![add(cited)],
+                Adds::Each => cited.into_iter().map(|label| add(vec![label])).collect(),
+                Adds::LastApart if cited.len() > 1 => {
+                    let mut first = cited;
+                    let last = first.split_off(first.len() - 1);
+                    vec![add(first), add(last)]
+                }
+                Adds::LastApart => vec![add(cited)],
+            }
         };
         Some(json!({"operations": operations}).to_string())
     });
@@ -456,6 +476,40 @@ async fn stated_in_main_with_a_second_project_in_one_dream_applies() {
     assert_eq!(add["gate"], "auto", "{add}");
     write_artifact(
         "dreaming_project_promotion_same_dream.json",
+        &json!({"dream": stated, "record": record, "add": add}),
+    );
+}
+
+/// Failure scenario: one dream proposes a claim two Projects raised and then attaches Main's
+/// statement to it, and the claim still waits for approval.
+#[tokio::test]
+async fn proposed_and_stated_in_main_in_one_dream_applies() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |_| {}).await;
+    evaluate(&env);
+    promote_last_apart(&env);
+    for name in ["Atlas", "Borealis"] {
+        let project = env.create_project(name).await;
+        env.say_to(&project, "Summarize the report", "A long summary.")
+            .await;
+        env.say_to(&project, "Actually, keep replies concise.", "Sure.")
+            .await;
+        assert_eq!(env.dream_of(&project).await["status"], "completed");
+    }
+    env.say("Write the weekly note", "A long note.").await;
+    env.say("Actually, keep replies concise.", "Sure.").await;
+    let stated = env.dream().await;
+    assert_eq!(stated["status"], "completed", "{stated}");
+    let record = global_preference(&env).await;
+    let add = add_of(&env, &record).await;
+    assert_eq!(
+        record["status"], "active",
+        "stated in Main in the dream that proposes it, the claim applies: {record} {add}"
+    );
+    assert_eq!(add["status"], "applied", "{add}");
+    assert_eq!(add["gate"], "auto", "{add}");
+    write_artifact(
+        "dreaming_project_promotion_proposed_stated.json",
         &json!({"dream": stated, "record": record, "add": add}),
     );
 }

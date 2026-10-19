@@ -132,7 +132,8 @@ impl Consolidator<'_> {
     }
 
     /// Applies proposed global Memory `record` once the user states it in Main; a claim two
-    /// Projects raised then needs no approval. A proposal this batch settled is gated in place.
+    /// Projects raised then needs no approval. A proposal this batch made or settled is gated in
+    /// place.
     pub(super) async fn regate_memory(
         &self,
         record: &mut DerivedRecord,
@@ -143,12 +144,22 @@ impl Consolidator<'_> {
         if !origin.stated {
             return Ok(());
         }
-        let settled = plan.settled.iter_mut().find(|(change, _)| {
+        let is_add = |change: &DreamChange| {
             change.operation == "add" && change.record_id.as_deref() == Some(&record.id)
-        });
-        if let Some((settled, _)) = settled {
-            Self::gate_memory(settled, record, &record.text, &origin);
-            if settled.gate.as_deref() == Some("auto") {
+        };
+        let planned = plan
+            .settled
+            .iter_mut()
+            .map(|(change, _)| change)
+            .find(|change| is_add(change))
+            .or_else(|| {
+                plan.changes
+                    .iter_mut()
+                    .find(|change| is_add(change) && change.status == "proposed")
+            });
+        if let Some(planned) = planned {
+            Self::gate_memory(planned, record, &record.text, &origin);
+            if planned.gate.as_deref() == Some("auto") {
                 record.status = "active".to_owned();
             }
             return Ok(());
