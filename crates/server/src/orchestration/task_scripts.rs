@@ -463,7 +463,7 @@ impl OrchestrationService {
                 .call_task_router_prompt(task, &call, input.clone(), PLANNER)
                 .await
             {
-                Ok(response) => match plan_error(&response) {
+                Ok(response) => match plan_error(&response, &task["criteria"]) {
                     None => Ok(response),
                     // A malformed plan gets one repair turn before the Task needs attention.
                     Some(error) => {
@@ -504,7 +504,7 @@ impl OrchestrationService {
                 }
             }
         };
-        let decision: Value = serde_json::from_str(&response).map_err(encoding)?;
+        let decision = decision(&response, &task["criteria"]).map_err(encoding)?;
         let graph: WorkflowGraph =
             serde_json::from_value(decision["graph"].clone()).map_err(encoding)?;
         let selected = if let Some(policy) = policy {
@@ -553,9 +553,25 @@ impl OrchestrationService {
         Ok((selected, graph))
     }
 }
+/// The PM's decision, with the Task's criteria filled in where the PM left
+/// out the graph's or its final validator's; the server sets both from the
+/// Task and its Workflow after decoding.
+fn decision(response: &str, criteria: &Value) -> serde_json::Result<Value> {
+    let mut decision: Value = serde_json::from_str(response)?;
+    if let Some(graph) = decision["graph"].as_object_mut() {
+        graph.entry("criteria").or_insert_with(|| criteria.clone());
+        if let Some(validator) = graph.get_mut("validator").and_then(Value::as_object_mut) {
+            validator
+                .entry("criteria")
+                .or_insert_with(|| criteria.clone());
+        }
+    }
+    Ok(decision)
+}
+
 /// Why a PM reply cannot be decoded into a decision and graph, if it cannot.
-fn plan_error(response: &str) -> Option<String> {
-    let decision: Value = match serde_json::from_str(response) {
+fn plan_error(response: &str, criteria: &Value) -> Option<String> {
+    let decision = match decision(response, criteria) {
         Ok(decision) => decision,
         Err(error) => return Some(error.to_string()),
     };
@@ -571,19 +587,31 @@ fn encoding(error: serde_json::Error) -> AppError {
 
 #[cfg(test)]
 mod tests {
-    use super::plan_error;
+    use super::{decision, plan_error};
 
     #[test]
     fn a_broken_plan_names_what_to_repair() {
-        let cut = plan_error(r#"{"processId":null,"graph":{"objective":"x""#).unwrap();
+        let criteria = serde_json::json!(["done"]);
+        let cut = plan_error(r#"{"processId":null,"graph":{"objective":"x""#, &criteria).unwrap();
         assert!(cut.contains("EOF"), "{cut}");
         let incomplete = plan_error(
             r#"{"processId":null,"graph":{"schemaVersion":4,"objective":"x"},"reason":"r"}"#,
+            &criteria,
         )
         .unwrap();
         assert!(
             incomplete.starts_with("graph: missing field"),
             "{incomplete}"
         );
+    }
+
+    #[test]
+    fn criteria_the_server_sets_may_be_left_out() {
+        let criteria = serde_json::json!(["done"]);
+        let filled = decision(r#"{"graph":{"validator":{"source":"s"}}}"#, &criteria).unwrap();
+        assert_eq!(filled["graph"]["criteria"], criteria);
+        assert_eq!(filled["graph"]["validator"]["criteria"], criteria);
+        let kept = decision(r#"{"graph":{"criteria":["own"]}}"#, &criteria).unwrap();
+        assert_eq!(kept["graph"]["criteria"], serde_json::json!(["own"]));
     }
 }
