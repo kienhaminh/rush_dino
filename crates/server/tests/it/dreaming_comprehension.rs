@@ -463,6 +463,12 @@ async fn an_item_citing_two_episodes_is_written_without_the_held_out_one() {
         .unwrap()
         .iter()
         .filter(|request| request["questions"].get("faithful").is_some())
+        // Gather also checks each Observation against its own line; these check the item.
+        .filter(|request| {
+            request["state"]["text"]
+                .as_str()
+                .is_some_and(|text| text.starts_with("When "))
+        })
         .map(|request| request["state"]["sources"].clone())
         .collect();
     assert!(!checked.is_empty());

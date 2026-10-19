@@ -2,7 +2,8 @@
 //! tools and rejected approvals become system Observations. Jev picks the user's follow-ups
 //! that carry feedback; only those turns are read, with the turn they follow, by the runtime
 //! model, which extracts Observations. Provenance comes from who said each line, never from the
-//! model. Every append commits with the checkpoint it advances, so a dream that stops resumes
+//! model, and an Observation cited to the user's line keeps the user's provenance only when Jev
+//! finds that line says it. Every append commits with the checkpoint it advances, so a dream that stops resumes
 //! without duplicates.
 use rushdino_common::{
     jev::JevClient,
@@ -27,6 +28,8 @@ use crate::{
 
 /// Jev's chance at or above which a follow-up is read as feedback.
 const FEEDBACK_THRESHOLD: f64 = 0.5;
+/// Jev's chance at or above which the user's line says what the model cited it for.
+const ATTRIBUTION_THRESHOLD: f64 = 0.5;
 /// Messages read before a follow-up to find the turn it answers.
 const TURN_LIMIT: i64 = 40;
 /// Characters of one message shown to the model.
@@ -115,7 +118,10 @@ impl Gatherer<'_> {
                 Some(turn) => match self.judge(&turn).await {
                     Err(reason) => return Ok(Gathered::Deferred(reason)),
                     Ok(false) => (Vec::new(), 0),
-                    Ok(true) => self.extract(&turn).await?,
+                    Ok(true) => match self.extract(&turn).await? {
+                        Ok(extracted) => extracted,
+                        Err(reason) => return Ok(Gathered::Deferred(reason)),
+                    },
                 },
                 None => (Vec::new(), 0),
             };
@@ -207,8 +213,12 @@ impl Gatherer<'_> {
         }
     }
 
-    /// The runtime model's Observations of `turn`, and the tokens it spent.
-    async fn extract(&self, turn: &Turn) -> Result<(Vec<NewObservation>, u64)> {
+    /// The runtime model's Observations of `turn`, and the tokens it spent; `Err` says why
+    /// Jev could not check what the model attributed to the user.
+    async fn extract(
+        &self,
+        turn: &Turn,
+    ) -> Result<std::result::Result<(Vec<NewObservation>, u64), String>> {
         let lines = label(&turn.messages);
         let shown: Vec<String> = lines
             .iter()
@@ -237,35 +247,64 @@ impl Gatherer<'_> {
         };
         let response = traced::chat(self.provider, request, Purpose::Dreaming, None).await?;
         let tokens = tokens_of(&response, &shown);
-        let found = parse_extracted(&response.content)
-            .into_iter()
-            .enumerate()
-            .filter_map(|(index, item)| {
-                let line = lines.iter().find(|line| line.label == item.source)?;
-                let content: String = item
-                    .content
-                    .trim()
-                    .chars()
-                    .take(OBSERVATION_CHARS)
-                    .collect();
-                (!content.is_empty()).then(|| NewObservation {
-                    source_id: format!("dream:{}:{index}", turn.follow_up.id),
-                    project_id: None,
-                    provenance: line.provenance,
-                    kind: line.kind,
-                    signal: None,
-                    content,
-                    evidence: Evidence {
-                        conversation_id: Some(turn.follow_up.conversation_id.clone()),
-                        message_id: Some(turn.reply.id.clone()),
-                        user_message_id: Some(turn.follow_up.id.clone()),
-                        third_party_quotes: line.quote.iter().cloned().collect(),
-                        ..Evidence::default()
-                    },
-                })
-            })
-            .collect();
-        Ok((found, tokens))
+        let mut found = Vec::new();
+        for (index, item) in parse_extracted(&response.content).into_iter().enumerate() {
+            let Some(line) = lines.iter().find(|line| line.label == item.source) else {
+                continue;
+            };
+            let content: String = item
+                .content
+                .trim()
+                .chars()
+                .take(OBSERVATION_CHARS)
+                .collect();
+            if content.is_empty() {
+                continue;
+            }
+            let provenance = match self.attributed(&content, line).await {
+                Ok(provenance) => provenance,
+                Err(reason) => return Ok(Err(reason)),
+            };
+            found.push(NewObservation {
+                source_id: format!("dream:{}:{index}", turn.follow_up.id),
+                project_id: None,
+                provenance,
+                kind: line.kind,
+                signal: None,
+                content,
+                evidence: Evidence {
+                    conversation_id: Some(turn.follow_up.conversation_id.clone()),
+                    message_id: Some(turn.reply.id.clone()),
+                    user_message_id: Some(turn.follow_up.id.clone()),
+                    third_party_quotes: line.quote.iter().cloned().collect(),
+                    ..Evidence::default()
+                },
+            });
+        }
+        Ok(Ok((found, tokens)))
+    }
+
+    /// The provenance of `content` cited to `line`: the user's only when Jev finds the user's
+    /// line says it, so text the model took from elsewhere never passes as the user's.
+    async fn attributed(
+        &self,
+        content: &str,
+        line: &Line,
+    ) -> std::result::Result<Provenance, String> {
+        if line.provenance != Provenance::User {
+            return Ok(line.provenance);
+        }
+        let Some(jev) = self.jev else {
+            return Err("no evaluator is configured to check what the user said".to_owned());
+        };
+        match jev
+            .faithful_chance(content, std::slice::from_ref(&line.text))
+            .await
+        {
+            Ok(chance) if chance >= ATTRIBUTION_THRESHOLD => Ok(Provenance::User),
+            Ok(_) => Ok(Provenance::ThirdParty),
+            Err(error) => Err(format!("evaluation is unavailable: {error}")),
+        }
     }
 }
 

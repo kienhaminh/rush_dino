@@ -107,7 +107,9 @@ an Observation carries the provenance of the turn it came from: the user (in
 any channel, including allowed groups), a system signal (Verifier, failed tool,
 rejected approval), an agent's own output, or third-party content (tool output,
 web pages, documents, other group members). Third-party text quoted inside a
-user message stays third-party. An answer Main gives from Memory inherits the
+user message stays third-party. An Observation a dream attributes to the user's
+own words keeps the user's provenance only when Jev finds those words say it;
+otherwise it is third-party. An answer Main gives from Memory inherits the
 provenance of the sources it cites. Only user and system provenance may support
 Guidance; third-party content may support facts, never instructions.
 
