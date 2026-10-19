@@ -2,7 +2,10 @@
 //! Guidance. A dream reads what changed in its scope since its checkpoint and stops on the kill
 //! switch; every write is transactional with its checkpoint, so a stopped or interrupted dream
 //! resumes without duplicate effects.
+mod checks;
+mod consolidate;
 mod gather;
+pub mod records;
 pub mod runs;
 pub mod schedule;
 
@@ -18,6 +21,7 @@ use crate::{
     safety::{self, KillSwitch},
     tracing::{scope, Purpose, SpanKind, SpanStart, TraceContext, TraceStore},
 };
+use consolidate::{Consolidated, Consolidator};
 use gather::{Gathered, Gatherer};
 pub use runs::{Checkpoint, DreamRun, DreamScope, DreamStatus, DreamTrigger};
 
@@ -117,36 +121,53 @@ impl Dreamer {
             scope,
             token_budget: settings.token_budget,
         };
-        let gathered = scope::within(Some(&trace), gatherer.run(checkpoint)).await;
-        match &gathered {
+        let outcome: Result<Outcome> = scope::within(Some(&trace), async {
+            match gatherer.run(checkpoint).await? {
+                Gathered::Deferred(reason) => return Ok((DreamStatus::Deferred, Some(reason))),
+                Gathered::OverBudget => return Ok(over_budget()),
+                Gathered::Done => {}
+            }
+            let spent = u64::try_from(runs::get(&self.pool, id).await?.tokens).unwrap_or(0);
+            let consolidator = Consolidator {
+                pool: &self.pool,
+                jev: self.jev.as_deref(),
+                provider: &runtime.provider,
+                model: &runtime.model,
+                dream_id: id,
+                scope,
+                max_operations: settings.max_operations,
+                token_budget: settings.token_budget.saturating_sub(spent),
+            };
+            let after = runs::checkpoint(&self.pool, scope)
+                .await?
+                .observation_sequence;
+            Ok(match consolidator.run(after).await? {
+                Consolidated::Done => (DreamStatus::Completed, None),
+                Consolidated::Bounded => (
+                    DreamStatus::Completed,
+                    Some(format!(
+                        "stopped at {} operations; the rest waits for the next dream",
+                        settings.max_operations
+                    )),
+                ),
+                Consolidated::OverBudget => over_budget(),
+                Consolidated::Deferred(reason) => (DreamStatus::Deferred, Some(reason)),
+            })
+        })
+        .await;
+        match &outcome {
             Ok(_) => trace.finish_ok(None),
             Err(error) => trace.finish_error(Some(&error.to_string())),
         }
-        Ok(match gathered? {
-            Gathered::Deferred(reason) => (DreamStatus::Deferred, Some(reason)),
-            Gathered::OverBudget => (
-                DreamStatus::Completed,
-                Some("stopped at the token budget; the rest waits for the next dream".to_owned()),
-            ),
-            Gathered::Done => {
-                // Consolidating the scope's Observations is the next stage; until it reads
-                // them, the dream has seen every one.
-                let consolidated = latest_observation(&self.pool, scope).await?;
-                let mut tx = self.pool.begin().await?;
-                runs::advance(
-                    &mut tx,
-                    scope,
-                    Checkpoint {
-                        observation_sequence: consolidated,
-                        ..Checkpoint::default()
-                    },
-                )
-                .await?;
-                tx.commit().await?;
-                (DreamStatus::Completed, None)
-            }
-        })
+        outcome
     }
+}
+
+fn over_budget() -> Outcome {
+    (
+        DreamStatus::Completed,
+        Some("stopped at the token budget; the rest waits for the next dream".to_owned()),
+    )
 }
 
 impl Checkpoint {

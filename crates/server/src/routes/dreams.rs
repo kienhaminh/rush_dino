@@ -79,3 +79,65 @@ pub async fn observations(
         .await?;
     Ok(Json(json!({"observations": observations})))
 }
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ApproveRequest {
+    /// The record version the operator saw; approval refuses when it moved on.
+    expected_version: Option<i64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RejectRequest {
+    reason: String,
+}
+
+/// A scope's journal of dream changes, newest first.
+pub async fn journal(
+    State(state): State<AppState>,
+    principal: Option<Extension<AuthenticatedOperator>>,
+    Query(query): Query<ListQuery>,
+) -> std::result::Result<Json<Value>, PilotApiError> {
+    state.orchestration.owner(principal)?;
+    let scope = DreamScope::parse(query.scope.as_deref().unwrap_or("global"))?;
+    let limit = query.limit.unwrap_or(100).clamp(1, 500);
+    let changes = dreaming::records::journal(state.pool().as_ref(), scope, limit).await?;
+    Ok(Json(json!({"changes": changes})))
+}
+
+/// A scope's derived Memory records and Guidance items, oldest first.
+pub async fn records(
+    State(state): State<AppState>,
+    principal: Option<Extension<AuthenticatedOperator>>,
+    Query(query): Query<ListQuery>,
+) -> std::result::Result<Json<Value>, PilotApiError> {
+    state.orchestration.owner(principal)?;
+    let scope = DreamScope::parse(query.scope.as_deref().unwrap_or("global"))?;
+    let records = dreaming::records::list(state.pool().as_ref(), scope).await?;
+    Ok(Json(json!({"records": records})))
+}
+
+pub async fn approve(
+    State(state): State<AppState>,
+    principal: Option<Extension<AuthenticatedOperator>>,
+    Path(id): Path<String>,
+    Json(request): Json<ApproveRequest>,
+) -> std::result::Result<Json<dreaming::records::DreamChange>, PilotApiError> {
+    state.orchestration.owner(principal)?;
+    Ok(Json(
+        dreaming::records::approve(state.pool().as_ref(), &id, request.expected_version).await?,
+    ))
+}
+
+pub async fn reject(
+    State(state): State<AppState>,
+    principal: Option<Extension<AuthenticatedOperator>>,
+    Path(id): Path<String>,
+    Json(request): Json<RejectRequest>,
+) -> std::result::Result<Json<dreaming::records::DreamChange>, PilotApiError> {
+    state.orchestration.owner(principal)?;
+    Ok(Json(
+        dreaming::records::reject(state.pool().as_ref(), &id, &request.reason).await?,
+    ))
+}

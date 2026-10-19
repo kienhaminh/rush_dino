@@ -10,7 +10,7 @@ use rushdino_common::{
     Result,
 };
 use rushdino_providers::{
-    types::{ChatRequest, ThinkingLevel},
+    types::{ChatRequest, ChatResponse, ThinkingLevel},
     Provider,
 };
 use serde::Deserialize;
@@ -235,12 +235,8 @@ impl Gatherer<'_> {
             prompt_cache_key: None,
             system_layers: None,
         };
-        let prompt_chars: usize = shown.iter().map(String::len).sum();
         let response = traced::chat(self.provider, request, Purpose::Dreaming, None).await?;
-        let tokens = response.usage.as_ref().map_or_else(
-            || ((prompt_chars + response.content.len()) / 4) as u64,
-            |usage| u64::from(usage.total_tokens),
-        );
+        let tokens = tokens_of(&response, &shown);
         let found = parse_extracted(&response.content)
             .into_iter()
             .enumerate()
@@ -360,6 +356,16 @@ pub(crate) fn user_speaker(content: &str) -> Speaker {
             quotes: Vec::new(),
         }
     }
+}
+
+/// Tokens `response` spent: the provider's count, else an estimate from the prompt lines and
+/// the reply.
+pub(super) fn tokens_of(response: &ChatResponse, prompt: &[String]) -> u64 {
+    let chars: usize = prompt.iter().map(String::len).sum::<usize>() + response.content.len();
+    response
+        .usage
+        .as_ref()
+        .map_or((chars / 4) as u64, |usage| u64::from(usage.total_tokens))
 }
 
 fn label(messages: &[Logged]) -> Vec<Line> {

@@ -50,16 +50,6 @@ impl Jev {
     ) {
         *self.answer.lock().unwrap() = Some(Arc::new(answer));
     }
-
-    /// How many requests asked `question`.
-    pub fn asked(&self, question: &str) -> usize {
-        self.requests
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|request| request["questions"][question].is_object())
-            .count()
-    }
 }
 
 async fn jev(State(jev): State<Jev>, Json(request): Json<Value>) -> Response {
@@ -222,6 +212,34 @@ impl DreamEnv {
             .as_array()
             .cloned()
             .unwrap_or_else(|| panic!("observations of {dream}"))
+    }
+
+    /// The scope's journal of dream changes, newest first.
+    pub async fn journal(&self) -> Value {
+        self.api().get("/api/dreams/journal?scope=global").await
+    }
+
+    /// The scope's derived records.
+    pub async fn records(&self) -> Vec<Value> {
+        self.api().get("/api/dreams/records?scope=global").await["records"]
+            .as_array()
+            .cloned()
+            .expect("records")
+    }
+
+    /// Approves `change` against the version it was proposed on; returns the change.
+    pub async fn approve(&self, change: &Value) -> Value {
+        let id = change["id"].as_str().expect("change id");
+        let (status, approved) = self
+            .api()
+            .call(
+                Method::POST,
+                &format!("/api/dreams/journal/{id}/approve"),
+                Some(json!({"expectedVersion": change["baseVersion"]})),
+            )
+            .await;
+        assert!(status.is_success(), "{approved}");
+        approved
     }
 
     /// Starts a Main run on `message` and answers each question it asks with `decision`,

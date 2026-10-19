@@ -164,6 +164,23 @@ pub(crate) async fn count(
     Ok(())
 }
 
+/// Adds a batch's operations and tokens to the dream's counters, in the transaction that wrote
+/// them.
+pub(crate) async fn count_operations(
+    tx: &mut Transaction<'_, Sqlite>,
+    id: &str,
+    operations: i64,
+    tokens: i64,
+) -> Result<()> {
+    sqlx::query("UPDATE dream_runs SET operations=operations+?2, tokens=tokens+?3 WHERE id=?1")
+        .bind(id)
+        .bind(operations)
+        .bind(tokens)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
 /// Marks dreams left running by a stopped server as interrupted; their checkpoints hold.
 pub async fn interrupt_stale(pool: &SqlitePool) -> Result<()> {
     sqlx::query(

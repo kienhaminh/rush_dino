@@ -303,6 +303,18 @@ api_routes! {
         GET routes::dreams::list => "List a scope's dreams, newest first",
         POST routes::dreams::start => "Start a dream of a scope (operator trigger)",
     }
+    "/api/dreams/journal" {
+        GET routes::dreams::journal => "List a scope's journal of dream changes, newest first",
+    }
+    "/api/dreams/journal/:id/approve" {
+        POST routes::dreams::approve => "Approve a dream proposal against the record version it was proposed on",
+    }
+    "/api/dreams/journal/:id/reject" {
+        POST routes::dreams::reject => "Reject a dream proposal as wrong, unclear or not now",
+    }
+    "/api/dreams/records" {
+        GET routes::dreams::records => "List a scope's derived Memory records and Guidance items",
+    }
     "/api/dreams/:id" {
         GET routes::dreams::get => "Read one dream",
     }

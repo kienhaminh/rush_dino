@@ -175,6 +175,21 @@ impl ObservationStore {
         .collect()
     }
 
+    /// The records with `ids`, oldest first.
+    pub async fn by_ids(&self, ids: &[String]) -> Result<Vec<Observation>> {
+        let ids = serde_json::to_string(ids).unwrap_or_else(|_| "[]".to_owned());
+        sqlx::query(&format!(
+            "SELECT {COLUMNS} FROM observations \
+             WHERE id IN (SELECT value FROM json_each(?1)) ORDER BY sequence"
+        ))
+        .bind(ids)
+        .fetch_all(self.pool.as_ref())
+        .await?
+        .iter()
+        .map(map_row)
+        .collect()
+    }
+
     /// Records of one scope appended after `after_sequence`, oldest first.
     pub async fn list_since(
         &self,
