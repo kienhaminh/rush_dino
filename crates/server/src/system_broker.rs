@@ -99,6 +99,15 @@ impl SystemBroker for LocalSystemBroker {
         }
         Ok(())
     }
+    async fn withdraw_user_input(&self, request_id: &str) -> Result<()> {
+        if self.input_request_gate.has_pending(request_id).await {
+            let _ = self
+                .input_request_gate
+                .resolve(request_id, InputRequestResult::cancelled())
+                .await;
+        }
+        Ok(())
+    }
     async fn inspect_workflow(&self, workflow_id: &str) -> Result<serde_json::Value> {
         self.work
             .as_ref()

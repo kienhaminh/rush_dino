@@ -256,6 +256,11 @@ pub trait SystemBroker: Send + Sync {
     async fn discard_run_decisions(&self, _run_id: &str) -> Result<()> {
         Ok(())
     }
+    /// Withdraws input request `request_id` whose asker stopped waiting; nothing when it is no
+    /// longer pending.
+    async fn withdraw_user_input(&self, _request_id: &str) -> Result<()> {
+        Ok(())
+    }
     /// Execute a Workflow command through the orchestration authority.
     ///
     /// The default keeps broker mocks and non-server embeddings source

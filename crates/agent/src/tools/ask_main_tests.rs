@@ -16,3 +16,117 @@ fn the_longest_question_an_agent_may_ask_can_be_put_to_the_user() {
         "the card shows the whole question"
     );
 }
+
+/// Leaves the first question waiting forever and answers every later one with `fish`; records
+/// the requests it was told to withdraw.
+#[derive(Default)]
+struct Broker {
+    asked: std::sync::Mutex<usize>,
+    withdrawn: std::sync::Mutex<Vec<String>>,
+    requests: std::sync::Mutex<Vec<String>>,
+}
+
+#[async_trait::async_trait]
+impl crate::system_broker::SystemBroker for Broker {
+    async fn execute_shell(
+        &self,
+        _request: crate::system_broker::ShellExecRequest,
+    ) -> rushdino_common::Result<crate::system_broker::ShellExecResult> {
+        unreachable!("ask_main runs no shell")
+    }
+
+    async fn request_user_input(
+        &self,
+        request: crate::system_broker::InputRequest,
+    ) -> rushdino_common::Result<crate::system_broker::InputRequestResult> {
+        self.requests.lock().unwrap().push(request.request_id);
+        let first = {
+            let mut asked = self.asked.lock().unwrap();
+            *asked += 1;
+            *asked == 1
+        };
+        if first {
+            std::future::pending::<()>().await;
+        }
+        Ok(crate::system_broker::InputRequestResult {
+            status: crate::system_broker::InputRequestStatus::Submitted,
+            values: Some(serde_json::json!({"answer": "fish"})),
+        })
+    }
+
+    async fn withdraw_user_input(&self, request_id: &str) -> rushdino_common::Result<()> {
+        self.withdrawn.lock().unwrap().push(request_id.to_owned());
+        Ok(())
+    }
+}
+
+fn scout() -> crate::tools::bash::ToolExecutionContext {
+    crate::tools::bash::ToolExecutionContext {
+        actor_id: "scout".to_owned(),
+        session_id: Some("session".to_owned()),
+        conversation_id: Some("conversation".to_owned()),
+        run_id: Some("run".to_owned()),
+        delegation_depth: 1,
+        workspace_override: None,
+        root_run_id: None,
+        root_chat: None,
+        parent_context: None,
+        ws_event_tx: None,
+    }
+}
+
+async fn eventually(what: &str, check: impl Fn() -> bool) {
+    for _ in 0..200 {
+        if check() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("timed out waiting for {what}");
+}
+
+#[tokio::test]
+async fn a_question_whose_waiting_call_is_dropped_can_reach_the_user_again() {
+    use crate::tool_registry::Tool;
+
+    let home = tempfile::tempdir().expect("temp home");
+    let pool = rushdino_common::db::init_pool(&home.path().join("data.db"))
+        .await
+        .expect("pool");
+    rushdino_common::db::run_migrations(&pool)
+        .await
+        .expect("migrations");
+    let broker = std::sync::Arc::new(Broker::default());
+    let tool = std::sync::Arc::new(super::AskMainTool::new(
+        std::sync::Arc::new(pool),
+        None,
+        broker.clone(),
+    ));
+    let question = serde_json::json!({"question": "Which shell does the user use?"});
+
+    // The kill switch drops the delegation while the question waits for the user.
+    let waiting = tokio::spawn({
+        let tool = tool.clone();
+        let question = question.clone();
+        crate::tools::bash::with_tool_execution_context(scout(), async move {
+            tool.execute(question).await
+        })
+    });
+    eventually("the question to reach the user", || {
+        *broker.asked.lock().unwrap() == 1
+    })
+    .await;
+    waiting.abort();
+    let _ = waiting.await;
+    eventually("the waiting card to be withdrawn", || {
+        *broker.withdrawn.lock().unwrap() == broker.requests.lock().unwrap()[..1]
+    })
+    .await;
+
+    let again = crate::tools::bash::with_tool_execution_context(scout(), tool.execute(question))
+        .await
+        .expect("ask_main");
+    let again: serde_json::Value = serde_json::from_str(&again).expect("JSON");
+    assert_eq!(again["askedUser"], true, "{again}");
+    assert_eq!(again["answer"], "fish", "{again}");
+}

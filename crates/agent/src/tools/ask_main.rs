@@ -183,7 +183,16 @@ impl AskMainTool {
             },
             created_at: Utc::now().to_rfc3339(),
         };
-        let result = match self.broker.request_user_input(request).await {
+        let mut pending = Pending {
+            questions: self.questions.clone(),
+            broker: self.broker.clone(),
+            id: id.clone(),
+            request_id: request_id.clone(),
+            waiting: true,
+        };
+        let asked = self.broker.request_user_input(request).await;
+        pending.waiting = false;
+        let result = match asked {
             Ok(result) => result,
             Err(error) => {
                 self.questions.withdraw(&id).await?;
@@ -223,6 +232,39 @@ impl AskMainTool {
                 )
             }
         }
+    }
+}
+
+/// An escalated question waiting for the user. Dropped while it waits, as when the kill switch
+/// drops the asking delegation, it withdraws the question and its card, so the question
+/// can be asked again and later questions reach dreams.
+struct Pending {
+    questions: MainQuestions,
+    broker: SharedSystemBroker,
+    id: String,
+    request_id: String,
+    waiting: bool,
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        if !self.waiting {
+            return;
+        }
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let (questions, broker) = (self.questions.clone(), self.broker.clone());
+        let id = std::mem::take(&mut self.id);
+        let request_id = std::mem::take(&mut self.request_id);
+        runtime.spawn(async move {
+            if let Err(error) = questions.withdraw(&id).await {
+                tracing::warn!(%error, "a dropped question to Main not withdrawn");
+            }
+            if let Err(error) = broker.withdraw_user_input(&request_id).await {
+                tracing::warn!(%error, "a dropped question's card not withdrawn");
+            }
+        });
     }
 }
 
