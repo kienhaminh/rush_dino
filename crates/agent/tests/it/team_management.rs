@@ -358,7 +358,10 @@ async fn model_tiers_are_set_validated_and_reported_through_the_team_tools() {
         let got = call(json!({"action":"get","name":"tier-rex"}))
             .await
             .unwrap();
-        assert_eq!(got["model_choice"]["model"], "gpt-6-astra");
+        assert_eq!(
+            got["model_choice"]["model"], "gpt-6-sol",
+            "deep is capped at the caller's gpt-6-sol"
+        );
         assert_eq!(got["model_choice"]["source"], "tier");
 
         let updated = call(json!({"action":"update","name":"tier-rex","model_tier":"fast"}))

@@ -13,7 +13,8 @@
 //! - only one of the two chat entry points (the HTTP run the CLI and API use, the WebSocket the app
 //!   chats over) routes;
 //! - the routing question carries more than the message, or is not a choice question;
-//! - a Workflow node asks Jev in manual mode and runs a costlier model than the one pinned.
+//! - a Workflow node asks Jev in manual mode, or in auto mode runs a costlier model than the one
+//!   its Workflow was made with.
 //!
 //! Writes `model_routing.json` to `$CARGO_TARGET_TMPDIR`.
 use std::{
@@ -104,6 +105,10 @@ struct Instance {
 }
 
 async fn start(auto: bool, with_key: bool) -> Instance {
+    start_on(auto, with_key, DEFAULT_MODEL).await
+}
+
+async fn start_on(auto: bool, with_key: bool, default_model: &str) -> Instance {
     let home = tempfile::tempdir().expect("temp home");
     let (llm, llm_server) = serve_llm().await;
     let routed = Routed::default();
@@ -121,7 +126,7 @@ async fn start(auto: bool, with_key: bool) -> Instance {
         name: "recorded".to_owned(),
         provider_kind: Provider::OpenAI,
         auth_method: AuthMethod::ApiKey,
-        default_model: DEFAULT_MODEL.to_owned(),
+        default_model: default_model.to_owned(),
         base_url: Some(format!("{}/v1", llm_server.base)),
     }];
     config.security.hmac_auth_enabled = true;
@@ -407,6 +412,15 @@ async fn jev_picks_the_model_and_effort_of_each_message_in_auto_mode() {
     assert!(keyless.routed.lock().unwrap().is_empty());
     outcomes.push(json!({"message": "no TypeSafe key", "model": model, "fallback": true}));
     keyless.server.kill().await;
+
+    let capped = start_on(true, true, "gpt-6-luna").await;
+    let node_model = run_node(&capped, "deep-please capped node").await;
+    assert_eq!(
+        node_model, "gpt-6-luna",
+        "a Workflow node rose above its pinned model"
+    );
+    outcomes.push(json!({"workflowNodeUnderLuna": node_model}));
+    capped.server.kill().await;
 
     write_artifact("model_routing.json", &json!({"outcomes": outcomes}));
 }

@@ -122,7 +122,10 @@ impl BackgroundModels {
             None
         };
         let (model, effort) = match routed {
-            Some((tier, effort)) => (provider.resolve_tier(tier).model, Some(effort)),
+            Some((tier, effort)) => {
+                let tier = provider.cap_tier(tier, provider.model());
+                (provider.resolve_tier(tier).model, Some(effort))
+            }
             None => (provider.model().to_owned(), None),
         };
         BackgroundChoice {
