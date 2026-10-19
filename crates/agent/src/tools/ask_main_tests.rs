@@ -35,10 +35,13 @@ fn the_question_card_title_says_what_was_asked() {
     assert!(long.title.ends_with('\u{2026}'), "{}", long.title);
 }
 
-/// Leaves the first question waiting forever and answers every later one with `fish`; records
-/// the requests it was told to withdraw.
+/// Leaves the first question waiting forever, or with `cancel_first` reports it cancelled and
+/// notifies `cancelled`; answers every later one with `fish`; records the requests it was told
+/// to withdraw.
 #[derive(Default)]
 struct Broker {
+    cancel_first: bool,
+    cancelled: tokio::sync::Notify,
     asked: std::sync::Mutex<usize>,
     withdrawn: std::sync::Mutex<Vec<String>>,
     requests: std::sync::Mutex<Vec<String>>,
@@ -63,6 +66,13 @@ impl crate::system_broker::SystemBroker for Broker {
             *asked += 1;
             *asked == 1
         };
+        if first && self.cancel_first {
+            self.cancelled.notify_one();
+            return Ok(crate::system_broker::InputRequestResult {
+                status: crate::system_broker::InputRequestStatus::Cancelled,
+                values: None,
+            });
+        }
         if first {
             std::future::pending::<()>().await;
         }
@@ -137,6 +147,52 @@ async fn a_question_whose_waiting_call_is_dropped_can_reach_the_user_again() {
     waiting.abort();
     let _ = waiting.await;
     eventually("the waiting card to be withdrawn", || {
+        *broker.withdrawn.lock().unwrap() == broker.requests.lock().unwrap()[..1]
+    })
+    .await;
+
+    let again = crate::tools::bash::with_tool_execution_context(scout(), tool.execute(question))
+        .await
+        .expect("ask_main");
+    let again: serde_json::Value = serde_json::from_str(&again).expect("JSON");
+    assert_eq!(again["askedUser"], true, "{again}");
+    assert_eq!(again["answer"], "fish", "{again}");
+}
+
+#[tokio::test]
+async fn a_question_dropped_while_its_cancelled_card_is_recorded_can_reach_the_user_again() {
+    use crate::tool_registry::Tool;
+
+    let home = tempfile::tempdir().expect("temp home");
+    let pool = rushdino_common::db::init_pool(&home.path().join("data.db"))
+        .await
+        .expect("pool");
+    rushdino_common::db::run_migrations(&pool)
+        .await
+        .expect("migrations");
+    let broker = std::sync::Arc::new(Broker {
+        cancel_first: true,
+        ..Broker::default()
+    });
+    let tool = std::sync::Arc::new(super::AskMainTool::new(
+        std::sync::Arc::new(pool),
+        None,
+        broker.clone(),
+    ));
+    let question = serde_json::json!({"question": "Which shell does the user use?"});
+
+    // Stopping the run cancels the card and drops the delegation while ask_main records it.
+    let asking = tokio::spawn({
+        let tool = tool.clone();
+        let question = question.clone();
+        crate::tools::bash::with_tool_execution_context(scout(), async move {
+            tool.execute(question).await
+        })
+    });
+    broker.cancelled.notified().await;
+    asking.abort();
+    let _ = asking.await;
+    eventually("the cancelled card to be withdrawn", || {
         *broker.withdrawn.lock().unwrap() == broker.requests.lock().unwrap()[..1]
     })
     .await;

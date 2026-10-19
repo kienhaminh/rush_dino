@@ -200,12 +200,11 @@ impl AskMainTool {
             request_id: request_id.clone(),
             waiting: true,
         };
-        let asked = self.broker.request_user_input(request).await;
-        pending.waiting = false;
-        let result = match asked {
+        let result = match self.broker.request_user_input(request).await {
             Ok(result) => result,
             Err(error) => {
                 self.questions.withdraw(&id).await?;
+                pending.waiting = false;
                 return Err(error);
             }
         };
@@ -218,7 +217,7 @@ impl AskMainTool {
                 other => other.to_string(),
             })
             .filter(|answer| !answer.is_empty());
-        match (result.status, answer) {
+        let outcome = match (result.status, answer) {
             (InputRequestStatus::Submitted, Some(answer)) => {
                 self.questions.resolve(&id, &answer, &request_id).await?;
                 Ok(
@@ -241,12 +240,14 @@ impl AskMainTool {
                     "sources": [], "note": "The user did not answer."}),
                 )
             }
-        }
+        };
+        pending.waiting = false;
+        outcome
     }
 }
 
-/// An escalated question waiting for the user. Dropped while it waits, as when the kill switch
-/// drops the asking delegation, it withdraws the question and its card, so the question
+/// An escalated question not yet answered, dismissed or withdrawn. Dropped before then, as when
+/// the kill switch drops the asking delegation, it withdraws the question and its card, so the question
 /// can be asked again and later questions reach dreams.
 struct Pending {
     questions: MainQuestions,
