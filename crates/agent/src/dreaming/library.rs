@@ -115,7 +115,23 @@ impl Housekeeper<'_> {
                 changes.push(change);
             }
         }
-        changes.retain(|change| !blocked(change, &decided));
+        let mut admitted = Vec::new();
+        for mut change in changes {
+            match self.blocked(&change, &decided).await? {
+                Blocked::No => {}
+                Blocked::Stands => continue,
+                Blocked::TurnedDown(rejection, roots) => {
+                    change.status = "dropped".to_owned();
+                    change.reason = Some(format!(
+                        "this change was turned down; it waits for support from two distinct \
+                         runs since (now {roots})"
+                    ));
+                    change.detail["blockedBy"] = Value::from(rejection);
+                }
+            }
+            admitted.push(change);
+        }
+        let mut changes = admitted;
         // The dream's bound covers what consolidation already wrote; drops do not count.
         let done = usize::try_from(runs::get(self.pool, self.dream_id).await?.operations)
             .unwrap_or(usize::MAX);
@@ -273,6 +289,41 @@ impl Housekeeper<'_> {
         })
     }
 
+    /// Whether `change` waits behind an earlier change of it: one that stands or waits, or a
+    /// turned-down one until cited Observations from two distinct root runs after it (counting
+    /// those of the changes it blocked since) support it. A turned-down link repair has no
+    /// Observations and stays turned down.
+    async fn blocked(&self, change: &DreamChange, decided: &[DreamChange]) -> Result<Blocked> {
+        if change.status == "dropped" {
+            return Ok(Blocked::No);
+        }
+        let earlier = same(change, decided);
+        if earlier.iter().any(|earlier| {
+            matches!(earlier.status.as_str(), "proposed" | "applied" | "approved")
+                || change.operation == "repair_link"
+        }) {
+            return Ok(Blocked::Stands);
+        }
+        let Some((rejection, at)) = earlier
+            .iter()
+            .filter_map(|earlier| Some((earlier.id.clone(), decided_at(earlier)?)))
+            .max_by_key(|(_, at)| *at)
+        else {
+            return Ok(Blocked::No);
+        };
+        let mut ids = change.evidence.clone();
+        ids.extend(records::blocked_evidence(self.pool, &rejection).await?);
+        let observations = ObservationStore::new(self.pool.clone())
+            .by_ids(&ids)
+            .await?;
+        let roots = super::consolidate::roots_after(self.pool, &observations, at).await?;
+        Ok(if roots >= 2 {
+            Blocked::No
+        } else {
+            Blocked::TurnedDown(rejection, roots)
+        })
+    }
+
     /// The scope's earlier housekeeping changes that were not dropped.
     async fn decided(&self) -> Result<Vec<DreamChange>> {
         Ok(records::journal(self.pool, self.scope, i64::MAX)
@@ -285,12 +336,18 @@ impl Housekeeper<'_> {
     }
 }
 
-/// Whether an earlier change of the same document and operation (and link, or destination)
-/// stands or waits, or was turned down and `change` cites no Observation it did not.
-fn blocked(change: &DreamChange, decided: &[DreamChange]) -> bool {
-    if change.status == "dropped" {
-        return false;
-    }
+/// Why a planned change is not written as planned.
+enum Blocked {
+    No,
+    /// An earlier change of it stands or waits, or a turned-down link repair.
+    Stands,
+    /// The newest undone, rejected or expired change of it, and the distinct root runs since
+    /// that support it.
+    TurnedDown(String, usize),
+}
+
+/// Earlier changes of the same document and operation (and link, or destination) as `change`.
+fn same<'a>(change: &DreamChange, decided: &'a [DreamChange]) -> Vec<&'a DreamChange> {
     let key = |change: &DreamChange| {
         (
             change.operation.clone(),
@@ -303,14 +360,16 @@ fn blocked(change: &DreamChange, decided: &[DreamChange]) -> bool {
     decided
         .iter()
         .filter(|earlier| key(earlier) == key(change))
-        .any(|earlier| {
-            matches!(earlier.status.as_str(), "proposed" | "applied" | "approved")
-                || change.operation == "repair_link"
-                || change
-                    .evidence
-                    .iter()
-                    .all(|id| earlier.evidence.contains(id))
-        })
+        .collect()
+}
+
+fn decided_at(change: &DreamChange) -> Option<chrono::DateTime<Utc>> {
+    change
+        .undone_at
+        .as_deref()
+        .or(change.decided_at.as_deref())
+        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+        .map(|at| at.with_timezone(&Utc))
 }
 
 fn one_line(text: &str, chars: usize) -> String {
