@@ -148,11 +148,10 @@ pub async fn assigns_named_teammates(eval: &Eval, tag: &str) -> Outcome {
                 })
         })
     });
-    let agents: Vec<Value> = workflows.iter().map(|w| w["agentIds"].clone()).collect();
-    let listed = agents.iter().any(|ids| {
-        let ids = ids.to_string();
-        ids.contains("\"stego\"") && ids.contains("\"parasaur\"")
-    });
+    let agents: Vec<Vec<String>> = workflows.iter().map(agent_ids).collect();
+    let listed = agents
+        .iter()
+        .any(|ids| ids.contains(&"stego".to_owned()) && ids.contains(&"parasaur".to_owned()));
     let news = job.read("bantin.md");
     let figures = mentions_number(&news, revenue)
         && mentions_number(&news, orders)
@@ -563,9 +562,7 @@ pub async fn answers_from_the_library(eval: &Eval, tag: &str) -> Outcome {
                 )
         })
     });
-    let writers = workflows
-        .iter()
-        .any(|w| w["agentIds"].as_array().is_some_and(|ids| !ids.is_empty()));
+    let writers = workflows.iter().any(|w| !agent_ids(w).is_empty());
     let answer = job.read("answer.md");
     let answered = mentions_number(&answer, returns);
     turn.outcome(
@@ -576,4 +573,12 @@ pub async fn answers_from_the_library(eval: &Eval, tag: &str) -> Outcome {
             answer.chars().take(200).collect::<String>()
         ),
     )
+}
+
+/// The teammates the Workflow's nodes name; the get response carries them per node.
+fn agent_ids(workflow: &Value) -> Vec<String> {
+    nodes(workflow)
+        .iter()
+        .filter_map(|node| node["agentId"].as_str().map(str::to_owned))
+        .collect()
 }

@@ -131,7 +131,7 @@ impl Job {
     }
 }
 
-/// Each Workflow's id, state and node ids, for a trial's detail.
+/// Each Workflow's id, state, reason, node ids and failed attempts, for a trial's detail.
 pub(super) fn summary(workflows: &[Value]) -> String {
     let each: Vec<String> = workflows
         .iter()
@@ -140,10 +140,32 @@ pub(super) fn summary(workflows: &[Value]) -> String {
                 .iter()
                 .filter_map(|n| n["id"].as_str().map(str::to_owned))
                 .collect();
+            // The failed attempts name the node and its error, so a failure can be diagnosed later.
+            let failed: Vec<String> = w["attempts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|a| a["status"] == "failed")
+                .map(|a| {
+                    let error: String = a["error"]
+                        .as_str()
+                        .unwrap_or("")
+                        .chars()
+                        .take(200)
+                        .collect();
+                    format!("{}: {error}", a["nodeId"].as_str().unwrap_or("?"))
+                })
+                .collect();
             format!(
-                "{} {} {nodes:?}",
+                "{} {} ({}) {nodes:?}{}",
                 w["workflowId"].as_str().unwrap_or("?"),
-                state(w)
+                state(w),
+                w["reason"].as_str().unwrap_or(""),
+                if failed.is_empty() {
+                    String::new()
+                } else {
+                    format!(" failed {failed:?}")
+                }
             )
         })
         .collect();

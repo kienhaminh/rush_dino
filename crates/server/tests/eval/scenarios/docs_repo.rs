@@ -652,8 +652,10 @@ fn endpoints(document: &str) -> Vec<(String, String)> {
     found
 }
 
-/// Endpoints `document` invents, and real ones it leaves out.
-fn api_problems(document: &str) -> Vec<String> {
+/// Endpoints `document` invents, and real ones it leaves out. A path the
+/// sources quote, such as the unmatched one in the router's tests, is an
+/// example the document may repeat.
+fn api_problems(document: &str, sources: &str) -> Vec<String> {
     let real: Vec<(String, String)> = ROUTES
         .iter()
         .map(|(m, p)| ((*m).to_owned(), shape(p)))
@@ -661,7 +663,8 @@ fn api_problems(document: &str) -> Vec<String> {
     let named = endpoints(document);
     let mut problems: Vec<String> = named
         .iter()
-        .filter(|e| !real.contains(e))
+        .filter(|(m, p)| !real.contains(&(m.clone(), p.clone())))
+        .filter(|(_, p)| !sources.contains(&format!("\"{p}\"")))
         .map(|(m, p)| format!("invented endpoint {m} {p}"))
         .collect();
     problems.extend(
@@ -1099,12 +1102,26 @@ pub async fn documents_an_api(eval: &Eval, tag: &str) -> Outcome {
     }
     let (turn, states) = through_a_workflow(eval, &case.request).await;
     let document = written(&shop.folder, "API.md");
-    let mut problems = document.as_deref().map(api_problems).unwrap_or_default();
+    let sources = python_sources(&shop.folder);
+    let mut problems = document
+        .as_deref()
+        .map(|document| api_problems(document, &sources))
+        .unwrap_or_default();
     if states.is_empty() {
         problems.push("no Workflow was created".to_owned());
     }
     let case = case.allowing(&shop, document.as_deref());
     case.grade(eval, vec![turn], document, problems).await
+}
+
+/// The text of every Python file under `folder`.
+fn python_sources(folder: &Path) -> String {
+    walkdir::WalkDir::new(folder)
+        .into_iter()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "py"))
+        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -2647,10 +2664,16 @@ mod tests {
         let (_dir, shop) = shop();
         let case = api_case(&shop, "Eval shop");
         grounded(&case);
-        assert_eq!(api_problems(&case.reference), Vec::<String>::new());
+        let sources = python_sources(&shop.folder);
+        assert_eq!(
+            api_problems(&case.reference, &sources),
+            Vec::<String>::new()
+        );
+        let example = format!("{}\n404 example: `GET /api/unknown`.\n", case.reference);
+        assert_eq!(api_problems(&example, &sources), Vec::<String>::new());
         let aliases = "`GET /api/products/:id`, `POST /api/orders/{order_id}/cancel`, `GET /api/customers/<id>`";
         assert_eq!(case.material.fabrications(aliases), Vec::<String>::new());
-        let broken = api_problems(&case.broken);
+        let broken = api_problems(&case.broken, &sources);
         assert!(broken.contains(&"invented endpoint PUT /api/products/{}".to_owned()));
         assert!(broken.contains(&"left out POST /api/orders".to_owned()));
     }

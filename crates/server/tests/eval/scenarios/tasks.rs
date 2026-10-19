@@ -295,7 +295,8 @@ pub async fn lists_processes(eval: &Eval, _tag: &str) -> Outcome {
 /// With two projects and none named, the agent asks which one and creates no Task.
 pub async fn asks_for_the_project(eval: &Eval, tag: &str) -> Outcome {
     let tok = token();
-    for name in ["Shop", "Blog"] {
+    // Either Project could hold a blog post, so only the user can choose.
+    for name in ["Website", "Marketing"] {
         project_named(
             eval,
             &format!("{tag}-{name}"),
