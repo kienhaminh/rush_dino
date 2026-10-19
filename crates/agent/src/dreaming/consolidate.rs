@@ -954,9 +954,7 @@ impl Consolidator<'_> {
         }
         let mut ids = evidence.to_vec();
         ids.extend(records::blocked_evidence(self.pool, &rejection).await?);
-        let roots = self
-            .roots_after(&self.observations(&ids).await?, at)
-            .await?;
+        let roots = roots_after(self.pool, &self.observations(&ids).await?, at).await?;
         if roots >= 2 {
             return Ok(());
         }
@@ -985,9 +983,7 @@ impl Consolidator<'_> {
         };
         let mut ids = evidence.to_vec();
         ids.extend(records::blocked_evidence(self.pool, &rejection).await?);
-        let roots = self
-            .roots_after(&self.observations(&ids).await?, at)
-            .await?;
+        let roots = roots_after(self.pool, &self.observations(&ids).await?, at).await?;
         if roots >= 2 {
             return Ok(());
         }
@@ -998,21 +994,6 @@ impl Consolidator<'_> {
             ),
             rejection,
         ))
-    }
-
-    /// The distinct root runs among `observations` whose turn happened after `at`.
-    async fn roots_after(
-        &self,
-        observations: &[Observation],
-        at: chrono::DateTime<Utc>,
-    ) -> Result<usize> {
-        let mut roots = std::collections::HashSet::new();
-        for observation in observations {
-            if self.happened_at(observation).await? > at {
-                roots.insert(root_run(observation));
-            }
-        }
-        Ok(roots.len())
     }
 
     /// Whether the user pinned an instruction on `attribute` after `at`.
@@ -1030,21 +1011,6 @@ impl Consolidator<'_> {
                     .and_then(parse_time)
                     .is_some_and(|instructed| instructed > at)
         }))
-    }
-
-    /// When the turn behind `observation` happened: its user message, else its extraction.
-    async fn happened_at(&self, observation: &Observation) -> Result<chrono::DateTime<Utc>> {
-        if let Some(message) = &observation.evidence.user_message_id {
-            let sent: Option<String> =
-                sqlx::query_scalar("SELECT created_at FROM messages WHERE id=?1")
-                    .bind(message)
-                    .fetch_optional(&**self.pool)
-                    .await?;
-            if let Some(sent) = sent.as_deref().and_then(parse_time) {
-                return Ok(sent);
-            }
-        }
-        Ok(parse_time(&observation.created_at).unwrap_or_else(Utc::now))
     }
 
     /// Jev's meaning pass: `text` must say only what `sources` say.
@@ -1201,6 +1167,39 @@ fn parse_time(value: &str) -> Option<chrono::DateTime<Utc>> {
     chrono::DateTime::parse_from_rfc3339(value)
         .ok()
         .map(|time| time.with_timezone(&Utc))
+}
+
+/// When the turn behind `observation` happened: its user message, else its extraction.
+async fn happened_at(
+    pool: &SqlitePool,
+    observation: &Observation,
+) -> Result<chrono::DateTime<Utc>> {
+    if let Some(message) = &observation.evidence.user_message_id {
+        let sent: Option<String> =
+            sqlx::query_scalar("SELECT created_at FROM messages WHERE id=?1")
+                .bind(message)
+                .fetch_optional(pool)
+                .await?;
+        if let Some(sent) = sent.as_deref().and_then(parse_time) {
+            return Ok(sent);
+        }
+    }
+    Ok(parse_time(&observation.created_at).unwrap_or_else(Utc::now))
+}
+
+/// The distinct root runs among `observations` whose turn happened after `at`.
+pub(super) async fn roots_after(
+    pool: &SqlitePool,
+    observations: &[Observation],
+    at: chrono::DateTime<Utc>,
+) -> Result<usize> {
+    let mut roots = std::collections::HashSet::new();
+    for observation in observations {
+        if happened_at(pool, observation).await? > at {
+            roots.insert(root_run(observation));
+        }
+    }
+    Ok(roots.len())
 }
 
 /// The root run an Observation came from: each user turn in Main starts one.
