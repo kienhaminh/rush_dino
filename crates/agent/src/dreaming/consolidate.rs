@@ -1134,8 +1134,11 @@ impl Consolidator<'_> {
         for (change, text) in &plan.settled {
             records::settle_waiting(&mut tx, change, text).await?;
         }
+        let mut regated = Vec::new();
         for change in &plan.regated {
-            records::regate(&mut tx, change).await?;
+            if records::regate(&mut tx, change).await? {
+                regated.push(change);
+            }
         }
         for (record, change, episode, applies) in &plan.cases {
             records::insert_case(&mut tx, record, change, episode, *applies, self.model, true)
@@ -1145,7 +1148,7 @@ impl Consolidator<'_> {
             .changes
             .iter()
             .chain(plan.settled.iter().map(|(change, _)| change))
-            .chain(plan.regated.iter())
+            .chain(regated)
             .filter(|change| change.status == "proposed");
         let mut approvals = 0;
         for change in gated {

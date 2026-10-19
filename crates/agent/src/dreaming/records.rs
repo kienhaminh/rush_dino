@@ -449,9 +449,9 @@ pub(crate) async fn pending_add(
 }
 
 /// Sets the gate of proposed change `change` anew, so commit applies it when the gate lets it
-/// through.
-pub(crate) async fn regate(tx: &mut Transaction<'_, Sqlite>, change: &DreamChange) -> Result<()> {
-    sqlx::query(
+/// through; `false` when the operator decided it meanwhile.
+pub(crate) async fn regate(tx: &mut Transaction<'_, Sqlite>, change: &DreamChange) -> Result<bool> {
+    let regated = sqlx::query(
         "UPDATE dream_changes SET gate=?2, gate_reason=?3, detail_json=?4 \
          WHERE id=?1 AND status='proposed'",
     )
@@ -461,7 +461,7 @@ pub(crate) async fn regate(tx: &mut Transaction<'_, Sqlite>, change: &DreamChang
     .bind(change.detail.to_string())
     .execute(&mut **tx)
     .await?;
-    Ok(())
+    Ok(regated.rows_affected() == 1)
 }
 
 /// Ends the wait of a Guidance item and its `add`: proposed with the wording that passed its
