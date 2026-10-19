@@ -172,7 +172,8 @@ answer the question, and the answer's provenance is the least trusted of them.
 With no source, or no evaluator, the question goes to the user as an input
 request, at most once per scope; a repeat is answered from the earlier answer.
 The log is `main_questions`; each dream records its answered questions as
-question-and-answer Observations linked to what Main cited. Team agents cannot
+question-and-answer Observations linked to what Main cited; lines an answer
+quotes stay out of the claim as third-party evidence. Team agents cannot
 call `memory_search`.
 
 Agents search when the current context lacks needed history, preferences,

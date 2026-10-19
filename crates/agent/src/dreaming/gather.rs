@@ -581,10 +581,18 @@ fn parse_extracted(content: &str) -> Vec<Item> {
     }
 }
 
-/// The Observation an answered question to Main leaves; none for one the user dismissed.
+/// The Observation an answered question to Main leaves; none for one the user dismissed. Lines
+/// the answer quotes are kept out of its claim, as third-party evidence; an answer that only
+/// quotes is third-party.
 fn question_observation(asked: &MainQuestion) -> Option<NewObservation> {
     let (Some(answer), Some(provenance)) = (&asked.answer, asked.provenance) else {
         return None;
+    };
+    let (own, quotes) = split_quotes(answer);
+    let (answer, provenance) = if own.is_empty() {
+        (quotes.join("\n"), Provenance::ThirdParty)
+    } else {
+        (own, provenance)
     };
     let content: String = format!(
         "{} asked Main: {} Answer: {}",
@@ -612,6 +620,7 @@ fn question_observation(asked: &MainQuestion) -> Option<NewObservation> {
             run_id: asked.run_id.clone(),
             agent_id: Some(asked.agent_id.clone()),
             input_request_id: asked.input_request_id.clone(),
+            third_party_quotes: quotes,
             derived_from: asked
                 .sources
                 .iter()
