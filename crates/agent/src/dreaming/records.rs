@@ -535,7 +535,6 @@ async fn apply_in(
     } else {
         vec![record.clone()]
     };
-    let now = Utc::now().to_rfc3339();
     match change.operation.as_str() {
         "add" | "merge" | "split" => {
             set_record(tx, &record, "active", None, None, &change.id).await?;
@@ -543,14 +542,9 @@ async fn apply_in(
                 let part = record_in(tx, part).await?;
                 set_record(tx, &part, "active", None, None, &change.id).await?;
             }
-            for input in &change.inputs {
-                sqlx::query(
-                    "UPDATE derived_records SET status='superseded', updated_at=?2 WHERE id=?1",
-                )
-                .bind(input)
-                .bind(&now)
-                .execute(&mut **tx)
-                .await?;
+            // A new version, so an undo of the change that wrote an input sees it moved on.
+            for input in &replaced {
+                set_record(tx, input, "superseded", None, None, &change.id).await?;
             }
         }
         "rephrase" => {

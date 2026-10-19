@@ -304,3 +304,82 @@ async fn undo_restores_a_record_and_its_claim_waits_for_two_root_runs() {
             "records": env.records().await}),
     );
 }
+
+#[tokio::test]
+async fn undo_of_a_merged_add_is_refused_and_undo_of_the_merge_restores_its_inputs() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |_| {}).await;
+    evaluate(&env);
+    model(&env, |body| {
+        let memory = |attribute: &str, text: &str, evidence: Vec<String>| {
+            json!({"op": "add", "kind": "memory", "subject": "user", "attribute": attribute,
+                "scope": "project:alpha", "polarity": "positive", "conditions": "",
+                "text": text, "qualifiers": [], "evidence": evidence})
+        };
+        let editor = labels(body, 'o', "Neovim");
+        if !editor.is_empty() {
+            return vec![
+                memory("editor", "The user's editor is Neovim.", editor.clone()),
+                memory("editor setup", "The user edits in Neovim daily.", editor),
+            ];
+        }
+        let merged = labels(body, 'r', "Neovim");
+        if merged.len() == 2 && !labels(body, 'o', "merge").is_empty() {
+            return vec![json!({"op": "merge", "records": merged,
+                "text": "The user's editor is Neovim, used daily."})];
+        }
+        Vec::new()
+    });
+
+    env.say("Hello", "Hi.").await;
+    env.say("Actually, I use Neovim every day.", "Noted.").await;
+    env.dream().await;
+    let inputs = env.records().await;
+    assert!(
+        inputs.iter().all(|record| record["status"] == "active"),
+        "{inputs:#?}"
+    );
+    env.say(
+        "Actually, please merge what you know about my editor.",
+        "OK.",
+    )
+    .await;
+    env.dream().await;
+    let journal = env.journal().await;
+    let merge = change_for(
+        &journal,
+        "merge",
+        "The user's editor is Neovim, used daily.",
+    );
+    assert_eq!(merge["status"], "applied", "{merge}");
+    let add = change_for(&journal, "add", "The user's editor is Neovim.");
+
+    let (status, refused) = undo(&env, add).await;
+    assert_eq!(status, 409, "the merge consumed the record: {refused}");
+    let (status, undone) = undo(&env, merge).await;
+    assert!(status.is_success(), "{undone}");
+    let records = env.records().await;
+    let active: Vec<&str> = records
+        .iter()
+        .filter(|record| record["status"] == "active")
+        .filter_map(|record| record["text"].as_str())
+        .collect();
+    assert_eq!(
+        active,
+        [
+            "The user's editor is Neovim.",
+            "The user edits in Neovim daily."
+        ],
+        "{records:#?}"
+    );
+}
+
+async fn undo(env: &DreamEnv, change: &Value) -> (reqwest::StatusCode, Value) {
+    let path = format!(
+        "/api/dreams/journal/{}/undo",
+        change["id"].as_str().unwrap()
+    );
+    env.api()
+        .call(Method::POST, &path, Some(json!({"reason": "wrong"})))
+        .await
+}
