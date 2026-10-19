@@ -317,7 +317,8 @@ async fn ask(
     }
 
     let result = gate
-        .request_input(
+        .request_input_as(
+            request.request_id,
             &request.session_id,
             &request.conversation_id,
             request.run_id.as_deref(),

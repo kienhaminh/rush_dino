@@ -226,7 +226,7 @@ async fn a_team_agent_asks_main_and_the_answers_become_observations() {
     })
     .await;
     assert!(card.to_string().contains(EDITOR_QUESTION), "{card}");
-    let id = card["requestId"].as_str().expect("request id");
+    let id = card["requestId"].as_str().expect("request id").to_owned();
     env.api()
         .post(
             &format!("/api/input-requests/{id}"),
@@ -237,6 +237,7 @@ async fn a_team_agent_asks_main_and_the_answers_become_observations() {
     let escalated: Value = serde_json::from_str(&scout_result(&env)).expect("ask_main JSON");
     assert_eq!(escalated["askedUser"], true, "{escalated}");
     assert_eq!(escalated["answer"], "Helix", "{escalated}");
+    assert_eq!(escalated["sources"][0]["id"], id, "{escalated}");
 
     // Asked again, it is answered from the log without asking the user.
     let run = start(
@@ -291,8 +292,8 @@ async fn a_team_agent_asks_main_and_the_answers_become_observations() {
         })
         .unwrap_or_else(|| panic!("no Observation of the user's answer: {observations:#?}"));
     assert_eq!(editor_answer["provenance"], "user", "{editor_answer}");
-    assert!(
-        editor_answer["evidence"]["inputRequestId"].is_string(),
+    assert_eq!(
+        editor_answer["evidence"]["inputRequestId"], id,
         "{editor_answer}"
     );
 
