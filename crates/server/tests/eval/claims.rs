@@ -218,7 +218,7 @@ fn is_line(n: &str) -> bool {
 
 /// Whether `path` names a route only to show what a missing one returns, such
 /// as `/api/unknown` beside a 404: it claims nothing exists.
-fn missing(path: &str) -> bool {
+pub fn missing(path: &str) -> bool {
     let last = path
         .trim_end_matches('/')
         .rsplit('/')

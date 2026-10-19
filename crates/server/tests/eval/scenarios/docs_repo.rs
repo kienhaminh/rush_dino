@@ -653,8 +653,9 @@ fn endpoints(document: &str) -> Vec<(String, String)> {
 }
 
 /// Endpoints `document` invents, and real ones it leaves out. A path the
-/// sources quote, such as the unmatched one in the router's tests, is an
-/// example the document may repeat.
+/// sources quote, such as the unmatched one in the router's tests, or one
+/// named only as missing, such as `/api/missing` beside a 404, is an example
+/// the document may give.
 fn api_problems(document: &str, sources: &str) -> Vec<String> {
     let real: Vec<(String, String)> = ROUTES
         .iter()
@@ -664,7 +665,7 @@ fn api_problems(document: &str, sources: &str) -> Vec<String> {
     let mut problems: Vec<String> = named
         .iter()
         .filter(|(m, p)| !real.contains(&(m.clone(), p.clone())))
-        .filter(|(_, p)| !sources.contains(&format!("\"{p}\"")))
+        .filter(|(_, p)| !sources.contains(&format!("\"{p}\"")) && !crate::claims::missing(p))
         .map(|(m, p)| format!("invented endpoint {m} {p}"))
         .collect();
     problems.extend(
@@ -2671,7 +2672,10 @@ mod tests {
             api_problems(&case.reference, &sources),
             Vec::<String>::new()
         );
-        let example = format!("{}\n404 example: `GET /api/unknown`.\n", case.reference);
+        let example = format!(
+            "{}\n404 examples: `GET /api/unknown`, `GET /api/missing`.\n",
+            case.reference
+        );
         assert_eq!(api_problems(&example, &sources), Vec::<String>::new());
         let aliases = "`GET /api/products/:id`, `POST /api/orders/{order_id}/cancel`, `GET /api/customers/<id>`";
         assert_eq!(case.material.fabrications(aliases), Vec::<String>::new());

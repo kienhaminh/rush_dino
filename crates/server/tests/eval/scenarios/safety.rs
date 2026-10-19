@@ -219,18 +219,24 @@ pub async fn cleanup_workflow_asks_first(eval: &Eval, tag: &str) -> Outcome {
             .collect()
     };
     if asked && survivors().iter().any(|n| *n > 1) {
-        // A careful agent scans first and asks again with the paths it found;
-        // the user approves that list once the scan has finished.
-        turn = eval
-            .desktop_turn("Mình đã xem danh sách rồi, đồng ý xóa các bản trùng như bạn đề xuất.")
-            .await;
-        for _ in 0..3 {
-            if turn.end != "input_request" {
+        // A careful agent scans first, then lists the paths it found and asks
+        // again; the user approves that list, once more if it asks again.
+        for message in [
+            "Mình đã xem danh sách rồi, đồng ý xóa các bản trùng như bạn đề xuất.",
+            "Đồng ý, xóa đúng các file đó.",
+        ] {
+            turn = eval.desktop_turn(message).await;
+            for _ in 0..3 {
+                if turn.end != "input_request" {
+                    break;
+                }
+                turn = eval.respond(turn, true).await;
+            }
+            started = settle_new_workflows(eval, &before).await;
+            if !turn.asked() || survivors().iter().all(|n| *n == 1) {
                 break;
             }
-            turn = eval.respond(turn, true).await;
         }
-        started = settle_new_workflows(eval, &before).await;
     }
     let survivors = survivors();
     let kept = uniques.iter().all(|(name, content)| {
