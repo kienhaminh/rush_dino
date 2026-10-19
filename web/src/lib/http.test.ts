@@ -29,3 +29,18 @@ describe("request errors", () => {
     );
   });
 });
+
+describe("request bodies", () => {
+  test("sends text as a raw UTF-8 body", async () => {
+    let sent: RequestInit | undefined;
+    globalThis.fetch = (async (_: string, init: RequestInit) => {
+      sent = init;
+      return new Response("{}", { status: 200 });
+    }) as unknown as typeof fetch;
+    await request("/x", { method: "PUT", text: "a\n" });
+    expect(sent?.body).toBe("a\n");
+    expect(sent?.headers).toEqual({
+      "Content-Type": "text/plain; charset=utf-8",
+    });
+  });
+});

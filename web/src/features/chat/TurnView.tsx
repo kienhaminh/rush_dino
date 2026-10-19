@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { AlertCircle, Check, Copy, RotateCw } from "lucide-react";
 import { MessageTraceButton } from "./MessageTrace";
 import { CodeBlock, MarkdownContent } from "./MarkdownContent";
@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
 import { PanelHost } from "../intelligent-ui/PanelHost";
+import { panelExplanation } from "../intelligent-ui/types";
 
 function formatTime(isoString?: string): string {
   if (!isoString) return "";
@@ -158,19 +159,25 @@ export function AgentTurn({
                       {block.alt ?? "Image"}: {block.url}
                     </p>
                   );
-                if (block.type === "openui")
+                if (block.type === "openui") {
+                  const blocks = message.rich_content?.blocks ?? [];
+                  const explanation = blocks.some(
+                    (candidate) => candidate.type === "formatted_text",
+                  )
+                    ? ""
+                    : panelExplanation(
+                        message.rich_content?.fallbackText || message.content,
+                        block.panel,
+                      );
                   return (
-                    <PanelHost
-                      key={index}
-                      panel={block.panel}
-                      messageId={message.id}
-                      fallbackText={
-                        message.rich_content?.fallbackText ||
-                        message.content ||
-                        block.panel.fallbackText
-                      }
-                    />
+                    <Fragment key={index}>
+                      {explanation && (
+                        <p className="whitespace-pre-wrap">{explanation}</p>
+                      )}
+                      <PanelHost panel={block.panel} messageId={message.id} />
+                    </Fragment>
                   );
+                }
                 return null;
               })
             ) : (

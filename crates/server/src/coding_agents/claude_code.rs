@@ -105,6 +105,7 @@ pub(super) async fn run(
     }
     command
         .current_dir(cwd)
+        .envs(task.env.iter().map(|(name, value)| (name, value)))
         .env("PATH", child_path)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

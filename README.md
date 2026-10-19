@@ -56,6 +56,7 @@ rushdino start              # add --foreground to stay attached
 | `rushdino health`, `rushdino doctor` | Check the running system |
 | `rushdino workflow` | List, inspect, pause, resume, cancel or retry workflows |
 | `rushdino projects` / `skills` / `runs` | Manage projects, install or remove skills, inspect and abort runs |
+| `rushdino env` | Run a project branch in its own worktree from `.rushdino/environment.toml` and open it at `http://<id>.<project>.localhost:28849` |
 | `rushdino config get` / `set <key> <value>` | Read or change one `config.toml` value on the running server |
 | `rushdino kill-switch engage` / `release` / `status` | Halt or resume all autonomous work, even while the server is down |
 | `rushdino upgrade [--beta \| --version <v>]` | Upgrade to the latest stable, beta or a pinned release |

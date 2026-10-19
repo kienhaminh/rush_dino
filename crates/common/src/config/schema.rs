@@ -432,6 +432,8 @@ pub struct AppConfig {
     pub telegram: TelegramConfig,
     #[serde(default)]
     pub web: WebConfig,
+    #[serde(default)]
+    pub environments: EnvironmentsConfig,
 }
 
 fn default_opencode_metadata_url() -> String {
@@ -477,6 +479,7 @@ impl Default for AppConfig {
             compaction: CompactionConfig::default(),
             commands: CommandsConfig::default(),
             web: WebConfig::default(),
+            environments: EnvironmentsConfig::default(),
             telegram: TelegramConfig::default(),
         }
     }
@@ -500,6 +503,24 @@ impl AppConfig {
             .and_then(|choice| choice.model.as_deref())
             .map(str::trim)
             .filter(|model| !model.is_empty())
+    }
+}
+
+/// The loopback proxy that serves runnable environments at `<id>.<project>.localhost`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct EnvironmentsConfig {
+    pub proxy_enabled: bool,
+    /// Port of the proxy on `127.0.0.1`; `0` picks a free port at start.
+    pub proxy_port: u16,
+}
+
+impl Default for EnvironmentsConfig {
+    fn default() -> Self {
+        Self {
+            proxy_enabled: true,
+            proxy_port: 28849,
+        }
     }
 }
 

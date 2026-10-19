@@ -97,6 +97,8 @@ pub struct AgentEngine {
     pub(crate) message_store: Arc<crate::agent_message_store::AgentMessageStore>,
     pub project_team: Arc<crate::project_team::ProjectTeam>,
     pub project_requests: Arc<crate::project_requests::ProjectRequests>,
+    /// Studio action calls waiting for the page that hosts their session.
+    pub studio_actions: Arc<crate::studios::actions::StudioActionGate>,
     pub(crate) config: AgentConfig,
     /// Shared runtime override — same Arc as RuntimeState.thinking_level_override.
     pub(crate) thinking_level_override: Arc<RwLock<Option<ThinkingLevel>>>,
@@ -175,6 +177,8 @@ pub(crate) struct AssistantRunJob {
     pub(crate) completion_tx:
         Option<oneshot::Sender<std::result::Result<AssistantRunOutput, String>>>,
     pub(crate) task_id: Option<String>,
+    /// The source the run was inserted with.
+    pub(crate) source: Option<String>,
 }
 
 #[derive(Default)]
@@ -276,6 +280,7 @@ impl AgentEngine {
             pool: deps.pool.clone(),
             project_team: deps.project_team,
             project_requests: deps.project_requests,
+            studio_actions: deps.studio_actions,
             conversation: deps.conversation,
             tool_registry: deps.tool_registry,
             memory: deps.memory,

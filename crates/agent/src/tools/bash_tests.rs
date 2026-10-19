@@ -148,3 +148,48 @@ fn env_files_are_sensitive_but_environ_is_not() {
         assert!(!references_sensitive_file(command), "{command}");
     }
 }
+
+#[tokio::test]
+async fn workspace_only_closes_the_project_folders_to_shell_writes() {
+    let home = tempfile::tempdir().unwrap();
+    let pool = rushdino_common::db::init_pool(&home.path().join("test.db"))
+        .await
+        .unwrap();
+    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO projects(id,name,created_at,updated_at) VALUES('shop','shop','now','now')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO project_folders(id,project_id,path,name,created_at) \
+         VALUES('folder','shop','/work/shop','shop','now')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let broker = Arc::new(MockBroker::default());
+    let library = Arc::new(crate::library::Library::new(
+        pool,
+        home.path().to_path_buf(),
+        None,
+    ));
+    let tool = super::ShellExecTool::new(30, broker.clone(), home.path().to_path_buf(), library);
+    let writable =
+        |broker: &MockBroker| broker.last_request.lock().unwrap().take().unwrap().writable;
+    let project = || Some(crate::project_scope::ProjectScope::Project("shop".into()));
+
+    crate::project_scope::within(project(), tool.execute(json!({"command":"true"})))
+        .await
+        .unwrap();
+    assert_eq!(writable(&broker), vec![PathBuf::from("/work/shop")]);
+
+    crate::project_scope::within(
+        project(),
+        super::workspace_only(tool.execute(json!({"command":"true"}))),
+    )
+    .await
+    .unwrap();
+    assert!(writable(&broker).is_empty());
+}

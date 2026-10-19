@@ -230,6 +230,8 @@ pub struct CodingAgentTask {
     pub permission: Option<Arc<dyn ToolPermission>>,
     /// Observation only; the adapter retains permission and process ownership.
     pub events: Option<Arc<dyn crate::coding_events::CodingAgentEventSink>>,
+    /// Variables added to the agent process, such as an environment's `RUSHDINO_ENV_*`.
+    pub env: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

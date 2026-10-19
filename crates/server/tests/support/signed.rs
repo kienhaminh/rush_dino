@@ -82,6 +82,7 @@ pub fn path_of(url: &str) -> String {
     format!("/{}", path.split('?').next().unwrap_or_default())
 }
 
+#[derive(Clone)]
 pub struct Signed {
     pub base: String,
     secret: String,
@@ -123,6 +124,30 @@ impl Signed {
                 .body(bytes);
         }
         let response = request.send().await.expect("request");
+        let status = response.status();
+        (status, response.json().await.unwrap_or(Value::Null))
+    }
+
+    /// Sends a signed request with a raw text body.
+    pub async fn call_text(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        text: &str,
+    ) -> (reqwest::StatusCode, Value) {
+        let url = format!("{}{path}", self.base);
+        let response = self
+            .client
+            .request(method.clone(), &url)
+            .header(
+                "authorization",
+                self.authorization(method.as_str(), &path_of(&url), text.as_bytes()),
+            )
+            .header("content-type", "text/plain; charset=utf-8")
+            .body(text.to_owned())
+            .send()
+            .await
+            .expect("request");
         let status = response.status();
         (status, response.json().await.unwrap_or(Value::Null))
     }

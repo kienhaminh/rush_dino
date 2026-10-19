@@ -57,6 +57,16 @@ pub fn current_tool_execution_context() -> Option<ToolExecutionContext> {
     TOOL_EXECUTION_CONTEXT.try_with(Clone::clone).ok()
 }
 
+tokio::task_local! {
+    static WORKSPACE_ONLY: ();
+}
+
+/// Runs `future` with shell writes confined to the workspace: the Project's folders, which
+/// the workspace may sit inside, stay closed to writes.
+pub async fn workspace_only<F: Future>(future: F) -> F::Output {
+    WORKSPACE_ONLY.scope((), future).await
+}
+
 pub struct ShellExecTool {
     timeout_secs: u64,
     broker: SharedSystemBroker,
@@ -82,6 +92,9 @@ impl ShellExecTool {
 
     /// The folders linked to the Project the running turn works for.
     async fn project_folders(&self) -> Vec<PathBuf> {
+        if WORKSPACE_ONLY.try_with(|()| ()).is_ok() {
+            return Vec::new();
+        }
         let Some(project_id) =
             crate::project_scope::current().and_then(|scope| scope.project_id().map(str::to_owned))
         else {

@@ -203,6 +203,8 @@ pub struct AppState {
     openrouter_oauth_endpoint: Arc<RwLock<String>>,
     /// MCP server manager — manages connections and discovered tools.
     pub mcp_manager: Arc<McpManager>,
+    /// Runnable environments and the routes of their proxy.
+    pub environments: Arc<crate::environments::EnvironmentService>,
 }
 
 /// All services needed to construct an `AppState`; paths and orchestration come from `runtime`.
@@ -216,6 +218,7 @@ pub struct AppStateConfig {
     pub chat_broadcast: Arc<ChatBroadcastHub>,
     pub pending_oauth: Arc<PendingOAuthStore>,
     pub mcp_manager: Arc<McpManager>,
+    pub environments: Arc<crate::environments::EnvironmentService>,
 }
 
 impl AppState {
@@ -229,6 +232,7 @@ impl AppState {
                 cfg.runtime.config().data_dir.clone(),
                 cfg.runtime.config().opencode_metadata_url.clone(),
             )),
+            environments: cfg.environments,
             config_path: cfg.runtime.config_path().to_path_buf(),
             credentials_path: cfg.runtime.credentials_path().to_path_buf(),
             orchestration: cfg.runtime.orchestration().clone(),

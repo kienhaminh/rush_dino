@@ -230,6 +230,13 @@ impl ServerServices {
             }
         });
 
+        let environments = Arc::new(crate::environments::EnvironmentService::new(
+            &config.data_dir,
+            runtime_state.pool(),
+            config.commands.process.clone(),
+        ));
+        orchestration.set_environments(environments.clone());
+        commands.set_environments(environments.clone());
         orchestration
             .start_graph_dispatch(Arc::downgrade(&runtime_state), chat_broadcast.sender())
             .await?;
@@ -243,7 +250,10 @@ impl ServerServices {
             chat_broadcast,
             pending_oauth,
             mcp_manager: mcp_manager.clone(),
+            environments,
         });
+        state.environments.recover().await;
+        crate::environments::spawn_collector(Arc::downgrade(&state.environments));
         crate::telegram::spawn(
             state.pool(),
             state.runtime.clone(),

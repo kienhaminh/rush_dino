@@ -2,7 +2,10 @@
 //! The desktop app extracts their text; the managed folder keeps the original
 //! as `uploads/<name>` and the text beside it as `uploads/<name>.txt`, which
 //! is what the index reads.
-use std::path::{Path, PathBuf};
+use std::{
+    ffi::OsStr,
+    path::{Path, PathBuf},
+};
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -34,8 +37,13 @@ pub fn contains(home: &Path, path: &Path) -> bool {
     let Ok(relative) = path.strip_prefix(super::canonical(&home.join("projects"))) else {
         return false;
     };
-    let parts: Vec<_> = relative.components().collect();
-    parts.len() >= 4 && parts[1].as_os_str() == "library" && parts[2].as_os_str() == "uploads"
+    let parts: Vec<_> = relative.components().map(|part| part.as_os_str()).collect();
+    parts.len() >= 2 && super::names_folder(parts[1], "library") && below_managed(&parts[2..])
+}
+
+/// `parts`, below a managed folder, lie in its `uploads/` folder.
+pub fn below_managed(parts: &[&OsStr]) -> bool {
+    parts.len() >= 2 && super::names_folder(parts[0], "uploads")
 }
 
 /// `path` is the extracted text of an upload: `<name>.txt` beside `<name>`.

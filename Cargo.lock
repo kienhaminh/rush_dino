@@ -777,6 +777,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "fnv"
+version = "1.0.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
+
+[[package]]
 name = "foldhash"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -982,6 +988,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "h2"
+version = "0.4.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ef8e5e5a340588f4452631496976cf8636d4a7ecf600239fdc27615d2530bc16"
+dependencies = [
+ "atomic-waker",
+ "bytes",
+ "fnv",
+ "futures-core",
+ "futures-sink",
+ "http",
+ "indexmap",
+ "slab",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
 name = "hashbrown"
 version = "0.14.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1112,6 +1137,7 @@ dependencies = [
  "bytes",
  "futures-channel",
  "futures-core",
+ "h2",
  "http",
  "http-body",
  "httparse",
@@ -2400,6 +2426,7 @@ dependencies = [
  "figment",
  "futures",
  "hex",
+ "hyper-util",
  "image",
  "ipnet",
  "libc",
@@ -2468,6 +2495,8 @@ dependencies = [
  "futures-util",
  "getrandom 0.2.17",
  "hashbrown 0.16.1",
+ "hyper",
+ "hyper-util",
  "log",
  "miniz_oxide",
  "num-traits",
@@ -2482,6 +2511,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "simd-adler32",
+ "slab",
  "smallvec",
  "sqlx-core",
  "sqlx-sqlite",
@@ -2490,6 +2520,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-tungstenite 0.23.1",
+ "tokio-util",
  "tracing-core",
  "tungstenite 0.23.0",
  "zeroize",
