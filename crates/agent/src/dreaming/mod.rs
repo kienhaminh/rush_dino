@@ -68,14 +68,14 @@ impl Dreamer {
         trigger: DreamTrigger,
         settings: DreamingConfig,
     ) -> Result<DreamRun> {
-        let run = runs::begin(&self.pool, scope, trigger).await?;
+        let run = runs::begin(&self.pool, &scope, trigger).await?;
         let dreamer = self.clone();
         let id = run.id.clone();
-        tokio::spawn(async move { dreamer.execute(scope, &id, &settings).await });
+        tokio::spawn(async move { dreamer.execute(&scope, &id, &settings).await });
         Ok(run)
     }
 
-    async fn execute(&self, scope: DreamScope, id: &str, settings: &DreamingConfig) {
+    async fn execute(&self, scope: &DreamScope, id: &str, settings: &DreamingConfig) {
         let dreamed = safety::guarded::killable(
             self.kill.clone(),
             self.kill.guard(self.dream(scope, id, settings)),
@@ -99,7 +99,7 @@ impl Dreamer {
 
     async fn dream(
         &self,
-        scope: DreamScope,
+        scope: &DreamScope,
         id: &str,
         settings: &DreamingConfig,
     ) -> Result<Outcome> {
@@ -216,18 +216,39 @@ fn embedded_json(content: &str) -> Option<&str> {
 pub(crate) const GLOBAL_CONVERSATIONS: &str = "SELECT id FROM conversations \
      WHERE kind='user' AND project_id IS NULL AND source IN ('desktop','mobile','telegram')";
 
+/// The conversations of the scope whose Project id is bound at `?{n}`: Main's global ones when
+/// it is NULL, else every conversation of that Project.
+pub(crate) fn conversations_of(n: usize) -> String {
+    format!(
+        "SELECT id FROM conversations WHERE (?{n} IS NULL AND id IN ({GLOBAL_CONVERSATIONS})) \
+         OR project_id=?{n}"
+    )
+}
+
+/// The condition on `messages` that keeps what the user and Main said in the scope whose Project
+/// id is bound at `?{n}`.
+pub(crate) fn messages_of(n: usize) -> String {
+    format!(
+        "conversation_id IN (SELECT id FROM conversations \
+         WHERE (?{n} IS NULL AND id IN ({GLOBAL_CONVERSATIONS})) OR (project_id=?{n} AND kind='user'))"
+    )
+}
+
 /// The newest message, tool failure and Observation of `scope`.
-async fn latest(pool: &SqlitePool, scope: DreamScope) -> Result<Checkpoint> {
-    let DreamScope::Global = scope;
+async fn latest(pool: &SqlitePool, scope: &DreamScope) -> Result<Checkpoint> {
     let message_rowid: i64 = sqlx::query_scalar(&format!(
-        "SELECT COALESCE(MAX(rowid),0) FROM messages WHERE conversation_id IN ({GLOBAL_CONVERSATIONS})"
+        "SELECT COALESCE(MAX(rowid),0) FROM messages WHERE {}",
+        messages_of(1)
     ))
+    .bind(scope.project())
     .fetch_one(pool)
     .await?;
     let tool_rowid: i64 = sqlx::query_scalar(&format!(
         "SELECT COALESCE(MAX(rowid),0) FROM tool_invocations \
-         WHERE status IN ('failed','blocked') AND conversation_id IN ({GLOBAL_CONVERSATIONS})"
+         WHERE status IN ('failed','blocked') AND conversation_id IN ({})",
+        conversations_of(1)
     ))
+    .bind(scope.project())
     .fetch_one(pool)
     .await?;
     let observation_sequence = latest_observation(pool, scope).await?;
@@ -238,11 +259,11 @@ async fn latest(pool: &SqlitePool, scope: DreamScope) -> Result<Checkpoint> {
     })
 }
 
-async fn latest_observation(pool: &SqlitePool, scope: DreamScope) -> Result<i64> {
-    let DreamScope::Global = scope;
+async fn latest_observation(pool: &SqlitePool, scope: &DreamScope) -> Result<i64> {
     Ok(sqlx::query_scalar(
-        "SELECT COALESCE(MAX(sequence),0) FROM observations WHERE project_id IS NULL",
+        "SELECT COALESCE(MAX(sequence),0) FROM observations WHERE project_id IS ?1",
     )
+    .bind(scope.project())
     .fetch_one(pool)
     .await?)
 }

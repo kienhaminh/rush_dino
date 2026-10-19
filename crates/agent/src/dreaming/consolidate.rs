@@ -30,8 +30,9 @@ use super::{
     checks::{self, Claim, Relation},
     comprehend::{Candidate, Comprehended},
     gather::user_speaker,
+    messages_of,
     records::{self, DerivedRecord, DreamChange},
-    runs, Checkpoint, DreamScope, GLOBAL_CONVERSATIONS,
+    runs, Checkpoint, DreamScope,
 };
 use crate::{
     observations::{Observation, ObservationStore, Provenance},
@@ -80,7 +81,7 @@ pub(crate) struct Consolidator<'a> {
     /// Main's prompt as its next Epoch would freeze it.
     pub epoch: &'a PromptLayers,
     pub dream_id: &'a str,
-    pub scope: DreamScope,
+    pub scope: &'a DreamScope,
     pub max_operations: usize,
     /// Tokens the dream may still spend.
     pub token_budget: u64,
@@ -163,7 +164,7 @@ impl Consolidator<'_> {
         let mut operations = 0;
         let mut spent = 0;
         loop {
-            let batch = store.list_since(None, after, BATCH).await?;
+            let batch = store.list_since(self.scope.project(), after, BATCH).await?;
             let Some(last) = batch.last().map(|observation| observation.sequence) else {
                 return Ok(Consolidated::Done);
             };
@@ -801,12 +802,13 @@ impl Consolidator<'_> {
 
     /// The newest requests in the scope's conversations, newest first, without quotes.
     async fn recent_requests(&self) -> Result<Vec<String>> {
-        let DreamScope::Global = self.scope;
         let rows: Vec<String> = sqlx::query_scalar(&format!(
             "SELECT content FROM messages WHERE role='user' \
-             AND conversation_id IN ({GLOBAL_CONVERSATIONS}) ORDER BY rowid DESC LIMIT ?1"
+             AND {} ORDER BY rowid DESC LIMIT ?1",
+            messages_of(2)
         ))
         .bind(REQUESTS_SHOWN)
+        .bind(self.scope.project())
         .fetch_all(&**self.pool)
         .await?;
         Ok(rows

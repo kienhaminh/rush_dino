@@ -6,10 +6,11 @@ use uuid::Uuid;
 
 use rushdino_common::{AppError, Result};
 
-/// What a dream reads and writes. Project dreams are a later slice (#317).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What a dream reads and writes: Main's global conversation, or one Project, named by its id.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DreamScope {
     Global,
+    Project(String),
 }
 
 impl DreamScope {
@@ -22,9 +23,18 @@ impl DreamScope {
         }
     }
 
-    pub fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Global => "global",
+            Self::Project(id) => id,
+        }
+    }
+
+    /// The Project dreamed, or `None` for the global dream.
+    pub fn project(&self) -> Option<&str> {
+        match self {
+            Self::Global => None,
+            Self::Project(id) => Some(id),
         }
     }
 }
@@ -103,7 +113,7 @@ const COLUMNS: &str = "id,scope,trigger,status,detail,observations,operations,to
 
 pub(crate) async fn begin(
     pool: &SqlitePool,
-    scope: DreamScope,
+    scope: &DreamScope,
     trigger: DreamTrigger,
 ) -> Result<DreamRun> {
     let id = Uuid::new_v4().to_string();
@@ -221,7 +231,7 @@ pub async fn get(pool: &SqlitePool, id: &str) -> Result<DreamRun> {
 }
 
 /// The scope's dreams, newest first.
-pub async fn list(pool: &SqlitePool, scope: DreamScope, limit: i64) -> Result<Vec<DreamRun>> {
+pub async fn list(pool: &SqlitePool, scope: &DreamScope, limit: i64) -> Result<Vec<DreamRun>> {
     sqlx::query(&format!(
         "SELECT {COLUMNS} FROM dream_runs WHERE scope=? ORDER BY started_at DESC, rowid DESC LIMIT ?"
     ))
@@ -235,7 +245,7 @@ pub async fn list(pool: &SqlitePool, scope: DreamScope, limit: i64) -> Result<Ve
 }
 
 /// When the scope's last scheduled or manual dream started, if any did.
-pub async fn last_started(pool: &SqlitePool, scope: DreamScope) -> Result<Option<String>> {
+pub async fn last_started(pool: &SqlitePool, scope: &DreamScope) -> Result<Option<String>> {
     Ok(sqlx::query_scalar(
         "SELECT started_at FROM dream_runs WHERE scope=? ORDER BY started_at DESC LIMIT 1",
     )
@@ -244,7 +254,7 @@ pub async fn last_started(pool: &SqlitePool, scope: DreamScope) -> Result<Option
     .await?)
 }
 
-pub(crate) async fn checkpoint(pool: &SqlitePool, scope: DreamScope) -> Result<Checkpoint> {
+pub(crate) async fn checkpoint(pool: &SqlitePool, scope: &DreamScope) -> Result<Checkpoint> {
     let row = sqlx::query(
         "SELECT message_rowid,tool_rowid,observation_sequence FROM dream_checkpoints WHERE scope=?",
     )
@@ -264,7 +274,7 @@ pub(crate) async fn checkpoint(pool: &SqlitePool, scope: DreamScope) -> Result<C
 /// Moves the scope's checkpoint forward, never back.
 pub(crate) async fn advance(
     tx: &mut Transaction<'_, Sqlite>,
-    scope: DreamScope,
+    scope: &DreamScope,
     to: Checkpoint,
 ) -> Result<()> {
     sqlx::query(
@@ -304,7 +314,7 @@ fn map_run(row: &SqliteRow) -> Result<DreamRun> {
 }
 
 /// The last Main reply the scope's dreams measured, by message rowid.
-pub(crate) async fn measured_rowid(pool: &SqlitePool, scope: DreamScope) -> Result<i64> {
+pub(crate) async fn measured_rowid(pool: &SqlitePool, scope: &DreamScope) -> Result<i64> {
     Ok(
         sqlx::query_scalar("SELECT measured_rowid FROM dream_checkpoints WHERE scope=?")
             .bind(scope.as_str())
@@ -317,7 +327,7 @@ pub(crate) async fn measured_rowid(pool: &SqlitePool, scope: DreamScope) -> Resu
 /// Moves the scope's measured reply forward, never back.
 pub(crate) async fn advance_measured(
     tx: &mut Transaction<'_, Sqlite>,
-    scope: DreamScope,
+    scope: &DreamScope,
     rowid: i64,
 ) -> Result<()> {
     sqlx::query(

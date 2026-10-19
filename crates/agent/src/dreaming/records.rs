@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use rushdino_common::{AppError, Result};
 
-use super::{DreamScope, GLOBAL_CONVERSATIONS};
+use super::{conversations_of, DreamScope};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -95,7 +95,7 @@ const CHANGE_COLUMNS: &str = "id,dream_id,scope,operation,record_id,inputs_json,
      decided_by";
 
 /// The scope's records that are not rejected, dropped or replaced: what a dream builds on.
-pub(crate) async fn current(pool: &SqlitePool, scope: DreamScope) -> Result<Vec<DerivedRecord>> {
+pub(crate) async fn current(pool: &SqlitePool, scope: &DreamScope) -> Result<Vec<DerivedRecord>> {
     sqlx::query(&format!(
         "SELECT {RECORD_COLUMNS} FROM derived_records \
          WHERE scope=?1 AND status IN ('waiting','proposed','active') ORDER BY created_at, id"
@@ -116,7 +116,7 @@ pub(crate) type EditKey = (String, Vec<(String, Option<i64>)>);
 /// propose again while it can still be approved.
 pub(crate) async fn pending_edits(
     pool: &SqlitePool,
-    scope: DreamScope,
+    scope: &DreamScope,
 ) -> Result<HashSet<EditKey>> {
     let changes: Vec<DreamChange> = sqlx::query(&format!(
         "SELECT {CHANGE_COLUMNS} FROM dream_changes WHERE scope=?1 \
@@ -170,7 +170,7 @@ pub(crate) fn edit_key(
 /// Epoch carries. Project Guidance never reaches Main.
 pub(crate) async fn active_guidance(
     pool: &SqlitePool,
-    scope: DreamScope,
+    scope: &DreamScope,
 ) -> Result<Vec<DerivedRecord>> {
     sqlx::query(&format!(
         "SELECT {RECORD_COLUMNS} FROM derived_records \
@@ -189,7 +189,7 @@ pub(crate) async fn active_guidance(
 /// `model`, so its regression suite must rerun.
 pub(crate) async fn stale_regressions(
     pool: &SqlitePool,
-    scope: DreamScope,
+    scope: &DreamScope,
     model: &str,
 ) -> Result<bool> {
     for item in active_guidance(pool, scope).await? {
@@ -207,7 +207,7 @@ pub(crate) async fn stale_regressions(
 /// The scope's most recently retired Guidance item of `issue`, compared normalized.
 pub(crate) async fn retired_of_issue(
     pool: &SqlitePool,
-    scope: DreamScope,
+    scope: &DreamScope,
     issue: &str,
 ) -> Result<Option<DerivedRecord>> {
     let retired: Vec<DerivedRecord> = sqlx::query(&format!(
@@ -232,7 +232,7 @@ pub(crate) async fn retired_of_issue(
 /// Whether a proposed return of a Guidance item of `issue` waits for the operator.
 pub(crate) async fn returning_of_issue(
     pool: &SqlitePool,
-    scope: DreamScope,
+    scope: &DreamScope,
     issue: &str,
 ) -> Result<bool> {
     let issues: Vec<Option<String>> = sqlx::query_scalar(
@@ -250,14 +250,15 @@ pub(crate) async fn returning_of_issue(
 }
 
 /// The Guidance section of the Epoch most recently bound to one of the scope's conversations.
-pub(crate) async fn newest_epoch_guidance(pool: &SqlitePool, scope: DreamScope) -> Result<String> {
-    let DreamScope::Global = scope;
+pub(crate) async fn newest_epoch_guidance(pool: &SqlitePool, scope: &DreamScope) -> Result<String> {
     let guidance: Option<Option<String>> = sqlx::query_scalar(&format!(
         "SELECT json_extract(e.layers_json,'$.guidance') FROM conversation_epoch_history h \
          JOIN prompt_epochs e ON e.id=h.epoch_id \
-         WHERE h.conversation_id IN ({GLOBAL_CONVERSATIONS}) \
-         ORDER BY h.bound_at DESC, h.rowid DESC LIMIT 1"
+         WHERE h.conversation_id IN ({}) \
+         ORDER BY h.bound_at DESC, h.rowid DESC LIMIT 1",
+        conversations_of(1)
     ))
+    .bind(scope.project())
     .fetch_optional(pool)
     .await?;
     Ok(guidance.flatten().unwrap_or_default())
@@ -277,7 +278,7 @@ pub(crate) fn guidance_section<'t>(items: impl IntoIterator<Item = &'t str>) -> 
 }
 
 /// The scope's records, oldest first.
-pub async fn list(pool: &SqlitePool, scope: DreamScope) -> Result<Vec<DerivedRecord>> {
+pub async fn list(pool: &SqlitePool, scope: &DreamScope) -> Result<Vec<DerivedRecord>> {
     sqlx::query(&format!(
         "SELECT {RECORD_COLUMNS} FROM derived_records WHERE scope=?1 ORDER BY created_at, id"
     ))
@@ -290,7 +291,11 @@ pub async fn list(pool: &SqlitePool, scope: DreamScope) -> Result<Vec<DerivedRec
 }
 
 /// The scope's journal, newest first.
-pub async fn journal(pool: &SqlitePool, scope: DreamScope, limit: i64) -> Result<Vec<DreamChange>> {
+pub async fn journal(
+    pool: &SqlitePool,
+    scope: &DreamScope,
+    limit: i64,
+) -> Result<Vec<DreamChange>> {
     sqlx::query(&format!(
         "SELECT {CHANGE_COLUMNS} FROM dream_changes WHERE scope=?1 \
          ORDER BY created_at DESC, rowid DESC LIMIT ?2"
@@ -496,7 +501,7 @@ pub(crate) async fn insert_case(
 }
 
 impl DreamChange {
-    pub(crate) fn new(dream_id: &str, scope: DreamScope, operation: &str, status: &str) -> Self {
+    pub(crate) fn new(dream_id: &str, scope: &DreamScope, operation: &str, status: &str) -> Self {
         Self {
             id: Uuid::new_v4().to_string(),
             dream_id: dream_id.to_owned(),
@@ -981,7 +986,7 @@ async fn reject_in(
 }
 
 /// Rejects as "not now" the scope's proposals that waited longer than `hours`.
-pub(crate) async fn expire(pool: &SqlitePool, scope: DreamScope, hours: u32) -> Result<()> {
+pub(crate) async fn expire(pool: &SqlitePool, scope: &DreamScope, hours: u32) -> Result<()> {
     let cutoff = Utc::now() - chrono::Duration::hours(i64::from(hours));
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let proposals: Vec<DreamChange> = sqlx::query(&format!(
@@ -1009,7 +1014,7 @@ pub(crate) async fn expire(pool: &SqlitePool, scope: DreamScope, hours: u32) -> 
 /// later change of the key applied or was approved and stands.
 pub(crate) async fn rejection_of(
     pool: &SqlitePool,
-    scope: DreamScope,
+    scope: &DreamScope,
     subject: &str,
     attribute: &str,
     claim_scope: &str,
@@ -1061,7 +1066,7 @@ pub(crate) async fn rejection_of(
 /// `records` in `scope`: its change id and when it was decided.
 pub(crate) async fn turned_down_edit(
     pool: &SqlitePool,
-    scope: DreamScope,
+    scope: &DreamScope,
     operation: &str,
     records: &[String],
 ) -> Result<Option<(String, chrono::DateTime<Utc>)>> {

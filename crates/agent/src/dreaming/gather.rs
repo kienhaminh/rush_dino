@@ -19,7 +19,7 @@ use serde_json::Value;
 use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 use uuid::Uuid;
 
-use super::{runs, Checkpoint, DreamScope, GLOBAL_CONVERSATIONS};
+use super::{conversations_of, messages_of, runs, Checkpoint, DreamScope};
 use crate::{
     danger::APPROVAL_REJECTED,
     observations::{self, split_quotes, Evidence, NewObservation, ObservationKind, Provenance},
@@ -63,7 +63,7 @@ pub(crate) struct Gatherer<'a> {
     pub provider: &'a Provider,
     pub model: &'a str,
     pub dream_id: &'a str,
-    pub scope: DreamScope,
+    pub scope: &'a DreamScope,
     pub token_budget: u64,
 }
 
@@ -78,9 +78,11 @@ impl Gatherer<'_> {
         let rows = sqlx::query(&format!(
             "SELECT rowid, id, tool_call_id, conversation_id, tool_name, status, failure_kind, \
              failure_code FROM tool_invocations \
-             WHERE rowid > ?1 AND conversation_id IN ({GLOBAL_CONVERSATIONS}) ORDER BY rowid"
+             WHERE rowid > ?1 AND conversation_id IN ({}) ORDER BY rowid",
+            conversations_of(2)
         ))
         .bind(after)
+        .bind(self.scope.project())
         .fetch_all(self.pool)
         .await?;
         for row in rows {
@@ -88,7 +90,7 @@ impl Gatherer<'_> {
             if status == "running" {
                 break;
             }
-            let found = tool_observation(&row, &status)?;
+            let found = tool_observation(&row, &status, self.scope)?;
             let tool_rowid: i64 = row.try_get("rowid")?;
             self.commit(
                 found.into_iter().collect(),
@@ -106,9 +108,11 @@ impl Gatherer<'_> {
     async fn messages(&self, after: i64) -> Result<Gathered> {
         let rows = sqlx::query(&format!(
             "SELECT rowid, id, conversation_id, role, content, tool_calls FROM messages \
-             WHERE rowid > ?1 AND conversation_id IN ({GLOBAL_CONVERSATIONS}) ORDER BY rowid"
+             WHERE rowid > ?1 AND {} ORDER BY rowid",
+            messages_of(2)
         ))
         .bind(after)
+        .bind(self.scope.project())
         .fetch_all(self.pool)
         .await?;
         let mut spent: u64 = 0;
@@ -267,7 +271,7 @@ impl Gatherer<'_> {
             };
             found.push(NewObservation {
                 source_id: format!("dream:{}:{index}", turn.follow_up.id),
-                project_id: None,
+                project_id: self.scope.project().map(str::to_owned),
                 provenance,
                 kind: line.kind,
                 signal: None,
@@ -507,7 +511,11 @@ fn parse_extracted(content: &str) -> Vec<Item> {
 
 /// The system Observation a finished tool call leaves: a failure, or an approval the user
 /// rejected.
-fn tool_observation(row: &SqliteRow, status: &str) -> Result<Option<NewObservation>> {
+fn tool_observation(
+    row: &SqliteRow,
+    status: &str,
+    scope: &DreamScope,
+) -> Result<Option<NewObservation>> {
     let tool: String = row.try_get("tool_name")?;
     let failure_kind: Option<String> = row.try_get("failure_kind")?;
     let failure_code: Option<String> = row.try_get("failure_code")?;
@@ -530,7 +538,7 @@ fn tool_observation(row: &SqliteRow, status: &str) -> Result<Option<NewObservati
     let invocation: String = row.try_get("id")?;
     Ok(Some(NewObservation {
         source_id: format!("dream:tool:{invocation}"),
-        project_id: None,
+        project_id: scope.project().map(str::to_owned),
         provenance: Provenance::System,
         kind,
         signal: Some(signal.to_owned()),

@@ -99,7 +99,7 @@ impl Effect {
 /// The measured effect of each Guidance item of `scope`, by record id.
 pub async fn effects(
     pool: &SqlitePool,
-    scope: DreamScope,
+    scope: &DreamScope,
     settings: &DreamingConfig,
 ) -> Result<HashMap<String, Effect>> {
     let rows = sqlx::query(&format!(
@@ -172,7 +172,7 @@ pub async fn label(
 }
 
 /// How Jev's judgments of `scope`'s Guidance agree with the hand-labeled sample.
-pub async fn calibration(pool: &SqlitePool, scope: DreamScope) -> Result<Calibration> {
+pub async fn calibration(pool: &SqlitePool, scope: &DreamScope) -> Result<Calibration> {
     let row = sqlx::query(
         "SELECT COUNT(*) AS labeled, \
          AVG(m.opportunity = m.labeled_opportunity) AS opportunity, \
@@ -222,7 +222,7 @@ pub(crate) struct Measurer<'a> {
     pub pool: &'a SqlitePool,
     pub jev: Option<&'a JevClient>,
     pub dream_id: &'a str,
-    pub scope: DreamScope,
+    pub scope: &'a DreamScope,
     pub settings: &'a DreamingConfig,
 }
 

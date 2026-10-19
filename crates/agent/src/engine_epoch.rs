@@ -41,7 +41,7 @@ impl crate::engine::AgentEngine {
             variant,
         )
         .await;
-        match crate::dreaming::records::active_guidance(&self.pool, DreamScope::Global).await {
+        match crate::dreaming::records::active_guidance(&self.pool, &DreamScope::Global).await {
             Ok(items) => {
                 snapshot.layers.guidance = crate::dreaming::records::guidance_section(
                     items.iter().map(|item| item.text.as_str()),

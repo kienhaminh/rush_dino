@@ -54,7 +54,7 @@ pub async fn list(
     state.orchestration.owner(principal)?;
     let scope = DreamScope::parse(query.scope.as_deref().unwrap_or("global"))?;
     let limit = query.limit.unwrap_or(20).clamp(1, 200);
-    let runs = dreaming::runs::list(state.pool().as_ref(), scope, limit).await?;
+    let runs = dreaming::runs::list(state.pool().as_ref(), &scope, limit).await?;
     Ok(Json(json!({"runs": runs})))
 }
 
@@ -103,9 +103,9 @@ pub async fn journal(
     state.orchestration.owner(principal)?;
     let scope = DreamScope::parse(query.scope.as_deref().unwrap_or("global"))?;
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
-    let changes = dreaming::records::journal(state.pool().as_ref(), scope, limit).await?;
+    let changes = dreaming::records::journal(state.pool().as_ref(), &scope, limit).await?;
     let effects =
-        dreaming::measure::effects(state.pool().as_ref(), scope, &state.config().dreaming).await?;
+        dreaming::measure::effects(state.pool().as_ref(), &scope, &state.config().dreaming).await?;
     Ok(Json(json!({"changes": changes, "effects": effects})))
 }
 
@@ -117,9 +117,9 @@ pub async fn records(
 ) -> std::result::Result<Json<Value>, PilotApiError> {
     state.orchestration.owner(principal)?;
     let scope = DreamScope::parse(query.scope.as_deref().unwrap_or("global"))?;
-    let records = dreaming::records::list(state.pool().as_ref(), scope).await?;
+    let records = dreaming::records::list(state.pool().as_ref(), &scope).await?;
     let effects =
-        dreaming::measure::effects(state.pool().as_ref(), scope, &state.config().dreaming).await?;
+        dreaming::measure::effects(state.pool().as_ref(), &scope, &state.config().dreaming).await?;
     let records: Vec<Value> = records
         .into_iter()
         .map(|record| {
@@ -227,6 +227,6 @@ pub async fn calibration(
     state.orchestration.owner(principal)?;
     let scope = DreamScope::parse(query.scope.as_deref().unwrap_or("global"))?;
     Ok(Json(
-        dreaming::measure::calibration(state.pool().as_ref(), scope).await?,
+        dreaming::measure::calibration(state.pool().as_ref(), &scope).await?,
     ))
 }

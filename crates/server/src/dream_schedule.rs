@@ -28,7 +28,7 @@ async fn start_due_dream(state: &AppState, booted: DateTime<Utc>) -> Result<()> 
     };
     let pool = state.pool();
     let scope = DreamScope::Global;
-    let last_started = dreaming::runs::last_started(pool.as_ref(), scope)
+    let last_started = dreaming::runs::last_started(pool.as_ref(), &scope)
         .await?
         .and_then(|started| DateTime::parse_from_rfc3339(&started).ok())
         .map(|started| started.with_timezone(&Local).naive_local());
