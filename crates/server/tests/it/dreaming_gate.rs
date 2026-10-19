@@ -9,7 +9,10 @@
 //! - a dream notifies about its proposals more than once, or a dream without any notifies;
 //! - a pending proposal never expires, or expires as anything but "not now";
 //! - undo leaves the record's text or evidence changed;
-//! - an undone claim is proposed again after one new run, or never again after two.
+//! - an undone claim is proposed again after one new run, or never again after two;
+//! - a claim re-established after an undo still needs two new runs for every rephrase;
+//! - an undone retire applies again after one new run, or never again after two;
+//! - undoing an add that a merge consumed succeeds and leaves the merged claim in prompts.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/dreaming_gate.json` and `dreaming_undo.json`.
 use reqwest::Method;
@@ -451,6 +454,68 @@ async fn a_claim_re_established_after_undo_takes_a_one_run_rephrase() {
         "The user's editor is Neovim with LazyVim and Telescope.",
     );
     assert_eq!(refined["status"], "applied", "{refined}");
+}
+
+#[tokio::test]
+async fn an_undone_retire_waits_for_two_root_runs_before_it_applies_again() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |_| {}).await;
+    evaluate(&env);
+    model(&env, |body| {
+        let first = labels(body, 'o', "I use Neovim as my editor");
+        if !first.is_empty() {
+            return vec![
+                json!({"op": "add", "kind": "memory", "subject": "user", "attribute": "editor",
+                "scope": "project:alpha", "polarity": "positive", "conditions": "",
+                "text": "The user's editor is Neovim.", "qualifiers": ["Neovim"],
+                "evidence": first}),
+            ];
+        }
+        let record = labels(body, 'r', "Neovim");
+        if record.is_empty() || labels(body, 'o', "stopped").is_empty() {
+            return Vec::new();
+        }
+        vec![json!({"op": "retire", "record": record[0], "reason": "the user moved on"})]
+    });
+    let retires = |journal: &Value, status: &str| {
+        journal["changes"]
+            .as_array()
+            .expect("changes")
+            .iter()
+            .filter(|change| change["operation"] == "retire" && change["status"] == status)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+
+    env.say("Hello", "Hi.").await;
+    env.say("Actually, I use Neovim as my editor.", "Noted.")
+        .await;
+    env.dream().await;
+    env.say("Actually, I stopped using Neovim.", "Noted.").await;
+    env.dream().await;
+    let journal = env.journal().await;
+    let [retire] = retires(&journal, "applied")
+        .try_into()
+        .unwrap_or_else(|_| panic!("one applied retire: {journal:#}"));
+    let (status, undone) = undo(&env, &retire).await;
+    assert!(status.is_success(), "{undone}");
+
+    // One new root run: the undone retire is not applied again.
+    env.say("Actually, I really stopped using Neovim.", "Noted.")
+        .await;
+    env.dream().await;
+    let journal = env.journal().await;
+    let [blocked] = retires(&journal, "dropped")
+        .try_into()
+        .unwrap_or_else(|_| panic!("one blocked retire: {journal:#}"));
+    assert_eq!(blocked["detail"]["blockedBy"], retire["id"], "{blocked}");
+    assert_eq!(env.records().await[0]["status"], "active");
+
+    // A second, distinct root run lifts the block.
+    env.say("Actually, I stopped using Neovim for good.", "Noted.")
+        .await;
+    env.dream().await;
+    assert_eq!(env.records().await[0]["status"], "retired");
 }
 
 async fn undo(env: &DreamEnv, change: &Value) -> (reqwest::StatusCode, Value) {

@@ -537,6 +537,8 @@ impl Consolidator<'_> {
         if rest.is_empty() {
             return Err(Stop::Drop("a merge joins at least two records".to_owned()));
         }
+        let input_ids: Vec<String> = inputs.iter().map(|input| input.id.clone()).collect();
+        self.edit_unblocked("merge", &input_ids).await?;
         if rest.iter().any(|other| other.kind != first.kind) {
             return Err(Stop::Drop(
                 "a merge never joins Memory and Guidance".to_owned(),
@@ -589,7 +591,7 @@ impl Consolidator<'_> {
         change.gated(Self::waits(&merged, &merged.text));
         change.record_id = Some(merged.id.clone());
         change.base_version = Some(0);
-        change.inputs = inputs.iter().map(|input| input.id.clone()).collect();
+        change.inputs = input_ids;
         change.detail = json!({"inputVersions": versions(&inputs)});
         change.text = Some(text);
         change.evidence = evidence;
@@ -611,6 +613,8 @@ impl Consolidator<'_> {
         if proposed.parts.len() < 2 {
             return Err(Stop::Drop("a split yields at least two records".to_owned()));
         }
+        self.edit_unblocked("split", std::slice::from_ref(&input.id))
+            .await?;
         let sources = self.sources(&input.evidence).await?;
         let now = Utc::now().to_rfc3339();
         let mut parts = Vec::new();
@@ -678,6 +682,8 @@ impl Consolidator<'_> {
                 .clone()
                 .filter(|reason| !reason.trim().is_empty())
                 .ok_or_else(|| Stop::Drop("a retire gives its reason".to_owned()))?;
+            self.edit_unblocked("retire", std::slice::from_ref(&record.id))
+                .await?;
             change.reason = Some(reason);
             change.gated(Self::waits(&record, &record.text));
         }
@@ -821,23 +827,59 @@ impl Consolidator<'_> {
         }
         let mut ids = evidence.to_vec();
         ids.extend(records::blocked_evidence(self.pool, &rejection).await?);
-        let mut roots = std::collections::HashSet::new();
-        for observation in self.observations(&ids).await? {
-            if self.happened_at(&observation).await? > at {
-                roots.insert(root_run(&observation));
-            }
-        }
-        if roots.len() >= 2 {
+        let roots = self
+            .roots_after(&self.observations(&ids).await?, at)
+            .await?;
+        if roots >= 2 {
             return Ok(());
         }
         Err(Stop::Block(
             format!(
                 "this claim was turned down; it waits for support from two distinct runs since \
-                 (now {}) or the user stating it",
-                roots.len()
+                 (now {roots}) or the user stating it"
             ),
             rejection,
         ))
+    }
+
+    /// Refuses a retire, merge or split of `records` that was undone, rejected or expired,
+    /// until Observations from two distinct root runs reach the scope after it.
+    async fn edit_unblocked(&self, operation: &str, records: &[String]) -> Checked<()> {
+        let Some((rejection, at)) =
+            records::turned_down_edit(self.pool, self.scope, operation, records).await?
+        else {
+            return Ok(());
+        };
+        let DreamScope::Global = self.scope;
+        let since = ObservationStore::new(self.pool.clone())
+            .recorded_after(None, &at.to_rfc3339())
+            .await?;
+        let roots = self.roots_after(&since, at).await?;
+        if roots >= 2 {
+            return Ok(());
+        }
+        Err(Stop::Block(
+            format!(
+                "this {operation} was turned down; it waits for two distinct runs since (now \
+                 {roots})"
+            ),
+            rejection,
+        ))
+    }
+
+    /// The distinct root runs among `observations` whose turn happened after `at`.
+    async fn roots_after(
+        &self,
+        observations: &[Observation],
+        at: chrono::DateTime<Utc>,
+    ) -> Result<usize> {
+        let mut roots = std::collections::HashSet::new();
+        for observation in observations {
+            if self.happened_at(observation).await? > at {
+                roots.insert(root_run(observation));
+            }
+        }
+        Ok(roots.len())
     }
 
     /// Whether the user pinned an instruction on `attribute` after `at`.

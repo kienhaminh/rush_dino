@@ -211,6 +211,25 @@ impl ObservationStore {
         .collect()
     }
 
+    /// The scope's Observations recorded after `at` (RFC 3339, UTC), oldest first.
+    pub async fn recorded_after(
+        &self,
+        project_id: Option<&str>,
+        at: &str,
+    ) -> Result<Vec<Observation>> {
+        sqlx::query(&format!(
+            "SELECT {COLUMNS} FROM observations \
+             WHERE project_id IS ?1 AND created_at > ?2 ORDER BY sequence"
+        ))
+        .bind(project_id)
+        .bind(at)
+        .fetch_all(self.pool.as_ref())
+        .await?
+        .iter()
+        .map(map_row)
+        .collect()
+    }
+
     /// Unconsolidated records of one scope sharing a query term, most matching terms first.
     pub async fn search_unconsolidated(
         &self,

@@ -870,6 +870,53 @@ pub(crate) async fn rejection_of(
     Ok(newest.filter(|(_, at)| standing.is_none_or(|standing| standing < *at)))
 }
 
+/// The newest undo, rejection or expiry of a `retire`, `merge` or `split` of exactly
+/// `records` in `scope`: its change id and when it was decided.
+pub(crate) async fn turned_down_edit(
+    pool: &SqlitePool,
+    scope: DreamScope,
+    operation: &str,
+    records: &[String],
+) -> Result<Option<(String, chrono::DateTime<Utc>)>> {
+    let changes: Vec<DreamChange> = sqlx::query(&format!(
+        "SELECT {CHANGE_COLUMNS} FROM dream_changes WHERE scope=?1 AND operation=?2 \
+         AND (status='rejected' OR undone_at IS NOT NULL)"
+    ))
+    .bind(scope.as_str())
+    .bind(operation)
+    .fetch_all(pool)
+    .await?
+    .iter()
+    .map(map_change)
+    .collect::<Result<_>>()?;
+    let sorted = |mut ids: Vec<String>| {
+        ids.sort();
+        ids.dedup();
+        ids
+    };
+    let wanted = sorted(records.to_vec());
+    let mut newest: Option<(String, chrono::DateTime<Utc>)> = None;
+    for change in changes {
+        let edited = if operation == "retire" {
+            change.record_id.into_iter().collect()
+        } else {
+            change.inputs
+        };
+        let Some(at) = change
+            .undone_at
+            .or(change.decided_at)
+            .and_then(|at| chrono::DateTime::parse_from_rfc3339(&at).ok())
+            .map(|at| at.with_timezone(&Utc))
+        else {
+            continue;
+        };
+        if sorted(edited) == wanted && newest.as_ref().is_none_or(|(_, newer)| at > *newer) {
+            newest = Some((change.id, at));
+        }
+    }
+    Ok(newest)
+}
+
 /// Observations cited by operations dropped because rejection `change_id` blocked them.
 pub(crate) async fn blocked_evidence(pool: &SqlitePool, change_id: &str) -> Result<Vec<String>> {
     let rows: Vec<String> = sqlx::query_scalar(
