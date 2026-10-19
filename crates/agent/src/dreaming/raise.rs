@@ -108,9 +108,9 @@ impl Entities {
     }
 }
 
-#[derive(Deserialize, Default)]
-#[serde(default)]
+#[derive(Deserialize)]
 struct Reply {
+    #[serde(default)]
     raised: Vec<Item>,
 }
 
@@ -122,7 +122,8 @@ struct Item {
 
 impl Gatherer<'_> {
     /// The global Observations raised from `found`, a Project dream's new Observations, and the
-    /// tokens spent; `Err` says why Jev could not check them.
+    /// tokens spent; `Err` says why they could not be raised: a reply that is not JSON, or Jev
+    /// unable to check them.
     pub(super) async fn raise(
         &self,
         project: &str,
@@ -163,10 +164,10 @@ impl Gatherer<'_> {
         let response = traced::chat(self.provider, request, Purpose::Dreaming, None).await?;
         let tokens = tokens_of(&response, &shown);
         let json = super::embedded_json(&response.content).unwrap_or(&response.content);
-        let reply: Reply = serde_json::from_str(json).unwrap_or_else(|error| {
-            tracing::warn!(%error, "dream raise reply is not JSON; nothing raised");
-            Reply::default()
-        });
+        let reply: Reply = match serde_json::from_str(json) {
+            Ok(reply) => reply,
+            Err(error) => return Ok(Err(format!("the raise reply is not JSON: {error}"))),
+        };
         let mut raised = Vec::new();
         for item in reply.raised {
             let Some(source) = item

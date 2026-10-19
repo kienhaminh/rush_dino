@@ -417,3 +417,39 @@ async fn an_isolated_project_raises_nothing() {
                 "projectRecords": project_records, "globalDream": global}),
     );
 }
+
+/// Failure scenario: a raise reply that is not JSON raises nothing, and the dream moves its
+/// checkpoint past the Observation it should have raised.
+#[tokio::test]
+async fn a_raise_reply_that_is_not_json_defers_the_dream() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |_| {}).await;
+    evaluate(&env);
+    env.respond_with(|body| {
+        if is_stage(body, "extract") {
+            let (label, text) = labeled_lines(body)
+                .into_iter()
+                .rfind(|(label, _)| label.starts_with('u'))?;
+            return Some(json!({"observations": [{"source": label, "content": text}]}).to_string());
+        }
+        if is_stage(body, "raise") {
+            return Some("{\"raised\": [{\"source\": \"o1\", \"content\": \"The user".to_owned());
+        }
+        is_stage(body, "propose").then(|| json!({"operations": []}).to_string())
+    });
+    let atlas = env.create_project("Atlas").await;
+
+    env.say_to(&atlas, "Summarize the report", "A long summary.")
+        .await;
+    env.say_to(&atlas, "Actually, keep replies concise.", "Sure.")
+        .await;
+    let dreamed = env.dream_of(&atlas).await;
+    assert_eq!(
+        dreamed["status"], "deferred",
+        "a truncated raise reply defers the dream: {dreamed}"
+    );
+    write_artifact(
+        "dreaming_project_raise_not_json.json",
+        &json!({"dream": dreamed}),
+    );
+}
