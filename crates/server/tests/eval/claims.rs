@@ -193,16 +193,20 @@ fn claims(document: &str) -> Vec<Claim> {
     claims
 }
 
-/// `path` without a trailing `:line`, `:line:column` or `:first-last`, as in
-/// `shop/api.py:42` or `shop/api.py:10-18`, and without a `?query`.
+/// `path` without a trailing `:line`, `:line:column` or a list of lines and
+/// ranges, as in `shop/api.py:42`, `shop/api.py:10-18` or `shop/api.py:7,36-63`,
+/// and without a `?query`.
 fn without_line(path: &str) -> &str {
     let mut bare = path.split('?').next().unwrap_or(path);
     for _ in 0..2 {
         match bare.rsplit_once(':') {
             Some((rest, n))
-                if is_line(n)
-                    || n.split_once('-')
-                        .is_some_and(|(a, b)| is_line(a) && is_line(b)) =>
+                if n.split(',').all(|part| {
+                    is_line(part)
+                        || part
+                            .split_once('-')
+                            .is_some_and(|(a, b)| is_line(a) && is_line(b))
+                }) =>
             {
                 bare = rest
             }
@@ -396,7 +400,7 @@ mod tests {
     fn real_claims_pass() {
         let (_dir, sources) = sources();
         let document = "Run tests:\n\n```bash\ngit clone https://example.com/shop.git\nmake test\npython3 -m unittest\npython3 --version\n```\n\n\
-            See `shop/api/orders.py:2`, `shop/api/orders.py:1-2` and `shop.api.orders.list_orders()`.\n\
+            See `shop/api/orders.py:2`, `shop/api/orders.py:1-2`, `shop/api/orders.py:1,2-2` and `shop.api.orders.list_orders()`.\n\
             An unknown route such as `GET /api/unknown?x=1` returns `{\"error\":\"NotFound\",\"detail\":\"/api/unknown\"}`.\n\
             `shop/api/orders.py` defines `list_orders()` for `GET /api/orders`, added in a1b2c3d.\n\
             The docstring says \"GET /api/orders returns every order.\"\n\
