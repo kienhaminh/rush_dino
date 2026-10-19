@@ -51,11 +51,13 @@ pub struct Asker {
 const COLUMNS: &str = "id,sequence,project_id,agent_id,conversation_id,run_id,question,status,\
      answer,provenance,sources_json,input_request_id";
 
-/// The question as compared for repeats: lowercase words.
+/// The question as compared for repeats: its lowercase words, without sentence punctuation at
+/// their ends; symbols such as `+` and `#` stay, so `C++` and `C#` differ.
 pub fn key_of(question: &str) -> String {
     question
         .to_lowercase()
-        .split(|ch: char| !ch.is_alphanumeric())
+        .split_whitespace()
+        .map(|word| word.trim_end_matches(['.', '?', '!', ',', ';', ':']))
         .filter(|word| !word.is_empty())
         .collect::<Vec<_>>()
         .join(" ")
@@ -321,3 +323,7 @@ fn map_row(row: &SqliteRow) -> Result<MainQuestion> {
         input_request_id: row.try_get("input_request_id")?,
     })
 }
+
+#[cfg(test)]
+#[path = "main_questions_tests.rs"]
+mod tests;
