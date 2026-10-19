@@ -311,6 +311,24 @@ pub(crate) fn guidance_section<'t>(items: impl IntoIterator<Item = &'t str>) -> 
     )
 }
 
+/// The active Memory records of the dream scopes `scopes` (`global` or a Project id).
+pub(crate) async fn active_memory(
+    pool: &SqlitePool,
+    scopes: &[&str],
+) -> Result<Vec<DerivedRecord>> {
+    let scopes = serde_json::to_string(scopes).unwrap_or_else(|_| "[]".to_owned());
+    sqlx::query(&format!(
+        "SELECT {RECORD_COLUMNS} FROM derived_records WHERE kind='memory' AND status='active' \
+         AND scope IN (SELECT value FROM json_each(?1)) ORDER BY created_at, id"
+    ))
+    .bind(scopes)
+    .fetch_all(pool)
+    .await?
+    .iter()
+    .map(map_record)
+    .collect()
+}
+
 /// The scope's records, oldest first.
 pub async fn list(pool: &SqlitePool, scope: &DreamScope) -> Result<Vec<DerivedRecord>> {
     sqlx::query(&format!(

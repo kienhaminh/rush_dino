@@ -46,6 +46,7 @@ mod inbox_project;
 pub mod input_validation;
 pub mod knowledge_graph;
 pub mod library;
+pub mod main_questions;
 pub mod memory;
 pub mod memory_bootstrap;
 pub mod model_choice;

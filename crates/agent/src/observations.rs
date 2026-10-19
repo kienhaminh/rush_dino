@@ -34,7 +34,7 @@ impl Provenance {
         }
     }
 
-    fn parse(value: &str) -> Result<Self> {
+    pub(crate) fn parse(value: &str) -> Result<Self> {
         Ok(match value {
             "user" => Self::User,
             "system" => Self::System,

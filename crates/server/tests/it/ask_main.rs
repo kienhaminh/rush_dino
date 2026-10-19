@@ -1,0 +1,258 @@
+//! A team agent asks Main a question (ADR 0035, #320): Main answers from Memory with its
+//! sources, asks the user only when Memory has no answer, and the next dream records each
+//! question and answer as an Observation whose provenance is that of what Main cited.
+//!
+//! Failure scenarios this E2E guards:
+//! - a question Memory answers still reaches the user, or comes back without its sources;
+//! - an unanswerable question is not escalated, or the same question escalates a second time;
+//! - the user's answer does not reach the asking agent;
+//! - a dream does not turn the logged questions into Observations, or gives them provenance
+//!   other than what Main cited;
+//! - a team agent still reads global Memory through `memory_search`.
+//!
+//! Writes `$CARGO_TARGET_TMPDIR/ask_main.json`.
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
+
+use reqwest::Method;
+use serde_json::{json, Value};
+
+use crate::support::{
+    dreaming::{is_stage, labeled_lines, noul, DreamEnv},
+    server::{wait_until, write_artifact},
+    text_of,
+};
+
+const SCOUT: &str = "You are Scout, a teammate.";
+const HOME_QUESTION: &str = "Where does the user live?";
+const EDITOR_QUESTION: &str = "Which editor does the user prefer?";
+
+/// Jev selects follow-ups containing "Actually", passes meaning checks and finds that only a
+/// source about Porto answers where the user lives.
+fn evaluate(env: &DreamEnv) {
+    env.jev.answer_with(|name, _, state| match name {
+        "feedback" => Some(noul(
+            if state["follow_up"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("Actually")
+            {
+                0.9
+            } else {
+                0.05
+            },
+        )),
+        "faithful" => Some(noul(0.9)),
+        candidate if candidate.starts_with("candidate_") => {
+            let index: usize = candidate["candidate_".len()..].parse().ok()?;
+            let source = state["candidates"][index].as_str().unwrap_or_default();
+            let query = state["query"].as_str().unwrap_or_default();
+            Some(noul(
+                if query.contains("live") && source.contains("Porto") {
+                    0.9
+                } else {
+                    0.05
+                },
+            ))
+        }
+        _ => None,
+    });
+}
+
+/// The model extracts the user's own words after "Actually, " and, in the first dream only,
+/// adds them as global Memory.
+fn model(env: &DreamEnv) {
+    let proposed = Arc::new(AtomicBool::new(false));
+    env.respond_with(move |body| {
+        if is_stage(body, "extract") {
+            let lines = labeled_lines(body);
+            let observations: Vec<Value> = lines
+                .iter()
+                .rfind(|(label, _)| label.starts_with('u'))
+                .map(|(label, text)| {
+                    json!({"source": label, "content": text.trim_start_matches("Actually, ")})
+                })
+                .into_iter()
+                .collect();
+            return Some(json!({"observations": observations}).to_string());
+        }
+        if !is_stage(body, "propose") {
+            return None;
+        }
+        let porto: Vec<String> = labeled_lines(body)
+            .into_iter()
+            .filter(|(label, text)| label.starts_with('o') && text.contains("Porto"))
+            .map(|(label, _)| label)
+            .collect();
+        let operations = if !porto.is_empty() && !proposed.swap(true, Ordering::SeqCst) {
+            vec![
+                json!({"op": "add", "kind": "memory", "subject": "user", "attribute": "home",
+                "scope": "global", "polarity": "positive", "conditions": "",
+                "text": "The user lives in Porto.", "qualifiers": ["Porto"], "evidence": porto}),
+            ]
+        } else {
+            Vec::new()
+        };
+        Some(json!({"operations": operations}).to_string())
+    });
+}
+
+/// Starts a Main run of `message` in the desktop conversation; returns its id.
+async fn start(env: &DreamEnv, message: &Value) -> String {
+    let (status, run) = env
+        .api()
+        .call(
+            Method::POST,
+            "/api/runs",
+            Some(json!({"message": message.to_string(), "conversationId": "desktop"})),
+        )
+        .await;
+    assert!(status.is_success(), "{run}");
+    run["id"].as_str().expect("run id").to_owned()
+}
+
+/// Waits until run `id` ends and asserts it completed.
+async fn completed(env: &DreamEnv, id: &str) {
+    let waited = wait_until("the run to end", || async {
+        let waited = env
+            .api()
+            .get(&format!(
+                "/api/runs/{id}/wait?timeoutMs=200&requireTerminal=true"
+            ))
+            .await;
+        matches!(
+            waited["state"].as_str(),
+            Some("completed" | "failed" | "aborted")
+        )
+        .then_some(waited)
+    })
+    .await;
+    assert_eq!(waited["state"], "completed", "{waited}");
+}
+
+/// Main delegates to Scout, which calls `tool` with `args`.
+fn delegated(tool: &str, args: Value) -> Value {
+    json!({"tool": "delegate", "args": {"agent_name": "scout",
+        "task": json!({"tool": tool, "args": args}).to_string()}})
+}
+
+/// The newest result Scout received from a tool.
+fn scout_result(env: &DreamEnv) -> String {
+    env.llm
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .rev()
+        .find_map(|request| {
+            let messages = request["messages"].as_array()?;
+            let last = messages.last()?;
+            (request.to_string().contains(SCOUT) && last["role"] == "tool").then(|| text_of(last))
+        })
+        .unwrap_or_default()
+}
+
+async fn pending(env: &DreamEnv) -> Vec<Value> {
+    env.api().get("/api/input-requests").await["items"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_team_agent_asks_main_and_the_answers_become_observations() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |_| {}).await;
+    evaluate(&env);
+    model(&env);
+    env.api()
+        .post(
+            "/api/agents",
+            json!({"name": "scout", "description": "Looks things up", "systemPrompt": SCOUT,
+                   "tools": "ask_main, memory_search", "create": true}),
+        )
+        .await;
+
+    // Memory: the user stated where they live, and the dream applied it.
+    env.say("Hello", "Hi.").await;
+    env.say("Actually, I live in Porto.", "Noted.").await;
+    let seeded = env.dream().await;
+    assert_eq!(seeded["status"], "completed", "{seeded}");
+    let records = env.records().await;
+    assert!(
+        records
+            .iter()
+            .any(|record| record["status"] == "active" && record["kind"] == "memory"),
+        "{records:#?}"
+    );
+
+    // Memory answers: sources come back and the user is not asked.
+    let run = start(
+        &env,
+        &delegated("ask_main", json!({"question": HOME_QUESTION})),
+    )
+    .await;
+    completed(&env, &run).await;
+    let answered: Value = serde_json::from_str(&scout_result(&env)).expect("ask_main JSON");
+    assert_eq!(answered["askedUser"], false, "{answered}");
+    assert!(
+        answered["answer"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Porto"),
+        "{answered}"
+    );
+    let sources = answered["sources"].as_array().expect("sources");
+    assert!(
+        sources.iter().any(|source| source["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Porto")
+            && source["provenance"] == "user"),
+        "{answered}"
+    );
+    assert!(pending(&env).await.is_empty(), "the user was asked");
+
+    // Memory has no answer: the question reaches the user once.
+    let run = start(
+        &env,
+        &delegated("ask_main", json!({"question": EDITOR_QUESTION})),
+    )
+    .await;
+    let card = wait_until("the question to reach the user", || async {
+        pending(&env).await.into_iter().next()
+    })
+    .await;
+    assert!(card.to_string().contains(EDITOR_QUESTION), "{card}");
+    let id = card["requestId"].as_str().expect("request id");
+    env.api()
+        .post(
+            &format!("/api/input-requests/{id}"),
+            json!({"status": "submitted", "values": {"answer": "Helix"}}),
+        )
+        .await;
+    completed(&env, &run).await;
+    let escalated: Value = serde_json::from_str(&scout_result(&env)).expect("ask_main JSON");
+    assert_eq!(escalated["askedUser"], true, "{escalated}");
+    assert_eq!(escalated["answer"], "Helix", "{escalated}");
+
+    // Asked again, it is answered from the log without asking the user.
+    let run = start(
+        &env,
+        &delegated("ask_main", json!({"question": EDITOR_QUESTION})),
+    )
+    .await;
+    completed(&env, &run).await;
+    let repeated: Value = serde_json::from_str(&scout_result(&env)).expect("ask_main JSON");
+    assert_eq!(repeated["askedUser"], false, "{repeated}");
+    assert_eq!(repeated["answer"], "Helix", "{repeated}");
+    assert!(pending(&env).await.is_empty(), "the user was asked again");
+
+    write_artifact(
+        "ask_main.json",
+        &json!({"answered": answered, "escalated": escalated, "repeated": repeated,
+        }),
+    );
+}

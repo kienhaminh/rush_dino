@@ -8,6 +8,7 @@ mod agent_conversation_epochs;
 mod agent_team;
 #[cfg(target_os = "macos")]
 mod antigravity_images;
+mod ask_main;
 mod avatar_anatomy;
 mod background_actions;
 mod background_model_choice;

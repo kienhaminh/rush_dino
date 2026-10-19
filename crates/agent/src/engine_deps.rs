@@ -283,6 +283,11 @@ pub fn build_engine_deps(
             (*pool_c).clone(),
             home_c.clone(),
         ))));
+        r.register(crate::tools::ask_main::AskMainTool::new(
+            pool_c.clone(),
+            jev_c.clone(),
+            system_broker_c.clone(),
+        ));
         r.register(MemorySearchTool::new(
             memory_c.clone(),
             crate::observations::ObservationStore::new(pool_c.clone()),
