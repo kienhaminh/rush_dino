@@ -14,8 +14,9 @@
 //! - a Project dream tests Guidance in Main's prompt rather than its Project Main session's.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/dreaming_project_guidance.json`,
-//! `dreaming_project_promotion_stated.json`, `dreaming_project_promotion_two.json` and
-//! `dreaming_project_isolated.json`.
+//! `dreaming_project_promotion_stated.json`, `dreaming_project_promotion_two.json`,
+//! `dreaming_project_isolated.json`, `dreaming_project_raise_not_json.json` and
+//! `dreaming_project_hand_off.json`.
 use reqwest::Method;
 use serde_json::{json, Value};
 
@@ -493,5 +494,49 @@ async fn a_raise_reply_that_is_not_json_defers_the_dream() {
     write_artifact(
         "dreaming_project_raise_not_json.json",
         &json!({"dream": dreamed}),
+    );
+}
+
+/// Failure scenarios: the Project dream skips work Main handed its Project, or reads Main's
+/// words in the Project Main session as the user's.
+#[tokio::test]
+async fn the_project_dream_reads_work_main_hands_off() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |_| {}).await;
+    evaluate(&env);
+    env.respond_with(|body| {
+        if is_stage(body, "extract") {
+            let (label, text) = labeled_lines(body).into_iter().last()?;
+            return Some(json!({"observations": [{"source": label, "content": text}]}).to_string());
+        }
+        is_stage(body, "propose").then(|| json!({"operations": []}).to_string())
+    });
+    let atlas = env.create_project("Atlas").await;
+
+    env.hand_off(&atlas, "Draft the release notes").await;
+    env.hand_off(&atlas, "Actually, list breaking changes first.")
+        .await;
+    let dreamed = env.dream_of(&atlas).await;
+    assert_eq!(
+        dreamed["status"], "completed",
+        "the Project dream reads what Main handed its Project: {dreamed}"
+    );
+    let observations = env.observations(&dreamed).await;
+    let relayed = observations
+        .iter()
+        .find(|observation| {
+            observation["content"]
+                .as_str()
+                .is_some_and(|content| content.contains("breaking changes first"))
+        })
+        .unwrap_or_else(|| panic!("the Project dream reads Main's correction: {observations:#?}"));
+    assert_eq!(
+        relayed["provenance"], "agent",
+        "Main's words are not the user's: {relayed}"
+    );
+    assert_eq!(relayed["projectId"], atlas.as_str(), "{relayed}");
+    write_artifact(
+        "dreaming_project_hand_off.json",
+        &json!({"dream": dreamed, "observations": observations}),
     );
 }

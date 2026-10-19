@@ -231,6 +231,35 @@ impl DreamEnv {
         super::project_evidence::wait_for_project_results(self.api(), &[id]).await;
     }
 
+    /// Main hands `task` to `project` through its project tool, as it does for work the user
+    /// asked of Main, and waits for the Project's result.
+    pub async fn hand_off(&self, project: &str, task: &str) {
+        let call = json!({"tool": "project",
+            "args": {"action": "dispatch", "project_id": project, "task": task}})
+        .to_string();
+        self.say(&call, "Handed off.").await;
+        let main = self.api().get("/api/conversations/desktop").await;
+        let run = main["messages"]
+            .as_array()
+            .expect("Main messages")
+            .iter()
+            .rev()
+            .filter(|message| message["role"] == "tool")
+            .find_map(|message| {
+                let output: Value = serde_json::from_str(message["content"].as_str()?).ok()?;
+                output["runId"].as_str().map(str::to_owned)
+            })
+            .unwrap_or_else(|| panic!("Main dispatched no Project run: {main}"));
+        let waited = self
+            .api()
+            .get(&format!(
+                "/api/runs/{run}/wait?timeoutMs=10000&requireTerminal=true"
+            ))
+            .await;
+        assert_eq!(waited["state"], "completed", "{waited}");
+        super::project_evidence::wait_for_project_results(self.api(), &[run]).await;
+    }
+
     /// A Main turn whose reply is `reply`; returns the saved reply.
     pub async fn say(&self, message: &str, reply: &str) -> Value {
         self.say_in("desktop", message, reply).await

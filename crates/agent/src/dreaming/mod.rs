@@ -245,14 +245,19 @@ const PROJECT_REQUESTS: &str = "SELECT 'project-user-' || run_id FROM runtime_ru
 
 /// The condition on `messages` that keeps what the user and Main said in the scope whose Project
 /// id is bound at `?{n}`: for the global dream, Main's global conversations without the requests
-/// the user sent a Project; for a Project dream, those requests and the Project's own user
-/// conversations.
+/// the user sent a Project; for a Project dream, those requests, the Project's own user
+/// conversations and its Project Main session, without the session's copy of a request the
+/// user sent.
 pub(crate) fn messages_of(n: usize) -> String {
     format!(
         "((?{n} IS NULL AND conversation_id IN ({GLOBAL_CONVERSATIONS}) \
            AND id NOT IN ({PROJECT_REQUESTS})) \
           OR conversation_id IN (SELECT id FROM conversations WHERE project_id=?{n} AND kind='user') \
-          OR id IN ({PROJECT_REQUESTS} WHERE project_id=?{n}))"
+          OR id IN ({PROJECT_REQUESTS} WHERE project_id=?{n}) \
+          OR (conversation_id='project-main-' || ?{n} \
+              AND id NOT IN (SELECT 'project-input-' || run_id || '-task' FROM runtime_run_projects \
+                  WHERE project_id=?{n} \
+                  AND EXISTS (SELECT 1 FROM messages m WHERE m.id='project-user-' || run_id))))"
     )
 }
 
