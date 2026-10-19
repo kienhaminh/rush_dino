@@ -10,7 +10,8 @@
 //! - the global dream reads a request the user sent a Project as something said to Main;
 //! - Project Guidance waits for approval instead of applying with undo;
 //! - Project Guidance reaches Main or another Project's Main session;
-//! - Project Guidance never reaches its own Project's next Epoch.
+//! - Project Guidance never reaches its own Project's next Epoch;
+//! - a Project dream tests Guidance in Main's prompt rather than its Project Main session's.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/dreaming_project_guidance.json`,
 //! `dreaming_project_promotion_stated.json`, `dreaming_project_promotion_two.json` and
@@ -40,6 +41,18 @@ fn system_with(env: &DreamEnv, marker: &str) -> String {
                 .is_some_and(|last| text_of(last).contains(marker))
         })
         .unwrap_or_else(|| panic!("no request carried {marker}"));
+    text_of(&request["messages"][0])
+}
+
+/// The system prompt of the first comprehension test of Guidance `text`.
+fn comprehend_system(env: &DreamEnv, text: &str) -> String {
+    let requests = env.llm.requests.lock().unwrap();
+    let request = requests
+        .iter()
+        .find(|request| {
+            is_stage(request, "comprehend") && text_of(&request["messages"][1]).contains(text)
+        })
+        .unwrap_or_else(|| panic!("no comprehension test of {text}"));
     text_of(&request["messages"][0])
 }
 
@@ -192,10 +205,20 @@ async fn project_guidance_reaches_only_its_project() {
         !main.contains(RULE),
         "Project Guidance never reaches Main: {main}"
     );
+    let comprehended = comprehend_system(&env, RULE);
+    assert!(
+        main.contains("cron_manage") && !own.contains("cron_manage"),
+        "cron_manage is Main's alone: {own}"
+    );
+    assert!(
+        !comprehended.contains("cron_manage"),
+        "the Project dream tests Guidance in its Project Main prompt: {comprehended}"
+    );
     write_artifact(
         "dreaming_project_guidance.json",
         &json!({"dream": dreamed, "observations": observations, "journal": journal,
                 "records": env.records_of(&atlas).await, "atlasSystem": own,
+                "comprehendSystem": comprehended,
                 "borealisSystem": other, "mainSystem": main}),
     );
 }

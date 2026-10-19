@@ -43,17 +43,11 @@ pub struct Dreamer {
 
 impl crate::engine::AgentEngine {
     /// A Dreamer for `scope`; its comprehension test reads the prompt `scope`'s next Epoch would
-    /// freeze: Main's, or the Project's Main session's.
+    /// freeze: Main's, or the Project Main session's, with its tools, context and Guidance.
     pub async fn dreamer(&self, scope: &DreamScope) -> Dreamer {
         let epoch = match scope.project() {
             None => self.current_epoch_snapshot(PromptVariant::Operator).await,
-            Some(project) => {
-                self.conversation_snapshot(
-                    &crate::project_requests::project_main_session_id(project),
-                    PromptVariant::Operator,
-                )
-                .await
-            }
+            Some(project) => self.project_main_snapshot(project).await,
         };
         Dreamer {
             pool: self.pool.clone(),
