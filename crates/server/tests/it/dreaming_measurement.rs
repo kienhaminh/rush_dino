@@ -412,3 +412,54 @@ async fn one_new_item_per_issue_enters_an_epoch() {
     );
     write_artifact("dreaming_measurement_issue.json", &journal);
 }
+
+#[tokio::test]
+async fn changing_the_runtime_model_reruns_the_regression_suite() {
+    let home = tempfile::tempdir().expect("temp home");
+    let mut env = DreamEnv::start(home.path(), |_| {}).await;
+    evaluate(&env, |_, _| (false, false));
+    model(&env, OWN_ISSUES);
+    two_items_in_a_new_epoch(&env).await;
+    let records = env.records().await;
+    let id = record(&records, ENGLISH)["id"].as_str().unwrap().to_owned();
+    let cases = |body: Value| body["cases"].as_array().cloned().expect("cases");
+    let tested = cases(
+        env.api()
+            .get(&format!("/api/dreams/records/{id}/cases"))
+            .await,
+    );
+    assert!(
+        !tested.is_empty() && tested.iter().all(|case| case["model"] == "recorded"),
+        "{tested:#?}"
+    );
+
+    let path = home.path().join("config.toml");
+    let mut config = rushdino_common::AppConfig::load_from_path(&path).expect("config");
+    config.profiles[0].default_model = "recorded-next".to_owned();
+    config.save_to_path(&path).expect("save config");
+    env.restart(home.path()).await;
+    // Nothing new was said: the model change alone starts the dream's work.
+    let dreamed = env.dream().await;
+    assert_eq!(dreamed["status"], "completed", "{dreamed}");
+
+    let rerun = cases(
+        env.api()
+            .get(&format!("/api/dreams/records/{id}/cases"))
+            .await,
+    );
+    let next: Vec<&Value> = rerun
+        .iter()
+        .filter(|case| case["model"] == "recorded-next")
+        .collect();
+    assert_eq!(next.len(), tested.len(), "every case reruns: {rerun:#?}");
+    assert!(next.iter().all(|case| case["passed"] == true), "{rerun:#?}");
+    let again = env.dream().await;
+    assert_eq!(
+        again["status"], "skipped",
+        "the suite reruns once per model: {again}"
+    );
+    write_artifact(
+        "dreaming_measurement_regression.json",
+        &json!({"before": tested, "after": rerun}),
+    );
+}

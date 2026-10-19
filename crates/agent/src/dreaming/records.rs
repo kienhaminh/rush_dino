@@ -69,7 +69,7 @@ pub struct DreamChange {
     pub undone_at: Option<String>,
 }
 
-/// A comprehension case a Guidance item passed.
+/// A comprehension case of a Guidance item, from its test or a rerun under a later model.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RegressionCase {
@@ -78,8 +78,10 @@ pub struct RegressionCase {
     pub episode: String,
     /// Whether the item applies to it.
     pub applies: bool,
-    /// The runtime model that passed it.
+    /// The runtime model that read it.
     pub model: String,
+    /// Whether that model predicted `applies`.
+    pub passed: bool,
     pub created_at: String,
 }
 
@@ -181,6 +183,25 @@ pub(crate) async fn active_guidance(
     .iter()
     .map(map_record)
     .collect()
+}
+
+/// Whether an active Guidance item of the scope was last tested under a model other than
+/// `model`, so its regression suite must rerun.
+pub(crate) async fn stale_regressions(
+    pool: &SqlitePool,
+    scope: DreamScope,
+    model: &str,
+) -> Result<bool> {
+    for item in active_guidance(pool, scope).await? {
+        if cases(pool, &item.id)
+            .await?
+            .last()
+            .is_some_and(|newest| newest.model != model)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The scope's most recently retired Guidance item of `issue`, compared normalized.
@@ -425,7 +446,7 @@ pub(crate) async fn settle_waiting(
 /// The comprehension cases Guidance item `record_id` passed, oldest first.
 pub async fn cases(pool: &SqlitePool, record_id: &str) -> Result<Vec<RegressionCase>> {
     sqlx::query(
-        "SELECT change_id, episode, applies, model, created_at FROM dream_regression_cases \
+        "SELECT change_id, episode, applies, model, passed, created_at FROM dream_regression_cases \
          WHERE record_id=?1 ORDER BY created_at, rowid",
     )
     .bind(record_id)
@@ -438,13 +459,15 @@ pub async fn cases(pool: &SqlitePool, record_id: &str) -> Result<Vec<RegressionC
             episode: row.try_get("episode")?,
             applies: row.try_get("applies")?,
             model: row.try_get("model")?,
+            passed: row.try_get("passed")?,
             created_at: row.try_get("created_at")?,
         })
     })
     .collect()
 }
 
-/// A comprehension case Guidance item `record_id` passed, rerun when the runtime model changes.
+/// A comprehension case of Guidance item `record_id` read by `model`, rerun when the runtime
+/// model changes.
 pub(crate) async fn insert_case(
     tx: &mut Transaction<'_, Sqlite>,
     record_id: &str,
@@ -452,10 +475,12 @@ pub(crate) async fn insert_case(
     episode: &str,
     applies: bool,
     model: &str,
+    passed: bool,
 ) -> Result<()> {
     sqlx::query(
-        "INSERT INTO dream_regression_cases (id,record_id,change_id,episode,applies,model,created_at) \
-         VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        "INSERT INTO dream_regression_cases \
+         (id,record_id,change_id,episode,applies,model,created_at,passed) \
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
     )
     .bind(Uuid::new_v4().to_string())
     .bind(record_id)
@@ -464,6 +489,7 @@ pub(crate) async fn insert_case(
     .bind(applies)
     .bind(model)
     .bind(Utc::now().to_rfc3339())
+    .bind(passed)
     .execute(&mut **tx)
     .await?;
     Ok(())

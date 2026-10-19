@@ -4,7 +4,10 @@
 //! removed, and to a near-miss request where its condition does not hold. A wrong prediction
 //! means the wording is unclear: the item is rephrased at most twice, then dropped. The test
 //! checks wording, not truth; the meaning check still judges every rephrase.
-use rushdino_common::models::{Message, Role};
+use rushdino_common::{
+    models::{Message, Role},
+    Result,
+};
 use rushdino_providers::types::{ChatRequest, ThinkingLevel};
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -13,7 +16,7 @@ use super::{
     checks,
     consolidate::{kept_qualifiers, Checked, Consolidator, Plan, Stop},
     gather::{tokens_of, user_speaker},
-    records,
+    records, runs,
 };
 use crate::{
     observations::ObservationStore,
@@ -99,6 +102,96 @@ impl Consolidator<'_> {
         Err(Stop::Drop(format!(
             "the wording failed its comprehension test after {MAX_REPHRASES} rephrases"
         )))
+    }
+
+    /// Reruns the regression suite of each active Guidance item last tested under another
+    /// runtime model: the cases of its newest run, read by the current model, are recorded
+    /// with whether they passed. An item that fails one is proposed for retirement through
+    /// the approval gate, unless such a retire waits or was turned down.
+    pub(super) async fn rerun_regressions(&self) -> Result<()> {
+        let items = records::active_guidance(self.pool, self.scope).await?;
+        let pending = records::pending_edits(self.pool, self.scope).await?;
+        for item in &items {
+            let cases = records::cases(self.pool, &item.id).await?;
+            let Some(newest) = cases.last().filter(|newest| newest.model != self.model) else {
+                continue;
+            };
+            let mut suite: Vec<(String, bool)> = Vec::new();
+            for case in cases.iter().filter(|case| case.model == newest.model) {
+                if !suite.contains(&(case.episode.clone(), case.applies)) {
+                    suite.push((case.episode.clone(), case.applies));
+                }
+            }
+            let others: Vec<String> = items
+                .iter()
+                .filter(|other| other.id != item.id)
+                .map(|other| other.text.clone())
+                .collect();
+            let mut plan = Plan::default();
+            let mut results = Vec::new();
+            for (episode, applies) in suite {
+                let predicted = match self.predict(&others, &item.text, &episode, &mut plan).await {
+                    Ok(predicted) => predicted,
+                    Err(Stop::Fail(error)) => return Err(error),
+                    Err(_) => None,
+                };
+                results.push((episode, applies, predicted == Some(applies)));
+            }
+            let failed: Vec<&str> = results
+                .iter()
+                .filter(|(_, _, passed)| !passed)
+                .map(|(episode, ..)| episode.as_str())
+                .collect();
+            let retiring = records::edit_key("retire", vec![(item.id.clone(), Some(item.version))])
+                .is_some_and(|key| pending.contains(&key))
+                || records::turned_down_edit(
+                    self.pool,
+                    self.scope,
+                    "retire",
+                    std::slice::from_ref(&item.id),
+                )
+                .await?
+                .is_some();
+            let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+            for (episode, applies, passed) in &results {
+                records::insert_case(
+                    &mut tx,
+                    &item.id,
+                    &newest.change_id,
+                    episode,
+                    *applies,
+                    self.model,
+                    *passed,
+                )
+                .await?;
+            }
+            if let (Some(first), false) = (failed.first(), retiring) {
+                let mut change = self.change("retire", "proposed");
+                change.record_id = Some(item.id.clone());
+                change.base_version = Some(item.version);
+                change.reason = Some(format!(
+                    "its wording failed the regression suite under {}: \"{first}\"",
+                    self.model
+                ));
+                change.detail = json!({"regression": {"model": self.model, "failed": failed}});
+                change.gated(Self::waits(item, &item.text));
+                records::insert_change(&mut tx, &change).await?;
+                if change.gate.as_deref() == Some("auto") {
+                    records::apply_auto(&mut tx, &change.id).await?;
+                } else {
+                    runs::count_approvals(&mut tx, self.dream_id, 1).await?;
+                }
+            }
+            runs::count_operations(
+                &mut tx,
+                self.dream_id,
+                0,
+                i64::try_from(plan.tokens).unwrap_or(i64::MAX),
+            )
+            .await?;
+            tx.commit().await?;
+        }
+        Ok(())
     }
 
     /// The request that led to the reply Observation `id` evaluates, without quoted lines.

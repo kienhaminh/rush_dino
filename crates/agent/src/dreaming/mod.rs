@@ -106,13 +106,15 @@ impl Dreamer {
         records::expire(&self.pool, scope, settings.approval_expiry_hours).await?;
         let checkpoint = runs::checkpoint(&self.pool, scope).await?;
         let latest = latest(&self.pool, scope).await?;
-        if !latest.is_beyond(&checkpoint) {
+        let runtime = self.background.runtime().await;
+        if !latest.is_beyond(&checkpoint)
+            && !records::stale_regressions(&self.pool, scope, &runtime.model).await?
+        {
             return Ok((
                 DreamStatus::Skipped,
                 Some("nothing new since the checkpoint".to_owned()),
             ));
         }
-        let runtime = self.background.runtime().await;
         let name = format!("dream: {}", scope.as_str());
         let trace = TraceContext::root(
             self.tracer.clone(),
@@ -161,6 +163,7 @@ impl Dreamer {
                 max_operations: settings.max_operations,
                 token_budget: settings.token_budget.saturating_sub(spent),
             };
+            consolidator.rerun_regressions().await?;
             let after = runs::checkpoint(&self.pool, scope)
                 .await?
                 .observation_sequence;

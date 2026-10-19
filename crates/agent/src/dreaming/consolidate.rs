@@ -815,7 +815,7 @@ impl Consolidator<'_> {
 
     /// Why a change to `record` that would put `text` in prompts waits for approval, if it
     /// does.
-    fn waits(record: &DerivedRecord, text: &str) -> Option<String> {
+    pub(super) fn waits(record: &DerivedRecord, text: &str) -> Option<String> {
         checks::waits_for_approval(&checks::Reach {
             kind: &record.kind,
             target: record.target.as_deref(),
@@ -1031,7 +1031,7 @@ impl Consolidator<'_> {
         ))
     }
 
-    fn change(&self, operation: &str, status: &str) -> DreamChange {
+    pub(super) fn change(&self, operation: &str, status: &str) -> DreamChange {
         DreamChange::new(self.dream_id, self.scope, operation, status)
     }
 
@@ -1085,7 +1085,8 @@ impl Consolidator<'_> {
             records::settle_waiting(&mut tx, change, text).await?;
         }
         for (record, change, episode, applies) in &plan.cases {
-            records::insert_case(&mut tx, record, change, episode, *applies, self.model).await?;
+            records::insert_case(&mut tx, record, change, episode, *applies, self.model, true)
+                .await?;
         }
         let gated = plan
             .changes
