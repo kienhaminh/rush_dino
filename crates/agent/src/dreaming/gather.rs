@@ -331,15 +331,17 @@ impl Logged {
         })
     }
 
-    /// An assistant reply that ends its turn: text and no tool calls.
+    /// An assistant reply that ends its turn.
     fn is_final_reply(&self) -> bool {
-        self.role == "assistant"
-            && !self.content.trim().is_empty()
-            && self
-                .tool_calls
-                .as_deref()
-                .is_none_or(|calls| matches!(calls.trim(), "" | "[]" | "null"))
+        self.role == "assistant" && ends_turn(&self.content, self.tool_calls.as_deref())
     }
+}
+
+/// Whether an assistant message with `content` and `tool_calls` ends its turn: text and no
+/// tool calls.
+pub(super) fn ends_turn(content: &str, tool_calls: Option<&str>) -> bool {
+    !content.trim().is_empty()
+        && tool_calls.is_none_or(|calls| matches!(calls.trim(), "" | "[]" | "null"))
 }
 
 /// A follow-up with the turn it answers, oldest message first, ending with the follow-up.

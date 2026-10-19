@@ -175,12 +175,7 @@ impl Consolidator<'_> {
                 ));
                 change.detail = json!({"regression": {"model": self.model, "failed": failed}});
                 change.gated(Self::waits(item, &item.text));
-                records::insert_change(&mut tx, &change).await?;
-                if change.gate.as_deref() == Some("auto") {
-                    records::apply_auto(&mut tx, &change.id).await?;
-                } else {
-                    runs::count_approvals(&mut tx, self.dream_id, 1).await?;
-                }
+                records::insert_gated(&mut tx, &change, self.dream_id).await?;
             }
             runs::count_operations(
                 &mut tx,

@@ -15,7 +15,11 @@ use serde_json::json;
 use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 use uuid::Uuid;
 
-use super::{checks, gather::user_speaker, records, runs, DreamScope, GLOBAL_CONVERSATIONS};
+use super::{
+    checks,
+    gather::{ends_turn, user_speaker},
+    records, runs, DreamScope, GLOBAL_CONVERSATIONS,
+};
 
 /// Jev's chance at or above which a judgment holds.
 const JUDGED: f64 = 0.5;
@@ -267,11 +271,7 @@ impl Measurer<'_> {
                 content: row.try_get("content")?,
                 created_at: row.try_get("created_at")?,
             };
-            let ends_turn = !reply.content.trim().is_empty()
-                && tool_calls
-                    .as_deref()
-                    .is_none_or(|calls| matches!(calls.trim(), "" | "[]" | "null"));
-            if !ends_turn {
+            if !ends_turn(&reply.content, tool_calls.as_deref()) {
                 self.advance(reply.rowid).await?;
                 continue;
             }
@@ -457,12 +457,7 @@ impl Measurer<'_> {
             text: &item.text,
         }));
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        records::insert_change(&mut tx, &change).await?;
-        if change.gate.as_deref() == Some("auto") {
-            records::apply_auto(&mut tx, &change.id).await?;
-        } else {
-            runs::count_approvals(&mut tx, self.dream_id, 1).await?;
-        }
+        records::insert_gated(&mut tx, &change, self.dream_id).await?;
         tx.commit().await?;
         Ok(())
     }

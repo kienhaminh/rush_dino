@@ -541,6 +541,21 @@ pub async fn approve(
     Ok(approved)
 }
 
+/// Writes a dream-proposed `change`: applied at once when the gate lets it through, else
+/// counted among dream `dream_id`'s approvals.
+pub(crate) async fn insert_gated(
+    tx: &mut Transaction<'_, Sqlite>,
+    change: &DreamChange,
+    dream_id: &str,
+) -> Result<()> {
+    insert_change(tx, change).await?;
+    if change.gate.as_deref() == Some("auto") {
+        apply_auto(tx, &change.id).await
+    } else {
+        super::runs::count_approvals(tx, dream_id, 1).await
+    }
+}
+
 /// Applies a change the gate lets through, in the dream's transaction.
 pub(crate) async fn apply_auto(tx: &mut Transaction<'_, Sqlite>, id: &str) -> Result<()> {
     let change = change_in(tx, id).await?;
