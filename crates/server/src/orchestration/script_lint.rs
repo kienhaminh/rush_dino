@@ -217,6 +217,12 @@ fn arguments(args: &ObjectExpression<'_>, schema: &Value) -> Vec<String> {
     let mut found = Vec::new();
     let mut given = Vec::new();
     let mut complete = true;
+    let required: Vec<&str> = schema["required"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
     for property in &args.properties {
         let ObjectPropertyKind::ObjectProperty(property) = property else {
             complete = false;
@@ -227,14 +233,11 @@ fn arguments(args: &ObjectExpression<'_>, schema: &Value) -> Vec<String> {
             continue;
         };
         given.push(key.to_string());
-        // Commands decode optional arguments as `Option`, so `null` leaves one unset.
-        let required = schema["required"]
-            .as_array()
-            .is_some_and(|r| r.iter().any(|k| k == key.as_ref()));
-        if matches!(property.value, Expression::NullLiteral(_)) && !required {
-            continue;
-        }
+        let required = required.contains(&key.as_ref());
         match properties.and_then(|p| p.get(key.as_ref())) {
+            // Most commands decode an optional argument as `Option`, so `null`
+            // may leave it unset; the schema does not say which do.
+            Some(_) if matches!(property.value, Expression::NullLiteral(_)) && !required => {}
             Some(field) => {
                 if let Some(problem) = value_problem(&property.value, field) {
                     found.push(format!("`{key}` {problem}"));
@@ -254,10 +257,7 @@ fn arguments(args: &ObjectExpression<'_>, schema: &Value) -> Vec<String> {
         }
     }
     if complete {
-        for required in schema["required"].as_array().into_iter().flatten() {
-            let Some(required) = required.as_str() else {
-                continue;
-            };
+        for required in required {
             if !given.iter().any(|key| key == required) {
                 found.push(format!("missing required argument `{required}`"));
             }

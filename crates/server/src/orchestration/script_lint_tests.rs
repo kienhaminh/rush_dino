@@ -88,19 +88,24 @@ fn arguments_built_at_runtime_are_left_to_the_command() {
 fn null_unsets_an_optional_argument_but_not_a_required_one() {
     let found = lint(
         "await rd.call('exec.process', {workspaceId: 'w', argv: ['ls'], cwd: null, timeoutMs: null, mode: 'oneshot'});\n\
-         await rd.call('execution.wait', {executionId: null});",
+         await rd.call('execution.wait', {executionId: null});\n\
+         await rd.call('execution.wait', {executionId: 'e', curser: null});",
     );
-    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found.len(), 2, "{found:?}");
     assert!(
         found[0].starts_with(
             "line 2: rd.call('execution.wait'): `executionId` must be string, not null"
         ),
         "{found:?}"
     );
+    assert!(
+        found[1].starts_with("line 3: rd.call('execution.wait'): unknown argument `curser`"),
+        "{found:?}"
+    );
 }
 
-/// The worker runs scripts in `Context::full` of the same `rquickjs`.
-#[cfg(target_os = "macos")]
+/// The worker runs scripts in `Context::full` of the same `rquickjs`, and its
+/// bridge binds no globals.
 #[test]
 fn the_globals_are_those_of_the_script_worker() {
     let runtime = rquickjs::Runtime::new().unwrap();
