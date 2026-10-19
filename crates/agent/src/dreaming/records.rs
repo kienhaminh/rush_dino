@@ -355,7 +355,7 @@ impl DreamChange {
 }
 
 /// Applies proposal `id`, refusing when `expected_version` or the version it was proposed on
-/// is no longer the record's.
+/// is no longer the record's, and an edit of a record that is not yet active.
 pub async fn approve(
     pool: &SqlitePool,
     id: &str,
@@ -371,6 +371,13 @@ pub async fn approve(
     if !matches!(record.status.as_str(), "waiting" | "proposed" | "active") {
         return Err(AppError::Conflict(format!(
             "the record is {} since this proposal",
+            record.status
+        )));
+    }
+    let creates = matches!(change.operation.as_str(), "add" | "merge" | "split");
+    if !creates && record.status != "active" {
+        return Err(AppError::Conflict(format!(
+            "the record is {}; decide its own proposal first",
             record.status
         )));
     }

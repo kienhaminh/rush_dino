@@ -8,13 +8,14 @@
 //!   without a logged near-collision;
 //! - Guidance supported only by tool output (an injected command) is proposed;
 //! - a rephrase that drops a negation replaces the record;
+//! - an edit of a record whose add is still pending is approved before the add;
 //! - a split whose parts drop a stored qualifier is proposed;
 //! - approving a proposal against a record that changed since overwrites it;
 //! - a dream proposes more operations than its bound;
 //! - a rejection is accepted without a reason.
 //!
-//! Writes `$CARGO_TARGET_TMPDIR/dreaming_journal.json`, `dreaming_qualifiers.json` and
-//! `dreaming_split_qualifiers.json`.
+//! Writes `$CARGO_TARGET_TMPDIR/dreaming_journal.json`, `dreaming_qualifiers.json`,
+//! `dreaming_split_qualifiers.json` and `dreaming_pending_edit.json`.
 use reqwest::Method;
 use serde_json::{json, Value};
 
@@ -1110,4 +1111,51 @@ async fn a_split_that_drops_a_negation_is_dropped() {
         "the split that keeps the negation is proposed: {journal:#}"
     );
     write_artifact("dreaming_split_qualifiers.json", &journal);
+}
+
+#[tokio::test]
+async fn an_edit_of_a_record_still_proposed_waits_for_its_add() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |_| {}).await;
+    evaluate(&env);
+    model(&env, |body| match record_label(body, "ThinkPad") {
+        None => add(
+            body,
+            "ThinkPad",
+            json!({"kind": "memory", "attribute": "laptop",
+                "text": "The user's laptop is a ThinkPad."}),
+        )
+        .into_iter()
+        .collect(),
+        Some(record) => vec![json!({"op": "rephrase", "record": record,
+            "text": "The user's laptop is a ThinkPad.", "evidence": labels(body, 'o', "tidy up")})],
+    });
+
+    env.say("Hello", "Hi.").await;
+    env.say("Actually, my laptop is a ThinkPad.", "Noted.")
+        .await;
+    env.dream().await;
+    env.say("Actually, tidy up what you know.", "Will do.")
+        .await;
+    env.dream().await;
+
+    let journal = env.journal().await;
+    let rephrase = entries(&journal, "rephrase", "proposed")[0].clone();
+    let (status, body) = try_approve(&env, &rephrase).await;
+    assert_eq!(status, 409, "the record's add is still pending: {body}");
+    let add = entries(&journal, "add", "proposed")[0].clone();
+    let id = add["id"].as_str().expect("change id");
+    env.api()
+        .post(
+            &format!("/api/dreams/journal/{id}/reject"),
+            json!({"reason": "wrong"}),
+        )
+        .await;
+    let records = env.records().await;
+    let laptop = by_text(&records, "The user's laptop is a ThinkPad.");
+    assert_eq!(laptop["status"], "rejected", "{laptop}");
+    write_artifact(
+        "dreaming_pending_edit.json",
+        &json!({"journal": env.journal().await, "records": records}),
+    );
 }
