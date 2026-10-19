@@ -549,23 +549,16 @@ impl InboxDispatcher {
         binding: &ProjectRun,
         scoped: &crate::tool_registry::SessionToolContext,
     ) -> Result<crate::epoch::EpochSnapshot> {
-        let mut snapshot = crate::epoch::prompt_snapshot(
+        crate::project_context::main_snapshot(
             &self.turn.config,
             self.turn.memory.as_ref(),
             self.turn.skill_manager.as_ref(),
             scoped,
             self.turn.agent_manager.list(),
-            crate::epoch::PromptVariant::Operator,
-        )
-        .await;
-        crate::project_context::fill_layers(
             &requests.pool,
-            &self.home_dir,
             &binding.project_id,
-            &mut snapshot.layers,
         )
-        .await?;
-        Ok(snapshot)
+        .await
     }
 
     async fn initialize_project_library(

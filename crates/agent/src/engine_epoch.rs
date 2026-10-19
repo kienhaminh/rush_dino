@@ -48,26 +48,33 @@ impl crate::engine::AgentEngine {
     /// The prompt a Project Main session's next turn would freeze: Project Main's tools, the
     /// Project's context and its own Guidance only.
     pub(crate) async fn project_main_snapshot(&self, project: &str) -> EpochSnapshot {
-        let mut snapshot = prompt_snapshot(
+        let tools = self.session_ctx.for_project_main();
+        let agents = self.agent_manager.list();
+        match crate::project_context::main_snapshot(
             &self.config,
             self.memory.as_ref(),
             self.skill_manager.as_ref(),
-            &self.session_ctx.for_project_main(),
-            self.agent_manager.list(),
-            PromptVariant::Operator,
-        )
-        .await;
-        if let Err(error) = crate::project_context::fill_layers(
+            &tools,
+            agents.clone(),
             &self.pool,
-            self.memory.root(),
             project,
-            &mut snapshot.layers,
         )
         .await
         {
-            tracing::warn!(project, "Project context: {error}");
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                tracing::warn!(project, "Project context: {error}");
+                prompt_snapshot(
+                    &self.config,
+                    self.memory.as_ref(),
+                    self.skill_manager.as_ref(),
+                    &tools,
+                    agents,
+                    PromptVariant::Operator,
+                )
+                .await
+            }
         }
-        snapshot
     }
 
     /// The approved Guidance a conversation carries: Main's, then `project`'s own when it is a
