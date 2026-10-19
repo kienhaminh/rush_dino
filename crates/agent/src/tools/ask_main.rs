@@ -284,15 +284,23 @@ fn waiting(question: &str) -> Value {
                  Main does not ask twice."})
 }
 
+/// `{agent} asks: {question}`, the question cut to fit the card title with an ellipsis.
+fn question_title(agent: &str, question: &str) -> String {
+    let title = format!("{agent} asks: {question}");
+    if title.chars().count() <= TITLE_CHARS {
+        return title;
+    }
+    let mut cut: String = title.chars().take(TITLE_CHARS - 1).collect();
+    cut.push('\u{2026}');
+    cut
+}
+
 fn question_spec(agent: &str, question: &str) -> InputRequestSpec {
     InputRequestSpec {
         version: 1,
         columns: 1,
         kind: InputRequestKind::Question,
-        title: format!("{agent} has a question")
-            .chars()
-            .take(TITLE_CHARS)
-            .collect(),
+        title: question_title(agent, question),
         description: Some(question.to_owned()),
         submit_label: None,
         cancel_label: None,

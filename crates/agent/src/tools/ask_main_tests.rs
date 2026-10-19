@@ -17,6 +17,24 @@ fn the_longest_question_an_agent_may_ask_can_be_put_to_the_user() {
     );
 }
 
+#[test]
+fn the_question_card_title_says_what_was_asked() {
+    let short = question_spec("scout", "Which shell does the user use?");
+    assert_eq!(short.title, "scout asks: Which shell does the user use?");
+
+    let question: String = "Which option does the user want? "
+        .repeat(40)
+        .chars()
+        .take(QUESTION_CHARS)
+        .collect();
+    let long = question_spec("scout", &question);
+    validate_input_spec(&long).expect("a valid question card");
+    assert!(long
+        .title
+        .starts_with("scout asks: Which option does the user want?"));
+    assert!(long.title.ends_with('\u{2026}'), "{}", long.title);
+}
+
 /// Leaves the first question waiting forever and answers every later one with `fish`; records
 /// the requests it was told to withdraw.
 #[derive(Default)]
