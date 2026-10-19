@@ -740,7 +740,7 @@ fn describe_diagnostics(diagnostics: &[WorkflowGraphDiagnostic]) -> String {
     diagnostics
         .iter()
         .take(8)
-        .map(|diagnostic| format!("{} at {}", diagnostic.code, diagnostic.path))
+        .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join("; ")
 }

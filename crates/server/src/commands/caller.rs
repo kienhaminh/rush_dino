@@ -1,9 +1,10 @@
 //! The authenticated principal behind an invocation and the capabilities it holds.
 use super::TaskBinding;
 
-pub(crate) const AGENT_CAPABILITIES: [&str; 15] = [
+pub(crate) const AGENT_CAPABILITIES: [&str; 16] = [
     "catalog.read",
     "system.read",
+    "project.read",
     "exec.process",
     "execution.input",
     "execution.cancel",
@@ -19,6 +20,9 @@ pub(crate) const AGENT_CAPABILITIES: [&str; 15] = [
     "workspace.integrate",
 ];
 const DELEGATED_CAPABILITIES: [&str; 2] = ["catalog.read", "system.read"];
+/// Changing a Project's folders widens what its tasks reach, so only an
+/// agent run outside any task holds these; no task grant carries them.
+const FOLDER_CAPABILITIES: [&str; 2] = ["project.folder.link", "project.folder.unlink"];
 
 /// The authenticated principal behind an invocation, derived from the
 /// transport or broker context.
@@ -42,7 +46,10 @@ impl Caller {
             Self::Operator | Self::Task(_) => true,
             Self::AgentRun {
                 delegated: false, ..
-            } => AGENT_CAPABILITIES.contains(&capability),
+            } => {
+                AGENT_CAPABILITIES.contains(&capability)
+                    || FOLDER_CAPABILITIES.contains(&capability)
+            }
             Self::AgentRun {
                 delegated: true, ..
             } => DELEGATED_CAPABILITIES.contains(&capability),

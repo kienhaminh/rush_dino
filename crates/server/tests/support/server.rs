@@ -73,6 +73,12 @@ async fn spawn_server(
     secret: &str,
     envs: &[(&str, &str)],
 ) -> ServerProcess {
+    // A `RUSHDINO_*` variable overrides config, and could point the server at another home's files.
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("RUSHDINO_") {
+            command.env_remove(name);
+        }
+    }
     let child = command
         .env("RUSHDINO_HOME", home)
         .env("RUST_LOG", "warn")

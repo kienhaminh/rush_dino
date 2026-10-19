@@ -3,7 +3,7 @@
 //! Writes the response to `$CARGO_TARGET_TMPDIR/coding_agents.json`.
 use crate::support;
 
-use std::{os::unix::fs::PermissionsExt, path::Path, sync::Arc, time::Instant};
+use std::{path::Path, sync::Arc, time::Instant};
 
 use axum::{
     body::{to_bytes, Body},
@@ -14,10 +14,8 @@ use rushdino_server::coding_agents::CodingAgentProbe;
 use serde_json::Value;
 use tower::util::ServiceExt;
 
-fn write_script(dir: &Path, name: &str, body: &str, mode: u32) {
-    let path = dir.join(name);
-    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("write script");
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).expect("chmod");
+fn write_script(dir: &Path, name: &str, body: &str) {
+    support::fake_cli::install(dir, name, &format!("#!/bin/sh\n{body}\n"));
 }
 
 fn agent<'a>(agents: &'a [Value], id: &str) -> &'a Value {
@@ -33,13 +31,13 @@ async fn coding_agents_reports_install_and_sign_in_state() {
     let user_home = tempfile::tempdir().expect("user home");
     let bin = tempfile::tempdir().expect("bin dir");
 
-    write_script(bin.path(), "claude", "echo '2.1.0 (Claude Code)'", 0o755);
+    write_script(bin.path(), "claude", "echo '2.1.0 (Claude Code)'");
     std::fs::create_dir_all(user_home.path().join(".claude")).unwrap();
     std::fs::write(user_home.path().join(".claude/.credentials.json"), "{}").unwrap();
-    write_script(bin.path(), "codex", "echo; echo 'codex-cli 0.1.0'", 0o755);
-    write_script(bin.path(), "cursor-agent", "echo 2025.09.18", 0o755);
-    write_script(bin.path(), "opencode", "sleep 30", 0o755);
-    write_script(bin.path(), "gemini", "echo 0.30.0", 0o644);
+    write_script(bin.path(), "codex", "echo; echo 'codex-cli 0.1.0'");
+    write_script(bin.path(), "cursor-agent", "echo 2025.09.18");
+    write_script(bin.path(), "opencode", "sleep 30");
+    std::fs::write(bin.path().join("gemini"), "#!/bin/sh\necho 0.30.0\n").expect("write script");
 
     let probe = CodingAgentProbe {
         home: user_home.path().to_path_buf(),

@@ -291,34 +291,18 @@ function useClipboardCopy(content: string): [CopyState, () => Promise<void>] {
 
 type CopyState = "idle" | "pending" | "copied" | "failed";
 
-export function WorkingBubble({ since }: { since?: number }) {
-  const [startTime] = useState(() => since ?? Date.now());
-  const [elapsed, setElapsed] = useState("0.0s");
-
-  useEffect(() => {
-    const interval = setInterval(() => {
-      const sec = Math.max((Date.now() - startTime) / 1000, 0);
-      setElapsed(
-        sec < 60
-          ? `${sec.toFixed(1)}s`
-          : `${Math.floor(sec / 60)}m ${Math.floor(sec % 60)}s`,
-      );
-    }, 100);
-    return () => clearInterval(interval);
-  }, [startTime]);
-
+/** Three pulsing dots, like a contact typing, while RushDino works. */
+export function WorkingBubble() {
   return (
     <Message>
       <MessageContent>
         <Bubble variant="muted" className="working-bubble">
-          <BubbleContent
-            role="status"
-            aria-label="RushDino is working"
-            className="flex items-center gap-3"
-          >
-            <Spinner />
-            <span>Thinking…</span>
-            <span>{elapsed}</span>
+          <BubbleContent role="status" aria-label="RushDino is working">
+            <span className="typing-dots" aria-hidden="true">
+              <span />
+              <span />
+              <span />
+            </span>
           </BubbleContent>
         </Bubble>
       </MessageContent>

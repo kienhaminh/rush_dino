@@ -9,7 +9,6 @@ use crate::support;
 use crate::support::signed::serve;
 
 use std::{
-    os::unix::fs::PermissionsExt,
     path::Path,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -190,12 +189,8 @@ async fn coding_agent_tool_runs_claude_code_without_asking() {
     let first_dir = tempfile::tempdir().expect("first workdir");
     let resumed_dir = tempfile::tempdir().expect("resumed workdir");
     let hang_dir = tempfile::tempdir().expect("hang workdir");
-    let claude = bin.path().join("claude");
-    std::fs::write(&claude, FAKE_CLAUDE).expect("write fake claude");
-    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-    let pi = bin.path().join("pi");
-    std::fs::write(&pi, FAKE_PI).unwrap();
-    std::fs::set_permissions(&pi, std::fs::Permissions::from_mode(0o755)).unwrap();
+    support::fake_cli::install(bin.path(), "claude", FAKE_CLAUDE);
+    support::fake_cli::install(bin.path(), "pi", FAKE_PI);
 
     let requests: Requests = Arc::default();
     let mock = serve(

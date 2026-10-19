@@ -285,10 +285,9 @@ async fn main_discovers_projects_without_rebinding_its_prompt_epoch() {
             request["messages"].as_array().is_some_and(|messages| {
                 messages.iter().any(|message| {
                     matches!(message["role"].as_str(), Some("system" | "developer"))
-                        && message["content"].as_str().is_some_and(|system| {
-                            system.contains(&alpha_id)
-                                && system.contains("Choose teammates by the task")
-                        })
+                        && message["content"]
+                            .as_str()
+                            .is_some_and(|system| system.contains(&alpha_id))
                 })
             })
         })

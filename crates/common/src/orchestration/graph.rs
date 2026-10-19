@@ -37,6 +37,32 @@ impl WorkflowGraphDiagnostic {
             path: path.into(),
         }
     }
+
+    /// Repair guidance for codes whose fix is not evident from the code alone.
+    fn hint(&self) -> Option<&'static str> {
+        match self.code {
+            "legacy_io_requires_v2" => Some(
+                "schemaVersion 4 nodes keep `inputs: []` and `outputs: []`; pass data through `edges` mappings and declare `inputSchema`/`outputSchema`",
+            ),
+            "graph_schema_retired" => Some(
+                "schemaVersion 2 and 3 are retired; author a schemaVersion 4 graph of `script` nodes",
+            ),
+            "node_input_schema_required" | "node_output_schema_required" => Some(
+                "schemaVersion 4 nodes declare object `inputSchema` and `outputSchema`",
+            ),
+            _ => None,
+        }
+    }
+}
+
+impl std::fmt::Display for WorkflowGraphDiagnostic {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} at {}", self.code, self.path)?;
+        if let Some(hint) = self.hint() {
+            write!(f, " ({hint})")?;
+        }
+        Ok(())
+    }
 }
 
 /// Immutable revision content for workflow graph schema versions 2, 3 and 4.
@@ -210,7 +236,10 @@ pub struct WorkflowNode {
     pub agent_id: Option<String>,
     pub instructions: String,
     pub depends_on: Vec<String>,
+    /// Version 2 data references; always empty, and so optional, in versions 3 and 4.
+    #[serde(default)]
     pub inputs: Vec<String>,
+    #[serde(default)]
     pub outputs: Vec<String>,
     pub timeout_seconds: u64,
     pub max_attempts: u32,
@@ -1604,7 +1633,7 @@ pub fn workflow_graph_schema() -> Value {
     v4_node_properties["arguments"] = json!({"type": "object"});
     let v4_node = json!({
         "type": "object", "additionalProperties": false,
-        "required": ["id", "capability", "script", "validator", "instructions", "dependsOn", "inputs", "outputs", "inputSchema", "outputSchema", "timeoutSeconds", "maxAttempts"],
+        "required": ["id", "capability", "script", "validator", "instructions", "dependsOn", "inputSchema", "outputSchema", "timeoutSeconds", "maxAttempts"],
         "properties": v4_node_properties
     });
     let edges_schema = json!({

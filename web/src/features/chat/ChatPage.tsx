@@ -45,7 +45,6 @@ import { AsyncContent, ErrorNotice } from "../../components/AsyncContent";
 import { AutonomyBanner, WorkspaceControls } from "../../app/WorkspaceControls";
 import type { WorkspaceContext } from "../../app/WorkspaceLayout";
 import { useChat } from "./useChat";
-import { ChatMascotHeader } from "./ChatMascotHeader";
 import { EmptyChatState } from "./EmptyChatState";
 import { AgentTurn, FailureBubble, UserTurn, WorkingBubble } from "./TurnView";
 import { QuestionForm } from "./QuestionForm";
@@ -394,12 +393,6 @@ export function ChatPage() {
                         className="chat-scroll-viewport"
                       >
                         <MessageScrollerContent className="chat-transcript mx-auto">
-                          <MessageScrollerItem
-                            messageId="sticky-mascot-header"
-                            className="chat-sticky-mascot-header"
-                          >
-                            <ChatMascotHeader sticky />
-                          </MessageScrollerItem>
                           <MessageList
                             messages={messages}
                             lastUserIndex={lastUserIndex}
@@ -408,12 +401,11 @@ export function ChatPage() {
                             onCopyToComposer={pickDraft}
                             onSendAgain={handleSendAgain}
                           />
-                          {activeRun &&
-                            lastUserIndex === messages.length - 1 && (
-                              <MessageScrollerItem messageId="working">
-                                <WorkingBubble />
-                              </MessageScrollerItem>
-                            )}
+                          {activeRun && (
+                            <MessageScrollerItem messageId="working">
+                              <WorkingBubble />
+                            </MessageScrollerItem>
+                          )}
                           {!activeRun && latest?.state === "failed" && (
                             <MessageScrollerItem messageId="failure">
                               <FailureBubble

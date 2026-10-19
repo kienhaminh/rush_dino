@@ -1,11 +1,26 @@
 ---
 name: agent-cli
-description: Use the rushdino CLI to manage sessions, cron jobs, workflows, projects, skills, config and runs. Use this skill whenever you need to spawn sessions, schedule work, inspect workflow status, or manage projects, skills, settings or runs.
+description: Use RushDino's documented commands and the rushdino CLI to manage projects and their folders, sessions, cron jobs, workflows, skills, config and runs. Use this skill whenever you need to link a folder to a project, spawn sessions, schedule work, inspect workflow status, or manage projects, skills, settings or runs.
 ---
 
-You manage your operational lifecycle through the `rushdino` CLI via the `bash` tool. Always pass `--json` for machine-readable output. Use the CLI for sessions, cron scheduling, workflows, projects, skills, config and runs. Use tools for memory, files, and web access.
+RushDino has two command surfaces. Check the catalog first; use the older CLI table below only for what the catalog does not cover.
 
-## CLI vs Tool
+## Documented commands: the catalog is the source of truth
+
+The `command` tool runs every documented command. Discover before you act:
+
+1. `{"commandId":"catalog.list","contractVersion":1,"arguments":{}}` lists the scopes and the commands you can run now.
+2. `{"commandId":"catalog.list","contractVersion":1,"arguments":{"scope":"project"}}` lists one scope's commands.
+3. `{"commandId":"catalog.describe","contractVersion":1,"arguments":{"commandId":"project.folder.link"}}` returns a command's inputs, effects, preconditions and completion signals.
+4. Run it: `{"commandId":"project.folder.link","contractVersion":1,"arguments":{"projectId":"proj_…","path":"/abs/folder"}}`.
+
+The same commands run from a shell as `rushdino <scope> <action> --<flag> <value>`, for example `rushdino project folder link --project-id proj_… --path /abs/folder`; `rushdino <scope> --help` lists a scope's commands. Report a change as done only when the result has `"status":"succeeded"` and its completion signal holds. If no listed command fits, say so; never claim a change you did not make.
+
+Projects and their folders (`project.*`), files, workspaces, processes, artifacts and the host (`machine.*`) are documented there and are not repeated below. `project.folder.unlink` needs the user's OK first, even when you run it from a shell.
+
+## Older CLI commands and tools
+
+Run these through the `bash` tool with `--json` for machine-readable output.
 
 | Need | How |
 |---|---|
@@ -18,7 +33,7 @@ You manage your operational lifecycle through the `rushdino` CLI via the `bash` 
 | Inspect workflows | `rushdino workflow list --json` / `rushdino workflow get <id> --json` |
 | Recover a workflow | `rushdino workflow pause|resume|cancel|retry <id> --json` |
 | List agents | `rushdino agents list --json` |
-| Manage projects | `rushdino projects list\|get\|create\|update\|delete ... --json` |
+| Create, rename or delete a project | `rushdino projects create\|update\|delete ... --json` |
 | Install / remove a skill | `rushdino skills install --name <n> --description <d> --file <path>` / `rushdino skills remove <n>` |
 | Read / change a setting | `rushdino config get <key>` / `rushdino config set <key> <value>` |
 | Check or stop a run | `rushdino runs list --json` / `rushdino runs wait <id> --json` / `rushdino runs abort <id>` |
@@ -81,9 +96,9 @@ rushdino agents handoff --from <id> --to <id> --message <text> [--json]
 
 ### Projects
 
+List and read projects, and link or unlink their folders, with the `project.*` commands from the catalog.
+
 ```
-rushdino projects list [--json]
-rushdino projects get <id> [--json]
 rushdino projects create --name <name> [--description <text>] [--path <dir>] [--json]
 rushdino projects update <id> [--name <name>] [--description <text>] [--path <dir>] [--json]
 rushdino projects delete <id> [--json]
@@ -123,4 +138,4 @@ rushdino runs abort <id> [--json]
 ### Errors and approval
 
 - A server error exits 1 with the error on stderr.
-- `rushdino projects delete`, `rushdino skills remove`, `rushdino config set security.*`, `rushdino kill-switch release`, `rushdino reset` and `rushdino uninstall` need the user's OK: the `bash` tool asks before the command runs. Run them only when the user asked for that change.
+- `rushdino projects delete`, `rushdino project folder unlink`, `rushdino skills remove`, `rushdino config set security.*`, `rushdino kill-switch release`, `rushdino reset` and `rushdino uninstall` need the user's OK: the `bash` tool asks before the command runs. Run them only when the user asked for that change.

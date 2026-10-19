@@ -184,8 +184,40 @@ fn retired_schema_versions_are_refused_at_admission() {
         assert_eq!(diagnostics.len(), 1, "schemaVersion {version}");
         assert_eq!(diagnostics[0].code, "graph_schema_retired");
         assert_eq!(diagnostics[0].path, "graph.schemaVersion");
+        assert!(diagnostics[0]
+            .to_string()
+            .contains("author a schemaVersion 4 graph"));
         assert!(super::validate_workflow_template(&graph).is_err());
     }
+}
+
+#[test]
+fn legacy_io_diagnostic_explains_the_typed_dataflow_repair() {
+    let mut legacy_io = fork_join();
+    legacy_io["nodes"][0]["outputs"] = json!(["value"]);
+
+    let diagnostics = parse_workflow_graph(legacy_io.to_string().as_bytes()).unwrap_err();
+    let rendered: Vec<String> = diagnostics.iter().map(ToString::to_string).collect();
+
+    assert!(
+        rendered.iter().any(|message| {
+            message.starts_with("legacy_io_requires_v2 at graph.nodes[0]")
+                && message.contains("`inputs: []` and `outputs: []`")
+                && message.contains("edges")
+        }),
+        "{rendered:?}"
+    );
+}
+
+#[test]
+fn diagnostics_without_a_repair_hint_render_code_and_path() {
+    let mut unsupported_schema = fork_join();
+    unsupported_schema["nodes"][0]["inputSchema"]["pattern"] = json!("^value");
+
+    let diagnostics = parse_workflow_graph(unsupported_schema.to_string().as_bytes()).unwrap_err();
+
+    assert!(diagnostics.iter().any(|diagnostic| diagnostic.to_string()
+        == "schema_keyword_unsupported at graph.nodes[0].inputSchema.pattern"));
 }
 
 fn script_graph() -> Value {
@@ -373,5 +405,25 @@ fn workflow_skill_graph_example_is_admissible() {
         let graph = parse_workflow_graph(example.as_bytes()).unwrap();
         assert_eq!(graph.schema_version, 4);
         assert!(validate_workflow_graph(&graph).is_ok());
+    }
+}
+
+#[test]
+fn typed_nodes_may_omit_their_always_empty_legacy_io_lists() {
+    for mut graph in [fork_join(), script_graph()] {
+        for node in graph["nodes"].as_array_mut().unwrap() {
+            let node = node.as_object_mut().unwrap();
+            node.remove("inputs");
+            node.remove("outputs");
+        }
+
+        let parsed = parse(&graph);
+
+        assert!(parsed
+            .nodes
+            .iter()
+            .all(|node| node.inputs.is_empty() && node.outputs.is_empty()));
+        let reserialized = serde_json::to_value(&parsed).unwrap();
+        assert_eq!(reserialized["nodes"][0]["inputs"], json!([]));
     }
 }

@@ -239,6 +239,19 @@ fn start_runs_a_launch_configuration_in_the_worktree_on_a_free_port() {
                     "port": busy_port
                 },
                 {
+                    "name": "defaulted",
+                    "runtimeExecutable": "sh",
+                    "runtimeArgs": ["-c", format!("echo \"${{PORT:-{busy_port}}}\" > defaulted.txt")],
+                    "port": busy_port
+                },
+                {
+                    "name": "env-hardcoded",
+                    "runtimeExecutable": "sh",
+                    "runtimeArgs": ["-c", "echo \"$APP_PORT\" > env-hardcoded.txt"],
+                    "port": busy_port,
+                    "env": {"APP_PORT": busy_port.to_string()}
+                },
+                {
                     "name": "fixed",
                     "runtimeExecutable": "sh",
                     "runtimeArgs": ["-c", "true"],
@@ -259,7 +272,29 @@ fn start_runs_a_launch_configuration_in_the_worktree_on_a_free_port() {
     let port: u16 = port.parse().expect("numeric PORT");
     assert_ne!(port, busy_port, "a busy port is replaced");
 
+    repo.ok("start.sh", &["defaulted", "--worktree", &path_text]);
+    let defaulted: u16 = std::fs::read_to_string(path.join("defaulted.txt"))
+        .expect("defaulted service ran")
+        .trim()
+        .parse()
+        .expect("numeric PORT");
+    assert_ne!(
+        defaulted, busy_port,
+        "a ${{PORT:-N}} default is not a hard-coded port"
+    );
+
     let root = repo.root.clone();
+    let env_hardcoded = repo.run(
+        &root,
+        "start.sh",
+        &["env-hardcoded", "--worktree", &path_text],
+    );
+    assert!(
+        !env_hardcoded.status.success(),
+        "a busy port hard-coded in env is refused"
+    );
+    assert!(String::from_utf8_lossy(&env_hardcoded.stderr).contains("PORT"));
+    assert!(!path.join("env-hardcoded.txt").exists(), "nothing ran");
     let fixed = repo.run(&root, "start.sh", &["fixed", "--worktree", &path_text]);
     assert!(
         !fixed.status.success(),

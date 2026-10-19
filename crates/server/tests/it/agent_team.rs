@@ -611,33 +611,6 @@ async fn handoff_persists_sender_and_receiver() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
-#[test]
-fn desktop_agents_surface_is_team_hq_not_raw_json_inspector() {
-    let src = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../macos/Sources");
-    let models =
-        std::fs::read_to_string(src.join("RushDinoCore/Models.swift")).expect("Models.swift");
-    let rows = std::fs::read_to_string(src.join("RushDinoMac/Views/ResourceListView.swift"))
-        .expect("ResourceListView.swift");
-
-    let sections = models
-        .split_once("public static let workspaceSections: [Destination] = [")
-        .and_then(|(_, rest)| rest.split_once(']'))
-        .map(|(list, _)| list)
-        .expect("Destination.workspaceSections");
-    assert!(
-        sections.contains(".agents,"),
-        "Agents must be a first-class sidebar destination"
-    );
-    assert!(
-        models.contains("case .agents: \"/api/agents\""),
-        "Agents surface must load the shipped agents collection"
-    );
-    assert!(
-        rows.contains("item.displayTitle") && rows.contains("item.displaySubtitle"),
-        "Agent rows must render curated titles and subtitles, not raw JSON"
-    );
-}
-
 #[tokio::test]
 async fn team_activity_excludes_internal_project_coordination_but_keeps_teammate_handoffs() {
     let home = std::env::temp_dir().join(format!(

@@ -440,6 +440,7 @@ async fn test_project_lifecycle_and_plan_management_e2e() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(folders_after["items"].as_array().map(|a| a.len()), Some(2));
+    assert!(source.exists(), "removing a folder left it on disk");
 
     // 10. Delete project
     let (status, del_res) = send_json(
@@ -451,6 +452,10 @@ async fn test_project_lifecycle_and_plan_management_e2e() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(del_res["ok"], true);
+    assert!(
+        source.exists(),
+        "deleting a Project left its folders on disk"
+    );
 
     // List is now empty
     let (status, list) = send_json(&app, Method::GET, "/api/projects", Value::Null).await;

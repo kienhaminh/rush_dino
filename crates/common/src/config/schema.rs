@@ -118,9 +118,17 @@ pub struct AgentSection {
     /// Maximum number of react-loop iterations per run. Defaults to 10.
     /// Increase this for long-running tasks that require many tool calls.
     pub max_iterations: Option<usize>,
+    /// When Dino starts tool work without saying so, write a one-line reply
+    /// first so the user hears back at once.
+    #[serde(default = "default_acknowledge_tool_work")]
+    pub acknowledge_tool_work: bool,
 }
 
 fn default_tool_evaluation() -> bool {
+    true
+}
+
+fn default_acknowledge_tool_work() -> bool {
     true
 }
 
@@ -133,6 +141,7 @@ impl Default for AgentSection {
             thinking_level: None,
             max_context_tokens: None,
             max_iterations: None,
+            acknowledge_tool_work: true,
         }
     }
 }

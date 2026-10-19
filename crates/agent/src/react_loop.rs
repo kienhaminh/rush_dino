@@ -165,9 +165,9 @@ async fn drive(
     let trace = turns.trace;
     let (registry, session_ctx) = session_ctx.for_turn(&registry);
     if config.tool_selection == rushdino_common::config::ToolSelection::Jev {
-        if let Some(query) = tool_selection_query(&messages) {
-            session_ctx.select_tools_for_turn(query).await;
-        }
+        session_ctx
+            .select_tools_for_turn(&tool_assessment_task(&messages))
+            .await;
     }
     let registry = Arc::new(registry);
     let session_ctx = Arc::new(session_ctx);
@@ -243,6 +243,11 @@ async fn drive(
         });
         crate::project_checkpoint::flush(&messages).await?;
         crate::engine_workflow_sessions::flush_session_checkpoint(&messages).await?;
+        crate::turn_ack::acknowledge(
+            &messages[messages.len() - 1],
+            tool_selection_query(&messages).unwrap_or_default(),
+        )
+        .await;
 
         if let Some(observer) = tool_observer.as_mut() {
             session_ctx.refresh_tool_observer(observer);
@@ -287,6 +292,9 @@ async fn drive(
 
     let mut wrap_up_request = build_chat_request(messages.clone(), &session_ctx, config, &guard);
     wrap_up_request.tools = None;
+    wrap_up_request
+        .messages
+        .push(wrap_up_notice(guard.stalled(), &all_timing));
     let wrap_up_call = crate::tracing::LlmCall::wrap_up(&wrap_up_request);
     let response = turns
         .call(wrap_up_request, &wrap_up_call, &messages)
@@ -299,6 +307,46 @@ async fn drive(
         completion_transcript(messages, archived),
         all_timing,
     ))
+}
+
+/// Tells the tool-free wrap-up call which file changes this turn actually made,
+/// so a turn stopped mid-task cannot report an edit it never ran.
+fn wrap_up_notice(stalled: bool, timing: &[ToolTimingRecord]) -> Message {
+    let reason = if stalled {
+        "A repeated tool call was refused, so tool use stopped, possibly before the task was done."
+    } else {
+        "The turn reached its tool-call limit, so tool use stopped, possibly before the task was done."
+    };
+    let changes: Vec<_> = ["write", "edit"]
+        .into_iter()
+        .filter_map(|tool| {
+            let count = timing
+                .iter()
+                .filter(|record| record.tool_name == tool && !record.is_error)
+                .count();
+            (count > 0).then(|| {
+                let times = if count == 1 { "time" } else { "times" };
+                format!("`{tool}` succeeded {count} {times} this turn.")
+            })
+        })
+        .collect();
+    let changes = if changes.is_empty() {
+        "No `write` or `edit` call succeeded this turn.".to_owned()
+    } else {
+        changes.join(" ")
+    };
+    let mut message = Message::new(
+        Uuid::new_v4().to_string(),
+        Role::User,
+        format!(
+            "[runtime context — ephemeral]\n## Tools stopped\n{reason} {changes} \
+             Report only what the tool results above show. Do not say you created, added, \
+             changed or saved anything that no successful tool result shows; say plainly \
+             what is still undone."
+        ),
+    );
+    message.is_ephemeral = Some(true);
+    message
 }
 
 // Compacted originals belong in persistence, never in subsequent model requests.
@@ -351,3 +399,7 @@ fn build_chat_request(
     crate::runtime_context::add_current_time(&mut req);
     req
 }
+
+#[cfg(test)]
+#[path = "react_loop_tests.rs"]
+mod tests;

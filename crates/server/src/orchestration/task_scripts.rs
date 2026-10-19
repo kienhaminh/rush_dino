@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use sqlx::Row;
 
 const MAX_BATCHES: i64 = 32;
-const PLANNER: &str = r#"SCRIPT_WORKFLOW_PLANNER. You are the Project Manager. Return only JSON {"processId":string|null,"graph":<schemaVersion 4 WorkflowGraph>,"reason":string}. Select an available fixed workflow without modifying its graph, or create an adaptive script batch from the task, prior validated outputs, and validator feedback. When selection is adaptive never select fixed. A v4 graph has objective,criteria,maxConcurrency,nodes,validator:{source,criteria}; each node has id,capability:"script",instructions,dependsOn,arguments,inputSchema,outputSchema,script:{source},validator:{source,criteria},timeoutSeconds,maxAttempts. Use typed object schemas; edges map JSON Pointers from a producer output to a consumer input and must match dependsOn. JavaScript source has input, rd.call(command,args), rd.emit and return JSON. coding_agent.run opens a coding session, exec.process executes code; environment.create makes a runnable environment of the Project (worktree, branch, services, URL), coding_agent.run takes its environmentId to build there, environment.probe checks its URL and environment.release stops it after handoff. Scripts may return continuation:{graph:<v4>,reason:string}. Validators return {passed,summary,criteria:[{criterion,passed,evidence:[{nodeId,quote}]}]} matching every supplied criterion and quoting literal nonempty substrings of inputs.outputs[nodeId] (serialized JSON strings). Node validator receives {criteria,inputs:{outputs:{nodeId:serializedCandidate}},value,input}; workflow validator receives {criteria,inputs:{outputs}}. Prior batches are namespaced batch0_nodeId. All scripts must join required children. Do not weaken the final validator. For a new adaptive workflow provide a final validator for ALL Task criteria; it runs after each batch and may reject partial progress. Failed or unvalidated executionOutcomes may guide repairs but cannot prove completion. Respect project scope and bounded execution. The final validator, not the planner, decides completion."#;
+const PLANNER: &str = r#"SCRIPT_WORKFLOW_PLANNER. You are the Project Manager. Return only JSON {"processId":string|null,"graph":<schemaVersion 4 WorkflowGraph>,"reason":string}. Select an available fixed workflow without modifying its graph, or create an adaptive script batch from the task, prior validated outputs, and validator feedback. When selection is adaptive never select fixed. A v4 graph has objective,criteria,maxConcurrency,nodes,edges,validator:{source,criteria}; each node has id,capability:"script",instructions,dependsOn,arguments,inputSchema,outputSchema,script:{source},validator:{source,criteria},timeoutSeconds,maxAttempts. Every node validator and the final validator need both source and criteria. edges is required: [{from,to,mappings:[{fromPointer,toPointer}]}] with JSON Pointers; every dependsOn entry needs one edge from that node (mappings may be []), and no edge may exist without its dependsOn entry. A script's input is its node arguments overlaid by its edge mappings, and must match inputSchema. Use typed object schemas; every properties entry is itself a schema with a type, such as {"type":"string"}, never a bare type name or {}. JavaScript source has input, rd.call(command,args), rd.emit and return JSON. Command arguments: files.read {workspaceId,path}; files.write {workspaceId,path,content,createOnly?}; coding_agent.run {agent:"claude-code"|"pi",prompt,workspaceId,cwd?,timeoutSecs?} opens a coding session; exec.process executes code. environment.create makes a runnable environment of the Project (worktree, branch, services, URL), coding_agent.run takes its environmentId to build there, environment.probe checks its URL and environment.release stops it after handoff. workspaceId is an id from request.workspaces; cwd is a relative path inside that workspace, omitted for its root. Teammates such as Ankylo or Triceratops are not commands and cannot be called from scripts; do their work with these commands. Scripts may return continuation:{graph:<v4>,reason:string}. Validators return {passed,summary,criteria:[{criterion,passed,evidence:[{nodeId,quote}]}]} matching every supplied criterion and quoting literal nonempty substrings of inputs.outputs[nodeId] (serialized JSON strings). Node validator receives {criteria,inputs:{outputs:{nodeId:serializedCandidate}},value,input}; workflow validator receives {criteria,inputs:{outputs}}. Prior batches are namespaced batch0_nodeId. All scripts must join required children. Do not weaken the final validator. For a new adaptive workflow provide a final validator for ALL Task criteria; it runs after each batch and may reject partial progress. Failed or unvalidated executionOutcomes may guide repairs but cannot prove completion. Respect project scope and bounded execution. The final validator, not the planner, decides completion."#;
 
 const LEGACY_PROCESS_RETIRED: &str = "This phase uses a Workflow process without a fixed or adaptive mode, which only the retired legacy planner could run. Cancel the Task and start a new one.";
 const LEGACY_PLAN_RETIRED: &str = "This Task was planned by the retired legacy planner and cannot continue. Cancel the Task and start a new one.";
@@ -239,8 +239,11 @@ impl OrchestrationService {
                 "Script batch exceeds its policy limits.".into(),
             ));
         }
-        validate_workflow_graph(&graph)
-            .map_err(|_| AppError::Validation("Invalid adaptive script graph.".into()))?;
+        validate_workflow_graph(&graph).map_err(|diagnostics| {
+            let listed: Vec<String> = diagnostics.iter().map(ToString::to_string).collect();
+            tracing::warn!(phase, diagnostics = %listed.join("; "), "invalid adaptive script graph");
+            AppError::Validation("Invalid adaptive script graph.".into())
+        })?;
         graph.validator = process.validator.clone();
         graph.criteria = process.completion_criteria.clone();
         for criterion in task["criteria"]
@@ -418,7 +421,16 @@ impl OrchestrationService {
                 }
                 outcomes.push(item);
             }
-            let request = json!({"task":task,"process":policy,"processes":available,"batchOrdinal":ordinal,"previous":history,"executionOutcomes":outcomes,"executionOutcomesTruncated":truncated});
+            let workspaces: Vec<Value> = sqlx::query(
+                "SELECT id,path FROM project_folders WHERE project_id=? ORDER BY id",
+            )
+            .bind(task["projectId"].as_str().unwrap_or_default())
+            .fetch_all(self.store.pool())
+            .await?
+            .iter()
+            .map(|row| json!({"id":row.get::<String,_>("id"),"path":row.get::<String,_>("path")}))
+            .collect();
+            let request = json!({"task":task,"workspaces":workspaces,"process":policy,"processes":available,"batchOrdinal":ordinal,"previous":history,"executionOutcomes":outcomes,"executionOutcomesTruncated":truncated});
             let input = request.to_string();
             if input.len() > 196608 {
                 return Err(AppError::Validation(
@@ -513,6 +525,7 @@ impl OrchestrationService {
         Ok((selected, graph))
     }
 }
-fn encoding(_: serde_json::Error) -> AppError {
+fn encoding(error: serde_json::Error) -> AppError {
+    tracing::warn!(%error, "invalid persisted script workflow or PM response");
     AppError::Validation("Invalid persisted script workflow or PM response.".into())
 }

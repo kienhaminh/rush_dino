@@ -133,6 +133,9 @@ api_routes! {
     "/api/runs/:id" {
         GET routes::runs::get_run => "Get a run",
     }
+    "/api/runs/:id/summary" {
+        POST routes::runs::summarize_run => "Title a completed run",
+    }
     "/api/runs/:id/abort" {
         POST routes::runs::abort_run => "Abort a run",
     }
