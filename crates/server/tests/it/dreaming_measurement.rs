@@ -62,11 +62,17 @@ fn add(text: &str, attribute: &str, issue: &str, evidence: Vec<String>, body: &V
         "evidence": evidence, "near_miss": labels(body, 'q', NEAR_MISS).first()})
 }
 
+/// Each item's own Issue.
+const OWN_ISSUES: [&str; 2] = [
+    "summaries in the wrong language",
+    "summaries without a title",
+];
+
 /// The model extracts one Observation per clause of a follow-up joined by " and ", reads an
 /// item as applying to every episode but the near-miss, and proposes the English and title
-/// item each correction names.
-fn model(env: &DreamEnv) {
-    env.respond_with(|body| {
+/// item each correction names, for `issues`.
+fn model(env: &DreamEnv, issues: [&'static str; 2]) {
+    env.respond_with(move |body| {
         if is_stage(body, "extract") {
             let (label, text) = labeled_lines(body)
                 .into_iter()
@@ -86,13 +92,8 @@ fn model(env: &DreamEnv) {
         }
         let mut operations = Vec::new();
         for (needle, text, attribute, issue) in [
-            (
-                "English",
-                ENGLISH,
-                "summary language",
-                "summaries in the wrong language",
-            ),
-            ("title", TITLE, "summary title", "summaries without a title"),
+            ("English", ENGLISH, "summary language", issues[0]),
+            ("title", TITLE, "summary title", issues[1]),
         ] {
             let evidence = labels(body, 'o', needle);
             if !evidence.is_empty() {
@@ -158,7 +159,7 @@ async fn a_shared_correction_reverts_no_item_and_two_harms_revert_one() {
         let applies = summary && (item == ENGLISH || request.contains("retro"));
         (applies, applies)
     });
-    model(&env);
+    model(&env, OWN_ISSUES);
     two_items_in_a_new_epoch(&env).await;
 
     env.say("Summarize the retro", "Retro summary.").await;
@@ -265,7 +266,7 @@ async fn an_item_with_persistently_low_compliance_retires() {
     evaluate(&env, |item, request| {
         (item == ENGLISH && request.starts_with("Summarize"), false)
     });
-    model(&env);
+    model(&env, OWN_ISSUES);
     two_items_in_a_new_epoch(&env).await;
 
     env.say("Summarize the retro", "Résumé de la rétro.").await;
@@ -312,7 +313,7 @@ async fn guidance_over_its_budget_retires_the_weakest_item() {
     })
     .await;
     evaluate(&env, |_, _| (false, false));
-    model(&env);
+    model(&env, OWN_ISSUES);
     two_items_in_a_new_epoch(&env).await;
 
     env.say("Summarize the retro", "Retro summary.").await;
@@ -341,4 +342,49 @@ async fn guidance_over_its_budget_retires_the_weakest_item() {
         "dreaming_measurement_budget.json",
         &json!({"records": records, "journal": journal}),
     );
+}
+
+#[tokio::test]
+async fn one_new_item_per_issue_enters_an_epoch() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |_| {}).await;
+    evaluate(&env, |_, _| (false, false));
+    model(&env, ["summary format", "summary format"]);
+    env.say("Summarize the meeting", "Résumé de la réunion.")
+        .await;
+    env.say(
+        "Actually, write summaries in English and add a title",
+        "Sure.",
+    )
+    .await;
+    env.say(NEAR_MISS, "Note traduite.").await;
+    env.say("Summarize the standup", "Résumé du standup.").await;
+    env.say(
+        "Actually, summaries in English please and with a title",
+        "Sure.",
+    )
+    .await;
+    let dreamed = env.dream().await;
+    assert_eq!(dreamed["status"], "completed", "{dreamed}");
+
+    let journal = env.journal().await;
+    let adds: Vec<&Value> = journal["changes"]
+        .as_array()
+        .expect("changes")
+        .iter()
+        .filter(|change| change["operation"] == "add")
+        .collect();
+    let proposed: Vec<&&Value> = adds
+        .iter()
+        .filter(|change| change["status"] == "proposed")
+        .collect();
+    assert_eq!(proposed.len(), 1, "{journal:#}");
+    assert!(
+        adds.iter().any(|change| change["status"] == "dropped"
+            && change["reason"]
+                .as_str()
+                .is_some_and(|reason| reason.contains("one new Guidance item per Issue"))),
+        "the second item of the Issue waits for a later Epoch: {journal:#}"
+    );
+    write_artifact("dreaming_measurement_issue.json", &journal);
 }

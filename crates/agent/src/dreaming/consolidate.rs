@@ -370,6 +370,10 @@ impl Consolidator<'_> {
             }
         }
         self.unblocked(&claim, &ids).await?;
+        let issue = (kind == "guidance").then(|| issue_of(proposed, &claim));
+        if let Some(issue) = &issue {
+            self.one_new_per_issue(issue, plan).await?;
+        }
         let written_from = if kind == "guidance" {
             held_in(&evidence)
         } else {
@@ -399,7 +403,6 @@ impl Consolidator<'_> {
             ("proposed", text, json!({}), vec![])
         };
         let now = Utc::now().to_rfc3339();
-        let issue = (kind == "guidance").then(|| issue_of(proposed, &claim));
         let record = DerivedRecord {
             id,
             scope: self.scope.as_str().to_owned(),
@@ -818,6 +821,40 @@ impl Consolidator<'_> {
         })
     }
 
+    /// Refuses a new Guidance item for `issue` while another of that Issue is new in this
+    /// batch, waits for a test or approval, or is active but not yet carried by Main's newest
+    /// Epoch: at most one new item per Issue enters each Epoch, so its effect stays
+    /// attributable.
+    async fn one_new_per_issue(&self, issue: &str, plan: &Plan) -> Checked<()> {
+        let same = |other: Option<&str>| {
+            other.is_some_and(|other| checks::normalize(other) == checks::normalize(issue))
+        };
+        let refused = || {
+            Err(Stop::Drop(format!(
+                "at most one new Guidance item per Issue enters each Epoch; \"{issue}\" already \
+                 has one"
+            )))
+        };
+        if plan
+            .records
+            .iter()
+            .any(|record| record.kind == "guidance" && same(record.issue.as_deref()))
+        {
+            return refused();
+        }
+        let carried = records::newest_epoch_guidance(self.pool, self.scope).await?;
+        for record in records::current(self.pool, self.scope).await? {
+            if record.kind != "guidance" || !same(record.issue.as_deref()) {
+                continue;
+            }
+            let shown = format!("- {}", record.text);
+            if record.status != "active" || !carried.lines().any(|line| line.trim() == shown) {
+                return refused();
+            }
+        }
+        Ok(())
+    }
+
     /// Refuses a claim whose key was undone, rejected or expired, until Observations from two
     /// distinct root runs after that support it (counting those of operations it blocked
     /// since), or the user pinned an instruction on its attribute.
@@ -1198,15 +1235,20 @@ fn claim_of(proposed: &Proposed, parent: Option<&DerivedRecord>) -> Checked<Clai
     })
 }
 
-/// The Issue a Guidance `add` names, else its claim's attribute.
+/// The Issue a Guidance `add` names, else its whole claim, so items that name none share an
+/// Issue only with the same claim.
 fn issue_of(proposed: &Proposed, claim: &Claim) -> String {
-    proposed
-        .issue
-        .as_deref()
-        .map(str::trim)
-        .filter(|issue| !issue.is_empty())
-        .unwrap_or(claim.attribute.trim())
-        .to_owned()
+    match proposed.issue.as_deref().map(str::trim) {
+        Some(issue) if !issue.is_empty() => issue.to_owned(),
+        _ => format!(
+            "{} {} ({}, {}, {})",
+            claim.subject.trim(),
+            claim.attribute.trim(),
+            claim.polarity,
+            claim.scope,
+            claim.conditions.trim()
+        ),
+    }
 }
 
 fn claim_of_record(record: &DerivedRecord) -> Claim {

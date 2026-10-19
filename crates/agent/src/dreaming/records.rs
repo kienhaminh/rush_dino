@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use rushdino_common::{AppError, Result};
 
-use super::DreamScope;
+use super::{DreamScope, GLOBAL_CONVERSATIONS};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -181,6 +181,20 @@ pub(crate) async fn active_guidance(
     .iter()
     .map(map_record)
     .collect()
+}
+
+/// The Guidance section of the Epoch most recently bound to one of the scope's conversations.
+pub(crate) async fn newest_epoch_guidance(pool: &SqlitePool, scope: DreamScope) -> Result<String> {
+    let DreamScope::Global = scope;
+    let guidance: Option<Option<String>> = sqlx::query_scalar(&format!(
+        "SELECT json_extract(e.layers_json,'$.guidance') FROM conversation_epoch_history h \
+         JOIN prompt_epochs e ON e.id=h.epoch_id \
+         WHERE h.conversation_id IN ({GLOBAL_CONVERSATIONS}) \
+         ORDER BY h.bound_at DESC, h.rowid DESC LIMIT 1"
+    ))
+    .fetch_optional(pool)
+    .await?;
+    Ok(guidance.flatten().unwrap_or_default())
 }
 
 /// The prompt section for approved Guidance, empty when there is none.
