@@ -10,7 +10,7 @@
 //! - a human-edited or repository document is marked or repaired without approval;
 //! - a move applies, or its approval moves anything;
 //! - an undone mark still shows on the document;
-//! - a mark still shows once its document changed;
+//! - a mark still shows once its document changed, or holds back a mark of the new content;
 //! - an undone, rejected or expired mark returns before two runs after it support it;
 //! - a link to an existing file the dream does not read (an upload) is repaired;
 //! - an agent searching the Library does not see a mark or repair;
@@ -459,5 +459,34 @@ async fn an_undone_mark_waits_for_two_new_runs() {
         "dreaming_library_rejection.json",
         &json!({"undone": undone, "blocked": blocked, "again": again,
                 "journal": env.journal_of(&atlas).await}),
+    );
+}
+
+#[tokio::test]
+async fn a_changed_note_can_be_marked_again() {
+    let home = tempfile::tempdir().expect("temp home");
+    let (env, atlas) = redis_note(home.path()).await;
+
+    env.say_to(&atlas, "Actually, sessions moved to Postgres.", "Noted.")
+        .await;
+    let first = env.dream_of(&atlas).await;
+    assert_eq!(
+        sessions_mark(&env, &atlas, &first).await["status"],
+        "applied"
+    );
+    let note = home
+        .path()
+        .join("projects")
+        .join(&atlas)
+        .join("library/decisions/sessions.md");
+    std::fs::write(&note, "# Sessions\nSessions live in Redis, replicated.\n").unwrap();
+
+    env.say_to(&atlas, "Actually, Postgres keeps the sessions.", "Noted.")
+        .await;
+    let second = env.dream_of(&atlas).await;
+    let again = sessions_mark(&env, &atlas, &second).await;
+    assert_eq!(
+        again["status"], "proposed",
+        "the lapsed mark does not hold back a mark of the new content: {again}"
     );
 }

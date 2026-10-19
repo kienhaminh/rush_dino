@@ -289,7 +289,8 @@ impl Housekeeper<'_> {
         })
     }
 
-    /// Whether `change` waits behind an earlier change of it: one that stands or waits, or a
+    /// Whether `change` waits behind an earlier change of it: one that waits, or stands on the
+    /// document's current content, or a
     /// turned-down one until cited Observations from two distinct root runs after it (counting
     /// those of the changes it blocked since) support it. A turned-down link repair has no
     /// Observations and stays turned down.
@@ -298,14 +299,24 @@ impl Housekeeper<'_> {
             return Ok(Blocked::No);
         }
         let earlier = same(change, decided);
+        // An applied mark lapses once its document changes, and no longer holds a new one back.
+        let stands = |earlier: &DreamChange| match earlier.status.as_str() {
+            "proposed" => true,
+            "applied" | "approved" => {
+                earlier.detail["hash"].is_null() || earlier.detail["hash"] == change.detail["hash"]
+            }
+            _ => false,
+        };
         if earlier.iter().any(|earlier| {
-            matches!(earlier.status.as_str(), "proposed" | "applied" | "approved")
-                || change.operation == "repair_link"
+            stands(earlier)
+                || (change.operation == "repair_link"
+                    && !matches!(earlier.status.as_str(), "applied" | "approved"))
         }) {
             return Ok(Blocked::Stands);
         }
         let Some((rejection, at)) = earlier
             .iter()
+            .filter(|earlier| matches!(earlier.status.as_str(), "rejected" | "undone" | "expired"))
             .filter_map(|earlier| Some((earlier.id.clone(), decided_at(earlier)?)))
             .max_by_key(|(_, at)| *at)
         else {
@@ -339,7 +350,8 @@ impl Housekeeper<'_> {
 /// Why a planned change is not written as planned.
 enum Blocked {
     No,
-    /// An earlier change of it stands or waits, or a turned-down link repair.
+    /// An earlier change of it waits or stands on the document as it is, or a turned-down link
+    /// repair.
     Stands,
     /// The newest undone, rejected or expired change of it, and the distinct root runs since
     /// that support it.
