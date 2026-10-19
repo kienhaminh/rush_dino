@@ -642,6 +642,22 @@ pub(crate) async fn drop_change(
     Ok(())
 }
 
+/// Drops proposal `id` for `reason`, unless the operator decided it meanwhile.
+pub(crate) async fn drop_proposed(
+    tx: &mut Transaction<'_, Sqlite>,
+    id: &str,
+    reason: &str,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE dream_changes SET status='dropped', reason=?2 WHERE id=?1 AND status='proposed'",
+    )
+    .bind(id)
+    .bind(reason)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
 /// Writes `change` to its records and keeps what undo needs to restore them.
 async fn apply_in(
     tx: &mut Transaction<'_, Sqlite>,

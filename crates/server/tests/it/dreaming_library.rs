@@ -12,6 +12,7 @@
 //! - an undone mark still shows on the document;
 //! - a mark, applied or waiting, still shows once its document changed, or holds back a mark
 //!   of the new content;
+//! - a waiting proposal of the old content still waits for approval once its document changed;
 //! - an undone, rejected or expired mark returns before two runs after it support it;
 //! - a link to an existing file the dream does not read (an upload) is repaired;
 //! - an agent searching the Library does not see a mark or repair;
@@ -554,5 +555,10 @@ async fn a_waiting_mark_of_a_changed_note_does_not_hold_back_a_new_one() {
     assert_eq!(
         again["status"], "proposed",
         "the waiting mark of the old content does not hold back one of the new: {again}"
+    );
+    let stale = sessions_mark(&env, &atlas, &first).await;
+    assert_eq!(
+        stale["status"], "dropped",
+        "the waiting mark of the old content no longer waits for approval: {stale}"
     );
 }

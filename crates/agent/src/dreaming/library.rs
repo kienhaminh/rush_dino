@@ -3,7 +3,7 @@
 //! and repairs a broken link to the one document of its root with the missing file's name, both
 //! as DB metadata, never file content. Each applies with undo, unless the document is in the
 //! repository, a Spec, has a human edit or changed within `dreaming.recent_document_hours`:
-//! then it waits for approval. A move is only proposed; the user or the PM applies it through
+//! then it waits for approval, until the document changes. A move is only proposed; the user or the PM applies it through
 //! the Library outline of ADR 0011, so approving it is refused.
 use std::sync::Arc;
 
@@ -101,6 +101,7 @@ impl Housekeeper<'_> {
             tx.commit().await?;
             return Ok(Housekept::Done);
         }
+        self.lapse(&documents).await?;
         let store = ObservationStore::new(self.pool.clone());
         let mut after = runs::library_sequence(self.pool, self.scope).await?;
         let mut spent = 0;
@@ -148,6 +149,34 @@ impl Housekeeper<'_> {
         } else {
             Housekept::Bounded
         })
+    }
+
+    /// Drops each waiting change of a document whose content changed since it was proposed.
+    async fn lapse(&self, documents: &[DreamDocument]) -> Result<()> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        for change in self.decided().await? {
+            if change.status != "proposed" {
+                continue;
+            }
+            let Some(hash) = change.detail["hash"].as_str() else {
+                continue;
+            };
+            let changed = documents.iter().any(|document| {
+                change.detail["root"] == document.root.as_str()
+                    && change.detail["path"] == document.path.as_str()
+                    && sha256_hex(document.text.as_bytes()) != hash
+            });
+            if changed {
+                records::drop_proposed(
+                    &mut tx,
+                    &change.id,
+                    "the document changed since this proposal",
+                )
+                .await?;
+            }
+        }
+        tx.commit().await?;
+        Ok(())
     }
 
     /// Operations the dream's bound leaves, after what it already wrote.
