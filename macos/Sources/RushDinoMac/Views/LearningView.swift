@@ -1,9 +1,10 @@
 import RushDinoCore
 import SwiftUI
 
-/// The Learning page is the dream journal, where the operator approves or rejects each change a
-/// dream proposes to RushDino's memory and guidance, beside the user's pinned instructions, which
-/// only the user edits or removes (ADR 0035).
+/// The Learning page is the dream journal: changes within one Project apply with Undo, changes
+/// that reach Main, the team or every Project wait for Approve or Reject, behavior changes come
+/// first and housekeeping is collapsed, beside the user's pinned instructions, which only the
+/// user edits or removes (ADR 0035).
 struct LearningView: View {
     @Bindable var store: AppStore
     @State private var list: PinnedInstructionList?
@@ -13,6 +14,7 @@ struct LearningView: View {
     @State private var error: String?
     @State private var editing: PinnedInstruction?
     @State private var removing: PinnedInstruction?
+    @State private var showsHousekeeping = false
 
     private var groups: [PinnedInstructionGroup] {
         let names = Dictionary(store.projects.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
@@ -44,7 +46,7 @@ struct LearningView: View {
                         if let journal, !journal.proposals.isEmpty {
                             journalSection(
                                 "Proposed changes",
-                                caption: "A dream proposes these changes to RushDino's memory and guidance. Nothing changes until you approve it.",
+                                caption: "These changes reach Main, the team or every Project, so nothing changes until you approve them. Unanswered ones expire as not now.",
                                 entries: journal.proposals,
                                 decidable: true
                             )
@@ -67,13 +69,24 @@ struct LearningView: View {
                                 PinGroupSection(group: group, edit: { editing = $0 }, remove: { removing = $0 })
                             }
                         }
-                        if let journal, !journal.history.isEmpty {
+                        if let journal, !journal.behavior.isEmpty {
                             journalSection(
-                                "Journal",
-                                caption: "What dreams applied, what you decided, and what they dropped and why.",
-                                entries: Array(journal.history.prefix(30)),
+                                "Changes",
+                                caption: "What dreams applied and what you decided. Undo puts a change back and tells RushDino why.",
+                                entries: Array(journal.behavior.prefix(30)),
                                 decidable: false
                             )
+                        }
+                        if let journal, !journal.housekeeping.isEmpty {
+                            DisclosureGroup(isExpanded: $showsHousekeeping) {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    ForEach(journal.housekeeping.prefix(30)) { entry in row(entry, decidable: false) }
+                                }
+                                .padding(.top, 6)
+                            } label: {
+                                LabSectionHeading(title: "Housekeeping", detail: "\(journal.housekeeping.count)")
+                            }
+                            .padding(.bottom, 12)
                         }
                     }
                     .padding(EdgeInsets(top: 8, leading: 26, bottom: 80, trailing: 28))
@@ -101,7 +114,8 @@ struct LearningView: View {
 
     private var isJournalEmpty: Bool {
         guard let journal else { return true }
-        return journal.proposals.isEmpty && journal.waiting.isEmpty && journal.history.isEmpty
+        return journal.proposals.isEmpty && journal.waiting.isEmpty && journal.behavior.isEmpty
+            && journal.housekeeping.isEmpty
     }
 
     private func journalSection(
@@ -113,17 +127,20 @@ struct LearningView: View {
                 .font(.system(size: Theme.secondary))
                 .foregroundStyle(Theme.textSubtle)
                 .padding(.bottom, 6)
-            ForEach(entries) { entry in
-                JournalRow(
-                    entry: entry,
-                    decidable: decidable,
-                    busy: deciding == entry.id,
-                    approve: { Task { await approve(entry.change) } },
-                    reject: { reason in Task { await reject(entry.change, reason: reason) } }
-                )
-            }
+            ForEach(entries) { entry in row(entry, decidable: decidable) }
         }
         .padding(.bottom, 12)
+    }
+
+    private func row(_ entry: JournalEntry, decidable: Bool) -> some View {
+        JournalRow(
+            entry: entry,
+            decidable: decidable,
+            busy: deciding == entry.id,
+            approve: { Task { await approve(entry.change) } },
+            reject: { reason in Task { await reject(entry.change, reason: reason) } },
+            undo: { reason in Task { await undo(entry.change, reason: reason) } }
+        )
     }
 
     private func load() async {
@@ -160,6 +177,19 @@ struct LearningView: View {
             await load()
         } catch {
             self.error = "The change could not be rejected. \(error.localizedDescription)"
+        }
+    }
+
+    private func undo(_ change: DreamChange, reason: DreamRejection) async {
+        guard let api = store.api else { return }
+        deciding = change.id
+        defer { deciding = nil }
+        do {
+            try await api.undoDreamChange(change, reason: reason)
+            await load()
+        } catch {
+            self.error = "The change could not be undone. \(error.localizedDescription)"
+            await load()
         }
     }
 
@@ -323,18 +353,22 @@ private struct PinEditor: View {
     }
 }
 
-/// One journal entry: what changes, the wording, and for a proposal Approve and Reject.
+/// One journal entry: what changes, the wording, for a proposal Approve and Reject, and for an
+/// applied change Undo with a reason.
 private struct JournalRow: View {
     let entry: JournalEntry
     let decidable: Bool
     let busy: Bool
     let approve: () -> Void
     let reject: (DreamRejection) -> Void
+    let undo: (DreamRejection) -> Void
 
     private var status: String? {
         switch entry.change.status {
         case "approved": "Approved"
         case "rejected": "Rejected"
+        case "expired": "Expired"
+        case "undone": "Undone"
         case "dropped": "Dropped"
         case "applied": "Applied"
         default: nil
@@ -388,6 +422,16 @@ private struct JournalRow: View {
                 .menuStyle(.borderlessButton)
                 .fixedSize()
                 .disabled(busy)
+            } else if entry.change.isUndoable {
+                Menu("Undo") {
+                    ForEach(DreamRejection.allCases, id: \.self) { reason in
+                        Button(reason.title) { undo(reason) }
+                    }
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .disabled(busy)
+                .hoverHint("Put it back as it was, and say why")
             }
         }
         .padding(12)

@@ -8,12 +8,15 @@ public enum PausedItemKind: String, Hashable, Sendable {
 public enum AutonomyAlert: Hashable, Sendable {
     case killSwitch(engaged: Bool)
     case autoPaused(kind: PausedItemKind, name: String)
+    /// A dream left changes waiting for approval; one per dream.
+    case dreamApprovals(count: Int)
 
     public var title: String {
         switch self {
         case .killSwitch(let engaged): engaged ? "Master switch off" : "Master switch on"
         case .autoPaused(.cronJob, _): "Automation auto-paused"
         case .autoPaused(.agent, _): "Agent auto-paused"
+        case .dreamApprovals: "Learning needs your approval"
         }
     }
 
@@ -22,6 +25,8 @@ public enum AutonomyAlert: Hashable, Sendable {
         case .killSwitch(true): "All autonomous work is off."
         case .killSwitch(false): "Autonomous work can run again."
         case .autoPaused(_, let name): "\(name) failed repeatedly and was paused."
+        case .dreamApprovals(let count):
+            count == 1 ? "A dream proposed 1 change. Review it on Learning." : "A dream proposed \(count) changes. Review them on Learning."
         }
     }
 }
@@ -38,8 +43,18 @@ public struct AutonomySnapshot: Equatable, Sendable {
     var killSwitchEngaged: Bool?
     var cronPaused: Set<PausedItem>?
     var agentsPaused: Set<PausedItem>?
+    /// Dreams that notified, with their proposal counts.
+    var dreamsNotified: [String: Int]?
 
-    public init(killSwitch: KillSwitchState?, cronJobs: [CronJob]?, agents: [AgentSummary]?) {
+    public init(
+        killSwitch: KillSwitchState?, cronJobs: [CronJob]?, agents: [AgentSummary]?, dreams: [DreamRun]? = nil
+    ) {
+        dreamsNotified = dreams.map { runs in
+            Dictionary(
+                runs.filter { $0.notifiedAt != nil }.map { ($0.id, $0.approvals ?? 0) },
+                uniquingKeysWith: { first, _ in first }
+            )
+        }
         killSwitchEngaged = killSwitch?.engaged
         cronPaused = cronJobs.map { jobs in
             Set(jobs.filter(\.health.autoPaused).map {
@@ -60,6 +75,7 @@ public struct AutonomySnapshot: Equatable, Sendable {
         merged.killSwitchEngaged = killSwitchEngaged ?? previous.killSwitchEngaged
         merged.cronPaused = cronPaused ?? previous.cronPaused
         merged.agentsPaused = agentsPaused ?? previous.agentsPaused
+        merged.dreamsNotified = dreamsNotified ?? previous.dreamsNotified
         return merged
     }
 
@@ -73,6 +89,11 @@ public struct AutonomySnapshot: Equatable, Sendable {
             guard let before, let after else { continue }
             for item in after.subtracting(before).sorted(by: { $0.id < $1.id }) {
                 alerts.append(.autoPaused(kind: item.kind, name: item.name))
+            }
+        }
+        if let before = old.dreamsNotified, let after = new.dreamsNotified {
+            for (id, count) in after.sorted(by: { $0.key < $1.key }) where before[id] == nil {
+                alerts.append(.dreamApprovals(count: count))
             }
         }
         return alerts

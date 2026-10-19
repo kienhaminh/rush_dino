@@ -33,14 +33,29 @@ public struct DreamChange: Codable, Identifiable, Hashable, Sendable {
     public let text: String?
     public let detail: JSONValue?
     public let evidence: [String]
-    /// `waiting`, `proposed`, `applied`, `approved`, `rejected`, `dropped` or `logged`.
+    /// `waiting`, `proposed`, `applied`, `approved`, `rejected`, `expired` (unanswered, as not
+    /// now), `undone`, `dropped` or `logged`.
     public let status: String
     public let reason: String?
     public let createdAt: String
     public let decidedAt: String?
+    /// `auto` when the change applies with undo, `approval` when it waits for the operator.
+    public let gate: String?
+    /// Why the change waits for approval.
+    public let gateReason: String?
+
+    /// Whether Undo can reverse it: it changed records and is not undone yet.
+    public var isUndoable: Bool {
+        ["applied", "approved"].contains(status) && operation != "near_collision"
+    }
+
+    /// Whether it changed or would change what RushDino knows or does, rather than tidy up.
+    public var isBehaviorChange: Bool {
+        ["add", "merge", "split", "rephrase", "retire"].contains(operation) && status != "dropped"
+    }
 }
 
-/// Why the operator rejects a proposal.
+/// Why the operator rejects a proposal or undoes a change.
 public enum DreamRejection: String, CaseIterable, Sendable {
     case wrong
     case unclear
@@ -102,9 +117,15 @@ public struct DreamJournal: Sendable {
     /// Guidance waiting for a second example before it can be tested.
     public var waiting: [JournalEntry] { entries { $0.status == "waiting" } }
 
-    /// Decided, applied and dropped changes, newest first; near-collision notes stay out.
-    public var history: [JournalEntry] {
-        entries { !["proposed", "waiting", "logged"].contains($0.status) }
+    /// Applied, decided, undone and expired changes to memory and guidance, newest first.
+    public var behavior: [JournalEntry] {
+        entries { !["proposed", "waiting", "logged"].contains($0.status) && $0.isBehaviorChange }
+    }
+
+    /// Evidence attachments, tier changes and dropped operations, newest first; shown collapsed.
+    /// Near-collision notes stay out.
+    public var housekeeping: [JournalEntry] {
+        entries { !["proposed", "waiting", "logged"].contains($0.status) && !$0.isBehaviorChange }
     }
 
     private func entries(_ include: (DreamChange) -> Bool) -> [JournalEntry] {
@@ -126,6 +147,10 @@ public struct DreamJournal: Sendable {
         default: change.operation
         }
         let note: String? = switch (change.operation, change.status) {
+        case ("retire", "proposed"): change.reason ?? change.gateReason
+        case (_, "proposed"): change.gateReason
+        case (_, "undone"), (_, "rejected"), (_, "expired"):
+            change.reason.flatMap(DreamRejection.init(rawValue:)).map { "Reason: \($0.title)" }
         case (_, "dropped"), ("retire", _): change.reason
         case ("reclassify", _):
             change.detail?["tier"]?.stringValue == "long_term" ? "Move to long-term" : "Move to short-term"

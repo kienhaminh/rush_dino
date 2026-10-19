@@ -39,9 +39,9 @@ final class DreamJournalModelsTests: XCTestCase {
             "When writing summaries, do not write them in English.",
             "When writing summaries, write them in English.",
         ])
-        XCTAssertFalse(journal.history.contains { $0.change.operation == "near_collision" })
+        XCTAssertFalse(journal.housekeeping.contains { $0.change.operation == "near_collision" })
         XCTAssertEqual(
-            journal.history.first { $0.change.status == "dropped" }?.note,
+            journal.housekeeping.first { $0.change.status == "dropped" }?.note,
             "Guidance rests only on user or system Observations; this cites third_party"
         )
     }
@@ -63,5 +63,27 @@ final class DreamJournalModelsTests: XCTestCase {
         XCTAssertEqual(retire.text, "The user's laptop is a ThinkPad.")
         XCTAssertEqual(retire.note, "the laptop was replaced")
         XCTAssertEqual(journal.proposals.last?.text, "The user has a dog called Rex.")
+    }
+
+    /// `dreaming_undo.json`: `dreaming_gate::undo_restores_a_record_and_its_claim_waits_for_two_root_runs`.
+    func testAppliedChangesComeFirstWithUndoAndBlockedOnesAreHousekeeping() throws {
+        let journal = try fixture("dreaming_undo")
+
+        XCTAssertEqual(journal.proposals, [])
+        XCTAssertEqual(journal.behavior.map(\.change.status), ["applied", "undone", "applied"])
+        XCTAssertEqual(journal.behavior.map(\.change.isUndoable), [true, false, true])
+        XCTAssertEqual(journal.behavior[1].note, "Reason: Wrong")
+        XCTAssertEqual(journal.housekeeping.map(\.change.operation), ["rephrase"])
+        XCTAssertEqual(journal.housekeeping.first?.change.status, "dropped")
+    }
+
+    /// `dreaming_gate.json`: `dreaming_gate::project_changes_apply_and_team_wide_guidance_waits_until_it_expires`.
+    func testUnansweredProposalsShowAsExpiredNotNow() throws {
+        let journal = try fixture("dreaming_gate")
+
+        let expired = journal.behavior.filter { $0.change.status == "expired" }
+        XCTAssertEqual(expired.count, 3)
+        XCTAssertEqual(Set(expired.map(\.note)), ["Reason: Not now"])
+        XCTAssertEqual(journal.behavior.filter(\.change.isUndoable).count, 2)
     }
 }

@@ -22,6 +22,17 @@ extension APIClient {
         try await send("POST", changePath(change.id, "reject"), body: .object(["reason": .string(reason.rawValue)]))
     }
 
+    /// Reverses an applied change; the server refuses it when a record changed since.
+    public func undoDreamChange(_ change: DreamChange, reason: DreamRejection) async throws {
+        try await send("POST", changePath(change.id, "undo"), body: .object(["reason": .string(reason.rawValue)]))
+    }
+
+    /// The newest global dreams, newest first.
+    public func dreamRuns() async throws -> [DreamRun] {
+        let recent: DreamRunList = try await get("/api/dreams?scope=global&limit=10")
+        return recent.runs
+    }
+
     /// Starts a global dream now and returns its id to follow; while one is already running,
     /// returns that one's.
     public func startDream() async throws -> String? {
@@ -48,4 +59,18 @@ private struct DreamRunState: Decodable {
 
 private struct DreamRunsResponse: Decodable {
     let runs: [DreamRunState]
+}
+
+/// A dream as the approval notification reads it.
+public struct DreamRun: Decodable, Hashable, Sendable {
+    public let id: String
+    public let status: String
+    /// Proposals it left waiting for the operator.
+    public let approvals: Int?
+    /// When it notified the operator of them; at most once per dream.
+    public let notifiedAt: String?
+}
+
+private struct DreamRunList: Decodable {
+    let runs: [DreamRun]
 }
