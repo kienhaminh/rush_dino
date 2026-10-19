@@ -373,6 +373,9 @@ impl Consolidator<'_> {
         let issue = (kind == "guidance").then(|| issue_of(proposed, &claim));
         if let Some(issue) = &issue {
             self.one_new_per_issue(issue, plan).await?;
+            if let Some(retired) = records::retired_of_issue(self.pool, self.scope, issue).await? {
+                return self.return_retired(retired, issue, ids, plan).await;
+            }
         }
         let written_from = if kind == "guidance" {
             held_in(&evidence)
@@ -821,6 +824,29 @@ impl Consolidator<'_> {
         })
     }
 
+    /// Proposes that `retired`, a Guidance item of `issue`, return now that its Issue recurs,
+    /// with the Observations that show it, through the approval gate.
+    async fn return_retired(
+        &self,
+        retired: DerivedRecord,
+        issue: &str,
+        evidence: Vec<String>,
+        plan: &mut Plan,
+    ) -> Checked<()> {
+        self.edit_unblocked("return", std::slice::from_ref(&retired.id), &evidence)
+            .await?;
+        let mut change = self.change("return", "proposed");
+        change.gated(Self::waits(&retired, &retired.text));
+        change.record_id = Some(retired.id.clone());
+        change.base_version = Some(retired.version);
+        change.text = Some(retired.text.clone());
+        change.evidence = evidence;
+        change.reason = Some(format!("its Issue recurs: {issue}"));
+        plan.changes.push(change);
+        plan.operations += 1;
+        Ok(())
+    }
+
     /// Refuses a new Guidance item for `issue` while another of that Issue is new in this
     /// batch, waits for a test or approval, or is active but not yet carried by Main's newest
     /// Epoch: at most one new item per Issue enters each Epoch, so its effect stays
@@ -839,6 +865,16 @@ impl Consolidator<'_> {
             .records
             .iter()
             .any(|record| record.kind == "guidance" && same(record.issue.as_deref()))
+        {
+            return refused();
+        }
+        if plan.changes.iter().any(|change| {
+            change.operation == "return"
+                && change
+                    .reason
+                    .as_deref()
+                    .is_some_and(|reason| same(reason.strip_prefix("its Issue recurs: ")))
+        }) || records::returning_of_issue(self.pool, self.scope, issue).await?
         {
             return refused();
         }

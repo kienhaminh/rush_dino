@@ -183,6 +183,51 @@ pub(crate) async fn active_guidance(
     .collect()
 }
 
+/// The scope's most recently retired Guidance item of `issue`, compared normalized.
+pub(crate) async fn retired_of_issue(
+    pool: &SqlitePool,
+    scope: DreamScope,
+    issue: &str,
+) -> Result<Option<DerivedRecord>> {
+    let retired: Vec<DerivedRecord> = sqlx::query(&format!(
+        "SELECT {RECORD_COLUMNS} FROM derived_records \
+         WHERE scope=?1 AND kind='guidance' AND status='retired' ORDER BY updated_at DESC, id"
+    ))
+    .bind(scope.as_str())
+    .fetch_all(pool)
+    .await?
+    .iter()
+    .map(map_record)
+    .collect::<Result<_>>()?;
+    let issue = super::checks::normalize(issue);
+    Ok(retired.into_iter().find(|record| {
+        record
+            .issue
+            .as_deref()
+            .is_some_and(|other| super::checks::normalize(other) == issue)
+    }))
+}
+
+/// Whether a proposed return of a Guidance item of `issue` waits for the operator.
+pub(crate) async fn returning_of_issue(
+    pool: &SqlitePool,
+    scope: DreamScope,
+    issue: &str,
+) -> Result<bool> {
+    let issues: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT r.issue FROM dream_changes c JOIN derived_records r ON r.id=c.record_id \
+         WHERE c.scope=?1 AND c.operation='return' AND c.status='proposed'",
+    )
+    .bind(scope.as_str())
+    .fetch_all(pool)
+    .await?;
+    let issue = super::checks::normalize(issue);
+    Ok(issues
+        .into_iter()
+        .flatten()
+        .any(|other| super::checks::normalize(&other) == issue))
+}
+
 /// The Guidance section of the Epoch most recently bound to one of the scope's conversations.
 pub(crate) async fn newest_epoch_guidance(pool: &SqlitePool, scope: DreamScope) -> Result<String> {
     let DreamScope::Global = scope;
@@ -507,14 +552,21 @@ async fn apply_in(
         .clone()
         .ok_or_else(|| AppError::Conflict(format!("{} cannot be approved", change.operation)))?;
     let record = record_in(tx, &record_id).await?;
-    if !matches!(record.status.as_str(), "waiting" | "proposed" | "active") {
+    if change.operation == "return" {
+        if record.status != "retired" {
+            return Err(AppError::Conflict(format!(
+                "the record is {} since this proposal",
+                record.status
+            )));
+        }
+    } else if !matches!(record.status.as_str(), "waiting" | "proposed" | "active") {
         return Err(AppError::Conflict(format!(
             "the record is {} since this proposal",
             record.status
         )));
     }
     let creates = matches!(change.operation.as_str(), "add" | "merge" | "split");
-    if !creates && record.status != "active" {
+    if !creates && change.operation != "return" && record.status != "active" {
         return Err(AppError::Conflict(format!(
             "the record is {}; decide its own proposal first",
             record.status
@@ -570,6 +622,10 @@ async fn apply_in(
             attach(tx, &record_id, &change.evidence).await?;
         }
         "retire" => set_record(tx, &record, "retired", None, None, &change.id).await?,
+        "return" => {
+            set_record(tx, &record, "active", None, None, &change.id).await?;
+            attach(tx, &record_id, &change.evidence).await?;
+        }
         "reclassify" => {
             let tier = change.detail["tier"].as_str().unwrap_or(&record.tier);
             set_record(tx, &record, &record.status, None, Some(tier), &change.id).await?;
@@ -677,7 +733,7 @@ async fn undo_in(tx: &mut Transaction<'_, Sqlite>, id: &str, reason: &str) -> Re
 pub(crate) const ADMISSION: &str = "SELECT id FROM dream_changes \
      WHERE (record_id=?1 OR EXISTS (SELECT 1 FROM json_each(json_extract(detail_json,'$.parts')) \
        WHERE value=?1)) \
-     AND operation IN ('add','merge','split','rephrase') \
+     AND operation IN ('add','merge','split','rephrase','return') \
      AND status IN ('applied','approved') AND undone_at IS NULL \
      ORDER BY decided_at DESC, rowid DESC LIMIT 1";
 
@@ -686,12 +742,12 @@ pub(crate) const ADMISSION: &str = "SELECT id FROM dream_changes \
 pub(crate) const LAST_ADMISSION: &str = "SELECT id FROM dream_changes \
      WHERE (record_id=?1 OR EXISTS (SELECT 1 FROM json_each(json_extract(detail_json,'$.parts')) \
        WHERE value=?1)) \
-     AND operation IN ('add','merge','split','rephrase') \
+     AND operation IN ('add','merge','split','rephrase','return') \
      AND status IN ('applied','approved') \
      ORDER BY decided_at DESC, rowid DESC LIMIT 1";
 
 /// The newest applied change that admitted `record_id`'s current wording (its `add`, `merge`,
-/// `split` or `rephrase`, not undone), with when it was decided.
+/// `split`, `rephrase` or `return`, not undone), with when it was decided.
 pub(crate) async fn admission(
     pool: &SqlitePool,
     record_id: &str,
@@ -960,7 +1016,7 @@ pub(crate) async fn rejection_of(
     Ok(newest.filter(|(_, at)| standing.is_none_or(|standing| standing < *at)))
 }
 
-/// The newest undo, rejection or expiry of a `retire`, `merge` or `split` of exactly
+/// The newest undo, rejection or expiry of a `retire`, `return`, `merge` or `split` of exactly
 /// `records` in `scope`: its change id and when it was decided.
 pub(crate) async fn turned_down_edit(
     pool: &SqlitePool,
@@ -987,7 +1043,7 @@ pub(crate) async fn turned_down_edit(
     let wanted = sorted(records.to_vec());
     let mut newest: Option<(String, chrono::DateTime<Utc>)> = None;
     for change in changes {
-        let edited = if operation == "retire" {
+        let edited = if matches!(operation, "retire" | "return") {
             change.record_id.into_iter().collect()
         } else {
             change.inputs

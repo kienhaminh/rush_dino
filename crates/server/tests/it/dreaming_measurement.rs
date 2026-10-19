@@ -255,7 +255,7 @@ fn retires_of(journal: &Value, id: &Value) -> Vec<Value> {
 }
 
 #[tokio::test]
-async fn an_item_with_persistently_low_compliance_retires() {
+async fn a_low_compliance_item_retires_and_returns_when_its_issue_recurs() {
     let home = tempfile::tempdir().expect("temp home");
     let env = DreamEnv::start(home.path(), |config| {
         config.dreaming.min_opportunities = 2;
@@ -299,9 +299,33 @@ async fn an_item_with_persistently_low_compliance_retires() {
     env.approve(retire).await;
     let records = env.records().await;
     assert_eq!(record(&records, ENGLISH)["status"], "retired");
+
+    // The wrong-language Issue recurs: the retired item returns instead of a new one.
+    env.say("Summarize the plan", "Résumé du plan.").await;
+    env.say("Actually, write summaries in English", "Sure.")
+        .await;
+    let dreamed = env.dream().await;
+    assert_eq!(dreamed["status"], "completed", "{dreamed}");
+    let returned = env.journal().await;
+    let returns: Vec<&Value> = returned["changes"]
+        .as_array()
+        .expect("changes")
+        .iter()
+        .filter(|change| change["operation"] == "return" && change["recordId"] == english["id"])
+        .collect();
+    assert_eq!(returns.len(), 1, "{returned:#}");
+    assert_eq!(returns[0]["status"], "proposed", "{}", returns[0]);
+    env.approve(returns[0]).await;
+    let after = env.records().await;
+    assert_eq!(record(&after, ENGLISH)["status"], "active", "{after:#?}");
+    assert_eq!(
+        after.iter().filter(|r| r["text"] == ENGLISH).count(),
+        1,
+        "no second copy: {after:#?}"
+    );
     write_artifact(
         "dreaming_measurement_low_compliance.json",
-        &json!({"records": records, "journal": journal}),
+        &json!({"records": after, "journal": returned}),
     );
 }
 
