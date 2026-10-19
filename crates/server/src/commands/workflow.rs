@@ -328,6 +328,14 @@ impl CommandService {
         self.processes.backend.available()
     }
 
+    /// The coding agents `coding_agent.run` can start on this host.
+    pub(crate) async fn workflow_coding_agents(&self) -> Vec<String> {
+        match self.workflow_broker.get() {
+            Some(broker) => broker.workflow_coding_agents().await,
+            None => Vec::new(),
+        }
+    }
+
     /// Requests cancellation of all script tasks bound to a Work.
     pub(crate) async fn cancel_workflow_scripts(&self, workflow_id: &str) -> Result<()> {
         let task_ids: Vec<String> = sqlx::query_scalar(

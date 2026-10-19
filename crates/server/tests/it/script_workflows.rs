@@ -55,6 +55,8 @@ struct Harness {
     state: rushdino_server::AppState,
     server: OwnedServer,
     planner: Option<OwnedServer>,
+    /// The bodies the script planner received, in order.
+    planned: std::sync::Arc<std::sync::Mutex<Vec<Value>>>,
 }
 
 impl Harness {
@@ -72,16 +74,20 @@ impl Harness {
 
     /// The script planner (PM) answers every request with `reply`.
     async fn start_with_planner(reply: String) -> Self {
+        let planned = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = planned.clone();
         let planner = OwnedServer::start(axum::Router::new().route(
             "/v1/chat/completions",
-            axum::routing::post(move || {
+            axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
                 let reply = reply.clone();
+                seen.lock().unwrap().push(body);
                 async move { planner_sse(&reply) }
             }),
         ))
         .await;
         let mut harness = Self::start_with(Vec::new(), true, Some(&planner.base)).await;
         harness.planner = Some(planner);
+        harness.planned = planned;
         harness
     }
 
@@ -142,6 +148,7 @@ impl Harness {
             state,
             server,
             planner: None,
+            planned: Default::default(),
         }
     }
 
@@ -1734,6 +1741,29 @@ async fn consecutive_failed_batches_stop_the_phase_with_the_script_error() {
         "{terminal}"
     );
     assert_eq!(counts, (2, 3), "three failed batches, two of them planned");
+    // The planner is told which coding agents this host can run.
+    let first = h
+        .planned
+        .lock()
+        .unwrap()
+        .first()
+        .cloned()
+        .expect("a planner call");
+    let user = first["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|m| m["role"] == "user")
+        .filter_map(|m| m["content"].as_str())
+        .collect::<String>();
+    let request: Value = serde_json::from_str(&user).expect("planner request JSON");
+    let agents = request["codingAgents"]
+        .as_array()
+        .expect("codingAgents list");
+    assert!(
+        agents.iter().all(|a| a == "claude-code" || a == "pi"),
+        "{request}"
+    );
     let reason = terminal["reason"].as_str().unwrap_or_default();
     assert!(
         reason.contains("inspect") && reason.contains(FAILING_SCRIPT_MARKER),

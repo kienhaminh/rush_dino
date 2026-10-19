@@ -401,6 +401,12 @@ async fn detect_reports_pi_cli_and_auth_presence() {
         .expect("Pi status");
 
     assert_eq!(pi.status, CodingAgentState::Connected);
+    assert_eq!(probe.connected().await, vec!["pi".to_owned()]);
+    std::fs::remove_file(&auth).expect("sign Pi out");
+    assert!(
+        probe.connected().await.is_empty(),
+        "a signed-out agent cannot start"
+    );
     assert_eq!(pi.version.as_deref(), Some("Pi test version"));
     assert_eq!(
         pi.path.as_deref(),
