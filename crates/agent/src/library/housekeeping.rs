@@ -22,6 +22,8 @@ const MAX_DOCUMENTS: usize = 500;
 pub struct DreamDocument {
     /// `managed`, or the linked folder's id.
     pub root: String,
+    /// The root's folder on disk.
+    pub root_dir: PathBuf,
     /// Relative to the root, with `/` separators.
     pub path: String,
     pub text: String,
@@ -109,6 +111,7 @@ impl Library {
                     };
                     found.push(DreamDocument {
                         root: root.name.clone(),
+                        root_dir: root.path.clone(),
                         path,
                         modified_at: meta
                             .modified()
@@ -260,7 +263,8 @@ fn markdown(path: &Path) -> bool {
 }
 
 /// The broken relative Markdown links of `document`, each with the one document of its root
-/// that shares the missing file's name. `documents` are the root's documents.
+/// that shares the missing file's name. `documents` are the root's documents; a link to a file
+/// on disk that the dream does not read is not broken.
 pub fn repairs(document: &DreamDocument, documents: &[&DreamDocument]) -> Vec<Repair> {
     let dir = Path::new(&document.path)
         .parent()
@@ -275,6 +279,7 @@ pub fn repairs(document: &DreamDocument, documents: &[&DreamDocument]) -> Vec<Re
             || documents
                 .iter()
                 .any(|other| Path::new(&other.path) == resolved)
+            || document.root_dir.join(&resolved).exists()
         {
             continue;
         }

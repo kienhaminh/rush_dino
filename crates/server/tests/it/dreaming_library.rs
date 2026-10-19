@@ -10,6 +10,7 @@
 //! - a human-edited or repository document is marked or repaired without approval;
 //! - a move applies, or its approval moves anything;
 //! - an undone mark still shows on the document;
+//! - a link to an existing file the dream does not read (an upload) is repaired;
 //! - an agent searching the Library does not see a mark or repair;
 //! - a dropped proposal counts toward the dream's operations.
 //!
@@ -24,7 +25,8 @@ use crate::support::{
 
 const STORAGE: &str = "# Storage\nSessions live in Redis. See [the runbook](runbook.md).\n";
 const RUNBOOK: &str = "# Runbook\nRestart the session store.\n";
-const CACHE: &str = "# Cache\nThe session cache uses Redis.\n";
+const CACHE: &str =
+    "# Cache\nThe session cache uses Redis. See [the upload](../uploads/runbook.md).\n";
 const README: &str = "# Atlas\nSee [setup](guide/setup.md).\n";
 
 fn change<'a>(journal: &'a Value, operation: &str, path: &str) -> &'a Value {
@@ -119,6 +121,8 @@ async fn project_dream_marks_outdated_notes_and_repairs_links() {
         );
     }
     std::fs::create_dir_all(managed.join("notes")).unwrap();
+    std::fs::create_dir_all(managed.join("uploads")).unwrap();
+    std::fs::write(managed.join("uploads/runbook.md"), RUNBOOK).unwrap();
     std::fs::write(managed.join("notes/cache.md"), CACHE).unwrap();
     env.say_to(
         &atlas,
@@ -202,6 +206,12 @@ async fn project_dream_marks_outdated_notes_and_repairs_links() {
     let human = change(&journal, "mark_outdated", "notes/cache.md");
     assert_eq!(human["status"], "proposed", "{human}");
     assert_eq!(human["gate"], "approval", "{human}");
+    assert!(
+        !journal["changes"].as_array().unwrap().iter().any(|change| {
+            change["operation"] == "repair_link" && change["detail"]["path"] == "notes/cache.md"
+        }),
+        "a link to a file on disk that the dream does not read is not broken: {journal:#}"
+    );
     let readme = change(&journal, "repair_link", "README.md");
     assert_eq!(readme["status"], "proposed", "{readme}");
     assert_eq!(readme["gate"], "approval", "{readme}");
