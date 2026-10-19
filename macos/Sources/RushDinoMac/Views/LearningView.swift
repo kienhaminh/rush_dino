@@ -400,6 +400,11 @@ private struct JournalRow: View {
                         .font(.system(size: Theme.secondary))
                         .foregroundStyle(entry.change.status == "dropped" ? Theme.attention : Theme.textSubtle)
                 }
+                if let effect = entry.effect {
+                    Label(effect, systemImage: "chart.bar")
+                        .font(.system(size: Theme.secondary))
+                        .foregroundStyle(Theme.textSubtle)
+                }
                 ForEach(entry.cases, id: \.self) { item in
                     Label(
                         "\(item.applies ? "Applies to" : "Not for"): \(item.episode)",

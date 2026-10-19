@@ -86,4 +86,32 @@ final class DreamJournalModelsTests: XCTestCase {
         XCTAssertEqual(Set(expired.map(\.note)), ["Reason: Not now"])
         XCTAssertEqual(journal.behavior.filter(\.change.isUndoable).count, 2)
     }
+
+    /// `dreaming_measurement.json`: `dreaming_measurement::a_shared_correction_reverts_no_item_and_two_harms_revert_one`.
+    func testGuidanceEntriesShowTheirMeasuredEffect() throws {
+        let journal = try fixture("dreaming_measurement")
+
+        let english = try XCTUnwrap(journal.behavior.first {
+            $0.change.operation == "add" && $0.text == "When writing summaries, write them in English."
+        })
+        XCTAssertEqual(english.change.status, "undone")
+        XCTAssertEqual(english.effect, "Harmful: corrected on 2 followed turns; 1 to review")
+        let title = try XCTUnwrap(journal.behavior.first {
+            $0.change.operation == "add" && $0.text == "When writing summaries, start them with a title."
+        })
+        XCTAssertEqual(title.effect, "Insufficient data: 1 opportunities so far; 1 to review")
+    }
+
+    /// `dreaming_return.json`: `dreaming_measurement::a_low_compliance_item_retires_and_returns_when_its_issue_recurs`.
+    func testAReturningItemIsAProposalWithItsIssue() throws {
+        let journal = try fixture("dreaming_return")
+
+        let proposal = try XCTUnwrap(journal.proposals.first)
+        XCTAssertEqual(journal.proposals.count, 1)
+        XCTAssertEqual(proposal.title, "Return guidance")
+        XCTAssertEqual(proposal.note, "its Issue recurs: summaries in the wrong language")
+        XCTAssertEqual(proposal.effect, "Not measured yet")
+        let retire = try XCTUnwrap(journal.behavior.first { $0.change.operation == "retire" })
+        XCTAssertEqual(retire.note, "low compliance: complied on 0 of 2 opportunities")
+    }
 }

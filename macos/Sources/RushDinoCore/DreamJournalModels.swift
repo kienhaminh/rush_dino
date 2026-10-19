@@ -18,6 +18,31 @@ public struct DerivedRecord: Codable, Identifiable, Hashable, Sendable {
     /// `waiting`, `proposed`, `active`, `rejected`, `dropped`, `superseded` or `retired`.
     public let status: String
     public let version: Int
+    /// What dreams measured of a Guidance item's use.
+    public let effect: GuidanceEffect?
+}
+
+/// A Guidance item's measured effect: turns where its condition applied, how many of those it
+/// was followed on, and the corrections counted against it or flagged for review.
+public struct GuidanceEffect: Codable, Hashable, Sendable {
+    public let opportunities: Int
+    public let complied: Int
+    public let harmed: Int
+    public let flagged: Int
+    /// `insufficient_data`, `harmful`, `low_compliance` or `measured`.
+    public let verdict: String
+
+    /// The effect in one line.
+    public var summary: String {
+        let measured = switch verdict {
+        case "insufficient_data" where opportunities == 0: "Not measured yet"
+        case "insufficient_data": "Insufficient data: \(opportunities) opportunities so far"
+        case "harmful": "Harmful: corrected on \(harmed) followed turns"
+        case "low_compliance": "Low compliance: followed on \(complied) of \(opportunities) opportunities"
+        default: "Followed on \(complied) of \(opportunities) opportunities"
+        }
+        return flagged > 0 ? "\(measured); \(flagged) to review" : measured
+    }
 }
 
 /// One entry of a dream's journal: a proposal, an applied attach, a logged note or a dropped
@@ -51,7 +76,7 @@ public struct DreamChange: Codable, Identifiable, Hashable, Sendable {
 
     /// Whether it changed or would change what RushDino knows or does, rather than tidy up.
     public var isBehaviorChange: Bool {
-        ["add", "merge", "split", "rephrase", "retire"].contains(operation) && status != "dropped"
+        ["add", "merge", "split", "rephrase", "retire", "return"].contains(operation) && status != "dropped"
     }
 }
 
@@ -89,6 +114,8 @@ public struct JournalEntry: Identifiable, Hashable, Sendable {
     public let note: String?
     /// The comprehension cases a Guidance item passed.
     public let cases: [ComprehensionCase]
+    /// The measured effect of the Guidance item it changes.
+    public let effect: String?
 
     public var id: String { change.id }
 }
@@ -141,13 +168,14 @@ public struct DreamJournal: Sendable {
         case "merge": "Merge \(change.inputs.count) items"
         case "split": "Split \(kind)"
         case "retire": "Retire \(kind)"
+        case "return": "Return \(kind)"
         case "reclassify": "Reclassify \(kind)"
         case "attach": "More evidence"
         case "flag_conflict": "Conflict"
         default: change.operation
         }
         let note: String? = switch (change.operation, change.status) {
-        case ("retire", "proposed"): change.reason ?? change.gateReason
+        case ("retire", "proposed"), ("return", "proposed"): change.reason ?? change.gateReason
         case (_, "proposed"): change.gateReason
         case (_, "undone"), (_, "rejected"), (_, "expired"):
             change.reason.flatMap(DreamRejection.init(rawValue:)).map { "Reason: \($0.title)" }
@@ -172,7 +200,8 @@ public struct DreamJournal: Sendable {
             text: text,
             replaces: replaces,
             note: note,
-            cases: Self.cases(change.detail?["comprehension"])
+            cases: Self.cases(change.detail?["comprehension"]),
+            effect: record?.kind == "guidance" ? record?.effect?.summary : nil
         )
     }
 
