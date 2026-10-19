@@ -258,7 +258,7 @@ impl GraphDispatcher {
         };
         if let Some(choice) = &mut choice {
             if let Some((model, effort)) = engine
-                .route_model_effort_with_jev(&candidate.launch.node.instructions, &choice.provider)
+                .route_workflow_node(&candidate.launch.node.instructions, &choice.provider)
                 .await
             {
                 choice.model = model;

@@ -12,7 +12,8 @@
 //! - auto mode without a TypeSafe key breaks the run instead of using the default model;
 //! - only one of the two chat entry points (the HTTP run the CLI and API use, the WebSocket the app
 //!   chats over) routes;
-//! - the routing question carries more than the message, or is not a choice question.
+//! - the routing question carries more than the message, or is not a choice question;
+//! - a Workflow node asks Jev in manual mode and runs a costlier model than the one pinned.
 //!
 //! Writes `model_routing.json` to `$CARGO_TARGET_TMPDIR`.
 use std::{
@@ -230,11 +231,79 @@ async fn ask(instance: &Instance, message: &str, over_websocket: bool) -> (Strin
     )
 }
 
+/// Runs a one-node Workflow whose instructions carry `marker` and returns the model its node ran
+/// (the recorded reply is not JSON, so the node fails after the call; only its model matters).
+async fn run_node(instance: &Instance, marker: &str) -> String {
+    let api = &instance.server.api;
+    let workspace = tempfile::tempdir().expect("workspace");
+    let project = api
+        .post(
+            "/api/projects",
+            json!({"name": marker, "path": workspace.path()}),
+        )
+        .await;
+    let schema =
+        json!({"type": "object", "properties": {}, "required": [], "additionalProperties": false});
+    let graph = json!({
+        "schemaVersion": 3, "objective": marker, "criteria": ["The note is written"],
+        "maxConcurrency": 1, "input": {}, "inputSchema": schema, "edges": [],
+        "nodes": [{"id": "note", "capability": "agent", "instructions": format!("{marker}: write a note"),
+            "dependsOn": [], "inputs": [], "outputs": [], "inputSchema": schema,
+            "outputSchema": {"type": "string", "minLength": 1}, "timeoutSeconds": 60, "maxAttempts": 1}]
+    });
+    let created = api
+        .post(
+            "/api/workflows",
+            json!({"commandId": marker, "expectedVersion": 0, "projectId": project["id"], "graph": graph}),
+        )
+        .await;
+    let workflow = created["workflowId"].as_str().expect("workflow id");
+    api.post(
+        &format!("/api/workflows/{workflow}/commands"),
+        json!({"action": "start", "commandId": format!("start-{marker}"), "expectedVersion": created["workflowVersion"]}),
+    )
+    .await;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let detail = loop {
+        let detail = api.get(&format!("/api/workflows/{workflow}")).await;
+        if matches!(
+            detail["state"].as_str(),
+            Some("completed" | "failed" | "unknown")
+        ) || Instant::now() > deadline
+        {
+            break detail;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert!(
+        detail["attempts"]
+            .as_array()
+            .is_some_and(|all| !all.is_empty()),
+        "the node never ran: {detail}"
+    );
+    let requests = instance.llm.requests.lock().unwrap();
+    requests
+        .iter()
+        .find(|request| {
+            request
+                .to_string()
+                .contains(&format!("{marker}: write a note"))
+        })
+        .and_then(|request| request["model"].as_str())
+        .unwrap_or_else(|| panic!("an LLM request for node {marker}"))
+        .to_owned()
+}
+
 #[tokio::test]
 async fn jev_picks_the_model_and_effort_of_each_message_in_auto_mode() {
     let manual = start(false, true).await;
     let (model, _) = ask(&manual, "deep-please explain this", false).await;
     assert_eq!(model, DEFAULT_MODEL, "manual mode followed Jev");
+    let node_model = run_node(&manual, "deep-please manual node").await;
+    assert_eq!(
+        node_model, DEFAULT_MODEL,
+        "a manual Workflow node followed Jev"
+    );
     assert!(
         manual.routed.lock().unwrap().is_empty(),
         "manual mode asked Jev"
@@ -322,6 +391,12 @@ async fn jev_picks_the_model_and_effort_of_each_message_in_auto_mode() {
     );
     outcomes
         .push(json!({"manualPickInAuto": "gpt-4.1-mini", "explicitProviderAuto": "gpt-6-luna"}));
+    let node_model = run_node(&auto, "deep-please auto node").await;
+    assert_eq!(
+        node_model, "gpt-6-astra",
+        "an auto Workflow node ignored Jev"
+    );
+    outcomes.push(json!({"workflowNode": {"manual": DEFAULT_MODEL, "auto": node_model}}));
     auto.server.kill().await;
 
     let keyless = start(true, false).await;

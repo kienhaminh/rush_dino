@@ -428,6 +428,20 @@ impl AgentEngine {
         Some((resolved.model, effort))
     }
 
+    /// Jev's model and effort for a Workflow node, or `None` in manual mode, where the node runs
+    /// the model pinned on its Workflow.
+    pub async fn route_workflow_node(
+        &self,
+        instructions: &str,
+        provider: &Provider,
+    ) -> Option<(String, ThinkingLevel)> {
+        if self.config.model_selection != rushdino_common::config::ModelSelection::Auto {
+            return None;
+        }
+        self.route_model_effort_with_jev(instructions, provider)
+            .await
+    }
+
     pub fn trace_store(&self) -> &Arc<crate::tracing::TraceStore> {
         &self.tracer
     }
