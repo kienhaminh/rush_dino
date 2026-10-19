@@ -166,8 +166,9 @@ pub(crate) fn edit_key(
     Some((operation.to_owned(), records))
 }
 
-/// The scope's approved Guidance outside any one Project, by target then age: what Main's next
-/// Epoch carries. Project Guidance never reaches Main.
+/// The scope's approved Guidance, by target then age. For the global dream it is the Guidance
+/// outside any one Project, which Main's next Epoch carries; for a Project dream, that
+/// Project's. Project Guidance never reaches Main.
 pub(crate) async fn active_guidance(
     pool: &SqlitePool,
     scope: &DreamScope,
@@ -175,14 +176,47 @@ pub(crate) async fn active_guidance(
     sqlx::query(&format!(
         "SELECT {RECORD_COLUMNS} FROM derived_records \
          WHERE scope=?1 AND kind='guidance' AND status='active' \
-         AND claim_scope NOT LIKE 'project:%' ORDER BY target, created_at, id"
+         AND ((?2 IS NULL AND claim_scope NOT LIKE 'project:%') OR claim_scope='project:' || ?2) \
+         ORDER BY target, created_at, id"
     ))
     .bind(scope.as_str())
+    .bind(scope.project())
     .fetch_all(pool)
     .await?
     .iter()
     .map(map_record)
     .collect()
+}
+
+/// Project `project`'s approved Guidance, whichever dream wrote it, by target then age: what
+/// its conversations' next Epoch carries, and no other Project's.
+pub(crate) async fn project_guidance(
+    pool: &SqlitePool,
+    project: &str,
+) -> Result<Vec<DerivedRecord>> {
+    sqlx::query(&format!(
+        "SELECT {RECORD_COLUMNS} FROM derived_records \
+         WHERE kind='guidance' AND status='active' AND claim_scope='project:' || ?1 \
+         ORDER BY target, created_at, id"
+    ))
+    .bind(project)
+    .fetch_all(pool)
+    .await?
+    .iter()
+    .map(map_record)
+    .collect()
+}
+
+/// The prompt section of Project `project`'s approved Guidance, for the Project's Main session
+/// and its PM; empty when there is none or it cannot be read.
+pub(crate) async fn project_guidance_section(pool: &SqlitePool, project: &str) -> String {
+    match project_guidance(pool, project).await {
+        Ok(items) => guidance_section(items.iter().map(|item| item.text.as_str())),
+        Err(error) => {
+            tracing::warn!(project, "Project guidance unavailable: {error}");
+            String::new()
+        }
+    }
 }
 
 /// Whether an active Guidance item of the scope was last tested under a model other than

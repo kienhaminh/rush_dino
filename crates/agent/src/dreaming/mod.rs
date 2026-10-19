@@ -41,18 +41,26 @@ pub struct Dreamer {
 }
 
 impl crate::engine::AgentEngine {
-    pub async fn dreamer(&self) -> Dreamer {
+    /// A Dreamer for `scope`; its comprehension test reads the prompt `scope`'s next Epoch would
+    /// freeze: Main's, or the Project's Main session's.
+    pub async fn dreamer(&self, scope: &DreamScope) -> Dreamer {
+        let epoch = match scope.project() {
+            None => self.current_epoch_snapshot(PromptVariant::Operator).await,
+            Some(project) => {
+                self.conversation_snapshot(
+                    &crate::project_requests::project_main_session_id(project),
+                    PromptVariant::Operator,
+                )
+                .await
+            }
+        };
         Dreamer {
             pool: self.pool.clone(),
             kill: self.safety.kill_switch.clone(),
             jev: self.jev.clone(),
             tracer: self.tracer.clone(),
             background: self.background.clone(),
-            epoch: Arc::new(
-                self.current_epoch_snapshot(PromptVariant::Operator)
-                    .await
-                    .layers,
-            ),
+            epoch: Arc::new(epoch.layers),
         }
     }
 }
@@ -68,6 +76,18 @@ impl Dreamer {
         trigger: DreamTrigger,
         settings: DreamingConfig,
     ) -> Result<DreamRun> {
+        if let Some(project) = scope.project() {
+            let known: bool =
+                sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)")
+                    .bind(project)
+                    .fetch_one(self.pool.as_ref())
+                    .await?;
+            if !known {
+                return Err(rushdino_common::AppError::NotFound(format!(
+                    "project {project}"
+                )));
+            }
+        }
         let run = runs::begin(&self.pool, &scope, trigger).await?;
         let dreamer = self.clone();
         let id = run.id.clone();
@@ -225,12 +245,19 @@ pub(crate) fn conversations_of(n: usize) -> String {
     )
 }
 
+/// The messages the user sent a Project from Main's conversation, by id.
+const PROJECT_REQUESTS: &str = "SELECT 'project-user-' || run_id FROM runtime_run_projects";
+
 /// The condition on `messages` that keeps what the user and Main said in the scope whose Project
-/// id is bound at `?{n}`.
+/// id is bound at `?{n}`: for the global dream, Main's global conversations without the requests
+/// the user sent a Project; for a Project dream, those requests and the Project's own user
+/// conversations.
 pub(crate) fn messages_of(n: usize) -> String {
     format!(
-        "conversation_id IN (SELECT id FROM conversations \
-         WHERE (?{n} IS NULL AND id IN ({GLOBAL_CONVERSATIONS})) OR (project_id=?{n} AND kind='user'))"
+        "((?{n} IS NULL AND conversation_id IN ({GLOBAL_CONVERSATIONS}) \
+           AND id NOT IN ({PROJECT_REQUESTS})) \
+          OR conversation_id IN (SELECT id FROM conversations WHERE project_id=?{n} AND kind='user') \
+          OR id IN ({PROJECT_REQUESTS} WHERE project_id=?{n}))"
     )
 }
 

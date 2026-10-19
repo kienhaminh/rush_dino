@@ -246,6 +246,10 @@ struct Reply {
 
 impl Measurer<'_> {
     pub async fn run(&self) -> Result<Measured> {
+        // Measurement reads Main's global replies and Epochs; Project Guidance is not measured.
+        if self.scope.project().is_some() {
+            return Ok(Measured::Done);
+        }
         let items = self.items().await?;
         let through = runs::checkpoint(self.pool, self.scope).await?.message_rowid;
         let from = runs::measured_rowid(self.pool, self.scope).await?;

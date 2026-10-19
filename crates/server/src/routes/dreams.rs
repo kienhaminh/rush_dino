@@ -39,7 +39,7 @@ pub async fn start(
     let scope = DreamScope::parse(&request.scope)?;
     let run = state
         .engine()?
-        .dreamer()
+        .dreamer(&scope)
         .await
         .start(scope, DreamTrigger::Manual, state.config().dreaming.clone())
         .await?;

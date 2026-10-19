@@ -41,21 +41,38 @@ impl crate::engine::AgentEngine {
             variant,
         )
         .await;
-        match crate::dreaming::records::active_guidance(&self.pool, &DreamScope::Global).await {
-            Ok(items) => {
-                snapshot.layers.guidance = crate::dreaming::records::guidance_section(
-                    items.iter().map(|item| item.text.as_str()),
-                );
-            }
-            Err(error) => tracing::warn!("approved guidance unavailable: {error}"),
-        }
+        snapshot.layers.guidance = self.guidance_section(None).await;
         snapshot
+    }
+
+    /// The approved Guidance a conversation carries: Main's, then `project`'s own when it is a
+    /// Project's conversation. No other Project's Guidance reaches it.
+    async fn guidance_section(&self, project: Option<&str>) -> String {
+        let mut items = match crate::dreaming::records::active_guidance(
+            &self.pool,
+            &DreamScope::Global,
+        )
+        .await
+        {
+            Ok(items) => items,
+            Err(error) => {
+                tracing::warn!("approved guidance unavailable: {error}");
+                Vec::new()
+            }
+        };
+        if let Some(project) = project {
+            match crate::dreaming::records::project_guidance(&self.pool, project).await {
+                Ok(own) => items.extend(own),
+                Err(error) => tracing::warn!(project, "Project guidance unavailable: {error}"),
+            }
+        }
+        crate::dreaming::records::guidance_section(items.iter().map(|item| item.text.as_str()))
     }
 
     /// The prompt a conversation's next Epoch would freeze, with its Project's
     /// approved Specs and, for a general background session, the tools of
     /// its kind of action.
-    async fn conversation_snapshot(
+    pub(crate) async fn conversation_snapshot(
         &self,
         conversation_id: &str,
         variant: PromptVariant,
@@ -93,6 +110,9 @@ impl crate::engine::AgentEngine {
         let project = conversation
             .as_ref()
             .and_then(|conversation| conversation.project_id.as_deref());
+        if project.is_some() {
+            snapshot.layers.guidance = self.guidance_section(project).await;
+        }
         if let Some(body) = self.pinned_section(project).await {
             snapshot.layers.pinned_instructions = crate::pinned_instructions::titled(&body);
         }

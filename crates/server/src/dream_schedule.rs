@@ -1,5 +1,6 @@
-//! Starts the global dream when it is due (ADR 0035): once a day in the configured overnight
-//! window, or at the next idle period after a missed window.
+//! Starts the global dream and one dream per Project when they are due (ADR 0035), on one
+//! schedule: once a day in the configured overnight window, or at the next idle period after a
+//! missed window. A Project with nothing new since its checkpoint ends its dream as skipped.
 use chrono::{DateTime, Local, Utc};
 use tokio::time::{sleep, Duration};
 
@@ -15,19 +16,37 @@ pub(crate) fn spawn_dream_scheduler(state: AppState) {
     tokio::spawn(async move {
         loop {
             sleep(TICK).await;
-            if let Err(error) = start_due_dream(&state, booted).await {
+            if let Err(error) = start_due_dreams(&state, booted).await {
                 tracing::warn!(%error, "dream schedule tick failed");
             }
         }
     });
 }
 
-async fn start_due_dream(state: &AppState, booted: DateTime<Utc>) -> Result<()> {
+async fn start_due_dreams(state: &AppState, booted: DateTime<Utc>) -> Result<()> {
+    let projects: Vec<String> =
+        sqlx::query_scalar("SELECT id FROM projects ORDER BY created_at, id")
+            .fetch_all(state.pool().as_ref())
+            .await?;
+    // Project dreams start first; the global dream reads what they have raised by then, and the
+    // rest at its next dream.
+    let scopes = projects
+        .into_iter()
+        .map(DreamScope::Project)
+        .chain([DreamScope::Global]);
+    for scope in scopes {
+        if let Err(error) = start_due_dream(state, booted, scope.clone()).await {
+            tracing::warn!(scope = scope.as_str(), %error, "scheduled dream did not start");
+        }
+    }
+    Ok(())
+}
+
+async fn start_due_dream(state: &AppState, booted: DateTime<Utc>, scope: DreamScope) -> Result<()> {
     let Some(engine) = state.engine_opt() else {
         return Ok(());
     };
     let pool = state.pool();
-    let scope = DreamScope::Global;
     let last_started = dreaming::runs::last_started(pool.as_ref(), &scope)
         .await?
         .and_then(|started| DateTime::parse_from_rfc3339(&started).ok())
@@ -43,7 +62,7 @@ async fn start_due_dream(state: &AppState, booted: DateTime<Utc>) -> Result<()> 
         return Ok(());
     }
     match engine
-        .dreamer()
+        .dreamer(&scope)
         .await
         .start(scope, DreamTrigger::Schedule, settings)
         .await

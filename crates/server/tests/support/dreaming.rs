@@ -170,12 +170,65 @@ impl DreamEnv {
 
     /// Triggers a global dream and returns the finished run.
     pub async fn dream(&self) -> Value {
+        self.dream_of("global").await
+    }
+
+    /// Triggers a dream of `scope` (`global` or a Project id) and returns the finished run.
+    pub async fn dream_of(&self, scope: &str) -> Value {
         let started = self
             .api()
-            .post("/api/dreams", json!({"scope": "global"}))
+            .post("/api/dreams", json!({"scope": scope}))
             .await;
-        let id = started["run"]["id"].as_str().expect("dream id").to_owned();
+        let id = started["run"]["id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("dream of {scope}: {started}"))
+            .to_owned();
         finished(self.api(), &id).await
+    }
+
+    /// Creates a Project named `name`; returns its id.
+    pub async fn create_project(&self, name: &str) -> String {
+        let project = self
+            .api()
+            .post("/api/projects", json!({"name": name}))
+            .await;
+        project["id"].as_str().expect("project id").to_owned()
+    }
+
+    /// Sends `message` from Main to `project`, whose Main session replies `reply`, and waits
+    /// until Main has the Project's result.
+    pub async fn say_to(&self, project: &str, message: &str, reply: &str) {
+        self.llm
+            .final_replies
+            .lock()
+            .unwrap()
+            .insert(message.to_owned(), reply.to_owned());
+        let (status, run) = self
+            .api()
+            .call(
+                Method::POST,
+                "/api/runs",
+                Some(json!({"message": message, "conversationId": "desktop",
+                    "projectId": project})),
+            )
+            .await;
+        assert!(status.is_success(), "{run}");
+        let id = run["id"].as_str().expect("run id").to_owned();
+        wait_until("the Project run to end", || async {
+            let waited = self
+                .api()
+                .get(&format!(
+                    "/api/runs/{id}/wait?timeoutMs=200&requireTerminal=true"
+                ))
+                .await;
+            matches!(
+                waited["state"].as_str(),
+                Some("completed" | "failed" | "aborted")
+            )
+            .then_some(())
+        })
+        .await;
+        super::project_evidence::wait_for_project_results(self.api(), &[id]).await;
     }
 
     /// A Main turn whose reply is `reply`; returns the saved reply.
@@ -219,14 +272,28 @@ impl DreamEnv {
             .unwrap_or_else(|| panic!("observations of {dream}"))
     }
 
-    /// The scope's journal of dream changes, newest first.
+    /// The global journal of dream changes, newest first.
     pub async fn journal(&self) -> Value {
-        self.api().get("/api/dreams/journal?scope=global").await
+        self.journal_of("global").await
     }
 
-    /// The scope's derived records.
+    /// The journal of `scope`, newest first.
+    pub async fn journal_of(&self, scope: &str) -> Value {
+        self.api()
+            .get(&format!("/api/dreams/journal?scope={scope}"))
+            .await
+    }
+
+    /// The global derived records.
     pub async fn records(&self) -> Vec<Value> {
-        self.api().get("/api/dreams/records?scope=global").await["records"]
+        self.records_of("global").await
+    }
+
+    /// The derived records of `scope`.
+    pub async fn records_of(&self, scope: &str) -> Vec<Value> {
+        self.api()
+            .get(&format!("/api/dreams/records?scope={scope}"))
+            .await["records"]
             .as_array()
             .cloned()
             .expect("records")

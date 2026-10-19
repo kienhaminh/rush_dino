@@ -561,6 +561,9 @@ impl InboxDispatcher {
         snapshot.layers.project_context =
             crate::project_context::snapshot(&requests.pool, &self.home_dir, &binding.project_id)
                 .await?;
+        snapshot.layers.guidance =
+            crate::dreaming::records::project_guidance_section(&requests.pool, &binding.project_id)
+                .await;
         Ok(snapshot)
     }
 
@@ -691,6 +694,9 @@ impl InboxDispatcher {
         fresh.layers.project_context =
             crate::project_context::snapshot(&requests.pool, &self.home_dir, &binding.project_id)
                 .await?;
+        fresh.layers.guidance =
+            crate::dreaming::records::project_guidance_section(&requests.pool, &binding.project_id)
+                .await;
         let old = self
             .turn
             .epochs
@@ -939,6 +945,11 @@ impl InboxDispatcher {
                         &binding.project_id,
                     )
                     .await?;
+                    fresh.layers.guidance = crate::dreaming::records::project_guidance_section(
+                        &requests.pool,
+                        &binding.project_id,
+                    )
+                    .await;
                     Ok(Some((crate::epoch::PromptVariant::AgentTurn, fresh)))
                 },
             )

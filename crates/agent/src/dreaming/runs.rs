@@ -14,11 +14,19 @@ pub enum DreamScope {
 }
 
 impl DreamScope {
+    /// `global`, or a Project id.
     pub fn parse(value: &str) -> Result<Self> {
-        match value {
+        match value.trim() {
             "global" => Ok(Self::Global),
+            id if !id.is_empty()
+                && id
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-')) =>
+            {
+                Ok(Self::Project(id.to_owned()))
+            }
             other => Err(AppError::Validation(format!(
-                "unknown dream scope {other}; only `global` is dreamed"
+                "unknown dream scope {other}; a scope is `global` or a Project id"
             ))),
         }
     }

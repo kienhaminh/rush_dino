@@ -1,0 +1,195 @@
+//! Project dreams (ADR 0035, #318): each Project has its own dream, which reads what the user
+//! sent that Project and writes that Project's Memory and Guidance. Project Guidance reaches
+//! only that Project's prompts.
+//!
+//! Failure scenarios this E2E guards:
+//! - a Project dream reads nothing the user sent its Project, or reads another Project's turns;
+//! - the global dream reads a request the user sent a Project as something said to Main;
+//! - Project Guidance waits for approval instead of applying with undo;
+//! - Project Guidance reaches Main or another Project's Main session;
+//! - Project Guidance never reaches its own Project's next Epoch.
+//!
+//! Writes `$CARGO_TARGET_TMPDIR/dreaming_project_guidance.json`.
+use serde_json::{json, Value};
+
+use crate::support::{
+    dreaming::{is_stage, labeled_lines, noul, DreamEnv},
+    server::write_artifact,
+    text_of,
+};
+
+const RULE: &str = "When committing code, run cargo fmt first.";
+const NEAR_MISS: &str = "Explain the parser design";
+
+/// The system prompt of the first provider request whose last user message contains `marker`:
+/// for a Project request, its Project Main session's.
+fn system_with(env: &DreamEnv, marker: &str) -> String {
+    let requests = env.llm.requests.lock().unwrap();
+    let request = requests
+        .iter()
+        .find(|request| {
+            request["messages"]
+                .as_array()
+                .and_then(|messages| messages.iter().rfind(|m| m["role"] == "user"))
+                .is_some_and(|last| text_of(last).contains(marker))
+        })
+        .unwrap_or_else(|| panic!("no request carried {marker}"));
+    text_of(&request["messages"][0])
+}
+
+/// Jev reads follow-ups starting "Actually" as feedback and finds every text faithful.
+fn evaluate(env: &DreamEnv) {
+    env.jev.answer_with(|name, _, state| match name {
+        "feedback" => Some(noul(
+            if state["follow_up"]
+                .as_str()
+                .unwrap_or_default()
+                .starts_with("Actually")
+            {
+                0.9
+            } else {
+                0.05
+            },
+        )),
+        "faithful" => Some(noul(0.9)),
+        _ => None,
+    });
+}
+
+#[tokio::test]
+async fn project_guidance_reaches_only_its_project() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |_| {}).await;
+    evaluate(&env);
+    let atlas = env.create_project("Atlas").await;
+    let borealis = env.create_project("Borealis").await;
+    let scope = format!("project:{atlas}");
+    env.respond_with(move |body| {
+        if is_stage(body, "extract") {
+            let (label, text) = labeled_lines(body)
+                .into_iter()
+                .rfind(|(label, _)| label.starts_with('u'))?;
+            return Some(json!({"observations": [{"source": label, "content": text}]}).to_string());
+        }
+        if is_stage(body, "comprehend") {
+            let applies = !text_of(&body["messages"][1]).contains(NEAR_MISS);
+            return Some(json!({"applies": applies}).to_string());
+        }
+        if !is_stage(body, "propose") {
+            return None;
+        }
+        let lines = labeled_lines(body);
+        let cited: Vec<String> = lines
+            .iter()
+            .filter(|(label, text)| label.starts_with('o') && text.contains("cargo fmt"))
+            .map(|(label, _)| label.clone())
+            .collect();
+        let near_miss = lines
+            .iter()
+            .find(|(label, text)| label.starts_with('q') && text.contains(NEAR_MISS))
+            .map(|(label, _)| label.clone());
+        let operations: Vec<Value> = if cited.is_empty() {
+            Vec::new()
+        } else {
+            vec![json!({"op": "add", "kind": "guidance", "subject": "team",
+                "attribute": "formatting before commits", "scope": scope,
+                "polarity": "positive", "conditions": "when committing code",
+                "target": "project", "issue": "unformatted commits", "text": RULE,
+                "evidence": cited, "near_miss": near_miss})]
+        };
+        Some(json!({"operations": operations}).to_string())
+    });
+
+    env.say_to(&atlas, "Commit the parser", "Committed.").await;
+    env.say_to(
+        &atlas,
+        "Actually, run cargo fmt before committing.",
+        "Sure.",
+    )
+    .await;
+    env.say_to(&atlas, NEAR_MISS, "It is recursive descent.")
+        .await;
+    env.say_to(&atlas, "Commit the lexer", "Committed.").await;
+    env.say_to(
+        &atlas,
+        "Actually, always run cargo fmt before committing.",
+        "Sure.",
+    )
+    .await;
+
+    let global = env.dream().await;
+    assert_eq!(global["status"], "completed", "{global}");
+    assert_eq!(
+        global["observations"], 0,
+        "the global dream leaves what the user sent a Project to its dream: {global}"
+    );
+    let idle = env.dream_of(&borealis).await;
+    assert_eq!(
+        idle["status"], "skipped",
+        "an idle Project is skipped: {idle}"
+    );
+    let dreamed = env.dream_of(&atlas).await;
+    assert_eq!(dreamed["status"], "completed", "{dreamed}");
+    assert_eq!(dreamed["scope"], atlas.as_str(), "{dreamed}");
+    let observations = env.observations(&dreamed).await;
+    assert_eq!(
+        observations
+            .iter()
+            .filter(|observation| observation["projectId"] == atlas.as_str()
+                && observation["provenance"] == "user")
+            .count(),
+        2,
+        "the Project dream reads what the user sent its Project: {observations:#?}"
+    );
+    let journal = env.journal_of(&atlas).await;
+    let applied = journal["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|change| change["operation"] == "add" && change["status"] == "applied")
+        .cloned()
+        .unwrap_or_else(|| panic!("Project Guidance applies with undo: {journal:#}"));
+    assert_eq!(applied["gate"], "auto", "{applied}");
+    assert!(
+        env.journal().await["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|change| change["operation"] != "add"),
+        "the Project's change is not in the global journal"
+    );
+
+    env.api()
+        .post(
+            &format!("/api/sessions/project-main-{atlas}/reset"),
+            json!({}),
+        )
+        .await;
+    env.say_to(&atlas, "Commit the tests", "Committed.").await;
+    let own = system_with(&env, "Commit the tests");
+    assert!(
+        own.contains(RULE),
+        "Project Guidance reaches its Project: {own}"
+    );
+    env.say_to(&borealis, "Commit the map", "Committed.").await;
+    let other = system_with(&env, "Commit the map");
+    assert!(
+        !other.contains(RULE),
+        "Project Guidance never reaches another Project: {other}"
+    );
+    env.api()
+        .post("/api/sessions/desktop/reset", json!({}))
+        .await;
+    env.say("Plan my week", "Planned.").await;
+    let main = system_with(&env, "Plan my week");
+    assert!(
+        !main.contains(RULE),
+        "Project Guidance never reaches Main: {main}"
+    );
+    write_artifact(
+        "dreaming_project_guidance.json",
+        &json!({"dream": dreamed, "observations": observations, "journal": journal,
+                "records": env.records_of(&atlas).await, "atlasSystem": own,
+                "borealisSystem": other, "mainSystem": main}),
+    );
+}

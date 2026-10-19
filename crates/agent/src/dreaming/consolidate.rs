@@ -226,7 +226,13 @@ impl Consolidator<'_> {
             records: HashMap::new(),
             requests: HashMap::new(),
         };
-        let mut lines = vec!["Observations:".to_owned()];
+        let mut lines = Vec::new();
+        if let Some(own) = self.own_scope() {
+            lines.push(format!(
+                "This dream keeps one Project's Memory and Guidance: every claim's scope is {own}."
+            ));
+        }
+        lines.push("Observations:".to_owned());
         for (index, observation) in batch.iter().enumerate() {
             let label = format!("o{}", index + 1);
             lines.push(format!(
@@ -315,7 +321,7 @@ impl Consolidator<'_> {
         let mut evidence = cited(&proposed.evidence, labels)?;
         evidence.sort_by_key(|observation| observation.sequence);
         let kind = kind_of(proposed)?;
-        let claim = claim_of(proposed, None)?;
+        let claim = claim_of(proposed, None, self.own_scope().as_deref())?;
         let text = text_of(proposed, &kind)?;
         let target = if kind == "guidance" {
             supports_guidance(&evidence)?;
@@ -639,7 +645,7 @@ impl Consolidator<'_> {
         for part in &proposed.parts {
             let text = text_of(part, &input.kind)?;
             self.faithful(&text, &sources).await?;
-            let claim = claim_of(part, Some(&input))?;
+            let claim = claim_of(part, Some(&input), self.own_scope().as_deref())?;
             parts.push(DerivedRecord {
                 id: Uuid::new_v4().to_string(),
                 subject: claim.subject,
@@ -1046,6 +1052,13 @@ impl Consolidator<'_> {
         ))
     }
 
+    /// The claim scope a Project dream writes, `project:<id>`; `None` for the global dream.
+    fn own_scope(&self) -> Option<String> {
+        self.scope
+            .project()
+            .map(|project| format!("project:{project}"))
+    }
+
     pub(super) fn change(&self, operation: &str, status: &str) -> DreamChange {
         DreamChange::new(self.dream_id, self.scope, operation, status)
     }
@@ -1250,7 +1263,13 @@ fn kind_of(proposed: &Proposed) -> Checked<String> {
 }
 
 /// The proposed claim; a split part inherits what it leaves out from `parent`.
-fn claim_of(proposed: &Proposed, parent: Option<&DerivedRecord>) -> Checked<Claim> {
+/// The claim `proposed` states, inheriting what it leaves out from `parent`. A Project dream
+/// passes its own claim scope as `own`: its claims default to it and may name no other.
+fn claim_of(
+    proposed: &Proposed,
+    parent: Option<&DerivedRecord>,
+    own: Option<&str>,
+) -> Checked<Claim> {
     let pick = |value: &Option<String>, inherited: Option<&String>| {
         value
             .clone()
@@ -1265,9 +1284,14 @@ fn claim_of(proposed: &Proposed, parent: Option<&DerivedRecord>) -> Checked<Clai
         ));
     };
     let scope = pick(&proposed.scope, parent.map(|parent| &parent.claim_scope))
-        .unwrap_or_else(|| "global".to_owned());
+        .unwrap_or_else(|| own.unwrap_or("global").to_owned());
     if !checks::valid_claim_scope(&scope) {
         return Err(Stop::Drop(format!("{scope} is not a claim scope")));
+    }
+    if let Some(own) = own.filter(|own| checks::normalize(own) != checks::normalize(&scope)) {
+        return Err(Stop::Drop(format!(
+            "a Project dream writes only claims scoped {own}, not {scope}"
+        )));
     }
     let polarity = pick(&proposed.polarity, parent.map(|parent| &parent.polarity))
         .unwrap_or_else(|| "positive".to_owned());

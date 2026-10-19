@@ -7,7 +7,7 @@
 //! - a dream advances its checkpoint while the kill switch is engaged, so the activity it
 //!   never read is lost;
 //! - an engaged kill switch lets a dream run;
-//! - an unknown scope is accepted.
+//! - a malformed scope or an unknown Project is accepted.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/dreaming_runs.json`.
 use serde_json::json;
@@ -48,7 +48,15 @@ async fn dreams_skip_idle_scopes_and_stop_on_the_kill_switch() {
             Some(json!({"scope": "elsewhere"})),
         )
         .await;
-    assert_eq!(status, 400, "{unknown}");
+    assert_eq!(status, 404, "an unknown Project: {unknown}");
+    let (status, malformed) = api
+        .call(
+            reqwest::Method::POST,
+            "/api/dreams",
+            Some(json!({"scope": "not a scope"})),
+        )
+        .await;
+    assert_eq!(status, 400, "{malformed}");
 
     let runs = api.get("/api/dreams?scope=global").await;
     let statuses: Vec<&str> = runs["runs"]
@@ -71,6 +79,6 @@ async fn dreams_skip_idle_scopes_and_stop_on_the_kill_switch() {
     );
     write_artifact(
         "dreaming_runs.json",
-        &json!({"runs": runs, "unknownScope": unknown}),
+        &json!({"runs": runs, "unknownScope": unknown, "malformedScope": malformed}),
     );
 }

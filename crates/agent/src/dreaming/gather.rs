@@ -335,9 +335,12 @@ impl Logged {
         })
     }
 
-    /// An assistant reply that ends its turn.
+    /// An assistant reply that ends its turn; a Project's acknowledgment is not one, since its
+    /// result has not arrived.
     fn is_final_reply(&self) -> bool {
-        self.role == "assistant" && ends_turn(&self.content, self.tool_calls.as_deref())
+        self.role == "assistant"
+            && !self.id.starts_with("project-ack-")
+            && ends_turn(&self.content, self.tool_calls.as_deref())
     }
 }
 
