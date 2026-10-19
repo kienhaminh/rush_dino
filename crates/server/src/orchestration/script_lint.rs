@@ -235,8 +235,8 @@ fn arguments(args: &ObjectExpression<'_>, schema: &Value) -> Vec<String> {
         given.push(key.to_string());
         let required = required.contains(&key.as_ref());
         match properties.and_then(|p| p.get(key.as_ref())) {
-            // Most commands decode an optional argument as `Option`, so `null`
-            // may leave it unset; the schema does not say which do.
+            // Commands decode every optional argument as `Option`, so `null`
+            // leaves it unset.
             Some(_) if matches!(property.value, Expression::NullLiteral(_)) && !required => {}
             Some(field) => {
                 if let Some(problem) = value_problem(&property.value, field) {
