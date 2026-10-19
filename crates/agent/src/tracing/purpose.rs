@@ -21,6 +21,7 @@ pub enum Purpose {
     RunTitle,
     WorkflowReport,
     TurnAck,
+    TaskPlanning,
 }
 
 impl Purpose {
@@ -44,6 +45,7 @@ impl Purpose {
             Self::RunTitle => "run_title",
             Self::WorkflowReport => "workflow_report",
             Self::TurnAck => "turn_ack",
+            Self::TaskPlanning => "task_planning",
         }
     }
 
@@ -60,6 +62,7 @@ impl Purpose {
                 | Self::RunTitle
                 | Self::WorkflowReport
                 | Self::TurnAck
+                | Self::TaskPlanning
         )
     }
 }
