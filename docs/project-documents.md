@@ -32,6 +32,13 @@ as a successful empty scan.
 `root`, `path` and `text`. The existing Library search index serves agents;
 the Markdown view does not remove source-code search support.
 
+`GET /api/projects/:id/library/marks` returns `marks`: the outdated marks and
+link repairs Project dreams keep on the Project's documents (ADR 0035), each
+with `id`, `root` (`managed` or a linked folder's id), `path`, `kind`
+(`outdated` or `link`), `link` and `target` for a repair, `reason`, `changeId`
+(the journal change that undo reverts) and `createdAt`. Marks are metadata: no
+dream changes a document's file.
+
 Verification uses disposable folders and a real backend. Run
 `python3 web/scripts/smoke.py --project-files` after building server and web.
 It checks discovery on creation, folder hierarchy, original-file reading,

@@ -237,6 +237,9 @@ api_routes! {
     "/api/projects/:id/library/documents" {
         GET routes::library::documents => "List a project's library documents",
     }
+    "/api/projects/:id/library/marks" {
+        GET routes::library::marks => "List the outdated marks and link repairs Project dreams keep on a project's library documents",
+    }
     "/api/projects/:id/library/documents/text" {
         GET routes::library::document_text => "Extracted text of a library document",
     }

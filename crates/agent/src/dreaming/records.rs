@@ -648,6 +648,17 @@ async fn apply_in(
     change: &DreamChange,
     expected_version: Option<i64>,
 ) -> Result<()> {
+    if super::library::OPERATIONS.contains(&change.operation.as_str()) {
+        let undo = super::library::apply(tx, change).await?;
+        let mut detail = change.detail.clone();
+        detail["undo"] = undo;
+        sqlx::query("UPDATE dream_changes SET detail_json=?2 WHERE id=?1")
+            .bind(&change.id)
+            .bind(detail.to_string())
+            .execute(&mut **tx)
+            .await?;
+        return Ok(());
+    }
     let record_id = change
         .record_id
         .clone()
@@ -794,7 +805,9 @@ async fn undo_in(tx: &mut Transaction<'_, Sqlite>, id: &str, reason: &str) -> Re
             change.status
         )));
     }
-    if change.operation == "attach" {
+    if super::library::OPERATIONS.contains(&change.operation.as_str()) {
+        super::library::undo(tx, &change).await?;
+    } else if change.operation == "attach" {
         detach(
             tx,
             change.record_id.as_deref().unwrap_or_default(),

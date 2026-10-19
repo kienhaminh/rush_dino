@@ -6,6 +6,7 @@ mod checks;
 mod comprehend;
 mod consolidate;
 mod gather;
+mod library;
 pub mod measure;
 mod raise;
 pub mod records;
@@ -22,6 +23,7 @@ use uuid::Uuid;
 use crate::{
     background_model::BackgroundModels,
     epoch::PromptVariant,
+    library::Library,
     safety::{self, KillSwitch},
     system_prompt::PromptLayers,
     tracing::{scope, Purpose, SpanKind, SpanStart, TraceContext, TraceStore},
@@ -39,6 +41,8 @@ pub struct Dreamer {
     background: BackgroundModels,
     /// Main's prompt as its next Epoch would freeze it, for the comprehension test.
     epoch: Arc<PromptLayers>,
+    /// The runtime home, whose Project Libraries Project dreams keep.
+    home: std::path::PathBuf,
 }
 
 impl crate::engine::AgentEngine {
@@ -56,6 +60,7 @@ impl crate::engine::AgentEngine {
             tracer: self.tracer.clone(),
             background: self.background.clone(),
             epoch: Arc::new(epoch.layers),
+            home: self.memory.root().clone(),
         }
     }
 }
@@ -182,7 +187,7 @@ impl Dreamer {
             let after = runs::checkpoint(&self.pool, scope)
                 .await?
                 .observation_sequence;
-            Ok(match consolidator.run(after).await? {
+            let outcome = match consolidator.run(after).await? {
                 Consolidated::Done => (DreamStatus::Completed, None),
                 Consolidated::Bounded => (
                     DreamStatus::Completed,
@@ -191,9 +196,27 @@ impl Dreamer {
                         settings.max_operations
                     )),
                 ),
-                Consolidated::OverBudget => over_budget(),
-                Consolidated::Deferred(reason) => (DreamStatus::Deferred, Some(reason)),
-            })
+                Consolidated::OverBudget => return Ok(over_budget()),
+                Consolidated::Deferred(reason) => return Ok((DreamStatus::Deferred, Some(reason))),
+            };
+            if let Some(project) = scope.project() {
+                let library = Library::new((*self.pool).clone(), self.home.clone(), None);
+                library::Housekeeper {
+                    pool: &self.pool,
+                    library: &library,
+                    provider: &runtime.provider,
+                    model: &runtime.model,
+                    dream_id: id,
+                    scope,
+                    project,
+                    after: checkpoint.observation_sequence,
+                    recent_hours: settings.recent_document_hours,
+                    max_operations: settings.max_operations,
+                }
+                .run()
+                .await?;
+            }
+            Ok(outcome)
         })
         .await;
         match &outcome {

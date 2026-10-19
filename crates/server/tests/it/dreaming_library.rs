@@ -1,0 +1,255 @@
+//! Project Library housekeeping by the Project dream (ADR 0035, #319): a Project dream marks a
+//! note that newer work contradicts as outdated and repairs a broken link, both as DB metadata
+//! with undo, never by changing the file. A document with a human edit or in the repository
+//! (a linked folder) receives only proposals, and a move is only proposed: approving it is
+//! refused until the Library outline of ADR 0011 exists.
+//!
+//! Failure scenarios this E2E guards:
+//! - a Project dream rewrites a Library file instead of recording metadata;
+//! - an outdated mark or link repair on an agent-written note waits for approval;
+//! - a human-edited or repository document is marked or repaired without approval;
+//! - a move applies, or its approval moves anything;
+//! - an undone mark still shows on the document.
+//!
+//! Writes `$CARGO_TARGET_TMPDIR/dreaming_library.json`.
+use reqwest::Method;
+use serde_json::{json, Value};
+
+use crate::support::{
+    dreaming::{is_stage, labeled_lines, noul, DreamEnv},
+    server::write_artifact,
+};
+
+const STORAGE: &str = "# Storage\nSessions live in Redis. See [the runbook](runbook.md).\n";
+const RUNBOOK: &str = "# Runbook\nRestart the session store.\n";
+const CACHE: &str = "# Cache\nThe session cache uses Redis.\n";
+const README: &str = "# Atlas\nSee [setup](guide/setup.md).\n";
+
+fn change<'a>(journal: &'a Value, operation: &str, path: &str) -> &'a Value {
+    journal["changes"]
+        .as_array()
+        .expect("changes")
+        .iter()
+        .find(|change| change["operation"] == operation && change["detail"]["path"] == path)
+        .unwrap_or_else(|| panic!("no {operation} of {path}: {journal:#}"))
+}
+
+#[tokio::test]
+async fn project_dream_marks_outdated_notes_and_repairs_links() {
+    let home = tempfile::tempdir().expect("temp home");
+    let repository = tempfile::tempdir().expect("linked folder");
+    let env = DreamEnv::start(home.path(), |config| {
+        config.dreaming.recent_document_hours = 0;
+    })
+    .await;
+    env.jev.answer_with(|name, _, state| match name {
+        "feedback" => Some(noul(
+            if state["follow_up"]
+                .as_str()
+                .unwrap_or_default()
+                .starts_with("Actually")
+            {
+                0.9
+            } else {
+                0.05
+            },
+        )),
+        _ => None,
+    });
+    let atlas = env.create_project("Atlas").await;
+    std::fs::create_dir_all(repository.path().join("docs")).unwrap();
+    std::fs::write(repository.path().join("README.md"), README).unwrap();
+    std::fs::write(repository.path().join("docs/setup.md"), "# Setup\n").unwrap();
+    let (status, folder) = env
+        .api()
+        .call(
+            Method::POST,
+            &format!("/api/projects/{atlas}/folders"),
+            Some(json!({"path": repository.path().to_str().unwrap()})),
+        )
+        .await;
+    assert!(status.is_success(), "{folder}");
+
+    let managed = home.path().join("projects").join(&atlas).join("library");
+    for (path, content) in [
+        ("decisions/storage.md", STORAGE),
+        ("runbooks/runbook.md", RUNBOOK),
+    ] {
+        std::fs::create_dir_all(managed.join(path).parent().unwrap()).unwrap();
+        let write = json!({"tool": "write", "args": {
+            "path": managed.join(path).to_str().unwrap(), "content": content}})
+        .to_string();
+        env.say_to(&atlas, &write, "Written.").await;
+        assert_eq!(
+            std::fs::read_to_string(managed.join(path)).ok().as_deref(),
+            Some(content),
+            "the Project agent wrote {path}"
+        );
+    }
+    std::fs::create_dir_all(managed.join("notes")).unwrap();
+    std::fs::write(managed.join("notes/cache.md"), CACHE).unwrap();
+    env.say_to(
+        &atlas,
+        "Actually, sessions moved from Redis to Postgres last week.",
+        "Noted.",
+    )
+    .await;
+
+    env.respond_with(|body| {
+        if is_stage(body, "extract") {
+            let (label, text) = labeled_lines(body)
+                .into_iter()
+                .rfind(|(label, text)| label.starts_with('u') && text.contains("Postgres"))?;
+            return Some(json!({"observations": [{"source": label, "content": text}]}).to_string());
+        }
+        if is_stage(body, "propose") {
+            return Some(json!({"operations": []}).to_string());
+        }
+        if !is_stage(body, "library") {
+            return None;
+        }
+        let lines = labeled_lines(body);
+        let evidence: Vec<String> = lines
+            .iter()
+            .filter(|(label, text)| label.starts_with('o') && text.contains("Postgres"))
+            .map(|(label, _)| label.clone())
+            .collect();
+        let mut operations = Vec::new();
+        for (label, text) in &lines {
+            if !label.starts_with('d') {
+                continue;
+            }
+            if text.contains("Redis") {
+                operations.push(json!({"op": "mark_outdated", "document": label,
+                    "reason": "Sessions moved to Postgres", "evidence": evidence}));
+            }
+            if text.contains("decisions/storage.md") {
+                operations.push(json!({"op": "move", "document": label,
+                    "to": "architecture/storage.md", "reason": "It is architecture",
+                    "evidence": evidence}));
+            }
+        }
+        Some(json!({"operations": operations}).to_string())
+    });
+
+    let dreamed = env.dream_of(&atlas).await;
+    assert_eq!(dreamed["status"], "completed", "{dreamed}");
+    let journal = env.journal_of(&atlas).await;
+
+    let outdated = change(&journal, "mark_outdated", "decisions/storage.md");
+    assert_eq!(outdated["status"], "applied", "{outdated}");
+    assert_eq!(outdated["gate"], "auto", "{outdated}");
+    let repaired = change(&journal, "repair_link", "decisions/storage.md");
+    assert_eq!(repaired["status"], "applied", "{repaired}");
+    assert_eq!(repaired["detail"]["link"], "runbook.md", "{repaired}");
+    assert_eq!(
+        repaired["detail"]["target"], "../runbooks/runbook.md",
+        "{repaired}"
+    );
+
+    let human = change(&journal, "mark_outdated", "notes/cache.md");
+    assert_eq!(human["status"], "proposed", "{human}");
+    assert_eq!(human["gate"], "approval", "{human}");
+    let readme = change(&journal, "repair_link", "README.md");
+    assert_eq!(readme["status"], "proposed", "{readme}");
+    assert_eq!(readme["gate"], "approval", "{readme}");
+    assert_eq!(readme["detail"]["target"], "docs/setup.md", "{readme}");
+    let moved = change(&journal, "move", "decisions/storage.md");
+    assert_eq!(moved["status"], "proposed", "{moved}");
+    assert_eq!(moved["gate"], "approval", "{moved}");
+
+    let (status, refused) = env
+        .api()
+        .call(
+            Method::POST,
+            &format!(
+                "/api/dreams/journal/{}/approve",
+                moved["id"].as_str().unwrap()
+            ),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(status.as_u16(), 409, "a move is not applied: {refused}");
+
+    for (path, content) in [
+        (managed.join("decisions/storage.md"), STORAGE),
+        (managed.join("runbooks/runbook.md"), RUNBOOK),
+        (managed.join("notes/cache.md"), CACHE),
+        (repository.path().join("README.md"), README),
+    ] {
+        assert_eq!(
+            std::fs::read_to_string(&path).ok().as_deref(),
+            Some(content),
+            "the dream left {} as it was",
+            path.display()
+        );
+    }
+    assert!(!managed.join("architecture/storage.md").exists());
+
+    let marks = format!("/api/projects/{atlas}/library/marks");
+    let before_undo = env.api().get(&marks).await;
+    let shown: Vec<(String, String)> = before_undo["marks"]
+        .as_array()
+        .expect("marks")
+        .iter()
+        .map(|mark| {
+            (
+                mark["kind"].as_str().unwrap().to_owned(),
+                mark["path"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        vec![
+            ("outdated".to_owned(), "decisions/storage.md".to_owned()),
+            ("link".to_owned(), "decisions/storage.md".to_owned()),
+        ],
+        "{before_undo}"
+    );
+
+    let (status, undone) = env
+        .api()
+        .call(
+            Method::POST,
+            &format!(
+                "/api/dreams/journal/{}/undo",
+                outdated["id"].as_str().unwrap()
+            ),
+            Some(json!({"reason": "wrong"})),
+        )
+        .await;
+    assert!(status.is_success(), "{undone}");
+    assert_eq!(undone["status"], "undone", "{undone}");
+    env.approve(human).await;
+    let after = env.api().get(&marks).await;
+    let shown: Vec<(String, String)> = after["marks"]
+        .as_array()
+        .expect("marks")
+        .iter()
+        .map(|mark| {
+            (
+                mark["kind"].as_str().unwrap().to_owned(),
+                mark["path"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        vec![
+            ("link".to_owned(), "decisions/storage.md".to_owned()),
+            ("outdated".to_owned(), "notes/cache.md".to_owned()),
+        ],
+        "undo removes the mark; approval applies the proposed one: {after}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(managed.join("notes/cache.md")).unwrap(),
+        CACHE
+    );
+
+    write_artifact(
+        "dreaming_library.json",
+        &json!({"dream": dreamed, "journal": journal, "marksBeforeUndo": before_undo,
+                "marksAfter": after, "moveApproval": refused}),
+    );
+}

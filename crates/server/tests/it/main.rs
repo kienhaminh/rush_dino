@@ -34,6 +34,7 @@ mod dreaming_gate;
 mod dreaming_gather;
 mod dreaming_guidance;
 mod dreaming_journal;
+mod dreaming_library;
 mod dreaming_measurement;
 mod dreaming_projects;
 mod dreaming_runs;

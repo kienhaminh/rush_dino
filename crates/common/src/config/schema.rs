@@ -399,6 +399,8 @@ pub struct DreamingConfig {
     /// Characters all active Guidance may use in a prompt; past it the items with the weakest
     /// evidence retire first.
     pub guidance_budget_chars: usize,
+    /// Hours after its last change during which a Library document receives only proposals.
+    pub recent_document_hours: u32,
 }
 
 impl Default for DreamingConfig {
@@ -416,6 +418,7 @@ impl Default for DreamingConfig {
             harm_to_revert: 2,
             observation_window_days: 14,
             guidance_budget_chars: 2_000,
+            recent_document_hours: 24,
         }
     }
 }

@@ -1,6 +1,7 @@
 //! A Project's Library: its managed folder plus its linked folders, indexed
 //! with FTS5 and refreshed on every search.
 pub mod documents;
+pub mod housekeeping;
 mod index;
 pub mod uploads;
 
