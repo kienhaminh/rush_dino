@@ -1504,6 +1504,81 @@ async fn cancelling_adaptive_second_batch_waits_for_script_and_child_settlement(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn script_batch_overrunning_its_node_timeout_needs_attention() {
+    let mut h = Harness::start().await;
+    let mut evidence = Evidence::new(
+        "script_workflows_overrun",
+        "script_workflows::script_batch_overrunning_its_node_timeout_needs_attention",
+    );
+    let project_id = h.project("Adaptive overrun project").await;
+    let (create_status, process) = h
+        .api
+        .call(
+            Method::POST,
+            "/api/processes",
+            Some(adaptive_process_body(
+                adaptive_initial_graph(true),
+                adaptive_final_validator(true),
+            )),
+        )
+        .await;
+    assert_eq!(create_status, StatusCode::OK, "{process}");
+    let process_id = process["id"].as_str().expect("adaptive process id");
+    let (approval_status, approved) = h
+        .api
+        .call(
+            Method::POST,
+            &format!("/api/processes/{process_id}/approve"),
+            Some(json!({"expectedVersion":1})),
+        )
+        .await;
+    assert_eq!(approval_status, StatusCode::OK, "{approved}");
+    let task = create_adaptive_task(&h.api, &project_id, process_id, "adaptive-overrun").await;
+    let task_id = task["id"].as_str().expect("adaptive Task ID").to_owned();
+    start_task(&h.api, &task_id, "adaptive-overrun-start").await;
+
+    let (running_task, workflow, _, _) = wait_for_running_process_child(&h, &task_id).await;
+    assert_eq!(running_task["state"], "running", "{running_task}");
+    let followup = attempt(&workflow, "followup");
+    // Simulates an attempt whose dispatcher never settled it. 300 s exceeds the
+    // 60-second node's deadline (2 x 60 + 120 slack) but not the 120-second default's.
+    let pool = h.state.pool();
+    sqlx::query("DROP TRIGGER workflow_attempt_identity_immutable")
+        .execute(pool.as_ref())
+        .await
+        .expect("allow backdating the attempt");
+    sqlx::query("UPDATE workflow_attempts SET started_at=? WHERE attempt_id=?")
+        .bind((chrono::Utc::now() - chrono::Duration::seconds(300)).to_rfc3339())
+        .bind(followup["attemptId"].as_str())
+        .execute(pool.as_ref())
+        .await
+        .expect("backdate the running attempt");
+
+    // The child process sleeps 30 seconds; the Task must not wait for it.
+    let settled = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let task = h.api.get(&format!("/api/tasks/{task_id}")).await;
+            if task["state"] != "running" {
+                return task;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("Task {task_id} stayed running past its batch deadline"));
+    evidence.record("overrun_task", settled.clone());
+    assert_eq!(settled["state"], "needs_attention", "{settled}");
+    assert!(
+        settled["reason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("followup") && reason.contains("timeout")),
+        "{settled}"
+    );
+    evidence.snapshot(pool.as_ref()).await;
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn final_verification_cannot_write_files_or_run_coding_agents() {
     let mut h = Harness::start().await;
     let mut evidence = Evidence::new(

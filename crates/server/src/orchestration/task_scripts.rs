@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 use sqlx::Row;
 
 const MAX_BATCHES: i64 = 32;
+const OVERRUN_SLACK_SECONDS: i64 = 120;
 const PLANNER: &str = r#"SCRIPT_WORKFLOW_PLANNER. You are the Project Manager. Return only JSON {"processId":string|null,"graph":<schemaVersion 4 WorkflowGraph>,"reason":string}. Select an available fixed workflow without modifying its graph, or create an adaptive script batch from the task, prior validated outputs, and validator feedback. When selection is adaptive never select fixed. A v4 graph has objective,criteria,maxConcurrency,nodes,edges,validator:{source,criteria}; each node has id,capability:"script",instructions,dependsOn,arguments,inputSchema,outputSchema,script:{source},validator:{source,criteria},timeoutSeconds,maxAttempts. Every node validator and the final validator need both source and criteria. edges is required: [{from,to,mappings:[{fromPointer,toPointer}]}] with JSON Pointers; every dependsOn entry needs one edge from that node (mappings may be []), and no edge may exist without its dependsOn entry. A script's input is its node arguments overlaid by its edge mappings, and must match inputSchema. Use typed object schemas; every properties entry is itself a schema with a type, such as {"type":"string"}, never a bare type name or {}. JavaScript source has input, rd.call(command,args), rd.emit and return JSON. Command arguments: files.read {workspaceId,path}; files.write {workspaceId,path,content,createOnly?}; coding_agent.run {agent:"claude-code"|"pi",prompt,workspaceId,cwd?,timeoutSecs?} opens a coding session; exec.process executes code. environment.create makes a runnable environment of the Project (worktree, branch, services, URL), coding_agent.run takes its environmentId to build there, environment.probe checks its URL and environment.release stops it after handoff. workspaceId is an id from request.workspaces; cwd is a relative path inside that workspace, omitted for its root. Teammates such as Ankylo or Triceratops are not commands and cannot be called from scripts; do their work with these commands. Scripts may return continuation:{graph:<v4>,reason:string}. Validators return {passed,summary,criteria:[{criterion,passed,evidence:[{nodeId,quote}]}]} matching every supplied criterion and quoting literal nonempty substrings of inputs.outputs[nodeId] (serialized JSON strings). Node validator receives {criteria,inputs:{outputs:{nodeId:serializedCandidate}},value,input}; workflow validator receives {criteria,inputs:{outputs}}. Prior batches are namespaced batch0_nodeId. All scripts must join required children. Do not weaken the final validator. For a new adaptive workflow provide a final validator for ALL Task criteria; it runs after each batch and may reject partial progress. Failed or unvalidated executionOutcomes may guide repairs but cannot prove completion. Respect project scope and bounded execution. The final validator, not the planner, decides completion."#;
 
 impl OrchestrationService {
@@ -83,6 +84,11 @@ impl OrchestrationService {
                     return Err(AppError::Conflict(
                         "Script effects need reconciliation before continuing.".into(),
                     ));
+                }
+                if let Some(node) = overrun_attempt(&child, chrono::Utc::now()) {
+                    return Err(AppError::Conflict(format!(
+                        "Script node {node} is still running past its timeout. Review the batch Workflow and resume the Task once it settles."
+                    )));
                 }
                 return Ok(true);
             }
@@ -578,6 +584,32 @@ fn plan_error(response: &str, criteria: &Value) -> Option<String> {
     serde_json::from_value::<WorkflowGraph>(decision["graph"].clone())
         .err()
         .map(|error| format!("graph: {error}"))
+}
+
+/// A running attempt older than its node's execute and validate timeouts plus slack;
+/// nodes absent from the graph (`__verify`) use the server's 120-second verifier timeout.
+fn overrun_attempt(child: &Value, now: chrono::DateTime<chrono::Utc>) -> Option<String> {
+    child["attempts"]
+        .as_array()?
+        .iter()
+        .filter(|a| a["status"] == "running")
+        .find(|a| {
+            let timeout = child["graph"]["nodes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|n| n["id"] == a["nodeId"])
+                .and_then(|n| n["timeoutSeconds"].as_i64())
+                .unwrap_or(120);
+            a["startedAt"]
+                .as_str()
+                .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+                .is_some_and(|started| {
+                    now - started.with_timezone(&chrono::Utc)
+                        > chrono::Duration::seconds(2 * timeout + OVERRUN_SLACK_SECONDS)
+                })
+        })
+        .map(|a| a["nodeId"].as_str().unwrap_or_default().to_owned())
 }
 
 fn encoding(error: serde_json::Error) -> AppError {
