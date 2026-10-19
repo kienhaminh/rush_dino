@@ -494,7 +494,7 @@ impl OrchestrationService {
                 .call_task_router_prompt(task, &call, input.clone(), PLANNER)
                 .await
             {
-                Ok(response) => match plan_error(&response, &task["criteria"]) {
+                Ok(response) => match plan_error(&response, &task["criteria"], policy, catalog) {
                     None => Ok(response),
                     // A malformed plan gets one repair turn before the Task needs attention.
                     Some(error) => {
@@ -515,7 +515,7 @@ impl OrchestrationService {
                             ],
                         )
                         .await
-                        .and_then(|repaired| match plan_error(&repaired, &task["criteria"]) {
+                        .and_then(|repaired| match plan_error(&repaired, &task["criteria"], policy, catalog) {
                             None => Ok(repaired),
                             Some(error) => Err(AppError::Validation(format!(
                                 "The PM plan is still invalid after one repair: {error}"
@@ -608,7 +608,12 @@ fn decision(response: &str, criteria: &Value) -> serde_json::Result<Value> {
 
 /// Why a PM reply cannot be decoded into a decision and graph, or why the
 /// scripts of a graph it wrote would fail when run, if either holds.
-fn plan_error(response: &str, criteria: &Value) -> Option<String> {
+fn plan_error(
+    response: &str,
+    criteria: &Value,
+    policy: Option<&ProcessDefinition>,
+    catalog: &[ProcessDefinition],
+) -> Option<String> {
     let decision = match decision(response, criteria) {
         Ok(decision) => decision,
         Err(error) => return Some(error.to_string()),
@@ -617,8 +622,12 @@ fn plan_error(response: &str, criteria: &Value) -> Option<String> {
         Ok(graph) => graph,
         Err(error) => return Some(format!("graph: {error}")),
     };
-    // A selected fixed Workflow runs its own reviewed graph.
-    if decision["processId"].is_string() {
+    // A fixed Workflow runs its own reviewed graph instead of the reply's.
+    let selected = policy.or_else(|| {
+        let id = decision["processId"].as_str()?;
+        catalog.iter().find(|p| p.id == id)
+    });
+    if selected.is_some_and(|p| p.mode == Some(WorkflowMode::Fixed)) {
         return None;
     }
     let problems = super::script_lint::graph_problems(&graph, Catalog::compiled());
@@ -690,11 +699,19 @@ mod tests {
     #[test]
     fn a_broken_plan_names_what_to_repair() {
         let criteria = serde_json::json!(["done"]);
-        let cut = plan_error(r#"{"processId":null,"graph":{"objective":"x""#, &criteria).unwrap();
+        let cut = plan_error(
+            r#"{"processId":null,"graph":{"objective":"x""#,
+            &criteria,
+            None,
+            &[],
+        )
+        .unwrap();
         assert!(cut.contains("EOF"), "{cut}");
         let incomplete = plan_error(
             r#"{"processId":null,"graph":{"schemaVersion":4,"objective":"x"},"reason":"r"}"#,
             &criteria,
+            None,
+            &[],
         )
         .unwrap();
         assert!(

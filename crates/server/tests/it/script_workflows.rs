@@ -1713,11 +1713,11 @@ async fn run_failing_task(h: &Harness, key: &str) -> Value {
 }
 
 /// `failing_graph` with a script that reads the validator's `inputs`, which
-/// the script worker does not bind.
-fn unbound_plan() -> String {
+/// the script worker does not bind, planned under `process_id`.
+fn unbound_plan(process_id: Option<&str>) -> String {
     let mut graph = failing_graph();
     graph["nodes"][0]["script"]["source"] = json!("return {checked: inputs.outputs.file};");
-    json!({"processId": null, "graph": graph, "reason": "Inspect again."}).to_string()
+    json!({"processId": process_id, "graph": graph, "reason": "Inspect again."}).to_string()
 }
 
 /// The user messages of one planner request, joined.
@@ -1736,7 +1736,8 @@ fn planner_user_text(request: &Value) -> String {
 async fn a_plan_whose_script_would_fail_gets_one_repair_naming_the_problem() {
     let good =
         json!({"processId": null, "graph": failing_graph(), "reason": "Retry the inspection."});
-    let mut h = Harness::start_with_planner_replies(vec![unbound_plan(), good.to_string()]).await;
+    let mut h =
+        Harness::start_with_planner_replies(vec![unbound_plan(None), good.to_string()]).await;
     let terminal = run_failing_task(&h, "lint-repair").await;
     let task_id = terminal["id"].as_str().expect("Task ID").to_owned();
     assert_eq!(terminal["state"], "needs_attention", "{terminal}");
@@ -1756,7 +1757,8 @@ async fn a_plan_whose_script_would_fail_gets_one_repair_naming_the_problem() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_plan_still_failing_its_script_check_after_repair_is_not_run() {
-    let mut h = Harness::start_with_planner_replies(vec![unbound_plan()]).await;
+    // The adaptive process the Task runs under still takes the reply's graph.
+    let mut h = Harness::start_with_planner_replies(vec![unbound_plan(Some("adaptive"))]).await;
     let terminal = run_failing_task(&h, "lint-unrepaired").await;
     let task_id = terminal["id"].as_str().expect("Task ID").to_owned();
     assert_eq!(terminal["state"], "needs_attention", "{terminal}");
