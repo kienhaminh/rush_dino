@@ -174,7 +174,7 @@ impl Consolidator<'_> {
             for proposed in proposal.operations {
                 // A batch the bound cut short is proposed again; what it already wrote is
                 // skipped and does not count.
-                if edit_key(&proposed, &labels).is_some_and(|key| pending.contains(&key)) {
+                if edit_key(&proposed, &labels, &known).is_some_and(|key| pending.contains(&key)) {
                     continue;
                 }
                 if plan.operations + operations >= self.max_operations {
@@ -1067,18 +1067,30 @@ fn record_of(
         .ok_or_else(|| Stop::Drop(format!("record {id} is no longer current")))
 }
 
-/// The key of the edit `proposed` names, matching `records::pending_edits`.
-fn edit_key(proposed: &Proposed, labels: &Labels<'_>) -> Option<(String, Vec<String>)> {
+/// The key of the edit `proposed` names, at the records' current versions, matching
+/// `records::pending_edits`.
+fn edit_key(
+    proposed: &Proposed,
+    labels: &Labels<'_>,
+    known: &[DerivedRecord],
+) -> Option<records::EditKey> {
     let named: Vec<&String> = match proposed.op.as_str() {
         "rephrase" | "retire" | "reclassify" | "split" => proposed.record.iter().collect(),
         "merge" | "flag_conflict" => proposed.records.iter().collect(),
         _ => return None,
     };
-    let ids = named
+    let records = named
         .into_iter()
-        .map(|label| labels.records.get(label).cloned())
+        .map(|label| {
+            let id = labels.records.get(label)?;
+            let version = known.iter().find(|record| &record.id == id)?.version;
+            Some((
+                id.clone(),
+                (proposed.op != "flag_conflict").then_some(version),
+            ))
+        })
         .collect::<Option<Vec<_>>>()?;
-    records::edit_key(&proposed.op, ids)
+    records::edit_key(&proposed.op, records)
 }
 
 fn versions(records: &[DerivedRecord]) -> Value {

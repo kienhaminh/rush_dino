@@ -1210,5 +1210,18 @@ async fn a_bounded_dream_does_not_propose_the_same_edit_again() {
         "{journal:#}"
     );
     assert_eq!(env.dream().await["status"], "skipped");
+
+    // Once the record moves on, the stale rephrase no longer holds back a new one.
+    env.approve(entries(&journal, "reclassify", "proposed")[0])
+        .await;
+    env.say("Actually, it is a Lenovo laptop.", "Noted.").await;
+    env.dream().await;
+    let journal = env.journal().await;
+    let rephrasings = entries(&journal, "rephrase", "proposed");
+    assert_eq!(rephrasings.len(), 2, "{journal:#}");
+    assert!(
+        rephrasings.iter().any(|change| change["baseVersion"] == 2),
+        "{journal:#}"
+    );
     write_artifact("dreaming_bounded_batch.json", &journal);
 }

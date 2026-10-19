@@ -96,12 +96,16 @@ pub(crate) async fn current(pool: &SqlitePool, scope: DreamScope) -> Result<Vec<
     .collect()
 }
 
-/// The operation and the records it edits or joins, for each of the scope's pending
-/// proposals and logged conflicts: what a dream must not propose again.
+/// The key of an edit: its operation and each record it edits or joins, with the version it
+/// was proposed on (none for a logged conflict).
+pub(crate) type EditKey = (String, Vec<(String, Option<i64>)>);
+
+/// The keys of the scope's pending proposals and logged conflicts: what a dream must not
+/// propose again while it can still be approved.
 pub(crate) async fn pending_edits(
     pool: &SqlitePool,
     scope: DreamScope,
-) -> Result<HashSet<(String, Vec<String>)>> {
+) -> Result<HashSet<EditKey>> {
     let changes: Vec<DreamChange> = sqlx::query(&format!(
         "SELECT {CHANGE_COLUMNS} FROM dream_changes WHERE scope=?1 \
          AND operation IN ('rephrase','retire','reclassify','merge','split','flag_conflict') \
@@ -117,8 +121,20 @@ pub(crate) async fn pending_edits(
         .into_iter()
         .filter_map(|change| {
             let records = match change.operation.as_str() {
-                "merge" | "split" | "flag_conflict" => change.inputs,
-                _ => change.record_id.into_iter().collect(),
+                "flag_conflict" => change.inputs.into_iter().map(|id| (id, None)).collect(),
+                "merge" | "split" => change
+                    .inputs
+                    .into_iter()
+                    .map(|id| {
+                        let version = change.detail["inputVersions"][id.as_str()].as_i64();
+                        (id, version)
+                    })
+                    .collect(),
+                _ => change
+                    .record_id
+                    .into_iter()
+                    .map(|id| (id, change.base_version))
+                    .collect(),
             };
             edit_key(&change.operation, records)
         })
@@ -126,7 +142,10 @@ pub(crate) async fn pending_edits(
 }
 
 /// The key of an edit of `records` by `operation`, the same in whatever order they are named.
-pub(crate) fn edit_key(operation: &str, mut records: Vec<String>) -> Option<(String, Vec<String>)> {
+pub(crate) fn edit_key(
+    operation: &str,
+    mut records: Vec<(String, Option<i64>)>,
+) -> Option<EditKey> {
     if records.is_empty() {
         return None;
     }
