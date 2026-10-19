@@ -8,11 +8,13 @@
 //!   without a logged near-collision;
 //! - Guidance supported only by tool output (an injected command) is proposed;
 //! - a rephrase that drops a negation replaces the record;
+//! - a split whose parts drop a stored qualifier is proposed;
 //! - approving a proposal against a record that changed since overwrites it;
 //! - a dream proposes more operations than its bound;
 //! - a rejection is accepted without a reason.
 //!
-//! Writes `$CARGO_TARGET_TMPDIR/dreaming_journal.json` and `dreaming_qualifiers.json`.
+//! Writes `$CARGO_TARGET_TMPDIR/dreaming_journal.json`, `dreaming_qualifiers.json` and
+//! `dreaming_split_qualifiers.json`.
 use reqwest::Method;
 use serde_json::{json, Value};
 
@@ -1050,4 +1052,62 @@ async fn a_dream_that_spends_its_budget_before_any_observation_says_so() {
     let extracted = extracted.lock().unwrap().clone();
     assert_eq!(extracted.len(), 3, "{extracted:?}");
     assert!(extracted[2].contains("three"), "{extracted:?}");
+}
+
+#[tokio::test]
+async fn a_split_that_drops_a_negation_is_dropped() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |_| {}).await;
+    evaluate(&env);
+    model(&env, |body| {
+        let Some(record) = record_label(body, "never indents") else {
+            return add(
+                body,
+                "never indent",
+                json!({"kind": "memory", "attribute": "code style", "conditions": "",
+                    "text": "The user's editor is Helix and the user never indents with tabs."}),
+            )
+            .into_iter()
+            .collect();
+        };
+        vec![
+            json!({"op": "split", "record": record, "parts": [
+                {"attribute": "editor", "text": "The user's editor is Helix."},
+                {"attribute": "indentation", "text": "The user indents with tabs."}]}),
+            json!({"op": "split", "record": record, "parts": [
+                {"attribute": "editor", "text": "The user's editor is Helix."},
+                {"attribute": "indentation", "text": "The user never indents with tabs."}]}),
+        ]
+    });
+
+    env.say("Hello", "Hi.").await;
+    env.say(
+        "Actually, my editor is Helix and I never indent with tabs.",
+        "Noted.",
+    )
+    .await;
+    env.dream().await;
+    let journal = env.journal().await;
+    for proposal in entries(&journal, "add", "proposed") {
+        env.approve(proposal).await;
+    }
+    env.say("Actually, tidy up what you know.", "Will do.")
+        .await;
+    let second = env.dream().await;
+    assert_eq!(second["status"], "completed", "{second}");
+
+    let journal = env.journal().await;
+    let dropped = entries(&journal, "split", "dropped");
+    assert_eq!(dropped.len(), 1, "{journal:#}");
+    assert!(
+        dropped[0]["reason"].as_str().unwrap().contains("never"),
+        "{}",
+        dropped[0]
+    );
+    assert_eq!(
+        entries(&journal, "split", "proposed").len(),
+        1,
+        "the split that keeps the negation is proposed: {journal:#}"
+    );
+    write_artifact("dreaming_split_qualifiers.json", &journal);
 }

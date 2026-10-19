@@ -601,6 +601,8 @@ impl Consolidator<'_> {
                 ..input.clone()
             });
         }
+        let joined: Vec<&str> = parts.iter().map(|part| part.text.as_str()).collect();
+        kept_qualifiers(&input.qualifiers, &joined.join("\n"))?;
         let mut change = self.change("split", "proposed");
         change.record_id = parts.first().map(|part| part.id.clone());
         change.base_version = Some(0);
