@@ -5,6 +5,7 @@ use rushdino_common::Result;
 use crate::{
     agent_manager::AgentTemplate,
     conversation_completion::TurnCompletion,
+    dreaming::DreamScope,
     epoch::{prompt_snapshot, Epoch, EpochSnapshot, EpochStatus, PromptVariant},
     tool_registry::SessionToolContext,
 };
@@ -31,7 +32,7 @@ impl crate::engine::AgentEngine {
         tools: &SessionToolContext,
         agents: Vec<AgentTemplate>,
     ) -> EpochSnapshot {
-        prompt_snapshot(
+        let mut snapshot = prompt_snapshot(
             &self.config,
             self.memory.as_ref(),
             self.skill_manager.as_ref(),
@@ -39,7 +40,14 @@ impl crate::engine::AgentEngine {
             agents,
             variant,
         )
-        .await
+        .await;
+        match crate::dreaming::records::active_guidance(&self.pool, DreamScope::Global).await {
+            Ok(items) => {
+                snapshot.layers.guidance = crate::dreaming::records::guidance_section(&items);
+            }
+            Err(error) => tracing::warn!("approved guidance unavailable: {error}"),
+        }
+        snapshot
     }
 
     /// The prompt a conversation's next Epoch would freeze, with its Project's

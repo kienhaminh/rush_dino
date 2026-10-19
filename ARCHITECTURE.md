@@ -343,10 +343,14 @@ and service usage have separate views. See
 
 ### Learning
 
-Learning reviews and lessons are removed: Epochs carry no learned-guidance
-section and the Learning page shows an empty state. Dreaming
-([ADR 0035](docs/adr/0035-dreaming-is-the-single-memory-writer.md),
-[memory design](docs/design/memory.md)) replaces them.
+Dreaming ([ADR 0035](docs/adr/0035-dreaming-is-the-single-memory-writer.md),
+[memory design](docs/design/memory.md)) replaces Learning reviews and lessons.
+A global dream ([`dreaming`](crates/agent/src/dreaming)) runs overnight or when
+idle, or when the operator starts one, from its checkpoint: it extracts
+Observations from feedback turns, then proposes keyed operations on derived
+Memory and Guidance that pass deterministic and Jev checks. Every change is a
+proposal in the journal the operator approves or rejects; approved Guidance
+reaches Main's system prompt from its next Epoch, in its own `guidance` layer.
 
 `prompt.epoch_retention_days` controls daily pruning by last use (`0` keeps
 forever). Current bindings, Workflow/task/Variant references, retained traces and

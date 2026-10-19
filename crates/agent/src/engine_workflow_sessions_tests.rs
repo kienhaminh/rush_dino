@@ -72,6 +72,7 @@ fn legacy_epoch_agent_without_frozen_tools_is_detectable() {
                 l2_slow: String::new(),
                 l3_fast: String::new(),
                 project_context: String::new(),
+                guidance: String::new(),
                 pinned_instructions: String::new(),
             },
             agents: vec![agent],

@@ -174,7 +174,7 @@ A Project whose dream raises no Observations about the user to global Memory (pl
 An immutable record a dream extracts from a turn in the day's messages or work that carries feedback (a user correction or instruction, a rejected approval, a Verifier failure or failed tool), linked to that turn; foreground work writes none (planned).
 
 **Guidance item**:
-One learned instruction in the form "when ‹condition›, ‹action›" with a target, evidence and Issue, written and measured by Dreaming within a shared prompt budget; replaces Learning lessons, which are removed (planned).
+One learned instruction in the form "when ‹condition›, ‹action›" with a target, evidence and Issue, proposed by a dream and approved by the operator in the dream journal; approved global items reach Main's system prompt from its next Epoch. Measurement and a shared prompt budget are planned. Replaces Learning lessons, which are removed.
 _Avoid_: Lesson (for the planned model)
 
 ### Quality and improvement

@@ -30,6 +30,7 @@ mod delegation_epochs;
 #[cfg(target_os = "macos")]
 mod dictation;
 mod dreaming_gather;
+mod dreaming_guidance;
 mod dreaming_journal;
 mod dreaming_runs;
 mod epoch_diff;

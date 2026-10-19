@@ -80,6 +80,39 @@ pub(crate) async fn current(pool: &SqlitePool, scope: DreamScope) -> Result<Vec<
     .collect()
 }
 
+/// The scope's approved Guidance, by target then age: what the next Epoch carries.
+pub(crate) async fn active_guidance(
+    pool: &SqlitePool,
+    scope: DreamScope,
+) -> Result<Vec<DerivedRecord>> {
+    sqlx::query(&format!(
+        "SELECT {RECORD_COLUMNS} FROM derived_records \
+         WHERE scope=?1 AND kind='guidance' AND status='active' ORDER BY target, created_at, id"
+    ))
+    .bind(scope.as_str())
+    .fetch_all(pool)
+    .await?
+    .iter()
+    .map(map_record)
+    .collect()
+}
+
+/// The prompt section for approved Guidance, empty when there is none.
+pub(crate) fn guidance_section(items: &[DerivedRecord]) -> String {
+    if items.is_empty() {
+        return String::new();
+    }
+    let lines: Vec<String> = items
+        .iter()
+        .map(|item| format!("- {}", item.text))
+        .collect();
+    format!(
+        "## Learned guidance\nApproved from your work with the user. Apply an item only when its \
+         condition holds, within existing tool permissions and the current task.\n\n{}",
+        lines.join("\n")
+    )
+}
+
 /// The scope's records, oldest first.
 pub async fn list(pool: &SqlitePool, scope: DreamScope) -> Result<Vec<DerivedRecord>> {
     sqlx::query(&format!(
