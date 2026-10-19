@@ -10,7 +10,8 @@
 //! - an item harmed on two complied opportunities stays in prompts;
 //! - the measured effect is missing from the records and the journal;
 //! - a hand label is not compared with Jev's judgment;
-//! - a reply nobody answered yet stops measuring later replies of other conversations.
+//! - a reply nobody answered yet stops measuring later replies of other conversations;
+//! - an item retired for failing the regression suite returns untested when its Issue recurs.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/dreaming_measurement.json`.
 use serde_json::{json, Value};
@@ -73,7 +74,12 @@ const OWN_ISSUES: [&str; 2] = [
 /// item as applying to every episode but the near-miss, and proposes the English and title
 /// item each correction names, for `issues`.
 fn model(env: &DreamEnv, issues: [&'static str; 2]) {
-    env.respond_with(move |body| {
+    env.respond_with(summaries(issues));
+}
+
+/// The responder `model` installs.
+fn summaries(issues: [&'static str; 2]) -> impl Fn(&Value) -> Option<String> + Send + Sync {
+    move |body| {
         if is_stage(body, "extract") {
             let (label, text) = labeled_lines(body)
                 .into_iter()
@@ -102,7 +108,7 @@ fn model(env: &DreamEnv, issues: [&'static str; 2]) {
             }
         }
         Some(json!({"operations": operations}).to_string())
-    });
+    }
 }
 
 /// Teaches the English and title items, approves both and starts a fresh Epoch carrying them.
@@ -535,4 +541,66 @@ async fn changing_the_runtime_model_reruns_the_regression_suite() {
         "dreaming_measurement_regression.json",
         &json!({"before": tested, "after": rerun}),
     );
+}
+
+#[tokio::test]
+async fn an_item_that_failed_the_regression_suite_does_not_return_untested() {
+    const REPHRASED: &str = "When writing summaries, use English.";
+    let home = tempfile::tempdir().expect("temp home");
+    let mut env = DreamEnv::start(home.path(), |_| {}).await;
+    evaluate(&env, |_, _| (false, false));
+    // The next runtime model misreads the English wording; the rephrase reads correctly.
+    let base = summaries(OWN_ISSUES);
+    env.respond_with(move |body| {
+        let misread = body["model"] == "recorded-next"
+            && is_stage(body, "comprehend")
+            && text_of(&body["messages"][1]).contains(&format!("reads: \"{ENGLISH}\""));
+        if misread {
+            return Some(json!({"applies": false}).to_string());
+        }
+        if is_stage(body, "rephrase") {
+            return Some(json!({"text": REPHRASED}).to_string());
+        }
+        base(body)
+    });
+    two_items_in_a_new_epoch(&env).await;
+    let path = home.path().join("config.toml");
+    let mut config = rushdino_common::AppConfig::load_from_path(&path).expect("config");
+    config.profiles[0].default_model = "recorded-next".to_owned();
+    config.save_to_path(&path).expect("save config");
+    env.restart(home.path()).await;
+    let dreamed = env.dream().await;
+    assert_eq!(dreamed["status"], "completed", "{dreamed}");
+    let records = env.records().await;
+    let english = record(&records, ENGLISH).clone();
+    let journal = env.journal().await;
+    let retires = retires_of(&journal, &english["id"]);
+    assert_eq!(retires.len(), 1, "{journal:#}");
+    env.approve(&retires[0]).await;
+
+    // The wrong-language Issue recurs under the model that misread the item.
+    env.say("Summarize the plan", "Résumé du plan.").await;
+    env.say("Actually, write summaries in English", "Sure.")
+        .await;
+    env.say(NEAR_MISS, "Note traduite.").await;
+    env.say("Summarize the review", "Résumé de la revue.").await;
+    env.say("Actually, summaries in English please", "Sure.")
+        .await;
+    let dreamed = env.dream().await;
+    assert_eq!(dreamed["status"], "completed", "{dreamed}");
+    let journal = env.journal().await;
+    let changes = journal["changes"].as_array().expect("changes");
+    assert!(
+        !changes
+            .iter()
+            .any(|change| change["operation"] == "return" && change["recordId"] == english["id"]),
+        "the misread wording is not proposed again: {journal:#}"
+    );
+    assert!(
+        changes.iter().any(|change| change["operation"] == "add"
+            && change["status"] == "proposed"
+            && change["text"] == REPHRASED),
+        "a fresh add passes the comprehension test instead: {journal:#}"
+    );
+    write_artifact("dreaming_measurement_regression_return.json", &journal);
 }

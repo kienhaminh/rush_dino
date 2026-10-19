@@ -374,7 +374,9 @@ impl Consolidator<'_> {
         if let Some(issue) = &issue {
             self.one_new_per_issue(issue, plan).await?;
             if let Some(retired) = records::retired_of_issue(self.pool, self.scope, issue).await? {
-                return self.return_retired(retired, issue, ids, plan).await;
+                if !self.misread_now(&retired.id).await? {
+                    return self.return_retired(retired, issue, ids, plan).await;
+                }
             }
         }
         let written_from = if kind == "guidance" {
@@ -845,6 +847,17 @@ impl Consolidator<'_> {
         plan.changes.push(change);
         plan.operations += 1;
         Ok(())
+    }
+
+    /// Whether the runtime model failed a case of item `record_id`'s newest suite run under it;
+    /// such an item does not return as it is, and a fresh add is tested instead.
+    async fn misread_now(&self, record_id: &str) -> Checked<bool> {
+        let cases = records::cases(self.pool, record_id).await?;
+        Ok(cases
+            .iter()
+            .rev()
+            .take_while(|case| case.model == self.model)
+            .any(|case| !case.passed))
     }
 
     /// Refuses a new Guidance item for `issue` while another of that Issue is new in this
