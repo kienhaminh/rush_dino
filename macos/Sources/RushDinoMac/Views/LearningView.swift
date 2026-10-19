@@ -1,11 +1,15 @@
 import RushDinoCore
 import SwiftUI
 
-/// The Learning page lists the user's pinned instructions, which only the user edits or removes;
-/// Dreaming's changes will join them (ADR 0035).
+/// The Learning page is the dream journal, where the operator approves or rejects each change a
+/// dream proposes to RushDino's memory and guidance, beside the user's pinned instructions, which
+/// only the user edits or removes (ADR 0035).
 struct LearningView: View {
     @Bindable var store: AppStore
     @State private var list: PinnedInstructionList?
+    @State private var journal: DreamJournal?
+    @State private var deciding: String?
+    @State private var dreaming = false
     @State private var error: String?
     @State private var editing: PinnedInstruction?
     @State private var removing: PinnedInstruction?
@@ -20,7 +24,15 @@ struct LearningView: View {
             if let error {
                 ErrorBanner(message: error) { self.error = nil }
             }
-            if groups.isEmpty {
+            HStack {
+                Spacer()
+                Button(dreaming ? "Dreaming…" : "Dream now") { Task { await dream() } }
+                    .buttonStyle(.labSoft)
+                    .disabled(dreaming || store.api == nil)
+                    .hoverHint("Review recent conversations now instead of waiting for the night")
+            }
+            .padding(EdgeInsets(top: 12, leading: 26, bottom: 0, trailing: 28))
+            if groups.isEmpty && isJournalEmpty {
                 LabEmptyState(
                     symbol: "sparkles",
                     title: "Nothing learned yet",
@@ -29,13 +41,39 @@ struct LearningView: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        LabSectionHeading(title: "Pinned instructions", detail: "\(list?.pins.count ?? 0)")
-                        Text("Your instructions, quoted as you said them. RushDino follows them until you change them.")
-                            .font(.system(size: Theme.secondary))
-                            .foregroundStyle(Theme.textSubtle)
-                            .padding(.bottom, 12)
-                        ForEach(groups) { group in
-                            PinGroupSection(group: group, edit: { editing = $0 }, remove: { removing = $0 })
+                        if let journal, !journal.proposals.isEmpty {
+                            journalSection(
+                                "Proposed changes",
+                                caption: "A dream proposes these changes to RushDino's memory and guidance. Nothing changes until you approve it.",
+                                entries: journal.proposals,
+                                decidable: true
+                            )
+                        }
+                        if let journal, !journal.waiting.isEmpty {
+                            journalSection(
+                                "Waiting for another example",
+                                caption: "Guidance is tested on an example it was not written from, so it waits for a second one.",
+                                entries: journal.waiting,
+                                decidable: false
+                            )
+                        }
+                        if !groups.isEmpty {
+                            LabSectionHeading(title: "Pinned instructions", detail: "\(list?.pins.count ?? 0)")
+                            Text("Your instructions, quoted as you said them. RushDino follows them until you change them.")
+                                .font(.system(size: Theme.secondary))
+                                .foregroundStyle(Theme.textSubtle)
+                                .padding(.bottom, 12)
+                            ForEach(groups) { group in
+                                PinGroupSection(group: group, edit: { editing = $0 }, remove: { removing = $0 })
+                            }
+                        }
+                        if let journal, !journal.history.isEmpty {
+                            journalSection(
+                                "Journal",
+                                caption: "What dreams applied, what you decided, and what they dropped and why.",
+                                entries: Array(journal.history.prefix(30)),
+                                decidable: false
+                            )
                         }
                     }
                     .padding(EdgeInsets(top: 8, leading: 26, bottom: 80, trailing: 28))
@@ -61,14 +99,78 @@ struct LearningView: View {
         }
     }
 
+    private var isJournalEmpty: Bool {
+        guard let journal else { return true }
+        return journal.proposals.isEmpty && journal.waiting.isEmpty && journal.history.isEmpty
+    }
+
+    private func journalSection(
+        _ title: String, caption: String, entries: [JournalEntry], decidable: Bool
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            LabSectionHeading(title: title, detail: "\(entries.count)")
+            Text(caption)
+                .font(.system(size: Theme.secondary))
+                .foregroundStyle(Theme.textSubtle)
+                .padding(.bottom, 6)
+            ForEach(entries) { entry in
+                JournalRow(
+                    entry: entry,
+                    decidable: decidable,
+                    busy: deciding == entry.id,
+                    approve: { Task { await approve(entry.change) } },
+                    reject: { reason in Task { await reject(entry.change, reason: reason) } }
+                )
+            }
+        }
+        .padding(.bottom, 12)
+    }
+
     private func load() async {
         guard let api = store.api else { return }
         do {
             list = try await api.pinnedInstructions()
+            journal = try await api.dreamJournal()
             error = nil
         } catch {
             guard !Task.isCancelled else { return }
-            self.error = "Pinned instructions could not be loaded. \(error.localizedDescription)"
+            self.error = "Learning could not be loaded. \(error.localizedDescription)"
+        }
+    }
+
+    private func approve(_ change: DreamChange) async {
+        guard let api = store.api else { return }
+        deciding = change.id
+        defer { deciding = nil }
+        do {
+            try await api.approveDreamChange(change)
+            await load()
+        } catch {
+            self.error = "The change could not be approved. \(error.localizedDescription)"
+            await load()
+        }
+    }
+
+    private func reject(_ change: DreamChange, reason: DreamRejection) async {
+        guard let api = store.api else { return }
+        deciding = change.id
+        defer { deciding = nil }
+        do {
+            try await api.rejectDreamChange(change, reason: reason)
+            await load()
+        } catch {
+            self.error = "The change could not be rejected. \(error.localizedDescription)"
+        }
+    }
+
+    private func dream() async {
+        guard let api = store.api else { return }
+        dreaming = true
+        defer { dreaming = false }
+        do {
+            try await api.startDream()
+        } catch {
+            self.error = "A dream could not start. \(error.localizedDescription)"
         }
     }
 
@@ -204,5 +306,78 @@ private struct PinEditor: View {
         }
         .padding(20)
         .frame(width: 440)
+    }
+}
+
+/// One journal entry: what changes, the wording, and for a proposal Approve and Reject.
+private struct JournalRow: View {
+    let entry: JournalEntry
+    let decidable: Bool
+    let busy: Bool
+    let approve: () -> Void
+    let reject: (DreamRejection) -> Void
+
+    private var status: String? {
+        switch entry.change.status {
+        case "approved": "Approved"
+        case "rejected": "Rejected"
+        case "dropped": "Dropped"
+        case "applied": "Applied"
+        default: nil
+        }
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Text(entry.title).font(.system(size: 11.5, weight: .medium))
+                    if let status { Text(status) }
+                }
+                .font(.system(size: Theme.secondary))
+                .foregroundStyle(Theme.textSubtle)
+                Text(entry.text)
+                    .font(.system(size: Theme.body))
+                    .foregroundStyle(Theme.text)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let replaces = entry.replaces {
+                    Text("Was: \(replaces)")
+                        .font(.system(size: Theme.secondary))
+                        .foregroundStyle(Theme.textSubtle)
+                        .strikethrough()
+                }
+                if let note = entry.note {
+                    Text(note)
+                        .font(.system(size: Theme.secondary))
+                        .foregroundStyle(entry.change.status == "dropped" ? Theme.attention : Theme.textSubtle)
+                }
+                ForEach(entry.cases, id: \.self) { item in
+                    Label(
+                        "\(item.applies ? "Applies to" : "Not for"): \(item.episode)",
+                        systemImage: item.applies ? "checkmark" : "xmark"
+                    )
+                    .font(.system(size: Theme.secondary))
+                    .foregroundStyle(Theme.textSubtle)
+                }
+            }
+            Spacer(minLength: 12)
+            if decidable {
+                Button("Approve", action: approve)
+                    .buttonStyle(.labSoft)
+                    .disabled(busy)
+                Menu("Reject") {
+                    ForEach(DreamRejection.allCases, id: \.self) { reason in
+                        Button(reason.title) { reject(reason) }
+                    }
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .disabled(busy)
+            }
+        }
+        .padding(12)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.border))
     }
 }
