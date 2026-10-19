@@ -8,7 +8,7 @@
 //! failed check drops the operation with its reason in the journal; the records stay as they
 //! were. New and rephrased Guidance must also pass the comprehension test; an item with one
 //! episode waits for a second before it is tested and proposed. Each batch commits with the checkpoint past it, unless the operation bound cut it
-//! short, in which case the next dream proposes it again.
+//! short, in which case the next dream proposes it again and skips the edits already pending.
 use std::{collections::HashMap, sync::Arc};
 
 use chrono::Utc;
@@ -167,10 +167,16 @@ impl Consolidator<'_> {
                 return Ok(Consolidated::OverBudget);
             }
             let mut known = records::current(self.pool, self.scope).await?;
+            let pending = records::pending_edits(self.pool, self.scope).await?;
             let (proposal, labels, mut tokens) = self.propose(&batch, &known).await?;
             let mut plan = Plan::default();
             let mut complete = true;
             for proposed in proposal.operations {
+                // A batch the bound cut short is proposed again; what it already wrote is
+                // skipped and does not count.
+                if edit_key(&proposed, &labels).is_some_and(|key| pending.contains(&key)) {
+                    continue;
+                }
                 if plan.operations + operations >= self.max_operations {
                     complete = false;
                     break;
@@ -1039,6 +1045,20 @@ fn record_of(
         .find(|record| &record.id == id)
         .cloned()
         .ok_or_else(|| Stop::Drop(format!("record {id} is no longer current")))
+}
+
+/// The key of the edit `proposed` names, matching `records::pending_edits`.
+fn edit_key(proposed: &Proposed, labels: &Labels<'_>) -> Option<(String, Vec<String>)> {
+    let named: Vec<&String> = match proposed.op.as_str() {
+        "rephrase" | "retire" | "reclassify" | "split" => proposed.record.iter().collect(),
+        "merge" | "flag_conflict" => proposed.records.iter().collect(),
+        _ => return None,
+    };
+    let ids = named
+        .into_iter()
+        .map(|label| labels.records.get(label).cloned())
+        .collect::<Option<Vec<_>>>()?;
+    records::edit_key(&proposed.op, ids)
 }
 
 fn versions(records: &[DerivedRecord]) -> Value {

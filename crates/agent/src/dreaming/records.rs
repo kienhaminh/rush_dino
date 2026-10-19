@@ -2,6 +2,8 @@
 //! that alters what reaches prompts is a proposal the operator approves or rejects; attaching
 //! evidence to a record, which leaves its text alone, applies at once. Approval writes against
 //! the version the change was proposed on, so a record that changed since is never overwritten.
+use std::collections::HashSet;
+
 use chrono::Utc;
 use serde::Serialize;
 use serde_json::Value;
@@ -92,6 +94,45 @@ pub(crate) async fn current(pool: &SqlitePool, scope: DreamScope) -> Result<Vec<
     .iter()
     .map(map_record)
     .collect()
+}
+
+/// The operation and the records it edits or joins, for each of the scope's pending
+/// proposals and logged conflicts: what a dream must not propose again.
+pub(crate) async fn pending_edits(
+    pool: &SqlitePool,
+    scope: DreamScope,
+) -> Result<HashSet<(String, Vec<String>)>> {
+    let changes: Vec<DreamChange> = sqlx::query(&format!(
+        "SELECT {CHANGE_COLUMNS} FROM dream_changes WHERE scope=?1 \
+         AND operation IN ('rephrase','retire','reclassify','merge','split','flag_conflict') \
+         AND status IN ('proposed','logged')"
+    ))
+    .bind(scope.as_str())
+    .fetch_all(pool)
+    .await?
+    .iter()
+    .map(map_change)
+    .collect::<Result<_>>()?;
+    Ok(changes
+        .into_iter()
+        .filter_map(|change| {
+            let records = match change.operation.as_str() {
+                "merge" | "split" | "flag_conflict" => change.inputs,
+                _ => change.record_id.into_iter().collect(),
+            };
+            edit_key(&change.operation, records)
+        })
+        .collect())
+}
+
+/// The key of an edit of `records` by `operation`, the same in whatever order they are named.
+pub(crate) fn edit_key(operation: &str, mut records: Vec<String>) -> Option<(String, Vec<String>)> {
+    if records.is_empty() {
+        return None;
+    }
+    records.sort();
+    records.dedup();
+    Some((operation.to_owned(), records))
 }
 
 /// The scope's approved Guidance, by target then age: what the next Epoch carries.

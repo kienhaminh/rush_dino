@@ -12,10 +12,12 @@
 //! - a split whose parts drop a stored qualifier is proposed;
 //! - approving a proposal against a record that changed since overwrites it;
 //! - a dream proposes more operations than its bound;
+//! - a batch the bound cut short proposes its edits again on every later dream;
 //! - a rejection is accepted without a reason.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/dreaming_journal.json`, `dreaming_qualifiers.json`,
-//! `dreaming_split_qualifiers.json` and `dreaming_pending_edit.json`.
+//! `dreaming_split_qualifiers.json`, `dreaming_pending_edit.json` and
+//! `dreaming_bounded_batch.json`.
 use reqwest::Method;
 use serde_json::{json, Value};
 
@@ -1158,4 +1160,55 @@ async fn an_edit_of_a_record_still_proposed_waits_for_its_add() {
         "dreaming_pending_edit.json",
         &json!({"journal": env.journal().await, "records": records}),
     );
+}
+
+#[tokio::test]
+async fn a_bounded_dream_does_not_propose_the_same_edit_again() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |config| config.dreaming.max_operations = 1).await;
+    evaluate(&env);
+    model(&env, |body| match record_label(body, "ThinkPad") {
+        None => add(
+            body,
+            "ThinkPad",
+            json!({"kind": "memory", "attribute": "laptop",
+                "text": "The user's laptop is a ThinkPad."}),
+        )
+        .into_iter()
+        .collect(),
+        Some(record) => vec![
+            json!({"op": "rephrase", "record": record,
+                "text": "The user's laptop is a Lenovo ThinkPad.",
+                "evidence": labels(body, 'o', "Lenovo")}),
+            json!({"op": "reclassify", "record": record, "tier": "long_term"}),
+        ],
+    });
+
+    env.say("Hello", "Hi.").await;
+    env.say("Actually, my laptop is a ThinkPad.", "Noted.")
+        .await;
+    env.dream().await;
+    for proposal in entries(&env.journal().await, "add", "proposed") {
+        env.approve(proposal).await;
+    }
+    env.say("Actually, it is a Lenovo.", "Noted.").await;
+    let bounded = env.dream().await;
+    assert_eq!(bounded["operations"], 1, "{bounded}");
+    let next = env.dream().await;
+    assert_eq!(next["status"], "completed", "{next}");
+    assert_eq!(next["detail"], Value::Null, "the batch completes: {next}");
+
+    let journal = env.journal().await;
+    assert_eq!(
+        entries(&journal, "rephrase", "proposed").len(),
+        1,
+        "{journal:#}"
+    );
+    assert_eq!(
+        entries(&journal, "reclassify", "proposed").len(),
+        1,
+        "{journal:#}"
+    );
+    assert_eq!(env.dream().await["status"], "skipped");
+    write_artifact("dreaming_bounded_batch.json", &journal);
 }
