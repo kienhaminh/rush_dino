@@ -247,6 +247,10 @@ pub struct CodingAgentsConfig {
     /// Searched before `PATH` and the usual install directories.
     #[serde(default)]
     pub bin_dirs: Vec<PathBuf>,
+    /// The user home agents run under: sign-in files, home bin dirs, and
+    /// the folder agents may not work in. Default the user's home.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<PathBuf>,
 }
 
 /// Failure limits and loop guards for autonomous work.
