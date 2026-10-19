@@ -165,6 +165,16 @@ Team agents learn about the user through Main, in three layers:
 3. Each question and answer stays in the conversation log. Dreams turn
    recurring questions into Guidance, so the same question stops being asked.
 
+The `ask_main` tool implements the second layer. Main's access policy for the
+asking agent is global Memory plus its own Project: active Memory records,
+Observations and earlier answers of those scopes. Jev keeps the sources that
+answer the question, and the answer's provenance is the least trusted of them.
+With no source, or no evaluator, the question goes to the user as an input
+request, at most once per scope; a repeat is answered from the earlier answer.
+The log is `main_questions`; each dream records its answered questions as
+question-and-answer Observations linked to what Main cited. Team agents cannot
+call `memory_search`.
+
 Agents search when the current context lacks needed history, preferences,
 decisions, explanations or evidence. Search covers both memory tiers and returns
 claims with their Project/time qualifiers, uncertainty and source references.

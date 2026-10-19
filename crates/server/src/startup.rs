@@ -179,6 +179,11 @@ impl ServerServices {
         {
             tracing::warn!(%error, "interrupted dreams not marked");
         }
+        if let Err(error) =
+            rushdino_agent::main_questions::withdraw_stale(runtime_state.pool().as_ref()).await
+        {
+            tracing::warn!(%error, "questions left waiting for the user not withdrawn");
+        }
         // Reconcile stale runs in the background so it doesn't block server startup.
         let runtime_bg = runtime_state.agent_runtime();
         let booted_at = chrono::Utc::now().to_rfc3339();

@@ -288,6 +288,17 @@ impl MainQuestions {
     }
 }
 
+/// Forgets questions a stopped server left waiting for the user: their input requests ended with
+/// it, so the question may be asked again and later questions reach dreams.
+pub async fn withdraw_stale(pool: &SqlitePool) -> Result<u64> {
+    Ok(
+        sqlx::query("DELETE FROM main_questions WHERE status='escalated'")
+            .execute(pool)
+            .await?
+            .rows_affected(),
+    )
+}
+
 fn encode(sources: &[Source]) -> Result<String> {
     serde_json::to_string(sources).map_err(|error| AppError::Agent(error.to_string()))
 }
