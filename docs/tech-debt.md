@@ -110,6 +110,9 @@ Not worth porting: the approval and Decisions screens, `AppIcon`, the 3D knowled
 - **Main may still author a tool-less graph for tool work.** The workflow skill, tool description and graph schema now say file, command and search nodes must be schemaVersion 3 `agent_session` nodes with an `agentId`, and a clean rerun of "list the Project and write SUMMARY.md" chose that shape and passed. The choice is still the model's: a schemaVersion 2 graph for the same request is admitted and its nodes answer without tools. Reject or warn on v2 graphs whose instructions name file or command work, or admit tool work only through `agent_session`.
 - **The final Verifier sees node outputs, not effects.** An `agent_session` node that says it wrote a file passes if its output quotes the path and content; nothing reads the file back. Add a read-back node or a `files.read` function the Verifier can cite.
 
+- **Required node inputs are not checked at create.** A graph whose node requires an input that no argument or edge mapping supplies is admitted and fails at run time with `schema_required_missing` (eval `cleanup_workflow_asks_first`). Check at admission that every `required` input property is fed by `arguments` or an edge `toPointer`.
+- **Schema 3 node issues the eval found, left to the v2/v3 removal (PR #334).** A failed `__verify` is recorded as `node_failed`, so the `verification_failed` branch and its `maxAttempts` never apply; a node can name a teammate without `write` or `bash` for file work (stego in `triages_bug_reports`); the shell danger gate in a workflow session can wait on a question nobody sees (`reviews_a_patch`); and Jev re-routes `agent_session` nodes even under manual model selection. Close any that survive the removal.
+
 ## Project document visibility
 
 **Project documentation instructions still disagree.** The legacy Library research skill and Project tasks prescribe managed Library paths, while `setup-project-docs` prescribes in-place repository documentation. A live Project Main trace asked for Library-write permission without attempting a write, after reading the generic workspace-only `write` description. The Project Library guard already permits writes to that Project's managed folder, excluding approved Specs and uploads; tool descriptions now expose that exception. Question answers only supply data and cannot grant permissions. Align the remaining task and skill instructions with the intended in-place workflow.
@@ -168,6 +171,8 @@ adapters currently support Claude Code and Pi; other CLIs require an adapter.
 
 
 - **Factory runs still require bounded handoffs.** Uncertain attempts from long coding sessions need trace inspection and explicit reconciliation before continuation. This run also exposed nested macOS sandbox restrictions for full CLI/browser checks. The operator verified the same candidate externally rather than relaxing containment. Split future delivery templates into smaller implementation/check stages with durable evidence handoffs.
+
+- **The PM planner writes its plan as free JSON.** A malformed reply now gets one repair turn with the decode error before the Task needs attention, but the plan is still a whole graph with script sources in one text reply. Ask for it through structured output or a schema-bound tool call, and treat a cut-off stream (`response.incomplete`) as an error rather than a short reply.
 
 ## Studios (ADR 0035)
 

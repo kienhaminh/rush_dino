@@ -8,7 +8,7 @@ use super::{
     OrchestrationService,
 };
 use rushdino_common::{
-    models::DESKTOP_CONVERSATION_ID,
+    models::{Message, Role, DESKTOP_CONVERSATION_ID},
     orchestration::{validate_workflow_graph, WorkflowGraph},
     AppError, Result,
 };
@@ -136,7 +136,7 @@ impl OrchestrationService {
                 .as_ref()
                 .ok_or_else(|| AppError::Agent("Missing script policy.".into()))?;
             if policy.mode == Some(WorkflowMode::Fixed) {
-                return Err(AppError::Conflict("Fixed workflow failed validation. Review its evidence and explicitly retry or update the workflow.".into()));
+                return Err(AppError::Conflict("Fixed workflow failed validation. Review its evidence, retry or update the workflow, and resume the Task once the workflow completes.".into()));
             }
             if ordinal + 1 >= MAX_BATCHES {
                 return Err(AppError::Validation(
@@ -459,10 +459,36 @@ impl OrchestrationService {
             .await?;
             sqlx::query("INSERT INTO task_script_plans(call_id,phase_id,request_json,planned_tokens,state,created_at) VALUES(?,?,?,?,'planning',?)").bind(&call).bind(phase).bind(input.clone()).bind(tokens).bind(chrono::Utc::now().to_rfc3339()).execute(&mut *tx).await?;
             tx.commit().await?;
-            match self
-                .call_task_router_prompt(task, &call, input, PLANNER)
+            let planned = match self
+                .call_task_router_prompt(task, &call, input.clone(), PLANNER)
                 .await
             {
+                Ok(response) => match plan_error(&response) {
+                    None => Ok(response),
+                    // A malformed plan gets one repair turn before the Task needs attention.
+                    Some(error) => {
+                        tracing::warn!(%error, "PM plan is invalid; asking for a corrected plan");
+                        self.call_task_router_messages(
+                            task,
+                            vec![
+                                Message::new(format!("{call}_system"), Role::System, PLANNER),
+                                Message::new(format!("{call}_user"), Role::User, input),
+                                Message::new(format!("{call}_plan"), Role::Assistant, response),
+                                Message::new(
+                                    format!("{call}_repair"),
+                                    Role::User,
+                                    format!(
+                                        "That reply is not a valid plan: {error}. Reply with only the corrected, complete JSON object."
+                                    ),
+                                ),
+                            ],
+                        )
+                        .await
+                    }
+                },
+                Err(e) => Err(e),
+            };
+            match planned {
                 Ok(response) => {
                     sqlx::query("UPDATE task_script_plans SET state='completed',response_text=? WHERE call_id=?").bind(&response).bind(&call).execute(self.store.pool()).await?;
                     response
@@ -527,7 +553,37 @@ impl OrchestrationService {
         Ok((selected, graph))
     }
 }
+/// Why a PM reply cannot be decoded into a decision and graph, if it cannot.
+fn plan_error(response: &str) -> Option<String> {
+    let decision: Value = match serde_json::from_str(response) {
+        Ok(decision) => decision,
+        Err(error) => return Some(error.to_string()),
+    };
+    serde_json::from_value::<WorkflowGraph>(decision["graph"].clone())
+        .err()
+        .map(|error| format!("graph: {error}"))
+}
+
 fn encoding(error: serde_json::Error) -> AppError {
     tracing::warn!(%error, "invalid persisted script workflow or PM response");
     AppError::Validation("Invalid persisted script workflow or PM response.".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plan_error;
+
+    #[test]
+    fn a_broken_plan_names_what_to_repair() {
+        let cut = plan_error(r#"{"processId":null,"graph":{"objective":"x""#).unwrap();
+        assert!(cut.contains("EOF"), "{cut}");
+        let incomplete = plan_error(
+            r#"{"processId":null,"graph":{"schemaVersion":4,"objective":"x"},"reason":"r"}"#,
+        )
+        .unwrap();
+        assert!(
+            incomplete.starts_with("graph: missing field"),
+            "{incomplete}"
+        );
+    }
 }

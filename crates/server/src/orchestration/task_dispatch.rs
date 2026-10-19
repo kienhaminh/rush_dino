@@ -492,7 +492,7 @@ impl OrchestrationService {
         .await
     }
 
-    async fn call_task_router_messages(
+    pub(super) async fn call_task_router_messages(
         &self,
         task: &Value,
         messages: Vec<Message>,
