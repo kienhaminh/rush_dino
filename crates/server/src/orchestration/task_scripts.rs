@@ -134,12 +134,18 @@ impl OrchestrationService {
                             "A Workflow script could not be admitted. Review its error and explicitly retry; no further batch was planned.".into(),
                         ));
                     }
+                    // A resume grants a fresh run of attempts, so only batches
+                    // planned since the latest resume count.
                     let recent: Vec<String> = sqlx::query_scalar(
                         "SELECT w.state || ':' || w.reason FROM task_script_batches b \
                          JOIN works w ON w.work_id=b.workflow_id AND w.owner_id=b.owner_id \
-                         WHERE b.phase_id=? ORDER BY b.ordinal DESC LIMIT ?",
+                         WHERE b.phase_id=? AND b.created_at > COALESCE((SELECT MAX(r.created_at) \
+                         FROM task_command_receipts r WHERE r.owner_id=? AND r.task_id=? \
+                         AND r.operation='resume'), '') ORDER BY b.ordinal DESC LIMIT ?",
                     )
                     .bind(&phase_id)
+                    .bind(owner)
+                    .bind(task["id"].as_str())
                     .bind(MAX_FAILED_BATCHES)
                     .fetch_all(self.store.pool())
                     .await?;
@@ -595,7 +601,12 @@ impl OrchestrationService {
 /// Task and its Workflow after decoding.
 fn decision(response: &str, criteria: &Value) -> serde_json::Result<Value> {
     let mut decision: Value = serde_json::from_str(response)?;
-    if let Some(graph) = decision["graph"].as_object_mut() {
+    let Some(fields) = decision.as_object_mut() else {
+        return Err(serde::de::Error::custom(
+            "the reply must be one JSON object",
+        ));
+    };
+    if let Some(graph) = fields.get_mut("graph").and_then(Value::as_object_mut) {
         graph.entry("criteria").or_insert_with(|| criteria.clone());
         if let Some(validator) = graph.get_mut("validator").and_then(Value::as_object_mut) {
             validator
@@ -695,10 +706,59 @@ fn encoding(error: serde_json::Error) -> AppError {
 #[cfg(test)]
 mod tests {
     use super::{decision, plan_error};
+    use crate::orchestration::process::{ProcessDefinition, WorkflowMode};
+
+    fn process(id: &str, mode: WorkflowMode) -> ProcessDefinition {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "version": 1, "name": id, "purpose": "p", "instructions": "i",
+            "completionCriteria": ["done"], "enabled": true, "maxNodes": 4,
+            "mode": mode, "createdAt": "t", "updatedAt": "t"
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn only_a_fixed_workflow_skips_the_script_check() {
+        let criteria = serde_json::json!(["done"]);
+        let reply = |process_id: Option<&str>| {
+            serde_json::json!({"processId": process_id, "reason": "r", "graph": {
+                "schemaVersion": 4, "objective": "x", "maxConcurrency": 1, "edges": [],
+                "nodes": [{"id": "a", "capability": "script", "instructions": "i",
+                    "dependsOn": [], "inputs": [], "outputs": [], "timeoutSeconds": 60,
+                    "maxAttempts": 1, "script": {"source": "return inputs;"},
+                    "inputSchema": {"type": "object"}, "outputSchema": {"type": "object"}}],
+                "validator": {"source": "return input;"}
+            }})
+            .to_string()
+        };
+        let fixed = process("fixed", WorkflowMode::Fixed);
+        let adaptive = process("adaptive", WorkflowMode::Adaptive);
+        let catalog = [fixed.clone(), adaptive.clone()];
+        assert_eq!(plan_error(&reply(None), &criteria, Some(&fixed), &[]), None);
+        assert_eq!(
+            plan_error(&reply(Some("fixed")), &criteria, None, &catalog),
+            None
+        );
+        for (process_id, policy) in [
+            (Some("fixed"), Some(&adaptive)),
+            (Some("adaptive"), None),
+            (None, None),
+        ] {
+            let refused = plan_error(&reply(process_id), &criteria, policy, &catalog).unwrap();
+            assert!(
+                refused.contains("node a script: line 1: `inputs` is not defined"),
+                "{refused}"
+            );
+        }
+    }
 
     #[test]
     fn a_broken_plan_names_what_to_repair() {
         let criteria = serde_json::json!(["done"]);
+        for reply in ["[]", "\"error\"", "1"] {
+            let refused = plan_error(reply, &criteria, None, &[]).unwrap();
+            assert!(refused.contains("one JSON object"), "{refused}");
+        }
         let cut = plan_error(
             r#"{"processId":null,"graph":{"objective":"x""#,
             &criteria,

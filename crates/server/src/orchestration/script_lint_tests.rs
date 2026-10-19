@@ -83,3 +83,33 @@ fn arguments_built_at_runtime_are_left_to_the_command() {
     );
     assert_eq!(found, Vec::<String>::new());
 }
+
+#[test]
+fn null_unsets_an_optional_argument_but_not_a_required_one() {
+    let found = lint(
+        "await rd.call('exec.process', {workspaceId: 'w', argv: ['ls'], cwd: null, timeoutMs: null, mode: 'oneshot'});\n\
+         await rd.call('execution.wait', {executionId: null});",
+    );
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].starts_with(
+            "line 2: rd.call('execution.wait'): `executionId` must be string, not null"
+        ),
+        "{found:?}"
+    );
+}
+
+/// The worker runs scripts in `Context::full` of the same `rquickjs`.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_globals_are_those_of_the_script_worker() {
+    let runtime = rquickjs::Runtime::new().unwrap();
+    let context = rquickjs::Context::full(&runtime).unwrap();
+    let mut names: Vec<String> =
+        context.with(|ctx| ctx.eval("Object.getOwnPropertyNames(globalThis)").unwrap());
+    names.push("arguments".into());
+    names.sort();
+    let mut expected: Vec<&str> = GLOBALS.to_vec();
+    expected.sort();
+    assert_eq!(names, expected);
+}

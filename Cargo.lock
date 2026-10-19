@@ -2842,6 +2842,7 @@ dependencies = [
  "oxc_semantic",
  "oxc_span",
  "reqwest",
+ "rquickjs",
  "rushdino-agent",
  "rushdino-auth",
  "rushdino-common",

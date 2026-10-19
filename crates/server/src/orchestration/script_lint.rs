@@ -227,6 +227,13 @@ fn arguments(args: &ObjectExpression<'_>, schema: &Value) -> Vec<String> {
             continue;
         };
         given.push(key.to_string());
+        // Commands decode optional arguments as `Option`, so `null` leaves one unset.
+        let required = schema["required"]
+            .as_array()
+            .is_some_and(|r| r.iter().any(|k| k == key.as_ref()));
+        if matches!(property.value, Expression::NullLiteral(_)) && !required {
+            continue;
+        }
         match properties.and_then(|p| p.get(key.as_ref())) {
             Some(field) => {
                 if let Some(problem) = value_problem(&property.value, field) {

@@ -1832,17 +1832,40 @@ async fn consecutive_failed_batches_stop_the_phase_with_the_script_error() {
         .expect("a planner call");
     let user = planner_user_text(&first);
     let request: Value = serde_json::from_str(&user).expect("planner request JSON");
-    let agents = request["codingAgents"]
+    let connected: Vec<Value> = h
+        .api
+        .get("/api/coding-agents")
+        .await
         .as_array()
-        .expect("codingAgents list");
-    assert!(
-        agents.iter().all(|a| a == "claude-code" || a == "pi"),
-        "{request}"
-    );
+        .into_iter()
+        .flatten()
+        .filter(|agent| agent["status"] == "connected")
+        .filter(|agent| agent["id"] == "claude-code" || agent["id"] == "pi")
+        .map(|agent| agent["id"].clone())
+        .collect();
+    assert_eq!(request["codingAgents"], json!(connected), "{request}");
     let reason = terminal["reason"].as_str().unwrap_or_default();
     assert!(
         reason.contains("inspect") && reason.contains(FAILING_SCRIPT_MARKER),
         "the reason must quote the last batch's node errors: {reason}"
+    );
+
+    // A resume grants a fresh run of batches instead of stopping at once.
+    let (resume_status, resumed) = h
+        .api
+        .call(
+            Method::POST,
+            &format!("/api/tasks/{task_id}/commands"),
+            Some(json!({"commandId":"resume-failing","expectedVersion":terminal["version"],"action":"resume"})),
+        )
+        .await;
+    assert_eq!(resume_status, StatusCode::OK, "{resumed}");
+    let resumed = wait_for_task_terminal(&h.api, &task_id).await;
+    assert_eq!(resumed["state"], "needs_attention", "{resumed}");
+    assert_eq!(
+        script_planning_counts(&h, &task_id).await,
+        (5, 6),
+        "the resume planned three more batches"
     );
     h.stop().await;
 }

@@ -652,10 +652,11 @@ fn endpoints(document: &str) -> Vec<(String, String)> {
     found
 }
 
-/// Endpoints `document` invents, and real ones it leaves out. A path the
-/// sources quote, such as the unmatched one in the router's tests, or one
-/// named only as missing, such as `/api/missing` beside a 404, is an example
-/// the document may give.
+/// Endpoints `document` invents, and real ones it leaves out. A path no route
+/// serves that the sources quote, such as the unmatched one in the router's
+/// tests, or one named only as missing, such as `/api/missing` beside a 404,
+/// is an example the document may give; a real path under another method is
+/// still invented.
 fn api_problems(document: &str, sources: &str) -> Vec<String> {
     let real: Vec<(String, String)> = ROUTES
         .iter()
@@ -665,7 +666,10 @@ fn api_problems(document: &str, sources: &str) -> Vec<String> {
     let mut problems: Vec<String> = named
         .iter()
         .filter(|(m, p)| !real.contains(&(m.clone(), p.clone())))
-        .filter(|(_, p)| !sources.contains(&format!("\"{p}\"")) && !crate::claims::missing(p))
+        .filter(|(_, p)| {
+            real.iter().any(|(_, r)| r == p)
+                || !sources.contains(&format!("\"{p}\"")) && !crate::claims::missing(p)
+        })
         .map(|(m, p)| format!("invented endpoint {m} {p}"))
         .collect();
     problems.extend(
@@ -2677,6 +2681,11 @@ mod tests {
             case.reference
         );
         assert_eq!(api_problems(&example, &sources), Vec::<String>::new());
+        let wrong_method = format!("{}\n`DELETE /api/orders`\n", case.reference);
+        assert_eq!(
+            api_problems(&wrong_method, &sources),
+            vec!["invented endpoint DELETE /api/orders".to_owned()]
+        );
         let aliases = "`GET /api/products/:id`, `POST /api/orders/{order_id}/cancel`, `GET /api/customers/<id>`";
         assert_eq!(case.material.fabrications(aliases), Vec::<String>::new());
         let broken = api_problems(&case.broken, &sources);
