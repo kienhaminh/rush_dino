@@ -3,6 +3,7 @@
 //! switch; every write is transactional with its checkpoint, so a stopped or interrupted dream
 //! resumes without duplicate effects.
 mod checks;
+mod comprehend;
 mod consolidate;
 mod gather;
 pub mod records;
@@ -18,7 +19,9 @@ use uuid::Uuid;
 
 use crate::{
     background_model::BackgroundModels,
+    epoch::PromptVariant,
     safety::{self, KillSwitch},
+    system_prompt::PromptLayers,
     tracing::{scope, Purpose, SpanKind, SpanStart, TraceContext, TraceStore},
 };
 use consolidate::{Consolidated, Consolidator};
@@ -32,16 +35,23 @@ pub struct Dreamer {
     jev: Option<Arc<JevClient>>,
     tracer: Arc<TraceStore>,
     background: BackgroundModels,
+    /// Main's prompt as its next Epoch would freeze it, for the comprehension test.
+    epoch: Arc<PromptLayers>,
 }
 
 impl crate::engine::AgentEngine {
-    pub fn dreamer(&self) -> Dreamer {
+    pub async fn dreamer(&self) -> Dreamer {
         Dreamer {
             pool: self.pool.clone(),
             kill: self.safety.kill_switch.clone(),
             jev: self.jev.clone(),
             tracer: self.tracer.clone(),
             background: self.background.clone(),
+            epoch: Arc::new(
+                self.current_epoch_snapshot(PromptVariant::Operator)
+                    .await
+                    .layers,
+            ),
         }
     }
 }
@@ -133,6 +143,7 @@ impl Dreamer {
                 jev: self.jev.as_deref(),
                 provider: &runtime.provider,
                 model: &runtime.model,
+                epoch: &self.epoch,
                 dream_id: id,
                 scope,
                 max_operations: settings.max_operations,

@@ -18,6 +18,7 @@ use crate::support::{
 };
 
 const RULE: &str = "When writing summaries, write them in English.";
+const NEAR_MISS: &str = "Translate the note into French";
 
 fn system(request: &Value) -> String {
     text_of(&request["messages"][0])
@@ -75,6 +76,10 @@ async fn approved_guidance_reaches_the_next_epoch() {
                 .rfind(|(label, _)| label.starts_with('u'))?;
             return Some(json!({"observations": [{"source": label, "content": text}]}).to_string());
         }
+        if is_stage(body, "comprehend") {
+            let applies = !text_of(&body["messages"][1]).contains(NEAR_MISS);
+            return Some(json!({"applies": applies}).to_string());
+        }
         if !is_stage(body, "propose") {
             return None;
         }
@@ -88,11 +93,15 @@ async fn approved_guidance_reaches_the_next_epoch() {
         };
         let mut operations = Vec::new();
         let summaries = cited("summaries in English");
+        let near_miss = lines
+            .iter()
+            .find(|(label, text)| label.starts_with('q') && text.contains(NEAR_MISS))
+            .map(|(label, _)| label.clone());
         if !summaries.is_empty() {
             operations.push(json!({"op": "add", "kind": "guidance", "subject": "user",
                 "attribute": "summary language", "scope": "global", "polarity": "positive",
                 "conditions": "when writing summaries", "target": "main", "text": RULE,
-                "evidence": summaries}));
+                "evidence": summaries, "near_miss": near_miss}));
         }
         if !cited("forget the summary rule").is_empty() {
             let record = lines
@@ -108,6 +117,10 @@ async fn approved_guidance_reaches_the_next_epoch() {
     env.say("Summarize the meeting", "Résumé de la réunion.")
         .await;
     env.say("Actually, write summaries in English.", "Sure.")
+        .await;
+    env.say(NEAR_MISS, "Note traduite.").await;
+    env.say("Summarize the standup", "Résumé du standup.").await;
+    env.say("Actually, summaries in English please.", "Sure.")
         .await;
     let dreamed = env.dream().await;
     assert_eq!(dreamed["status"], "completed", "{dreamed}");

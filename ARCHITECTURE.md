@@ -348,7 +348,8 @@ Dreaming ([ADR 0035](docs/adr/0035-dreaming-is-the-single-memory-writer.md),
 A global dream ([`dreaming`](crates/agent/src/dreaming)) runs overnight or when
 idle, or when the operator starts one, from its checkpoint: it extracts
 Observations from feedback turns, then proposes keyed operations on derived
-Memory and Guidance that pass deterministic and Jev checks. Every change is a
+Memory and Guidance that pass deterministic and Jev checks; new or rephrased
+Guidance must also pass a comprehension test against Main's Epoch prompt. Every change is a
 proposal in the journal the operator approves or rejects; approved Guidance
 reaches Main's system prompt from its next Epoch, in its own `guidance` layer.
 

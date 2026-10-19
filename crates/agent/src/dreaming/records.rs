@@ -58,6 +58,20 @@ pub struct DreamChange {
     pub decided_at: Option<String>,
 }
 
+/// A comprehension case a Guidance item passed.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RegressionCase {
+    pub change_id: String,
+    /// The request shown to the runtime model.
+    pub episode: String,
+    /// Whether the item applies to it.
+    pub applies: bool,
+    /// The runtime model that passed it.
+    pub model: String,
+    pub created_at: String,
+}
+
 /// Why the operator rejected a proposal.
 pub const REJECTION_REASONS: [&str; 3] = ["wrong", "unclear", "not_now"];
 
@@ -98,14 +112,11 @@ pub(crate) async fn active_guidance(
 }
 
 /// The prompt section for approved Guidance, empty when there is none.
-pub(crate) fn guidance_section(items: &[DerivedRecord]) -> String {
-    if items.is_empty() {
+pub(crate) fn guidance_section<'t>(items: impl IntoIterator<Item = &'t str>) -> String {
+    let lines: Vec<String> = items.into_iter().map(|text| format!("- {text}")).collect();
+    if lines.is_empty() {
         return String::new();
     }
-    let lines: Vec<String> = items
-        .iter()
-        .map(|item| format!("- {}", item.text))
-        .collect();
     format!(
         "## Learned guidance\nApproved from your work with the user. Apply an item only when its \
          condition holds, within existing tool permissions and the current task.\n\n{}",
@@ -221,6 +232,104 @@ pub(crate) async fn attach(
         .bind(Utc::now().to_rfc3339())
         .execute(&mut **tx)
         .await?;
+    Ok(())
+}
+
+/// The `add` of `record_id` still waiting for its comprehension test, if any.
+pub(crate) async fn waiting_add(pool: &SqlitePool, record_id: &str) -> Result<Option<DreamChange>> {
+    sqlx::query(&format!(
+        "SELECT {CHANGE_COLUMNS} FROM dream_changes \
+         WHERE record_id=?1 AND operation='add' AND status='waiting' ORDER BY created_at DESC LIMIT 1"
+    ))
+    .bind(record_id)
+    .fetch_optional(pool)
+    .await?
+    .as_ref()
+    .map(map_change)
+    .transpose()
+}
+
+/// Ends the wait of a Guidance item and its `add`: proposed with the wording that passed its
+/// comprehension test, or dropped for `reason`.
+pub(crate) async fn settle_waiting(
+    tx: &mut Transaction<'_, Sqlite>,
+    change: &DreamChange,
+    text: &str,
+) -> Result<()> {
+    let now = Utc::now().to_rfc3339();
+    let record_status = if change.status == "proposed" {
+        "proposed"
+    } else {
+        "dropped"
+    };
+    sqlx::query(
+        "UPDATE derived_records SET status=?2, text=?3, updated_at=?4 \
+         WHERE id=?1 AND status='waiting'",
+    )
+    .bind(&change.record_id)
+    .bind(record_status)
+    .bind(text)
+    .bind(&now)
+    .execute(&mut **tx)
+    .await?;
+    sqlx::query(
+        "UPDATE dream_changes SET status=?2, text=?3, detail_json=?4, reason=?5 \
+         WHERE id=?1 AND status='waiting'",
+    )
+    .bind(&change.id)
+    .bind(&change.status)
+    .bind(text)
+    .bind(change.detail.to_string())
+    .bind(&change.reason)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// The comprehension cases Guidance item `record_id` passed, oldest first.
+pub async fn cases(pool: &SqlitePool, record_id: &str) -> Result<Vec<RegressionCase>> {
+    sqlx::query(
+        "SELECT change_id, episode, applies, model, created_at FROM dream_regression_cases \
+         WHERE record_id=?1 ORDER BY created_at, rowid",
+    )
+    .bind(record_id)
+    .fetch_all(pool)
+    .await?
+    .iter()
+    .map(|row| {
+        Ok(RegressionCase {
+            change_id: row.try_get("change_id")?,
+            episode: row.try_get("episode")?,
+            applies: row.try_get("applies")?,
+            model: row.try_get("model")?,
+            created_at: row.try_get("created_at")?,
+        })
+    })
+    .collect()
+}
+
+/// A comprehension case Guidance item `record_id` passed, rerun when the runtime model changes.
+pub(crate) async fn insert_case(
+    tx: &mut Transaction<'_, Sqlite>,
+    record_id: &str,
+    change_id: &str,
+    episode: &str,
+    applies: bool,
+    model: &str,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO dream_regression_cases (id,record_id,change_id,episode,applies,model,created_at) \
+         VALUES (?1,?2,?3,?4,?5,?6,?7)",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(record_id)
+    .bind(change_id)
+    .bind(episode)
+    .bind(applies)
+    .bind(model)
+    .bind(Utc::now().to_rfc3339())
+    .execute(&mut **tx)
+    .await?;
     Ok(())
 }
 

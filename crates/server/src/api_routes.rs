@@ -315,6 +315,9 @@ api_routes! {
     "/api/dreams/records" {
         GET routes::dreams::records => "List a scope's derived Memory records and Guidance items",
     }
+    "/api/dreams/records/:id/cases" {
+        GET routes::dreams::cases => "List the comprehension cases a Guidance item passed, rerun when the runtime model changes",
+    }
     "/api/dreams/:id" {
         GET routes::dreams::get => "Read one dream",
     }

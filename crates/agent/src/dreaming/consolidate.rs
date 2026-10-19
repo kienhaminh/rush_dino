@@ -6,7 +6,8 @@
 //! polarity, condition or scope stay apart with a logged near-collision, every stored
 //! qualifier must survive an edit, and Jev must find the text faithful to its sources. A
 //! failed check drops the operation with its reason in the journal; the records stay as they
-//! were. Each batch commits with the checkpoint past it, unless the operation bound cut it
+//! were. New and rephrased Guidance must also pass the comprehension test; an item with one
+//! episode waits for a second before it is tested and proposed. Each batch commits with the checkpoint past it, unless the operation bound cut it
 //! short, in which case the next dream proposes it again.
 use std::{collections::HashMap, sync::Arc};
 
@@ -27,11 +28,14 @@ use uuid::Uuid;
 
 use super::{
     checks::{self, Claim, Relation},
+    comprehend::{Candidate, Comprehended},
+    gather::user_speaker,
     records::{self, DerivedRecord, DreamChange},
-    runs, Checkpoint, DreamScope,
+    runs, Checkpoint, DreamScope, GLOBAL_CONVERSATIONS,
 };
 use crate::{
     observations::{Observation, ObservationStore, Provenance},
+    system_prompt::PromptLayers,
     tracing::{traced, Purpose},
 };
 
@@ -39,6 +43,8 @@ use crate::{
 const BATCH: i64 = 20;
 /// Records shown to the model; deduplication checks every current record.
 const RECORDS_SHOWN: usize = 100;
+/// Recent user requests shown, for Guidance near-misses.
+const REQUESTS_SHOWN: i64 = 10;
 const MEMORY_CHARS: usize = 500;
 const FAITHFUL_THRESHOLD: f64 = 0.5;
 const PROPOSE_MAX_TOKENS: u32 = 3_000;
@@ -48,8 +54,9 @@ from Observations. Propose only these operations, as JSON {\"operations\":[...]}
 add {kind: memory|guidance, subject, attribute, scope: global|project:<id>|target:<name>, \
 polarity: positive|negative, conditions, target (Guidance only: main, team, skill:<name>, \
 tool:<name>, user_preferences), text, qualifiers: [conditions, negations, scopes, dates and \
-entities the text must keep], evidence: [o labels]}; merge {records: [r labels], text, \
-evidence}; split {record, parts: [{text, qualifiers}]}; rephrase {record, text, evidence}; \
+entities the text must keep], evidence: [o labels], near_miss (Guidance only: the q label of a recent request where its \
+condition does not hold)}; merge {records: [r labels], text, \
+evidence}; split {record, parts: [{text, qualifiers}]}; rephrase {record, text, evidence, near_miss}; \
 retire {record, reason}; flag_conflict {records, reason}; reclassify {record, tier: \
 short_term|long_term}. Write new text from the Observations, not from earlier records; keep \
 every condition, negation, scope and date; add nothing they do not say. Guidance reads \
@@ -69,6 +76,8 @@ pub(crate) struct Consolidator<'a> {
     pub jev: Option<&'a JevClient>,
     pub provider: &'a Provider,
     pub model: &'a str,
+    /// Main's prompt as its next Epoch would freeze it.
+    pub epoch: &'a PromptLayers,
     pub dream_id: &'a str,
     pub scope: DreamScope,
     pub max_operations: usize,
@@ -77,7 +86,7 @@ pub(crate) struct Consolidator<'a> {
 }
 
 /// Why an operation is not written.
-enum Stop {
+pub(super) enum Stop {
     Drop(String),
     Defer(String),
     Fail(AppError),
@@ -89,16 +98,22 @@ impl From<AppError> for Stop {
     }
 }
 
-type Checked<T> = std::result::Result<T, Stop>;
+pub(super) type Checked<T> = std::result::Result<T, Stop>;
 
 /// What one batch will write, in order.
 #[derive(Default)]
-struct Plan {
+pub(super) struct Plan {
     records: Vec<DerivedRecord>,
     changes: Vec<DreamChange>,
     attached: Vec<(String, Vec<String>)>,
+    /// Waiting `add`s that end their wait, with the item's final text; written last.
+    settled: Vec<(DreamChange, String)>,
+    /// Comprehension cases passed: record, change, episode and whether the item applies.
+    cases: Vec<(String, String, String, bool)>,
     /// Operations written, toward the dream's bound.
     operations: usize,
+    /// Tokens spent on comprehension tests.
+    pub tokens: u64,
 }
 
 #[derive(Deserialize, Default)]
@@ -120,6 +135,7 @@ struct Proposed {
     parts: Vec<Proposed>,
     reason: Option<String>,
     tier: Option<String>,
+    near_miss: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -132,6 +148,8 @@ struct Proposal {
 struct Labels<'a> {
     observations: HashMap<String, &'a Observation>,
     records: HashMap<String, String>,
+    /// Recent user requests.
+    requests: HashMap<String, String>,
 }
 
 impl Consolidator<'_> {
@@ -149,8 +167,7 @@ impl Consolidator<'_> {
                 return Ok(Consolidated::OverBudget);
             }
             let mut known = records::current(self.pool, self.scope).await?;
-            let (proposal, labels, tokens) = self.propose(&batch, &known).await?;
-            spent += tokens;
+            let (proposal, labels, mut tokens) = self.propose(&batch, &known).await?;
             let mut plan = Plan::default();
             let mut complete = true;
             for proposed in proposal.operations {
@@ -165,13 +182,16 @@ impl Consolidator<'_> {
                         .changes
                         .push(self.dropped(&op, &proposed, &labels, reason)),
                     Err(Stop::Defer(reason)) => {
-                        self.commit(Plan::default(), None, tokens).await?;
+                        self.commit(Plan::default(), None, tokens + plan.tokens)
+                            .await?;
                         return Ok(Consolidated::Deferred(reason));
                     }
                     Err(Stop::Fail(error)) => return Err(error),
                 }
             }
             operations += plan.operations;
+            tokens += plan.tokens;
+            spent += tokens;
             self.commit(plan, complete.then_some(last), tokens).await?;
             if !complete {
                 return Ok(Consolidated::Bounded);
@@ -188,6 +208,7 @@ impl Consolidator<'_> {
         let mut labels = Labels {
             observations: HashMap::new(),
             records: HashMap::new(),
+            requests: HashMap::new(),
         };
         let mut lines = vec!["Observations:".to_owned()];
         for (index, observation) in batch.iter().enumerate() {
@@ -217,6 +238,12 @@ impl Consolidator<'_> {
                 record.qualifiers.join(", ")
             ));
             labels.records.insert(label, record.id.clone());
+        }
+        lines.push("Recent requests:".to_owned());
+        for (index, request) in self.recent_requests().await?.into_iter().enumerate() {
+            let label = format!("q{}", index + 1);
+            lines.push(format!("[{label}] {}", one_line(&request)));
+            labels.requests.insert(label, request);
         }
         let request = ChatRequest {
             messages: vec![
@@ -285,6 +312,7 @@ impl Consolidator<'_> {
         } else {
             None
         };
+        let near_miss = near_miss_of(proposed, labels)?;
         let ids: Vec<String> = evidence
             .iter()
             .map(|observation| observation.id.clone())
@@ -316,6 +344,9 @@ impl Consolidator<'_> {
                     }
                     plan.changes.push(change);
                     plan.operations += 1;
+                    if record.status == "waiting" {
+                        self.test_waiting(record, near_miss, plan).await?;
+                    }
                     return Ok(());
                 }
                 Relation::NearCollision(parts) => collisions.push((record.id.clone(), parts)),
@@ -323,9 +354,31 @@ impl Consolidator<'_> {
             }
         }
         self.faithful(&text, &contents(&evidence)).await?;
+        let id = Uuid::new_v4().to_string();
+        let qualifiers = checks::qualifiers_at_add(&text, &proposed.qualifiers);
+        let (status, text, detail, cases) = if kind == "guidance" {
+            let candidate = Candidate {
+                record_id: &id,
+                text: text.clone(),
+                qualifiers: &qualifiers,
+                evidence: &ids,
+                sources: contents(&evidence),
+                near_miss: near_miss.clone(),
+            };
+            match self.comprehend(candidate, plan).await? {
+                Comprehended::Waiting => ("waiting", text, json!({}), vec![]),
+                Comprehended::Passed {
+                    text,
+                    detail,
+                    cases,
+                } => ("proposed", text, detail, cases),
+            }
+        } else {
+            ("proposed", text, json!({}), vec![])
+        };
         let now = Utc::now().to_rfc3339();
         let record = DerivedRecord {
-            id: Uuid::new_v4().to_string(),
+            id,
             scope: self.scope.as_str().to_owned(),
             kind,
             subject: claim.subject.trim().to_owned(),
@@ -335,19 +388,24 @@ impl Consolidator<'_> {
             conditions: claim.conditions.trim().to_owned(),
             target,
             tier: "short_term".to_owned(),
-            qualifiers: checks::qualifiers_at_add(&text, &proposed.qualifiers),
+            qualifiers,
             text: text.clone(),
             evidence: ids.clone(),
-            status: "proposed".to_owned(),
+            status: status.to_owned(),
             version: 0,
             created_at: now.clone(),
             updated_at: now,
         };
-        let mut change = self.change("add", "proposed");
+        let mut change = self.change("add", status);
         change.record_id = Some(record.id.clone());
         change.base_version = Some(0);
         change.text = Some(text);
         change.evidence = ids;
+        change.detail = with_near_miss(detail, near_miss.as_deref());
+        for (episode, applies) in cases {
+            plan.cases
+                .push((record.id.clone(), change.id.clone(), episode, applies));
+        }
         plan.changes.push(change);
         for (other, parts) in collisions {
             let mut logged = self.change("near_collision", "logged");
@@ -380,14 +438,50 @@ impl Consolidator<'_> {
         let mut sources = self.sources(&record.evidence).await?;
         sources.extend(contents(&evidence));
         self.faithful(&text, &sources).await?;
-        let mut change = self.change("rephrase", "proposed");
-        change.record_id = Some(record.id.clone());
-        change.base_version = Some(record.version);
-        change.text = Some(text);
-        change.evidence = evidence
+        let new: Vec<String> = evidence
             .iter()
             .map(|observation| observation.id.clone())
             .collect();
+        let mut change = self.change("rephrase", "proposed");
+        let mut text = text;
+        if record.kind == "guidance" {
+            let mut all = record.evidence.clone();
+            all.extend(
+                new.iter()
+                    .filter(|id| !record.evidence.contains(id))
+                    .cloned(),
+            );
+            let candidate = Candidate {
+                record_id: &record.id,
+                text,
+                qualifiers: &record.qualifiers,
+                evidence: &all,
+                sources,
+                near_miss: near_miss_of(proposed, labels)?,
+            };
+            let Comprehended::Passed {
+                text: passed,
+                detail,
+                cases,
+            } = self.comprehend(candidate, plan).await?
+            else {
+                return Err(Stop::Drop(
+                    "a rephrased Guidance item needs two episodes and a near-miss for its \
+                     comprehension test"
+                        .to_owned(),
+                ));
+            };
+            text = passed;
+            change.detail = detail;
+            for (episode, applies) in cases {
+                plan.cases
+                    .push((record.id.clone(), change.id.clone(), episode, applies));
+            }
+        }
+        change.record_id = Some(record.id.clone());
+        change.base_version = Some(record.version);
+        change.text = Some(text);
+        change.evidence = new;
         plan.changes.push(change);
         plan.operations += 1;
         Ok(())
@@ -580,8 +674,85 @@ impl Consolidator<'_> {
         Ok(())
     }
 
+    /// Tests waiting Guidance `record` now that it has another episode; it is proposed when it
+    /// passes and dropped when it keeps failing, while the evidence stays attached.
+    async fn test_waiting(
+        &self,
+        record: &mut DerivedRecord,
+        near_miss: Option<String>,
+        plan: &mut Plan,
+    ) -> Checked<()> {
+        // The add may wait in this batch's plan; commit writes it before settling it.
+        let planned = plan
+            .changes
+            .iter()
+            .find(|change| {
+                change.operation == "add" && change.record_id.as_deref() == Some(&record.id)
+            })
+            .cloned();
+        let mut waiting = match planned {
+            Some(change) => change,
+            None => match records::waiting_add(self.pool, &record.id).await? {
+                Some(change) => change,
+                None => return Ok(()),
+            },
+        };
+        let stored = waiting.detail["nearMiss"].as_str().map(str::to_owned);
+        let near_miss = near_miss.or(stored);
+        let candidate = Candidate {
+            record_id: &record.id,
+            text: record.text.clone(),
+            qualifiers: &record.qualifiers,
+            evidence: &record.evidence,
+            sources: self.sources(&record.evidence).await?,
+            near_miss: near_miss.clone(),
+        };
+        match self.comprehend(candidate, plan).await {
+            Ok(Comprehended::Waiting) => return Ok(()),
+            Ok(Comprehended::Passed {
+                text,
+                detail,
+                cases,
+            }) => {
+                for (episode, applies) in cases {
+                    plan.cases
+                        .push((record.id.clone(), waiting.id.clone(), episode, applies));
+                }
+                waiting.status = "proposed".to_owned();
+                waiting.detail = with_near_miss(detail, near_miss.as_deref());
+                waiting.text = Some(text.clone());
+                record.text = text;
+                record.status = "proposed".to_owned();
+            }
+            Err(Stop::Drop(reason)) => {
+                waiting.status = "dropped".to_owned();
+                waiting.reason = Some(reason);
+                record.status = "dropped".to_owned();
+            }
+            Err(other) => return Err(other),
+        }
+        plan.settled.push((waiting, record.text.clone()));
+        Ok(())
+    }
+
+    /// The newest requests in the scope's conversations, newest first, without quotes.
+    async fn recent_requests(&self) -> Result<Vec<String>> {
+        let DreamScope::Global = self.scope;
+        let rows: Vec<String> = sqlx::query_scalar(&format!(
+            "SELECT content FROM messages WHERE role='user' \
+             AND conversation_id IN ({GLOBAL_CONVERSATIONS}) ORDER BY rowid DESC LIMIT ?1"
+        ))
+        .bind(REQUESTS_SHOWN)
+        .fetch_all(&**self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|content| user_speaker(&content).own.trim().to_owned())
+            .collect())
+    }
+
     /// Jev's meaning pass: `text` must say only what `sources` say.
-    async fn faithful(&self, text: &str, sources: &[String]) -> Checked<()> {
+    pub(super) async fn faithful(&self, text: &str, sources: &[String]) -> Checked<()> {
         let Some(jev) = self.jev else {
             return Err(Stop::Defer(
                 "no evaluator is configured for the meaning check".to_owned(),
@@ -656,6 +827,12 @@ impl Consolidator<'_> {
         }
         for change in &plan.changes {
             records::insert_change(&mut tx, change).await?;
+        }
+        for (change, text) in &plan.settled {
+            records::settle_waiting(&mut tx, change, text).await?;
+        }
+        for (record, change, episode, applies) in &plan.cases {
+            records::insert_case(&mut tx, record, change, episode, *applies, self.model).await?;
         }
         if let Some(sequence) = through {
             runs::advance(
@@ -819,7 +996,29 @@ fn text_of(proposed: &Proposed, kind: &str) -> Checked<String> {
     Ok(text)
 }
 
-fn kept_qualifiers(qualifiers: &[String], text: &str) -> Checked<()> {
+/// The near-miss request `proposed` names, if any.
+fn near_miss_of(proposed: &Proposed, labels: &Labels<'_>) -> Checked<Option<String>> {
+    proposed
+        .near_miss
+        .as_deref()
+        .map(|label| {
+            labels
+                .requests
+                .get(label)
+                .cloned()
+                .ok_or_else(|| Stop::Drop(format!("near-miss {label} is not a request")))
+        })
+        .transpose()
+}
+
+fn with_near_miss(mut detail: Value, near_miss: Option<&str>) -> Value {
+    if let (Some(object), Some(near_miss)) = (detail.as_object_mut(), near_miss) {
+        object.insert("nearMiss".to_owned(), Value::from(near_miss));
+    }
+    detail
+}
+
+pub(super) fn kept_qualifiers(qualifiers: &[String], text: &str) -> Checked<()> {
     match checks::lost_qualifier(qualifiers, text) {
         Some(lost) => Err(Stop::Drop(format!(
             "the new text drops the qualifier \"{lost}\""

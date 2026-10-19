@@ -40,6 +40,7 @@ pub async fn start(
     let run = state
         .engine()?
         .dreamer()
+        .await
         .start(scope, DreamTrigger::Manual, state.config().dreaming.clone())
         .await?;
     Ok((StatusCode::ACCEPTED, Json(json!({"run": run}))))
@@ -116,6 +117,16 @@ pub async fn records(
     let scope = DreamScope::parse(query.scope.as_deref().unwrap_or("global"))?;
     let records = dreaming::records::list(state.pool().as_ref(), scope).await?;
     Ok(Json(json!({"records": records})))
+}
+
+pub async fn cases(
+    State(state): State<AppState>,
+    principal: Option<Extension<AuthenticatedOperator>>,
+    Path(id): Path<String>,
+) -> std::result::Result<Json<Value>, PilotApiError> {
+    state.orchestration.owner(principal)?;
+    let cases = dreaming::records::cases(state.pool().as_ref(), &id).await?;
+    Ok(Json(json!({"cases": cases})))
 }
 
 pub async fn approve(

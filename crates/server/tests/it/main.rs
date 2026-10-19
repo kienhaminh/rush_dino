@@ -29,6 +29,7 @@ mod delegate_failures;
 mod delegation_epochs;
 #[cfg(target_os = "macos")]
 mod dictation;
+mod dreaming_comprehension;
 mod dreaming_gather;
 mod dreaming_guidance;
 mod dreaming_journal;

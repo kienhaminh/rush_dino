@@ -44,6 +44,7 @@ async fn start_due_dream(state: &AppState, booted: DateTime<Utc>) -> Result<()> 
     }
     match engine
         .dreamer()
+        .await
         .start(scope, DreamTrigger::Schedule, settings)
         .await
     {
