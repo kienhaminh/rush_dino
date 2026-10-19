@@ -64,20 +64,30 @@ impl AskMainTool {
         let Some(jev) = &self.jev else {
             return Ok(Vec::new());
         };
-        let terms = query_terms(question);
-        let shares_term = |text: &str| {
+        let mut terms = query_terms(question);
+        terms.sort();
+        terms.dedup();
+        let shared = |text: &str| {
             let text = text.to_lowercase();
-            terms.iter().any(|term| text.contains(term.as_str()))
+            terms
+                .iter()
+                .filter(|term| text.contains(term.as_str()))
+                .count()
         };
+        let shares_term = |text: &str| shared(text) > 0;
         let mut candidates = Vec::new();
         let mut scopes = vec!["global"];
         scopes.extend(project);
-        let memory = records::active_memory(&self.pool, &scopes).await?;
-        for record in memory
+        // Most shared words first, then newest first.
+        let mut memory: Vec<_> = records::active_memory(&self.pool, &scopes)
+            .await?
             .into_iter()
-            .filter(|record| shares_term(&record.text))
-            .take(CANDIDATES)
-        {
+            .enumerate()
+            .map(|(created, record)| (shared(&record.text), created, record))
+            .filter(|(shared, _, _)| *shared > 0)
+            .collect();
+        memory.sort_by(|a, b| (b.0, b.1).cmp(&(a.0, a.1)));
+        for (_, _, record) in memory.into_iter().take(CANDIDATES) {
             let evidence = self.observations.by_ids(&record.evidence).await?;
             candidates.push(Source {
                 kind: "memory".to_owned(),

@@ -4,6 +4,7 @@
 //!
 //! Failure scenarios this E2E guards:
 //! - a question Memory answers still reaches the user, or comes back without its sources;
+//! - a Memory record that answers is never shown to Jev behind older records sharing words;
 //! - an unanswerable question is not escalated, or the same question escalates a second time;
 //! - the user's answer does not reach the asking agent;
 //! - stopping the run that waits for the user keeps its question from being asked again;
@@ -16,7 +17,7 @@
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/ask_main.json`.
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
     Arc,
 };
 
@@ -68,6 +69,11 @@ fn evaluate(env: &DreamEnv) {
     });
 }
 
+/// Older Memory records that share words with every question but answer none, added
+/// `BATCH` per dream.
+const FILLERS: usize = 20;
+const BATCH: usize = 10;
+
 /// Guidance the dream draws from the recurring editor question.
 const EDITOR_GUIDANCE: &str = "When choosing an editor for the user, pick Helix.";
 
@@ -77,6 +83,7 @@ const EDITOR_GUIDANCE: &str = "When choosing an editor for the user, pick Helix.
 /// to the editor question.
 fn model(env: &DreamEnv) {
     let proposed = Arc::new(AtomicBool::new(false));
+    let batches = Arc::new(AtomicUsize::new(0));
     let guided = Arc::new(AtomicBool::new(false));
     env.respond_with(move |body| {
         if is_stage(body, "comprehend") {
@@ -103,6 +110,24 @@ fn model(env: &DreamEnv) {
             .filter(|(label, text)| label.starts_with('o') && text.contains("Porto"))
             .map(|(label, _)| label)
             .collect();
+        let tea: Vec<String> = labeled_lines(body)
+            .into_iter()
+            .filter(|(label, text)| label.starts_with('o') && text.contains("tea"))
+            .map(|(label, _)| label)
+            .collect();
+        if !tea.is_empty() {
+            let batch = batches.fetch_add(1, Ordering::SeqCst);
+            let fillers: Vec<Value> = (batch * BATCH + 1..=(batch + 1) * BATCH)
+                .map(|topic| {
+                    json!({"op": "add", "kind": "memory", "subject": "user",
+                    "attribute": format!("topic {topic}"), "scope": "global",
+                    "polarity": "positive", "conditions": "",
+                    "text": format!("The user likes topic {topic}."), "qualifiers": [],
+                    "evidence": tea})
+                })
+                .collect();
+            return Some(json!({"operations": fillers}).to_string());
+        }
         let mut operations = if !porto.is_empty() && !proposed.swap(true, Ordering::SeqCst) {
             vec![
                 json!({"op": "add", "kind": "memory", "subject": "user", "attribute": "home",
@@ -216,18 +241,29 @@ async fn a_team_agent_asks_main_and_the_answers_become_observations() {
         )
         .await;
 
-    // Memory: the user stated where they live, and the dream applied it.
+    // Memory: many older records, then where the user lives.
     env.say("Hello", "Hi.").await;
+    for drink in ["tea", "green tea"] {
+        env.say(&format!("Actually, I like {drink}."), "Noted.").await;
+        let seeded = env.dream().await;
+        assert_eq!(seeded["status"], "completed", "{seeded}");
+    }
     env.say("Actually, I live in Porto.", "Noted.").await;
-    let seeded = env.dream().await;
-    assert_eq!(seeded["status"], "completed", "{seeded}");
+    let applied = env.dream().await;
+    assert_eq!(applied["status"], "completed", "{applied}");
     let records = env.records().await;
-    assert!(
+    let active = |text: &str| {
         records
             .iter()
-            .any(|record| record["status"] == "active" && record["kind"] == "memory"),
-        "{records:#?}"
-    );
+            .filter(|record| {
+                record["status"] == "active"
+                    && record["kind"] == "memory"
+                    && record["text"].as_str().unwrap_or_default().contains(text)
+            })
+            .count()
+    };
+    assert_eq!(active("topic"), FILLERS, "{records:#?}");
+    assert_eq!(active("Porto"), 1, "{records:#?}");
 
     // Memory answers: sources come back and the user is not asked.
     let run = start(
@@ -247,12 +283,13 @@ async fn a_team_agent_asks_main_and_the_answers_become_observations() {
     );
     let sources = answered["sources"].as_array().expect("sources");
     assert!(
-        sources.iter().any(|source| source["text"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("Porto")
+        sources.iter().any(|source| source["kind"] == "memory"
+            && source["text"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("Porto")
             && source["provenance"] == "user"),
-        "{answered}"
+        "the newer Memory record answers: {answered}"
     );
     assert!(pending(&env).await.is_empty(), "the user was asked");
 
