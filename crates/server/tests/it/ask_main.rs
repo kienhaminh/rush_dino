@@ -171,7 +171,7 @@ async fn a_team_agent_asks_main_and_the_answers_become_observations() {
         .post(
             "/api/agents",
             json!({"name": "scout", "description": "Looks things up", "systemPrompt": SCOUT,
-                   "tools": "ask_main, memory_search", "create": true}),
+                   "tools": "memory_search", "create": true}),
         )
         .await;
 
