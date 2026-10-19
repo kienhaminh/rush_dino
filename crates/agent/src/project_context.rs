@@ -7,6 +7,19 @@ use rushdino_common::{AppError, Result};
 use rushdino_security::workspace_fs::{EntryKind, WorkspaceRoot};
 use sqlx::SqlitePool;
 
+/// Fills the Project layers of a Project prompt: its context and its own Guidance, which
+/// replaces Main's.
+pub(crate) async fn fill_layers(
+    pool: &SqlitePool,
+    home: &Path,
+    project: &str,
+    layers: &mut crate::system_prompt::PromptLayers,
+) -> Result<()> {
+    layers.project_context = snapshot(pool, home, project).await?;
+    layers.guidance = crate::dreaming::records::project_guidance_section(pool, project).await;
+    Ok(())
+}
+
 pub(crate) async fn snapshot(pool: &SqlitePool, home: &Path, project: &str) -> Result<String> {
     let linked: Vec<String> = sqlx::query_scalar(
         "SELECT path FROM project_folders WHERE project_id = ? ORDER BY created_at",

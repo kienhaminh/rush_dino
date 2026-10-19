@@ -558,12 +558,13 @@ impl InboxDispatcher {
             crate::epoch::PromptVariant::Operator,
         )
         .await;
-        snapshot.layers.project_context =
-            crate::project_context::snapshot(&requests.pool, &self.home_dir, &binding.project_id)
-                .await?;
-        snapshot.layers.guidance =
-            crate::dreaming::records::project_guidance_section(&requests.pool, &binding.project_id)
-                .await;
+        crate::project_context::fill_layers(
+            &requests.pool,
+            &self.home_dir,
+            &binding.project_id,
+            &mut snapshot.layers,
+        )
+        .await?;
         Ok(snapshot)
     }
 
@@ -691,12 +692,13 @@ impl InboxDispatcher {
             agent.system_prompt = template.system_prompt.clone();
             agent.tools = Some(allowed.clone());
         }
-        fresh.layers.project_context =
-            crate::project_context::snapshot(&requests.pool, &self.home_dir, &binding.project_id)
-                .await?;
-        fresh.layers.guidance =
-            crate::dreaming::records::project_guidance_section(&requests.pool, &binding.project_id)
-                .await;
+        crate::project_context::fill_layers(
+            &requests.pool,
+            &self.home_dir,
+            &binding.project_id,
+            &mut fresh.layers,
+        )
+        .await?;
         let old = self
             .turn
             .epochs
@@ -939,17 +941,13 @@ impl InboxDispatcher {
                 },
                 async {
                     let mut fresh = agent_turn_snapshot(&self.turn, &scoped).await;
-                    fresh.layers.project_context = crate::project_context::snapshot(
+                    crate::project_context::fill_layers(
                         &requests.pool,
                         &self.home_dir,
                         &binding.project_id,
+                        &mut fresh.layers,
                     )
                     .await?;
-                    fresh.layers.guidance = crate::dreaming::records::project_guidance_section(
-                        &requests.pool,
-                        &binding.project_id,
-                    )
-                    .await;
                     Ok(Some((crate::epoch::PromptVariant::AgentTurn, fresh)))
                 },
             )
