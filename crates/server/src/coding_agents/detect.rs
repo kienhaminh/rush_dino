@@ -143,6 +143,16 @@ impl CodingAgentProbe {
         futures::future::join_all(AGENTS.iter().map(|spec| self.detect_one(spec))).await
     }
 
+    /// Ids of the agents that are installed and signed in, which a session can start.
+    pub async fn connected(&self) -> Vec<String> {
+        self.detect()
+            .await
+            .into_iter()
+            .filter(|agent| agent.status == CodingAgentState::Connected)
+            .map(|agent| agent.id.to_owned())
+            .collect()
+    }
+
     async fn detect_one(&self, spec: &AgentSpec) -> CodingAgentStatus {
         let Some(path) = self.find_binary(spec.binaries) else {
             return CodingAgentStatus {

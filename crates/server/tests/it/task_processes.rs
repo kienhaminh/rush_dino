@@ -13,6 +13,7 @@ use rushdino_common::{
     init, AppConfig, CredentialsConfig,
 };
 use serde_json::{json, Value};
+use sqlx::Row;
 use std::{path::Path, sync::Arc, time::Duration};
 use tokio::sync::Semaphore;
 
@@ -172,6 +173,36 @@ fn fixture_config(home: &Path, llm_base: &str) -> (AppConfig, CredentialsConfig)
         },
     );
     (config, credentials)
+}
+
+/// The Task planner's priced `llm_call` span; spans reach the store asynchronously.
+async fn planner_llm_span(state: &rushdino_server::AppState, task_id: &str) -> Value {
+    let pool = state.pool();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let row = sqlx::query(
+                "SELECT c.prompt_tokens,c.completion_tokens,r.project_id FROM trace_spans c \
+                 JOIN trace_spans r ON r.span_id=c.parent_span_id \
+                 WHERE c.kind='llm_call' \
+                 AND json_extract(c.attributes_json,'$.purpose')='task_planning' \
+                 AND json_extract(r.attributes_json,'$.taskId')=? LIMIT 1",
+            )
+            .bind(task_id)
+            .fetch_optional(pool.as_ref())
+            .await
+            .expect("query planner spans");
+            if let Some(row) = row {
+                return json!({
+                    "promptTokens": row.get::<Option<i64>, _>("prompt_tokens"),
+                    "completionTokens": row.get::<Option<i64>, _>("completion_tokens"),
+                    "projectId": row.get::<Option<String>, _>("project_id"),
+                });
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("Task {task_id} planner call left no task_planning span"))
 }
 
 async fn wait_for_task_settlement(api: &Signed, task_id: &str) -> Value {
@@ -387,6 +418,17 @@ async fn project_deletion_requires_terminal_tasks_and_keeps_task_history() {
     let after_planner_response = harness.api.get(&format!("/api/tasks/{task_id}")).await;
     assert_eq!(after_planner_response["state"], "cancelled");
     assert!(after_planner_response["phases"][0]["workflowId"].is_null());
+    let planner_span = planner_llm_span(&harness.state, &task_id).await;
+    assert_eq!(
+        planner_span["projectId"],
+        project_id.as_str(),
+        "{planner_span}"
+    );
+    assert!(
+        planner_span["promptTokens"].as_i64() > Some(0)
+            && planner_span["completionTokens"].as_i64() > Some(0),
+        "{planner_span}"
+    );
 
     let (terminal_status, terminal_delete) = harness
         .api

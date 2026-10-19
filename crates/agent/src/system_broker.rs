@@ -320,6 +320,10 @@ pub trait SystemBroker: Send + Sync {
             "Workflow coding-agent execution is unavailable.".into(),
         ))
     }
+    /// The coding agents a Workflow script can run here: installed and signed in.
+    async fn workflow_coding_agents(&self) -> Vec<String> {
+        Vec::new()
+    }
     async fn codex_image_available(&self) -> Result<bool> {
         Ok(false)
     }

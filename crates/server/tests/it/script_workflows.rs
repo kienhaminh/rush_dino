@@ -8,7 +8,10 @@ use crate::support::{
     signed::{OwnedServer, Signed},
 };
 use reqwest::{Method, StatusCode};
-use rushdino_common::{init, AppConfig, CredentialsConfig};
+use rushdino_common::{
+    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
+    init, AppConfig, CredentialsConfig,
+};
 use serde_json::{json, Value};
 use sqlx::Row;
 use std::{path::PathBuf, time::Duration};
@@ -51,6 +54,9 @@ struct Harness {
     api: Signed,
     state: rushdino_server::AppState,
     server: OwnedServer,
+    planner: Option<OwnedServer>,
+    /// The bodies the script planner received, in order.
+    planned: std::sync::Arc<std::sync::Mutex<Vec<Value>>>,
 }
 
 impl Harness {
@@ -59,14 +65,43 @@ impl Harness {
     }
 
     async fn start_with_coding_agent_bin_dirs(coding_agent_bin_dirs: Vec<PathBuf>) -> Self {
-        Self::start_with(coding_agent_bin_dirs, true).await
+        Self::start_with(coding_agent_bin_dirs, true, None).await
     }
 
     async fn start_without_process_backend() -> Self {
-        Self::start_with(Vec::new(), false).await
+        Self::start_with(Vec::new(), false, None).await
     }
 
-    async fn start_with(coding_agent_bin_dirs: Vec<PathBuf>, process_backend: bool) -> Self {
+    /// The script planner (PM) answers every request with `reply`.
+    async fn start_with_planner(reply: String) -> Self {
+        Self::start_with_planner_replies(vec![reply]).await
+    }
+
+    /// The script planner (PM) answers its requests with `replies` in turn, cycling.
+    async fn start_with_planner_replies(replies: Vec<String>) -> Self {
+        let planned = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = planned.clone();
+        let planner = OwnedServer::start(axum::Router::new().route(
+            "/v1/chat/completions",
+            axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+                let mut seen = seen.lock().unwrap();
+                let reply = replies[seen.len() % replies.len()].clone();
+                seen.push(body);
+                async move { planner_sse(&reply) }
+            }),
+        ))
+        .await;
+        let mut harness = Self::start_with(Vec::new(), true, Some(&planner.base)).await;
+        harness.planner = Some(planner);
+        harness.planned = planned;
+        harness
+    }
+
+    async fn start_with(
+        coding_agent_bin_dirs: Vec<PathBuf>,
+        process_backend: bool,
+        planner_base: Option<&str>,
+    ) -> Self {
         let home = tempfile::tempdir().expect("temporary runtime home");
         init::ensure_rushdino_dir_at(home.path()).expect("initialize isolated runtime home");
         let mut config = AppConfig::load_from_path(&home.path().join("config.toml"))
@@ -86,10 +121,27 @@ impl Harness {
             supervisor.display()
         );
         config.commands.process.supervisor_path = Some(supervisor);
-        let credentials = CredentialsConfig {
+        let mut credentials = CredentialsConfig {
             api_secret: Some(SECRET.to_owned()),
             ..Default::default()
         };
+        if let Some(base) = planner_base {
+            config.profiles = vec![ProviderProfile {
+                id: "script-planner-mock".to_owned(),
+                name: "script-planner-mock".to_owned(),
+                provider_kind: Provider::OpenAI,
+                auth_method: AuthMethod::ApiKey,
+                default_model: "gpt-6-astra".to_owned(),
+                base_url: Some(format!("{base}/v1")),
+            }];
+            credentials.profiles.insert(
+                "script-planner-mock".to_owned(),
+                ProfileSecrets {
+                    api_key: Some("script-planner-test-key".to_owned()),
+                    ..Default::default()
+                },
+            );
+        }
         let (app, state) =
             crate::support::build_test_app_with_state(home.path(), config, credentials).await;
         let server = OwnedServer::start(app).await;
@@ -101,6 +153,8 @@ impl Harness {
             api,
             state,
             server,
+            planner: None,
+            planned: Default::default(),
         }
     }
 
@@ -118,7 +172,25 @@ impl Harness {
 
     async fn stop(&mut self) {
         self.server.stop().await;
+        if let Some(planner) = &mut self.planner {
+            planner.stop().await;
+        }
     }
+}
+
+fn planner_sse(content: &str) -> String {
+    let chunk = json!({
+        "id": "script-planner-test",
+        "object": "chat.completion.chunk",
+        "choices": [{"index": 0, "delta": {"content": content}, "finish_reason": "stop"}]
+    });
+    let usage = json!({
+        "id": "script-planner-test",
+        "object": "chat.completion.chunk",
+        "choices": [],
+        "usage": {"prompt_tokens": 100, "completion_tokens": 30, "total_tokens": 130}
+    });
+    format!("data: {chunk}\n\ndata: {usage}\n\ndata: [DONE]\n\n")
 }
 
 fn closed_object(properties: Value, required: &[&str]) -> Value {
@@ -1500,6 +1572,301 @@ async fn cancelling_adaptive_second_batch_waits_for_script_and_child_settlement(
         }),
     );
     evidence.snapshot(h.state.pool().as_ref()).await;
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn script_batch_overrunning_its_node_timeout_needs_attention() {
+    let mut h = Harness::start().await;
+    let mut evidence = Evidence::new(
+        "script_workflows_overrun",
+        "script_workflows::script_batch_overrunning_its_node_timeout_needs_attention",
+    );
+    let project_id = h.project("Adaptive overrun project").await;
+    let (create_status, process) = h
+        .api
+        .call(
+            Method::POST,
+            "/api/processes",
+            Some(adaptive_process_body(
+                adaptive_initial_graph(true),
+                adaptive_final_validator(true),
+            )),
+        )
+        .await;
+    assert_eq!(create_status, StatusCode::OK, "{process}");
+    let process_id = process["id"].as_str().expect("adaptive process id");
+    let (approval_status, approved) = h
+        .api
+        .call(
+            Method::POST,
+            &format!("/api/processes/{process_id}/approve"),
+            Some(json!({"expectedVersion":1})),
+        )
+        .await;
+    assert_eq!(approval_status, StatusCode::OK, "{approved}");
+    let task = create_adaptive_task(&h.api, &project_id, process_id, "adaptive-overrun").await;
+    let task_id = task["id"].as_str().expect("adaptive Task ID").to_owned();
+    start_task(&h.api, &task_id, "adaptive-overrun-start").await;
+
+    let (running_task, workflow, _, _) = wait_for_running_process_child(&h, &task_id).await;
+    assert_eq!(running_task["state"], "running", "{running_task}");
+    let followup = attempt(&workflow, "followup");
+    // Simulates an attempt whose dispatcher never settled it. 300 s exceeds the
+    // 60-second node's deadline (2 x 60 + 120 slack) but not the 120-second default's.
+    let pool = h.state.pool();
+    sqlx::query("DROP TRIGGER workflow_attempt_identity_immutable")
+        .execute(pool.as_ref())
+        .await
+        .expect("allow backdating the attempt");
+    sqlx::query("UPDATE workflow_attempts SET started_at=? WHERE attempt_id=?")
+        .bind((chrono::Utc::now() - chrono::Duration::seconds(300)).to_rfc3339())
+        .bind(followup["attemptId"].as_str())
+        .execute(pool.as_ref())
+        .await
+        .expect("backdate the running attempt");
+
+    // The child process sleeps 30 seconds; the Task must not wait for it.
+    let settled = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let task = h.api.get(&format!("/api/tasks/{task_id}")).await;
+            if task["state"] != "running" {
+                return task;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("Task {task_id} stayed running past its batch deadline"));
+    evidence.record("overrun_task", settled.clone());
+    assert_eq!(settled["state"], "needs_attention", "{settled}");
+    assert!(
+        settled["reason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("followup") && reason.contains("timeout")),
+        "{settled}"
+    );
+    evidence.snapshot(pool.as_ref()).await;
+    h.stop().await;
+}
+
+const FAILING_SCRIPT_MARKER: &str = "failing-script-marker: the input file is missing";
+
+/// One node whose script always throws `FAILING_SCRIPT_MARKER`.
+fn failing_graph() -> Value {
+    json!({
+        "schemaVersion": 4,
+        "objective": "Check an input file that does not exist",
+        "criteria": [ADAPTIVE_FIRST_CRITERION],
+        "maxConcurrency": 1,
+        "nodes": [{
+            "id": "inspect",
+            "capability": "script",
+            "instructions": "Inspect the input file.",
+            "dependsOn": [],
+            "inputs": [],
+            "outputs": [],
+            "timeoutSeconds": 60,
+            "maxAttempts": 1,
+            "script": {"source": format!("throw new Error({});", serde_json::to_string(FAILING_SCRIPT_MARKER).unwrap())},
+            "validator": node_validator("inspect", ADAPTIVE_FIRST_CRITERION, "true", "'checked'"),
+            "inputSchema": closed_object(json!({}), &[]),
+            "outputSchema": closed_object(json!({"checked": {"type": "string"}}), &["checked"])
+        }],
+        "edges": [],
+        "validator": {
+            "source": "return {passed: false, summary: 'The inspection produced no output.', criteria: input.criteria.map(criterion => ({criterion, passed: false, evidence: []}))};",
+            "criteria": [ADAPTIVE_FIRST_CRITERION]
+        }
+    })
+}
+
+/// Runs an adaptive Task whose approved first batch is `failing_graph`, to its end.
+async fn run_failing_task(h: &Harness, key: &str) -> Value {
+    let project_id = h.project("Failing batches project").await;
+    let (create_status, process) = h
+        .api
+        .call(
+            Method::POST,
+            "/api/processes",
+            Some(adaptive_process_body(
+                failing_graph(),
+                adaptive_final_validator(true),
+            )),
+        )
+        .await;
+    assert_eq!(create_status, StatusCode::OK, "{process}");
+    let process_id = process["id"].as_str().expect("process ID").to_owned();
+    let (approval_status, approved) = h
+        .api
+        .call(
+            Method::POST,
+            &format!("/api/processes/{process_id}/approve"),
+            Some(json!({"expectedVersion":1})),
+        )
+        .await;
+    assert_eq!(approval_status, StatusCode::OK, "{approved}");
+    let task = create_adaptive_task(&h.api, &project_id, &process_id, key).await;
+    let task_id = task["id"].as_str().expect("Task ID").to_owned();
+    start_task(&h.api, &task_id, key).await;
+    wait_for_task_terminal(&h.api, &task_id).await
+}
+
+/// `failing_graph` with a script that reads the validator's `inputs`, which
+/// the script worker does not bind, planned under `process_id`.
+fn unbound_plan(process_id: Option<&str>) -> String {
+    let mut graph = failing_graph();
+    graph["nodes"][0]["script"]["source"] = json!("return {checked: inputs.outputs.file};");
+    json!({"processId": process_id, "graph": graph, "reason": "Inspect again."}).to_string()
+}
+
+/// The user messages of one planner request, joined.
+fn planner_user_text(request: &Value) -> String {
+    request["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|m| m["role"] == "user")
+        .filter_map(|m| m["content"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_plan_whose_script_would_fail_gets_one_repair_naming_the_problem() {
+    let good =
+        json!({"processId": null, "graph": failing_graph(), "reason": "Retry the inspection."});
+    let mut h =
+        Harness::start_with_planner_replies(vec![unbound_plan(None), good.to_string()]).await;
+    let terminal = run_failing_task(&h, "lint-repair").await;
+    let task_id = terminal["id"].as_str().expect("Task ID").to_owned();
+    assert_eq!(terminal["state"], "needs_attention", "{terminal}");
+    // Each planned batch took a plan and its repair; only repaired plans ran.
+    assert_eq!(script_planning_counts(&h, &task_id).await, (2, 3));
+    let planned = h.planned.lock().unwrap().clone();
+    assert_eq!(planned.len(), 4, "two plans, each repaired once");
+    let repair = planner_user_text(&planned[1]);
+    assert!(
+        repair.contains("node inspect script: line 1: `inputs` is not defined"),
+        "the repair turn must name the script problem: {repair}"
+    );
+    let reason = terminal["reason"].as_str().unwrap_or_default();
+    assert!(reason.contains(FAILING_SCRIPT_MARKER), "{reason}");
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_plan_still_failing_its_script_check_after_repair_is_not_run() {
+    // The adaptive process the Task runs under still takes the reply's graph.
+    let mut h = Harness::start_with_planner_replies(vec![unbound_plan(Some("adaptive"))]).await;
+    let terminal = run_failing_task(&h, "lint-unrepaired").await;
+    let task_id = terminal["id"].as_str().expect("Task ID").to_owned();
+    assert_eq!(terminal["state"], "needs_attention", "{terminal}");
+    assert_eq!(
+        script_planning_counts(&h, &task_id).await,
+        (1, 1),
+        "only the approved first batch ran"
+    );
+    assert_eq!(
+        h.planned.lock().unwrap().len(),
+        2,
+        "one plan and one repair"
+    );
+    let reason = terminal["reason"].as_str().unwrap_or_default();
+    assert!(
+        reason.contains("still invalid after one repair")
+            && reason.contains("`inputs` is not defined"),
+        "{reason}"
+    );
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn consecutive_failed_batches_stop_the_phase_with_the_script_error() {
+    let plan =
+        json!({"processId": null, "graph": failing_graph(), "reason": "Retry the inspection."});
+    let mut h = Harness::start_with_planner(plan.to_string()).await;
+    let mut evidence = Evidence::new(
+        "script_workflows_failed_batches",
+        "script_workflows::consecutive_failed_batches_stop_the_phase_with_the_script_error",
+    );
+    let terminal = run_failing_task(&h, "failing-batches").await;
+    let task_id = terminal["id"].as_str().expect("Task ID").to_owned();
+    let batches = terminal["phases"][0]["batches"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let last = batches
+        .last()
+        .and_then(|batch| batch["workflowId"].as_str())
+        .map(str::to_owned)
+        .expect("last batch Workflow ID");
+    let workflow = h.api.get(&format!("/api/workflows/{last}")).await;
+    let counts = script_planning_counts(&h, &task_id).await;
+    evidence.record(
+        "failed_batches_stopped_the_phase",
+        json!({"task":&terminal,"lastWorkflow":&workflow,"scriptPlans":counts.0,"scriptBatches":counts.1}),
+    );
+    evidence.snapshot(h.state.pool().as_ref()).await;
+    let error = attempt(&workflow, "inspect")["error"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(
+        error.contains(FAILING_SCRIPT_MARKER),
+        "the node error must carry the script's own error: {error}"
+    );
+    assert_eq!(terminal["state"], "needs_attention", "{terminal}");
+    assert_eq!(
+        terminal["phases"][0]["state"], "needs_attention",
+        "{terminal}"
+    );
+    assert_eq!(counts, (2, 3), "three failed batches, two of them planned");
+    // The planner is told which coding agents this host can run.
+    let first = h
+        .planned
+        .lock()
+        .unwrap()
+        .first()
+        .cloned()
+        .expect("a planner call");
+    let user = planner_user_text(&first);
+    let request: Value = serde_json::from_str(&user).expect("planner request JSON");
+    let connected: Vec<Value> = h
+        .api
+        .get("/api/coding-agents")
+        .await
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|agent| agent["status"] == "connected")
+        .filter(|agent| agent["id"] == "claude-code" || agent["id"] == "pi")
+        .map(|agent| agent["id"].clone())
+        .collect();
+    assert_eq!(request["codingAgents"], json!(connected), "{request}");
+    let reason = terminal["reason"].as_str().unwrap_or_default();
+    assert!(
+        reason.contains("inspect") && reason.contains(FAILING_SCRIPT_MARKER),
+        "the reason must quote the last batch's node errors: {reason}"
+    );
+
+    // A resume grants a fresh run of batches instead of stopping at once.
+    let (resume_status, resumed) = h
+        .api
+        .call(
+            Method::POST,
+            &format!("/api/tasks/{task_id}/commands"),
+            Some(json!({"commandId":"resume-failing","expectedVersion":terminal["version"],"action":"resume"})),
+        )
+        .await;
+    assert_eq!(resume_status, StatusCode::OK, "{resumed}");
+    let resumed = wait_for_task_terminal(&h.api, &task_id).await;
+    assert_eq!(resumed["state"], "needs_attention", "{resumed}");
+    assert_eq!(
+        script_planning_counts(&h, &task_id).await,
+        (5, 6),
+        "the resume planned three more batches"
+    );
     h.stop().await;
 }
 

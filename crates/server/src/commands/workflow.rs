@@ -60,6 +60,7 @@ const SCRIPT_ARGUMENTS_MAX: usize = 64 * 1024;
 const SCRIPT_WAIT_CHUNK_MS: u64 = 30_000;
 const SCRIPT_OUTPUT_MAX: u64 = 32 * 1024;
 const SCRIPT_CALLS_MAX: u64 = 64;
+const FAILURE_DETAIL_CHARS: usize = 600;
 const TASK_ADMISSIONS: i64 = 65;
 const WORKFLOW_OUTCOME_LIMIT: usize = 32 * 1024;
 
@@ -325,6 +326,14 @@ impl CommandService {
     /// Script Workflows run only inside the qualified Supervisor process backend.
     pub(crate) fn script_runtime_available(&self) -> bool {
         self.processes.backend.available()
+    }
+
+    /// The coding agents `coding_agent.run` can start on this host.
+    pub(crate) async fn workflow_coding_agents(&self) -> Vec<String> {
+        match self.workflow_broker.get() {
+            Some(broker) => broker.workflow_coding_agents().await,
+            None => Vec::new(),
+        }
     }
 
     /// Requests cancellation of all script tasks bound to a Work.
@@ -734,12 +743,20 @@ impl CommandService {
             script["completion"].as_str().unwrap_or("unknown"),
             &children,
         );
+        let error = error.map(|error| match status {
+            ScriptStatus::Failed => {
+                let mut detail = Value::String(failure_detail(error, &script));
+                self.artifacts.redactor().redact_value(&mut detail);
+                detail.as_str().unwrap_or(error).to_owned()
+            }
+            _ => error.to_owned(),
+        });
         let outcome = status_outcome(
             status.as_str(),
             Some(&execution_id),
             script["value"].clone(),
             children,
-            error,
+            error.as_deref(),
         );
         Ok((status, outcome))
     }
@@ -1336,6 +1353,48 @@ fn classify_script(
         )
     } else {
         (ScriptStatus::Succeeded, None)
+    }
+}
+
+/// The classification plus what the audit says went wrong: the script's thrown
+/// error or stop reason and each failed child call, bounded for attempt errors.
+fn failure_detail(error: &str, script: &Value) -> String {
+    let mut causes = Vec::new();
+    let completion = script["completion"].as_str().unwrap_or("unknown");
+    if completion != "returned" {
+        let mut cause = format!("script {completion}");
+        if let Some(reason) = script["reason"].as_str() {
+            cause.push_str(&format!(" ({reason})"));
+        }
+        if let Some(message) = script["error"]["message"].as_str() {
+            match script["error"]["name"].as_str() {
+                Some(name) => cause.push_str(&format!(": {name}: {message}")),
+                None => cause.push_str(&format!(": {message}")),
+            }
+        }
+        causes.push(cause);
+    }
+    for child in script["children"].as_array().into_iter().flatten() {
+        let state = child["executionState"].as_str();
+        if child["status"] != "failed" && !matches!(state, Some("failed" | "expired" | "cancelled"))
+        {
+            continue;
+        }
+        let mut cause = format!(
+            "{} {}",
+            child["commandId"].as_str().unwrap_or("command"),
+            state.unwrap_or_else(|| child["status"].as_str().unwrap_or("failed"))
+        );
+        if let Some(code) = child["errorCode"].as_str() {
+            cause.push_str(&format!(" ({code})"));
+        }
+        causes.push(cause);
+    }
+    let detail = format!("{error}: {}", causes.join("; "));
+    match detail.char_indices().nth(FAILURE_DETAIL_CHARS) {
+        Some((end, _)) => format!("{}…", &detail[..end]),
+        None if causes.is_empty() => error.to_owned(),
+        None => detail,
     }
 }
 

@@ -258,7 +258,11 @@ impl GraphDispatcher {
         };
         if let Some(choice) = &mut choice {
             if let Some((model, effort)) = engine
-                .route_model_effort_with_jev(&candidate.launch.node.instructions, &choice.provider)
+                .route_workflow_node(
+                    &candidate.launch.node.instructions,
+                    &choice.provider,
+                    &choice.model,
+                )
                 .await
             {
                 choice.model = model;
@@ -806,9 +810,15 @@ impl GraphDispatcher {
 fn script_outcome(outcome: &Value) -> Result<()> {
     match outcome["status"].as_str() {
         Some("succeeded") => Ok(()),
-        Some("failed" | "cancelled") => Err(AppError::Validation(
-            "Script or a required child failed. Inspect the execution audit.".into(),
-        )),
+        Some("failed" | "cancelled") => {
+            let cause = outcome["error"].as_str().and_then(|error| {
+                error.strip_prefix("script or a required child did not succeed: ")
+            });
+            Err(AppError::Validation(match cause {
+                Some(cause) => format!("Script or a required child failed: {cause}"),
+                None => "Script or a required child failed. Inspect the execution audit.".into(),
+            }))
+        }
         _ => Err(AppError::Conflict(
             "Script effects are uncertain. Reconcile the execution before retrying.".into(),
         )),

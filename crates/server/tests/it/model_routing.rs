@@ -14,6 +14,9 @@
 //!   chats over) routes;
 //! - the routing question carries more than the message, or is not a choice question.
 //!
+//! Workflow nodes no longer call models: script graphs (ADR 0036) replaced the `agent` nodes Jev
+//! used to route.
+//!
 //! Writes `model_routing.json` to `$CARGO_TARGET_TMPDIR`.
 use std::{
     sync::{Arc, Mutex},

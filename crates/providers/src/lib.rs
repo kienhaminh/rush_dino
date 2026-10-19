@@ -226,6 +226,18 @@ impl ProviderService {
         tier::resolve_tier(&kind, &auth, tier, self.model())
     }
 
+    /// The tier `model` stands for on this profile, if any.
+    pub fn tier_of(&self, model: &str) -> Option<ModelTier> {
+        let (kind, auth) = self.kind_and_auth();
+        tier::tier_of(&kind, &auth, model)
+    }
+
+    /// `tier`, lowered so it never stands for a costlier model than `ceiling`, the caller's model.
+    pub fn cap_tier(&self, tier: ModelTier, ceiling: &str) -> ModelTier {
+        let (kind, auth) = self.kind_and_auth();
+        tier::cap_tier(&kind, &auth, tier, ceiling)
+    }
+
     /// Whether `model` may be pinned on this profile.
     pub fn check_pinned_model(&self, model: &str) -> std::result::Result<(), String> {
         if let Self::OpenCode(p) = self {
