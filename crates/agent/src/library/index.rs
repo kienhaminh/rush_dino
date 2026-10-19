@@ -287,6 +287,8 @@ pub(super) async fn search(
             path: row.get("path"),
             root: row.get("root"),
             snippet: row.get("snippet"),
+            outdated: None,
+            repaired_links: Vec::new(),
         })
         .collect())
 }

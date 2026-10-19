@@ -37,7 +37,8 @@ link repairs Project dreams keep on the Project's documents (ADR 0035), each
 with `id`, `root` (`managed` or a linked folder's id), `path`, `kind`
 (`outdated` or `link`), `link` and `target` for a repair, `reason`, `changeId`
 (the journal change that undo reverts) and `createdAt`. Marks are metadata: no
-dream changes a document's file.
+dream changes a document's file. A `library_search` hit carries its document's
+`outdated` reason and `repairedLinks` (`link`, `target`).
 
 Verification uses disposable folders and a real backend. Run
 `python3 web/scripts/smoke.py --project-files` after building server and web.

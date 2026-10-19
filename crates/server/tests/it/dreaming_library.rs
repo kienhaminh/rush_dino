@@ -9,7 +9,8 @@
 //! - an outdated mark or link repair on an agent-written note waits for approval;
 //! - a human-edited or repository document is marked or repaired without approval;
 //! - a move applies, or its approval moves anything;
-//! - an undone mark still shows on the document.
+//! - an undone mark still shows on the document;
+//! - an agent searching the Library does not see a mark or repair.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/dreaming_library.json`.
 use reqwest::Method;
@@ -32,6 +33,21 @@ fn change<'a>(journal: &'a Value, operation: &str, path: &str) -> &'a Value {
         .iter()
         .find(|change| change["operation"] == operation && change["detail"]["path"] == path)
         .unwrap_or_else(|| panic!("no {operation} of {path}: {journal:#}"))
+}
+
+/// The newest `library_search` result a Project agent received.
+fn search_result(env: &DreamEnv) -> Value {
+    let requests = env.llm.requests.lock().unwrap();
+    requests
+        .iter()
+        .rev()
+        .flat_map(|request| request["messages"].as_array().cloned().unwrap_or_default())
+        .filter(|message| message["role"] == "tool")
+        .find_map(|message| {
+            let result: Value = serde_json::from_str(message["content"].as_str()?).ok()?;
+            result.get("hits").is_some().then_some(result)
+        })
+        .expect("a library_search result")
 }
 
 #[tokio::test]
@@ -186,6 +202,29 @@ async fn project_dream_marks_outdated_notes_and_repairs_links() {
     }
     assert!(!managed.join("architecture/storage.md").exists());
 
+    let search = json!({"tool": "library_search", "args": {"query": "Redis"}}).to_string();
+    env.say_to(&atlas, &search, "Searched.").await;
+    let found = search_result(&env);
+    let storage = found["hits"]
+        .as_array()
+        .expect("hits")
+        .iter()
+        .find(|hit| {
+            hit["path"]
+                .as_str()
+                .is_some_and(|path| path.ends_with("decisions/storage.md"))
+        })
+        .unwrap_or_else(|| panic!("the search finds the note: {found}"));
+    assert_eq!(
+        storage["outdated"], "Sessions moved to Postgres",
+        "an agent searching the Library sees the mark: {storage}"
+    );
+    assert_eq!(
+        storage["repairedLinks"],
+        json!([{"link": "runbook.md", "target": "../runbooks/runbook.md"}]),
+        "{storage}"
+    );
+
     let marks = format!("/api/projects/{atlas}/library/marks");
     let before_undo = env.api().get(&marks).await;
     let shown: Vec<(String, String)> = before_undo["marks"]
@@ -250,6 +289,6 @@ async fn project_dream_marks_outdated_notes_and_repairs_links() {
     write_artifact(
         "dreaming_library.json",
         &json!({"dream": dreamed, "journal": journal, "marksBeforeUndo": before_undo,
-                "marksAfter": after, "moveApproval": refused}),
+                "marksAfter": after, "moveApproval": refused, "search": found}),
     );
 }
