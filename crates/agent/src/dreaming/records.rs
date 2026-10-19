@@ -429,18 +429,39 @@ pub(crate) async fn attach(
     Ok(())
 }
 
-/// The `add` of `record_id` still waiting for its comprehension test, if any.
-pub(crate) async fn waiting_add(pool: &SqlitePool, record_id: &str) -> Result<Option<DreamChange>> {
+/// The newest `add` of `record_id` in `status` (`waiting` or `proposed`), if any.
+pub(crate) async fn pending_add(
+    pool: &SqlitePool,
+    record_id: &str,
+    status: &str,
+) -> Result<Option<DreamChange>> {
     sqlx::query(&format!(
         "SELECT {CHANGE_COLUMNS} FROM dream_changes \
-         WHERE record_id=?1 AND operation='add' AND status='waiting' ORDER BY created_at DESC LIMIT 1"
+         WHERE record_id=?1 AND operation='add' AND status=?2 ORDER BY created_at DESC LIMIT 1"
     ))
     .bind(record_id)
+    .bind(status)
     .fetch_optional(pool)
     .await?
     .as_ref()
     .map(map_change)
     .transpose()
+}
+
+/// Sets the gate of proposed change `change` anew, so commit applies it when the gate lets it
+/// through.
+pub(crate) async fn regate(tx: &mut Transaction<'_, Sqlite>, change: &DreamChange) -> Result<()> {
+    sqlx::query(
+        "UPDATE dream_changes SET gate=?2, gate_reason=?3, detail_json=?4 \
+         WHERE id=?1 AND status='proposed'",
+    )
+    .bind(&change.id)
+    .bind(&change.gate)
+    .bind(&change.gate_reason)
+    .bind(change.detail.to_string())
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 /// Ends the wait of a Guidance item and its `add`: proposed with the wording that passed its

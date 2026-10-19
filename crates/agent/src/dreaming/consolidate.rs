@@ -114,6 +114,9 @@ pub(super) struct Plan {
     attached: Vec<(String, Vec<String>)>,
     /// Waiting `add`s that end their wait, with the item's final text; written last.
     settled: Vec<(DreamChange, String)>,
+    /// Proposed `add`s gated anew, with the gate their new evidence earns; written before the
+    /// gated changes apply.
+    regated: Vec<DreamChange>,
     /// Comprehension cases passed: record, change, episode and whether the item applies.
     cases: Vec<(String, String, String, bool)>,
     /// Operations written, toward the dream's bound.
@@ -377,6 +380,8 @@ impl Consolidator<'_> {
                     plan.operations += 1;
                     if record.status == "waiting" && record.kind == "memory" {
                         self.settle_memory(record, plan).await?;
+                    } else if record.status == "proposed" && record.kind == "memory" {
+                        self.regate_memory(record, plan).await?;
                     } else if record.status == "waiting" {
                         self.test_waiting(record, near_miss, plan).await?;
                     }
@@ -776,7 +781,7 @@ impl Consolidator<'_> {
             .cloned();
         let mut waiting = match planned {
             Some(change) => change,
-            None => match records::waiting_add(self.pool, &record.id).await? {
+            None => match records::pending_add(self.pool, &record.id, "waiting").await? {
                 Some(change) => change,
                 None => return Ok(()),
             },
@@ -1127,6 +1132,9 @@ impl Consolidator<'_> {
         for (change, text) in &plan.settled {
             records::settle_waiting(&mut tx, change, text).await?;
         }
+        for change in &plan.regated {
+            records::regate(&mut tx, change).await?;
+        }
         for (record, change, episode, applies) in &plan.cases {
             records::insert_case(&mut tx, record, change, episode, *applies, self.model, true)
                 .await?;
@@ -1135,6 +1143,7 @@ impl Consolidator<'_> {
             .changes
             .iter()
             .chain(plan.settled.iter().map(|(change, _)| change))
+            .chain(plan.regated.iter())
             .filter(|change| change.status == "proposed");
         let mut approvals = 0;
         for change in gated {

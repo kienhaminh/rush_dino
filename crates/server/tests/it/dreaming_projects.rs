@@ -325,7 +325,7 @@ async fn project_preference_waits_until_stated_in_main() {
 }
 
 /// Failure scenarios: a claim seen under two Project scopes applies without approval, or its
-/// proposal does not say which Projects it comes from.
+/// proposal does not say which Projects it comes from; stated in Main later, it still waits.
 #[tokio::test]
 async fn preference_seen_in_two_projects_is_proposed() {
     let home = tempfile::tempdir().expect("temp home");
@@ -356,9 +356,22 @@ async fn preference_seen_in_two_projects_is_proposed() {
         .filter_map(|project| project["name"].as_str())
         .collect();
     assert_eq!(names, ["Atlas", "Borealis"], "{add}");
+
+    env.say("Write the weekly note", "A long note.").await;
+    env.say("Actually, keep replies concise.", "Sure.").await;
+    let stated = env.dream().await;
+    assert_eq!(stated["status"], "completed", "{stated}");
+    let applied = global_preference(&env).await;
+    assert_eq!(
+        applied["status"], "active",
+        "once stated in Main, the proposal applies: {applied}"
+    );
+    let applied_add = add_of(&env, &applied).await;
+    assert_eq!(applied_add["status"], "applied", "{applied_add}");
+    assert_eq!(applied_add["gate"], "auto", "{applied_add}");
     write_artifact(
         "dreaming_project_promotion_two.json",
-        &json!({"record": record, "add": add}),
+        &json!({"record": record, "add": add, "stated": applied, "statedAdd": applied_add}),
     );
 }
 

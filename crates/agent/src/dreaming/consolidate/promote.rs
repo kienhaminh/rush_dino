@@ -1,7 +1,7 @@
 //! Promotion (ADR 0035): the global dream writes Memory directly only when the user stated the
 //! claim in Main. A claim raised from one Project's dream stays in that Project's Memory, and
 //! its global record waits; seen under two Project scopes it is proposed for approval, labeled
-//! with its Projects. Raised Observations never support global Guidance.
+//! with its Projects, and applies once the user states it in Main. Raised Observations never support global Guidance.
 use serde_json::json;
 
 use super::{Checked, Consolidator, Plan};
@@ -119,7 +119,7 @@ impl Consolidator<'_> {
             .cloned();
         let mut waiting = match planned {
             Some(change) => change,
-            None => match records::waiting_add(self.pool, &record.id).await? {
+            None => match records::pending_add(self.pool, &record.id, "waiting").await? {
                 Some(change) => change,
                 None => return Ok(()),
             },
@@ -128,6 +128,30 @@ impl Consolidator<'_> {
         Self::gate_memory(&mut waiting, record, &record.text, &origin);
         record.status = "proposed".to_owned();
         plan.settled.push((waiting, record.text.clone()));
+        Ok(())
+    }
+
+    /// Applies proposed global Memory `record` once the user states it in Main; a claim two
+    /// Projects raised then needs no approval.
+    pub(super) async fn regate_memory(
+        &self,
+        record: &mut DerivedRecord,
+        plan: &mut Plan,
+    ) -> Checked<()> {
+        let evidence = self.observations(&record.evidence).await?;
+        let origin = self.origin(&evidence.iter().collect::<Vec<_>>()).await?;
+        if !origin.stated {
+            return Ok(());
+        }
+        let Some(mut proposed) = records::pending_add(self.pool, &record.id, "proposed").await?
+        else {
+            return Ok(());
+        };
+        Self::gate_memory(&mut proposed, record, &record.text, &origin);
+        if proposed.gate.as_deref() == Some("auto") {
+            record.status = "active".to_owned();
+            plan.regated.push(proposed);
+        }
         Ok(())
     }
 }
