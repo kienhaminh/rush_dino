@@ -250,6 +250,13 @@ async fn a_team_agent_asks_main_and_the_answers_become_observations() {
     assert_eq!(repeated["answer"], "Helix", "{repeated}");
     assert!(pending(&env).await.is_empty(), "the user was asked again");
 
+    // A team agent cannot read global Memory itself.
+    let run = start(&env, &delegated("memory_search", json!({"query": "Porto"}))).await;
+    completed(&env, &run).await;
+    let searched = scout_result(&env);
+    assert!(searched.contains("ask_main"), "{searched}");
+    assert!(!searched.contains("lives in Porto"), "{searched}");
+
     // The next dream records each question and answer with what Main cited.
     let dream = env.dream().await;
     assert_eq!(dream["status"], "completed", "{dream}");
@@ -292,6 +299,6 @@ async fn a_team_agent_asks_main_and_the_answers_become_observations() {
     write_artifact(
         "ask_main.json",
         &json!({"answered": answered, "escalated": escalated, "repeated": repeated,
-            "observations": observations}),
+            "teamSearch": searched, "observations": observations}),
     );
 }
