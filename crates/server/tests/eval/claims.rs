@@ -98,7 +98,8 @@ impl Sources {
             let real = match &claim {
                 Claim::Path(path) => {
                     let bare = without_line(path.trim_start_matches("./")).trim_end_matches('/');
-                    self.files.contains(bare)
+                    missing(bare)
+                        || self.files.contains(bare)
                         || self
                             .files
                             .iter()
@@ -192,18 +193,45 @@ fn claims(document: &str) -> Vec<Claim> {
     claims
 }
 
-/// `path` without a trailing `:line` or `:line:column`, as in `shop/api.py:42`.
+/// `path` without a trailing `:line`, `:line:column` or `:first-last`, as in
+/// `shop/api.py:42` or `shop/api.py:10-18`, and without a `?query`.
 fn without_line(path: &str) -> &str {
-    let mut bare = path;
+    let mut bare = path.split('?').next().unwrap_or(path);
     for _ in 0..2 {
         match bare.rsplit_once(':') {
-            Some((rest, n)) if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) => {
+            Some((rest, n))
+                if is_line(n)
+                    || n.split_once('-')
+                        .is_some_and(|(a, b)| is_line(a) && is_line(b)) =>
+            {
                 bare = rest
             }
             _ => break,
         }
     }
     bare
+}
+
+fn is_line(n: &str) -> bool {
+    !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())
+}
+
+/// Whether `path` names a route only to show what a missing one returns, such
+/// as `/api/unknown` beside a 404: it claims nothing exists.
+fn missing(path: &str) -> bool {
+    let last = path
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or_default();
+    [
+        "unknown",
+        "missing",
+        "nonexistent",
+        "does-not-exist",
+        "not-found",
+    ]
+    .contains(&last)
 }
 
 /// What a command runs, without its arguments: `make test`, `python3 -m
@@ -255,6 +283,10 @@ fn classify(span: &str) -> Option<Claim> {
     }
     if is_command(span) {
         return Some(Claim::Command(span.to_string()));
+    }
+    if span.starts_with('{') || span.starts_with('[') {
+        // A JSON body such as `{"error":"NotFound","detail":"/api/x"}` cites no path.
+        return None;
     }
     if span.contains(char::is_whitespace) {
         // An endpoint such as `GET /api/orders` cites its path.
@@ -364,7 +396,8 @@ mod tests {
     fn real_claims_pass() {
         let (_dir, sources) = sources();
         let document = "Run tests:\n\n```bash\ngit clone https://example.com/shop.git\nmake test\npython3 -m unittest\npython3 --version\n```\n\n\
-            See `shop/api/orders.py:2` and `shop.api.orders.list_orders()`.\n\
+            See `shop/api/orders.py:2`, `shop/api/orders.py:1-2` and `shop.api.orders.list_orders()`.\n\
+            An unknown route such as `GET /api/unknown?x=1` returns `{\"error\":\"NotFound\",\"detail\":\"/api/unknown\"}`.\n\
             `shop/api/orders.py` defines `list_orders()` for `GET /api/orders`, added in a1b2c3d.\n\
             The docstring says \"GET /api/orders returns every order.\"\n\
             Each line reads \"module bên trái import module bên phải\".\n";

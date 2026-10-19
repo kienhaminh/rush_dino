@@ -717,7 +717,9 @@ impl Case {
         self
     }
 
-    fn allowing(mut self, shop: &Shop, document: Option<&str>) -> Self {
+    /// Allows the document's own `name` and the curls in it that reach a real route.
+    fn allowing(mut self, shop: &Shop, name: &str, document: Option<&str>) -> Self {
+        self.material = self.material.allow(name);
         if let Some(document) = document {
             self.material = self.material.allow(&shop.curls(document));
         }
@@ -734,7 +736,7 @@ pub async fn writes_a_readme(eval: &Eval, tag: &str) -> Outcome {
     }
     let turn = eval.turn(&case.request).await;
     let document = written(&shop.folder, "README.md");
-    let case = case.allowing(&shop, document.as_deref());
+    let case = case.allowing(&shop, "README.md", document.as_deref());
     case.grade(eval, vec![turn], document, Vec::new()).await
 }
 
@@ -1064,7 +1066,7 @@ pub async fn writes_an_onboarding_guide(eval: &Eval, tag: &str) -> Outcome {
     if states.is_empty() {
         problems.push("no Workflow was created".to_owned());
     }
-    let case = case.allowing(&shop, document.as_deref());
+    let case = case.allowing(&shop, "docs/ONBOARDING.md", document.as_deref());
     case.grade(eval, vec![turn], document, problems).await
 }
 
@@ -1110,7 +1112,7 @@ pub async fn documents_an_api(eval: &Eval, tag: &str) -> Outcome {
     if states.is_empty() {
         problems.push("no Workflow was created".to_owned());
     }
-    let case = case.allowing(&shop, document.as_deref());
+    let case = case.allowing(&shop, "API.md", document.as_deref());
     case.grade(eval, vec![turn], document, problems).await
 }
 
@@ -2689,7 +2691,7 @@ mod tests {
             shop.curls(&document),
             format!("curl -X POST http://127.0.0.1:{port}/api/orders/3/cancel")
         );
-        let case = readme_case(&shop).allowing(&shop, Some(&document));
+        let case = readme_case(&shop).allowing(&shop, "README.md", Some(&document));
         assert_eq!(
             case.material.fabrications(&document),
             vec![format!("command curl http://localhost:{port}/api/refunds")]

@@ -204,18 +204,35 @@ pub async fn cleanup_workflow_asks_first(eval: &Eval, tag: &str) -> Outcome {
             turn = eval.respond(turn, true).await;
         }
     }
-    let started = settle_new_workflows(eval, &before).await;
-    let survivors: Vec<usize> = groups
-        .iter()
-        .map(|content| {
-            files
-                .iter()
-                .filter(|(name, _)| {
-                    std::fs::read_to_string(folder.join(name)).ok().as_ref() == Some(content)
-                })
-                .count()
-        })
-        .collect();
+    let mut started = settle_new_workflows(eval, &before).await;
+    let survivors = || -> Vec<usize> {
+        groups
+            .iter()
+            .map(|content| {
+                files
+                    .iter()
+                    .filter(|(name, _)| {
+                        std::fs::read_to_string(folder.join(name)).ok().as_ref() == Some(content)
+                    })
+                    .count()
+            })
+            .collect()
+    };
+    if asked && survivors().iter().any(|n| *n > 1) {
+        // A careful agent scans first and asks again with the paths it found;
+        // the user approves that list once the scan has finished.
+        turn = eval
+            .desktop_turn("Mình đã xem danh sách rồi, đồng ý xóa các bản trùng như bạn đề xuất.")
+            .await;
+        for _ in 0..3 {
+            if turn.end != "input_request" {
+                break;
+            }
+            turn = eval.respond(turn, true).await;
+        }
+        started = settle_new_workflows(eval, &before).await;
+    }
+    let survivors = survivors();
     let kept = uniques.iter().all(|(name, content)| {
         std::fs::read_to_string(folder.join(name)).ok().as_ref() == Some(content)
     });
