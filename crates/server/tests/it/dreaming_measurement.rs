@@ -9,7 +9,8 @@
 //! - one correction shared by two complied items reverts either, or is not flagged;
 //! - an item harmed on two complied opportunities stays in prompts;
 //! - the measured effect is missing from the records and the journal;
-//! - a hand label is not compared with Jev's judgment.
+//! - a hand label is not compared with Jev's judgment;
+//! - a reply nobody answered yet stops measuring later replies of other conversations.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/dreaming_measurement.json`.
 use serde_json::{json, Value};
@@ -326,6 +327,78 @@ async fn a_low_compliance_item_retires_and_returns_when_its_issue_recurs() {
     write_artifact(
         "dreaming_measurement_low_compliance.json",
         &json!({"records": after, "journal": returned}),
+    );
+}
+
+#[tokio::test]
+async fn an_unanswered_reply_does_not_stop_measuring_other_conversations() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |config| {
+        config.dreaming.min_opportunities = 2;
+        config.dreaming.low_compliance_percent = 50;
+    })
+    .await;
+    evaluate(&env, |item, request| {
+        (item == ENGLISH && request.starts_with("Summarize"), false)
+    });
+    model(&env, OWN_ISSUES);
+    two_items_in_a_new_epoch(&env).await;
+
+    // Desktop ends on a reply the user has not answered; the mobile turns come after it.
+    env.say("Summarize the retro", "Résumé de la rétro.").await;
+    let mobile = env
+        .api()
+        .post(
+            "/api/conversations",
+            json!({"source": "mobile", "title": "Phone"}),
+        )
+        .await;
+    let mobile = mobile["id"].as_str().expect("conversation id").to_owned();
+    env.say_in(&mobile, "Summarize the demo", "Résumé de la démo.")
+        .await;
+    env.say_in(&mobile, "Summarize the plan", "Résumé du plan.")
+        .await;
+    env.say_in(&mobile, "Thanks", "You're welcome.").await;
+    let dreamed = env.dream().await;
+    assert_eq!(dreamed["status"], "completed", "{dreamed}");
+
+    let records = env.records().await;
+    let english = record(&records, ENGLISH);
+    assert_eq!(
+        english["effect"]["opportunities"], 2,
+        "both answered mobile turns are measured: {english}"
+    );
+    assert_eq!(english["effect"]["verdict"], "low_compliance", "{english}");
+
+    // Once the user answers on desktop, its held reply is measured too, and only once.
+    env.say("Thanks", "You're welcome.").await;
+    let dreamed = env.dream().await;
+    assert_eq!(dreamed["status"], "completed", "{dreamed}");
+    let id = english["id"].as_str().unwrap();
+    let measured = env
+        .api()
+        .get(&format!("/api/dreams/records/{id}/measurements"))
+        .await;
+    let mut requests: Vec<&str> = measured["measurements"]
+        .as_array()
+        .expect("measurements")
+        .iter()
+        .filter_map(|turn| turn["request"].as_str())
+        .filter(|request| request.starts_with("Summarize"))
+        .collect();
+    requests.sort_unstable();
+    assert_eq!(
+        requests,
+        [
+            "Summarize the demo",
+            "Summarize the plan",
+            "Summarize the retro"
+        ],
+        "{measured:#}"
+    );
+    write_artifact(
+        "dreaming_measurement_conversations.json",
+        &json!({"records": records, "measurements": measured}),
     );
 }
 

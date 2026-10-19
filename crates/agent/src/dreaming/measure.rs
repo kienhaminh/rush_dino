@@ -262,6 +262,8 @@ impl Measurer<'_> {
         .bind(through)
         .fetch_all(self.pool)
         .await?;
+        // The oldest reply still waiting for the user; the checkpoint stays before it.
+        let mut held: Option<i64> = None;
         for row in rows {
             let tool_calls: Option<String> = row.try_get("tool_calls")?;
             let reply = Reply {
@@ -271,15 +273,19 @@ impl Measurer<'_> {
                 content: row.try_get("content")?,
                 created_at: row.try_get("created_at")?,
             };
-            if !ends_turn(&reply.content, tool_calls.as_deref()) {
-                self.advance(reply.rowid).await?;
+            let settled = held.map_or(reply.rowid, |held| reply.rowid.min(held - 1));
+            if !ends_turn(&reply.content, tool_calls.as_deref())
+                || self.judged(&reply, &items).await?
+            {
+                self.advance(settled).await?;
                 continue;
             }
             // A correction can only be found once the user's next message was read.
             if !self.followed(&reply, through).await? {
-                break;
+                held.get_or_insert(reply.rowid);
+                continue;
             }
-            if let Some(reason) = self.measure(&reply, &items).await? {
+            if let Some(reason) = self.measure(&reply, &items, settled).await? {
                 return Ok(Measured::Deferred(reason));
             }
         }
@@ -288,8 +294,8 @@ impl Measurer<'_> {
     }
 
     /// Judges `reply` for every item its Epoch carried and commits the judgments with the
-    /// checkpoint past it; `Some` says why Jev could not judge.
-    async fn measure(&self, reply: &Reply, items: &[Item]) -> Result<Option<String>> {
+    /// checkpoint moved to `settled`; `Some` says why Jev could not judge.
+    async fn measure(&self, reply: &Reply, items: &[Item], settled: i64) -> Result<Option<String>> {
         let (epoch, layer) = self.epoch_at(reply).await?;
         let present: Vec<&Item> = items
             .iter()
@@ -302,7 +308,7 @@ impl Measurer<'_> {
             .collect();
         let request = self.request(reply).await?;
         let (Some(request), false) = (request, present.is_empty()) else {
-            self.advance(reply.rowid).await?;
+            self.advance(settled).await?;
             return Ok(None);
         };
         let Some(jev) = self.jev else {
@@ -363,7 +369,7 @@ impl Measurer<'_> {
             .execute(&mut *tx)
             .await?;
         }
-        runs::advance_measured(&mut tx, self.scope, reply.rowid).await?;
+        runs::advance_measured(&mut tx, self.scope, settled).await?;
         tx.commit().await?;
         Ok(None)
     }
@@ -484,6 +490,20 @@ impl Measurer<'_> {
             });
         }
         Ok(items)
+    }
+
+    /// Whether an earlier dream already judged `reply` for any of `items`.
+    async fn judged(&self, reply: &Reply, items: &[Item]) -> Result<bool> {
+        let ids: Vec<&str> = items.iter().map(|item| item.record.id.as_str()).collect();
+        let judged: Option<i64> = sqlx::query_scalar(
+            "SELECT 1 FROM guidance_measurements \
+             WHERE record_id IN (SELECT value FROM json_each(?1)) AND reply_message_id=?2 LIMIT 1",
+        )
+        .bind(json!(ids).to_string())
+        .bind(&reply.id)
+        .fetch_optional(self.pool)
+        .await?;
+        Ok(judged.is_some())
     }
 
     /// Whether the user wrote again in `reply`'s conversation by `through`.

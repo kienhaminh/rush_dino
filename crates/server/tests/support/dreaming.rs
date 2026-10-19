@@ -180,12 +180,17 @@ impl DreamEnv {
 
     /// A Main turn whose reply is `reply`; returns the saved reply.
     pub async fn say(&self, message: &str, reply: &str) -> Value {
+        self.say_in("desktop", message, reply).await
+    }
+
+    /// A Main turn in `conversation` whose reply is `reply`; returns the saved reply.
+    pub async fn say_in(&self, conversation: &str, message: &str, reply: &str) -> Value {
         self.llm
             .final_replies
             .lock()
             .unwrap()
             .insert(message.to_owned(), reply.to_owned());
-        let answer = self.api().turn("desktop", message).await;
+        let answer = self.api().turn(conversation, message).await;
         // The server limits WebSocket connects per second.
         tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
         answer
