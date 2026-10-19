@@ -189,6 +189,14 @@ impl Checkpoint {
     }
 }
 
+/// The JSON object a model reply embeds: the text from its first `{` to its last `}`.
+fn embedded_json(content: &str) -> Option<&str> {
+    match (content.find('{'), content.rfind('}')) {
+        (Some(start), Some(end)) if start < end => Some(&content[start..=end]),
+        _ => None,
+    }
+}
+
 /// Main's global operator conversations, which the global dream reads.
 pub(crate) const GLOBAL_CONVERSATIONS: &str = "SELECT id FROM conversations \
      WHERE kind='user' AND project_id IS NULL AND source IN ('desktop','mobile','telegram')";

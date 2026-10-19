@@ -454,10 +454,7 @@ struct Item {
 }
 
 fn parse_extracted(content: &str) -> Vec<Item> {
-    let json = match (content.find('{'), content.rfind('}')) {
-        (Some(start), Some(end)) if start < end => &content[start..=end],
-        _ => content,
-    };
+    let json = super::embedded_json(content).unwrap_or(content);
     match serde_json::from_str::<Extracted>(json) {
         Ok(extracted) => extracted.observations,
         Err(error) => {

@@ -217,7 +217,5 @@ impl Consolidator<'_> {
 }
 
 fn object(content: &str) -> Option<Value> {
-    let start = content.find('{')?;
-    let end = content.rfind('}')?;
-    serde_json::from_str(content.get(start..=end)?).ok()
+    serde_json::from_str(super::embedded_json(content)?).ok()
 }

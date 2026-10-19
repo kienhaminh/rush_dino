@@ -860,10 +860,7 @@ impl Consolidator<'_> {
 /// The proposed operations; a reply that is not JSON fails the dream, so the batch waits for
 /// the next one rather than passing unread.
 fn parse(content: &str) -> Result<Proposal> {
-    let json = match (content.find('{'), content.rfind('}')) {
-        (Some(start), Some(end)) if start < end => &content[start..=end],
-        _ => content,
-    };
+    let json = super::embedded_json(content).unwrap_or(content);
     serde_json::from_str(json)
         .map_err(|error| AppError::Agent(format!("the dream proposal is not JSON: {error}")))
 }
