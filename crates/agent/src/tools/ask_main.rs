@@ -137,6 +137,18 @@ impl AskMainTool {
             .collect())
     }
 
+    /// Whether the user stopped run `run_id` or its root run, rather than the question.
+    async fn stopped(&self, run_id: &str, root_run: Option<&str>) -> Result<bool> {
+        Ok(sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM runtime_runs WHERE id IN (?1, ?2) AND abort_requested=1",
+        )
+        .bind(run_id)
+        .bind(root_run)
+        .fetch_one(&*self.pool)
+        .await?
+            > 0)
+    }
+
     /// Asks the user `question` for `asker`; logs it so it never escalates twice.
     async fn escalate(&self, asker: &Asker, question: &str) -> Result<Value> {
         let context = current_tool_execution_context()
@@ -145,6 +157,7 @@ impl AskMainTool {
             Some(root) => (root.session_id, Some(root.conversation_id)),
             None => (context.session_id, context.conversation_id),
         };
+        let root_run = context.root_run_id.clone();
         let (Some(session_id), Some(conversation_id), Some(run_id)) =
             (session_id, conversation_id, context.run_id)
         else {
@@ -164,7 +177,7 @@ impl AskMainTool {
             request_id: request_id.clone(),
             session_id,
             conversation_id,
-            run_id: Some(run_id),
+            run_id: Some(run_id.clone()),
             payload: InputRequestPayload {
                 spec: question_spec(&asker.agent_id, question),
             },
@@ -193,6 +206,13 @@ impl AskMainTool {
                     json!({"question": question, "answer": answer, "askedUser": true,
                     "provenance": Provenance::User, "sources": [{"kind": "user",
                     "id": request_id, "text": answer, "provenance": Provenance::User}]}),
+                )
+            }
+            _ if self.stopped(&run_id, root_run.as_deref()).await? => {
+                self.questions.withdraw(&id).await?;
+                Ok(
+                    json!({"question": question, "answer": null, "askedUser": true,
+                    "sources": [], "note": "The run was stopped before the user answered."}),
                 )
             }
             _ => {
