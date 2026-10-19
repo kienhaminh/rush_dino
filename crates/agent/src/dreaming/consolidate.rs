@@ -53,7 +53,8 @@ const PROPOSE_INSTRUCTIONS: &str = "You maintain the assistant's derived Memory 
 from Observations. Propose only these operations, as JSON {\"operations\":[...]}: \
 add {kind: memory|guidance, subject, attribute, scope: global|project:<id>|target:<name>, \
 polarity: positive|negative, conditions, target (Guidance only: main, team, skill:<name>, \
-tool:<name>, user_preferences), text, qualifiers: [conditions, negations, scopes, dates and \
+tool:<name>, user_preferences), issue (Guidance only: the recurring problem it addresses, \
+in a few words), text, qualifiers: [conditions, negations, scopes, dates and \
 entities the text must keep], evidence: [o labels], near_miss (Guidance only: the q label of a recent request where its \
 condition does not hold)}; merge {records: [r labels], text, \
 evidence}; split {record, parts: [{text, qualifiers}], evidence}; rephrase {record, text, evidence, \
@@ -129,6 +130,7 @@ struct Proposed {
     polarity: Option<String>,
     conditions: Option<String>,
     target: Option<String>,
+    issue: Option<String>,
     text: Option<String>,
     qualifiers: Vec<String>,
     evidence: Vec<String>,
@@ -397,6 +399,7 @@ impl Consolidator<'_> {
             ("proposed", text, json!({}), vec![])
         };
         let now = Utc::now().to_rfc3339();
+        let issue = (kind == "guidance").then(|| issue_of(proposed, &claim));
         let record = DerivedRecord {
             id,
             scope: self.scope.as_str().to_owned(),
@@ -406,6 +409,7 @@ impl Consolidator<'_> {
             claim_scope: claim.scope.clone(),
             polarity: claim.polarity.clone(),
             conditions: claim.conditions.trim().to_owned(),
+            issue,
             target,
             tier: "short_term".to_owned(),
             qualifiers,
@@ -1192,6 +1196,17 @@ fn claim_of(proposed: &Proposed, parent: Option<&DerivedRecord>) -> Checked<Clai
         )
         .unwrap_or_default(),
     })
+}
+
+/// The Issue a Guidance `add` names, else its claim's attribute.
+fn issue_of(proposed: &Proposed, claim: &Claim) -> String {
+    proposed
+        .issue
+        .as_deref()
+        .map(str::trim)
+        .filter(|issue| !issue.is_empty())
+        .unwrap_or(claim.attribute.trim())
+        .to_owned()
 }
 
 fn claim_of_record(record: &DerivedRecord) -> Claim {

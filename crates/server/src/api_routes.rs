@@ -318,6 +318,15 @@ api_routes! {
     "/api/dreams/records" {
         GET routes::dreams::records => "List a scope's derived Memory records and Guidance items",
     }
+    "/api/dreams/records/:id/measurements" {
+        GET routes::dreams::measurements => "List the Main turns measured for a Guidance item",
+    }
+    "/api/dreams/measurements/:id/label" {
+        POST routes::dreams::label => "Hand-label a measured turn's opportunity and compliance",
+    }
+    "/api/dreams/calibration" {
+        GET routes::dreams::calibration => "Compare Jev's Guidance judgments with the hand-labeled sample",
+    }
     "/api/dreams/records/:id/cases" {
         GET routes::dreams::cases => "List the comprehension cases a Guidance item passed, rerun when the runtime model changes",
     }

@@ -302,3 +302,33 @@ fn map_run(row: &SqliteRow) -> Result<DreamRun> {
         finished_at: row.try_get("finished_at")?,
     })
 }
+
+/// The last Main reply the scope's dreams measured, by message rowid.
+pub(crate) async fn measured_rowid(pool: &SqlitePool, scope: DreamScope) -> Result<i64> {
+    Ok(
+        sqlx::query_scalar("SELECT measured_rowid FROM dream_checkpoints WHERE scope=?")
+            .bind(scope.as_str())
+            .fetch_optional(pool)
+            .await?
+            .unwrap_or(0),
+    )
+}
+
+/// Moves the scope's measured reply forward, never back.
+pub(crate) async fn advance_measured(
+    tx: &mut Transaction<'_, Sqlite>,
+    scope: DreamScope,
+    rowid: i64,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO dream_checkpoints (scope,measured_rowid,updated_at) VALUES (?1,?2,?3) \
+         ON CONFLICT(scope) DO UPDATE SET measured_rowid=MAX(measured_rowid,excluded.measured_rowid), \
+         updated_at=excluded.updated_at",
+    )
+    .bind(scope.as_str())
+    .bind(rowid)
+    .bind(Utc::now().to_rfc3339())
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}

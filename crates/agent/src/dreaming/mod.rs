@@ -6,6 +6,7 @@ mod checks;
 mod comprehend;
 mod consolidate;
 mod gather;
+pub mod measure;
 pub mod records;
 pub mod runs;
 pub mod schedule;
@@ -137,6 +138,16 @@ impl Dreamer {
                 Gathered::Deferred(reason) => return Ok((DreamStatus::Deferred, Some(reason))),
                 Gathered::OverBudget => return Ok(over_budget()),
                 Gathered::Done => {}
+            }
+            let measurer = measure::Measurer {
+                pool: &self.pool,
+                jev: self.jev.as_deref(),
+                dream_id: id,
+                scope,
+                settings,
+            };
+            if let measure::Measured::Deferred(reason) = measurer.run().await? {
+                return Ok((DreamStatus::Deferred, Some(reason)));
             }
             let spent = u64::try_from(runs::get(&self.pool, id).await?.tokens).unwrap_or(0);
             let consolidator = Consolidator {

@@ -27,6 +27,8 @@ pub struct DerivedRecord {
     pub polarity: String,
     pub conditions: String,
     pub target: Option<String>,
+    /// The recurring problem a Guidance item addresses.
+    pub issue: Option<String>,
     pub tier: String,
     pub text: String,
     pub qualifiers: Vec<String>,
@@ -85,7 +87,7 @@ pub struct RegressionCase {
 pub const REJECTION_REASONS: [&str; 3] = ["wrong", "unclear", "not_now"];
 
 const RECORD_COLUMNS: &str = "id,scope,kind,subject,attribute,claim_scope,polarity,conditions,\
-     target,tier,text,qualifiers_json,evidence_json,status,version,created_at,updated_at";
+     target,tier,text,qualifiers_json,evidence_json,status,version,created_at,updated_at,issue";
 const CHANGE_COLUMNS: &str = "id,dream_id,scope,operation,record_id,inputs_json,base_version,\
      text,detail_json,evidence_json,status,reason,created_at,decided_at,gate,gate_reason,undone_at,\
      decided_by";
@@ -228,7 +230,7 @@ pub(crate) async fn insert_record(
 ) -> Result<()> {
     sqlx::query(&format!(
         "INSERT INTO derived_records ({RECORD_COLUMNS}) \
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)"
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)"
     ))
     .bind(&record.id)
     .bind(&record.scope)
@@ -247,6 +249,7 @@ pub(crate) async fn insert_record(
     .bind(record.version)
     .bind(&record.created_at)
     .bind(&record.updated_at)
+    .bind(&record.issue)
     .execute(&mut **tx)
     .await?;
     Ok(())
@@ -606,7 +609,14 @@ fn created_by(change: &DreamChange) -> Vec<String> {
 pub async fn undo(pool: &SqlitePool, id: &str, reason: &str) -> Result<DreamChange> {
     valid_reason(reason)?;
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let change = change_in(&mut tx, id).await?;
+    undo_in(&mut tx, id, reason).await?;
+    let undone = change_in(&mut tx, id).await?;
+    tx.commit().await?;
+    Ok(undone)
+}
+
+async fn undo_in(tx: &mut Transaction<'_, Sqlite>, id: &str, reason: &str) -> Result<()> {
+    let change = change_in(tx, id).await?;
     if !matches!(change.status.as_str(), "applied" | "approved") {
         return Err(AppError::Conflict(format!(
             "this change is {}, not an applied change",
@@ -615,7 +625,7 @@ pub async fn undo(pool: &SqlitePool, id: &str, reason: &str) -> Result<DreamChan
     }
     if change.operation == "attach" {
         detach(
-            &mut tx,
+            tx,
             change.record_id.as_deref().unwrap_or_default(),
             &change.evidence,
         )
@@ -623,7 +633,7 @@ pub async fn undo(pool: &SqlitePool, id: &str, reason: &str) -> Result<DreamChan
     } else {
         let undo = &change.detail["undo"];
         for (record, version) in undo["versions"].as_object().into_iter().flatten() {
-            let current = record_in(&mut tx, record).await?;
+            let current = record_in(tx, record).await?;
             if version.as_i64() != Some(current.version) {
                 return Err(AppError::Conflict(format!(
                     "record {record} changed since this change; undo would overwrite it"
@@ -631,24 +641,89 @@ pub async fn undo(pool: &SqlitePool, id: &str, reason: &str) -> Result<DreamChan
             }
         }
         for created in undo["created"].as_array().into_iter().flatten() {
-            let current = record_in(&mut tx, created.as_str().unwrap_or_default()).await?;
-            restore(&mut tx, &current, "rejected", &current, id).await?;
+            let current = record_in(tx, created.as_str().unwrap_or_default()).await?;
+            restore(tx, &current, "rejected", &current, id).await?;
         }
         for before in undo["restore"].as_array().into_iter().flatten() {
             let before = record_from_json(before)?;
-            let current = record_in(&mut tx, &before.id).await?;
-            restore(&mut tx, &current, &before.status, &before, id).await?;
+            let current = record_in(tx, &before.id).await?;
+            restore(tx, &current, &before.status, &before, id).await?;
         }
     }
     sqlx::query("UPDATE dream_changes SET undone_at=?2, reason=?3 WHERE id=?1")
         .bind(id)
         .bind(Utc::now().to_rfc3339())
         .bind(reason)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
-    let undone = change_in(&mut tx, id).await?;
+    Ok(())
+}
+
+/// The id of the newest applied change that admitted record `?1`'s current wording.
+pub(crate) const ADMISSION: &str = "SELECT id FROM dream_changes \
+     WHERE (record_id=?1 OR EXISTS (SELECT 1 FROM json_each(json_extract(detail_json,'$.parts')) \
+       WHERE value=?1)) \
+     AND operation IN ('add','merge','split','rephrase') \
+     AND status IN ('applied','approved') AND undone_at IS NULL \
+     ORDER BY decided_at DESC, rowid DESC LIMIT 1";
+
+/// The id of the newest applied change that admitted record `?1`, undone or not: what a
+/// reverted item was measured under.
+pub(crate) const LAST_ADMISSION: &str = "SELECT id FROM dream_changes \
+     WHERE (record_id=?1 OR EXISTS (SELECT 1 FROM json_each(json_extract(detail_json,'$.parts')) \
+       WHERE value=?1)) \
+     AND operation IN ('add','merge','split','rephrase') \
+     AND status IN ('applied','approved') \
+     ORDER BY decided_at DESC, rowid DESC LIMIT 1";
+
+/// The newest applied change that admitted `record_id`'s current wording (its `add`, `merge`,
+/// `split` or `rephrase`, not undone), with when it was decided.
+pub(crate) async fn admission(
+    pool: &SqlitePool,
+    record_id: &str,
+) -> Result<Option<(String, chrono::DateTime<Utc>)>> {
+    let row: Option<(String, Option<String>)> = sqlx::query_as(&format!(
+        "SELECT id, decided_at FROM dream_changes WHERE id IS ({ADMISSION})"
+    ))
+    .bind(record_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.and_then(|(id, at)| {
+        let at = chrono::DateTime::parse_from_rfc3339(at.as_deref()?).ok()?;
+        Some((id, at.with_timezone(&Utc)))
+    }))
+}
+
+/// Reverts Guidance the dream measured as harmful: undoes the change that admitted its current
+/// wording as "wrong", keeping `effect` on it. None when nothing admitted it or a record moved
+/// on since, so undo would overwrite later work.
+pub(crate) async fn revert(
+    pool: &SqlitePool,
+    record_id: &str,
+    effect: &Value,
+) -> Result<Option<String>> {
+    let Some((change, _)) = admission(pool, record_id).await? else {
+        return Ok(None);
+    };
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    match undo_in(&mut tx, &change, "wrong").await {
+        Ok(()) => {}
+        Err(AppError::Conflict(reason)) => {
+            tracing::warn!(record = record_id, %reason, "harmful Guidance not reverted");
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
+    }
+    sqlx::query(
+        "UPDATE dream_changes SET detail_json=json_set(detail_json,'$.revertedFor',json(?2)) \
+         WHERE id=?1",
+    )
+    .bind(&change)
+    .bind(effect.to_string())
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
-    Ok(undone)
+    Ok(Some(change))
 }
 
 fn record_from_json(value: &Value) -> Result<DerivedRecord> {
@@ -677,6 +752,7 @@ fn record_from_json(value: &Value) -> Result<DerivedRecord> {
         polarity: field("polarity"),
         conditions: field("conditions"),
         target: value["target"].as_str().map(str::to_owned),
+        issue: value["issue"].as_str().map(str::to_owned),
         tier: field("tier"),
         text: field("text"),
         qualifiers: list("qualifiers"),
@@ -1055,6 +1131,7 @@ fn map_record(row: &SqliteRow) -> Result<DerivedRecord> {
         polarity: row.try_get("polarity")?,
         conditions: row.try_get("conditions")?,
         target: row.try_get("target")?,
+        issue: row.try_get("issue")?,
         tier: row.try_get("tier")?,
         text: row.try_get("text")?,
         qualifiers: from_json(row, "qualifiers_json")?,

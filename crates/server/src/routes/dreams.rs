@@ -104,7 +104,9 @@ pub async fn journal(
     let scope = DreamScope::parse(query.scope.as_deref().unwrap_or("global"))?;
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
     let changes = dreaming::records::journal(state.pool().as_ref(), scope, limit).await?;
-    Ok(Json(json!({"changes": changes})))
+    let effects =
+        dreaming::measure::effects(state.pool().as_ref(), scope, &state.config().dreaming).await?;
+    Ok(Json(json!({"changes": changes, "effects": effects})))
 }
 
 /// A scope's derived Memory records and Guidance items, oldest first.
@@ -116,6 +118,19 @@ pub async fn records(
     state.orchestration.owner(principal)?;
     let scope = DreamScope::parse(query.scope.as_deref().unwrap_or("global"))?;
     let records = dreaming::records::list(state.pool().as_ref(), scope).await?;
+    let effects =
+        dreaming::measure::effects(state.pool().as_ref(), scope, &state.config().dreaming).await?;
+    let records: Vec<Value> = records
+        .into_iter()
+        .map(|record| {
+            let effect = effects.get(&record.id).cloned();
+            let mut value = json!(record);
+            if let Some(effect) = effect {
+                value["effect"] = json!(effect);
+            }
+            value
+        })
+        .collect();
     Ok(Json(json!({"records": records})))
 }
 
@@ -163,5 +178,55 @@ pub async fn undo(
     state.orchestration.owner(principal)?;
     Ok(Json(
         dreaming::records::undo(state.pool().as_ref(), &id, &request.reason).await?,
+    ))
+}
+
+/// The Main turns measured for a Guidance item, oldest first.
+pub async fn measurements(
+    State(state): State<AppState>,
+    principal: Option<Extension<AuthenticatedOperator>>,
+    Path(id): Path<String>,
+) -> std::result::Result<Json<Value>, PilotApiError> {
+    state.orchestration.owner(principal)?;
+    let measurements = dreaming::measure::list(state.pool().as_ref(), &id).await?;
+    Ok(Json(json!({"measurements": measurements})))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LabelRequest {
+    opportunity: bool,
+    complied: bool,
+}
+
+/// Records the operator's hand label of a measured turn, to calibrate Jev against.
+pub async fn label(
+    State(state): State<AppState>,
+    principal: Option<Extension<AuthenticatedOperator>>,
+    Path(id): Path<String>,
+    Json(request): Json<LabelRequest>,
+) -> std::result::Result<Json<dreaming::measure::Measurement>, PilotApiError> {
+    state.orchestration.owner(principal)?;
+    Ok(Json(
+        dreaming::measure::label(
+            state.pool().as_ref(),
+            &id,
+            request.opportunity,
+            request.complied,
+        )
+        .await?,
+    ))
+}
+
+/// How Jev's Guidance judgments of a scope agree with the hand-labeled sample.
+pub async fn calibration(
+    State(state): State<AppState>,
+    principal: Option<Extension<AuthenticatedOperator>>,
+    Query(query): Query<ListQuery>,
+) -> std::result::Result<Json<dreaming::measure::Calibration>, PilotApiError> {
+    state.orchestration.owner(principal)?;
+    let scope = DreamScope::parse(query.scope.as_deref().unwrap_or("global"))?;
+    Ok(Json(
+        dreaming::measure::calibration(state.pool().as_ref(), scope).await?,
     ))
 }

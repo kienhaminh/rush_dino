@@ -386,6 +386,16 @@ pub struct DreamingConfig {
     pub token_budget: u64,
     /// Hours a proposal waits for the operator before it expires as "not now".
     pub approval_expiry_hours: u32,
+    /// Opportunities below which a Guidance item's verdict is "insufficient data" and it stays.
+    pub min_opportunities: u32,
+    /// Compliance, in percent of opportunities, below which an item retires once it has the
+    /// minimum opportunities.
+    pub low_compliance_percent: u32,
+    /// Harmed complied opportunities that revert an item.
+    pub harm_to_revert: u32,
+    /// Days after admission during which an item counts as newly admitted, so harm on a turn
+    /// can be attributed to it.
+    pub observation_window_days: u32,
 }
 
 impl Default for DreamingConfig {
@@ -398,6 +408,10 @@ impl Default for DreamingConfig {
             max_operations: 10,
             token_budget: 50_000,
             approval_expiry_hours: 336,
+            min_opportunities: 5,
+            low_compliance_percent: 30,
+            harm_to_revert: 2,
+            observation_window_days: 14,
         }
     }
 }
