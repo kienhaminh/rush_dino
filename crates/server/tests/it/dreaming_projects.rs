@@ -15,8 +15,8 @@
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/dreaming_project_guidance.json`,
 //! `dreaming_project_promotion_stated.json`, `dreaming_project_promotion_two.json`,
-//! `dreaming_project_isolated.json`, `dreaming_project_raise_not_json.json` and
-//! `dreaming_project_hand_off.json`.
+//! `dreaming_project_promotion_same_dream.json`, `dreaming_project_isolated.json`,
+//! `dreaming_project_raise_not_json.json` and `dreaming_project_hand_off.json`.
 use reqwest::Method;
 use serde_json::{json, Value};
 
@@ -231,7 +231,16 @@ const PREFERENCE: &str = "The user prefers concise replies.";
 /// follows the propose prompt: a claim already recorded gets its `add` again only when the
 /// prompt asks for one to cite new evidence.
 fn promote(env: &DreamEnv) {
-    env.respond_with(|body| {
+    promote_with(env, false);
+}
+
+/// `promote`, proposing one `add` per cited Observation, in the order the prompt lists them.
+fn promote_each(env: &DreamEnv) {
+    promote_with(env, true);
+}
+
+fn promote_with(env: &DreamEnv, each: bool) {
+    env.respond_with(move |body| {
         if is_stage(body, "extract") {
             let (label, text) = labeled_lines(body)
                 .into_iter()
@@ -265,12 +274,17 @@ fn promote(env: &DreamEnv) {
             .iter()
             .any(|(label, text)| label.starts_with('r') && text.contains("reply length"));
         let cites_again = text_of(&body["messages"][0]).contains("repeat its add");
+        let add = |evidence: Vec<String>| {
+            json!({"op": "add", "kind": "memory", "subject": "user",
+                "attribute": "reply length", "scope": scope, "polarity": "positive",
+                "conditions": "", "text": PREFERENCE, "evidence": evidence})
+        };
         let operations: Vec<Value> = if cited.is_empty() || (recorded && !cites_again) {
             Vec::new()
+        } else if each {
+            cited.into_iter().map(|label| add(vec![label])).collect()
         } else {
-            vec![json!({"op": "add", "kind": "memory", "subject": "user",
-                "attribute": "reply length", "scope": scope, "polarity": "positive",
-                "conditions": "", "text": PREFERENCE, "evidence": cited})]
+            vec![add(cited)]
         };
         Some(json!({"operations": operations}).to_string())
     });
@@ -402,6 +416,47 @@ async fn preference_seen_in_two_projects_is_proposed() {
     write_artifact(
         "dreaming_project_promotion_two.json",
         &json!({"record": record, "add": add, "stated": applied, "statedAdd": applied_add}),
+    );
+}
+
+/// Failure scenario: one dream attaches a second Project's evidence to a waiting claim and
+/// then Main's statement, and the claim still waits for approval.
+#[tokio::test]
+async fn stated_in_main_with_a_second_project_in_one_dream_applies() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |_| {}).await;
+    evaluate(&env);
+    promote_each(&env);
+    let atlas = env.create_project("Atlas").await;
+    let borealis = env.create_project("Borealis").await;
+    env.say_to(&atlas, "Summarize the report", "A long summary.")
+        .await;
+    env.say_to(&atlas, "Actually, keep replies concise.", "Sure.")
+        .await;
+    assert_eq!(env.dream_of(&atlas).await["status"], "completed");
+    assert_eq!(env.dream().await["status"], "completed");
+    assert_eq!(global_preference(&env).await["status"], "waiting");
+
+    env.say_to(&borealis, "Summarize the report", "A long summary.")
+        .await;
+    env.say_to(&borealis, "Actually, keep replies concise.", "Sure.")
+        .await;
+    assert_eq!(env.dream_of(&borealis).await["status"], "completed");
+    env.say("Write the weekly note", "A long note.").await;
+    env.say("Actually, keep replies concise.", "Sure.").await;
+    let stated = env.dream().await;
+    assert_eq!(stated["status"], "completed", "{stated}");
+    let record = global_preference(&env).await;
+    let add = add_of(&env, &record).await;
+    assert_eq!(
+        record["status"], "active",
+        "stated in Main in the same dream, the claim applies: {record} {add}"
+    );
+    assert_eq!(add["status"], "applied", "{add}");
+    assert_eq!(add["gate"], "auto", "{add}");
+    write_artifact(
+        "dreaming_project_promotion_same_dream.json",
+        &json!({"dream": stated, "record": record, "add": add}),
     );
 }
 
