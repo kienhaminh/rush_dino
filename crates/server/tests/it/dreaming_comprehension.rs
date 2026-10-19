@@ -7,13 +7,14 @@
 //! - Guidance with one episode is proposed, or approved, before it can be tested;
 //! - the test runs without the Epoch prompt, shows the item's own earlier wording beside it, or
 //!   shows the outcome or the user's correction in the held-out episode;
+//! - an item citing several episodes is meaning-checked or rephrased from the held-out one;
 //! - an over-triggering item that applies to its near-miss is proposed, or a rephrase of an
 //!   approved item that does so replaces it;
 //! - an item that keeps failing is rephrased more than twice, or kept;
 //! - a passing item's cases are not shown in the journal or kept for reruns;
 //! - the test's model calls are not counted toward the dream's tokens.
 //!
-//! Writes `$CARGO_TARGET_TMPDIR/dreaming_comprehension.json`.
+//! Writes `$CARGO_TARGET_TMPDIR/dreaming_comprehension.json` and `dreaming_held_out.json`.
 use reqwest::Method;
 use serde_json::{json, Value};
 
@@ -419,4 +420,68 @@ async fn an_over_triggering_item_fails_its_near_miss_and_is_dropped_after_two_re
     assert_eq!(records.len(), 1, "{records:#?}");
     assert_eq!(records[0]["status"], "dropped", "no item is kept");
     assert_eq!(records[0]["text"], OVER);
+}
+
+#[tokio::test]
+async fn an_item_citing_two_episodes_is_written_without_the_held_out_one() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |_| {}).await;
+    evaluate(&env);
+    model(&env, RULE, |body| {
+        let evidence = labels(body, 'o', "English");
+        (evidence.len() == 2)
+            .then(|| add(OVER, json!(evidence), near_miss(body)))
+            .into_iter()
+            .collect()
+    });
+    two_corrections_and_a_near_miss(&env).await;
+    let from = sent(&env);
+    let dreamed = env.dream().await;
+    assert_eq!(dreamed["status"], "completed", "{dreamed}");
+
+    let journal = env.journal().await;
+    let [proposal] = changes(&journal, "add").try_into().expect("one add");
+    assert_eq!(proposal["status"], "proposed", "{journal:#}");
+    assert_eq!(proposal["text"], RULE, "{proposal}");
+    let held_out = "summaries in English please";
+    let episodes: Vec<String> = calls(&env, from, "comprehend")
+        .iter()
+        .map(|call| text_of(&call["messages"][1]))
+        .filter(|asked| !asked.contains(NEAR_MISS))
+        .collect();
+    assert!(
+        !episodes.is_empty()
+            && episodes
+                .iter()
+                .all(|asked| asked.contains("Summarize the standup")),
+        "the newest episode is the one tested: {episodes:#?}"
+    );
+    let checked: Vec<Value> = env
+        .jev
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|request| request["questions"].get("faithful").is_some())
+        .map(|request| request["state"]["sources"].clone())
+        .collect();
+    assert!(!checked.is_empty());
+    for sources in &checked {
+        assert!(
+            !sources.to_string().contains(held_out),
+            "the meaning check reads the other evidence only: {sources}"
+        );
+    }
+    let [clarify] = calls(&env, from, "rephrase")
+        .try_into()
+        .expect("one rephrase");
+    let asked = text_of(&clarify["messages"][1]);
+    assert!(
+        asked.contains("write summaries in English") && !asked.contains(held_out),
+        "the rephrase sees the other evidence only: {asked}"
+    );
+    write_artifact(
+        "dreaming_held_out.json",
+        &json!({"journal": journal, "faithfulSources": checked}),
+    );
 }

@@ -302,7 +302,8 @@ impl Consolidator<'_> {
         known: &mut Vec<DerivedRecord>,
         plan: &mut Plan,
     ) -> Checked<()> {
-        let evidence = cited(&proposed.evidence, labels)?;
+        let mut evidence = cited(&proposed.evidence, labels)?;
+        evidence.sort_by_key(|observation| observation.sequence);
         let kind = kind_of(proposed)?;
         let claim = claim_of(proposed, None)?;
         let text = text_of(proposed, &kind)?;
@@ -359,7 +360,12 @@ impl Consolidator<'_> {
                 Relation::Different => {}
             }
         }
-        self.faithful(&text, &contents(&evidence)).await?;
+        let written_from = if kind == "guidance" {
+            held_in(&evidence)
+        } else {
+            &evidence[..]
+        };
+        self.faithful(&text, &contents(written_from)).await?;
         let id = Uuid::new_v4().to_string();
         let qualifiers = checks::qualifiers_at_add(&text, &proposed.qualifiers);
         let (status, text, detail, cases) = if kind == "guidance" {
@@ -368,7 +374,7 @@ impl Consolidator<'_> {
                 text: text.clone(),
                 qualifiers: &qualifiers,
                 evidence: &ids,
-                sources: contents(&evidence),
+                sources: contents(written_from),
                 near_miss: near_miss.clone(),
             };
             match self.comprehend(candidate, plan).await? {
@@ -440,23 +446,28 @@ impl Consolidator<'_> {
         let record = record_of(proposed.record.as_deref(), labels, known)?;
         let text = text_of(proposed, &record.kind)?;
         kept_qualifiers(&record.qualifiers, &text)?;
-        let evidence = cited_optional(&proposed.evidence, labels)?;
-        let mut sources = self.sources(&record.evidence).await?;
-        sources.extend(contents(&evidence));
-        self.faithful(&text, &sources).await?;
+        let mut evidence = cited_optional(&proposed.evidence, labels)?;
+        evidence.sort_by_key(|observation| observation.sequence);
         let new: Vec<String> = evidence
             .iter()
             .map(|observation| observation.id.clone())
             .collect();
+        let mut all = record.evidence.clone();
+        all.extend(
+            new.iter()
+                .filter(|id| !record.evidence.contains(id))
+                .cloned(),
+        );
+        let written_from = if record.kind == "guidance" {
+            held_in(&all)
+        } else {
+            &all[..]
+        };
+        let sources = self.sources(written_from).await?;
+        self.faithful(&text, &sources).await?;
         let mut change = self.change("rephrase", "proposed");
         let mut text = text;
         if record.kind == "guidance" {
-            let mut all = record.evidence.clone();
-            all.extend(
-                new.iter()
-                    .filter(|id| !record.evidence.contains(id))
-                    .cloned(),
-            );
             let candidate = Candidate {
                 record_id: &record.id,
                 text,
@@ -712,7 +723,7 @@ impl Consolidator<'_> {
             text: record.text.clone(),
             qualifiers: &record.qualifiers,
             evidence: &record.evidence,
-            sources: self.sources(&record.evidence).await?,
+            sources: self.sources(held_in(&record.evidence)).await?,
             near_miss: near_miss.clone(),
         };
         match self.comprehend(candidate, plan).await {
@@ -916,6 +927,15 @@ fn supports_guidance(evidence: &[&Observation]) -> Checked<()> {
             "Guidance rests only on user or system Observations; this cites {}",
             unsupported.join(", ")
         )))
+    }
+}
+
+/// Guidance `evidence` without its newest item, which the comprehension test holds out; all
+/// of it when there is only one.
+fn held_in<T>(evidence: &[T]) -> &[T] {
+    match evidence.len() {
+        0 | 1 => evidence,
+        len => &evidence[..len - 1],
     }
 }
 
