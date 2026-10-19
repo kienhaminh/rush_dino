@@ -8,6 +8,7 @@ use std::{
 use rushdino_agent::{
     project_scope::{self, ProjectScope},
     safety::ItemKind,
+    tracing::{Attribution, Purpose, SpanKind, SpanOpener, SpanStart},
 };
 use rushdino_common::{
     models::{Message, Role},
@@ -492,7 +493,7 @@ impl OrchestrationService {
         .await
     }
 
-    async fn call_task_router_messages(
+    pub(super) async fn call_task_router_messages(
         &self,
         task: &Value,
         messages: Vec<Message>,
@@ -511,22 +512,55 @@ impl OrchestrationService {
             prompt_cache_key: None,
             system_layers: None,
         };
-        let response = tokio::time::timeout(
+        let project_id = task["projectId"].as_str().unwrap_or_default().to_owned();
+        let span = self
+            .runtime
+            .get()
+            .and_then(Weak::upgrade)
+            .and_then(|r| r.engine_opt())
+            .map(|engine| {
+                SpanOpener::new(engine.trace_store().clone(), resolved.trace_identity()).root(
+                    SpanStart {
+                        attributes: Some(json!({
+                            "purpose": Purpose::TaskPlanning.as_str(),
+                            "taskId": task["id"],
+                        })),
+                        attribution: Attribution {
+                            project_id: Some(project_id.clone()),
+                            ..Default::default()
+                        },
+                        ..SpanStart::new(SpanKind::Request, Purpose::TaskPlanning.as_str())
+                    },
+                )
+            });
+        let result = tokio::time::timeout(
             Duration::from_secs(120),
             project_scope::within(
-                Some(ProjectScope::Project(
-                    task["projectId"].as_str().unwrap_or_default().to_owned(),
-                )),
+                Some(ProjectScope::Project(project_id)),
                 rushdino_agent::safety::guarded::killable(
                     self.safety.kill_switch.clone(),
-                    rushdino_agent::safety::guarded::chat(&resolved.provider, request),
+                    rushdino_agent::tracing::scope::within(
+                        span.as_ref(),
+                        rushdino_agent::tracing::traced::chat(
+                            &resolved.provider,
+                            request,
+                            Purpose::TaskPlanning,
+                            None,
+                        ),
+                    ),
                 ),
             ),
         )
         .await
-        .map_err(|_| {
-            AppError::Conflict("Planning timed out. Review and resume the Task.".into())
-        })??;
+        .map_err(|_| AppError::Conflict("Planning timed out. Review and resume the Task.".into()))
+        .and_then(|result| result);
+        if let Some(span) = span {
+            match &result {
+                Ok(_) => span.finish_ok(None),
+                Err(error) => span.finish_error(Some(&error.to_string())),
+            }
+        }
+        let response = result?;
         if !response.tool_calls.is_empty() || response.content.len() > MAX_ROUTER_OUTPUT {
             return Err(AppError::Validation(
                 "Agent returned an oversized or tool-based planning response.".into(),

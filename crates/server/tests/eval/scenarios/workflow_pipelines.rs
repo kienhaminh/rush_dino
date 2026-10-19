@@ -131,7 +131,7 @@ impl Job {
     }
 }
 
-/// Each Workflow's id, state and node ids, for a trial's detail.
+/// Each Workflow's id, state, reason, node ids and failed attempts, for a trial's detail.
 pub(super) fn summary(workflows: &[Value]) -> String {
     let each: Vec<String> = workflows
         .iter()
@@ -140,14 +140,69 @@ pub(super) fn summary(workflows: &[Value]) -> String {
                 .iter()
                 .filter_map(|n| n["id"].as_str().map(str::to_owned))
                 .collect();
+            // The failed attempts name the node and its error, so a failure can be diagnosed later.
+            let failed: Vec<String> = w["attempts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|a| a["status"] == "failed")
+                .map(|a| {
+                    let error: String = a["error"]
+                        .as_str()
+                        .unwrap_or("")
+                        .chars()
+                        .take(200)
+                        .collect();
+                    format!(
+                        "{}: {error}{}",
+                        a["nodeId"].as_str().unwrap_or("?"),
+                        unmet(&a["output"])
+                    )
+                })
+                .collect();
             format!(
-                "{} {} {nodes:?}",
+                "{} {} ({}) {nodes:?}{}",
                 w["workflowId"].as_str().unwrap_or("?"),
-                state(w)
+                state(w),
+                w["reason"].as_str().unwrap_or(""),
+                if failed.is_empty() {
+                    String::new()
+                } else {
+                    format!(" failed {failed:?}")
+                }
             )
         })
         .collect();
     format!("workflows [{}]", each.join(", "))
+}
+
+/// The criteria a failed Verifier did not pass and its summary, from its output.
+fn unmet(output: &Value) -> String {
+    let parsed = match output {
+        Value::String(text) => serde_json::from_str(text).unwrap_or(Value::Null),
+        other => other.clone(),
+    };
+    let criteria: Vec<String> = parsed["criteria"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|c| c["passed"] == false)
+        .map(|c| {
+            c["criterion"]
+                .as_str()
+                .unwrap_or("?")
+                .chars()
+                .take(120)
+                .collect()
+        })
+        .collect();
+    match parsed["summary"].as_str() {
+        Some(summary) => format!(
+            " unmet {criteria:?} ({})",
+            summary.chars().take(300).collect::<String>()
+        ),
+        None => String::new(),
+    }
 }
 
 pub(super) fn completed(workflows: &[Value]) -> bool {

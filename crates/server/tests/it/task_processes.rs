@@ -12,6 +12,7 @@ use rushdino_common::{
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
+use sqlx::Row;
 use std::{
     collections::{HashMap, HashSet},
     path::Path,
@@ -519,6 +520,36 @@ async fn wait_for_state(api: &Signed, task_id: &str, target: &str) -> Value {
             api.get(&format!("/api/tasks/{task_id}")).await
         ),
     }
+}
+
+/// The Task planner's priced `llm_call` span; spans reach the store asynchronously.
+async fn planner_llm_span(state: &rushdino_server::AppState, task_id: &str) -> Value {
+    let pool = state.pool();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let row = sqlx::query(
+                "SELECT c.prompt_tokens,c.completion_tokens,r.project_id FROM trace_spans c \
+                 JOIN trace_spans r ON r.span_id=c.parent_span_id \
+                 WHERE c.kind='llm_call' \
+                 AND json_extract(c.attributes_json,'$.purpose')='task_planning' \
+                 AND json_extract(r.attributes_json,'$.taskId')=? LIMIT 1",
+            )
+            .bind(task_id)
+            .fetch_optional(pool.as_ref())
+            .await
+            .expect("query planner spans");
+            if let Some(row) = row {
+                return json!({
+                    "promptTokens": row.get::<Option<i64>, _>("prompt_tokens"),
+                    "completionTokens": row.get::<Option<i64>, _>("completion_tokens"),
+                    "projectId": row.get::<Option<String>, _>("project_id"),
+                });
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("Task {task_id} planner call left no task_planning span"))
 }
 
 async fn wait_for_task_settlement(api: &Signed, task_id: &str) -> Value {
@@ -1370,9 +1401,16 @@ async fn task_router_prompt_example_starts_and_completes_a_child_workflow() {
         child["graph"]["nodes"][0]["outputSchema"],
         prompt_example["graph"]["nodes"][0]["outputSchema"]
     );
+    let planner_span = planner_llm_span(harness.state.as_ref().unwrap(), &task_id).await;
+    assert_eq!(planner_span["projectId"], project["id"], "{planner_span}");
+    assert!(
+        planner_span["promptTokens"].as_i64() > Some(0)
+            && planner_span["completionTokens"].as_i64() > Some(0),
+        "{planner_span}"
+    );
     evidence.record(
         "router_prompt_example_child",
-        json!({"task":completed,"child":child}),
+        json!({"task":completed,"child":child,"plannerSpan":planner_span}),
     );
     evidence
         .snapshot(harness.state.as_ref().unwrap().pool().as_ref())

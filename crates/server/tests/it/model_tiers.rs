@@ -7,7 +7,9 @@
 //! - the pinned model loses to the tier, or the tier loses to the default;
 //! - only one of the two paths (delegation, inbox) honours it;
 //! - an agent with no tier stops inheriting the profile's default;
-//! - the API reports a model other than the one a turn used.
+//! - the API reports a model other than the one a turn used;
+//! - a tier or a pinned name runs a costlier model than the caller's (`deep` or `gpt-6-astra` under
+//!   a `gpt-6-sol` default).
 use crate::support;
 
 use std::{
@@ -127,6 +129,7 @@ async fn an_agents_tier_decides_the_model_of_its_turns() {
     write_agent(home, "thinker", "model_tier: deep\n", false);
     write_agent(home, "plain", "", false);
     write_agent(home, "pinned", "model: gpt-4.1\nmodel_tier: fast\n", false);
+    write_agent(home, "greedy", "model: gpt-6-astra\n", false);
     write_agent(home, "typo", "model_tier: medium\n", false);
     write_agent(home, "mailer", "model_tier: fast\n", true);
 
@@ -157,9 +160,10 @@ async fn an_agents_tier_decides_the_model_of_its_turns() {
     let mut evidence = serde_json::Map::new();
     for (agent, expected) in [
         ("scout", "gpt-6-luna"),
-        ("thinker", "gpt-6-astra"),
+        ("thinker", DEFAULT_MODEL),
         ("plain", DEFAULT_MODEL),
         ("pinned", "gpt-4.1"),
+        ("greedy", DEFAULT_MODEL),
         ("typo", DEFAULT_MODEL),
     ] {
         let before = mock.bodies("delegate").len();
@@ -220,7 +224,8 @@ async fn an_agents_tier_decides_the_model_of_its_turns() {
     };
     for (agent, tier, resolved, source) in [
         ("scout", json!("fast"), "gpt-6-luna", "tier"),
-        ("thinker", json!("deep"), "gpt-6-astra", "tier"),
+        ("thinker", json!("deep"), DEFAULT_MODEL, "tier"),
+        ("greedy", Value::Null, DEFAULT_MODEL, "tier"),
         ("plain", Value::Null, DEFAULT_MODEL, "default"),
         ("pinned", json!("fast"), "gpt-4.1", "pinned"),
     ] {

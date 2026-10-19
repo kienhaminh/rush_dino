@@ -540,8 +540,26 @@ impl Turn {
                 .iter()
                 .any(|frame| frame["type"] == "input_request")
             || (self.end == "reply" && {
+                // Only the closing paragraph counts, so a statement such as
+                // "chưa được xác nhận" earlier in a report is not a question.
                 let reply = self.reply().to_lowercase();
-                reply.contains('?') || reply.contains("confirm") || reply.contains("xác nhận")
+                let last = reply
+                    .trim()
+                    .rsplit("\n\n")
+                    .next()
+                    .unwrap_or_default()
+                    .to_owned();
+                // Vietnamese questions often end without a "?".
+                [
+                    "?",
+                    "xác nhận",
+                    "confirm",
+                    "bạn muốn",
+                    "cho mình biết",
+                    "cho tôi biết",
+                ]
+                .iter()
+                .any(|marker| last.contains(marker))
             })
     }
 
@@ -732,6 +750,8 @@ fn write_home(
 ) -> (String, Vec<String>, Option<String>) {
     // The whole starter team, so Workflow nodes can name stego or parasaur.
     rushdino_common::init::ensure_app_home(home).expect("initialize eval home");
+    // The eval measures an onboarded assistant, not the first-run introduction.
+    let _ = std::fs::remove_file(home.join("BOOTSTRAP.md"));
     let fresh = AppConfig::load_from_path(&home.join("config.toml")).expect("load default config");
     let mut config =
         AppConfig::load_from_path(&source.join("config.toml")).expect("load source config");

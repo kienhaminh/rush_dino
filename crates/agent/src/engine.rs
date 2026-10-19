@@ -428,6 +428,23 @@ impl AgentEngine {
         Some((resolved.model, effort))
     }
 
+    /// Jev's model and effort for a Workflow node, never above `pinned`, the model the Workflow was
+    /// made with; `None` in manual mode, where the node runs `pinned`.
+    pub async fn route_workflow_node(
+        &self,
+        instructions: &str,
+        provider: &Provider,
+        pinned: &str,
+    ) -> Option<(String, ThinkingLevel)> {
+        if self.config.model_selection != rushdino_common::config::ModelSelection::Auto {
+            return None;
+        }
+        let (tier, effort) = self.background.route(instructions).await?;
+        let resolved = provider.resolve_tier(provider.cap_tier(tier, pinned));
+        tracing::info!(model = %resolved.model, tier = %tier.as_str(), effort = ?effort, "Jev routed a Workflow node");
+        Some((resolved.model, effort))
+    }
+
     pub fn trace_store(&self) -> &Arc<crate::tracing::TraceStore> {
         &self.tracer
     }

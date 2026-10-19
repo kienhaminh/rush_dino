@@ -221,6 +221,7 @@ impl InboxDispatcher {
                     let (model, effort) = if auto_model {
                         match background.route(input).await {
                             Some((tier, effort)) => {
+                                let tier = choice.provider.cap_tier(tier, &choice.model);
                                 (choice.provider.resolve_tier(tier).model, Some(effort))
                             }
                             None => (choice.model.clone(), None),

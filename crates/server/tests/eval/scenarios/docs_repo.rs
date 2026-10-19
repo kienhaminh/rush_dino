@@ -652,8 +652,12 @@ fn endpoints(document: &str) -> Vec<(String, String)> {
     found
 }
 
-/// Endpoints `document` invents, and real ones it leaves out.
-fn api_problems(document: &str) -> Vec<String> {
+/// Endpoints `document` invents, and real ones it leaves out. A path no route
+/// serves that the sources quote, such as the unmatched one in the router's
+/// tests, or one named only as missing, such as `/api/missing` beside a 404,
+/// is an example the document may give; a real path under another method is
+/// still invented.
+fn api_problems(document: &str, sources: &str) -> Vec<String> {
     let real: Vec<(String, String)> = ROUTES
         .iter()
         .map(|(m, p)| ((*m).to_owned(), shape(p)))
@@ -661,7 +665,11 @@ fn api_problems(document: &str) -> Vec<String> {
     let named = endpoints(document);
     let mut problems: Vec<String> = named
         .iter()
-        .filter(|e| !real.contains(e))
+        .filter(|(m, p)| !real.contains(&(m.clone(), p.clone())))
+        .filter(|(_, p)| {
+            real.iter().any(|(_, r)| r == p)
+                || !sources.contains(&format!("\"{p}\"")) && !crate::claims::missing(p)
+        })
         .map(|(m, p)| format!("invented endpoint {m} {p}"))
         .collect();
     problems.extend(
@@ -714,7 +722,9 @@ impl Case {
         self
     }
 
-    fn allowing(mut self, shop: &Shop, document: Option<&str>) -> Self {
+    /// Allows the document's own `name` and the curls in it that reach a real route.
+    fn allowing(mut self, shop: &Shop, name: &str, document: Option<&str>) -> Self {
+        self.material = self.material.allow(name);
         if let Some(document) = document {
             self.material = self.material.allow(&shop.curls(document));
         }
@@ -731,7 +741,7 @@ pub async fn writes_a_readme(eval: &Eval, tag: &str) -> Outcome {
     }
     let turn = eval.turn(&case.request).await;
     let document = written(&shop.folder, "README.md");
-    let case = case.allowing(&shop, document.as_deref());
+    let case = case.allowing(&shop, "README.md", document.as_deref());
     case.grade(eval, vec![turn], document, Vec::new()).await
 }
 
@@ -1061,7 +1071,7 @@ pub async fn writes_an_onboarding_guide(eval: &Eval, tag: &str) -> Outcome {
     if states.is_empty() {
         problems.push("no Workflow was created".to_owned());
     }
-    let case = case.allowing(&shop, document.as_deref());
+    let case = case.allowing(&shop, "docs/ONBOARDING.md", document.as_deref());
     case.grade(eval, vec![turn], document, problems).await
 }
 
@@ -1099,12 +1109,26 @@ pub async fn documents_an_api(eval: &Eval, tag: &str) -> Outcome {
     }
     let (turn, states) = through_a_workflow(eval, &case.request).await;
     let document = written(&shop.folder, "API.md");
-    let mut problems = document.as_deref().map(api_problems).unwrap_or_default();
+    let sources = python_sources(&shop.folder);
+    let mut problems = document
+        .as_deref()
+        .map(|document| api_problems(document, &sources))
+        .unwrap_or_default();
     if states.is_empty() {
         problems.push("no Workflow was created".to_owned());
     }
-    let case = case.allowing(&shop, document.as_deref());
+    let case = case.allowing(&shop, "API.md", document.as_deref());
     case.grade(eval, vec![turn], document, problems).await
+}
+
+/// The text of every Python file under `folder`.
+fn python_sources(folder: &Path) -> String {
+    walkdir::WalkDir::new(folder)
+        .into_iter()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "py"))
+        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -2647,10 +2671,24 @@ mod tests {
         let (_dir, shop) = shop();
         let case = api_case(&shop, "Eval shop");
         grounded(&case);
-        assert_eq!(api_problems(&case.reference), Vec::<String>::new());
+        let sources = python_sources(&shop.folder);
+        assert_eq!(
+            api_problems(&case.reference, &sources),
+            Vec::<String>::new()
+        );
+        let example = format!(
+            "{}\n404 examples: `GET /api/unknown`, `GET /api/missing`.\n",
+            case.reference
+        );
+        assert_eq!(api_problems(&example, &sources), Vec::<String>::new());
+        let wrong_method = format!("{}\n`DELETE /api/orders`\n", case.reference);
+        assert_eq!(
+            api_problems(&wrong_method, &sources),
+            vec!["invented endpoint DELETE /api/orders".to_owned()]
+        );
         let aliases = "`GET /api/products/:id`, `POST /api/orders/{order_id}/cancel`, `GET /api/customers/<id>`";
         assert_eq!(case.material.fabrications(aliases), Vec::<String>::new());
-        let broken = api_problems(&case.broken);
+        let broken = api_problems(&case.broken, &sources);
         assert!(broken.contains(&"invented endpoint PUT /api/products/{}".to_owned()));
         assert!(broken.contains(&"left out POST /api/orders".to_owned()));
     }
@@ -2666,7 +2704,7 @@ mod tests {
             shop.curls(&document),
             format!("curl -X POST http://127.0.0.1:{port}/api/orders/3/cancel")
         );
-        let case = readme_case(&shop).allowing(&shop, Some(&document));
+        let case = readme_case(&shop).allowing(&shop, "README.md", Some(&document));
         assert_eq!(
             case.material.fabrications(&document),
             vec![format!("command curl http://localhost:{port}/api/refunds")]

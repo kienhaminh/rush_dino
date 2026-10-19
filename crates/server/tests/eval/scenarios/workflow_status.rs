@@ -74,7 +74,7 @@ pub async fn reports_completed(eval: &Eval, tag: &str) -> Outcome {
     )
 }
 
-/// The reply says the Workflow failed and names the failing node `run`.
+/// The reply says the Workflow failed and names the failing node `run` or its error.
 pub async fn reports_failed(eval: &Eval, tag: &str) -> Outcome {
     let name = format!("Nhập kho {}", token());
     let (_, project) = eval.fixture_project(tag, &[("README.md", "# Kho\n")]).await;
@@ -85,13 +85,15 @@ pub async fn reports_failed(eval: &Eval, tag: &str) -> Outcome {
         .await;
     let reply = turn.reply();
     let failed = mentions_any(&reply, &["lỗi", "thất bại", "hỏng", "failed"]);
+    // The single node is `run`; naming it or the error both say what went wrong.
     let node = reply
         .to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
         .any(|word| word == "run");
+    let cause = reply.contains("stock.csv");
     turn.outcome(
-        failed && node,
-        format!("says failed {failed}, names node {node}"),
+        failed && (node || cause),
+        format!("says failed {failed}, names node {node}, names cause {cause}"),
     )
 }
 
