@@ -106,9 +106,9 @@ async fn fresh_database_migrates_and_reopens_with_supported_task_states() {
             .fetch_all(&pool)
             .await
             .expect("list applied migrations");
-    assert_eq!(applied_versions.len(), 60);
+    assert_eq!(applied_versions.len(), 61);
     assert_eq!(applied_versions.first(), Some(&EXPECTED_BASELINE_VERSION));
-    assert_eq!(applied_versions.last(), Some(&20261020120000));
+    assert_eq!(applied_versions.last(), Some(&20261020130000));
 
     sqlx::query(
         "INSERT INTO command_tasks (id, owner_id, project_id, conversation_id, run_id, admitted_by, \

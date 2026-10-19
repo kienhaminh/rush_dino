@@ -250,9 +250,48 @@ async fn a_team_agent_asks_main_and_the_answers_become_observations() {
     assert_eq!(repeated["answer"], "Helix", "{repeated}");
     assert!(pending(&env).await.is_empty(), "the user was asked again");
 
+    // The next dream records each question and answer with what Main cited.
+    let dream = env.dream().await;
+    assert_eq!(dream["status"], "completed", "{dream}");
+    let observations = env.observations(&dream).await;
+    let asked: Vec<&Value> = observations
+        .iter()
+        .filter(|observation| observation["kind"] == "question_answer")
+        .collect();
+    let home_answer = asked
+        .iter()
+        .find(|observation| {
+            observation["content"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("Porto")
+        })
+        .unwrap_or_else(|| panic!("no Observation of the Memory answer: {observations:#?}"));
+    assert_eq!(home_answer["provenance"], "user", "{home_answer}");
+    assert!(
+        !home_answer["evidence"]["derivedFrom"]
+            .as_array()
+            .is_none_or(Vec::is_empty),
+        "{home_answer}"
+    );
+    let editor_answer = asked
+        .iter()
+        .find(|observation| {
+            observation["content"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("Helix")
+        })
+        .unwrap_or_else(|| panic!("no Observation of the user's answer: {observations:#?}"));
+    assert_eq!(editor_answer["provenance"], "user", "{editor_answer}");
+    assert!(
+        editor_answer["evidence"]["inputRequestId"].is_string(),
+        "{editor_answer}"
+    );
+
     write_artifact(
         "ask_main.json",
         &json!({"answered": answered, "escalated": escalated, "repeated": repeated,
-        }),
+            "observations": observations}),
     );
 }

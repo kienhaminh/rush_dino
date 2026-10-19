@@ -23,6 +23,7 @@ use uuid::Uuid;
 use super::{conversations_of, messages_of, runs, Checkpoint, DreamScope};
 use crate::{
     danger::APPROVAL_REJECTED,
+    main_questions::{MainQuestion, MainQuestions},
     observations::{self, split_quotes, Evidence, NewObservation, ObservationKind, Provenance},
     tracing::{traced, Purpose},
 };
@@ -72,6 +73,7 @@ pub(crate) struct Gatherer<'a> {
 impl Gatherer<'_> {
     pub async fn run(&self, from: Checkpoint) -> Result<Gathered> {
         self.tools(from.tool_rowid).await?;
+        self.questions().await?;
         self.messages(from.message_rowid).await
     }
 
@@ -103,6 +105,30 @@ impl Gatherer<'_> {
                 0,
             )
             .await?;
+        }
+        Ok(())
+    }
+
+    /// Questions team agents asked Main, up to the first one still waiting for the user; each
+    /// answered one becomes a question-and-answer Observation with the provenance of what Main
+    /// cited.
+    async fn questions(&self) -> Result<()> {
+        let after = runs::question_sequence(self.pool, self.scope).await?;
+        let log = MainQuestions::new(self.pool.clone());
+        for asked in log.since(self.scope.project(), after).await? {
+            if asked.status == "escalated" {
+                break;
+            }
+            let mut tx = self.pool.begin().await?;
+            let mut added = 0;
+            if let Some(observation) = question_observation(&asked) {
+                if observations::append_in(&mut tx, &observation, self.dream_id).await? {
+                    added = 1;
+                }
+            }
+            runs::advance_questions(&mut tx, self.scope, asked.sequence).await?;
+            runs::count(&mut tx, self.dream_id, added, 0).await?;
+            tx.commit().await?;
         }
         Ok(())
     }
@@ -553,6 +579,48 @@ fn parse_extracted(content: &str) -> Vec<Item> {
             Vec::new()
         }
     }
+}
+
+/// The Observation an answered question to Main leaves; none for one the user dismissed.
+fn question_observation(asked: &MainQuestion) -> Option<NewObservation> {
+    let (Some(answer), Some(provenance)) = (&asked.answer, asked.provenance) else {
+        return None;
+    };
+    let content: String = format!(
+        "{} asked Main: {} Answer: {}",
+        asked.agent_id, asked.question, answer
+    )
+    .chars()
+    .take(OBSERVATION_CHARS)
+    .collect();
+    Some(NewObservation {
+        source_id: format!("question:{}", asked.id),
+        project_id: asked.project_id.clone(),
+        provenance,
+        kind: ObservationKind::QuestionAnswer,
+        signal: Some(
+            if asked.input_request_id.is_some() {
+                "asked_user"
+            } else {
+                "asked_main"
+            }
+            .to_owned(),
+        ),
+        content,
+        evidence: Evidence {
+            conversation_id: asked.conversation_id.clone(),
+            run_id: asked.run_id.clone(),
+            agent_id: Some(asked.agent_id.clone()),
+            input_request_id: asked.input_request_id.clone(),
+            derived_from: asked
+                .sources
+                .iter()
+                .filter(|source| source.kind != "user")
+                .map(|source| format!("{}:{}", source.kind, source.id))
+                .collect(),
+            ..Evidence::default()
+        },
+    })
 }
 
 /// The system Observation a finished tool call leaves: a failure, or an approval the user

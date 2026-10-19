@@ -112,6 +112,9 @@ pub struct Evidence {
     /// The Project whose dream raised this global Observation, with its entities removed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raised_from: Option<String>,
+    /// What Main cited for an answer to a team agent (`<kind>:<id>`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub derived_from: Vec<String>,
 }
 
 #[derive(Debug, Clone)]

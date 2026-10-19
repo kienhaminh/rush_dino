@@ -221,6 +221,35 @@ impl MainQuestions {
         .collect()
     }
 
+    /// Questions of the scope of `project_id` logged after `after_sequence`, oldest first.
+    pub async fn since(
+        &self,
+        project_id: Option<&str>,
+        after_sequence: i64,
+    ) -> Result<Vec<MainQuestion>> {
+        sqlx::query(&format!(
+            "SELECT {COLUMNS} FROM main_questions WHERE project_id IS ?1 AND sequence > ?2 \
+             ORDER BY sequence"
+        ))
+        .bind(project_id)
+        .bind(after_sequence)
+        .fetch_all(&self.pool)
+        .await?
+        .iter()
+        .map(map_row)
+        .collect()
+    }
+
+    /// The newest question of the scope of `project_id`, by sequence.
+    pub async fn latest(&self, project_id: Option<&str>) -> Result<i64> {
+        Ok(sqlx::query_scalar(
+            "SELECT COALESCE(MAX(sequence),0) FROM main_questions WHERE project_id IS ?1",
+        )
+        .bind(project_id)
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn insert(
         &self,

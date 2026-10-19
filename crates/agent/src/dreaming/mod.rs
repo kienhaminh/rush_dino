@@ -129,8 +129,12 @@ impl Dreamer {
         let runtime = self.background.runtime().await;
         let library_behind = scope.project().is_some()
             && latest.observation_sequence > runs::library_sequence(&self.pool, scope).await?;
+        let questions = crate::main_questions::MainQuestions::new((*self.pool).clone());
+        let questions_behind = questions.latest(scope.project()).await?
+            > runs::question_sequence(&self.pool, scope).await?;
         if !latest.is_beyond(&checkpoint)
             && !library_behind
+            && !questions_behind
             && !records::stale_regressions(&self.pool, scope, &runtime.model).await?
         {
             return Ok((
