@@ -115,7 +115,22 @@ impl Housekeeper<'_> {
             }
         }
         changes.retain(|change| !blocked(change, &decided));
-        changes.truncate(self.max_operations);
+        // The dream's bound covers what consolidation already wrote; drops do not count.
+        let done = usize::try_from(runs::get(self.pool, self.dream_id).await?.operations)
+            .unwrap_or(usize::MAX);
+        let mut remaining = self.max_operations.saturating_sub(done);
+        changes.retain(|change| {
+            if change.status == "dropped" {
+                return true;
+            }
+            let kept = remaining > 0;
+            remaining = remaining.saturating_sub(1);
+            kept
+        });
+        let written = changes
+            .iter()
+            .filter(|change| change.status != "dropped")
+            .count();
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         for change in &changes {
             if change.status == "dropped" {
@@ -127,7 +142,7 @@ impl Housekeeper<'_> {
         runs::count_operations(
             &mut tx,
             self.dream_id,
-            i64::try_from(changes.len()).unwrap_or(i64::MAX),
+            i64::try_from(written).unwrap_or(i64::MAX),
             i64::try_from(tokens).unwrap_or(i64::MAX),
         )
         .await?;

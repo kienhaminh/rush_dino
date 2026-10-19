@@ -10,7 +10,8 @@
 //! - a human-edited or repository document is marked or repaired without approval;
 //! - a move applies, or its approval moves anything;
 //! - an undone mark still shows on the document;
-//! - an agent searching the Library does not see a mark or repair.
+//! - an agent searching the Library does not see a mark or repair;
+//! - a dropped proposal counts toward the dream's operations.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/dreaming_library.json`.
 use reqwest::Method;
@@ -145,12 +146,32 @@ async fn project_dream_marks_outdated_notes_and_repairs_links() {
                     "evidence": evidence}));
             }
         }
+        operations.push(json!({"op": "mark_outdated", "document": "d999",
+            "reason": "No such document", "evidence": evidence}));
         Some(json!({"operations": operations}).to_string())
     });
 
     let dreamed = env.dream_of(&atlas).await;
     assert_eq!(dreamed["status"], "completed", "{dreamed}");
     let journal = env.journal_of(&atlas).await;
+    let written = journal["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|change| change["status"] != "dropped")
+        .count();
+    assert!(
+        journal["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|change| change["status"] == "dropped"),
+        "a proposal naming no document is dropped: {journal:#}"
+    );
+    assert_eq!(
+        dreamed["operations"], written,
+        "the dream counts the changes it wrote, not the dropped ones: {dreamed}"
+    );
 
     let outdated = change(&journal, "mark_outdated", "decisions/storage.md");
     assert_eq!(outdated["status"], "applied", "{outdated}");
