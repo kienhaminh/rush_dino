@@ -203,7 +203,9 @@ async fn project_guidance_reaches_only_its_project() {
 const PREFERENCE: &str = "The user prefers concise replies.";
 
 /// A runtime model that extracts the user's last line, raises what is about reply length
-/// without its Project, and proposes Memory of reply length in the dream's own scope.
+/// without its Project, and proposes Memory of reply length in the dream's own scope. It
+/// follows the propose prompt: a claim already recorded gets its `add` again only when the
+/// prompt asks for one to cite new evidence.
 fn promote(env: &DreamEnv) {
     env.respond_with(|body| {
         if is_stage(body, "extract") {
@@ -235,7 +237,11 @@ fn promote(env: &DreamEnv) {
             .filter(|(label, text)| label.starts_with('o') && text.contains("concise"))
             .map(|(label, _)| label)
             .collect();
-        let operations: Vec<Value> = if cited.is_empty() {
+        let recorded = labeled_lines(body)
+            .iter()
+            .any(|(label, text)| label.starts_with('r') && text.contains("reply length"));
+        let cites_again = text_of(&body["messages"][0]).contains("repeat its add");
+        let operations: Vec<Value> = if cited.is_empty() || (recorded && !cites_again) {
             Vec::new()
         } else {
             vec![json!({"op": "add", "kind": "memory", "subject": "user",
