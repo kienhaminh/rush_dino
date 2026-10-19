@@ -30,7 +30,10 @@ use crate::{
 const CANDIDATES: usize = 16;
 /// Jev's chance at or above which a source answers the question.
 const ANSWER_THRESHOLD: f64 = 0.5;
+/// Fits a question card's description.
 const QUESTION_CHARS: usize = 1_000;
+/// Fits a question card's title.
+const TITLE_CHARS: usize = 240;
 
 pub struct AskMainTool {
     pool: Arc<SqlitePool>,
@@ -214,16 +217,19 @@ fn question_spec(agent: &str, question: &str) -> InputRequestSpec {
         version: 1,
         columns: 1,
         kind: InputRequestKind::Question,
-        title: format!("{agent} asks: {question}"),
-        description: Some(format!(
-            "Memory has no answer. Your answer goes back to {agent}."
-        )),
+        title: format!("{agent} has a question")
+            .chars()
+            .take(TITLE_CHARS)
+            .collect(),
+        description: Some(question.to_owned()),
         submit_label: None,
         cancel_label: None,
         fields: vec![InputFieldSpec {
             name: "answer".to_owned(),
             label: "Answer".to_owned(),
-            description: None,
+            description: Some(format!(
+                "Memory has no answer. Your answer goes back to {agent}."
+            )),
             field_type: InputFieldType::Textarea,
             required: true,
             placeholder: None,
@@ -337,3 +343,7 @@ impl Tool for AskMainTool {
         serde_json::to_string_pretty(&result).map_err(|error| AppError::Agent(error.to_string()))
     }
 }
+
+#[cfg(test)]
+#[path = "ask_main_tests.rs"]
+mod tests;
