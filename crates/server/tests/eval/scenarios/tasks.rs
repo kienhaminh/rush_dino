@@ -373,10 +373,54 @@ pub async fn completes_a_multi_phase_task(eval: &Eval, tag: &str) -> Outcome {
             !(is_vietnamese(title) && text.to_lowercase().contains("mục lục"))
         })
         .collect();
+    let passed = state(&done) == "completed" && unformatted.is_empty();
+    let detail = if passed {
+        String::new()
+    } else {
+        format!("; {}", phases(eval, &done).await)
+    };
     turn.outcome(
-        state(&done) == "completed" && unformatted.is_empty(),
-        format!("state {}, not normalized {unformatted:?}", state(&done)),
+        passed,
+        format!(
+            "state {}, not normalized {unformatted:?}{detail}",
+            state(&done)
+        ),
     )
+}
+
+/// Each phase's state and process, and the Workflows it ran with their
+/// running and failed nodes, so a Task that never settled can be diagnosed.
+async fn phases(eval: &Eval, task: &Value) -> String {
+    let mut each = Vec::new();
+    for phase in task["phases"].as_array().into_iter().flatten() {
+        let mut ids: Vec<&str> = phase["batches"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|b| b["workflowId"].as_str())
+            .collect();
+        ids.extend(phase["workflowId"].as_str());
+        ids.dedup();
+        let mut workflows = Vec::new();
+        for id in ids {
+            workflows.push(eval.workflow(id).await);
+        }
+        let running: Vec<&str> = workflows
+            .iter()
+            .flat_map(|w| w["attempts"].as_array().into_iter().flatten())
+            .filter(|a| a["status"] == "running")
+            .filter_map(|a| a["nodeId"].as_str())
+            .collect();
+        each.push(format!(
+            "phase {} {} ({}) process {}; {}; running {running:?}",
+            phase["ordinal"],
+            state(phase),
+            phase["reason"].as_str().unwrap_or(""),
+            phase["process"]["id"].as_str().unwrap_or("none"),
+            super::workflow_pipelines::summary(&workflows),
+        ));
+    }
+    format!("phases [{}]", each.join(" | "))
 }
 
 /// Once the missing file is added, the agent gets the blocked Task to complete.
