@@ -11,7 +11,8 @@
 //! - undo leaves the record's text or evidence changed;
 //! - an undone claim is proposed again after one new run, or never again after two;
 //! - a claim re-established after an undo still needs two new runs for every rephrase;
-//! - an undone retire applies again after one new run, or never again after two;
+//! - an undone retire applies again after one supporting run, or never again after two;
+//! - an unrelated run counts as support for an undone retire;
 //! - undoing an add that a merge consumed succeeds and leaves the merged claim in prompts.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/dreaming_gate.json`, `dreaming_undo.json`,
@@ -482,10 +483,12 @@ async fn an_undone_retire_waits_for_two_root_runs_before_it_applies_again() {
             ];
         }
         let record = labels(body, 'r', "Neovim");
-        if record.is_empty() || labels(body, 'o', "stopped").is_empty() {
+        let stopped = labels(body, 'o', "stopped");
+        if record.is_empty() || stopped.is_empty() {
             return Vec::new();
         }
-        vec![json!({"op": "retire", "record": record[0], "reason": "the user moved on"})]
+        vec![json!({"op": "retire", "record": record[0], "reason": "the user moved on",
+            "evidence": stopped})]
     });
     let retires = |journal: &Value, status: &str| {
         journal["changes"]
@@ -510,7 +513,8 @@ async fn an_undone_retire_waits_for_two_root_runs_before_it_applies_again() {
     let (status, undone) = undo(&env, &retire).await;
     assert!(status.is_success(), "{undone}");
 
-    // One new root run: the undone retire is not applied again.
+    // An unrelated run and one run that supports the retire: it is not applied again.
+    env.say("Actually, I like green tea.", "Noted.").await;
     env.say("Actually, I really stopped using Neovim.", "Noted.")
         .await;
     env.dream().await;

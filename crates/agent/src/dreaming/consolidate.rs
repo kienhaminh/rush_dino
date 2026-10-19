@@ -56,8 +56,8 @@ polarity: positive|negative, conditions, target (Guidance only: main, team, skil
 tool:<name>, user_preferences), text, qualifiers: [conditions, negations, scopes, dates and \
 entities the text must keep], evidence: [o labels], near_miss (Guidance only: the q label of a recent request where its \
 condition does not hold)}; merge {records: [r labels], text, \
-evidence}; split {record, parts: [{text, qualifiers}]}; rephrase {record, text, evidence, near_miss}; \
-retire {record, reason}; flag_conflict {records, reason}; reclassify {record, tier: \
+evidence}; split {record, parts: [{text, qualifiers}], evidence}; rephrase {record, text, evidence, \
+near_miss}; retire {record, reason, evidence}; flag_conflict {records, reason}; reclassify {record, tier: \
 short_term|long_term}. Write new text from the Observations, not from earlier records; keep \
 every condition, negation, scope and date; add nothing they do not say. Guidance reads \
 \"When <condition>, <action>.\" in at most 200 characters. A claim already recorded needs no \
@@ -538,7 +538,8 @@ impl Consolidator<'_> {
             return Err(Stop::Drop("a merge joins at least two records".to_owned()));
         }
         let input_ids: Vec<String> = inputs.iter().map(|input| input.id.clone()).collect();
-        self.edit_unblocked("merge", &input_ids).await?;
+        self.edit_unblocked("merge", &input_ids, &cited_ids(proposed, labels)?)
+            .await?;
         if rest.iter().any(|other| other.kind != first.kind) {
             return Err(Stop::Drop(
                 "a merge never joins Memory and Guidance".to_owned(),
@@ -613,8 +614,12 @@ impl Consolidator<'_> {
         if proposed.parts.len() < 2 {
             return Err(Stop::Drop("a split yields at least two records".to_owned()));
         }
-        self.edit_unblocked("split", std::slice::from_ref(&input.id))
-            .await?;
+        self.edit_unblocked(
+            "split",
+            std::slice::from_ref(&input.id),
+            &cited_ids(proposed, labels)?,
+        )
+        .await?;
         let sources = self.sources(&input.evidence).await?;
         let now = Utc::now().to_rfc3339();
         let mut parts = Vec::new();
@@ -682,9 +687,11 @@ impl Consolidator<'_> {
                 .clone()
                 .filter(|reason| !reason.trim().is_empty())
                 .ok_or_else(|| Stop::Drop("a retire gives its reason".to_owned()))?;
-            self.edit_unblocked("retire", std::slice::from_ref(&record.id))
+            let evidence = cited_ids(proposed, labels)?;
+            self.edit_unblocked("retire", std::slice::from_ref(&record.id), &evidence)
                 .await?;
             change.reason = Some(reason);
+            change.evidence = evidence;
             change.gated(Self::waits(&record, &record.text));
         }
         change.record_id = Some(record.id.clone());
@@ -843,18 +850,24 @@ impl Consolidator<'_> {
     }
 
     /// Refuses a retire, merge or split of `records` that was undone, rejected or expired,
-    /// until Observations from two distinct root runs reach the scope after it.
-    async fn edit_unblocked(&self, operation: &str, records: &[String]) -> Checked<()> {
+    /// until cited Observations from two distinct root runs after it support it (counting
+    /// those of the edits it blocked since).
+    async fn edit_unblocked(
+        &self,
+        operation: &str,
+        records: &[String],
+        evidence: &[String],
+    ) -> Checked<()> {
         let Some((rejection, at)) =
             records::turned_down_edit(self.pool, self.scope, operation, records).await?
         else {
             return Ok(());
         };
-        let DreamScope::Global = self.scope;
-        let since = ObservationStore::new(self.pool.clone())
-            .recorded_after(None, &at.to_rfc3339())
+        let mut ids = evidence.to_vec();
+        ids.extend(records::blocked_evidence(self.pool, &rejection).await?);
+        let roots = self
+            .roots_after(&self.observations(&ids).await?, at)
             .await?;
-        let roots = self.roots_after(&since, at).await?;
         if roots >= 2 {
             return Ok(());
         }
@@ -1077,6 +1090,13 @@ fn cited<'a>(labels_cited: &[String], labels: &Labels<'a>) -> Checked<Vec<&'a Ob
         return Err(Stop::Drop("the operation cites no Observation".to_owned()));
     }
     Ok(evidence)
+}
+
+fn cited_ids(proposed: &Proposed, labels: &Labels<'_>) -> Checked<Vec<String>> {
+    Ok(cited_optional(&proposed.evidence, labels)?
+        .iter()
+        .map(|observation| observation.id.clone())
+        .collect())
 }
 
 fn cited_optional<'a>(
