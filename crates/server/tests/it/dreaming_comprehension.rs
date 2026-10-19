@@ -264,6 +264,9 @@ async fn guidance_waits_for_a_second_episode_then_passes_its_comprehension_test(
     let journal = env.journal().await;
     let [proposal] = changes(&journal, "add").try_into().expect("one add");
     assert_eq!(proposal["status"], "proposed", "{journal:#}");
+    // Guidance for Main waits for the operator, and the journal says why.
+    assert_eq!(proposal["gate"], "approval", "{proposal}");
+    assert!(proposal["gateReason"].is_string(), "{proposal}");
     assert_eq!(proposal["text"], RULE, "the rephrased wording");
     assert_eq!(proposal["detail"]["rephrased"], 1, "{proposal}");
     assert_eq!(proposal["detail"]["nearMiss"], NEAR_MISS, "{proposal}");

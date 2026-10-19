@@ -345,14 +345,16 @@ pub(crate) async fn settle_waiting(
     .execute(&mut **tx)
     .await?;
     sqlx::query(
-        "UPDATE dream_changes SET status=?2, text=?3, detail_json=?4, reason=?5 \
-         WHERE id=?1 AND status='waiting'",
+        "UPDATE dream_changes SET status=?2, text=?3, detail_json=?4, reason=?5, gate=?6, \
+         gate_reason=?7 WHERE id=?1 AND status='waiting'",
     )
     .bind(&change.id)
     .bind(&change.status)
     .bind(text)
     .bind(change.detail.to_string())
     .bind(&change.reason)
+    .bind(&change.gate)
+    .bind(&change.gate_reason)
     .execute(&mut **tx)
     .await?;
     Ok(())
