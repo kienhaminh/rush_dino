@@ -487,8 +487,10 @@ async fn an_undone_retire_waits_for_two_root_runs_before_it_applies_again() {
         if record.is_empty() || stopped.is_empty() {
             return Vec::new();
         }
-        vec![json!({"op": "retire", "record": record[0], "reason": "the user moved on",
-            "evidence": stopped})]
+        vec![
+            json!({"op": "retire", "record": record[0], "reason": "the user moved on",
+            "evidence": stopped}),
+        ]
     });
     let retires = |journal: &Value, status: &str| {
         journal["changes"]

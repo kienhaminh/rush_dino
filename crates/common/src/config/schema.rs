@@ -396,6 +396,9 @@ pub struct DreamingConfig {
     /// Days after admission during which an item counts as newly admitted, so harm on a turn
     /// can be attributed to it.
     pub observation_window_days: u32,
+    /// Characters all active Guidance may use in a prompt; past it the items with the weakest
+    /// evidence retire first.
+    pub guidance_budget_chars: usize,
 }
 
 impl Default for DreamingConfig {
@@ -412,6 +415,7 @@ impl Default for DreamingConfig {
             low_compliance_percent: 30,
             harm_to_revert: 2,
             observation_window_days: 14,
+            guidance_budget_chars: 2_000,
         }
     }
 }

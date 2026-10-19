@@ -3,7 +3,8 @@
 //! its condition applied (an opportunity) and whether the reply took its action (complied). A
 //! user correction of that reply found in the day's log is harm, counted against an item only
 //! when it was the sole newly admitted item that complied on the turn; otherwise the turn is
-//! flagged for review. An item harmed on enough complied opportunities is reverted. Each turn's
+//! flagged for review. An item harmed on enough complied opportunities is reverted; one with
+//! persistently low compliance, or the weakest while Guidance is over budget, retires. Each turn's
 //! judgments commit with the measured checkpoint past it, so a deferred dream resumes there.
 use std::collections::HashMap;
 
@@ -14,7 +15,7 @@ use serde_json::json;
 use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 use uuid::Uuid;
 
-use super::{gather::user_speaker, records, runs, DreamScope, GLOBAL_CONVERSATIONS};
+use super::{checks, gather::user_speaker, records, runs, DreamScope, GLOBAL_CONVERSATIONS};
 
 /// Jev's chance at or above which a judgment holds.
 const JUDGED: f64 = 0.5;
@@ -367,17 +368,102 @@ impl Measurer<'_> {
         Ok(None)
     }
 
-    /// Acts on each active item's measured effect: a harmful item is reverted.
+    /// Acts on each active item's measured effect: a harmful item is reverted, one with
+    /// persistently low compliance retires, and while active Guidance is over its budget the
+    /// items with the weakest evidence retire first. Retires pass the approval gate.
     async fn verdicts(&self) -> Result<()> {
         let effects = effects(self.pool, self.scope, self.settings).await?;
         for item in records::active_guidance(self.pool, self.scope).await? {
-            let Some(effect) = effects.get(&item.id) else {
-                continue;
-            };
-            if effect.verdict == "harmful" {
-                records::revert(self.pool, &item.id, &json!(effect)).await?;
+            if effects.get(&item.id).map(|effect| effect.verdict.as_str()) == Some("harmful") {
+                records::revert(self.pool, &item.id, &json!(effects[&item.id])).await?;
             }
         }
+        let pending = records::pending_edits(self.pool, self.scope).await?;
+        let mut active = Vec::new();
+        for item in records::active_guidance(self.pool, self.scope).await? {
+            let retiring = records::edit_key("retire", vec![(item.id.clone(), Some(item.version))])
+                .is_some_and(|key| pending.contains(&key));
+            if !retiring {
+                active.push(item);
+            }
+        }
+        let mut retires = Vec::new();
+        active.retain(|item| {
+            let Some(effect) = effects
+                .get(&item.id)
+                .filter(|e| e.verdict == "low_compliance")
+            else {
+                return true;
+            };
+            let reason = format!(
+                "low compliance: complied on {} of {} opportunities",
+                effect.complied, effect.opportunities
+            );
+            retires.push((item.clone(), reason, json!(effect)));
+            false
+        });
+        let mut used: usize = active.iter().map(|item| item.text.chars().count()).sum();
+        active.sort_by(|a, b| {
+            (a.evidence.len(), &a.created_at, &a.id).cmp(&(b.evidence.len(), &b.created_at, &b.id))
+        });
+        for item in active {
+            if used <= self.settings.guidance_budget_chars {
+                break;
+            }
+            used -= item.text.chars().count();
+            let reason = format!(
+                "Guidance is over its budget of {} characters; this item has the weakest \
+                 evidence ({} Observations)",
+                self.settings.guidance_budget_chars,
+                item.evidence.len()
+            );
+            let effect = json!(effects.get(&item.id));
+            retires.push((item, reason, effect));
+        }
+        for (item, reason, effect) in retires {
+            self.retire(&item, reason, effect).await?;
+        }
+        Ok(())
+    }
+
+    /// Writes a measured retire of `item`: applied with undo when the gate lets it through,
+    /// else proposed. A retire of it the operator turned down is not proposed again.
+    async fn retire(
+        &self,
+        item: &records::DerivedRecord,
+        reason: String,
+        effect: serde_json::Value,
+    ) -> Result<()> {
+        if records::turned_down_edit(
+            self.pool,
+            self.scope,
+            "retire",
+            std::slice::from_ref(&item.id),
+        )
+        .await?
+        .is_some()
+        {
+            return Ok(());
+        }
+        let mut change = records::DreamChange::new(self.dream_id, self.scope, "retire", "proposed");
+        change.record_id = Some(item.id.clone());
+        change.base_version = Some(item.version);
+        change.reason = Some(reason);
+        change.detail = json!({"measured": effect});
+        change.gated(checks::waits_for_approval(&checks::Reach {
+            kind: &item.kind,
+            target: item.target.as_deref(),
+            claim_scope: &item.claim_scope,
+            text: &item.text,
+        }));
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        records::insert_change(&mut tx, &change).await?;
+        if change.gate.as_deref() == Some("auto") {
+            records::apply_auto(&mut tx, &change.id).await?;
+        } else {
+            runs::count_approvals(&mut tx, self.dream_id, 1).await?;
+        }
+        tx.commit().await?;
         Ok(())
     }
 

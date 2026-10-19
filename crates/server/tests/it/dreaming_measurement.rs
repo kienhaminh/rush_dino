@@ -241,3 +241,104 @@ async fn a_shared_correction_reverts_no_item_and_two_harms_revert_one() {
                 "calibration": calibration}),
     );
 }
+
+/// The scope's retires of record `id`, newest first.
+fn retires_of(journal: &Value, id: &Value) -> Vec<Value> {
+    journal["changes"]
+        .as_array()
+        .expect("changes")
+        .iter()
+        .filter(|change| change["operation"] == "retire" && change["recordId"] == *id)
+        .cloned()
+        .collect()
+}
+
+#[tokio::test]
+async fn an_item_with_persistently_low_compliance_retires() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |config| {
+        config.dreaming.min_opportunities = 2;
+        config.dreaming.low_compliance_percent = 50;
+    })
+    .await;
+    // The English item applies to every summary request; the replies never comply.
+    evaluate(&env, |item, request| {
+        (item == ENGLISH && request.starts_with("Summarize"), false)
+    });
+    model(&env);
+    two_items_in_a_new_epoch(&env).await;
+
+    env.say("Summarize the retro", "Résumé de la rétro.").await;
+    env.say("Summarize the demo", "Résumé de la démo.").await;
+    env.say("Thanks", "You're welcome.").await;
+    let dreamed = env.dream().await;
+    assert_eq!(dreamed["status"], "completed", "{dreamed}");
+
+    let records = env.records().await;
+    let english = record(&records, ENGLISH);
+    assert_eq!(english["effect"]["verdict"], "low_compliance", "{english}");
+    let journal = env.journal().await;
+    let retires = retires_of(&journal, &english["id"]);
+    assert_eq!(retires.len(), 1, "{journal:#}");
+    let retire = &retires[0];
+    assert_eq!(
+        retire["status"], "proposed",
+        "Main Guidance waits: {retire}"
+    );
+    assert!(
+        retire["reason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("low compliance")),
+        "{retire}"
+    );
+    assert!(
+        retires_of(&journal, &record(&records, TITLE)["id"]).is_empty(),
+        "an item without enough opportunities stays: {journal:#}"
+    );
+    env.approve(retire).await;
+    let records = env.records().await;
+    assert_eq!(record(&records, ENGLISH)["status"], "retired");
+    write_artifact(
+        "dreaming_measurement_low_compliance.json",
+        &json!({"records": records, "journal": journal}),
+    );
+}
+
+#[tokio::test]
+async fn guidance_over_its_budget_retires_the_weakest_item() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |config| {
+        config.dreaming.guidance_budget_chars = 60;
+    })
+    .await;
+    evaluate(&env, |_, _| (false, false));
+    model(&env);
+    two_items_in_a_new_epoch(&env).await;
+
+    env.say("Summarize the retro", "Retro summary.").await;
+    let dreamed = env.dream().await;
+    assert_eq!(dreamed["status"], "completed", "{dreamed}");
+
+    let records = env.records().await;
+    let journal = env.journal().await;
+    let retires: Vec<Value> = [ENGLISH, TITLE]
+        .iter()
+        .flat_map(|text| retires_of(&journal, &record(&records, text)["id"]))
+        .collect();
+    assert_eq!(
+        retires.len(),
+        1,
+        "one retire brings it within budget: {journal:#}"
+    );
+    assert!(
+        retires[0]["reason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("budget of 60 characters")),
+        "{}",
+        retires[0]
+    );
+    write_artifact(
+        "dreaming_measurement_budget.json",
+        &json!({"records": records, "journal": journal}),
+    );
+}
