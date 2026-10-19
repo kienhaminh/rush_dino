@@ -2,7 +2,8 @@
 //! sent that Project and writes that Project's Memory and Guidance. Project Guidance reaches
 //! only that Project's prompts. A Project user Observation about the user is raised to the
 //! global scope without its Project; the global dream applies it once the user states it in
-//! Main and proposes it, labeled with its Projects, once two Projects raise it.
+//! Main and proposes it, labeled with its Projects, once two Projects raise it. An Isolated
+//! Project raises nothing.
 //!
 //! Failure scenarios this E2E guards:
 //! - a Project dream reads nothing the user sent its Project, or reads another Project's turns;
@@ -12,7 +13,9 @@
 //! - Project Guidance never reaches its own Project's next Epoch.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/dreaming_project_guidance.json`,
-//! `dreaming_project_promotion_stated.json` and `dreaming_project_promotion_two.json`.
+//! `dreaming_project_promotion_stated.json`, `dreaming_project_promotion_two.json` and
+//! `dreaming_project_isolated.json`.
+use reqwest::Method;
 use serde_json::{json, Value};
 
 use crate::support::{
@@ -356,5 +359,61 @@ async fn preference_seen_in_two_projects_is_proposed() {
     write_artifact(
         "dreaming_project_promotion_two.json",
         &json!({"record": record, "add": add}),
+    );
+}
+
+/// Failure scenario: an Isolated Project's dream raises a user Observation to the global
+/// scope.
+#[tokio::test]
+async fn an_isolated_project_raises_nothing() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |_| {}).await;
+    evaluate(&env);
+    promote(&env);
+    let atlas = env.create_project("Atlas").await;
+    let (status, updated) = env
+        .api()
+        .call(
+            Method::PATCH,
+            &format!("/api/projects/{atlas}"),
+            Some(json!({"isolated": true})),
+        )
+        .await;
+    assert!(status.is_success(), "{updated}");
+    let project = env.api().get(&format!("/api/projects/{atlas}")).await;
+    assert_eq!(project["project"]["isolated"], true, "{project}");
+
+    env.say_to(&atlas, "Summarize the report", "A long summary.")
+        .await;
+    env.say_to(&atlas, "Actually, keep replies concise.", "Sure.")
+        .await;
+    let dreamed = env.dream_of(&atlas).await;
+    assert_eq!(dreamed["status"], "completed", "{dreamed}");
+    let observations = env.observations(&dreamed).await;
+    assert!(
+        !observations.is_empty()
+            && observations
+                .iter()
+                .all(|observation| observation["projectId"] == atlas.as_str()),
+        "an Isolated Project raises nothing: {observations:#?}"
+    );
+    let project_records = env.records_of(&atlas).await;
+    assert!(
+        project_records
+            .iter()
+            .any(|record| record["attribute"] == "reply length" && record["status"] == "active"),
+        "its Project Memory still learns: {project_records:#?}"
+    );
+    let global = env.dream().await;
+    assert_eq!(global["status"], "completed", "{global}");
+    assert_eq!(
+        global["observations"], 0,
+        "nothing reaches the global dream: {global}"
+    );
+    assert!(env.records().await.is_empty());
+    write_artifact(
+        "dreaming_project_isolated.json",
+        &json!({"project": project, "observations": observations,
+                "projectRecords": project_records, "globalDream": global}),
     );
 }

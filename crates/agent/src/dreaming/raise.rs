@@ -2,7 +2,7 @@
 //! the user, rather than the Project's work, with the Project's entities removed, and appends
 //! them to the global scope for the global dream. The runtime model restates them; a raised
 //! text that still names the Project, its id or one of its folders is not raised, and Jev must
-//! find it faithful to the Project Observation.
+//! find it faithful to the Project Observation. An Isolated Project raises nothing.
 use rushdino_common::{
     models::{Message, Role},
     Result,
@@ -37,11 +37,12 @@ struct Entities {
     names: Vec<String>,
     /// Folder paths, matched anywhere.
     paths: Vec<String>,
+    isolated: bool,
 }
 
 impl Entities {
     async fn of(pool: &sqlx::SqlitePool, project: &str) -> Result<Self> {
-        let row = sqlx::query("SELECT name, path FROM projects WHERE id=?1")
+        let row = sqlx::query("SELECT name, path, isolated FROM projects WHERE id=?1")
             .bind(project)
             .fetch_one(pool)
             .await?;
@@ -61,6 +62,7 @@ impl Entities {
             id: project.to_owned(),
             names,
             paths,
+            isolated: row.try_get("isolated")?,
         })
     }
 
@@ -134,6 +136,9 @@ impl Gatherer<'_> {
             return Ok(Ok((Vec::new(), 0)));
         }
         let entities = Entities::of(self.pool, project).await?;
+        if entities.isolated {
+            return Ok(Ok((Vec::new(), 0)));
+        }
         let mut shown = vec![format!("Project entities: {}", entities.describe())];
         for (index, observation) in users.iter().enumerate() {
             shown.push(format!("[o{}] {}", index + 1, observation.content));

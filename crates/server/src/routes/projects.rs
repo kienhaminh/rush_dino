@@ -20,6 +20,8 @@ pub struct ProjectSummary {
     pub name: String,
     pub description: String,
     pub path: String,
+    /// Its dream raises nothing to the global scope.
+    pub isolated: bool,
     pub workflow_count: i64,
     pub pm_agent_id: Option<String>,
     pub pm_session_id: Option<String>,
@@ -52,6 +54,7 @@ pub struct UpdateProjectRequest {
     pub name: Option<String>,
     pub description: Option<String>,
     pub path: Option<String>,
+    pub isolated: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -70,7 +73,7 @@ pub struct AddFolderRequest {
 pub async fn list_projects(State(state): State<AppState>) -> Result<Json<Value>> {
     let pool = state.pool();
     let rows = sqlx::query(
-        "SELECT p.id, p.name, p.description, p.path, p.created_at, p.updated_at,
+        "SELECT p.id, p.name, p.description, p.path, p.isolated, p.created_at, p.updated_at,
                 COUNT(pw.work_id) as workflow_count, m.agent_id AS pm_agent_id, m.session_id AS pm_session_id, m.state AS pm_state
          FROM projects p
          LEFT JOIN project_workflows pw ON pw.project_id = p.id
@@ -88,6 +91,7 @@ pub async fn list_projects(State(state): State<AppState>) -> Result<Json<Value>>
             name: r.get("name"),
             description: r.get("description"),
             path: r.get("path"),
+            isolated: r.get("isolated"),
             workflow_count: r.get("workflow_count"),
             pm_agent_id: r.get("pm_agent_id"),
             pm_session_id: r.get("pm_session_id"),
@@ -163,6 +167,7 @@ pub async fn create_project(
         name,
         description,
         path,
+        isolated: false,
         workflow_count: 0,
         pm_agent_id: None,
         pm_session_id: None,
@@ -180,7 +185,7 @@ pub async fn get_project(
 ) -> Result<Json<Value>> {
     let pool = state.pool();
     let row = sqlx::query(
-        "SELECT p.id, p.name, p.description, p.path, p.created_at, p.updated_at,
+        "SELECT p.id, p.name, p.description, p.path, p.isolated, p.created_at, p.updated_at,
                 COUNT(pw.work_id) as workflow_count
          FROM projects p
          LEFT JOIN project_workflows pw ON pw.project_id = p.id
@@ -219,6 +224,7 @@ pub async fn get_project(
         "name": row.get::<String, _>("name"),
         "description": row.get::<String, _>("description"),
         "path": row.get::<String, _>("path"),
+        "isolated": row.get::<bool, _>("isolated"),
         "workflowCount": row.get::<i64, _>("workflow_count"),
         "pmAgentId": pm.as_ref().map(|p| &p.agent_id),
         "pmSessionId": pm.as_ref().map(|p| &p.session_id),
@@ -357,7 +363,7 @@ pub async fn update_project(
 ) -> Result<Json<ProjectSummary>> {
     let pool = state.pool();
     let project = sqlx::query(
-        "SELECT p.id, p.name, p.description, p.path, p.created_at, p.updated_at,
+        "SELECT p.id, p.name, p.description, p.path, p.isolated, p.created_at, p.updated_at,
                 COUNT(pw.work_id) as workflow_count
          FROM projects p
          LEFT JOIN project_workflows pw ON pw.project_id = p.id
@@ -372,6 +378,7 @@ pub async fn update_project(
     let mut name: String = project.get("name");
     let mut description: String = project.get("description");
     let mut path: String = project.get("path");
+    let isolated: bool = payload.isolated.unwrap_or_else(|| project.get("isolated"));
     let workflow_count: i64 = project.get("workflow_count");
     let created_at: String = project.get("created_at");
 
@@ -395,11 +402,13 @@ pub async fn update_project(
     let now = Utc::now().to_rfc3339();
 
     sqlx::query(
-        "UPDATE projects SET name = ?, description = ?, path = ?, updated_at = ? WHERE id = ?",
+        "UPDATE projects SET name = ?, description = ?, path = ?, isolated = ?, updated_at = ? \
+         WHERE id = ?",
     )
     .bind(&name)
     .bind(&description)
     .bind(&path)
+    .bind(isolated)
     .bind(&now)
     .bind(&id)
     .execute(pool.as_ref())
@@ -436,6 +445,7 @@ pub async fn update_project(
         name,
         description,
         path,
+        isolated,
         workflow_count,
         pm_agent_id: pm.as_ref().map(|p| p.agent_id.clone()),
         pm_session_id: pm.as_ref().map(|p| p.session_id.clone()),

@@ -168,7 +168,7 @@ Periodic overnight or idle background pass, the only writer of derived Memory an
 An explicit user instruction or correction that reaches briefs and Main's context verbatim without waiting for Dreaming, scoped to a Project or global; a newer one on the same claim key supersedes it. Only the user edits or removes it; Dreaming never rephrases, merges or retires it.
 
 **Isolated Project**:
-A Project whose dream raises no Observations about the user to global Memory (planned).
+A Project whose dream raises no Observations about the user to the global scope, set with `isolated` on the Project; its own Project Memory and Guidance still learn.
 
 **Observation**:
 An immutable record a dream extracts from a turn in the day's messages or work that carries feedback (a user correction or instruction, a rejected approval, a Verifier failure or failed tool), linked to that turn; foreground work writes none (planned).
