@@ -316,13 +316,7 @@ sys.stdin.read()
 
 #[cfg(unix)]
 fn write_fake_cli(cwd: &Path, script: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-
-    let binary = cwd.join("claude");
-    std::fs::write(&binary, script).expect("write fake CLI");
-    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755))
-        .expect("make fake CLI executable");
-    binary
+    crate::coding_agents::fake_cli::install(cwd, "claude", script)
 }
 
 #[cfg(unix)]

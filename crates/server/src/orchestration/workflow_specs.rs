@@ -84,10 +84,7 @@ async fn admit_with_project(
     graph: &WorkflowGraph,
 ) -> Result<Option<String>> {
     if let Err(diagnostics) = rushdino_common::orchestration::validate_workflow_graph(graph) {
-        let listed: Vec<String> = diagnostics
-            .iter()
-            .map(|d| format!("{} at {}", d.code, d.path))
-            .collect();
+        let listed: Vec<String> = diagnostics.iter().map(ToString::to_string).collect();
         return Err(AppError::Validation(format!(
             "invalid_workflow_graph: {}",
             listed.join("; ")

@@ -97,8 +97,9 @@ impl Tool for FileEditTool {
 
         if !content.contains(old_text) {
             return Err(AppError::Validation(format!(
-                "oldText not found in file '{}'. The text must match exactly (including whitespace).",
-                target.display()
+                "oldText not found in file '{}'. The text must match exactly (including whitespace).{}",
+                target.display(),
+                near_match_hint(&content, old_text)
             )));
         }
 
@@ -125,3 +126,35 @@ impl Tool for FileEditTool {
         ))
     }
 }
+
+const MAX_NEAR_MATCHES: usize = 3;
+
+/// Lines that equal oldText's first line once whitespace is ignored, so the
+/// caller can copy the exact text instead of guessing again.
+fn near_match_hint(content: &str, old_text: &str) -> String {
+    let squash = |text: &str| text.split_whitespace().collect::<String>();
+    let key = old_text
+        .lines()
+        .map(squash)
+        .find(|line| !line.is_empty())
+        .unwrap_or_default();
+    let lines: Vec<String> = content
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| !key.is_empty() && squash(line).contains(&key))
+        .take(MAX_NEAR_MATCHES)
+        .map(|(index, line)| format!("{}: {line}", index + 1))
+        .collect();
+    if lines.is_empty() {
+        " Read the file and copy the exact text.".to_owned()
+    } else {
+        format!(
+            " Lines that match apart from whitespace:\n{}",
+            lines.join("\n")
+        )
+    }
+}
+
+#[cfg(test)]
+#[path = "file_edit_tests.rs"]
+mod tests;

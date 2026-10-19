@@ -8,7 +8,7 @@ use serde_json::json;
 
 use rushdino_common::Result;
 
-use super::ToolExecutionContext;
+use super::{references_sensitive_file, ToolExecutionContext};
 use crate::{
     system_broker::{
         InputRequest, InputRequestResult, ShellExecRequest, ShellExecResult, SystemBroker,
@@ -126,6 +126,26 @@ async fn shell_exec_accepts_bounded_long_checks_and_rejects_invalid_deadlines_be
             broker.last_request.lock().unwrap().is_none(),
             "invalid deadline reached the executor"
         );
+    }
+}
+
+#[test]
+fn env_files_are_sensitive_but_environ_is_not() {
+    for command in [
+        "cat .env",
+        "cat app/.env.local",
+        "source .envrc",
+        "cp prod.env /tmp",
+        "cat ~/.rushdino/credentials.toml",
+    ] {
+        assert!(references_sensitive_file(command), "{command}");
+    }
+    for command in [
+        "python3 -c 'import os; print(os.environ[\"TARGET\"])'",
+        "printenv HOME",
+        "ls src/environment",
+    ] {
+        assert!(!references_sensitive_file(command), "{command}");
     }
 }
 

@@ -106,7 +106,7 @@ async fn fresh_database_migrates_and_reopens_with_supported_task_states() {
             .fetch_all(&pool)
             .await
             .expect("list applied migrations");
-    assert_eq!(applied_versions.len(), 44);
+    assert_eq!(applied_versions.len(), 45);
     assert_eq!(applied_versions.first(), Some(&EXPECTED_BASELINE_VERSION));
     assert_eq!(applied_versions.last(), Some(&20261018170000));
 

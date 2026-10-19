@@ -1,8 +1,8 @@
 import { cn } from "@/lib/utils";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { createElement, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import { linkLabel, parseMarkdown, splitUrls } from "./markdown";
 import { AlertCircle, Check, Copy, LoaderCircle } from "lucide-react";
 
 export function MarkdownContent({
@@ -30,18 +30,18 @@ export function MarkdownContent({
             `h${part.level}`,
             {
               key: index,
-              className: "mt-5 mb-2 text-base font-semibold first:mt-0",
+              className: "md-heading",
             },
             renderInline(part.content),
           );
         }
         if (part.type === "list") {
-          return (
-            <ul key={index} className="md-list">
-              {part.items.map((item, itemIdx) => (
-                <li key={itemIdx}>{renderInline(item)}</li>
-              ))}
-            </ul>
+          return createElement(
+            part.ordered ? "ol" : "ul",
+            { key: index, className: "md-list" },
+            part.items.map((item, itemIdx) => (
+              <li key={itemIdx}>{renderInline(item)}</li>
+            )),
           );
         }
         return (
@@ -147,112 +147,7 @@ export function CodeBlock({
   );
 }
 
-type BlockPart =
-  | { type: "heading"; level: number; content: string }
-  | { type: "paragraph"; content: string }
-  | { type: "codeblock"; language?: string; content: string }
-  | { type: "list"; items: string[] };
-
 type CopyState = "idle" | "pending" | "copied" | "failed";
-
-function parseMarkdown(text: string): BlockPart[] {
-  const blocks: BlockPart[] = [];
-  const lines = text.split(/\r?\n/);
-  let inCode = false;
-  let codeLang = "";
-  let codeLines: string[] = [];
-  let currentList: string[] = [];
-  let currentParagraph: string[] = [];
-
-  const flushParagraph = () => {
-    if (currentParagraph.length > 0) {
-      blocks.push({
-        type: "paragraph",
-        content: currentParagraph.join("\n"),
-      });
-      currentParagraph = [];
-    }
-  };
-
-  const flushList = () => {
-    if (currentList.length > 0) {
-      blocks.push({
-        type: "list",
-        items: [...currentList],
-      });
-      currentList = [];
-    }
-  };
-
-  for (const line of lines) {
-    if (line.startsWith("```")) {
-      if (inCode) {
-        blocks.push({
-          type: "codeblock",
-          language: codeLang || undefined,
-          content: codeLines.join("\n"),
-        });
-        inCode = false;
-        codeLines = [];
-        codeLang = "";
-      } else {
-        flushParagraph();
-        flushList();
-        inCode = true;
-        codeLang = line.slice(3).trim();
-      }
-      continue;
-    }
-
-    if (inCode) {
-      codeLines.push(line);
-      continue;
-    }
-
-    const trimmed = line.trim();
-    if (!trimmed) {
-      flushParagraph();
-      flushList();
-      continue;
-    }
-
-    const heading = /^ {0,3}(#{1,6})[ \t]+(.+)$/.exec(line);
-    if (heading) {
-      flushParagraph();
-      flushList();
-      blocks.push({
-        type: "heading",
-        level: heading[1]!.length,
-        content: heading[2]!.replace(/[ \t]+#+[ \t]*$/, "").trim(),
-      });
-      continue;
-    }
-
-    if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
-      flushParagraph();
-      currentList.push(trimmed.slice(2));
-      continue;
-    }
-
-    if (currentList.length > 0) {
-      flushList();
-    }
-
-    currentParagraph.push(line);
-  }
-
-  if (inCode) {
-    blocks.push({
-      type: "codeblock",
-      language: codeLang || undefined,
-      content: codeLines.join("\n"),
-    });
-  }
-  flushParagraph();
-  flushList();
-
-  return blocks;
-}
 
 function renderInline(text: string): React.ReactNode[] {
   // Regex for inline code `...`, bold **...**, and links [text](url)
@@ -270,23 +165,20 @@ function renderInline(text: string): React.ReactNode[] {
     if (part.startsWith("**") && part.endsWith("**") && part.length >= 4) {
       return (
         <strong key={index} className="md-strong">
-          {part.slice(2, -2)}
+          {renderInline(part.slice(2, -2))}
         </strong>
       );
     }
     const linkMatch = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(part);
     if (linkMatch) {
-      const [, label = "", url = ""] = linkMatch;
+      const [, rawLabel = "", url = ""] = linkMatch;
+      const label = linkLabel(rawLabel);
       const workspacePath = workspacePathFromHref(url);
       if (workspacePath) {
         return (
-          <Badge
-            key={index}
-            variant="outline"
-            render={<Link to={workspacePath} />}
-          >
+          <Link key={index} to={workspacePath} className="md-link">
             {label}
-          </Badge>
+          </Link>
         );
       }
       const safeHref = safeMarkdownHref(url);
@@ -304,7 +196,22 @@ function renderInline(text: string): React.ReactNode[] {
         </a>
       );
     }
-    return part;
+    return splitUrls(part).map((piece, pieceIdx) => {
+      if (typeof piece === "string") return piece;
+      const href = safeMarkdownHref(piece.url);
+      if (!href) return piece.url;
+      return (
+        <a
+          key={`${index}-${pieceIdx}`}
+          href={href.href}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="md-link"
+        >
+          {piece.url}
+        </a>
+      );
+    });
   });
 }
 

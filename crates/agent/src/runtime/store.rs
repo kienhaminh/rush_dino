@@ -215,7 +215,8 @@ impl RunStore {
               output_text, provider, model, fallback_profile_id, queue_position, active_tool,
               policy_decision, approval_state, sandbox_state, effective_scope, reason, error,
               selected_skills_json,
-              abort_requested, trace_id, parent_session_id, parent_run_id, created_at, started_at, completed_at, updated_at
+              abort_requested, trace_id, parent_session_id, parent_run_id, created_at, started_at, completed_at, updated_at,
+              summary
             FROM runtime_runs
             WHERE id = ?1
             "#,
@@ -235,7 +236,8 @@ impl RunStore {
               output_text, provider, model, fallback_profile_id, queue_position, active_tool,
               policy_decision, approval_state, sandbox_state, effective_scope, reason, error,
               selected_skills_json,
-              abort_requested, trace_id, parent_session_id, parent_run_id, created_at, started_at, completed_at, updated_at
+              abort_requested, trace_id, parent_session_id, parent_run_id, created_at, started_at, completed_at, updated_at,
+              summary
             FROM runtime_runs
             WHERE (?1 IS NULL OR kind = ?1)
               AND (?2 IS NULL OR state = ?2)
@@ -463,6 +465,16 @@ impl RunStore {
         Ok(())
     }
 
+    /// Stores the short title that describes what a finished run did.
+    pub async fn set_summary(&self, run_id: &str, summary: &str) -> Result<()> {
+        sqlx::query("UPDATE runtime_runs SET summary = ?1 WHERE id = ?2")
+            .bind(summary)
+            .bind(run_id)
+            .execute(self.pool.as_ref())
+            .await?;
+        Ok(())
+    }
+
     /// Delete the runs of a conversation when its session is reset, except an
     /// unfinished Project result synthesis: it still owns the conversation
     /// lane and delivers its answer after the reset.
@@ -521,6 +533,7 @@ fn map_run_row(row: sqlx::sqlite::SqliteRow) -> Result<RunSnapshot> {
         parent_session_id: row.try_get("parent_session_id").ok().flatten(),
         parent_run_id: row.try_get("parent_run_id").ok().flatten(),
         parent_title: row.try_get("parent_title").ok().flatten(),
+        summary: row.try_get("summary").ok().flatten(),
         selected_skills,
     })
 }

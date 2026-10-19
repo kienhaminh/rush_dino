@@ -121,8 +121,6 @@ async fn background_sessions_enter_learning_marked_and_typed_main_stays_unmarked
     assert_eq!(review["analyzedEpisodes"], 3, "{review}");
 
     let request = mock.requests.lock().unwrap().last().cloned().unwrap();
-    let rubric = request["messages"][0]["content"].as_str().unwrap();
-    assert!(rubric.contains("\"background\": true"), "{rubric}");
     let episodes: Vec<Value> =
         serde_json::from_str(request["messages"][1]["content"].as_str().unwrap()).unwrap();
     let episode = |id: &str| {

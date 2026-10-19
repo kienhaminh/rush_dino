@@ -588,70 +588,111 @@ async fn failed_verifier_retry_is_bounded_and_deadline_cannot_be_revived() {
 }
 
 #[test]
-fn verification_requires_quotes_from_the_supplied_output() {
-    let criteria = vec!["Accurate summary".to_owned()];
-    let inputs = json!({"outputs":{"draft":"Version 2 launches Friday."}});
-    let mut verdict = json!({"passed":true,"summary":"Ready","criteria":[{"criterion":"Accurate summary","passed":true,"evidence":[{"nodeId":"draft","quote":"Version 2 launches Friday."}]}]});
-    assert!(super::dispatch::verification_passed(
-        &verdict.to_string(),
-        &criteria,
-        &inputs
-    ));
-    verdict["criteria"][0]["evidence"][0]["quote"] = json!("It launches Monday.");
-    assert!(!super::dispatch::verification_passed(
-        &verdict.to_string(),
-        &criteria,
-        &inputs
-    ));
-    verdict["criteria"][0]["evidence"][0]["quote"] = json!("Version 2 launches Friday.");
-    verdict["criteria"][0]["evidence"][0]["nodeId"] = json!("unknown");
-    assert!(!super::dispatch::verification_passed(
-        &verdict.to_string(),
-        &criteria,
-        &inputs
-    ));
-}
-
-#[test]
-fn verification_follows_the_evidenced_criteria_not_a_contradicting_overall_flag() {
-    let criteria = vec!["Gap reported".to_owned()];
-    let inputs = json!({"outputs":{"check":"The no-modifications gap remains."}});
-    let mut verdict = json!({"passed":false,"summary":"Gap stays open","criteria":[{"criterion":"Gap reported","passed":true,"evidence":[{"nodeId":"check","quote":"The no-modifications gap remains."}]}]});
-    assert!(super::dispatch::verification_passed(
-        &verdict.to_string(),
-        &criteria,
-        &inputs
-    ));
-    verdict["criteria"][0]["passed"] = json!(false);
-    verdict["passed"] = json!(true);
-    assert!(!super::dispatch::verification_passed(
-        &verdict.to_string(),
-        &criteria,
-        &inputs
-    ));
-}
-
-#[test]
-fn verification_quotes_tolerate_case_spacing_and_json_escapes_but_not_new_words() {
-    let criteria = vec!["Gap reported".to_owned()];
-    let inputs = json!({"outputs":{"check":"{\"summary\":\"The required\\nevidence is \\\"missing\\\".\"}"}});
-    let verdict = |quote: &str| {
-        json!({"passed":true,"summary":"Ready","criteria":[{"criterion":"Gap reported","passed":true,"evidence":[{"nodeId":"check","quote":quote}]}]}).to_string()
-    };
-    for quote in [
-        "the required evidence",
-        "The  required\nevidence",
-        "evidence is \"missing\"",
-    ] {
-        assert!(
-            super::dispatch::verification_passed(&verdict(quote), &criteria, &inputs),
-            "{quote}"
-        );
-    }
-    for quote in ["the required proof", "No Project files are modified."] {
-        assert!(
-            !super::dispatch::verification_passed(&verdict(quote), &criteria, &inputs),
-            "{quote}"
+fn verification_passes_only_on_evidenced_criteria_quoting_the_supplied_output() {
+    const DRAFT: &str = "Version 2 launches Friday.";
+    const GAP: &str = "The no-modifications gap remains.";
+    const ESCAPED: &str = "{\"summary\":\"The required\\nevidence is \\\"missing\\\".\"}";
+    // (case, output, overall passed, criterion passed, evidence nodeId, quote, expected)
+    let cases: [(&str, &str, bool, bool, &str, &str, bool); 10] = [
+        (
+            "quote from supplied output",
+            DRAFT,
+            true,
+            true,
+            "out",
+            DRAFT,
+            true,
+        ),
+        (
+            "quote not in output",
+            DRAFT,
+            true,
+            true,
+            "out",
+            "It launches Monday.",
+            false,
+        ),
+        (
+            "quote from unknown node",
+            DRAFT,
+            true,
+            true,
+            "unknown",
+            DRAFT,
+            false,
+        ),
+        (
+            "evidenced criterion overrides failed overall flag",
+            GAP,
+            false,
+            true,
+            "out",
+            GAP,
+            true,
+        ),
+        (
+            "failed criterion overrides passed overall flag",
+            GAP,
+            true,
+            false,
+            "out",
+            GAP,
+            false,
+        ),
+        (
+            "case-insensitive quote",
+            ESCAPED,
+            true,
+            true,
+            "out",
+            "the required evidence",
+            true,
+        ),
+        (
+            "whitespace-tolerant quote",
+            ESCAPED,
+            true,
+            true,
+            "out",
+            "The  required\nevidence",
+            true,
+        ),
+        (
+            "JSON-unescaped quote",
+            ESCAPED,
+            true,
+            true,
+            "out",
+            "evidence is \"missing\"",
+            true,
+        ),
+        (
+            "quote with a new word",
+            ESCAPED,
+            true,
+            true,
+            "out",
+            "the required proof",
+            false,
+        ),
+        (
+            "quote absent from output",
+            ESCAPED,
+            true,
+            true,
+            "out",
+            "No Project files are modified.",
+            false,
+        ),
+    ];
+    let criteria = vec!["Criterion".to_owned()];
+    for (case, output, overall, passed, node, quote, expected) in cases {
+        let inputs = json!({"outputs":{"out":output}});
+        let verdict = json!({"passed":overall,"summary":"summary","criteria":[{"criterion":"Criterion","passed":passed,"evidence":[{"nodeId":node,"quote":quote}]}]});
+        assert_eq!(
+            super::dispatch::verification_passed(&verdict.to_string(), &criteria, &inputs),
+            expected,
+            "{case}"
         );
     }
 }
@@ -1241,11 +1282,7 @@ async fn task_batch_verifier_receives_only_validated_prior_outputs_with_batch_na
     ] {
         let launch = claim_script(&store).await;
         assert_eq!(launch.node.id, node_id);
-        let quote = if node_id == "source" {
-            "candidate output"
-        } else {
-            "candidate output"
-        };
+        let quote = "candidate output";
         assert!(store
             .graph_record_validation(
                 &launch,

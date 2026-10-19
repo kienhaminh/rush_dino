@@ -47,7 +47,7 @@ impl Tool for WorkflowTool {
     }
 
     fn description(&self) -> &str {
-        "Create, inspect, control, and save versioned reusable Workflow templates through the orchestration system. Keep graph.objective and template names concise; put detailed scope in node instructions and completion conditions in criteria. For a Project Workflow created from desktop Main, resolve the Project with the project list/search tool and pass its projectId to create. Only claim the Workflow is assigned after create succeeds and returns that projectId with its workflowId. Template runs require a templateId and immutable version. For an explicit user deletion request, find the Workflow with list/get, resolve an ambiguous name before acting, then use delete with workflowId and its current expectedVersion. Delete accepts only idle drafts or settled terminal runs and retains files, chat and accounting history. Do not cancel running work unless the user authorizes stopping it. Only report deletion after the tool confirms deleted=true. Use the workflow-orchestration skill for naming, planning, and graph examples."
+        "Create, inspect, control, and save versioned reusable Workflow templates through the orchestration system. Keep graph.objective and template names concise; put detailed scope in node instructions and completion conditions in criteria. For a Project Workflow created from desktop Main, resolve the Project with the project list/search tool and pass its projectId to create. Only claim the Workflow is assigned after create succeeds and returns that projectId with its workflowId. schemaVersion 2 `agent` nodes run without tools; nodes that read, list or write files, run commands or search use schemaVersion 3 `agent_session` nodes with an `agentId`. Template runs require a templateId and immutable version. For an explicit user deletion request, find the Workflow with list/get, resolve an ambiguous name before acting, then use delete with workflowId and its current expectedVersion. Delete accepts only idle drafts or settled terminal runs and retains files, chat and accounting history. Do not cancel running work unless the user authorizes stopping it. Only report deletion after the tool confirms deleted=true. Use the workflow-orchestration skill for naming, planning, and graph examples."
     }
 
     fn parameters(&self) -> Value {
@@ -57,7 +57,7 @@ impl Tool for WorkflowTool {
             json!({
                 "type": "string",
                 "enum": ["create", "get", "list", "nodes", "node_attempts", "events", "start", "revise", "pause", "resume", "cancel", "retry", "delete", "template_save", "template_list", "template_get", "template_run"],
-                "description": "Operation to perform. create may include projectId to bind a desktop Main Workflow to an existing Project. template_save requires name, expectedVersion (0 to create), graph and inputSchema; template_list accepts limit; template_get requires templateId and may accept version; template_run requires templateId and immutable version and accepts JSON input."
+                "description": "Operation to perform. create may include projectId to bind a desktop Main Workflow to an existing Project. name applies only to template_save. template_save requires name, expectedVersion (0 to create), graph and inputSchema; template_list accepts limit; template_get requires templateId and may accept version; template_run requires templateId and immutable version and accepts JSON input."
             }),
         );
         properties.insert(

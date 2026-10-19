@@ -250,7 +250,7 @@ fn plan(request: &Value, planner_call: usize) -> String {
         })
         .to_string();
     }
-    if phases.len() == 0 {
+    if phases.is_empty() {
         return json!({
             "decision": "continue",
             "processId": "analysis",
@@ -998,8 +998,7 @@ async fn task_routes_by_phase_outcome_pins_process_snapshots_and_cancels_plannin
         .unwrap()
         .iter()
         .filter_map(|body| serde_json::from_str::<Value>(&latest_user(body)).ok())
-        .filter(|request| request["task"]["title"] == "fabricated completion evidence")
-        .last()
+        .rfind(|request| request["task"]["title"] == "fabricated completion evidence")
         .expect("retry provider request");
     let retried_general = retry_request["processes"]
         .as_array()

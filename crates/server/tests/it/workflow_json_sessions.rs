@@ -33,6 +33,7 @@ const TEMPLATE_INPUT_SCHEMA: &str = r#"{
   "additionalProperties":false
 }"#;
 const EVIDENCE: &str = "The fixture reports that recovery improved by 18 percent.";
+const REPORT: &str = "Done: recovery improved by 18 percent after the procedure.";
 
 #[derive(Clone)]
 struct Mock {
@@ -156,6 +157,9 @@ async fn completion(State(mock): State<Mock>, Json(body): Json<Value>) -> String
             tool_reply("tool_search", json!({"query":"read"}))
         };
     }
+    if user.starts_with("You are Dino, the user's assistant.") {
+        return content_reply(REPORT);
+    }
     verification_reply(&user)
 }
 
@@ -168,6 +172,23 @@ struct Harness {
 }
 
 impl Harness {
+    async fn wait_for_result_message(&self, workflow_id: &str) -> String {
+        for _ in 0..200 {
+            let content: Option<String> = sqlx::query_scalar(
+                "SELECT m.content FROM workflow_result_messages d JOIN messages m ON m.id=d.message_id WHERE d.work_id=?",
+            )
+            .bind(workflow_id)
+            .fetch_optional(self.state.pool().as_ref())
+            .await
+            .expect("workflow result message");
+            if let Some(content) = content {
+                return content;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("workflow {workflow_id} posted no result message");
+    }
+
     async fn start(home: &Path, evidence_path: String) -> Self {
         init::ensure_rushdino_dir_at(home).expect("initialize temporary home");
         let evidence_file = home.join(&evidence_path);
@@ -403,6 +424,8 @@ async fn workflow_sessions_map_typed_json_run_react_and_reject_invalid_output() 
     let good_run = h.run_template(template_id, good_input.clone()).await;
     let good_id = good_run["workflowId"].as_str().expect("Workflow ID");
     let good = h.wait_for_state(good_id, "completed").await;
+    let report = h.wait_for_result_message(good_id).await;
+    assert_eq!(report, REPORT, "Dino reports the result as a plain message");
     let successful_attempts = sqlx::query(
         "SELECT attempt_id,node_id,status,input_json,output,error FROM workflow_attempts WHERE work_id=? ORDER BY node_id",
     )

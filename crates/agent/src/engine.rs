@@ -47,6 +47,8 @@ pub struct AgentConfig {
     /// Identical tool calls in a row that stop the turn as a loop stall.
     pub repeated_tool_calls: usize,
     pub compaction: rushdino_common::config::CompactionConfig,
+    /// Write a one-line reply when a chat turn starts tool work silently.
+    pub acknowledge_tool_work: bool,
 }
 
 impl Default for AgentConfig {
@@ -66,6 +68,7 @@ impl Default for AgentConfig {
             turn_delay_ms: 500,
             repeated_tool_calls: 3,
             compaction: Default::default(),
+            acknowledge_tool_work: true,
         }
     }
 }
@@ -488,47 +491,5 @@ impl Drop for AgentEngine {
         {
             task.task.abort();
         }
-    }
-}
-
-#[cfg(test)]
-mod config_tests {
-    use super::AgentConfig;
-    use rushdino_providers::types::ThinkingLevel;
-    use std::sync::{Arc, RwLock};
-
-    // Note: constructing AgentEngine in a unit test requires the full dependency graph
-    // (provider, DB pool, etc.), which is impractical here. This test verifies the
-    // override→fallback logic pattern that effective_thinking_level() implements.
-    #[test]
-    fn thinking_level_override_logic_prefers_override_over_config() {
-        let config = AgentConfig::default(); // default is ThinkingLevel::Medium
-        let override_arc: Arc<RwLock<Option<ThinkingLevel>>> = Arc::new(RwLock::new(None));
-
-        // No override → falls back to config
-        let effective = override_arc
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
-            .unwrap_or_else(|| config.thinking_level.clone());
-        assert_eq!(effective, ThinkingLevel::Medium);
-
-        // With override
-        *override_arc.write().unwrap_or_else(|e| e.into_inner()) = Some(ThinkingLevel::High);
-        let effective = override_arc
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
-            .unwrap_or_else(|| config.thinking_level.clone());
-        assert_eq!(effective, ThinkingLevel::High);
-
-        // Cleared override → falls back again
-        *override_arc.write().unwrap_or_else(|e| e.into_inner()) = None;
-        let effective = override_arc
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
-            .unwrap_or_else(|| config.thinking_level.clone());
-        assert_eq!(effective, ThinkingLevel::Medium);
     }
 }

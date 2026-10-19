@@ -2,7 +2,7 @@
 //! oversized image events, filesystem escape, missing image, quota denial,
 //! expired auth, silent paid fallback, and child processes surviving cancellation.
 
-use std::{os::unix::fs::PermissionsExt, path::Path};
+use std::path::Path;
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use rushdino_common::{
@@ -38,9 +38,7 @@ async fn fixture(mode: &str, expired: bool) -> (tempfile::TempDir, rushdino_serv
     let script = include_str!("codex_image_fixture.py")
         .replace("__MODE__", mode)
         .replace("__PRIVATE_PATH__", private.to_str().unwrap());
-    let executable = bin.join("codex");
-    std::fs::write(&executable, script).unwrap();
-    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+    support::fake_cli::install(&bin, "codex", &script);
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).unwrap();
     config.coding_agents.bin_dirs = vec![bin];
     config.agent.tool_evaluation = false;

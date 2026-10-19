@@ -283,6 +283,25 @@ mod tests {
         assert!(result.is_err());
     }
 
+    /// `edit` reaches files through this check; a workspace behind a symlink
+    /// (macOS `/var` -> `/private/var`) must still match its own files.
+    #[test]
+    fn path_through_a_symlinked_root_is_allowed() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        std::fs::write(real.join("notes.txt"), "x").unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+
+        let allowed = validate_path(&link.join("notes.txt"), std::slice::from_ref(&link));
+        assert_eq!(
+            allowed.unwrap(),
+            real.canonicalize().unwrap().join("notes.txt")
+        );
+        assert!(validate_path(dir.path(), std::slice::from_ref(&link)).is_err());
+    }
+
     #[test]
     fn prompt_injection_scored() {
         let clean = scan_prompt_injection("Hello, can you help me write a poem?");
@@ -304,22 +323,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn validate_url_async_blocks_localhost_hostname() {
-        // "localhost" resolves to 127.0.0.1 — must be blocked.
-        let result = validate_url_async("http://localhost/admin", &[]).await;
-        assert!(result.is_err(), "localhost must be blocked by SSRF check");
-    }
-
-    #[tokio::test]
-    async fn validate_url_async_allows_bare_public_ip() {
-        // A routable public IP should pass through.
-        let result = validate_url_async("http://8.8.8.8/dns", &[]).await;
-        assert!(result.is_ok(), "public IP should be allowed");
-    }
-
-    #[tokio::test]
-    async fn validate_url_async_blocks_bare_loopback_ip() {
-        let result = validate_url_async("http://127.0.0.1/secret", &[]).await;
-        assert!(result.is_err(), "127.0.0.1 must be blocked");
+    async fn validate_url_async_blocks_loopback_and_allows_public_hosts() {
+        for (case, url, allowed) in [
+            (
+                "localhost resolves to loopback",
+                "http://localhost/admin",
+                false,
+            ),
+            ("bare public IP", "http://8.8.8.8/dns", true),
+            ("bare loopback IP", "http://127.0.0.1/secret", false),
+        ] {
+            let result = validate_url_async(url, &[]).await;
+            assert_eq!(result.is_ok(), allowed, "{case}: {result:?}");
+        }
     }
 }

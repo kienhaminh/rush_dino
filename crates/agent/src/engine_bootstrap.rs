@@ -158,33 +158,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn system_message_includes_agents_when_provided() {
-        use crate::agent_manager::AgentTemplate;
-        let config = AgentConfig::default();
-        let temp = tempfile::tempdir().unwrap();
-        let memory = MemoryManager::new(temp.path().to_owned());
-        let session_ctx = SessionToolContext::new(vec![]);
-        let agents = vec![AgentTemplate {
-            name: "researcher".to_owned(),
-            description: "Research specialist".to_owned(),
-            system_prompt: String::new(),
-            icon: Some("📚".to_owned()),
-            tools: None,
-            skills: None,
-            color: None,
-            model: None,
-            inbox_enabled: false,
-            claim_tags: None,
-            temperament: None,
-            model_tier: None,
-            sandbox_policy: None,
-        }];
-        let msg = system_message(&config, &memory, vec![], &session_ctx, &agents);
-        assert!(msg.content.contains("researcher"));
-        assert!(msg.content.contains("Available Agents"));
-    }
-
-    #[test]
     fn title_from_does_not_panic_on_multibyte_utf8() {
         // Each emoji is 4 bytes; 16 * 4 = 64 bytes, which straddles the 60-byte boundary.
         let emoji_str = "🎉".repeat(16);

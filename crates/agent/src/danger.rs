@@ -207,7 +207,7 @@ impl Guard {
         match decision.as_deref() {
             Some("allow") => Ok(()),
             Some("deny") | None => Err(AppError::Agent(
-                "The user did not allow this command.".to_owned(),
+                "The user did not allow this command. It did not run. Tell the user they declined it; do not retry it another way.".to_owned(),
             )),
             Some(instead) => Err(AppError::Agent(format!(
                 "The user did not allow this command and answered: {instead}"

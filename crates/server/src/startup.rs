@@ -64,6 +64,7 @@ impl ServerServices {
                     rushdino_common::init::canonical_home_dir(),
                 ],
                 workspaces_dir: config.data_dir.join("command-workspaces"),
+                data_dir: config.data_dir.clone(),
                 machine_home: config
                     .commands
                     .machine_home

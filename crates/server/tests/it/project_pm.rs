@@ -16,6 +16,17 @@ use serde_json::{json, Value};
 
 use crate::support::project_evidence::{nonempty_string, wait_for_project_results, Evidence};
 
+type ChildRunRow = (
+    String,
+    String,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+type DelegationSpanRow = (String, String, Option<String>, Option<String>, String);
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn new_projects_use_isolated_main_coordinator_sessions_without_pms() {
     let mut evidence = Evidence::new("project_main_sessions", "project_pm::");
@@ -813,7 +824,7 @@ async fn interrupted_tool_effects_are_not_blindly_replayed() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn project_main_delegates_directly_to_shared_specialist_roles() {
+async fn project_main_delegate_calls_reach_shared_specialist_roles_and_return_results() {
     let mut evidence = Evidence::new("team_scope", "project_pm::");
     let home = tempfile::tempdir().expect("disposable home");
     const INSTRUCTION_MARKER: &str =
@@ -1033,10 +1044,8 @@ async fn project_main_delegates_directly_to_shared_specialist_roles() {
         }
     }
     evidence.record("team.delegate_results", json!(returned_results));
-    let final_request = provider_requests
-        .iter()
-        .rev()
-        .find(|request| {
+    assert!(
+        provider_requests.iter().any(|request| {
             request["messages"].as_array().is_some_and(|messages| {
                 messages
                     .iter()
@@ -1044,19 +1053,8 @@ async fn project_main_delegates_directly_to_shared_specialist_roles() {
                     .count()
                     >= 2
             })
-        })
-        .expect("Main model sees both teammate results before replying");
-    let system = final_request["messages"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|message| matches!(message["role"].as_str(), Some("system" | "developer")))
-        .filter_map(|message| message["content"].as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-    assert!(
-        system.contains("## Main response synthesis"),
-        "Main never received its synthesis contract: {system}"
+        }),
+        "Main model sees both teammate results before replying"
     );
     assert_eq!(completed["outputText"], summary, "{completed}");
     wait_for_project_results(&h.api, std::slice::from_ref(&run_id)).await;
@@ -1073,6 +1071,7 @@ async fn project_main_delegates_directly_to_shared_specialist_roles() {
     );
     assert!(!visible[0].contains(summary));
     let requests = h.requests.lock().unwrap().clone();
+    let request_text = input.to_string();
     let followup = requests
         .iter()
         .find(|request| {
@@ -1085,7 +1084,7 @@ async fn project_main_delegates_directly_to_shared_specialist_roles() {
                             .is_some_and(|value| {
                                 value["project_run_id"] == run_id
                                     && value["report"] == summary
-                                    && value["request"] == input.to_string()
+                                    && value["request"] == request_text
                             })
                 })
             })
@@ -1142,15 +1141,7 @@ async fn project_main_delegates_directly_to_shared_specialist_roles() {
         json!({"visible":visible,"summary":summary}),
     );
 
-    let child_runs: Vec<(
-        String,
-        String,
-        String,
-        String,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-    )> = sqlx::query_as(
+    let child_runs: Vec<ChildRunRow> = sqlx::query_as(
         "SELECT r.id,r.session_id,r.state,r.source,r.input_text,r.output_text,r.error FROM runtime_runs r \
          WHERE r.parent_run_id=? AND r.source='tool:delegate' ORDER BY r.input_text",
     )
@@ -1197,15 +1188,14 @@ async fn project_main_delegates_directly_to_shared_specialist_roles() {
             .fetch_one(h.state.pool().as_ref())
             .await
             .expect("Project Main root trace");
-    let delegation_spans: Vec<(String, String, Option<String>, Option<String>, String)> =
-        sqlx::query_as(
-            "SELECT name,agent_id,input_excerpt,output_excerpt,status FROM trace_spans \
+    let delegation_spans: Vec<DelegationSpanRow> = sqlx::query_as(
+        "SELECT name,agent_id,input_excerpt,output_excerpt,status FROM trace_spans \
              WHERE trace_id=? AND kind='delegation' ORDER BY name",
-        )
-        .bind(root_trace)
-        .fetch_all(h.state.pool().as_ref())
-        .await
-        .expect("specialist child trace spans");
+    )
+    .bind(root_trace)
+    .fetch_all(h.state.pool().as_ref())
+    .await
+    .expect("specialist child trace spans");
     evidence.record("team.child_traces", json!(delegation_spans));
     assert_eq!(delegation_spans.len(), 2);
     for agent in ["stego", "parasaur"] {

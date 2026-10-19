@@ -206,15 +206,13 @@
     @apply animate-spin;
   }
   .rich-text {
-    @apply flex flex-col gap-3;
+    @apply flex flex-col gap-2.5;
   }
   .rich-text p {
     @apply m-0 whitespace-pre-wrap;
   }
-  .rich-text h1,
-  .rich-text h2,
-  .rich-text h3 {
-    @apply font-semibold;
+  .md-heading {
+    @apply m-0 mt-1 text-[1.0625em] leading-snug font-semibold tracking-tight first:mt-0;
   }
   .md-code-block {
     @apply relative my-3 overflow-hidden rounded-lg border bg-background;
@@ -232,16 +230,34 @@
     @apply text-xs text-muted-foreground;
   }
   .md-inline-code {
-    @apply rounded bg-card px-1 py-0.5 font-mono text-xs text-primary;
+    @apply rounded-[5px] px-[0.35em] py-[0.1em] font-mono text-[0.86em] text-foreground;
+    background: color-mix(in srgb, var(--foreground) 7%, transparent);
+    box-decoration-break: clone;
   }
   .md-list {
-    @apply list-disc pl-5;
+    @apply m-0 flex flex-col gap-1.5 pl-[1.35em];
+  }
+  ul.md-list {
+    @apply list-disc;
+  }
+  ol.md-list {
+    @apply list-decimal;
   }
   .md-list li {
-    @apply my-1;
+    @apply pl-0.5;
+  }
+  .md-list li::marker {
+    @apply text-muted-foreground tabular-nums;
+  }
+  .md-strong {
+    @apply font-semibold;
   }
   .md-link {
-    @apply underline underline-offset-4;
+    @apply font-medium text-primary underline decoration-1 underline-offset-[3px];
+    text-decoration-color: color-mix(in srgb, var(--primary) 35%, transparent);
+  }
+  .md-link:hover {
+    text-decoration-color: currentColor;
   }
   .md-project-badge {
     @apply inline-flex items-center rounded-md border px-2 py-0.5 text-xs;
@@ -528,58 +544,10 @@
 .quiet-header #master-switch[aria-checked="false"] {
   color: var(--destructive);
 }
-.chat-mascot {
-  position: absolute;
-  z-index: 5;
-  top: 2px;
-  left: 50%;
-  transform: translateX(-50%);
-  pointer-events: none;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-}
-.chat-mascot > span,
-.chat-mascot-sticky-content > span {
-  flex: none;
-  filter: drop-shadow(0 2px 5px rgb(0 0 0 / 22%));
-}
-.chat-mascot [data-slot="badge"],
-.chat-mascot-sticky-content [data-slot="badge"] {
-  height: 22px;
-  padding: 0 10px;
-  background: var(--card);
-  border: 0;
-  border-radius: 11px;
-  box-shadow:
-    inset 0 0 0 1px var(--border),
-    0 2px 6px rgb(0 0 0 / 8%);
-  color: var(--foreground);
-  font-size: 12px;
-  font-weight: 700;
-}
 .chat-transcript {
   gap: 8px;
   padding: 0 24px 22px;
   max-width: 816px;
-}
-.chat-sticky-mascot-header {
-  position: sticky;
-  top: 0;
-  z-index: 10;
-  height: 88px;
-  min-height: 88px;
-  flex-shrink: 0;
-  background: transparent;
-}
-.chat-mascot-sticky-content {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  padding-top: 2px;
-  pointer-events: none;
 }
 .chat-transcript [data-slot="message-content"] {
   gap: 3px;
@@ -602,15 +570,12 @@
   opacity: 1;
 }
 .chat-transcript [data-slot="bubble"] {
-  max-width: 100%;
-  width: 100%;
-}
-.chat-transcript [data-slot="bubble"][data-align="end"] {
   width: fit-content;
-  max-width: min(88%, 672px);
+  max-width: 75%;
 }
 .chat-transcript [data-slot="bubble-content"] {
-  width: 100%;
+  width: fit-content;
+  max-width: 100%;
   padding: 8px 15px;
   font-size: 15px;
   line-height: 24px;
@@ -732,6 +697,45 @@
 .chat-transcript [data-slot="bubble"].working-bubble {
   width: fit-content;
 }
+.typing-dots {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 2px;
+}
+.typing-dots span {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted-foreground);
+  opacity: 0.35;
+  animation: typing-dot 1.2s ease-in-out infinite;
+}
+.typing-dots span:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.typing-dots span:nth-child(3) {
+  animation-delay: 0.3s;
+}
+@keyframes typing-dot {
+  0%,
+  60%,
+  100% {
+    opacity: 0.35;
+    transform: translateY(0);
+  }
+  30% {
+    opacity: 0.9;
+    transform: translateY(-3px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .typing-dots span {
+    animation: none;
+    opacity: 0.6;
+  }
+}
 .chat-question {
   width: min(80%, 540px);
   border: 1px solid var(--border);
@@ -770,13 +774,6 @@
 }
 [data-slot="dialog-content"] {
   border-radius: 12px;
-}
-
-@media (max-width: 359px) {
-  .chat-mascot {
-    left: 52px;
-    transform: none;
-  }
 }
 
 .background-work-dialog {
@@ -1637,6 +1634,100 @@
 }
 .runtime-connector > span:last-child {
   color: var(--muted-foreground);
+}
+.dino-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+}
+.dino-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.dino-card-avatar {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  flex: none;
+  border-radius: 50%;
+}
+.dino-card-avatar[data-tone="working"]::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in oklch, var(--primary), transparent 55%);
+  animation: dino-card-pulse 1.6s ease-in-out infinite;
+}
+@keyframes dino-card-pulse {
+  0%,
+  100% {
+    opacity: 0.25;
+    transform: scale(0.94);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+.dino-card h2 {
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 650;
+}
+.dino-card p[role="status"] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 16px;
+}
+.dino-card-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--success-fill);
+}
+[data-tone="working"] > .dino-card-dot {
+  background: var(--primary);
+  animation: dino-card-pulse 1.2s ease-in-out infinite;
+}
+[data-tone="waiting"] > .dino-card-dot {
+  background: #e19516;
+}
+.dino-card-recent h3 {
+  margin-bottom: 4px;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-weight: 500;
+}
+.dino-card-recent ul {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.dino-card-recent li {
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dino-card-avatar[data-tone="working"]::after,
+  [data-tone="working"] > .dino-card-dot {
+    animation: none;
+  }
 }
 .runtime-dot {
   width: 6px;

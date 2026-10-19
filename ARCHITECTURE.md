@@ -263,6 +263,14 @@ callers append their records. The current turn keeps its original Epoch; Workflo
 runs keep their bound Epoch. Interrupted Project turns keep their checkpoint without
 refreshing the prompt.
 
+[`turn_ack.rs`](crates/agent/src/turn_ack.rs) saves the first real tool step
+of an ordinary chat turn as soon as it is made, so Dino's one-sentence "on it"
+reply reaches the chat before the tools finish. When the model wrote no text with
+that step and `agent.acknowledge_tool_work` is on, a short side call writes the
+sentence, started at the turn's first tool call and dropped once the turn has its
+answer. Completion skips the already-saved step; a failed turn deletes it so no
+tool call is left without results.
+
 ### History storage
 
 SQLite keeps authoritative message text once and a derived external-content FTS
@@ -497,8 +505,8 @@ its kill switch works with the server down. Workflow/session/agent/cron commands
 support app-unavailable operation; `health`, `status` and `doctor` need a server.
 `projects`, `skills`, `config` and `runs` commands give agents the same reach
 over `bash` with signed requests. The bash danger detector asks the user before
-an agent deletes a project or skill, changes a `security` setting, releases the
-kill switch, or resets or uninstalls RushDino.
+an agent deletes a project or skill, unlinks a Project folder, changes a
+`security` setting, releases the kill switch, or resets or uninstalls RushDino.
 
 Documented CLI, `/api/commands/v1/*` and agent `command` calls share one catalog,
 versioned envelope and admission path. Per-task Supervisors own Seatbelt
@@ -506,6 +514,11 @@ versioned envelope and admission path. Per-task Supervisors own Seatbelt
 `sandbox_unavailable`. Domains reach only their task's commands through fd 3,
 without credentials in environment/arguments. See
 [ADR 0006](docs/adr/0006-headless-runtime-and-agent-command-interface.md).
+Operations on RushDino itself (projects and folders, settings, schedules, runs)
+are documented commands in
+[`catalog.json`](crates/common/src/commands/catalog.json); the
+[CLI](crates/cli/src/commands/scoped.rs) and the agent's `command` tool are
+generated from it, so add new operations there.
 
 Command lifecycle changes append cursor-ordered `command_events` in the same
 transaction and project command/script/process/verification Spans; check
@@ -513,6 +526,12 @@ processes sit under verification. Trace loss/retention cannot erase the journal.
 Activity reads by cursor; task credentials cannot read the feed. `machine.status`
 and `machine.usage` serve app/Agent reviews; disk-wide `machine.scan` and
 `machine.cleanup` are operator-only.
+`project.list`, `project.get` and `project.folder.list` are task-grantable reads
+limited to the caller's bound Project. `project.folder.link` and
+`project.folder.unlink` share the folder logic of `/api/projects/:id/folders`;
+only an unbound agent run or the operator holds them, so no task grant can
+widen its own Project's folders. The `agent-cli` skill points agents to
+`catalog.list`/`catalog.describe` for these and documents only older CLI commands.
 
 ### Safety
 

@@ -14,6 +14,7 @@ mod machine;
 mod observations;
 mod pipeline;
 pub mod process;
+mod project;
 mod reconciliation;
 mod redaction;
 mod registry;

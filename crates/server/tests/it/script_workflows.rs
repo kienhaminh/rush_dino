@@ -3,6 +3,7 @@
 //!
 //! Evidence is written under `$CARGO_TARGET_TMPDIR/project_pm/script_workflows/`.
 use crate::support::{
+    self,
     project_evidence::Evidence,
     signed::{OwnedServer, Signed},
 };
@@ -84,7 +85,7 @@ impl Harness {
             "build and sign the rushdino-supervisor helper before this integration test: {}",
             supervisor.display()
         );
-        config.commands.process.supervisor_path = Some(PathBuf::from(supervisor));
+        config.commands.process.supervisor_path = Some(supervisor);
         let credentials = CredentialsConfig {
             api_secret: Some(SECRET.to_owned()),
             ..Default::default()
@@ -915,13 +916,8 @@ async fn approved_fixed_process_runs_its_pinned_script_chain_without_a_provider(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn workflow_script_runs_coding_agent_and_validates_session_output() {
-    use std::os::unix::fs::PermissionsExt;
-
     let agent_bin = tempfile::tempdir().expect("fake coding-agent bin directory");
-    let claude = agent_bin.path().join("claude");
-    std::fs::write(&claude, FAKE_WORKFLOW_CLAUDE).expect("write fake Claude CLI");
-    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755))
-        .expect("make fake Claude CLI executable");
+    support::fake_cli::install(agent_bin.path(), "claude", FAKE_WORKFLOW_CLAUDE);
 
     let mut h =
         Harness::start_with_coding_agent_bin_dirs(vec![agent_bin.path().to_path_buf()]).await;
@@ -1827,13 +1823,11 @@ fn environment_graph() -> Value {
         const run = await rd.call('coding_agent.run', {agent: 'claude-code', prompt: 'Build the prototype.', environmentId: environment.id, timeoutSecs: 10}); \
         if (run.status !== 'succeeded') throw new Error('coding_agent.run: ' + JSON.stringify(run)); \
         return {environmentId: environment.id, worktree: environment.worktree, url: environment.url, result: run.data.result};";
-    let prototype_validator = format!(
-        "const probe = await rd.call('environment.probe', {{environmentId: input.value.environmentId, path: '/'}}); \
+    let prototype_validator = "const probe = await rd.call('environment.probe', {environmentId: input.value.environmentId, path: '/'}); \
          const passed = probe.status === 'succeeded' && probe.data.status === 200 && probe.data.body.includes('prototype.txt') && !probe.data.stale \
            && input.value.result.startsWith(input.value.environmentId + ' '); \
-         return {{passed, summary: passed ? 'The prototype is served from its environment.' : 'Probe: ' + JSON.stringify(probe), \
-           criteria: input.criteria.map(criterion => ({{criterion, passed, evidence: [{{nodeId: 'prototype', quote: input.value.environmentId}}]}}))}};"
-    );
+         return {passed, summary: passed ? 'The prototype is served from its environment.' : 'Probe: ' + JSON.stringify(probe), \
+           criteria: input.criteria.map(criterion => ({criterion, passed, evidence: [{nodeId: 'prototype', quote: input.value.environmentId}]}))};";
     let release = "const released = await rd.call('environment.release', {environmentId: input.environmentId, ttlHours: 1}); \
         if (released.status !== 'succeeded') throw new Error('environment.release: ' + JSON.stringify(released)); \
         return {state: released.data.state, expiresAt: released.data.expiresAt};";
