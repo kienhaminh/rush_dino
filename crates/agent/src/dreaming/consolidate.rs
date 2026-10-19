@@ -443,7 +443,7 @@ impl Consolidator<'_> {
         known: &[DerivedRecord],
         plan: &mut Plan,
     ) -> Checked<()> {
-        let record = record_of(proposed.record.as_deref(), labels, known)?;
+        let record = active_record_of(proposed.record.as_deref(), labels, known)?;
         let text = text_of(proposed, &record.kind)?;
         kept_qualifiers(&record.qualifiers, &text)?;
         let mut evidence = cited_optional(&proposed.evidence, labels)?;
@@ -643,7 +643,7 @@ impl Consolidator<'_> {
         known: &[DerivedRecord],
         plan: &mut Plan,
     ) -> Checked<()> {
-        let record = record_of(proposed.record.as_deref(), labels, known)?;
+        let record = active_record_of(proposed.record.as_deref(), labels, known)?;
         let mut change = self.change(&proposed.op, "proposed");
         if proposed.op == "reclassify" {
             let tier = proposed
@@ -1065,6 +1065,23 @@ fn record_of(
         .find(|record| &record.id == id)
         .cloned()
         .ok_or_else(|| Stop::Drop(format!("record {id} is no longer current")))
+}
+
+/// The record `label` names, when it is active: an edit of a record whose own proposal is
+/// pending could never be approved.
+fn active_record_of(
+    label: Option<&str>,
+    labels: &Labels<'_>,
+    known: &[DerivedRecord],
+) -> Checked<DerivedRecord> {
+    let record = record_of(label, labels, known)?;
+    if record.status != "active" {
+        return Err(Stop::Drop(format!(
+            "record {} is not yet approved",
+            record.id
+        )));
+    }
+    Ok(record)
 }
 
 /// The key of the edit `proposed` names, at the records' current versions, matching
