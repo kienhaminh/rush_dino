@@ -42,6 +42,7 @@ test("lists every component group with a jump link and live samples", async () =
     "Charts",
     "Workflows",
     "Tables",
+    "Skeletons",
     "Feedback",
     "Chat",
   ]);
@@ -74,6 +75,12 @@ test("lists every component group with a jump link and live samples", async () =
   expect(
     host.querySelectorAll("#ui-kit-workflows .workflow-status-icon").length,
   ).toBeGreaterThanOrEqual(10);
+  expect(
+    host.querySelectorAll("#ui-kit-skeletons [data-slot='skeleton']").length,
+  ).toBeGreaterThan(20);
+  expect(
+    host.querySelector("#ui-kit-skeletons [role='status']"),
+  ).not.toBeNull();
   for (const button of host.querySelectorAll("#ui-kit-icon-buttons button"))
     expect(button.getAttribute("aria-label")).toBeTruthy();
 

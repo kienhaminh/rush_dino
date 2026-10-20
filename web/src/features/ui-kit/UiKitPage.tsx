@@ -106,6 +106,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { ContentLoading } from "@/components/AsyncContent";
 import { MascotAvatar } from "../chat/MascotAvatar";
 import { MetricChart, Sparkline } from "../metrics/MetricChart";
 import { color } from "../metrics/format";
@@ -136,6 +137,7 @@ const sections = [
   ["charts", "Charts"],
   ["workflows", "Workflows"],
   ["tables", "Tables"],
+  ["skeletons", "Skeletons"],
   ["feedback", "Feedback"],
   ["chat", "Chat"],
 ] as const;
@@ -1051,6 +1053,82 @@ export function UiKitPage() {
       </KitSection>
 
       <KitSection
+        id="skeletons"
+        description="Placeholders with the shape of the content they stand for. They pulse like any live state and hold still under Reduce Motion."
+      >
+        <Specimen label="Text">
+          <div className="flex w-64 flex-col gap-2">
+            <Skeleton className="h-4 w-1/2" />
+            <Skeleton className="h-3 w-full" />
+            <Skeleton className="h-3 w-4/5" />
+          </div>
+        </Specimen>
+        <Specimen label="Controls">
+          <Skeleton className="h-[28px] w-20 rounded-lg" />
+          <Skeleton className="size-[28px] rounded-lg" />
+          <Skeleton className="h-[20px] w-14 rounded-full" />
+          <Skeleton className="h-[30px] w-48 rounded-lg" />
+        </Specimen>
+        <Specimen label="List rows">
+          <div className="flex w-80 flex-col gap-4">
+            {[0, 1, 2].map((row) => (
+              <div className="flex items-center gap-3" key={row}>
+                <Skeleton className="size-9 rounded-lg" />
+                <div className="flex min-w-0 flex-1 flex-col gap-2">
+                  <Skeleton className="h-3 w-2/5" />
+                  <Skeleton className="h-3 w-3/4" />
+                </div>
+              </div>
+            ))}
+          </div>
+        </Specimen>
+        <div className="ui-kit-feedback">
+          <Card aria-hidden="true">
+            <CardHeader>
+              <Skeleton className="h-4 w-2/5" />
+              <Skeleton className="h-3 w-3/5" />
+            </CardHeader>
+            <CardContent className="flex flex-col gap-2">
+              <Skeleton className="h-3 w-full" />
+              <Skeleton className="h-3 w-5/6" />
+              <Skeleton className="h-3 w-2/3" />
+            </CardContent>
+          </Card>
+          <Card aria-hidden="true">
+            <CardHeader>
+              <Skeleton className="h-4 w-1/3" />
+            </CardHeader>
+            <CardContent className="ui-kit-skeleton-chart">
+              {[40, 65, 52, 80, 58, 72, 46].map((height, bar) => (
+                <Skeleton
+                  key={bar}
+                  className="flex-1 rounded-sm"
+                  style={{ height: `${height}%` }}
+                />
+              ))}
+            </CardContent>
+          </Card>
+          <Card aria-hidden="true">
+            <CardContent className="flex flex-col gap-3">
+              {[0, 1, 2, 3].map((row) => (
+                <div className="flex items-center gap-4" key={row}>
+                  <Skeleton className="h-3 flex-1" />
+                  <Skeleton className="h-3 w-12" />
+                  <Skeleton className="h-3 w-10" />
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+        </div>
+        <p className="ui-kit-label ui-kit-workflow-graph-label">
+          Page loading (ContentLoading)
+        </p>
+        <div className="ui-kit-skeleton-page">
+          <ContentLoading />
+        </div>
+      </KitSection>
+
+      <KitSection
         id="feedback"
         description="Loading, progress, empty and error states."
       >
@@ -1059,10 +1137,6 @@ export function UiKitPage() {
             <Spinner />
             Loading workspace…
           </span>
-          <div className="flex w-48 flex-col gap-2">
-            <Skeleton className="h-3 w-2/5" />
-            <Skeleton className="h-3 w-3/4" />
-          </div>
         </Specimen>
         <Specimen label="Progress">
           <Progress aria-label="Memory usage" value={62} className="w-64" />

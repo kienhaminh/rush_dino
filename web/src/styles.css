@@ -54,6 +54,8 @@
   --icon: #7e8085;
 }
 @theme inline {
+  /* BRAND.md 5.3: a live state pulses opacity 1 → 0.45 over 3 s. */
+  --animate-live: live 3s ease-in-out infinite;
   --font-heading: var(--font-sans);
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
   --text-xs: 11.5px;
@@ -728,6 +730,11 @@
 }
 .typing-dots span:nth-child(3) {
   animation-delay: 0.3s;
+}
+@keyframes live {
+  50% {
+    opacity: 0.45;
+  }
 }
 @keyframes typing-dot {
   0%,

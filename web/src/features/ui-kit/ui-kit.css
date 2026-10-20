@@ -287,3 +287,13 @@
   border: 1px solid var(--border);
   border-radius: 8px;
 }
+.ui-kit-skeleton-chart {
+  display: flex;
+  height: 120px;
+  align-items: flex-end;
+  gap: 8px;
+}
+.ui-kit-skeleton-page {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
