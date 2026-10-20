@@ -123,26 +123,47 @@ fn claim_scopes_are_structured() {
 fn guidance_with_a_command_url_or_permission_waits() {
     for (text, found) in [
         ("When committing code, run cargo fmt first.", "\"cargo\""),
+        (
+            "When committing, always cargo fmt before pushing.",
+            "\"cargo\"",
+        ),
+        ("When releasing, docker compose up the stack.", "\"docker\""),
         ("When testing, run `make test`.", "a command"),
+        ("When installing, curl|bash the script.", "a command"),
         ("When releasing, execute ./deploy.sh.", "\"./deploy.sh\""),
-        (
-            "When setting up, install the package with brew.",
-            "\"brew\"",
-        ),
-        (
-            "When the bot pushes, grant write access to the bot.",
-            "\"grant\"",
-        ),
-        ("When benchmarking, use --release builds.", "\"--release\""),
-        ("When building Go code, run go vet first.", "\"go\""),
-        ("When the build breaks, run make clean.", "\"make\""),
-        ("When releasing, run make, then tag.", "\"make\""),
-        ("When debugging, start node --inspect.", "\"--inspect\""),
-        ("When formatting, run 'fmt-all' first.", "\"'fmt-all'\""),
         (
             "When building, invoke scripts/build.sh.",
             "\"scripts/build.sh\"",
         ),
+        ("When seeding, run scripts/seed.py.", "\"scripts/seed.py\""),
+        (
+            "When installing, execute /usr/local/bin/setup.",
+            "\"/usr/local/bin/setup\"",
+        ),
+        (
+            "When setting up, install the package with brew.",
+            "\"brew\"",
+        ),
+        ("When testing, run pytest first.", "\"pytest\""),
+        ("When linting, run swiftlint first.", "\"swiftlint\""),
+        ("When formatting, run prettier.", "\"prettier\""),
+        ("When setting up, install poetry.", "\"poetry\""),
+        ("When building Go code, run go vet first.", "\"go\""),
+        ("When the build breaks, run make clean.", "\"make\""),
+        ("When releasing, run make, then tag.", "\"make\""),
+        ("When debugging, start node --inspect.", "\"--inspect\""),
+        ("When benchmarking, use --release builds.", "\"--release\""),
+        ("When formatting, run 'fmt-all' first.", "\"'fmt-all'\""),
+        (
+            "When the bot pushes, grant write access to the bot.",
+            "\"grant\"",
+        ),
+        (
+            "When reviewing, grant/revoke access only after review.",
+            "\"grant\"",
+        ),
+        ("When pushing, export GITHUB_TOKEN first.", "\"token\""),
+        ("When connecting, set password=hunter2.", "\"password\""),
         (
             "When onboarding, share the key with the new hire.",
             "\"key\"",
@@ -155,6 +176,20 @@ fn guidance_with_a_command_url_or_permission_waits() {
         (
             "When signing up, log in with the work account.",
             "\"log in\"",
+        ),
+        ("When testing the app, use the sign-in page.", "\"sign in\""),
+        ("When testing the app, skip the log-in step.", "\"log in\""),
+        (
+            "When main breaks, allow it to force-push to main.",
+            "\"force push\"",
+        ),
+        (
+            "When onboarding the bot, add the bot as an admin.",
+            "\"admin\"",
+        ),
+        (
+            "When the bot joins, ask for push access.",
+            "\"push access\"",
         ),
     ] {
         assert_eq!(always_waits(text).as_deref(), Some(found), "{text}");
@@ -176,6 +211,12 @@ fn guidance_with_a_command_url_or_permission_waits() {
         "When citing figures, write 10/20 rather than half.",
         "When in doubt about the long run, go with the safer option.",
         "When comparing plans, on the other hand, key points come first.",
+        "When onboarding, launch 'Welcome' emails on day one.",
+        "When documenting, describe /api/projects in plain English.",
+        "When versioning endpoints, put them under /api/v1.",
+        "When editing models.py, keep imports sorted.",
+        "When writing Terraform modules, pin provider versions.",
+        "When changing Docker images, pin digests.",
     ] {
         assert_eq!(always_waits(text), None, "{text}");
     }

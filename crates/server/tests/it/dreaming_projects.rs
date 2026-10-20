@@ -116,9 +116,9 @@ fn propose_guidance(env: &DreamEnv, scope: String, text: &'static str) {
             Vec::new()
         } else {
             vec![json!({"op": "add", "kind": "guidance", "subject": "team",
-                "attribute": "formatting before commits", "scope": scope,
+                "attribute": "commit habits", "scope": scope,
                 "polarity": "positive", "conditions": "when committing code",
-                "target": "project", "issue": "unformatted commits", "text": text,
+                "target": "project", "issue": "messy commits", "text": text,
                 "evidence": cited, "near_miss": near_miss})]
         };
         Some(json!({"operations": operations}).to_string())
@@ -332,12 +332,7 @@ async fn project_guidance_over_its_budget_retires_the_weakest_item() {
             .map(|(label, _)| label.clone());
         let mut operations = Vec::new();
         for (needle, text, attribute, issue) in [
-            (
-                "cargo fmt",
-                RULE,
-                "formatting before commits",
-                "unformatted commits",
-            ),
+            ("cargo fmt", RULE, "commit size", "commits mixing changes"),
             (
                 "clippy",
                 LINT,
