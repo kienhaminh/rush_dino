@@ -312,7 +312,7 @@ export function ThinkingTrace({
     (step) => thoughts || step.tool !== "llm_call" || step.status === "running",
   );
   const title = live
-    ? "Thinking"
+    ? "Working"
     : failed
       ? `Stopped after ${seconds(elapsed)}`
       : `Worked for ${seconds(elapsed)}`;
