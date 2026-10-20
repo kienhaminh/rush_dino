@@ -33,8 +33,7 @@ struct ScriptArgs {
     source_artifact_id: Option<String>,
     #[serde(default)]
     input: Value,
-    #[serde(default)]
-    limits: LimitArgs,
+    limits: Option<LimitArgs>,
 }
 
 #[derive(Deserialize, Default)]
@@ -91,13 +90,14 @@ impl CommandHandler for Script {
 
     async fn run(&self, call: &Invocation<'_>, arguments: Value) -> Result<Value, CommandError> {
         let args: ScriptArgs = parse_arguments(arguments)?;
+        let given = args.limits.unwrap_or_default();
         let limits = json!({
-            "cpuMs": bounded("cpuMs", args.limits.cpu_ms, (1, CPU_MAX_MS))?,
-            "memoryBytes": bounded("memoryBytes", args.limits.memory_bytes, (MEMORY_MIN, MEMORY_MAX))?,
-            "maxCalls": bounded("maxCalls", args.limits.max_calls, (1, CALLS_MAX))?,
-            "outputBytes": bounded("outputBytes", args.limits.output_bytes, (1, OUTPUT_MAX))?,
+            "cpuMs": bounded("cpuMs", given.cpu_ms, (1, CPU_MAX_MS))?,
+            "memoryBytes": bounded("memoryBytes", given.memory_bytes, (MEMORY_MIN, MEMORY_MAX))?,
+            "maxCalls": bounded("maxCalls", given.max_calls, (1, CALLS_MAX))?,
+            "outputBytes": bounded("outputBytes", given.output_bytes, (1, OUTPUT_MAX))?,
         });
-        let timeout_ms = args.limits.timeout_ms.unwrap_or(TIMEOUT_DEFAULT_MS);
+        let timeout_ms = given.timeout_ms.unwrap_or(TIMEOUT_DEFAULT_MS);
         if !(1..=TIMEOUT_MAX_MS).contains(&timeout_ms) {
             return Err(CommandError::invalid(format!(
                 "limits.timeoutMs must be 1-{TIMEOUT_MAX_MS}"
@@ -231,3 +231,7 @@ impl CommandHandler for Script {
         Ok(data)
     }
 }
+
+#[cfg(test)]
+#[path = "commands_tests.rs"]
+mod tests;
