@@ -12,7 +12,7 @@ import {
   ThumbsDown,
   ThumbsUp,
 } from "lucide-react";
-import { QuietIcon } from "@/components/QuietIcon";
+import { QuietIcon, type QuietIconName } from "@/components/QuietIcon";
 import { Button } from "@/components/ui/button";
 import {
   Tooltip,
@@ -29,6 +29,8 @@ export type AnswerSource = {
   name: string;
   title: string;
   detail?: string;
+  /** Defaults to a file. */
+  icon?: QuietIconName;
 };
 
 const feedbackReasons = [
@@ -227,7 +229,7 @@ export function StreamingAnswer({
               onMouseLeave={() => setLit(null)}
             >
               <span className="answer-source-name">
-                <QuietIcon name="folder" size={11} />
+                <QuietIcon name={source.icon ?? "folder"} size={11} />
                 <span className="answer-source-label">{source.name}</span>
                 <span className="answer-source-index">{index + 1}</span>
               </span>

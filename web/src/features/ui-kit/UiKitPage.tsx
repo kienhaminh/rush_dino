@@ -610,34 +610,15 @@ const scenarioSpans = [
       outputExcerpt: "file_read ×2: docs/recovery-guide.md, docs/rollback.md",
     },
   ),
-  sampleSpan(
-    "spn_d31a92",
-    "spn_d31a90",
-    "tool_call",
-    "file_read",
-    "ok",
-    1200,
-    400,
-    {
-      inputExcerpt: '{ "path": "docs/recovery-guide.md" }',
-      outputExcerpt:
-        "## Recovery\nRestore the last backup, then replay the journal.",
-    },
-  ),
-  sampleSpan(
-    "spn_d31a93",
-    "spn_d31a90",
-    "tool_call",
-    "file_read",
-    "ok",
-    1600,
-    300,
-    {
-      inputExcerpt: '{ "path": "docs/rollback.md" }',
-      outputExcerpt:
-        "## Rollback\n1. Stop the server\n2. Run the down migration",
-    },
-  ),
+  sampleSpan("spn_d31a92", "spn_d31a90", "tool_call", "read", "ok", 1200, 400, {
+    inputExcerpt: '{ "path": "docs/recovery-guide.md" }',
+    outputExcerpt:
+      "## Recovery\nRestore the last backup, then replay the journal.",
+  }),
+  sampleSpan("spn_d31a93", "spn_d31a90", "tool_call", "read", "ok", 1600, 300, {
+    inputExcerpt: '{ "path": "docs/rollback.md" }',
+    outputExcerpt: "## Rollback\n1. Stop the server\n2. Run the down migration",
+  }),
   sampleSpan(
     "spn_d31a94",
     "spn_d31a90",
@@ -912,7 +893,7 @@ const thinkingSpans = [
       `spn_e40b2${index}`,
       "spn_e40b10",
       "tool_call",
-      "file_read",
+      "read",
       "ok",
       1300 + index * 350,
       300,
@@ -987,22 +968,239 @@ const thinkingAnswer = `**All 6 recovery tests pass**, and the rollback notes ma
 - **Gap:** the guide doesn't mention the journal lock, which the module takes first [1,3].
 
 Add one line about the lock to the recovery guide and the notes are complete.`;
+// A research question: memory, web searches and pages, the code, a metrics
+// command and a chart panel before the answer.
+const researchSpans = [
+  sampleSpan(
+    "spn_f51c00",
+    null,
+    "request",
+    "Why did turn latency go up?",
+    "ok",
+    0,
+    9800,
+  ),
+  sampleSpan("spn_f51c01", "spn_f51c00", "llm_call", "tool_loop", "ok", 0, 900),
+  sampleSpan(
+    "spn_f51c02",
+    "spn_f51c00",
+    "tool_call",
+    "memory_search",
+    "ok",
+    900,
+    400,
+    {
+      inputExcerpt: JSON.stringify({ query: "turn latency regression" }),
+    },
+  ),
+  ...[
+    "tokio 1.44 scheduler latency regression",
+    "reqwest pool idle timeout reconnect cost",
+  ].map((query, index) =>
+    sampleSpan(
+      `spn_f51c1${index}`,
+      "spn_f51c00",
+      "tool_call",
+      "web_search",
+      "ok",
+      1300 + index * 600,
+      550,
+      { inputExcerpt: JSON.stringify({ query }) },
+    ),
+  ),
+  ...[
+    "https://github.com/tokio-rs/tokio/releases/tag/tokio-1.44.0",
+    "https://docs.rs/reqwest/latest/reqwest/struct.ClientBuilder.html",
+    "https://www.rfc-editor.org/rfc/rfc9113",
+  ].map((url, index) =>
+    sampleSpan(
+      `spn_f51c2${index}`,
+      "spn_f51c00",
+      "tool_call",
+      "web_fetch",
+      "ok",
+      2500 + index * 450,
+      400,
+      { inputExcerpt: JSON.stringify({ url }) },
+    ),
+  ),
+  sampleSpan("spn_f51c03", "spn_f51c00", "tool_call", "grep", "ok", 3850, 300, {
+    inputExcerpt: JSON.stringify({
+      pattern: "pool_idle_timeout",
+      path: "crates",
+    }),
+  }),
+  sampleSpan("spn_f51c04", "spn_f51c00", "tool_call", "read", "ok", 4150, 250, {
+    inputExcerpt: JSON.stringify({ path: "crates/providers/src/http.rs" }),
+  }),
+  sampleSpan(
+    "spn_f51c05",
+    "spn_f51c00",
+    "llm_call",
+    "tool_loop",
+    "ok",
+    4400,
+    700,
+  ),
+  sampleSpan(
+    "spn_f51c06",
+    "spn_f51c00",
+    "tool_call",
+    "command",
+    "ok",
+    5100,
+    1300,
+    {
+      inputExcerpt: JSON.stringify({
+        command: "rushdino metrics turn_latency_p95 --since 14d",
+      }),
+    },
+  ),
+  sampleSpan(
+    "spn_f51c07",
+    "spn_f51c00",
+    "tool_call",
+    "message",
+    "ok",
+    6400,
+    2000,
+    {
+      inputExcerpt: JSON.stringify({
+        title: "Turn latency p95, last 14 days",
+        blocks: [{ type: "openui" }],
+      }),
+    },
+  ),
+  sampleSpan(
+    "spn_f51c08",
+    "spn_f51c00",
+    "llm_call",
+    "tool_loop",
+    "ok",
+    8400,
+    1400,
+  ),
+];
+
+type ThinkingStory = {
+  label: string;
+  question: ChatMessage;
+  spans: Span[];
+  end: number;
+  traceId: string;
+  answer?: string;
+  sources?: AnswerSource[];
+  followUps?: string[];
+  failure?: string;
+};
+
+const thinkingStories = {
+  answers: {
+    label: "Answers",
+    question: {
+      id: "ui-kit-user-2",
+      role: "user",
+      content: "Run the recovery tests and tell me what fails.",
+      created_at: `${chatDay}17:40:00`,
+    },
+    spans: thinkingSpans,
+    end: thinkingEnd,
+    traceId: "tr_c27e5a19b0d4",
+    answer: thinkingAnswer,
+    sources: thinkingSources,
+    followUps: [
+      "Add the journal lock to the recovery guide",
+      "Run the backup tests too",
+    ],
+  },
+  researches: {
+    label: "Researches",
+    question: {
+      id: "ui-kit-user-3",
+      role: "user",
+      content: "Why did turn latency go up this week? Chart it.",
+      created_at: `${chatDay}17:52:00`,
+    },
+    spans: researchSpans,
+    end: 9800,
+    traceId: "tr_9d03b7e61a25",
+    answer: `**Turn latency p95 rose from 1.8 s to 2.6 s** after the upgrade to tokio 1.44 on Tuesday [1,4].
+
+- **Cause:** the HTTP client drops idle connections after 30 s, so most turns pay for a new TLS handshake [2,4].
+- **Not the cause:** memory notes show the same model and provider all week [3].
+- **Fix:** raise \`pool_idle_timeout\` to 90 s in \`http.rs\` and keep HTTP/2 pings on [2,5].
+
+The panel charts p95 for the last 14 days, with the jump on Tuesday.`,
+    sources: [
+      {
+        name: "github.com",
+        icon: "side",
+        title: "tokio 1.44.0 release notes",
+        detail: "github.com/tokio-rs/tokio/releases",
+      },
+      {
+        name: "docs.rs",
+        icon: "side",
+        title: "reqwest ClientBuilder – pool_idle_timeout",
+        detail: "docs.rs/reqwest",
+      },
+      {
+        name: "MEMORY.md",
+        icon: "list",
+        title: "Provider notes for this week",
+        detail: "memory/daily",
+      },
+      {
+        name: "http.rs",
+        title: "Provider HTTP client setup",
+        detail: "crates/providers/src/http.rs",
+      },
+      {
+        name: "rfc9113",
+        icon: "side",
+        title: "RFC 9113 – HTTP/2 PING frames",
+        detail: "rfc-editor.org",
+      },
+    ],
+    followUps: ["Open a pull request with the fix", "Compare with last month"],
+  },
+  "times out": {
+    label: "Times out",
+    question: {
+      id: "ui-kit-user-2",
+      role: "user",
+      content: "Run the recovery tests and tell me what fails.",
+      created_at: `${chatDay}17:40:00`,
+    },
+    spans: scenarioSpans,
+    end: scenarioEnd,
+    traceId: "tr_5f9be2a017c4",
+    failure: "The command timed out after 6 s.",
+  },
+} satisfies Record<string, ThinkingStory>;
+type ThinkingOutcome = keyof typeof thinkingStories;
+const thinkingOutcomes = Object.keys(thinkingStories) as ThinkingOutcome[];
 const answerSourceMs = 250;
 const answerWordMs = 45;
-const answerStart = thinkingEnd + thinkingSources.length * answerSourceMs;
-const answerEnd = answerStart + answerLength(thinkingAnswer) * answerWordMs;
-const thinkingOutcomes = ["answers", "times out"] as const;
+
+function storyTimes(story: ThinkingStory) {
+  const answerStart = story.end + (story.sources?.length ?? 0) * answerSourceMs;
+  return {
+    answerStart,
+    end: story.answer
+      ? answerStart + answerLength(story.answer) * answerWordMs
+      : story.end,
+  };
+}
 
 function ThinkingScenario() {
-  const [outcome, setOutcome] =
-    useState<(typeof thinkingOutcomes)[number]>("answers");
-  const failing = outcome === "times out";
-  const scenario = useScenario(failing ? scenarioEnd : answerEnd);
-  const trace = failing
-    ? traceAt(scenarioSpans, scenario.time)
-    : traceAt(thinkingSpans, scenario.time, "tr_c27e5a19b0d4");
-  const done = scenario.time >= scenario.end;
-  const answering = !failing && scenario.time >= thinkingEnd;
+  const [outcome, setOutcome] = useState<ThinkingOutcome>("answers");
+  const story: ThinkingStory = thinkingStories[outcome];
+  const times = storyTimes(story);
+  const scenario = useScenario(times.end);
+  const { time } = scenario;
+  const done = time >= scenario.end;
+  const sources = story.sources ?? [];
   return (
     <>
       <ScenarioBar scenario={scenario}>
@@ -1020,51 +1218,44 @@ function ThinkingScenario() {
         >
           {thinkingOutcomes.map((item) => (
             <ToggleGroupItem key={item} value={item}>
-              {item === "answers" ? "Answers" : "Times out"}
+              {thinkingStories[item].label}
             </ToggleGroupItem>
           ))}
         </ToggleGroup>
       </ScenarioBar>
       <div className="ui-kit-chat">
-        <UserTurn message={sampleThinking} />
+        <UserTurn message={story.question} />
         <Message>
           <MessageContent>
             <ThinkingTrace
               key={`${outcome}-${scenario.run}`}
-              trace={trace}
-              now={traceStart + scenario.time}
+              trace={traceAt(story.spans, time, story.traceId)}
+              now={traceStart + time}
             />
           </MessageContent>
         </Message>
-        {failing && done && (
-          <FailureBubble
-            error="The command timed out after 6 s."
-            onSendAgain={noop}
-          />
+        {story.failure && done && (
+          <FailureBubble error={story.failure} onSendAgain={noop} />
         )}
-        {answering && (
+        {story.answer && time >= story.end && (
           <Message>
             <MessageContent>
               <StreamingAnswer
-                key={scenario.run}
-                answer={thinkingAnswer}
-                sources={thinkingSources}
+                key={`${outcome}-${scenario.run}`}
+                answer={story.answer}
+                sources={sources}
                 sourcesShown={Math.min(
-                  thinkingSources.length,
-                  Math.floor((scenario.time - thinkingEnd) / answerSourceMs) +
-                    1,
+                  sources.length,
+                  Math.floor((time - story.end) / answerSourceMs) + 1,
                 )}
                 shown={
                   done
                     ? Infinity
-                    : Math.floor((scenario.time - answerStart) / answerWordMs)
+                    : Math.floor((time - times.answerStart) / answerWordMs)
                 }
                 streaming={!done}
-                elapsedMs={answerEnd}
-                followUps={[
-                  "Add the journal lock to the recovery guide",
-                  "Run the backup tests too",
-                ]}
+                elapsedMs={times.end}
+                followUps={story.followUps}
                 onFollowUp={noop}
                 onSendAgain={noop}
                 onStop={scenario.pause}
