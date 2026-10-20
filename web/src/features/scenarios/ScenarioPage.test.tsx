@@ -218,7 +218,22 @@ test("opens a Telegram chat or a session as a log with Dino's traces", async () 
   expect(phone!.querySelectorAll(".scenario-tg-message")).toHaveLength(
     telegramChats.group.messages.length,
   );
-  expect(labels(web!)).toContain("Called GitHub");
+  // Dino asks a teammate, whose own steps fold into a count once it is done.
+  expect(labels(web!)).toContain("pocket-rex finished");
+  const team = web!.querySelector(".thinking-team")!;
+  expect(team.textContent).toContain("Done · 3 steps");
+  await act(async () =>
+    team.querySelector<HTMLButtonElement>(".thinking-team-head")!.click(),
+  );
+  expect(
+    [...team.querySelectorAll(".thinking-team-steps li")].map(
+      (step) => step.textContent,
+    ),
+  ).toEqual([
+    "Called GitHublist_workflow_runs",
+    "Fetched 1 pagegithub.com",
+    "Read 1 filereport.xml",
+  ]);
   expect(web!.querySelector(".scenario-channel")?.textContent).toContain(
     "Not addressed to RushDino",
   );

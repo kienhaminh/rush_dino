@@ -20,6 +20,8 @@ type Step = {
   to: number;
   input?: Record<string, unknown>;
   status?: "ok" | "error";
+  /** A `delegate` call: the teammate and the steps it runs on its own. */
+  team?: { agent: string; steps: Step[] };
 };
 
 export type ChannelRun = {
@@ -40,23 +42,49 @@ function run(
   status: "ok" | "error" = "ok",
 ): ChannelRun {
   const rootId = `spn_${id}_0`;
+  const span = (step: Step, spanId: string, parent: string): Span[] => {
+    const call = sampleSpan(
+      spanId,
+      parent,
+      step.name === "llm" ? "llm_call" : "tool_call",
+      step.name === "llm" ? "tool_loop" : step.name,
+      step.status ?? "ok",
+      step.from - start,
+      step.to - step.from,
+      step.input ? { inputExcerpt: JSON.stringify(step.input) } : {},
+    );
+    if (!step.team) return [call];
+    // `delegate` opens a delegation span named for the teammate; the
+    // teammate's own calls hang under it.
+    const runId = `${spanId}_d`;
+    return [
+      call,
+      sampleSpan(
+        runId,
+        spanId,
+        "delegation",
+        step.team.agent,
+        step.status ?? "ok",
+        step.from - start,
+        step.to - step.from,
+        { agentId: step.team.agent },
+      ),
+      ...step.team.steps.flatMap((inner, index) =>
+        span(inner, `${spanId}_${index + 1}`, runId).map((nested) => ({
+          ...nested,
+          agentId: step.team!.agent,
+        })),
+      ),
+    ];
+  };
   return {
     id,
     start,
     end,
     spans: [
       sampleSpan(rootId, null, "request", title, status, 0, end - start),
-      ...steps.map((step, index) =>
-        sampleSpan(
-          `spn_${id}_${index + 1}`,
-          rootId,
-          step.name === "llm" ? "llm_call" : "tool_call",
-          step.name === "llm" ? "tool_loop" : step.name,
-          step.status ?? "ok",
-          step.from - start,
-          step.to - step.from,
-          step.input ? { inputExcerpt: JSON.stringify(step.input) } : {},
-        ),
+      ...steps.flatMap((step, index) =>
+        span(step, `spn_${id}_${index + 1}`, rootId),
       ),
     ],
   };
@@ -194,15 +222,51 @@ const directRuns = [
   ]),
 ];
 
+// Dino asks the team's QA agent, which checks CI and the test report on
+// its own while Dino waits for its answer.
 const groupRun = run("tgg1", "Is main green?", group.sent, group.reply, [
   { name: "llm", from: group.sent, to: group.sent + 400 },
   {
-    name: "github__list_workflow_runs",
-    from: group.sent + 400,
-    to: group.sent + 1600,
-    input: { branch: "main", per_page: 1 },
+    name: "delegate",
+    from: group.delegate,
+    to: group.delegated,
+    input: {
+      agent_name: "pocket-rex",
+      task: "Check whether main is green: the latest CI run and its test report.",
+    },
+    team: {
+      agent: "pocket-rex",
+      steps: [
+        { name: "llm", from: group.delegate + 100, to: group.delegate + 600 },
+        {
+          name: "github__list_workflow_runs",
+          from: group.delegate + 600,
+          to: group.delegate + 1800,
+          input: { branch: "main", per_page: 1 },
+        },
+        {
+          name: "web_fetch",
+          from: group.delegate + 1800,
+          to: group.delegate + 2600,
+          input: {
+            url: "https://github.com/rushdino/rushdino/actions/runs/9812/artifacts",
+          },
+        },
+        {
+          name: "read",
+          from: group.delegate + 2600,
+          to: group.delegate + 3000,
+          input: { path: "target/nextest/report.xml" },
+        },
+        {
+          name: "llm",
+          from: group.delegate + 3000,
+          to: group.delegated - 100,
+        },
+      ],
+    },
   },
-  { name: "llm", from: group.sent + 1600, to: group.reply },
+  { name: "llm", from: group.delegated, to: group.reply },
 ]);
 
 /**
@@ -211,7 +275,13 @@ const groupRun = run("tgg1", "Is main green?", group.sent, group.reply, [
  * around it. A part keeps the steps that start in it and lasts until they end.
  */
 function runParts(item: ChannelRun, cuts: number[]): ChannelItem[] {
-  const [root, ...steps] = item.spans;
+  const root = item.spans[0];
+  // The run's own steps; a teammate's steps stay with the call that asked.
+  const steps = item.spans.filter((span) => span.parentSpanId === root!.spanId);
+  const below = (span: Span): Span[] =>
+    item.spans
+      .filter((child) => child.parentSpanId === span.spanId)
+      .flatMap((child) => [child, ...below(child)]);
   const at = (span: Span) =>
     item.start + Date.parse(span.startedAt) - traceStart;
   const ends = (span: Span) => at(span) + (span.durationMs ?? 0);
@@ -249,7 +319,10 @@ function runParts(item: ChannelRun, cuts: number[]): ChannelItem[] {
             endedAt: new Date(traceStart + end - item.start).toISOString(),
             durationMs: end - from,
           },
-          ...own.map((span) => ({ ...span, parentSpanId: id })),
+          ...own.flatMap((span) => [
+            { ...span, parentSpanId: id },
+            ...below(span),
+          ]),
         ],
       },
     });

@@ -72,7 +72,9 @@ export const group = {
   sent: groupSent,
   reaction: groupSent + 300,
   typing: groupSent + 500,
-  reply: groupSent + 2600,
+  delegate: groupSent + 400,
+  delegated: groupSent + 4400,
+  reply: groupSent + 5200,
 };
 
 // Telegram again, for a bigger job: Dino plans it, runs sessions in
@@ -303,7 +305,7 @@ export const telegramChats: { direct: TelegramChat; group: TelegramChat } = {
         id: "tg-g3",
         at: group.reply,
         from: "dino",
-        text: "Yes. The last run on main passed all 412 tests 20 minutes ago.",
+        text: "Yes. pocket-rex checked: the last run on main passed all 412 tests 20 minutes ago.",
       },
     ],
   },

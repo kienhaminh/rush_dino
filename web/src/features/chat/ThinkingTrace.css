@@ -282,6 +282,143 @@ code.thinking-detail {
   color: var(--foreground);
 }
 
+/* A teammate Dino handed work to: name, state, and its own steps. */
+.thinking-team {
+  display: flex;
+  width: 100%;
+  max-width: 420px;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--background);
+  animation: thinking-step-in 200ms ease-out both;
+}
+
+.thinking-team-head {
+  display: flex;
+  min-height: 30px;
+  align-items: center;
+  gap: 7px;
+  padding: 0 9px;
+  color: var(--foreground);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+}
+
+.thinking-team-head:disabled {
+  cursor: default;
+}
+
+.thinking-team-head b {
+  font-weight: 500;
+}
+
+.thinking-team-avatar {
+  display: grid;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.thinking-team.working .thinking-team-avatar,
+.thinking-team.starting .thinking-team-avatar {
+  background: var(--accent);
+  color: var(--primary);
+  animation: var(--animate-live);
+}
+
+.thinking-team.waiting .thinking-team-avatar {
+  background: var(--attention-surface);
+  color: var(--attention);
+}
+
+.thinking-team.failed .thinking-team-avatar {
+  background: color-mix(in srgb, var(--destructive) 12%, transparent);
+  color: var(--destructive);
+}
+
+.thinking-team-status {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted-foreground);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.thinking-team.waiting .thinking-team-status {
+  color: var(--attention);
+}
+
+.thinking-team.failed .thinking-team-status {
+  color: var(--destructive);
+}
+
+.thinking-team-head .thinking-timer {
+  margin-left: auto;
+}
+
+.thinking-team-head .thinking-chevron {
+  margin-left: 0;
+}
+
+.thinking-team-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 9px 8px 34px;
+  border-top: 1px solid var(--border);
+  list-style: none;
+  font-size: 12px;
+}
+
+.thinking-team-steps li {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted-foreground);
+  animation: thinking-step-in 200ms ease-out both;
+}
+
+.thinking-team-steps li.running {
+  color: var(--foreground);
+}
+
+.thinking-team-steps li.running svg {
+  color: var(--primary);
+  animation: var(--animate-live);
+}
+
+.thinking-team-steps li.failed {
+  color: var(--destructive);
+}
+
+.thinking-team-steps svg {
+  flex: none;
+}
+
+.thinking-team-steps code {
+  overflow: hidden;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--muted);
+  color: var(--foreground);
+  font:
+    11px ui-monospace,
+    "SF Mono",
+    Menlo,
+    monospace;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* A soft band of light sweeps across live text. */
 .thinking-shimmer {
   background: linear-gradient(
@@ -344,6 +481,10 @@ code.thinking-detail {
   .thinking-step::before,
   .thinking-step.running .thinking-node svg,
   .thinking-source,
+  .thinking-team,
+  .thinking-team-avatar,
+  .thinking-team-steps li,
+  .thinking-team-steps svg,
   .thinking-shimmer {
     animation: none;
   }

@@ -18,6 +18,20 @@ type Step = {
   status: string;
   /** Show the detail as code, such as a command or a pattern. */
   code: boolean;
+  /** A teammate Dino handed work to, and how far it has got. */
+  team: Teammate | null;
+};
+
+type TeammateState = "starting" | "working" | "waiting" | "done" | "failed";
+
+type Teammate = {
+  agent: string;
+  state: TeammateState;
+  /** "Working · Calling GitHub", "Waiting for your answer", "Done · 3 steps". */
+  status: string;
+  steps: Step[];
+  durationMs: number | null;
+  startedAt: string;
 };
 
 /**
@@ -170,8 +184,11 @@ const stepKinds: Record<string, StepKind> = {
   delegate: {
     icon: "agents",
     detail: (span) => inputField(span, "task"),
-    live: (_, span) => `Asking ${inputField(span, "agent") ?? "an agent"}`,
-    done: (_, span) => `${inputField(span, "agent") ?? "An agent"} helped`,
+    live: (_, span) => `Asking ${agentOf(span)}`,
+    done: (_, span) =>
+      span.status === "error"
+        ? `${agentOf(span)} couldn't finish`
+        : `${agentOf(span)} finished`,
   },
   session_manage: {
     icon: "agents",
@@ -197,13 +214,28 @@ const stepKinds: Record<string, StepKind> = {
   },
   agent_inbox: {
     icon: "agents",
-    live: () => "Waiting on the sessions",
-    done: () => "Heard back from a session",
+    chip: (span) =>
+      inputField(span, "action") === "send" ? inputField(span, "to") : null,
+    detail: (span) =>
+      inputField(span, "action") === "send"
+        ? inputField(span, "content")
+        : null,
+    live: (_, span) =>
+      ({ send: "Messaging a teammate", check: "Checking the inbox" })[
+        inputField(span, "action") ?? ""
+      ] ?? "Waiting on the sessions",
+    done: (count, span) =>
+      ({
+        send: `Messaged ${plural(count, "teammate")}`,
+        check: "Checked the inbox",
+      })[inputField(span, "action") ?? ""] ?? "Heard back from a session",
   },
   spawn_agents: {
     icon: "agents",
-    live: () => "Setting up agents",
-    done: () => "Set up agents",
+    chip: (span) => inputField(span, "name"),
+    detail: (span) => inputField(span, "description"),
+    live: () => "Adding a teammate",
+    done: (count) => `Added ${plural(count, "teammate")}`,
   },
   workflow: {
     icon: "workflows",
@@ -232,6 +264,10 @@ const stepKinds: Record<string, StepKind> = {
 };
 
 const visibleSources = 4;
+
+/** The teammate a `delegate` call hands work to. */
+const agentOf = (span: Span) =>
+  inputField(span, "agent_name") ?? inputField(span, "agent") ?? "a teammate";
 
 function inputField(span: Span, field: string): string | null {
   try {
@@ -278,11 +314,59 @@ function stepKind(span: Span): StepKind {
   };
 }
 
-/** One row per model call or tool call, in the order they started. */
-function stepsOf(trace: Trace): Step[] {
-  const rootId = trace.root?.span.spanId;
+/**
+ * What a teammate is doing, from the delegation span `delegate` opens: the
+ * teammate's own model and tool calls hang under it.
+ */
+function teammateOf(trace: Trace, call: Span): Teammate | null {
+  const run = trace.spans.find(
+    (span) => span.parentSpanId === call.spanId && span.kind === "delegation",
+  );
+  const agent = inputField(call, "agent_name") ?? run?.name ?? null;
+  if (!agent) return null;
+  const live = call.status === "running";
+  const steps = run
+    ? stepsOf(trace, run.spanId, live).filter(
+        (step) => step.tool !== "llm_call" || step.status === "running",
+      )
+    : [];
+  const current = steps.filter((step) => step.status === "running").at(-1);
+  const state: TeammateState =
+    call.status === "error"
+      ? "failed"
+      : !live
+        ? "done"
+        : current?.tool === "request_user_input"
+          ? "waiting"
+          : current || steps.length > 0
+            ? "working"
+            : "starting";
+  const reason = (run?.outputExcerpt ?? call.outputExcerpt)?.split("\n")[0];
+  const status = {
+    starting: "Starting",
+    working: `Working · ${current?.label ?? "Thinking"}`,
+    waiting: "Waiting for your answer",
+    done: `Done · ${plural(steps.length, "step")}`,
+    failed: `Failed${reason ? ` · ${reason}` : ""}`,
+  }[state];
+  return {
+    agent,
+    state,
+    status,
+    steps,
+    durationMs: run?.durationMs ?? call.durationMs,
+    startedAt: (run ?? call).startedAt,
+  };
+}
+
+/** One row per model call or tool call under `parentId`, in start order. */
+function stepsOf(
+  trace: Trace,
+  parentId = trace.root?.span.spanId,
+  live = trace.root?.span.status === "running",
+): Step[] {
   const children = trace.spans
-    .filter((span) => span.parentSpanId === rootId)
+    .filter((span) => span.parentSpanId === parentId)
     .sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));
   const steps: (Step & { last: Span; kind: StepKind })[] = [];
   for (const span of children) {
@@ -307,6 +391,7 @@ function stepsOf(trace: Trace): Step[] {
       sources: chip ? [chip] : [],
       status: span.status,
       code: kind.code ?? false,
+      team: span.name === "delegate" ? teammateOf(trace, span) : null,
       last: span,
       kind,
     });
@@ -314,12 +399,7 @@ function stepsOf(trace: Trace): Step[] {
   // A run of grouped calls is one step: keep it live in the gap between two
   // calls so the label and shimmer don't flicker.
   const last = steps.at(-1);
-  if (
-    last?.kind.chip &&
-    last.status === "ok" &&
-    trace.root?.span.status === "running"
-  )
-    last.status = "running";
+  if (last?.kind.chip && last.status === "ok" && live) last.status = "running";
   return steps.map(({ last: span, kind, ...step }) => {
     const count = Math.max(1, step.sources.length);
     return {
@@ -340,6 +420,73 @@ function useNow(live: boolean, now: number | undefined): number {
     return () => window.clearInterval(timer);
   }, [live, now]);
   return now ?? clock;
+}
+
+/**
+ * The teammate a step hands work to: its name, what it is doing now, and
+ * its own steps while it works. Once it is done the steps fold into a count.
+ */
+function TeammateCard({ team, now }: { team: Teammate; now: number }) {
+  const [toggled, setToggled] = useState<boolean | null>(null);
+  const settled = team.state === "done" || team.state === "failed";
+  const open = toggled ?? !settled;
+  const elapsed = settled
+    ? (team.durationMs ?? 0)
+    : now - Date.parse(team.startedAt);
+  return (
+    <div
+      className={cn("thinking-team", team.state)}
+      aria-label={`${team.agent}'s steps`}
+    >
+      <button
+        type="button"
+        className="thinking-team-head"
+        aria-expanded={open}
+        disabled={team.steps.length === 0}
+        onClick={() => setToggled(!open)}
+      >
+        <span className="thinking-team-avatar" aria-hidden="true">
+          {team.agent.charAt(0).toUpperCase()}
+        </span>
+        <b>{team.agent}</b>
+        <span
+          className={cn(
+            "thinking-team-status",
+            team.state === "working" && "thinking-shimmer",
+          )}
+        >
+          {team.status}
+        </span>
+        <span className="thinking-timer">{seconds(elapsed)}</span>
+        {team.steps.length > 0 && (
+          <QuietIcon
+            name="chevD"
+            size={12}
+            className={cn("thinking-chevron", !open && "closed")}
+          />
+        )}
+      </button>
+      {open && team.steps.length > 0 && (
+        <ol className="thinking-team-steps">
+          {team.steps.map((step) => (
+            <li
+              key={step.id}
+              className={cn(
+                step.status === "running" && "running",
+                step.status === "error" && "failed",
+              )}
+            >
+              <QuietIcon name={step.icon} size={11} aria-hidden="true" />
+              <span>{step.label}</span>
+              {(step.detail ?? step.sources[0]) && (
+                <code>{step.detail ?? step.sources.join(", ")}</code>
+              )}
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
 }
 
 function PixelMark() {
@@ -488,6 +635,7 @@ export function ThinkingTrace({
                         )}
                       </span>
                     )}
+                    {step.team && <TeammateCard team={step.team} now={clock} />}
                   </div>
                 </li>
               );

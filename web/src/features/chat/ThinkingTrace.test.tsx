@@ -137,3 +137,86 @@ test("turns each tool into a step, and leaves the reply's panels to the answer",
 
   await act(async () => view.unmount());
 });
+
+test("shows each teammate Dino asks, what it is doing and how it ended", async () => {
+  const root = span("root", "request", "Prepare the release", "running");
+  const under = (child: Span, parent: string) => ({
+    ...child,
+    parentSpanId: parent,
+  });
+  const ask = (id: string, agent: string, status: string, task: string) => [
+    span(id, "tool_call", "delegate", status, { agent_name: agent, task }),
+    under(span(`${id}0`, "delegation", agent, status), id),
+  ];
+  const spans = [
+    root,
+    // Working: its current step shows in its status.
+    ...ask("s1", "pocket-rex", "running", "Check whether main is green."),
+    under(
+      span("s11", "tool_call", "read", "ok", { path: "report.xml" }),
+      "s10",
+    ),
+    under(
+      span("s12", "tool_call", "bash", "running", { command: "cargo test" }),
+      "s10",
+    ),
+    // Waiting: it asked you something and stopped there.
+    ...ask("s2", "steggy", "running", "Draft the release notes."),
+    under(span("s21", "tool_call", "request_user_input", "running"), "s20"),
+    // Failed: the reason it stopped.
+    ...ask("s3", "trici", "error", "Tag the release."),
+    span("s4", "tool_call", "agent_inbox", "ok", {
+      action: "send",
+      to: "steggy",
+      content: "Use the 0.9.3 changelog.",
+    }),
+  ];
+  spans[spans.length - 2] = {
+    ...spans[spans.length - 2]!,
+    outputExcerpt: "No permission to push tags",
+  };
+  const host = document.body.appendChild(document.createElement("div"));
+  const view = createRoot(host);
+  await act(async () =>
+    view.render(
+      <ThinkingTrace
+        trace={{ traceId: "tr_2", root: { span: root, children: [] }, spans }}
+        now={start + 5000}
+      />,
+    ),
+  );
+
+  const labels = [...host.querySelectorAll(".thinking-label")].map(
+    (label) => label.textContent,
+  );
+  expect(labels).toEqual([
+    "Asking pocket-rex",
+    "Asking steggy",
+    "trici couldn't finish",
+    // The last chip step stays live until the run moves on.
+    "Messaging a teammate",
+  ]);
+  const teams = [...host.querySelectorAll(".thinking-team")];
+  expect(teams.map((team) => team.className.split(" ")[1])).toEqual([
+    "working",
+    "waiting",
+    "failed",
+  ]);
+  expect(
+    teams.map(
+      (team) => team.querySelector(".thinking-team-status")?.textContent,
+    ),
+  ).toEqual([
+    "Working · Running",
+    "Waiting for your answer",
+    "Failed · No permission to push tags",
+  ]);
+  // While it works, its own steps show under its name.
+  expect(
+    [...teams[0]!.querySelectorAll(".thinking-team-steps li")].map(
+      (step) => step.textContent,
+    ),
+  ).toEqual(["Read 1 filereport.xml", "Runningcargo test"]);
+
+  await act(async () => view.unmount());
+});
