@@ -189,6 +189,51 @@ test("opens a Telegram chat or a session as a log with Dino's traces", async () 
   await act(async () => root.unmount());
 });
 
+test("steps the timeline from event to event and pauses there", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  await act(async () =>
+    root.render(
+      <MemoryRouter initialEntries={["/scenarios"]}>
+        <ScenarioPage />
+      </MemoryRouter>,
+    ),
+  );
+  const button = (name: string) =>
+    host.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!;
+  const slider = host.querySelector<HTMLInputElement>(
+    'input[aria-label="Scenario time"]',
+  )!;
+  const { scenarioMarks } = await import("./timelineMarks");
+  // The page opens at the end: nothing comes next.
+  expect(Number(slider.value)).toBe(Number(slider.max));
+  expect(button("Next event").disabled).toBe(true);
+
+  // Drag back to the start, then step forward one event at a time.
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!;
+    setter.call(slider, "0");
+    slider.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(Number(slider.value)).toBe(0);
+  expect(button("Previous event").disabled).toBe(true);
+  await act(async () => button("Next event").click());
+  expect(Number(slider.value)).toBe(scenarioMarks[1]);
+  await act(async () => button("Next event").click());
+  expect(Number(slider.value)).toBe(scenarioMarks[2]);
+  await act(async () => button("Previous event").click());
+  expect(Number(slider.value)).toBe(scenarioMarks[1]);
+  // Stepping pauses the replay so the moment stays on screen.
+  expect(host.querySelector(".scenario-bar button")?.textContent).toBe(
+    "Resume",
+  );
+
+  await act(async () => root.unmount());
+});
+
 test("types each draft into its composer before it is sent", () => {
   const telegram = drafts[2]!;
   const middle = (telegram.from + telegram.to) / 2;

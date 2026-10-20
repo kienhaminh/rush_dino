@@ -149,6 +149,7 @@ import {
   type ThinkingOutcome,
   type ThinkingStory,
 } from "../scenarios/sampleTraces";
+import { storyMarks } from "../scenarios/timelineMarks";
 import type { WorkflowGraph as WorkflowGraphData } from "../workflows/api";
 import {
   NodeKindMark,
@@ -606,7 +607,7 @@ function ThinkingScenario() {
   const scenario = useScenario(storyTimes(story).end);
   return (
     <>
-      <ScenarioBar scenario={scenario}>
+      <ScenarioBar scenario={scenario} marks={storyMarks(story)}>
         <ToggleGroup
           variant="segmented"
           aria-label="Outcome"

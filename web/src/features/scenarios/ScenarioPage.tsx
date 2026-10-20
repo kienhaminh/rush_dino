@@ -27,6 +27,7 @@ import { channels } from "./channelScript";
 import { ChannelView } from "./ChannelView";
 import { Orchestration } from "./Orchestration";
 import { ScenarioBar } from "./ScenarioBar";
+import { scenarioMarks } from "./timelineMarks";
 import { StoryReplay } from "./StoryReplay";
 import { useScenario } from "./useScenario";
 import "./ScenarioPage.css";
@@ -455,7 +456,7 @@ export function ScenarioPage() {
         planned. Components live in the <Link to="/ui-kit">UI kit</Link>.
       </p>
       <div className="scenario-controls">
-        <ScenarioBar scenario={scenario}>
+        <ScenarioBar scenario={scenario} marks={scenarioMarks}>
           <div className="scenario-chapters" role="group" aria-label="Chapters">
             {chapters.map((item) => (
               <button
