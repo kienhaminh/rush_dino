@@ -16,7 +16,6 @@ import { Modal } from "../../components/Modal";
 import { ErrorNotice } from "../../components/AsyncContent";
 import { settingsApi, settingsKeys } from "./api";
 import type { ProviderProfile } from "./api";
-import { clearProviderConnectionCheck } from "./connection-status";
 
 export function ProviderEditor({
   profile,
@@ -55,7 +54,6 @@ export function ProviderEditor({
         await client.cancelQueries({
           queryKey: settingsKeys.connection(profile.id),
         });
-        clearProviderConnectionCheck(profile.id);
         client.setQueryData(settingsKeys.connection(profile.id), null);
       }
       await Promise.all([

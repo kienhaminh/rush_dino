@@ -63,17 +63,13 @@ export type ProviderVerification = {
   verification: string;
   model?: string;
 };
-export type ProviderConnectionCheck = ProviderVerification & {
-  signature: string;
+/** The server's record of a profile's last connection test. */
+export type ProviderConnectionCheck = {
+  connected: boolean;
+  message: string;
+  model?: string;
   checkedAt: number;
 };
-export const providerConnectionSignature = (profile: ProviderProfile) =>
-  JSON.stringify([
-    profile.provider_kind,
-    profile.auth_method,
-    profile.default_model,
-    profile.base_url ?? null,
-  ]);
 export const settingsKeys = {
   codingAgents: ["coding-agents"] as const,
   config: ["config"] as const,
@@ -161,6 +157,11 @@ export const settingsApi = {
       method: "PUT",
       body,
     }),
+  connection: (id: string, signal?: AbortSignal) =>
+    request<ProviderConnectionCheck | null>(
+      `/api/providers/${segment(id)}/connection`,
+      { signal },
+    ),
   testConnection: (id: string) =>
     request<ProviderVerification>(
       `/api/providers/${segment(id)}/test-connection`,

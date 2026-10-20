@@ -8,7 +8,6 @@ import { ErrorNotice } from "../../components/AsyncContent";
 import { Modal } from "../../components/Modal";
 import { settingsApi, settingsKeys } from "./api";
 import type { ProviderProfile } from "./api";
-import { clearProviderConnectionCheck } from "./connection-status";
 import { signInUrl } from "./subscriptionSignIn";
 
 // Nothing in the browser listens on OpenAI's localhost callback, so its page may not load;
@@ -46,7 +45,6 @@ export function ProviderSignIn({
         redirect.trim(),
       ),
     onSuccess: async () => {
-      clearProviderConnectionCheck(profile.id);
       client.removeQueries({ queryKey: settingsKeys.connection(profile.id) });
       await client.invalidateQueries({ queryKey: settingsKeys.profiles });
     },

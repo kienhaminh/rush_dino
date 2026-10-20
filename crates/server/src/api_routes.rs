@@ -587,6 +587,9 @@ api_routes! {
     "/api/providers/:profile_id/verify" {
         GET routes::providers::verify_provider_connection => "Check a provider connection",
     }
+    "/api/providers/:profile_id/connection" {
+        GET routes::providers::provider_connection => "Read a profile's last connection test",
+    }
     "/api/providers/:profile_id/test-connection" {
         POST routes::providers::test_provider_connection => "Send a short real inference request with a profile's default model",
     }

@@ -90,6 +90,7 @@ mod projects;
 mod prompt_cache_metrics;
 mod prompt_caching_e2e;
 mod prompt_epochs;
+mod provider_connections;
 mod provider_errors;
 mod provider_routes;
 mod provider_secrets;

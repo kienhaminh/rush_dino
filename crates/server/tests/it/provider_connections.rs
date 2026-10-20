@@ -1,0 +1,193 @@
+use crate::support;
+
+use std::{
+    collections::HashMap,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+};
+
+use axum::{
+    body::{to_bytes, Body},
+    extract::State,
+    http::{Method, Request, StatusCode},
+    response::{IntoResponse, Response},
+    routing::post,
+    Router,
+};
+use rushdino_common::{
+    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
+    AppConfig, CredentialsConfig,
+};
+use serde_json::{json, Value};
+use tokio::net::TcpListener;
+use tower::util::ServiceExt;
+
+async fn fake_chat_completion(State(fail): State<Arc<AtomicBool>>) -> Response {
+    if fail.load(Ordering::SeqCst) {
+        return (StatusCode::UNAUTHORIZED, "rejected").into_response();
+    }
+    (
+        StatusCode::OK,
+        [("content-type", "text/event-stream")],
+        Body::from(
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"OK\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+        ),
+    )
+        .into_response()
+}
+
+async fn send(app: &Router, method: Method, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
+    let mut request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("origin", "http://localhost:3000");
+    if body.is_some() {
+        request = request.header("content-type", "application/json");
+    }
+    let response = app
+        .clone()
+        .oneshot(
+            request
+                .body(body.map_or_else(Body::empty, |body| Body::from(body.to_string())))
+                .expect("build request"),
+        )
+        .await
+        .expect("send request");
+    let status = response.status();
+    let body = to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("read response body");
+    (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+}
+
+fn api_key_profile(id: &str, base_url: &str) -> ProviderProfile {
+    ProviderProfile {
+        id: id.to_owned(),
+        name: id.to_owned(),
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::ApiKey,
+        default_model: "fixture-model".to_owned(),
+        base_url: Some(base_url.to_owned()),
+    }
+}
+
+#[tokio::test]
+async fn connection_checks_persist_per_profile_until_the_profile_changes() {
+    let home = tempfile::tempdir().expect("create fixture home");
+    let fail = Arc::new(AtomicBool::new(false));
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind fake provider");
+    let base_url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let fake = Router::new()
+        .route("/v1/chat/completions", post(fake_chat_completion))
+        .with_state(fail.clone());
+    let fake_task = tokio::spawn(async move { axum::serve(listener, fake).await.unwrap() });
+
+    let mut secrets = HashMap::new();
+    for id in ["first", "second"] {
+        secrets.insert(
+            id.to_owned(),
+            ProfileSecrets {
+                api_key: Some("fixture-api-key".to_owned()),
+                ..ProfileSecrets::default()
+            },
+        );
+    }
+    let config = AppConfig {
+        profiles: vec![
+            api_key_profile("first", &base_url),
+            api_key_profile("second", &base_url),
+        ],
+        ..AppConfig::default()
+    };
+    let credentials = CredentialsConfig {
+        profiles: secrets,
+        ..CredentialsConfig::default()
+    };
+    let (app, _state) = support::build_test_app_with_state(home.path(), config, credentials).await;
+
+    let (status, unchecked) =
+        send(&app, Method::GET, "/api/providers/first/connection", None).await;
+    assert_eq!(status, StatusCode::OK, "{unchecked}");
+    assert!(unchecked.is_null(), "an untested profile has no status");
+
+    let (_, tested) = send(
+        &app,
+        Method::POST,
+        "/api/providers/first/test-connection",
+        None,
+    )
+    .await;
+    assert_eq!(tested["ok"], true, "{tested}");
+    fail.store(true, Ordering::SeqCst);
+    let (_, failed) = send(
+        &app,
+        Method::POST,
+        "/api/providers/second/test-connection",
+        None,
+    )
+    .await;
+    assert_eq!(failed["ok"], false, "{failed}");
+
+    // A later request, as from another browser or origin, reads the same result.
+    let (_, first) = send(&app, Method::GET, "/api/providers/first/connection", None).await;
+    assert_eq!(first["connected"], true, "{first}");
+    assert_eq!(first["model"], "fixture-model");
+    assert!(first["checkedAt"].as_i64().unwrap() > 0);
+    let (_, second) = send(&app, Method::GET, "/api/providers/second/connection", None).await;
+    assert_eq!(second["connected"], false, "{second}");
+    assert_eq!(
+        second["message"],
+        "Connection test failed. Check the profile credentials."
+    );
+    let stored = std::fs::read_to_string(home.path().join("provider-connections.json"))
+        .expect("checks are stored in the data directory");
+    assert!(!stored.contains("fixture-api-key"));
+    assert!(!stored.contains(&base_url));
+
+    // Editing the profile outside the server changes what was tested.
+    let config_path = home.path().join("config.toml");
+    let mut edited = AppConfig::load_from_path(&config_path).expect("load config");
+    edited.profiles[1].default_model = "fixture-model-edited".to_owned();
+    edited.save_to_path(&config_path).expect("save config");
+    let (_, second) = send(&app, Method::GET, "/api/providers/second/connection", None).await;
+    assert!(second.is_null(), "{second}");
+
+    // Saving the profile through the API clears its result, even with only a new key.
+    let (status, _) = send(
+        &app,
+        Method::PUT,
+        "/api/profiles/first",
+        Some(json!({
+            "name": "first",
+            "auth_method": "apikey",
+            "default_model": "fixture-model",
+            "base_url": base_url,
+            "api_key": "fixture-api-key-new",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, first) = send(&app, Method::GET, "/api/providers/first/connection", None).await;
+    assert!(first.is_null(), "{first}");
+
+    // Removing a profile drops its result.
+    fail.store(false, Ordering::SeqCst);
+    send(
+        &app,
+        Method::POST,
+        "/api/providers/second/test-connection",
+        None,
+    )
+    .await;
+    let (status, _) = send(&app, Method::DELETE, "/api/profiles/second", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let stored = std::fs::read_to_string(home.path().join("provider-connections.json"))
+        .expect("read stored checks");
+    assert!(!stored.contains("\"second\""), "{stored}");
+
+    fake_task.abort();
+}
