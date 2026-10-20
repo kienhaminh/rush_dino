@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { cn } from "@/lib/utils";
 import { AlertCircle, MoreHorizontal } from "lucide-react";
 import { PageHeading, DetailRow } from "@/components/PageHeading";
 import { QuietIcon } from "@/components/QuietIcon";
@@ -53,11 +54,7 @@ import {
   InputGroupInput,
 } from "@/components/ui/input-group";
 import { Marker, MarkerContent } from "@/components/ui/marker";
-import {
-  Message,
-  MessageContent,
-  MessageFooter,
-} from "@/components/ui/message";
+import { Message, MessageContent } from "@/components/ui/message";
 import {
   Popover,
   PopoverContent,
@@ -117,6 +114,23 @@ import {
   type Trace,
   type TraceNode,
 } from "../chat/MessageTrace";
+import type { InputRequest, Message as ChatMessage } from "../chat/api";
+import { dinoStatus, type DinoTone } from "../chat/dinoStatus";
+import { QuestionCard } from "../chat/QuestionForm";
+import {
+  AgentTurn,
+  FailureBubble,
+  UserTurn,
+  WorkingBubble,
+} from "../chat/TurnView";
+import { PanelShell, PanelUnavailable } from "../intelligent-ui/PanelShell";
+import {
+  initialPanelState,
+  isRecord,
+  sha256Hex,
+  type PanelDocument,
+  type PanelMount,
+} from "../intelligent-ui/types";
 import { MascotAvatar } from "../chat/MascotAvatar";
 import { MetricChart, Sparkline } from "../metrics/MetricChart";
 import { color } from "../metrics/format";
@@ -151,6 +165,7 @@ const sections = [
   ["skeletons", "Skeletons"],
   ["feedback", "Feedback"],
   ["chat", "Chat"],
+  ["intelligent-ui", "Intelligent UI"],
 ] as const;
 type SectionId = (typeof sections)[number][0];
 
@@ -756,6 +771,219 @@ function TraceSamples() {
     </>
   );
 }
+
+const chatDay = "2026-10-20T";
+
+const sampleQuestion: ChatMessage = {
+  id: "ui-kit-user-1",
+  role: "user",
+  content: "Which changelog entries are missing for 0.9.2?",
+  created_at: `${chatDay}17:31:00`,
+};
+
+const sampleAnswer: ChatMessage = {
+  id: "ui-kit-agent-1",
+  role: "assistant",
+  content: "Four merged pull requests have no changelog entry yet.",
+  created_at: `${chatDay}17:32:00`,
+  traceId: "tr_8a41c0d9e3f2",
+  rich_content: {
+    fallbackText: "Four merged pull requests have no changelog entry yet.",
+    blocks: [
+      {
+        type: "formatted_text",
+        format: "markdown",
+        text: "Four merged pull requests have no changelog entry yet:\n\n- **#412** retry failed Workflow steps\n- **#418** pin traces\n- **#421** `rushdino doctor` checks the socket\n- **#425** dark mode for panels\n\nAdd them with:",
+      },
+      {
+        type: "code_block",
+        language: "bash",
+        code: "rushdino changelog add 412 418 421 425",
+      },
+      {
+        type: "link_buttons",
+        items: [{ label: "Open the release project", url: "#/ui-kit" }],
+      },
+    ],
+  },
+};
+
+const sampleThinking: ChatMessage = {
+  id: "ui-kit-user-2",
+  role: "user",
+  content: "Run the recovery tests and tell me what fails.",
+  created_at: `${chatDay}17:40:00`,
+};
+
+const sampleInputRequest: InputRequest = {
+  requestId: "ui-kit-question",
+  payload: {
+    spec: {
+      title: "Which rollback scope should I check?",
+      description: "Dino needs this before running the recovery tests.",
+      submitLabel: "Answer",
+      fields: [
+        {
+          name: "scope",
+          label: "Scope",
+          type: "radio",
+          required: true,
+          defaultValue: "migrations",
+          options: [
+            { label: "Migrations only", value: "migrations" },
+            { label: "Migrations and backups", value: "backups" },
+          ],
+        },
+        {
+          name: "notes",
+          label: "Anything else?",
+          type: "textarea",
+          required: false,
+          placeholder: "Optional",
+          options: [],
+        },
+      ],
+    },
+  },
+};
+
+const sampleRuns: {
+  label: string;
+  run: Parameters<typeof dinoStatus>[0];
+}[] = [
+  { label: "No run", run: null },
+  { label: "Thinking", run: { state: "running" } },
+  { label: "Tool", run: { state: "running", activeTool: "web_search" } },
+  { label: "Command", run: { state: "running", activeTool: "bash" } },
+  { label: "Question", run: { state: "awaiting_input" } },
+  { label: "Stop", run: { state: "running", abortRequested: true } },
+];
+
+const toneStatus: Record<DinoTone, string> = {
+  idle: "idle",
+  working: "running",
+  waiting: "attention",
+};
+
+const samplePanelSource =
+  'root = Panel([Text("Release 0.9.2 is two tasks from done."), Metrics("tasks"), DataTable("tasks"), BarChart("tasks"), Checklist()])';
+
+const samplePanelRows = [
+  { id: "task_notes", label: "Write release notes", status: "completed" },
+  { id: "task_migrate", label: "Run migration 0042", status: "completed" },
+  { id: "task_recovery", label: "Verify recovery guide", status: "running" },
+  { id: "task_rollback", label: "Choose rollback scope", status: "needs_you" },
+];
+
+const samplePanel: Omit<PanelDocument, "sourceHash"> = {
+  version: 1,
+  libraryId: "rushdino",
+  libraryVersion: "1",
+  panelId: "panel_ui_kit_release",
+  source: samplePanelSource,
+  snapshotAt: `${chatDay}17:32:00Z`,
+  fallbackText:
+    "Release 0.9.2: 4 tasks, 2 completed, 1 running, 1 needs you (choose the rollback scope).",
+  scopeProjectId: null,
+  dataBindings: {
+    tasks: {
+      title: "Release 0.9.2 tasks",
+      entityType: "task",
+      rows: samplePanelRows,
+      counts: [
+        { label: "Completed", value: 2 },
+        { label: "Running", value: 1 },
+        { label: "Needs you", value: 1 },
+      ],
+    },
+  },
+  actions: samplePanelRows.map((row) => ({
+    id: `tasks:${row.id}`,
+    label: row.label,
+    entityType: "task" as const,
+    entityId: row.id,
+  })),
+};
+
+/** The real sandboxed panel renderer, mounted with a sample snapshot. */
+function SamplePanel() {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [mount, setMount] = useState<PanelMount | null>(null);
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void sha256Hex(samplePanelSource).then((sourceHash) => {
+      if (!live) return;
+      setMount({
+        protocolVersion: 1,
+        panel: { ...samplePanel, sourceHash },
+        generationId: "ui-kit-sample-generation",
+        state: initialPanelState,
+        dark: document.documentElement.classList.contains("dark"),
+      });
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (!mount) return;
+    const onMessage = (event: MessageEvent<unknown>) => {
+      if (
+        event.source === frame.current?.contentWindow &&
+        isRecord(event.data) &&
+        event.data.generationId === mount.generationId &&
+        event.data.type === "ready"
+      )
+        setReady(true);
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [mount]);
+  return (
+    <PanelShell
+      snapshotAt={samplePanel.snapshotAt}
+      status={ready ? "Panel ready" : "Preparing interactive view…"}
+      done={ready}
+      announce={false}
+    >
+      <div className="relative h-[26rem] shrink-0">
+        {!ready && (
+          <p className="whitespace-pre-wrap p-3 text-sm leading-relaxed text-muted-foreground">
+            {samplePanel.fallbackText}
+          </p>
+        )}
+        {mount && (
+          <iframe
+            ref={frame}
+            title="Interactive snapshot"
+            src="/openui/panel.html"
+            sandbox="allow-scripts"
+            className={cn(
+              "absolute inset-0 size-full border-0",
+              !ready && "invisible",
+            )}
+            onLoad={() => frame.current?.contentWindow?.postMessage(mount, "*")}
+          />
+        )}
+      </div>
+    </PanelShell>
+  );
+}
+
+function DinoBubble({ children }: { children: ReactNode }) {
+  return (
+    <Message>
+      <MessageContent>
+        <Bubble variant="muted">
+          <BubbleContent>{children}</BubbleContent>
+        </Bubble>
+      </MessageContent>
+    </Message>
+  );
+}
+
+const noop = () => {};
 
 export function UiKitPage() {
   return (
@@ -1446,37 +1674,97 @@ export function UiKitPage() {
 
       <KitSection
         id="chat"
-        description="You on the right in a tinted bubble; Dino on the left."
+        description="You on the right in a tinted bubble; Dino on the left. While Dino works the bubble shows typing dots and the runtime panel names what it is doing."
       >
+        <Specimen label="Dino status">
+          {sampleRuns.map(({ label, run }) => {
+            const status = dinoStatus(run);
+            return (
+              <span
+                key={label}
+                className="ui-kit-status"
+                data-status={toneStatus[status.tone]}
+              >
+                <i />
+                {status.label}
+              </span>
+            );
+          })}
+        </Specimen>
+        <p className="ui-kit-label ui-kit-workflow-graph-label">
+          Question and answer
+        </p>
         <div className="ui-kit-chat">
           <Marker variant="separator">
             <MarkerContent>Today</MarkerContent>
           </Marker>
-          <Message align="end">
-            <MessageContent>
-              <Bubble variant="tinted" align="end">
-                <BubbleContent>
-                  Which changelog entries are missing?
-                </BubbleContent>
-              </Bubble>
-              <MessageFooter>
-                <span>17:31</span>
-              </MessageFooter>
-            </MessageContent>
-          </Message>
-          <Message>
-            <MascotAvatar size={24} />
-            <MessageContent>
-              <Bubble variant="muted">
-                <BubbleContent>
-                  Four merged pull requests have no entry yet.
-                </BubbleContent>
-              </Bubble>
-              <MessageFooter>
-                <span>17:32</span>
-              </MessageFooter>
-            </MessageContent>
-          </Message>
+          <UserTurn message={sampleQuestion} />
+          <AgentTurn message={sampleAnswer} onSendAgain={noop} />
+        </div>
+        <p className="ui-kit-label ui-kit-workflow-graph-label">Thinking</p>
+        <div className="ui-kit-chat">
+          <UserTurn message={sampleThinking} />
+          <WorkingBubble />
+        </div>
+        <p className="ui-kit-label ui-kit-workflow-graph-label">
+          Dino asks a question
+        </p>
+        <div className="ui-kit-chat">
+          <QuestionCard
+            request={sampleInputRequest}
+            pending={false}
+            error={null}
+            onSubmit={noop}
+            onCancel={noop}
+          />
+        </div>
+        <p className="ui-kit-label ui-kit-workflow-graph-label">
+          Reply stopped
+        </p>
+        <div className="ui-kit-chat">
+          <FailureBubble onSendAgain={noop} />
+        </div>
+      </KitSection>
+
+      <KitSection
+        id="intelligent-ui"
+        description="When an answer is about Projects, Tasks or Workflows, Dino attaches a read-only panel. It renders in a sandboxed frame from a server snapshot; its only action opens an existing item. The text summary stands in while it loads or if it fails."
+      >
+        <p className="ui-kit-label ui-kit-workflow-graph-label">
+          Panel in an answer (live renderer)
+        </p>
+        <div className="ui-kit-chat">
+          <DinoBubble>
+            <p>Release 0.9.2 is two tasks from done.</p>
+            <SamplePanel />
+          </DinoBubble>
+        </div>
+        <p className="ui-kit-label ui-kit-workflow-graph-label">
+          Loading and unavailable
+        </p>
+        <div className="ui-kit-panels">
+          <PanelShell
+            snapshotAt={samplePanel.snapshotAt}
+            status="Preparing interactive view…"
+            done={false}
+            announce={false}
+          >
+            <p className="p-3 text-sm leading-relaxed text-muted-foreground">
+              {samplePanel.fallbackText}
+            </p>
+          </PanelShell>
+          <PanelShell
+            snapshotAt={samplePanel.snapshotAt}
+            status="Read-only snapshot"
+            done={false}
+            announce={false}
+          >
+            <PanelUnavailable
+              reason="The interactive view did not finish loading. The text summary remains available."
+              summary={samplePanel.fallbackText}
+              onRetry={noop}
+            />
+          </PanelShell>
         </div>
       </KitSection>
     </ScrollArea>

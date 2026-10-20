@@ -46,6 +46,7 @@ test("lists every component group with a jump link and live samples", async () =
     "Skeletons",
     "Feedback",
     "Chat",
+    "Intelligent UI",
   ]);
   const links = [
     ...host.querySelectorAll("nav[aria-label='UI kit sections'] a"),
@@ -90,6 +91,15 @@ test("lists every component group with a jump link and live samples", async () =
   ).toBe("root cause");
   expect(
     host.querySelectorAll("#ui-kit-traces .trace-history-row"),
+  ).toHaveLength(3);
+  expect(
+    host.querySelector("#ui-kit-chat [aria-label='RushDino is working']"),
+  ).not.toBeNull();
+  expect(host.querySelector("#ui-kit-chat .chat-question")).not.toBeNull();
+  expect(
+    host.querySelectorAll(
+      "#ui-kit-intelligent-ui [aria-label='Interactive panel']",
+    ),
   ).toHaveLength(3);
   for (const button of host.querySelectorAll("#ui-kit-icon-buttons button"))
     expect(button.getAttribute("aria-label")).toBeTruthy();

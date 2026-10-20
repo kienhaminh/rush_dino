@@ -325,3 +325,12 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+.ui-kit-panels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  align-items: start;
+  gap: 16px;
+}
+.ui-kit-panels > section {
+  margin-top: 0;
+}

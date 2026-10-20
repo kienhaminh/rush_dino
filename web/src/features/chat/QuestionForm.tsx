@@ -22,12 +22,37 @@ export function QuestionForm({
   conversationKey?: readonly unknown[];
 }) {
   const client = useQueryClient();
-  const { spec } = request.payload;
   const mutation = useMutation({
     mutationFn: (values?: Record<string, unknown>) =>
       chatApi.answer(request.requestId, values),
     onSuccess: () => client.invalidateQueries({ queryKey: conversationKey }),
   });
+  return (
+    <QuestionCard
+      request={request}
+      pending={mutation.isPending}
+      error={mutation.error}
+      onSubmit={(values) => mutation.mutate(values)}
+      onCancel={() => mutation.mutate(undefined)}
+    />
+  );
+}
+
+/** A question from an agent, shown as a form card in the conversation. */
+export function QuestionCard({
+  request,
+  pending,
+  error,
+  onSubmit,
+  onCancel,
+}: {
+  request: InputRequest;
+  pending: boolean;
+  error: unknown;
+  onSubmit: (values: Record<string, unknown>) => void;
+  onCancel: () => void;
+}) {
+  const { spec } = request.payload;
   if ((spec.version ?? 1) !== 1)
     return (
       <Alert>
@@ -53,10 +78,10 @@ export function QuestionForm({
           key={request.requestId}
           spec={spec}
           prefix={request.requestId}
-          pending={mutation.isPending}
-          error={mutation.error}
-          onSubmit={(values) => mutation.mutate(values)}
-          onCancel={() => mutation.mutate(undefined)}
+          pending={pending}
+          error={error}
+          onSubmit={onSubmit}
+          onCancel={onCancel}
         />
       </CardContent>
     </Card>
