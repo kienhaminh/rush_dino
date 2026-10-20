@@ -5,13 +5,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import {
-  ArrowRight,
-  RotateCw,
-  Square,
-  ThumbsDown,
-  ThumbsUp,
-} from "lucide-react";
+import { ArrowRight, RotateCw, ThumbsDown, ThumbsUp } from "lucide-react";
 import { QuietIcon, type QuietIconName } from "@/components/QuietIcon";
 import { Button } from "@/components/ui/button";
 import {
@@ -72,7 +66,6 @@ export function StreamingAnswer({
   followUps = [],
   onFollowUp,
   onSendAgain,
-  onStop,
   onFeedback,
   layout = "card",
   visual,
@@ -87,7 +80,6 @@ export function StreamingAnswer({
   followUps?: string[];
   onFollowUp?: (question: string) => void;
   onSendAgain?: () => void;
-  onStop?: () => void;
   onFeedback?: (value: "up" | "down", reason?: string) => void;
   /**
    * "card" boxes the answer for a narrow column; "open" drops the box and
@@ -280,14 +272,6 @@ export function StreamingAnswer({
         )}
         {visual && !reading && limit >= total && (
           <div className="answer-visual">{visual}</div>
-        )}
-        {streaming && onStop && (
-          <div className="answer-actions">
-            <Button variant="outline" size="sm" onClick={onStop}>
-              <Square data-icon="inline-start" />
-              Stop
-            </Button>
-          </div>
         )}
         {!streaming && actions && (
           <>

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { ArrowUp, ChevronLeft, Lock } from "lucide-react";
+import { ArrowUp, ChevronLeft, Lock, Square } from "lucide-react";
 import { PageHeading } from "@/components/PageHeading";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
@@ -33,12 +33,24 @@ function running(time: number, sent: number, story: typeof desktopStory) {
   return time >= sent && time < sent + storyTimes(story).end;
 }
 
+/** A message box; while Dino runs, its send button turns into Stop. */
+/** Whether Dino is answering in the Main conversation. */
+function mainRunning(time: number) {
+  return (
+    running(time, desktopSent, desktopStory) || running(time, webSent, webStory)
+  );
+}
+
 function Composer({
   text,
   placeholder,
+  running = false,
+  onStop,
 }: {
   text: string;
   placeholder: string;
+  running?: boolean;
+  onStop?: () => void;
 }) {
   return (
     <div className="scenario-composer" aria-label="Composer">
@@ -46,9 +58,23 @@ function Composer({
         {text || placeholder}
         {text && <i className="scenario-caret" aria-hidden="true" />}
       </span>
-      <span className={cn("scenario-send", text && "ready")} aria-hidden="true">
-        <ArrowUp size={14} />
-      </span>
+      {running && onStop ? (
+        <button
+          type="button"
+          className="scenario-send stop"
+          aria-label="Stop"
+          onClick={onStop}
+        >
+          <Square size={11} fill="currentColor" />
+        </button>
+      ) : (
+        <span
+          className={cn("scenario-send", text && "ready")}
+          aria-hidden="true"
+        >
+          <ArrowUp size={14} />
+        </span>
+      )}
     </div>
   );
 }
@@ -57,12 +83,10 @@ function Composer({
 function MainConversation({
   time,
   replay,
-  onStop,
   children,
 }: {
   time: number;
   replay: string;
-  onStop: () => void;
   children?: ReactNode;
 }) {
   return (
@@ -72,7 +96,6 @@ function MainConversation({
           story={desktopStory}
           time={time - desktopSent}
           replay={replay}
-          onStop={onStop}
           layout="open"
           latest={time < webSent}
         />
@@ -80,7 +103,6 @@ function MainConversation({
           story={webStory}
           time={time - webSent}
           replay={replay}
-          onStop={onStop}
           layout="open"
         />
         {children}
@@ -98,9 +120,7 @@ function DesktopSurface({
   replay: string;
   onStop: () => void;
 }) {
-  const mainLive =
-    running(time, desktopSent, desktopStory) ||
-    running(time, webSent, webStory);
+  const mainLive = mainRunning(time);
   const rows = [
     { name: "Main", visible: true, live: mainLive, selected: true },
     {
@@ -161,10 +181,12 @@ function DesktopSurface({
               ))}
           </nav>
           <div className="scenario-mac-main">
-            <MainConversation time={time} replay={replay} onStop={onStop} />
+            <MainConversation time={time} replay={replay} />
             <Composer
               text={draftAt("desktop", time)}
               placeholder="Message Dino"
+              running={mainLive}
+              onStop={onStop}
             />
           </div>
         </div>
@@ -199,8 +221,13 @@ function WebSurface({
             localhost:3001/#/chat
           </span>
         </div>
-        <MainConversation time={time} replay={replay} onStop={onStop} />
-        <Composer text={draftAt("web", time)} placeholder="Message Dino" />
+        <MainConversation time={time} replay={replay} />
+        <Composer
+          text={draftAt("web", time)}
+          placeholder="Message Dino"
+          running={mainRunning(time)}
+          onStop={onStop}
+        />
       </div>
     </figure>
   );

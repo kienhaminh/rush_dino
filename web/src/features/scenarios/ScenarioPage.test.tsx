@@ -27,6 +27,11 @@ test("shows the finished conversation on the Mac app, the web and Telegram", asy
   );
 
   const [desktop, web, phone] = [...host.querySelectorAll("figure")];
+  // Stop lives in the composer, and only while Dino runs.
+  expect(host.querySelector(".scenario-send.stop")).toBeNull();
+  expect(
+    host.querySelector(".streaming-answer button[aria-label='Stop']"),
+  ).toBeNull();
   expect(
     [...host.querySelectorAll("figcaption")].map(
       (caption) => caption.firstChild?.textContent,

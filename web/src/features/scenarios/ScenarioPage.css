@@ -275,9 +275,14 @@
     background-color 120ms ease-out;
 }
 
-.scenario-send.ready {
+.scenario-send.ready,
+.scenario-send.stop {
   background: var(--primary);
   color: var(--primary-foreground);
+}
+
+.scenario-send.stop {
+  cursor: pointer;
 }
 
 /* Telegram on a phone. */

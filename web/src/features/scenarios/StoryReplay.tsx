@@ -23,14 +23,12 @@ export function StoryReplay({
   story,
   time,
   replay,
-  onStop,
   layout,
   latest = true,
 }: {
   story: ThinkingStory;
   time: number;
   replay: string;
-  onStop?: () => void;
   /** "open" for a wide chat such as the Mac app or the web. */
   layout?: "card" | "open";
   /** Only the newest answer in a chat keeps follow-ups and actions. */
@@ -78,7 +76,6 @@ export function StoryReplay({
               followUps={story.followUps}
               onFollowUp={noop}
               onSendAgain={noop}
-              onStop={onStop}
               onFeedback={noop}
               layout={layout}
               actions={latest}

@@ -631,7 +631,6 @@ function ThinkingScenario() {
           story={story}
           time={scenario.time}
           replay={`${outcome}-${scenario.run}`}
-          onStop={scenario.pause}
         />
       </div>
     </>
