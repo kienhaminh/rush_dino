@@ -1,0 +1,591 @@
+.scenario-page {
+  max-width: 1440px;
+}
+
+.scenario-intro {
+  max-width: 760px;
+  margin: -8px 0 18px;
+  color: var(--muted-foreground);
+  line-height: 1.55;
+}
+
+.scenario-intro a {
+  color: var(--foreground);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.scenario-controls {
+  position: sticky;
+  z-index: 2;
+  top: 0;
+  padding: 8px 0 2px;
+  background: var(--background);
+}
+
+.scenario-chapters {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--muted);
+}
+
+.scenario-chapters button {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 6px;
+  color: var(--muted-foreground);
+  font-size: 12.5px;
+  transition:
+    color 120ms ease-out,
+    background-color 120ms ease-out;
+}
+
+.scenario-chapters button:hover {
+  color: var(--foreground);
+}
+
+.scenario-chapters button[aria-pressed="true"] {
+  background: var(--card);
+  box-shadow: 0 1px 2px rgb(15 16 20 / 8%);
+  color: var(--foreground);
+}
+
+/* Three devices side by side; each scrolls its own chat. */
+.scenario-stage {
+  display: grid;
+  align-items: start;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) 300px;
+}
+
+.scenario-surface {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.scenario-surface figcaption {
+  color: var(--foreground);
+  font-weight: 500;
+}
+
+.scenario-surface figcaption span {
+  margin-left: 6px;
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+
+.scenario-mac,
+.scenario-browser,
+.scenario-phone {
+  position: relative;
+  display: flex;
+  height: 640px;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: var(--background);
+  box-shadow:
+    0 1px 2px rgb(15 16 20 / 5%),
+    0 8px 24px rgb(15 16 20 / 6%);
+}
+
+.scenario-mac,
+.scenario-browser {
+  border-radius: 12px;
+}
+
+.scenario-mac-titlebar,
+.scenario-browser-bar {
+  display: flex;
+  height: 34px;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--sidebar);
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.scenario-lights {
+  display: flex;
+  gap: 6px;
+}
+
+.scenario-lights i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #ff5f57;
+}
+
+.scenario-lights i:nth-child(2) {
+  background: #febc2e;
+}
+
+.scenario-lights i:nth-child(3) {
+  background: #28c840;
+}
+
+.scenario-mac-body {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+}
+
+.scenario-mac-sidebar {
+  display: flex;
+  width: 148px;
+  flex: none;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 8px;
+  border-right: 1px solid var(--border);
+  background: var(--sidebar);
+}
+
+.scenario-mac-sidebar p {
+  padding: 0 6px 4px;
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+
+.scenario-mac-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 6px;
+  border-radius: 6px;
+  color: var(--foreground);
+  font-size: 12.5px;
+  animation: scenario-fade-in 200ms ease-out both;
+}
+
+.scenario-mac-row.selected {
+  background: var(--accent);
+}
+
+/* A working conversation pulses a dot after its name. */
+.scenario-mac-row.live::after {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--primary);
+  content: "";
+  animation: var(--animate-live);
+}
+
+.scenario-mac-main {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.scenario-browser-bar {
+  gap: 14px;
+}
+
+.scenario-address {
+  display: flex;
+  height: 22px;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border-radius: 6px;
+  background: var(--background);
+  font:
+    11.5px ui-monospace,
+    "SF Mono",
+    Menlo,
+    monospace;
+}
+
+/* Reversed so the newest message stays in view as the chat grows. */
+.scenario-chat {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column-reverse;
+  overflow-y: auto;
+}
+
+.scenario-chat-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+}
+
+.scenario-composer {
+  display: flex;
+  min-height: 40px;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin: 0 12px 12px;
+  padding: 6px 6px 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+}
+
+.scenario-composer-text {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.scenario-composer-text.empty {
+  color: var(--muted-foreground);
+}
+
+.scenario-caret {
+  display: inline-block;
+  width: 1.5px;
+  height: 1.1em;
+  margin-left: 1px;
+  background: var(--primary);
+  vertical-align: text-bottom;
+  animation: var(--animate-live);
+}
+
+.scenario-send {
+  display: grid;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  place-items: center;
+  border-radius: 7px;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  transition:
+    color 120ms ease-out,
+    background-color 120ms ease-out;
+}
+
+.scenario-send.ready {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+
+.scenario-question {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  animation: scenario-rise 200ms ease-out both;
+}
+
+.scenario-question-source,
+.scenario-answered {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+
+.scenario-answered {
+  animation: scenario-fade-in 200ms ease-out both;
+}
+
+.scenario-notification {
+  position: absolute;
+  top: 44px;
+  right: 12px;
+  display: flex;
+  width: 260px;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--card) 92%, transparent);
+  box-shadow: 0 8px 24px rgb(15 16 20 / 14%);
+  backdrop-filter: blur(12px);
+  animation: scenario-slide-in 200ms ease-out both;
+}
+
+.scenario-notification > span {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  font-size: 12.5px;
+}
+
+.scenario-notification > span > span {
+  color: var(--muted-foreground);
+}
+
+/* Telegram on a phone. */
+.scenario-phone {
+  border: 6px solid #1c1c1e;
+  border-radius: 34px;
+  background: #e7ebe0;
+}
+
+.scenario-phone .scenario-composer {
+  margin: 0;
+  border: 0;
+  border-top: 1px solid rgb(0 0 0 / 8%);
+  border-radius: 0 0 28px 28px;
+  padding-bottom: 14px;
+}
+
+.scenario-tg-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 18px 12px 8px;
+  border-bottom: 1px solid rgb(0 0 0 / 8%);
+  background: #fff;
+  color: #2481cc;
+}
+
+.scenario-tg-avatar {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  place-items: center;
+  border-radius: 50%;
+  background: linear-gradient(#72d5fd, #2a9ef1);
+  color: #fff;
+  font-weight: 600;
+}
+
+.scenario-tg-title {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  color: #000;
+  font-size: 13px;
+  line-height: 1.3;
+}
+
+.scenario-tg-title span {
+  color: #8e8e93;
+  font-size: 12px;
+}
+
+.scenario-tg-title span.typing {
+  color: #2481cc;
+}
+
+.scenario-tg-chat .scenario-chat-inner {
+  gap: 6px;
+  padding: 12px 10px;
+}
+
+.scenario-tg-message {
+  display: flex;
+  max-width: 86%;
+  flex-direction: column;
+  align-items: flex-start;
+  animation: scenario-rise 200ms ease-out both;
+}
+
+.scenario-tg-message.you {
+  align-self: flex-end;
+  align-items: flex-end;
+}
+
+.scenario-tg-bubble {
+  padding: 6px 10px;
+  border-radius: 14px 14px 14px 4px;
+  background: #fff;
+  color: #000;
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.scenario-tg-message.you .scenario-tg-bubble {
+  border-radius: 14px 14px 4px;
+  background: #e1fec6;
+}
+
+.scenario-tg-bubble b {
+  display: block;
+  color: #c03d33;
+  font-size: 12.5px;
+}
+
+.scenario-tg-reaction {
+  margin-top: -6px;
+  margin-right: 6px;
+  padding: 1px 6px;
+  border: 2px solid #e7ebe0;
+  border-radius: 999px;
+  background: #d4f5b8;
+  font-size: 12px;
+  animation: scenario-pop 240ms cubic-bezier(0.3, 1.4, 0.6, 1) both;
+}
+
+.scenario-tg-note {
+  margin-top: 4px;
+  padding: 2px 8px;
+  border: 1px dashed rgb(0 0 0 / 22%);
+  border-radius: 6px;
+  color: #5d6b55;
+  font-size: 11.5px;
+  animation: scenario-fade-in 200ms ease-out both;
+}
+
+.scenario-tg-dots {
+  display: flex;
+  gap: 4px;
+  padding: 10px 12px;
+}
+
+.scenario-tg-dots i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #8e8e93;
+  animation: thinking-twinkle 1.2s ease-in-out infinite;
+}
+
+.scenario-tg-dots i:nth-child(2) {
+  animation-delay: 150ms;
+}
+
+.scenario-tg-dots i:nth-child(3) {
+  animation-delay: 300ms;
+}
+
+.scenario-events {
+  max-width: 760px;
+  margin-top: 28px;
+}
+
+.scenario-events h2 {
+  margin-bottom: 8px;
+  font-weight: 600;
+}
+
+.scenario-events ol {
+  display: flex;
+  flex-direction: column;
+  list-style: none;
+}
+
+.scenario-events button {
+  display: flex;
+  width: 100%;
+  align-items: baseline;
+  gap: 10px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  color: var(--foreground);
+  text-align: left;
+  transition:
+    color 200ms ease-out,
+    background-color 120ms ease-out;
+}
+
+.scenario-events button:hover {
+  background: var(--muted);
+}
+
+.scenario-events .future button {
+  color: var(--muted-foreground);
+}
+
+.scenario-events .current button {
+  background: var(--accent);
+}
+
+.scenario-event-time {
+  min-width: 48px;
+  color: var(--muted-foreground);
+  font:
+    11.5px ui-monospace,
+    "SF Mono",
+    Menlo,
+    monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.scenario-event-surface {
+  min-width: 64px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+
+@keyframes scenario-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes scenario-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@keyframes scenario-slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+}
+
+@keyframes scenario-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+}
+
+@media (max-width: 1279px) {
+  .scenario-stage {
+    grid-template-columns: minmax(0, 1fr) 300px;
+  }
+  .scenario-stage > :nth-child(3) {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+}
+
+@media (max-width: 760px) {
+  .scenario-stage {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .scenario-stage > :nth-child(3) {
+    grid-column: auto;
+    grid-row: auto;
+  }
+  .scenario-mac-sidebar {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scenario-mac-row,
+  .scenario-mac-row.live::after,
+  .scenario-caret,
+  .scenario-question,
+  .scenario-answered,
+  .scenario-notification,
+  .scenario-tg-message,
+  .scenario-tg-reaction,
+  .scenario-tg-note,
+  .scenario-tg-dots i {
+    animation: none;
+  }
+  .scenario-chapters button,
+  .scenario-send,
+  .scenario-events button {
+    transition: none;
+  }
+}

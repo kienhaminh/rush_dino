@@ -1,0 +1,92 @@
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { afterAll, expect, test } from "bun:test";
+
+GlobalRegistrator.register();
+afterAll(() => GlobalRegistrator.unregister());
+
+const { act } = await import("react");
+const { createRoot } = await import("react-dom/client");
+const { MemoryRouter } = await import("react-router-dom");
+const { ScenarioPage } = await import("./ScenarioPage");
+const { draftAt, drafts, events, telegramChats } =
+  await import("./conversationScript");
+
+(
+  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
+
+test("shows the finished conversation on the Mac app, the web and Telegram", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  await act(async () =>
+    root.render(
+      <MemoryRouter initialEntries={["/scenarios"]}>
+        <ScenarioPage />
+      </MemoryRouter>,
+    ),
+  );
+
+  const [desktop, web, phone] = [...host.querySelectorAll("figure")];
+  expect(
+    [...host.querySelectorAll("figcaption")].map(
+      (caption) => caption.firstChild?.textContent,
+    ),
+  ).toEqual(["Mac app ", "Web ", "Telegram "]);
+  expect(
+    [...host.querySelectorAll(".scenario-chapters button")].map((button) => [
+      button.textContent,
+      button.getAttribute("aria-pressed"),
+    ]),
+  ).toEqual([
+    ["Mac app", "false"],
+    ["Web", "false"],
+    ["Telegram", "false"],
+    ["Group", "true"],
+  ]);
+
+  // The Mac app and the web share the Main conversation.
+  for (const surface of [desktop!, web!]) {
+    expect(surface.querySelectorAll(".thinking-trace")).toHaveLength(2);
+    expect(surface.querySelectorAll(".streaming-answer")).toHaveLength(2);
+  }
+  expect(
+    [...desktop!.querySelectorAll(".scenario-mac-row")].map(
+      (row) => row.textContent,
+    ),
+  ).toEqual(["Main", "Telegram · Direct", "Telegram · Release team"]);
+  expect(desktop!.querySelector(".scenario-answered")?.textContent).toContain(
+    "docs/journal-lock",
+  );
+  expect(web!.querySelector(".scenario-address")?.textContent).toBe(
+    "localhost:3001/#/chat",
+  );
+
+  // The phone ends in the group: silent for a teammate, replies when named.
+  expect(phone!.querySelector(".scenario-tg-title b")?.textContent).toBe(
+    "Release team",
+  );
+  expect(phone!.querySelectorAll(".scenario-tg-message")).toHaveLength(
+    telegramChats.group.messages.length,
+  );
+  expect(phone!.querySelector(".scenario-tg-note")).not.toBeNull();
+  expect(phone!.querySelectorAll(".scenario-tg-reaction")).toHaveLength(1);
+
+  expect(host.querySelectorAll(".scenario-events li.past")).toHaveLength(
+    events.length,
+  );
+
+  await act(async () => root.unmount());
+});
+
+test("types each draft into its composer before it is sent", () => {
+  const telegram = drafts[2]!;
+  const middle = (telegram.from + telegram.to) / 2;
+  expect(draftAt("telegram", middle)).toBe(
+    telegram.text.slice(0, Math.ceil(telegram.text.length / 2)),
+  );
+  expect(draftAt("telegram", telegram.to)).toBe("");
+  expect(draftAt("desktop", middle)).toBe("");
+  expect(telegramChats.direct.messages[1]!.text).toBe(
+    "RushDino needs your input: Choose the branch for the guide fix. Continue in the RushDino desktop app.",
+  );
+});

@@ -388,6 +388,7 @@ function WorkspaceShell() {
                       studios: "Studios",
                       settings: "Settings",
                       "ui-kit": "UI kit",
+                      scenarios: "Scenarios",
                     } as Record<string, string>
                   )[page] ?? "RushDino")}
             </span>

@@ -30,6 +30,11 @@ export function QuickNavigation({
     },
     { label: "Studios", detail: "Agent-built apps", to: "/studios" },
     { label: "UI kit", detail: "Component reference", to: "/ui-kit" },
+    {
+      label: "Scenarios",
+      detail: "Conversation across devices",
+      to: "/scenarios",
+    },
     { label: "General", detail: "Settings", to: "/settings" },
     {
       label: "Coding Agents",
