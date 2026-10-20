@@ -131,7 +131,8 @@ one attribute; Jev picks it, and an instruction no attribute fits registers a ne
 one named from its first words and a digest of its whole text, so only the same
 instruction lands on that key. Delivery takes whole pins, the Project's first,
 then global, newest first, until `prompt.pinned_instructions_max_chars` is
-spent; the Learning page marks pins left out. A Main turn whose Epoch froze
+spent; the Learning page marks pins left out, and a global pin that Projects'
+own pins leave out of their briefs. A Main turn whose Epoch froze
 other pins gets the current ones in its context message.
 One pin is at most that budget long. The API refuses a longer pin with HTTP
 400; a detected instruction over it is not pinned, and only a server warning

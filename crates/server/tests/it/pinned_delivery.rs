@@ -9,6 +9,7 @@
 //! - a Project's pin reaches another Project's brief or a global delegation, or a global pin
 //!   is missing from a Project's brief;
 //! - the configured budget is ignored, or a pin is cut to fit it;
+//! - a global pin that a Project's own pins leave out of its briefs is not reported for it;
 //! - Main answers from a Project's result without the current pins;
 //! - removing every pin leaves Main following the ones its Epoch froze.
 //!
@@ -248,7 +249,11 @@ async fn pins_reach_main_and_briefs_within_their_scope() {
     assert!(budgeted.contains(long), "{budgeted}");
     assert!(!budgeted.contains(GLOBAL), "over budget: {budgeted}");
     let listed = h.api.get(&format!("{PINS}?scope=global")).await;
-    let delivered: Vec<(String, bool)> = listed["pins"]
+    // Each Project's own pins use its budget first: the long pin reaches Main but neither
+    // Project, while the one Main leaves out still fits beside each Project's pin.
+    let mut projects = vec![atlas.clone(), borealis.clone()];
+    projects.sort();
+    let delivered: Vec<(String, bool, Value)> = listed["pins"]
         .as_array()
         .unwrap()
         .iter()
@@ -256,13 +261,23 @@ async fn pins_reach_main_and_briefs_within_their_scope() {
             (
                 pin["text"].as_str().unwrap().to_owned(),
                 pin["delivered"] == true,
+                pin["crowdedOutIn"].clone(),
             )
         })
         .collect();
     assert_eq!(
         delivered,
-        [(GLOBAL.to_owned(), false), (long.to_owned(), true)],
+        [
+            (GLOBAL.to_owned(), false, json!([])),
+            (long.to_owned(), true, json!(projects)),
+        ],
         "{listed}"
+    );
+    let atlas_pins = h.api.get(&format!("{PINS}?projectId={atlas}")).await;
+    assert_eq!(
+        atlas_pins["pins"][0]["crowdedOutIn"],
+        json!([]),
+        "{atlas_pins}"
     );
 
     // A removed pin stops reaching Main.

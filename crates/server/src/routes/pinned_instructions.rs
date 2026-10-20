@@ -1,6 +1,6 @@
 //! The user's pinned instructions: list, create, edit and remove (ADR 0035). Only the signed
 //! operator reaches these routes; no agent tool or dream writes pins.
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use axum::{
     extract::{Path, Query, State},
@@ -47,9 +47,11 @@ pub struct PinView {
     #[serde(flatten)]
     pin: PinnedInstruction,
     /// Whether it fits the budget of its own scope: Main's for a global pin, its Project's for
-    /// a Project pin. A Project's own pins come first there, so a global pin delivered in Main
-    /// can still be left out of that Project's briefs.
+    /// a Project pin.
     delivered: bool,
+    /// For a global pin, the Projects, by id, whose briefs leave it out: their own pins use
+    /// their budget first. Only Projects with pins of their own can; empty for a Project pin.
+    crowded_out_in: Vec<String>,
 }
 
 fn store(state: &AppState) -> PinnedInstructions {
@@ -75,19 +77,42 @@ pub async fn list(
         }
     };
     let pins = store.active(scope).await?;
-    let scopes: BTreeSet<Option<String>> = pins.iter().map(|pin| pin.project_id.clone()).collect();
-    let mut delivered = HashSet::new();
-    for project in scopes {
-        for pin in store.delivered(project.as_deref()).await? {
-            if pin.project_id == project {
-                delivered.insert(pin.id);
+    let projects: BTreeSet<String> = store
+        .active(Scope::All)
+        .await?
+        .into_iter()
+        .filter_map(|pin| pin.project_id)
+        .collect();
+    let mut delivered: HashSet<String> = store
+        .delivered(None)
+        .await?
+        .into_iter()
+        .map(|pin| pin.id)
+        .collect();
+    let mut crowded: HashMap<String, Vec<String>> = HashMap::new();
+    for project in projects {
+        let there = store.delivered(Some(&project)).await?;
+        let reached: HashSet<&str> = there.iter().map(|pin| pin.id.as_str()).collect();
+        for pin in pins.iter().filter(|pin| pin.project_id.is_none()) {
+            if !reached.contains(pin.id.as_str()) {
+                crowded
+                    .entry(pin.id.clone())
+                    .or_default()
+                    .push(project.clone());
             }
         }
+        delivered.extend(
+            there
+                .into_iter()
+                .filter(|pin| pin.project_id.as_deref() == Some(project.as_str()))
+                .map(|pin| pin.id),
+        );
     }
     let pins: Vec<PinView> = pins
         .into_iter()
         .map(|pin| PinView {
             delivered: delivered.contains(&pin.id),
+            crowded_out_in: crowded.remove(&pin.id).unwrap_or_default(),
             pin,
         })
         .collect();

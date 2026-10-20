@@ -16,9 +16,12 @@ struct LearningView: View {
     @State private var removing: PinnedInstruction?
     @State private var showsHousekeeping = false
 
+    private var projectNames: [String: String] {
+        Dictionary(store.projects.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+    }
+
     private var groups: [PinnedInstructionGroup] {
-        let names = Dictionary(store.projects.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
-        return list?.groups(projectNames: names) ?? []
+        list?.groups(projectNames: projectNames) ?? []
     }
 
     var body: some View {
@@ -66,7 +69,12 @@ struct LearningView: View {
                                 .foregroundStyle(Theme.textSubtle)
                                 .padding(.bottom, 12)
                             ForEach(groups) { group in
-                                PinGroupSection(group: group, edit: { editing = $0 }, remove: { removing = $0 })
+                                PinGroupSection(
+                                    group: group,
+                                    projectNames: projectNames,
+                                    edit: { editing = $0 },
+                                    remove: { removing = $0 }
+                                )
                             }
                         }
                         if let journal, !journal.behavior.isEmpty {
@@ -245,6 +253,7 @@ struct LearningView: View {
 
 private struct PinGroupSection: View {
     let group: PinnedInstructionGroup
+    let projectNames: [String: String]
     let edit: (PinnedInstruction) -> Void
     let remove: (PinnedInstruction) -> Void
 
@@ -254,7 +263,7 @@ private struct PinGroupSection: View {
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(Theme.textSubtle)
             ForEach(group.pins) { pin in
-                PinRow(pin: pin, edit: { edit(pin) }, remove: { remove(pin) })
+                PinRow(pin: pin, projectNames: projectNames, edit: { edit(pin) }, remove: { remove(pin) })
             }
         }
         .padding(.bottom, 18)
@@ -263,6 +272,7 @@ private struct PinGroupSection: View {
 
 private struct PinRow: View {
     let pin: PinnedInstruction
+    let projectNames: [String: String]
     let edit: () -> Void
     let remove: () -> Void
 
@@ -270,6 +280,11 @@ private struct PinRow: View {
         let shorten = "Newer pins use the budget. Shorten or remove some to send this one."
         return pin.projectId == nil
             ? shorten + " In a Project, its own pins use the budget first." : shorten
+    }
+
+    private var crowdedOutHint: String {
+        let names = pin.crowdedOutIn.map { projectNames[$0] ?? "Unknown Project" }.sorted()
+        return "Not sent in \(names.joined(separator: ", ")): their own pins use the budget first."
     }
 
     var body: some View {
@@ -289,6 +304,10 @@ private struct PinRow: View {
                         )
                         .foregroundStyle(Theme.attention)
                         .hoverHint(overBudgetHint)
+                    } else if !pin.crowdedOutIn.isEmpty {
+                        Label("Not sent in some Projects", systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(Theme.attention)
+                            .hoverHint(crowdedOutHint)
                     }
                 }
                 .font(.system(size: Theme.secondary))

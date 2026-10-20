@@ -27,7 +27,8 @@ final class PinnedInstructionModelsTests: XCTestCase {
         func pin(_ id: String, _ project: String) -> PinnedInstruction {
             PinnedInstruction(
                 id: id, projectId: project, text: id, subject: "user", attribute: "a",
-                conversationId: nil, sourceMessageId: nil, createdAt: "", updatedAt: "", delivered: true
+                conversationId: nil, sourceMessageId: nil, createdAt: "", updatedAt: "", delivered: true,
+                crowdedOutIn: []
             )
         }
         let list = PinnedInstructionList(pins: [pin("z", "p1"), pin("a", "p2")], budgetChars: 100)
@@ -43,11 +44,13 @@ final class PinnedInstructionModelsTests: XCTestCase {
 
     /// `Fixtures/pinned_instructions_budget.json` is the global list written by the server E2E
     /// `pinned_delivery::pins_reach_main_and_briefs_within_their_scope` once a newer pin used
-    /// the budget the older one needed.
+    /// the budget the older one needed, and each Project's own pin left the newer one out of its
+    /// briefs.
     func testPinsLeftOutOfTheBudgetAreMarked() throws {
         let list = try fixture("pinned_instructions_budget")
 
         XCTAssertEqual(list.budgetChars, 90)
         XCTAssertEqual(list.pins.filter { !$0.delivered }.map(\.text), ["Answer in Vietnamese."])
+        XCTAssertEqual(list.pins.map(\.crowdedOutIn.count), [0, 2])
     }
 }

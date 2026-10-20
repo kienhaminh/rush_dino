@@ -14,8 +14,10 @@ public struct PinnedInstruction: Codable, Identifiable, Hashable, Sendable {
     public let createdAt: String
     public let updatedAt: String
     /// Whether it fits the delivery budget of its own scope: Main's for a global pin, its
-    /// Project's for a Project pin. A global pin can still be left out of a Project's briefs.
+    /// Project's for a Project pin.
     public let delivered: Bool
+    /// For a global pin, the ids of the Projects whose own pins leave it out of their briefs.
+    public let crowdedOutIn: [String]
 }
 
 /// Pins of one scope, as the Learning page lists them.
