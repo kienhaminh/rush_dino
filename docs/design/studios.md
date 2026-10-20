@@ -15,7 +15,7 @@ agent sửa code thành revision mới.
 
 - **Store**: [`crates/agent/src/studios`](../../crates/agent/src/studios). Mỗi
   revision là một thư mục `studios/<id>/revisions/<n>/` trong RushDino home, bảng
-  `studios` và `studio_revisions` (xem [schema](../schema.md)). Publish lấy file
+  `studios` và `studio_revisions` (xem [schema](../schema/studios.md)). Publish lấy file
   của revision mới nhất rồi đè/xoá theo yêu cầu, kiểm tra manifest và giới hạn
   (200 file, 1 MiB mỗi file, 4 MiB mỗi bundle), rồi ghi revision mới trong một
   transaction `BEGIN IMMEDIATE`.
