@@ -21,11 +21,26 @@ INSPECT = ROOT / "scripts" / "sanity" / "inspect.sh"
 MIGRATIONS = ROOT / "crates" / "common" / "migrations"
 
 # Logs each build's wrapper; fails as $CARGO_FAILS says while no wrapper is forced off.
-# A --message-format=json build prints $ARTIFACT as the one artifact the workspace uses.
-CARGO = """if [[ " $* " == *" --message-format=json "* ]]; then
+# A --message-format=json build prints $ARTIFACT as the one artifact the workspace uses,
+# after $FILLER_LINES unrelated messages; with $HOLD_LOCK set it leaves a process holding
+# the build lock, as a build started just after it would. `metadata` lists the workspace
+# crates `used` and `gone`.
+CARGO = """if [[ "$1" == metadata ]]; then
+  [[ -n "$METADATA_FAIL" ]] && exit 101
+  echo '{"packages":[{"name":"used","targets":[{"name":"used","kind":["lib"]}]},{"name":"gone","targets":[{"name":"gone","kind":["lib"]}]}]}'
+  exit 0
+fi
+if [[ " $* " == *" --message-format=json "* ]]; then
   echo "artifacts wrapper=${RUSTC_WRAPPER-unset}" >> "$LOG"
   [[ -n "$ARTIFACTS_FAIL" ]] && exit 101
+  for ((i = 0; i < ${FILLER_LINES:-0}; i++)); do
+    printf '{"reason":"build-script-executed","padding":"%0500d"}\\n' "$i"
+  done
   printf '{"reason":"compiler-artifact","filenames":["%s"]}\\n{"reason":"build-finished"}\\n' "$ARTIFACT"
+  if [[ -n "$HOLD_LOCK" ]]; then
+    perl -MFcntl=:flock -e 'open(my $f, ">>", $ARGV[0]) or die; flock($f, LOCK_EX) or die; open(my $r, ">", $ARGV[1]); close $r; sleep 5' target/debug/.cargo-lock "$HOLD_LOCK" &
+    while [[ ! -e "$HOLD_LOCK" ]]; do sleep 0.05; done
+  fi
   exit 0
 fi
 echo "build wrapper=${RUSTC_WRAPPER-unset}" >> "$LOG"
@@ -62,6 +77,8 @@ class DevBuildCase(unittest.TestCase):
             "LOG": str(self.log),
             "CARGO_FAILS": "",
             "ARTIFACTS_FAIL": "",
+            "METADATA_FAIL": "",
+            "HOLD_LOCK": "",
             "ARTIFACT": str(self.dir / "target/debug/deps" / f"libused-{USED}.rlib"),
             **env,
         }
@@ -120,6 +137,7 @@ class DevBuildPrunesStaleDeps(DevBuildCase):
             "old unused object": self.dep(f"gone-{UNUSED}.gone.abc-cgu.0.rcgu.o", OLD),
             "recent unused": self.dep(f"libnew-{'c' * 16}.rlib", 2 * 86400),
             "old without a hash": self.dep("README", OLD),
+            "old third-party": self.dep(f"libserde-{UNUSED}.rlib", OLD),
         }
         self.dsym = self.deps / f"gone-{UNUSED}.dSYM"
         (self.dsym / "Contents").mkdir(parents=True)
@@ -140,7 +158,7 @@ class DevBuildPrunesStaleDeps(DevBuildCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
             self.remaining(),
-            {"old used", "old used object", "recent unused", "old without a hash"},
+            {"old used", "old used object", "recent unused", "old without a hash", "old third-party"},
         )
         self.assertFalse(self.dsym.exists())
         self.assertEqual(log[-1], "artifacts wrapper=unset")
@@ -164,6 +182,29 @@ class DevBuildPrunesStaleDeps(DevBuildCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.remaining(), set(self.files))
         self.assertNotIn("artifacts wrapper=unset", log)
+
+    def test_reads_an_artifact_list_larger_than_the_environment_allows(self):
+        result, _ = self.run_build(FILLER_LINES="3000")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("old unused", self.remaining())
+
+    def test_keeps_everything_when_listing_workspace_crates_fails(self):
+        result, _ = self.run_build(METADATA_FAIL="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.remaining(), set(self.files))
+        self.assertIn("prune-target", result.stderr)
+
+    def test_deletes_nothing_when_a_build_takes_the_lock_after_listing(self):
+        result, _ = self.run_build(HOLD_LOCK=str(self.dir / "held"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.remaining(), set(self.files))
+        self.assertIn("skipping stale pruning", result.stderr)
+
+    def test_rejects_a_prune_age_that_is_not_a_number(self):
+        result, _ = self.run_build(PRUNE_STALE_DAYS="three")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.remaining(), set(self.files))
+        self.assertIn("PRUNE_STALE_DAYS", result.stderr)
 
     def test_prune_days_zero_turns_pruning_off(self):
         result, log = self.run_build(PRUNE_STALE_DAYS="0")
