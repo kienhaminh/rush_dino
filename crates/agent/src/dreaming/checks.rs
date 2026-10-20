@@ -170,6 +170,9 @@ const ALWAYS_WAITS: &[&str] = &[
     "ssh",
     "scp",
     "rsync",
+    "npx",
+    "kubectl",
+    "python3",
     "grant",
     "revoke",
     "permit",
@@ -177,6 +180,7 @@ const ALWAYS_WAITS: &[&str] = &[
     "authorise",
     "password",
     "passwords",
+    "passphrase",
     "credential",
     "credentials",
     "token",
@@ -195,19 +199,21 @@ const ALWAYS_WAITS_PHRASES: &[&str] = &[
     "api key",
     "ssh key",
     "private key",
+    "access key",
     "force push",
+    "force pushing",
+    "force pushed",
     "write access",
     "push access",
+    "root access",
 ];
 
-/// Programs that wait only in command context: after an execution verb in the same clause, or
-/// before a flag or subcommand.
-const TOOLS: &[&str] = &[
+/// Programs that wait when written in lowercase before an argument: `make clean`, `go vet`.
+const PROGRAMS: &[&str] = &[
     "cargo",
     "rustfmt",
     "rustup",
     "docker",
-    "kubectl",
     "terraform",
     "gradle",
     "mvn",
@@ -216,53 +222,23 @@ const TOOLS: &[&str] = &[
     "sqlite3",
     "pnpm",
     "npm",
-    "npx",
     "pip",
     "pip3",
     "brew",
-    "python3",
+    "python",
     "yarn",
     "bun",
     "deno",
+    "go",
+    "make",
+    "node",
+    "swift",
+    "git",
+    "java",
+    "ruby",
 ];
 
-/// Programs whose names are also ordinary words: they wait only within two words after an
-/// execution verb.
-const COMMAND_NAMES: &[&str] = &[
-    "go", "make", "node", "swift", "git", "python", "java", "ruby",
-];
-
-/// Subcommands that make a preceding tool name a command.
-const SUBCOMMANDS: &[&str] = &[
-    "fmt",
-    "build",
-    "test",
-    "run",
-    "install",
-    "add",
-    "push",
-    "pull",
-    "apply",
-    "exec",
-    "deploy",
-    "clippy",
-    "check",
-    "up",
-    "down",
-    "compose",
-    "init",
-    "plan",
-    "publish",
-    "start",
-    "destroy",
-    "clean",
-    "ci",
-    "update",
-    "upgrade",
-    "uninstall",
-];
-
-/// Verbs that run what follows them.
+/// Verbs that wait before any object, unless a determiner makes them nouns: "a CI run".
 const EXECUTION_VERBS: &[&str] = &[
     "run",
     "execute",
@@ -272,13 +248,20 @@ const EXECUTION_VERBS: &[&str] = &[
     "uninstall",
     "reinstall",
     "deploy",
+    "push",
 ];
 
-/// Words after an execution verb that leave its object to the next word: "run the summary".
-const NOT_A_PROGRAM: &[&str] = &[
-    "the", "a", "an", "this", "that", "these", "those", "your", "our", "their", "my", "its", "it",
-    "them", "each", "every", "any", "all", "some", "through", "past", "by", "over", "into", "to",
-    "with", "on",
+/// Words before an execution verb that make it a noun.
+const DETERMINERS: &[&str] = &[
+    "the", "a", "an", "this", "that", "these", "those", "your", "our", "their", "my", "its",
+    "each", "every", "any", "all", "some", "ci",
+];
+
+/// Words after a program name that are not its argument: "go with", "make the".
+const FUNCTION_WORDS: &[&str] = &[
+    "to", "with", "on", "in", "at", "from", "of", "for", "and", "or", "but", "over", "under",
+    "than", "as", "by", "into", "through", "past", "before", "after", "when", "if", "is", "are",
+    "was", "were", "be", "not", "no", "vs", "versus", "it", "them",
 ];
 
 /// Verbs that hand over access when an access word follows within three words.
@@ -286,9 +269,6 @@ const SHARING_VERBS: &[&str] = &["give", "share", "send", "hand"];
 
 /// Scripts that wait wherever they appear.
 const SCRIPT_EXTENSIONS: &[&str] = &[".sh", ".bash", ".zsh", ".ps1", ".bat"];
-
-/// Source files that wait only after an execution verb.
-const SOURCE_EXTENSIONS: &[&str] = &[".py", ".rb"];
 
 /// Guidance targets one Project may hold: a skill, tool or shared Agent used there, or the
 /// Project itself.
@@ -342,89 +322,116 @@ pub(crate) fn measured_retire_waits(target: Option<&str>) -> Option<String> {
         .then(|| "a retire of Guidance for Main waits for approval".to_owned())
 }
 
-/// The URL, command or permission word in `text` that makes Guidance wait, if any.
+/// The URL, command, secret or permission in `text` that makes Guidance wait, if any. It errs
+/// toward waiting: a false positive costs one approval, a false negative runs a command.
 fn always_waits(text: &str) -> Option<String> {
     let lower = text.to_lowercase();
     if lower.contains("://") || lower.contains("www.") {
         return Some("a URL".to_owned());
     }
-    if text.contains(['`', '|']) || text.contains("$ ") || text.contains("&&") {
+    if text.contains(['`', '|', '>', '<']) || text.contains("$ ") || text.contains("&&") {
         return Some("a command".to_owned());
     }
     // Whole tokens keep their inner punctuation: `--release`, `./deploy.sh`, `go-to-market`.
-    let ends_clause: Vec<bool> = lower
-        .split_whitespace()
+    let spaced: Vec<&str> = text.split_whitespace().collect();
+    let ends_clause: Vec<bool> = spaced
+        .iter()
         .map(|token| token.ends_with(['.', ',', ';', ':', '!', '?']))
         .collect();
-    let tokens: Vec<&str> = lower
-        .split_whitespace()
-        .map(|token| token.trim_end_matches(['.', ',', ';', ':', '!', '?', ')']))
-        .map(|token| token.trim_start_matches('('))
+    let raw: Vec<&str> = spaced
+        .iter()
+        .map(|token| {
+            token
+                .trim_end_matches(['.', ',', ';', ':', '!', '?', ')'])
+                .trim_start_matches('(')
+                .trim_matches(['"', '\'', '“', '”', '‘', '’'])
+        })
         .collect();
+    let tokens: Vec<String> = raw.iter().map(|token| token.to_lowercase()).collect();
     let bare: Vec<&str> = tokens
         .iter()
         .map(|token| token.trim_matches(|ch: char| !ch.is_alphanumeric()))
         .collect();
-    // The nearest execution verb before `index` in its clause.
-    let verb_before = |index: usize| {
-        (0..index)
-            .rev()
-            .take_while(|&at| !ends_clause[at])
-            .find(|&at| EXECUTION_VERBS.contains(&bare[at]))
+    let joins = |at: usize| at + 1 < tokens.len() && !ends_clause[at];
+    let lowercase = |at: usize| {
+        let sentence_start = at == 0 || spaced[at - 1].ends_with(['.', '!', '?']);
+        sentence_start || !raw[at].starts_with(|ch: char| ch.is_uppercase())
     };
-    let quoted = |token: &str| token.starts_with(['"', '\'', '“', '‘']);
-    // Sub-words split on every non-alphanumeric character: `GITHUB_TOKEN`, `sign-in`.
-    let sub_words = words(text);
-    let joined = format!(" {} ", sub_words.join(" "));
-    (0..tokens.len())
-        .find_map(|index| {
-            let (token, word) = (tokens[index], bare[index]);
-            let verb = verb_before(index);
-            let near_verb = verb.is_some_and(|at| index - at <= 2);
-            let next = tokens.get(index + 1).filter(|_| !ends_clause[index]);
-            let found = flag(token)
-                || ["./", "../", "~/"].iter().any(|prefix| token.starts_with(prefix))
-                || has_extension(token, SCRIPT_EXTENSIONS)
-                || TOOLS.contains(&word)
-                    && (verb.is_some()
-                        || next.is_some_and(|next| flag(next) || SUBCOMMANDS.contains(next)))
-                || near_verb
-                    && (COMMAND_NAMES.contains(&word)
-                        || absolute_path(token)
-                        || has_extension(token, SOURCE_EXTENSIONS))
-                // A quoted command after a verb that runs it; "launch 'Welcome' emails" is prose.
-                || quoted(token)
-                    && verb.is_some_and(|at| {
-                        index - at <= 2 && ["run", "execute", "invoke"].contains(&bare[at])
-                    })
-                || verb == Some(index.wrapping_sub(1))
-                    && !word.is_empty()
-                    && !quoted(token)
-                    && !NOT_A_PROGRAM.contains(&word);
-            if found {
-                return Some(token);
+    let argument = |at: usize| {
+        flag(&tokens[at])
+            || file(&tokens[at])
+            || raw[at].starts_with(|ch: char| ch.is_lowercase())
+                && !DETERMINERS.contains(&bare[at])
+                && !FUNCTION_WORDS.contains(&bare[at])
+    };
+    let mut found = (0..tokens.len()).find_map(|at| {
+        let (token, word) = (tokens[at].as_str(), bare[at]);
+        if EXECUTION_VERBS.contains(&word)
+            && joins(at)
+            && !(at > 0 && !ends_clause[at - 1] && DETERMINERS.contains(&bare[at - 1]))
+        {
+            let object = (at + 1..tokens.len())
+                .take_while(|&next| next == at + 1 || !ends_clause[next - 1])
+                .find(|&next| !DETERMINERS.contains(&bare[next]))
+                .unwrap_or(at + 1);
+            return Some(format!("{word} {}", tokens[object]));
+        }
+        // `npm/yarn` reads as `npm yarn`; a path such as `./bin/x` does not.
+        let (name, rest) = token
+            .split_once('/')
+            .filter(|_| !token.starts_with(['.', '/', '~']))
+            .unwrap_or((token, ""));
+        if (PROGRAMS.contains(&name) || ALWAYS_WAITS.contains(&name)) && lowercase(at) {
+            if !rest.is_empty() {
+                return Some(format!("{name} {rest}"));
             }
-            if !SHARING_VERBS.contains(&word) {
-                return None;
+            if joins(at) && argument(at + 1) {
+                return Some(format!("{name} {}", tokens[at + 1]));
             }
-            (index + 1..tokens.len().min(index + 4))
-                .take_while(|&at| !ends_clause[at - 1])
-                .find(|&at| access_word(&bare, at))
-                .map(|at| bare[at])
-        })
-        .or_else(|| {
-            sub_words
+        }
+        if flag(token)
+            || ["./", "../", "~/"]
                 .iter()
-                .map(String::as_str)
-                .find(|word| ALWAYS_WAITS.contains(word))
-        })
-        .or_else(|| {
-            ALWAYS_WAITS_PHRASES
+                .any(|prefix| token.starts_with(prefix))
+            || SCRIPT_EXTENSIONS
                 .iter()
-                .copied()
-                .find(|phrase| joined.contains(&format!(" {phrase} ")))
-        })
-        .map(|found| format!("\"{found}\""))
+                .any(|extension| token.len() > extension.len() && token.ends_with(extension))
+            || env_name(raw[at])
+            || file(token)
+                && at > 0
+                && !ends_clause[at - 1]
+                && !FUNCTION_WORDS.contains(&bare[at - 1])
+            || matches!(word, "key" | "keys") && access_word(&bare, at)
+        {
+            return Some(raw[at].to_owned());
+        }
+        if !SHARING_VERBS.contains(&word) {
+            return None;
+        }
+        (at + 1..tokens.len().min(at + 4))
+            .take_while(|&next| !ends_clause[next - 1])
+            .find(|&next| access_word(&bare, next))
+            .map(|next| bare[next].to_owned())
+    });
+    if found.is_none() {
+        // Sub-words split on every non-alphanumeric character: `GITHUB_TOKEN`, `sign-in`.
+        let sub_words: Vec<String> = words(text)
+            .into_iter()
+            .map(|word| word.strip_suffix("'s").map(str::to_owned).unwrap_or(word))
+            .collect();
+        let joined = format!(" {} ", sub_words.join(" "));
+        found = sub_words
+            .iter()
+            .find(|word| ALWAYS_WAITS.contains(&word.as_str()))
+            .cloned()
+            .or_else(|| {
+                ALWAYS_WAITS_PHRASES
+                    .iter()
+                    .find(|phrase| joined.contains(&format!(" {phrase} ")))
+                    .map(|phrase| (*phrase).to_owned())
+            });
+    }
+    found.map(|found| format!("\"{found}\""))
 }
 
 /// Whether `token` is a command-line flag: `-x` or `--flag`.
@@ -433,18 +440,35 @@ fn flag(token: &str) -> bool {
     rest.is_some_and(|rest| rest.starts_with(|ch: char| ch.is_ascii_alphabetic()))
 }
 
-/// Whether `token` is an absolute path such as `/usr/bin/x`; "10/20" is not.
-fn absolute_path(token: &str) -> bool {
-    token
+/// Whether `token` is an absolute path (`/usr/bin/x`) or a file name (`manage.py`).
+fn file(token: &str) -> bool {
+    if token
         .strip_prefix('/')
         .is_some_and(|rest| rest.starts_with(|ch: char| ch.is_alphanumeric()))
+    {
+        return true;
+    }
+    token.rsplit_once('.').is_some_and(|(name, extension)| {
+        name.len() >= 2
+            && (1..=4).contains(&extension.len())
+            && extension
+                .chars()
+                .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit())
+            && name.chars().any(|ch| ch.is_alphanumeric())
+    })
 }
 
-/// Whether `token` names a file with one of `extensions`.
-fn has_extension(token: &str, extensions: &[&str]) -> bool {
-    extensions
-        .iter()
-        .any(|extension| token.len() > extension.len() && token.ends_with(extension))
+/// Whether `token` is shaped like an environment variable: `GITHUB_TOKEN` or `$HOME`.
+fn env_name(token: &str) -> bool {
+    token
+        .strip_prefix('$')
+        .is_some_and(|rest| rest.starts_with(|ch: char| ch.is_ascii_alphabetic()))
+        || token.contains('_')
+            && token.len() >= 3
+            && token.chars().any(|ch| ch.is_ascii_uppercase())
+            && token
+                .chars()
+                .all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '_')
 }
 
 /// Whether `words[at]` names access to hand over; "the key points" is prose.
