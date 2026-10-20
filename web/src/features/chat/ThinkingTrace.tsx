@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AlertCircle, Check } from "lucide-react";
+import { AlertCircle } from "lucide-react";
 import { QuietIcon, type QuietIconName } from "@/components/QuietIcon";
 import { cn } from "@/lib/utils";
 import type { Span, Trace } from "./MessageTrace";
@@ -432,20 +432,15 @@ export function ThinkingTrace({
                 </li>
               );
             })}
-            {!live && (
-              <li className={cn("thinking-step done", failed && "failed")}>
+            {/* Only a failed run ends with a step: the reason it stopped. */}
+            {failed && (
+              <li className="thinking-step done failed">
                 <span className="thinking-node" aria-hidden="true">
-                  {failed ? (
-                    <AlertCircle size={13} />
-                  ) : (
-                    <Check size={13} className="thinking-tick" />
-                  )}
+                  <AlertCircle size={13} />
                 </span>
                 <div className="thinking-body">
                   <span className="thinking-label">
-                    {failed
-                      ? `Stopped: ${root.outputExcerpt?.replace(/^Stopped:\s*/, "") ?? "the request failed"}`
-                      : "Finished thinking"}
+                    {`Stopped: ${root.outputExcerpt?.replace(/^Stopped:\s*/, "") ?? "the request failed"}`}
                   </span>
                 </div>
               </li>

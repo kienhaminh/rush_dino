@@ -110,7 +110,8 @@ test("lists every component group with a jump link and live samples", async () =
       .click(),
   );
   expect(host.querySelector("#ui-kit-chat .thinking-fold.open")).not.toBeNull();
-  expect(host.querySelectorAll("#ui-kit-chat .thinking-step")).toHaveLength(6);
+  expect(host.querySelectorAll("#ui-kit-chat .thinking-step")).toHaveLength(5);
+  expect(host.querySelector("#ui-kit-chat .thinking-step.done")).toBeNull();
   expect(host.querySelectorAll("#ui-kit-chat .answer-source")).toHaveLength(5);
   expect(host.querySelectorAll("#ui-kit-chat .answer-cite")).toHaveLength(4);
   expect(host.querySelector("#ui-kit-chat .answer-cursor")).toBeNull();
