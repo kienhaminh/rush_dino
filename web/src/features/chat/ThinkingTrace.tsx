@@ -45,7 +45,7 @@ function stepsOf(trace: Trace): Step[] {
       const last = steps.at(-1);
       if (last?.icon === "folder") {
         last.sources.push(path);
-        if (running || failed) last.status = span.status;
+        if (last.status !== "error") last.status = span.status;
       } else {
         steps.push({
           id: span.spanId,
@@ -91,6 +91,15 @@ function stepsOf(trace: Trace): Step[] {
       status: span.status,
     });
   }
+  // A run of reads is one step: keep it live in the gap between two reads
+  // so the label and shimmer don't flicker.
+  const last = steps.at(-1);
+  if (
+    last?.icon === "folder" &&
+    last.status === "ok" &&
+    trace.root?.span.status === "running"
+  )
+    last.status = "running";
   for (const step of steps)
     if (step.icon === "folder") {
       const count = step.sources.length;
