@@ -465,7 +465,8 @@ export function ScenarioPage() {
       />
       <p className="scenario-intro">
         The Mac app and the web share the Main conversation; Telegram has its
-        own. Telegram questions, progress messages and parallel sessions are
+        own. A Telegram run that needs a decision asks in the chat, and your
+        next message answers it; progress messages and parallel sessions are
         planned. Components live in the <Link to="/ui-kit">UI kit</Link>.
       </p>
       <div className="scenario-controls">

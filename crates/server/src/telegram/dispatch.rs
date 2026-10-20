@@ -20,6 +20,9 @@ use super::{
 impl TelegramGateway {
     pub(super) async fn process_inbox(self: &Arc<Self>, bot_id: i64) -> Result<()> {
         for update in storage::inbox_to_process(self.pool.as_ref(), bot_id).await? {
+            if update.state == "received" && self.answer_waiting_input(&update).await? {
+                continue;
+            }
             let update_active = self
                 .active_updates
                 .lock()
