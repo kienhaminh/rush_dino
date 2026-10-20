@@ -51,6 +51,19 @@ test("shows the finished conversation on the Mac app, the web and Telegram", asy
     // A wide chat drops the answer box and draws the chart inline.
     expect(surface.querySelectorAll(".streaming-answer.open")).toHaveLength(2);
     expect(surface.querySelectorAll(".answer-chart")).toHaveLength(1);
+    // Each answer shows what its case needs: the test run has no sources,
+    // the research cites three, and only the newest keeps its follow-ups.
+    const [testRun, research] = [
+      ...surface.querySelectorAll(".streaming-answer"),
+    ];
+    expect(testRun!.querySelector(".answer-sources")).toBeNull();
+    expect(research!.querySelectorAll(".answer-source")).toHaveLength(3);
+    expect(surface.querySelectorAll(".answer-follow-ups")).toHaveLength(1);
+    expect(
+      [...surface.querySelectorAll(".thinking-label")].some((label) =>
+        label.textContent?.startsWith("Thought for"),
+      ),
+    ).toBe(false);
   }
   expect(
     [...desktop!.querySelectorAll(".scenario-mac-row")].map(

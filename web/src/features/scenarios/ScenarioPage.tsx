@@ -74,6 +74,7 @@ function MainConversation({
           replay={replay}
           onStop={onStop}
           layout="open"
+          latest={time < webSent}
         />
         <StoryReplay
           story={webStory}
@@ -235,9 +236,6 @@ function TelegramThread({ chat, time }: { chat: TelegramChat; time: number }) {
                   {message.author && <b>{message.author}</b>}
                   {message.text}
                 </p>
-                {message.planned && (
-                  <span className="scenario-planned">Planned</span>
-                )}
                 {message.reaction != null && time >= message.reaction && (
                   <span className="scenario-tg-reaction" aria-label="Reacted">
                     👍
@@ -305,17 +303,9 @@ export function ScenarioPage() {
         subtitle="One conversation with Dino across the Mac app, the web and Telegram, replayed on one clock. All data is sample data."
       />
       <p className="scenario-intro">
-        The Mac app and the web chat read the same Main conversation, so a turn
-        sent from one shows up in the other. On Telegram, Dino also acts as an
-        orchestrator: it splits a bigger job into sessions that run in parallel,
-        keeps you posted, and answers you while they work (planned). Telegram
-        gets its own conversation, a 👍 and “typing…” instead of steps, and
-        plain-text replies. When a Telegram run needs a decision, Dino asks in
-        the chat and your next message tells it what to do, so you never need
-        the computer; that part is planned (today the bot sends a notice and the
-        question waits in the desktop app). The Mac app is drawn with web
-        components, so its frame is an approximation. Components live in the{" "}
-        <Link to="/ui-kit">UI kit</Link>.
+        The Mac app and the web share the Main conversation; Telegram has its
+        own. Telegram questions, progress messages and parallel sessions are
+        planned. Components live in the <Link to="/ui-kit">UI kit</Link>.
       </p>
       <div className="scenario-controls">
         <ScenarioBar scenario={scenario}>

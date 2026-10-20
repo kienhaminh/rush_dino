@@ -1,4 +1,8 @@
-import { storyTimes, thinkingStories } from "./sampleTraces";
+import {
+  storyTimes,
+  thinkingStories,
+  type ThinkingStory,
+} from "./sampleTraces";
 
 // One day with Dino across every place it answers: the Mac app and the web
 // chat share the Main conversation, so each mirrors the other; Telegram gets
@@ -7,8 +11,31 @@ import { storyTimes, thinkingStories } from "./sampleTraces";
 const typingMs = 1400;
 const gapMs = 1200;
 
-export const desktopStory = thinkingStories.answers;
-export const webStory = thinkingStories.researches;
+// Each turn shows what its case needs: a test run reports the result, with
+// no sources or citations; research cites a few sources and charts the
+// numbers it found.
+export const desktopStory: ThinkingStory = {
+  ...thinkingStories.answers,
+  answer: `**All 6 recovery tests pass.** Nothing fails.
+
+One gap: the recovery guide doesn't mention the journal lock that \`recovery::journal_lock\` takes before the replay. Want me to add a line?`,
+  sources: undefined,
+  followUps: undefined,
+};
+const researchSources = thinkingStories.researches.sources;
+export const webStory: ThinkingStory = {
+  ...thinkingStories.researches,
+  answer: `**Turn latency p95 rose from 1.8 s to 2.6 s** after the tokio 1.44 upgrade on Tuesday [1].
+
+- **Cause:** the HTTP client drops idle connections after 30 s, so most turns pay for a new TLS handshake [2].
+- **Fix:** raise \`pool_idle_timeout\` to 90 s in \`http.rs\` [3].`,
+  sources: [researchSources[0]!, researchSources[1]!, researchSources[3]!],
+  followUps: ["Open a pull request with the fix"],
+  chart: {
+    ...thinkingStories.researches.chart,
+    metrics: thinkingStories.researches.chart.metrics.slice(0, 2),
+  },
+};
 
 const desktopTyping = 0;
 export const desktopSent = desktopTyping + typingMs;
@@ -144,8 +171,6 @@ export type TelegramMessage = {
   text: string;
   /** When the bot's 👍 lands on this message. */
   reaction?: number;
-  /** Not built yet: the scenario shows the intended design. */
-  planned?: boolean;
 };
 
 export type TelegramChat = {
@@ -181,7 +206,6 @@ export const telegramChats: { direct: TelegramChat; group: TelegramChat } = {
         at: direct.question,
         from: "dino",
         text: "I've drafted the line. Should I commit it to a new branch, docs/journal-lock, or straight to main?",
-        planned: true,
       },
       {
         id: "tg-2b",
@@ -208,7 +232,6 @@ export const telegramChats: { direct: TelegramChat; group: TelegramChat } = {
         at: orchestrate.plan,
         from: "dino",
         text: "On it. I'm running this as 3 sessions: Tests and Changelog start now, Release notes starts once the changelog is done. I'll keep you posted.",
-        planned: true,
       },
       {
         id: "tg-o3",
@@ -222,14 +245,12 @@ export const telegramChats: { direct: TelegramChat; group: TelegramChat } = {
         at: orchestrate.status,
         from: "dino",
         text: "Changelog is done (14 entries). Tests are about 70% through, and the release notes are being written from the changelog.",
-        planned: true,
       },
       {
         id: "tg-o5",
         at: orchestrate.failure,
         from: "dino",
         text: "411 of 412 tests pass; recovery::journal_lock failed. I've started a session to fix it and will rerun the suite.",
-        planned: true,
       },
       {
         id: "tg-o6",

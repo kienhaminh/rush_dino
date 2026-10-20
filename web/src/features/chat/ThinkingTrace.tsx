@@ -288,10 +288,13 @@ export function ThinkingTrace({
   trace,
   now,
   className,
+  thoughts = true,
 }: {
   trace: Trace;
   now?: number;
   className?: string;
+  /** false drops finished "Thought for …" steps and keeps the actions. */
+  thoughts?: boolean;
 }) {
   // Open while it works, folded once done, unless you toggled it.
   const [toggled, setToggled] = useState<boolean | null>(null);
@@ -305,7 +308,9 @@ export function ThinkingTrace({
   const elapsed = live
     ? clock - Date.parse(root.startedAt)
     : (root.durationMs ?? 0);
-  const steps = stepsOf(trace);
+  const steps = stepsOf(trace).filter(
+    (step) => thoughts || step.tool !== "llm_call" || step.status === "running",
+  );
   const title = live
     ? "Thinking"
     : failed

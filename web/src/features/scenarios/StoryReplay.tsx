@@ -25,6 +25,7 @@ export function StoryReplay({
   replay,
   onStop,
   layout,
+  latest = true,
 }: {
   story: ThinkingStory;
   time: number;
@@ -32,6 +33,8 @@ export function StoryReplay({
   onStop?: () => void;
   /** "open" for a wide chat such as the Mac app or the web. */
   layout?: "card" | "open";
+  /** Only the newest answer in a chat keeps follow-ups and actions. */
+  latest?: boolean;
 }) {
   if (time < 0) return null;
   const times = storyTimes(story);
@@ -47,6 +50,7 @@ export function StoryReplay({
             trace={traceAt(story.spans, time, story.traceId)}
             now={traceStart + time}
             className={layout}
+            thoughts={layout !== "open"}
           />
         </MessageContent>
       </Message>
@@ -70,13 +74,14 @@ export function StoryReplay({
                   : Math.floor((time - times.answerStart) / answerWordMs)
               }
               streaming={!done}
-              elapsedMs={times.end}
+              elapsedMs={layout === "open" ? undefined : times.end}
               followUps={story.followUps}
               onFollowUp={noop}
               onSendAgain={noop}
               onStop={onStop}
               onFeedback={noop}
               layout={layout}
+              actions={latest}
               visual={story.chart && <AnswerVisual chart={story.chart} />}
             />
           </MessageContent>

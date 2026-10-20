@@ -76,6 +76,7 @@ export function StreamingAnswer({
   onFeedback,
   layout = "card",
   visual,
+  actions = true,
 }: {
   answer: string;
   sources: AnswerSource[];
@@ -95,6 +96,8 @@ export function StreamingAnswer({
   layout?: "card" | "open";
   /** A chart or table shown under the text once it is written. */
   visual?: ReactNode;
+  /** Follow-ups, copy and feedback; older turns in a chat leave them out. */
+  actions?: boolean;
 }) {
   const [lit, setLit] = useState<number | null>(null);
   const [innerRef, height] = useGlideHeight();
@@ -223,30 +226,34 @@ export function StreamingAnswer({
       style={{ height }}
     >
       <div ref={innerRef} className="answer-inner">
-        <p className={cn("answer-label", reading && "thinking-shimmer")}>
-          <QuietIcon name="folder" size={13} />
-          {reading
-            ? `Reading ${sources.length} sources`
-            : `${sources.length} sources`}
-        </p>
-        <ol className="answer-sources">
-          {sources.slice(0, sourcesShown).map((source, index) => (
-            <li
-              key={source.title}
-              className={cn("answer-source", lit === index && "lit")}
-              title={source.detail}
-              onMouseEnter={() => setLit(index)}
-              onMouseLeave={() => setLit(null)}
-            >
-              <span className="answer-source-name">
-                <QuietIcon name={source.icon ?? "folder"} size={11} />
-                <span className="answer-source-label">{source.name}</span>
-                <span className="answer-source-index">{index + 1}</span>
-              </span>
-              <span className="answer-source-title">{source.title}</span>
-            </li>
-          ))}
-        </ol>
+        {sources.length > 0 && (
+          <p className={cn("answer-label", reading && "thinking-shimmer")}>
+            <QuietIcon name="folder" size={13} />
+            {reading
+              ? `Reading ${sources.length} sources`
+              : `${sources.length} sources`}
+          </p>
+        )}
+        {sources.length > 0 && (
+          <ol className="answer-sources">
+            {sources.slice(0, sourcesShown).map((source, index) => (
+              <li
+                key={source.title}
+                className={cn("answer-source", lit === index && "lit")}
+                title={source.detail}
+                onMouseEnter={() => setLit(index)}
+                onMouseLeave={() => setLit(null)}
+              >
+                <span className="answer-source-name">
+                  <QuietIcon name={source.icon ?? "folder"} size={11} />
+                  <span className="answer-source-label">{source.name}</span>
+                  <span className="answer-source-index">{index + 1}</span>
+                </span>
+                <span className="answer-source-title">{source.title}</span>
+              </li>
+            ))}
+          </ol>
+        )}
         {!reading && (
           <div className="answer-body" aria-busy={streaming}>
             {blocks.map((block, index) => {
@@ -280,7 +287,7 @@ export function StreamingAnswer({
             </Button>
           </div>
         )}
-        {!streaming && (
+        {!streaming && actions && (
           <>
             {followUps.length > 0 && (
               <div className="answer-follow-ups">
