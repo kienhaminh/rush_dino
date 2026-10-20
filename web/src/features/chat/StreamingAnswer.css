@@ -1,14 +1,19 @@
 .streaming-answer {
-  display: flex;
   width: 100%;
   max-width: 560px;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px 14px;
+  overflow: hidden;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--card);
   box-shadow: 0 1px 2px rgb(15 16 20 / 5%);
+  transition: height 240ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.answer-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
 }
 
 .answer-label {
@@ -109,7 +114,7 @@
 
 .answer-word {
   display: inline-block;
-  animation: answer-word-in 260ms ease-out both;
+  animation: answer-word-in 360ms ease-out both;
 }
 
 .answer-cite-run {
@@ -260,7 +265,7 @@
 @keyframes answer-word-in {
   from {
     opacity: 0;
-    filter: blur(4px);
+    filter: blur(3px);
   }
 }
 
@@ -278,6 +283,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .streaming-answer {
+    transition: none;
+  }
   .answer-source,
   .answer-word,
   .answer-cite,

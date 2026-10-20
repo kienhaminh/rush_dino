@@ -780,10 +780,10 @@ function useScenario(end: number) {
   const [run, setRun] = useState(0);
   useEffect(() => {
     if (!playing) return;
-    // Advance by wall-clock time so throttled timers keep the right pace.
+    // Advance once per frame by the time that passed, so the replay keeps
+    // an even pace and never steps ahead of what the screen can show.
     let last = performance.now();
-    const timer = window.setInterval(() => {
-      const now = performance.now();
+    let frame = requestAnimationFrame(function tick(now) {
       const step = (now - last) * Number(speed);
       last = now;
       setTime((current) => {
@@ -791,8 +791,9 @@ function useScenario(end: number) {
         if (next >= end) setPlaying(false);
         return next;
       });
-    }, 50);
-    return () => window.clearInterval(timer);
+      frame = requestAnimationFrame(tick);
+    });
+    return () => cancelAnimationFrame(frame);
   }, [playing, speed, end]);
   const restart = () => {
     setTime(0);
