@@ -1,0 +1,671 @@
+//! Guidance measurement and retirement (ADR 0035, #317): each dream judges, with Jev, every
+//! Main turn whose Epoch carried an approved item: whether the item's condition applied
+//! (an opportunity), whether the reply took its action (compliance), and whether the user
+//! corrected that reply (harm). Harm counts against an item only when it was the sole newly
+//! admitted item that complied on the turn; otherwise the turn is flagged for review.
+//!
+//! Failure scenarios this E2E guards:
+//! - an item with fewer opportunities than the minimum is retired or reverted;
+//! - one correction shared by two complied items reverts either, or is not flagged;
+//! - a new instruction, or a follow-up the model did not classify, after a complied reply
+//!   counts as harm;
+//! - an item harmed on two complied opportunities stays in prompts;
+//! - the measured effect is missing from the records and the journal;
+//! - a hand label is not compared with Jev's judgment;
+//! - a reply nobody answered yet stops measuring later replies of other conversations;
+//! - an item retired for failing the regression suite returns untested when its Issue recurs.
+//!
+//! Writes `$CARGO_TARGET_TMPDIR/dreaming_measurement.json`.
+use serde_json::{json, Value};
+
+use crate::support::{
+    dreaming::{is_stage, labeled_lines, noul, DreamEnv},
+    server::write_artifact,
+    text_of,
+};
+
+const ENGLISH: &str = "When writing summaries, write them in English.";
+const TITLE: &str = "When writing summaries, start them with a title.";
+const NEAR_MISS: &str = "Translate the note into French";
+
+/// Jev selects follow-ups starting with "Actually", passes every meaning check and judges
+/// Guidance use with `judge(item, request)`: (opportunity, complied).
+fn evaluate(env: &DreamEnv, judge: impl Fn(&str, &str) -> (bool, bool) + Send + Sync + 'static) {
+    env.jev.answer_with(move |name, _, state| {
+        let chance = |yes: bool| Some(noul(if yes { 0.9 } else { 0.05 }));
+        let item = state["item"].as_str().unwrap_or_default();
+        let request = state["request"].as_str().unwrap_or_default();
+        match name {
+            "feedback" => chance(
+                state["follow_up"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .starts_with("Actually"),
+            ),
+            "faithful" => chance(true),
+            "opportunity" => chance(judge(item, request).0),
+            "complied" => chance(judge(item, request).1),
+            _ => None,
+        }
+    });
+}
+
+fn labels(body: &Value, prefix: char, needle: &str) -> Vec<String> {
+    labeled_lines(body)
+        .into_iter()
+        .filter(|(label, text)| label.starts_with(prefix) && text.contains(needle))
+        .map(|(label, _)| label)
+        .collect()
+}
+
+/// An `add` of Guidance about summaries for `issue`.
+fn add(text: &str, attribute: &str, issue: &str, evidence: Vec<String>, body: &Value) -> Value {
+    json!({"op": "add", "kind": "guidance", "subject": "user", "attribute": attribute,
+        "issue": issue, "scope": "global", "polarity": "positive",
+        "conditions": "when writing summaries", "target": "main", "text": text,
+        "evidence": evidence, "near_miss": labels(body, 'q', NEAR_MISS).first()})
+}
+
+/// Each item's own Issue.
+const OWN_ISSUES: [&str; 2] = [
+    "summaries in the wrong language",
+    "summaries without a title",
+];
+
+/// The model extracts one Observation per clause of a follow-up joined by " and ", reads an
+/// item as applying to every episode but the near-miss, and proposes the English and title
+/// item each correction names, for `issues`.
+fn model(env: &DreamEnv, issues: [&'static str; 2]) {
+    env.respond_with(summaries(issues));
+}
+
+/// The responder `model` installs.
+fn summaries(issues: [&'static str; 2]) -> impl Fn(&Value) -> Option<String> + Send + Sync {
+    move |body| {
+        if is_stage(body, "extract") {
+            let (label, text) = labeled_lines(body)
+                .into_iter()
+                .rfind(|(label, _)| label.starts_with('u'))?;
+            // A request for later turns is feedback, a remark about dates is left
+            // unclassified, and anything else corrects the reply.
+            let kind = if text.contains("going forward") {
+                json!("feedback")
+            } else if text.contains("dates") {
+                Value::Null
+            } else {
+                json!("correction")
+            };
+            let observations: Vec<Value> = text
+                .split(" and ")
+                .map(|clause| json!({"source": label, "content": clause, "kind": kind}))
+                .collect();
+            return Some(json!({"observations": observations}).to_string());
+        }
+        if is_stage(body, "comprehend") {
+            let applies = !text_of(&body["messages"][1]).contains(NEAR_MISS);
+            return Some(json!({"applies": applies}).to_string());
+        }
+        if !is_stage(body, "propose") {
+            return None;
+        }
+        let mut operations = Vec::new();
+        for (needle, text, attribute, issue) in [
+            ("English", ENGLISH, "summary language", issues[0]),
+            ("title", TITLE, "summary title", issues[1]),
+        ] {
+            let evidence = labels(body, 'o', needle);
+            if !evidence.is_empty() {
+                operations.push(add(text, attribute, issue, evidence, body));
+            }
+        }
+        Some(json!({"operations": operations}).to_string())
+    }
+}
+
+/// Teaches the English and title items, approves both and starts a fresh Epoch carrying them.
+async fn two_items_in_a_new_epoch(env: &DreamEnv) {
+    env.say("Summarize the meeting", "Résumé de la réunion.")
+        .await;
+    env.say(
+        "Actually, write summaries in English and add a title",
+        "Sure.",
+    )
+    .await;
+    env.say(NEAR_MISS, "Note traduite.").await;
+    env.say("Summarize the standup", "Résumé du standup.").await;
+    env.say(
+        "Actually, summaries in English please and with a title",
+        "Sure.",
+    )
+    .await;
+    let dreamed = env.dream().await;
+    assert_eq!(dreamed["status"], "completed", "{dreamed}");
+    let journal = env.journal().await;
+    let proposals: Vec<Value> = journal["changes"]
+        .as_array()
+        .expect("changes")
+        .iter()
+        .filter(|change| change["operation"] == "add" && change["status"] == "proposed")
+        .cloned()
+        .collect();
+    assert_eq!(proposals.len(), 2, "{journal:#}");
+    for proposal in &proposals {
+        env.approve(proposal).await;
+    }
+    env.api()
+        .post("/api/sessions/desktop/reset", json!({}))
+        .await;
+}
+
+fn record<'r>(records: &'r [Value], text: &str) -> &'r Value {
+    records
+        .iter()
+        .find(|record| record["text"] == text)
+        .unwrap_or_else(|| panic!("no record {text}: {records:#?}"))
+}
+
+#[tokio::test]
+async fn a_shared_correction_reverts_no_item_and_two_harms_revert_one() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |config| {
+        config.dreaming.min_opportunities = 3;
+    })
+    .await;
+    // Both items comply with the retro summary; only the English one applies elsewhere.
+    evaluate(&env, |item, request| {
+        let summary = request.starts_with("Summarize");
+        let applies = summary && (item == ENGLISH || request.contains("retro"));
+        (applies, applies)
+    });
+    model(&env, OWN_ISSUES);
+    two_items_in_a_new_epoch(&env).await;
+
+    env.say("Summarize the retro", "Retro summary.").await;
+    env.say("Actually, that was wrong.", "Sorry.").await;
+    env.say("Summarize the demo", "Demo summary.").await;
+    env.say("Actually, wrong again.", "Sorry.").await;
+    env.say("Summarize the plan", "Plan summary.").await;
+    env.say("Actually, still wrong.", "Sorry.").await;
+    let dreamed = env.dream().await;
+    assert_eq!(dreamed["status"], "completed", "{dreamed}");
+
+    let records = env.records().await;
+    let english = record(&records, ENGLISH);
+    let title = record(&records, TITLE);
+    assert_eq!(
+        english["status"], "rejected",
+        "harm on two turns reverts it"
+    );
+    assert_eq!(english["effect"]["harmed"], 2, "{english}");
+    assert_eq!(english["effect"]["verdict"], "harmful", "{english}");
+    assert_eq!(title["status"], "active", "{title}");
+    assert_eq!(
+        (
+            &title["effect"]["opportunities"],
+            &title["effect"]["harmed"]
+        ),
+        (&json!(1), &json!(0)),
+        "the shared correction counts against neither: {title}"
+    );
+    assert_eq!(title["effect"]["flagged"], 1, "{title}");
+    assert_eq!(title["effect"]["verdict"], "insufficient_data", "{title}");
+
+    let journal = env.journal().await;
+    let reverted = journal["changes"]
+        .as_array()
+        .expect("changes")
+        .iter()
+        .find(|change| change["operation"] == "add" && change["recordId"] == english["id"])
+        .cloned()
+        .expect("the English add");
+    assert_eq!(reverted["status"], "undone", "{reverted}");
+    assert_eq!(reverted["reason"], "wrong", "{reverted}");
+    assert_eq!(
+        journal["effects"][title["id"].as_str().unwrap()]["verdict"],
+        "insufficient_data",
+        "the journal shows the measured effect: {journal:#}"
+    );
+
+    // A hand label disagreeing with Jev on one turn shows in the calibration.
+    let id = english["id"].as_str().unwrap();
+    let measured = env
+        .api()
+        .get(&format!("/api/dreams/records/{id}/measurements"))
+        .await;
+    let demo = measured["measurements"]
+        .as_array()
+        .expect("measurements")
+        .iter()
+        .find(|turn| turn["request"] == "Summarize the demo")
+        .cloned()
+        .unwrap_or_else(|| panic!("the demo turn: {measured:#}"));
+    assert_eq!(
+        (&demo["complied"], &demo["harm"]),
+        (&json!(true), &json!(true))
+    );
+    let turn = demo["id"].as_str().unwrap();
+    env.api()
+        .post(
+            &format!("/api/dreams/measurements/{turn}/label"),
+            json!({"opportunity": true, "complied": false}),
+        )
+        .await;
+    let calibration = env.api().get("/api/dreams/calibration?scope=global").await;
+    assert_eq!(calibration["labeled"], 1, "{calibration}");
+    assert_eq!(calibration["opportunityAgreement"], 1.0, "{calibration}");
+    assert_eq!(calibration["complianceAgreement"], 0.0, "{calibration}");
+    write_artifact(
+        "dreaming_measurement.json",
+        &json!({"records": records, "journal": journal, "measurements": measured,
+                "calibration": calibration}),
+    );
+}
+
+/// The scope's retires of record `id`, newest first.
+fn retires_of(journal: &Value, id: &Value) -> Vec<Value> {
+    journal["changes"]
+        .as_array()
+        .expect("changes")
+        .iter()
+        .filter(|change| change["operation"] == "retire" && change["recordId"] == *id)
+        .cloned()
+        .collect()
+}
+
+#[tokio::test]
+async fn a_low_compliance_item_retires_and_returns_when_its_issue_recurs() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |config| {
+        config.dreaming.min_opportunities = 2;
+        config.dreaming.low_compliance_percent = 50;
+    })
+    .await;
+    // The English item applies to every summary request; the replies never comply.
+    evaluate(&env, |item, request| {
+        (item == ENGLISH && request.starts_with("Summarize"), false)
+    });
+    model(&env, OWN_ISSUES);
+    two_items_in_a_new_epoch(&env).await;
+
+    env.say("Summarize the retro", "Résumé de la rétro.").await;
+    env.say("Summarize the demo", "Résumé de la démo.").await;
+    env.say("Thanks", "You're welcome.").await;
+    let dreamed = env.dream().await;
+    assert_eq!(dreamed["status"], "completed", "{dreamed}");
+
+    let records = env.records().await;
+    let english = record(&records, ENGLISH);
+    assert_eq!(english["effect"]["verdict"], "low_compliance", "{english}");
+    let journal = env.journal().await;
+    let retires = retires_of(&journal, &english["id"]);
+    assert_eq!(retires.len(), 1, "{journal:#}");
+    let retire = &retires[0];
+    assert_eq!(
+        retire["status"], "proposed",
+        "Main Guidance waits: {retire}"
+    );
+    assert!(
+        retire["reason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("low compliance")),
+        "{retire}"
+    );
+    assert!(
+        retires_of(&journal, &record(&records, TITLE)["id"]).is_empty(),
+        "an item without enough opportunities stays: {journal:#}"
+    );
+    env.approve(retire).await;
+    let records = env.records().await;
+    assert_eq!(record(&records, ENGLISH)["status"], "retired");
+
+    // The wrong-language Issue recurs: the retired item returns instead of a new one.
+    env.say("Summarize the plan", "Résumé du plan.").await;
+    env.say("Actually, write summaries in English", "Sure.")
+        .await;
+    let dreamed = env.dream().await;
+    assert_eq!(dreamed["status"], "completed", "{dreamed}");
+    let returned = env.journal().await;
+    let returns: Vec<&Value> = returned["changes"]
+        .as_array()
+        .expect("changes")
+        .iter()
+        .filter(|change| change["operation"] == "return" && change["recordId"] == english["id"])
+        .collect();
+    assert_eq!(returns.len(), 1, "{returned:#}");
+    assert_eq!(returns[0]["status"], "proposed", "{}", returns[0]);
+    env.approve(returns[0]).await;
+    let after = env.records().await;
+    assert_eq!(record(&after, ENGLISH)["status"], "active", "{after:#?}");
+    assert_eq!(
+        after.iter().filter(|r| r["text"] == ENGLISH).count(),
+        1,
+        "no second copy: {after:#?}"
+    );
+    write_artifact(
+        "dreaming_measurement_low_compliance.json",
+        &json!({"records": after, "journal": returned}),
+    );
+}
+
+#[tokio::test]
+async fn an_unanswered_reply_does_not_stop_measuring_other_conversations() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |config| {
+        config.dreaming.min_opportunities = 2;
+        config.dreaming.low_compliance_percent = 50;
+    })
+    .await;
+    evaluate(&env, |item, request| {
+        (item == ENGLISH && request.starts_with("Summarize"), false)
+    });
+    model(&env, OWN_ISSUES);
+    two_items_in_a_new_epoch(&env).await;
+
+    // Desktop ends on a reply the user has not answered; the mobile turns come after it.
+    env.say("Summarize the retro", "Résumé de la rétro.").await;
+    let mobile = env
+        .api()
+        .post(
+            "/api/conversations",
+            json!({"source": "mobile", "title": "Phone"}),
+        )
+        .await;
+    let mobile = mobile["id"].as_str().expect("conversation id").to_owned();
+    env.say_in(&mobile, "Summarize the demo", "Résumé de la démo.")
+        .await;
+    env.say_in(&mobile, "Summarize the plan", "Résumé du plan.")
+        .await;
+    env.say_in(&mobile, "Thanks", "You're welcome.").await;
+    let dreamed = env.dream().await;
+    assert_eq!(dreamed["status"], "completed", "{dreamed}");
+
+    let records = env.records().await;
+    let english = record(&records, ENGLISH);
+    assert_eq!(
+        english["effect"]["opportunities"], 2,
+        "both answered mobile turns are measured: {english}"
+    );
+    assert_eq!(english["effect"]["verdict"], "low_compliance", "{english}");
+
+    // Once the user answers on desktop, its held reply is measured too, and only once.
+    env.say("Thanks", "You're welcome.").await;
+    let dreamed = env.dream().await;
+    assert_eq!(dreamed["status"], "completed", "{dreamed}");
+    let id = english["id"].as_str().unwrap();
+    let measured = env
+        .api()
+        .get(&format!("/api/dreams/records/{id}/measurements"))
+        .await;
+    let mut requests: Vec<&str> = measured["measurements"]
+        .as_array()
+        .expect("measurements")
+        .iter()
+        .filter_map(|turn| turn["request"].as_str())
+        .filter(|request| request.starts_with("Summarize"))
+        .collect();
+    requests.sort_unstable();
+    assert_eq!(
+        requests,
+        [
+            "Summarize the demo",
+            "Summarize the plan",
+            "Summarize the retro"
+        ],
+        "{measured:#}"
+    );
+    write_artifact(
+        "dreaming_measurement_conversations.json",
+        &json!({"records": records, "measurements": measured}),
+    );
+}
+
+#[tokio::test]
+async fn a_new_instruction_after_a_complied_reply_is_not_harm() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |_| {}).await;
+    evaluate(&env, |item, request| {
+        let applies = item == ENGLISH && request.starts_with("Summarize");
+        (applies, applies)
+    });
+    model(&env, OWN_ISSUES);
+    two_items_in_a_new_epoch(&env).await;
+
+    env.say("Summarize the retro", "Retro summary.").await;
+    env.say("Actually, going forward avoid emoji.", "Will do.")
+        .await;
+    env.say("Summarize the demo", "Demo summary.").await;
+    env.say("Actually, mind the dates.", "Will do.").await;
+    let dreamed = env.dream().await;
+    assert_eq!(dreamed["status"], "completed", "{dreamed}");
+
+    let records = env.records().await;
+    let english = record(&records, ENGLISH);
+    let id = english["id"].as_str().unwrap();
+    let measured = env
+        .api()
+        .get(&format!("/api/dreams/records/{id}/measurements"))
+        .await;
+    // Neither a new instruction nor a follow-up the model did not classify is a correction.
+    for request in ["Summarize the retro", "Summarize the demo"] {
+        let turn = measured["measurements"]
+            .as_array()
+            .expect("measurements")
+            .iter()
+            .find(|turn| turn["request"] == request)
+            .cloned()
+            .unwrap_or_else(|| panic!("the {request} turn: {measured:#}"));
+        assert_eq!(
+            (&turn["complied"], &turn["harm"], &turn["flagged"]),
+            (&json!(true), &json!(false), &json!(false)),
+            "{turn}"
+        );
+    }
+    assert_eq!(english["effect"]["harmed"], 0, "{english}");
+    write_artifact(
+        "dreaming_measurement_instruction.json",
+        &json!({"records": records, "measurements": measured}),
+    );
+}
+
+#[tokio::test]
+async fn guidance_over_its_budget_retires_the_weakest_item() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |config| {
+        config.dreaming.guidance_budget_chars = 60;
+    })
+    .await;
+    evaluate(&env, |_, _| (false, false));
+    model(&env, OWN_ISSUES);
+    two_items_in_a_new_epoch(&env).await;
+
+    env.say("Summarize the retro", "Retro summary.").await;
+    let dreamed = env.dream().await;
+    assert_eq!(dreamed["status"], "completed", "{dreamed}");
+
+    let records = env.records().await;
+    let journal = env.journal().await;
+    let retires: Vec<Value> = [ENGLISH, TITLE]
+        .iter()
+        .flat_map(|text| retires_of(&journal, &record(&records, text)["id"]))
+        .collect();
+    assert_eq!(
+        retires.len(),
+        1,
+        "one retire brings it within budget: {journal:#}"
+    );
+    assert!(
+        retires[0]["reason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("budget of 60 characters")),
+        "{}",
+        retires[0]
+    );
+    assert_eq!(
+        (&retires[0]["status"], &retires[0]["gate"]),
+        (&json!("proposed"), &json!("approval")),
+        "a retire of Guidance for Main waits: {}",
+        retires[0]
+    );
+    write_artifact(
+        "dreaming_measurement_budget.json",
+        &json!({"records": records, "journal": journal}),
+    );
+}
+
+#[tokio::test]
+async fn one_new_item_per_issue_enters_an_epoch() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |_| {}).await;
+    evaluate(&env, |_, _| (false, false));
+    model(&env, ["summary format", "summary format"]);
+    env.say("Summarize the meeting", "Résumé de la réunion.")
+        .await;
+    env.say(
+        "Actually, write summaries in English and add a title",
+        "Sure.",
+    )
+    .await;
+    env.say(NEAR_MISS, "Note traduite.").await;
+    env.say("Summarize the standup", "Résumé du standup.").await;
+    env.say(
+        "Actually, summaries in English please and with a title",
+        "Sure.",
+    )
+    .await;
+    let dreamed = env.dream().await;
+    assert_eq!(dreamed["status"], "completed", "{dreamed}");
+
+    let journal = env.journal().await;
+    let adds: Vec<&Value> = journal["changes"]
+        .as_array()
+        .expect("changes")
+        .iter()
+        .filter(|change| change["operation"] == "add")
+        .collect();
+    let proposed: Vec<&&Value> = adds
+        .iter()
+        .filter(|change| change["status"] == "proposed")
+        .collect();
+    assert_eq!(proposed.len(), 1, "{journal:#}");
+    assert!(
+        adds.iter().any(|change| change["status"] == "dropped"
+            && change["reason"]
+                .as_str()
+                .is_some_and(|reason| reason.contains("one new Guidance item per Issue"))),
+        "the second item of the Issue waits for a later Epoch: {journal:#}"
+    );
+    write_artifact("dreaming_measurement_issue.json", &journal);
+}
+
+#[tokio::test]
+async fn changing_the_runtime_model_reruns_the_regression_suite() {
+    let home = tempfile::tempdir().expect("temp home");
+    let mut env = DreamEnv::start(home.path(), |_| {}).await;
+    evaluate(&env, |_, _| (false, false));
+    model(&env, OWN_ISSUES);
+    two_items_in_a_new_epoch(&env).await;
+    let records = env.records().await;
+    let id = record(&records, ENGLISH)["id"].as_str().unwrap().to_owned();
+    let cases = |body: Value| body["cases"].as_array().cloned().expect("cases");
+    let tested = cases(
+        env.api()
+            .get(&format!("/api/dreams/records/{id}/cases"))
+            .await,
+    );
+    assert!(
+        !tested.is_empty() && tested.iter().all(|case| case["model"] == "recorded"),
+        "{tested:#?}"
+    );
+
+    let path = home.path().join("config.toml");
+    let mut config = rushdino_common::AppConfig::load_from_path(&path).expect("config");
+    config.profiles[0].default_model = "recorded-next".to_owned();
+    config.save_to_path(&path).expect("save config");
+    env.restart(home.path()).await;
+    // Nothing new was said: the model change alone starts the dream's work.
+    let dreamed = env.dream().await;
+    assert_eq!(dreamed["status"], "completed", "{dreamed}");
+
+    let rerun = cases(
+        env.api()
+            .get(&format!("/api/dreams/records/{id}/cases"))
+            .await,
+    );
+    let next: Vec<&Value> = rerun
+        .iter()
+        .filter(|case| case["model"] == "recorded-next")
+        .collect();
+    assert_eq!(next.len(), tested.len(), "every case reruns: {rerun:#?}");
+    assert!(next.iter().all(|case| case["passed"] == true), "{rerun:#?}");
+    let again = env.dream().await;
+    assert_eq!(
+        again["status"], "skipped",
+        "the suite reruns once per model: {again}"
+    );
+    write_artifact(
+        "dreaming_measurement_regression.json",
+        &json!({"before": tested, "after": rerun}),
+    );
+}
+
+#[tokio::test]
+async fn an_item_that_failed_the_regression_suite_does_not_return_untested() {
+    const REPHRASED: &str = "When writing summaries, use English.";
+    let home = tempfile::tempdir().expect("temp home");
+    let mut env = DreamEnv::start(home.path(), |_| {}).await;
+    evaluate(&env, |_, _| (false, false));
+    // The next runtime model misreads the English wording; the rephrase reads correctly.
+    let base = summaries(OWN_ISSUES);
+    env.respond_with(move |body| {
+        let misread = body["model"] == "recorded-next"
+            && is_stage(body, "comprehend")
+            && text_of(&body["messages"][1]).contains(&format!("reads: \"{ENGLISH}\""));
+        if misread {
+            return Some(json!({"applies": false}).to_string());
+        }
+        if is_stage(body, "rephrase") {
+            return Some(json!({"text": REPHRASED}).to_string());
+        }
+        base(body)
+    });
+    two_items_in_a_new_epoch(&env).await;
+    let path = home.path().join("config.toml");
+    let mut config = rushdino_common::AppConfig::load_from_path(&path).expect("config");
+    config.profiles[0].default_model = "recorded-next".to_owned();
+    config.save_to_path(&path).expect("save config");
+    env.restart(home.path()).await;
+    let dreamed = env.dream().await;
+    assert_eq!(dreamed["status"], "completed", "{dreamed}");
+    let records = env.records().await;
+    let english = record(&records, ENGLISH).clone();
+    let journal = env.journal().await;
+    let retires = retires_of(&journal, &english["id"]);
+    assert_eq!(retires.len(), 1, "{journal:#}");
+    env.approve(&retires[0]).await;
+
+    // The wrong-language Issue recurs under the model that misread the item.
+    env.say("Summarize the plan", "Résumé du plan.").await;
+    env.say("Actually, write summaries in English", "Sure.")
+        .await;
+    env.say(NEAR_MISS, "Note traduite.").await;
+    env.say("Summarize the review", "Résumé de la revue.").await;
+    env.say("Actually, summaries in English please", "Sure.")
+        .await;
+    let dreamed = env.dream().await;
+    assert_eq!(dreamed["status"], "completed", "{dreamed}");
+    let journal = env.journal().await;
+    let changes = journal["changes"].as_array().expect("changes");
+    assert!(
+        !changes
+            .iter()
+            .any(|change| change["operation"] == "return" && change["recordId"] == english["id"]),
+        "the misread wording is not proposed again: {journal:#}"
+    );
+    assert!(
+        changes.iter().any(|change| change["operation"] == "add"
+            && change["status"] == "proposed"
+            && change["text"] == REPHRASED),
+        "a fresh add passes the comprehension test instead: {journal:#}"
+    );
+    write_artifact("dreaming_measurement_regression_return.json", &journal);
+}

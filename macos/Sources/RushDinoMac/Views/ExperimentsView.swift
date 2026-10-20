@@ -57,7 +57,7 @@ struct ExperimentsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     header(view)
-                    LabSectionHeading(title: "Variants", detail: "\(view.activeVariants.count)")
+                    LabSectionHeading(title: "Variants", detail: "\(view.activeVariants.count)", compact: true)
                     VariantsSection(store: store, view: view) { editing = EditingDraft(draft: $0) }
                     RunPanel(store: store)
                     ExperimentResultsView(store: store, results: model.results)
@@ -136,8 +136,9 @@ struct ExperimentsView: View {
                     Label("Add variant", systemImage: "plus")
                 }
                 .buttonStyle(.labSoft)
-                Button("Archive experiment") { archiving = true }
-                    .buttonStyle(.labLinkDestructive)
+                LabMoreMenu(hint: "Experiment actions") {
+                    Button("Archive Experiment…", role: .destructive) { archiving = true }
+                }
             }
             .fixedSize()
             .layoutPriority(2)
@@ -249,6 +250,7 @@ private struct VariantsSection: View {
     let store: AppStore
     let view: ExperimentView
     let edit: (VariantDraft) -> Void
+    @State private var showsTokens = false
 
     private var columns: [GridItem] {
         Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: max(1, min(view.activeVariants.count, 3)))
@@ -265,52 +267,73 @@ private struct VariantsSection: View {
                 Text("Add at least two Variants to compare.")
                     .font(.system(size: Theme.secondary))
                     .foregroundStyle(Theme.textSubtle)
+            } else {
+                LabDisclosure(title: "Prompt tokens", isOpen: $showsTokens)
             }
         }
     }
 
     private func card(_ variant: VariantView) -> some View {
-        let spec = variant.spec
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Text(variant.name)
-                    .font(.system(size: Theme.secondary, weight: .semibold))
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                if variant.usedAt != nil { LabTag(text: "used") }
-            }
-            Text("\(spec.model.model) · \(spec.skills.count) \(spec.skills.count == 1 ? "skill" : "skills") · \(spec.tools.count) \(spec.tools.count == 1 ? "tool" : "tools")")
-                .font(.system(size: 11.5))
-                .foregroundStyle(Theme.textSubtle)
-                .lineLimit(1)
-            Text("\(variant.tokens.total.formatted()) static prompt tokens")
-                .font(.system(size: 12))
-                .monospacedDigit()
-                .foregroundStyle(Theme.textMuted)
-                .padding(.top, 8)
-            HStack(spacing: 6) {
-                if let delta = store.experiments.saved[variant.id]?.deltaFromDefault {
-                    Text("\(TokenDelta.signed(delta.total)) vs live default")
-                        .font(.system(size: 11.5))
-                        .monospacedDigit()
-                        .foregroundStyle(delta.total > 0 ? Theme.attention : delta.total < 0 ? Theme.success : Theme.textSubtle)
+        VariantCard(store: store, variant: variant, showsTokens: showsTokens, edit: edit)
+    }
+}
+
+/// A Variant at a glance: its name and model. Configuration and prompt size live in the editor.
+private struct VariantCard: View {
+    let store: AppStore
+    let variant: VariantView
+    let showsTokens: Bool
+    let edit: (VariantDraft) -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Button { edit(VariantDraft(editing: variant)) } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(variant.name)
+                        .font(.system(size: Theme.secondary, weight: .semibold))
                         .lineLimit(1)
+                    Text(variant.spec.model.model)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Theme.textSubtle)
+                        .lineLimit(1)
+                    if showsTokens { tokens.padding(.top, 4) }
                 }
-                Spacer(minLength: 0)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .hoverHint(variant.usedAt == nil ? "Edit" : "Used: opens a copy")
+            LabMoreMenu(hint: "Variant actions") {
                 Button(variant.usedAt == nil ? "Edit" : "Copy") { edit(VariantDraft(editing: variant)) }
-                    .buttonStyle(.labLink)
-                Button("Archive") {
+                Button("Archive", role: .destructive) {
                     Task { if let api = store.api { await store.experiments.archiveVariant(variant.id, api: api) } }
                 }
-                .buttonStyle(.labLinkDestructive)
             }
             .controlSize(.small)
-            .padding(.top, 1)
-            .padding(.trailing, -6)
+            .opacity(hovering ? 1 : 0.55)
         }
-        .padding(EdgeInsets(top: 11, leading: 14, bottom: 6, trailing: 12))
+        .padding(EdgeInsets(top: 9, leading: 12, bottom: 9, trailing: 6))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.Radius.lg))
+        .background(hovering ? Theme.selection : Theme.fill, in: RoundedRectangle(cornerRadius: Theme.Radius.lg))
+        .onHover { hovering = $0 }
+    }
+
+    private var tokens: some View {
+        let spec = variant.spec
+        return VStack(alignment: .leading, spacing: 1) {
+            Text("\(variant.tokens.total.formatted()) static prompt tokens")
+                .foregroundStyle(Theme.textMuted)
+            if let delta = store.experiments.saved[variant.id]?.deltaFromDefault {
+                Text("\(TokenDelta.signed(delta.total)) vs live default")
+                    .foregroundStyle(delta.total > 0 ? Theme.attention : delta.total < 0 ? Theme.success : Theme.textSubtle)
+            }
+            Text("\(spec.skills.count) \(spec.skills.count == 1 ? "skill" : "skills"), \(spec.tools.count) \(spec.tools.count == 1 ? "tool" : "tools")")
+                .foregroundStyle(Theme.textSubtle)
+        }
+        .font(.system(size: 11.5))
+        .monospacedDigit()
+        .lineLimit(1)
     }
 }
 
@@ -327,6 +350,7 @@ private struct RunPanel: View {
     @State private var projectID: String?
     @State private var repeats = 2
     @State private var pastTurns: [String] = []
+    @State private var showsOptions = false
     @FocusState private var focused: Bool
 
     private var model: Experiments { store.experiments }
@@ -339,7 +363,7 @@ private struct RunPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            LabSectionHeading(title: "Run an input", trailing: caption)
+            LabSectionHeading(title: "Run an input")
             VStack(alignment: .leading, spacing: 0) {
                 editor
                 if let running = model.running, !running.finished {
@@ -368,9 +392,10 @@ private struct RunPanel: View {
         }
     }
 
-    private var caption: String {
-        let trials = model.running.map { $0.trials.count } ?? variantCount * repeats
-        return "\(trials) \(trials == 1 ? "Trial" : "Trials")"
+    private var trialCount: Int { variantCount * repeats }
+
+    private var projectName: String {
+        projectID.flatMap { id in store.projects.first { $0.id == id }?.name } ?? "Empty folder"
     }
 
     private var editor: some View {
@@ -397,22 +422,26 @@ private struct RunPanel: View {
     }
 
     private var controls: some View {
-        HStack(spacing: 8) {
-            LabSelect(title: "From a desktop turn") {
+        HStack(spacing: 6) {
+            LabMoreMenu(hint: "Use a recent desktop turn", symbol: "clock.arrow.circlepath") {
                 ForEach(pastTurns, id: \.self) { turn in
                     Button(String(turn.prefix(80))) { input = turn }
                 }
             }
             .disabled(pastTurns.isEmpty)
-            LabSelect(
-                title: projectID.flatMap { id in store.projects.first { $0.id == id }?.name } ?? "Empty folder"
-            ) {
-                Button("Empty folder") { projectID = nil }
-                ForEach(store.projects) { project in
-                    Button(project.name) { projectID = project.id }
+            Button { showsOptions.toggle() } label: {
+                HStack(spacing: 5) {
+                    Text("\(projectName), \(trialCount) \(trialCount == 1 ? "trial" : "trials")")
+                    Image(systemName: "chevron.down").font(.system(size: 8.5, weight: .semibold))
                 }
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.textSubtle)
+                .contentShape(Rectangle())
             }
-            repeatsStepper
+            .buttonStyle(.plain)
+            .padding(.leading, 4)
+            .hoverHint("Project and repeats")
+            .popover(isPresented: $showsOptions, arrowEdge: .bottom) { options }
             Spacer(minLength: 8)
             Button {
                 Task {
@@ -425,15 +454,34 @@ private struct RunPanel: View {
             .buttonStyle(.primary)
             .keyboardShortcut(.return, modifiers: .command)
             .disabled(!canRun)
-            .hoverHint("Run (⌘↩)")
+            .hoverHint(variantCount < 2 ? "Add two Variants first" : "Run (⌘↩)")
         }
         .padding(.top, 8)
         .padding(.leading, -6)
     }
 
+    private var options: some View {
+        Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
+            GridRow {
+                Text("Project").foregroundStyle(Theme.textMuted)
+                LabSelect(title: projectName, maxWidth: 200) {
+                    Button("Empty folder") { projectID = nil }
+                    ForEach(store.projects) { project in
+                        Button(project.name) { projectID = project.id }
+                    }
+                }
+            }
+            GridRow {
+                Text("Repeats").foregroundStyle(Theme.textMuted)
+                repeatsStepper
+            }
+        }
+        .font(.system(size: 12))
+        .padding(14)
+    }
+
     private var repeatsStepper: some View {
         HStack(spacing: 2) {
-            Text("Repeats").foregroundStyle(Theme.textMuted)
             Button { repeats = max(1, repeats - 1) } label: { Image(systemName: "minus").font(.system(size: 10, weight: .medium)) }
                 .buttonStyle(.icon)
                 .controlSize(.small)
@@ -449,9 +497,7 @@ private struct RunPanel: View {
                 .disabled(repeats >= 10)
                 .accessibilityLabel("More repeats")
         }
-        .font(.system(size: 12))
-        .padding(.leading, 10)
-        .padding(.trailing, 2)
+        .padding(.horizontal, 2)
         .frame(height: 28)
         .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
     }

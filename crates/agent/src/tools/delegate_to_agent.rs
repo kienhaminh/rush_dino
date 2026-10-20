@@ -43,7 +43,7 @@ pub const MAX_DELEGATION_DEPTH: u8 = 3;
 /// `ToolRegistry → DelegateToAgentTool → ToolRegistry`.
 /// Tools that are always available to every delegated agent, regardless of
 /// the agent template's `tools` field.
-const AGENT_BASE_TOOLS: &[&str] = &["delegate", "message"];
+pub const AGENT_BASE_TOOLS: &[&str] = &["delegate", "message", "ask_main"];
 
 /// Parses the agent template's `tools` field (comma-separated) into a list of
 /// tool names, merging in the always-available base tools.
@@ -388,6 +388,12 @@ impl Tool for DelegateToAgentTool {
             .iter()
             .map(|d| d.name.clone())
             .collect();
+        let pins = crate::pinned_instructions::PinnedInstructions::new(
+            self.conversation.pool().clone(),
+            self.config.pinned_instructions_max_chars,
+        )
+        .brief(project.as_deref())
+        .await;
         let mut messages = crate::agent_run_prompt::agent_run_messages(
             epoch.require_agent_prompt(agent_name)?,
             &agent_workspace,
@@ -404,6 +410,7 @@ impl Tool for DelegateToAgentTool {
                         .as_ref()
                         .map(|_| epoch.snapshot.layers.project_context.clone()),
                 ),
+                (crate::pinned_instructions::TITLE, pins),
             ],
         );
 

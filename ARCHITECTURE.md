@@ -18,7 +18,7 @@ those sources of truth.
 | macOS app | Operator interaction, server launch, authenticated transport |
 | Local web app | React operator interaction; the server's web listener or the loopback dev gateway admits same-origin requests as the operator without exposing HMAC credentials to browser code |
 | Server | HTTP/WebSocket adapters, provider resolution, Workflow dispatch/store, Telegram gateway |
-| Agent runtime | Turns, conversation completion, queues, cron lifecycle, Epochs, kill switch, tools, Library, Specs, learning and Trials |
+| Agent runtime | Turns, conversation completion, queues, cron lifecycle, Epochs, kill switch, tools, Library, Specs and Trials |
 | Providers | LLM transports, model catalog/tiers and subscription quotas |
 | Security | Authentication, policy, path confinement and task grants |
 | Supervisor | Confined process execution, journaling and recovery |
@@ -338,10 +338,11 @@ paired identities survive restart and can be unpaired in the app.
 
 Allowed groups have separate topic conversations with speaker/reply metadata
 and restricted prompts/tools. They can access topic history and shared memory
-and Knowledge, including extraction and memory writes, but receive no general
+and Knowledge, including extraction, but receive no `memory_write` and no general
 file, execution or action tools. Selective participation permits silence and
 uses a persistent cooldown. All admitted turns use the queued main-agent runtime
-and input gate and deliver responses to their source chat. See
+and input gate and deliver responses to their source chat. Group messages carry
+`sender.owner`, so only the owner's follow-ups can pin an instruction. See
 [Telegram](docs/telegram.md) for configuration and delivery contracts.
 
 ### Token analytics
@@ -354,20 +355,43 @@ and service usage have separate views. See
 [prompt-cache metrics](docs/prompt-cache-metrics.md) and
 [cost metrics](docs/metrics-costs.md).
 
-### System and Project learning
+### Learning
 
-Learning reviews analyze bounded, redacted run/tool evidence against recorded
-Epochs, including completed and failed background sessions. Findings preserve
-source snapshots and attribution; recurrence counts independent root runs.
-The analyzer has no tools and stops on the kill switch.
-Operators can adopt eligible system findings as reviewed, revocable shared
-lessons; Main-specific lessons stay with Main. Fresh Epochs capture guidance
-after successful compaction or context reset. Learning does not mutate skills,
-Knowledge, code or permissions. See [Learning reviews](docs/learning-reviews.md).
+Dreaming ([ADR 0035](docs/adr/0035-dreaming-is-the-single-memory-writer.md),
+[memory design](docs/design/memory.md)) replaces Learning reviews and lessons.
+A global dream ([`dreaming`](crates/agent/src/dreaming)) runs overnight or when
+idle, or when the operator starts one, from its checkpoint: it extracts
+Observations from feedback turns, then proposes keyed operations on derived
+Memory and Guidance that pass deterministic and Jev checks; new or rephrased
+Guidance must also pass a comprehension test against Main's Epoch prompt. Every change is a
+proposal in the journal the operator approves or rejects; approved Guidance
+reaches Main's system prompt from its next Epoch, in its own `guidance` layer.
+Each Project also has its own dream, whose changes to that Project's Memory and
+Guidance apply with undo unless the gate holds them, and whose Guidance is tested against the Project Main
+prompt.
+
+Guidance reaches prompts by scope, not by `target`, which only orders items
+([`engine_epoch.rs`](crates/agent/src/engine_epoch.rs),
+[`project_context.rs`](crates/agent/src/project_context.rs)):
+
+| Prompt | Guidance layer |
+| --- | --- |
+| Main's global conversations | every active global item |
+| A conversation with a Project | global items, then that Project's |
+| A Project Main session | that Project's only |
+| The PM's turns | that Project's only |
+| Workflow nodes | global items, then the bound Project's |
+| Team briefs | none |
+
+Each prompt takes its Guidance from the Epoch its turn or run is bound to, in the cached
+system prompt.
+
+Only Main's global replies are measured. The gaps are in
+[tech debt](docs/tech-debt.md#memory-adr-0035).
 
 `prompt.epoch_retention_days` controls daily pruning by last use (`0` keeps
 forever). Current bindings, Workflow/task/Variant references, retained traces and
-saved Learning evidence protect Epochs. Preview and cleanup use the same rules;
+Issue evidence protect Epochs. Preview and cleanup use the same rules;
 selection, deletion and persisted results are atomic. Settings exposes counts,
 retention and manual cleanup; cleanup returns updated state.
 
@@ -448,8 +472,18 @@ profile/model at creation; an unavailable bound provider fails with
 Main loads `BOOTSTRAP.md` initially or `AGENTS.md`, plus `SOUL.md`, `IDENTITY.md`
 and `USER.md`. Its prompt persists across turns/restarts and refreshes for the
 next turn after successful compaction or context reset
-([ADR 0005](docs/adr/0005-cache-stable-prompts-and-epoch-updates.md)). Memory
-tools read current `MEMORY.md` and daily notes independently and write those files.
+([ADR 0005](docs/adr/0005-cache-stable-prompts-and-epoch-updates.md)). `memory_search`
+reads current `MEMORY.md`, daily notes and the unconsolidated Observations of the
+turn's scope, except those a Project raised for the global dream
+([`observations`](crates/agent/src/observations.rs)). Only Dreaming
+appends Observations ([ADR 0035](docs/adr/0035-dreaming-is-the-single-memory-writer.md));
+foreground work records no feedback, and users never rate replies. `memory_write`
+writes no memory: only Main may use it, with `file:` naming `SOUL.md` or
+`IDENTITY.md`. When the user's next message in an operator conversation arrives,
+including one sent to a Project from Main, Jev judges whether it is an explicit
+instruction for later work; if so, the user's own words become a Pinned
+instruction ([`follow_up_pins`](crates/agent/src/follow_up_pins.rs)). Without Jev
+nothing is pinned.
 
 PMs and specialists receive their own prompt, workspace and task log rather
 than Main's identity files, and report through Main or their PM.

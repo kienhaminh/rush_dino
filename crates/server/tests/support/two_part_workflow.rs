@@ -2,18 +2,6 @@
 //! script runtime they need, and the chat message text helper.
 use serde_json::{json, Value};
 
-pub fn text_of(message: &Value) -> String {
-    match &message["content"] {
-        Value::String(text) => text.clone(),
-        Value::Array(parts) => parts
-            .iter()
-            .filter_map(|part| part["text"].as_str())
-            .collect::<Vec<_>>()
-            .join(""),
-        _ => String::new(),
-    }
-}
-
 /// Lets Workflow scripts run: the process backend with the signed Supervisor
 /// helper built next to the integration test binary.
 pub fn enable_scripts(config: &mut rushdino_common::AppConfig) {

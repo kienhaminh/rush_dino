@@ -50,9 +50,10 @@ func renderLabScenes(_ output: URL) throws {
                 to: output.appendingPathComponent("lab-\(scene)-\(name).png")
             )
         }
-        for (scene, store) in [("experiments", finished), ("experiments-running", running)] {
+        for (scene, store, details) in [("experiments", finished, false), ("experiments-details", finished, true), ("experiments-running", running, false)] {
             try snapshot(
-                RootView(store: store).environment(\.colorScheme, scheme), appearance: appearance, size: labSize,
+                RootView(store: store).environment(\.colorScheme, scheme).environment(\.experimentDetailsOpen, details),
+                appearance: appearance, size: details ? NSSize(width: labSize.width, height: 1240) : labSize,
                 to: output.appendingPathComponent("lab-\(scene)-\(name).png")
             )
         }

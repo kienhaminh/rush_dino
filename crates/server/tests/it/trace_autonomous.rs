@@ -53,17 +53,7 @@ use tokio_tungstenite::{
 const MODEL: &str = "gpt-6-astra";
 pub(crate) const SECRET: &str = "trace-autonomous-secret";
 
-pub(crate) fn text_of(message: &Value) -> String {
-    match &message["content"] {
-        Value::String(text) => text.clone(),
-        Value::Array(parts) => parts
-            .iter()
-            .filter_map(|part| part["text"].as_str())
-            .collect::<Vec<_>>()
-            .join(""),
-        _ => String::new(),
-    }
-}
+pub(crate) use crate::support::text_of;
 
 fn note_graph() -> Value {
     script_graph(

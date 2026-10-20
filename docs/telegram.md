@@ -101,6 +101,16 @@ time out after two seconds and respect Telegram's rate-limit delay. Disabling th
 gateway, revoking access or changing the connection stops its effects. They are
 neither stored messages nor metric replies.
 
+### Owner messages in groups
+
+Group messages carry `sender.owner`, true for the paired or an allowed owner.
+Only the owner speaks for the user: when Jev judges the owner's follow-up an
+explicit instruction, and the message is not flagged as an injection, its words
+become a Pinned instruction
+([ADR 0035](adr/0035-dreaming-is-the-single-memory-writer.md)). Other members'
+messages are never judged. The gateway polls only `message` updates; users never
+rate replies, so reactions are not captured.
+
 ## Channel metrics
 
 **Channels → Telegram → Overview** shows the last 24 hours, 7 days or 30 days by
@@ -166,4 +176,5 @@ directory, evidence is written under `target/tmp/`:
 | `target/tmp/telegram_groups.json` | Speaker context, topic routing, selective participation, separate transcripts, shared memory and knowledge across groups and desktop |
 | `target/tmp/telegram_pairing.json` | Signed operator access, sender identification, one-time codes, expiry, restart persistence, revocation, bot changes; pairing commands excluded from transcripts and model requests |
 | `target/tmp/channel_metrics.json` | Channel/topic scope, date ranges, logical delivery, policy silence, current backlog, cache pricing, unpriced usage, legacy timing |
-| `target/tmp/telegram_feedback.json` | Typing/acknowledgement routing, lifecycle, rate limits, reply delivery when feedback is unavailable |
+| `target/tmp/telegram_feedback.json` | Typing/acknowledgement routing, lifecycle, rate limits, reply delivery when feedback is unavailable, `message`-only polling |
+| `target/tmp/telegram_group_pins.json`, `telegram_unaddressed_group_pin.json`, `telegram_group_injection_not_pinned.json` | Only the owner's group instructions pin, addressed or not, and never from an injection-flagged message |

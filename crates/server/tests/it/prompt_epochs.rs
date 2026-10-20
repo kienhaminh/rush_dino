@@ -23,6 +23,7 @@
 //! - the desktop path compacts again on every turn and rebinds its Epoch each time.
 //! - a storage failure publishes a compacted cursor or refreshed Epoch without the reply.
 use crate::support;
+use crate::support::text_of;
 use crate::support::{signed, signed::serve};
 
 use std::{
@@ -83,18 +84,6 @@ impl Mock {
     }
 }
 
-fn text_of(message: &Value) -> String {
-    match &message["content"] {
-        Value::String(text) => text.clone(),
-        Value::Array(parts) => parts
-            .iter()
-            .filter_map(|part| part["text"].as_str())
-            .collect::<Vec<_>>()
-            .join(""),
-        _ => String::new(),
-    }
-}
-
 fn system_of(body: &Value) -> String {
     body["messages"]
         .as_array()
@@ -151,8 +140,8 @@ async fn mock_completions(State(mock): State<Mock>, Json(body): Json<Value>) -> 
             "chat",
             String::new(),
             Some((
-                "memory_write",
-                json!({"file": "USER.md", "content": format!("{PREFERENCE_MARKER}: likes terse answers.")}),
+                "write",
+                json!({"path": "USER.md", "content": format!("{PREFERENCE_MARKER}: likes terse answers.")}),
             )),
         )
     } else if last["role"] == "user" && last_user == "read large file" {

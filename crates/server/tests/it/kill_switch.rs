@@ -51,9 +51,9 @@ use serde_json::{json, Value};
 use support::{
     server::{open_db, start_server, wait_until, write_artifact},
     signed::{serve, Signed},
+    text_of,
     two_part_workflow::{
-        enable_scripts, script_graph, script_node, slot_blocker_graph, text_of,
-        DISPATCH_SLOTS as SLOTS,
+        enable_scripts, script_graph, script_node, slot_blocker_graph, DISPATCH_SLOTS as SLOTS,
     },
 };
 

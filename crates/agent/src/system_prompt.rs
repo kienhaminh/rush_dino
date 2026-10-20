@@ -12,10 +12,12 @@ pub struct PromptLayers {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     #[serde(alias = "pinned")]
     pub project_context: String,
+    /// Guidance approved from dreams when the Epoch froze (ADR 0035).
     #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub learning: String,
+    pub guidance: String,
+    /// The user's pinned instructions for the conversation's scope when the Epoch froze.
     #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub team_learning: String,
+    pub pinned_instructions: String,
 }
 
 impl PromptLayers {
@@ -27,14 +29,17 @@ impl PromptLayers {
         if !self.l2_slow.trim().is_empty() {
             layers.push(self.l2_slow.clone());
         }
-        if !self.learning.trim().is_empty() {
-            layers.push(self.learning.clone());
+        if !self.guidance.trim().is_empty() {
+            layers.push(self.guidance.clone());
         }
         if !self.project_context.trim().is_empty() {
             layers.push(self.project_context.clone());
         }
         if !self.l3_fast.trim().is_empty() {
             layers.push(self.l3_fast.clone());
+        }
+        if !self.pinned_instructions.trim().is_empty() {
+            layers.push(self.pinned_instructions.clone());
         }
         layers
     }
@@ -338,8 +343,8 @@ pub fn build_prompt_layers(params: SystemPromptParams) -> PromptLayers {
         l2_slow,
         l3_fast,
         project_context: String::new(),
-        learning: String::new(),
-        team_learning: String::new(),
+        guidance: String::new(),
+        pinned_instructions: String::new(),
     }
 }
 

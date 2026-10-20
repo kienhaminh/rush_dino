@@ -229,7 +229,7 @@ fn parse_configured_tool_ids(configured_tools: Option<&str>) -> Vec<String> {
 fn parse_runtime_tool_ids(configured_tools: Option<&str>) -> Vec<String> {
     let mut ids = parse_configured_tool_ids(configured_tools);
     if configured_tools.is_some() {
-        for base_tool in ["delegate", "message"] {
+        for &base_tool in rushdino_agent::tools::delegate_to_agent::AGENT_BASE_TOOLS {
             if !ids.iter().any(|id| id == base_tool) {
                 ids.push(base_tool.to_owned());
             }
