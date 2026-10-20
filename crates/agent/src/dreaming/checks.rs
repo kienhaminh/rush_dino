@@ -236,6 +236,14 @@ pub(crate) fn waits_for_approval(reach: &Reach<'_>) -> Option<String> {
         .then(|| "Memory outside one Project waits for approval".to_owned())
 }
 
+/// Why a measured retire of Guidance for `target` waits for the operator: a retire takes text
+/// out of prompts, so only one that changes Main waits; others apply with undo.
+pub(crate) fn measured_retire_waits(target: Option<&str>) -> Option<String> {
+    target
+        .is_some_and(|target| target.trim().eq_ignore_ascii_case("main"))
+        .then(|| "a retire of Guidance for Main waits for approval".to_owned())
+}
+
 /// The URL, command or permission word in `text` that makes Guidance wait, if any.
 fn always_waits(text: &str) -> Option<String> {
     let lower = text.to_lowercase();

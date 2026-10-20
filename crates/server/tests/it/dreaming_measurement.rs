@@ -441,6 +441,12 @@ async fn guidance_over_its_budget_retires_the_weakest_item() {
         "{}",
         retires[0]
     );
+    assert_eq!(
+        (&retires[0]["status"], &retires[0]["gate"]),
+        (&json!("proposed"), &json!("approval")),
+        "a retire of Guidance for Main waits: {}",
+        retires[0]
+    );
     write_artifact(
         "dreaming_measurement_budget.json",
         &json!({"records": records, "journal": journal}),

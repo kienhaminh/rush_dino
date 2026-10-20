@@ -383,7 +383,8 @@ impl Measurer<'_> {
 
     /// Acts on each active item's measured effect: a harmful item is reverted, one with
     /// persistently low compliance retires, and while active Guidance is over its budget the
-    /// items with the weakest evidence retire first. Retires pass the approval gate.
+    /// items with the weakest evidence retire first. Only retires of Guidance for Main wait for
+    /// approval.
     async fn verdicts(&self) -> Result<()> {
         let effects = effects(self.pool, self.scope, self.settings).await?;
         for item in records::active_guidance(self.pool, self.scope).await? {
@@ -439,8 +440,8 @@ impl Measurer<'_> {
         Ok(())
     }
 
-    /// Writes a measured retire of `item`: applied with undo when the gate lets it through,
-    /// else proposed. A retire of it the operator turned down is not proposed again.
+    /// Writes a measured retire of `item`: proposed when it is Guidance for Main, else applied
+    /// with undo. A retire of it the operator turned down is not proposed again.
     async fn retire(
         &self,
         item: &records::DerivedRecord,
@@ -463,13 +464,7 @@ impl Measurer<'_> {
         change.base_version = Some(item.version);
         change.reason = Some(reason);
         change.detail = json!({"measured": effect});
-        change.gated(checks::waits_for_approval(&checks::Reach {
-            kind: &item.kind,
-            target: item.target.as_deref(),
-            claim_scope: &item.claim_scope,
-            text: &item.text,
-            stated: false,
-        }));
+        change.gated(checks::measured_retire_waits(item.target.as_deref()));
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         records::insert_gated(&mut tx, &change, self.dream_id).await?;
         tx.commit().await?;
