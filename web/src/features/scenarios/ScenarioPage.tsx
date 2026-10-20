@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { ArrowUp, ChevronLeft, Lock, Square } from "lucide-react";
 import { PageHeading } from "@/components/PageHeading";
@@ -19,9 +19,12 @@ import {
   telegramChats,
   webSent,
   webStory,
+  type Surface,
   type TelegramChat,
 } from "./conversationScript";
 import { storyTimes } from "./sampleTraces";
+import { channels } from "./channelScript";
+import { ChannelView } from "./ChannelView";
 import { Orchestration } from "./Orchestration";
 import { ScenarioBar } from "./ScenarioBar";
 import { StoryReplay } from "./StoryReplay";
@@ -46,11 +49,14 @@ function Composer({
   placeholder,
   running = false,
   onStop,
+  readOnly = false,
 }: {
   text: string;
   placeholder: string;
   running?: boolean;
   onStop?: () => void;
+  /** A conversation you answer elsewhere has no send button. */
+  readOnly?: boolean;
 }) {
   return (
     <div className="scenario-composer" aria-label="Composer">
@@ -58,7 +64,7 @@ function Composer({
         {text || placeholder}
         {text && <i className="scenario-caret" aria-hidden="true" />}
       </span>
-      {running && onStop ? (
+      {readOnly ? null : running && onStop ? (
         <button
           type="button"
           className="scenario-send stop"
@@ -111,6 +117,99 @@ function MainConversation({
   );
 }
 
+/** The conversations a wide surface lists, and which are working at `time`. */
+function conversationRows(time: number) {
+  return [
+    { id: "main", name: "Main", visible: true, live: mainRunning(time) },
+    {
+      id: "direct",
+      name: "Telegram · Direct",
+      visible: time >= direct.sent,
+      live:
+        (time >= direct.sent && time < direct.reply) ||
+        (time >= orchestrate.sent && time < orchestrate.summary),
+    },
+    // Sessions the Telegram orchestrator starts show under its chat.
+    ...sessionLanes.slice(1).map((lane) => {
+      const status = laneStatus(lane, time);
+      return {
+        id: lane.id,
+        name: `↳ ${lane.name}`,
+        visible: status != null,
+        live: status?.state === "running",
+      };
+    }),
+    {
+      id: "group",
+      name: "Telegram · Release team",
+      visible: time >= group.sent,
+      live: time >= group.sent && time < group.reply,
+    },
+  ];
+}
+
+/** The visible conversations, and the one you picked while it is visible. */
+function useConversation(time: number) {
+  const rows = conversationRows(time).filter((row) => row.visible);
+  const [chosen, setChosen] = useState("main");
+  const selected = rows.some((row) => row.id === chosen) ? chosen : "main";
+  const name =
+    selected === "main"
+      ? "Main conversation"
+      : rows.find((row) => row.id === selected)!.name.replace("↳ ", "");
+  return { rows, selected, name, choose: setChosen };
+}
+
+/**
+ * Main, or a conversation that lives elsewhere: a Telegram chat or a
+ * session, read as its log with the trace of each run Dino does.
+ */
+function ConversationPane({
+  id,
+  surface,
+  time,
+  replay,
+  onStop,
+}: {
+  id: string;
+  surface: Surface;
+  time: number;
+  replay: string;
+  onStop: () => void;
+}) {
+  const channel = channels[id];
+  if (!channel)
+    return (
+      <>
+        <MainConversation time={time} replay={replay} />
+        <Composer
+          text={draftAt(surface, time)}
+          placeholder="Message Dino"
+          running={mainRunning(time)}
+          onStop={onStop}
+        />
+      </>
+    );
+  return (
+    <>
+      <div className="scenario-chat">
+        <div className="scenario-chat-inner">
+          <ChannelView channel={channel} time={time} replay={replay} />
+        </div>
+      </div>
+      <Composer
+        text=""
+        placeholder={
+          channel.via === "Telegram"
+            ? "Reply from Telegram"
+            : "Dino runs this session"
+        }
+        readOnly
+      />
+    </>
+  );
+}
+
 function DesktopSurface({
   time,
   replay,
@@ -120,38 +219,11 @@ function DesktopSurface({
   replay: string;
   onStop: () => void;
 }) {
-  const mainLive = mainRunning(time);
-  const rows = [
-    { name: "Main", visible: true, live: mainLive, selected: true },
-    {
-      name: "Telegram · Direct",
-      visible: time >= direct.sent,
-      live:
-        (time >= direct.sent && time < direct.reply) ||
-        (time >= orchestrate.sent && time < orchestrate.summary),
-      selected: false,
-    },
-    // Sessions the Telegram orchestrator starts show under its chat.
-    ...sessionLanes.slice(1).map((lane) => {
-      const status = laneStatus(lane, time);
-      return {
-        name: `↳ ${lane.name}`,
-        visible: status != null,
-        live: status?.state === "running",
-        selected: false,
-      };
-    }),
-    {
-      name: "Telegram · Release team",
-      visible: time >= group.sent,
-      live: time >= group.sent && time < group.reply,
-      selected: false,
-    },
-  ];
+  const { rows, selected, name, choose } = useConversation(time);
   return (
     <figure className="scenario-surface">
       <figcaption>
-        Mac app <span>Main conversation</span>
+        Mac app <span>{name}</span>
       </figcaption>
       <div className="scenario-mac">
         <div className="scenario-mac-titlebar">
@@ -165,27 +237,28 @@ function DesktopSurface({
         <div className="scenario-mac-body">
           <nav className="scenario-mac-sidebar" aria-label="Conversations">
             <p>Conversations</p>
-            {rows
-              .filter((row) => row.visible)
-              .map((row) => (
-                <span
-                  key={row.name}
-                  className={cn(
-                    "scenario-mac-row",
-                    row.selected && "selected",
-                    row.live && "live",
-                  )}
-                >
-                  {row.name}
-                </span>
-              ))}
+            {rows.map((row) => (
+              <button
+                type="button"
+                key={row.id}
+                aria-pressed={row.id === selected}
+                className={cn(
+                  "scenario-mac-row",
+                  row.id === selected && "selected",
+                  row.live && "live",
+                )}
+                onClick={() => choose(row.id)}
+              >
+                {row.name}
+              </button>
+            ))}
           </nav>
           <div className="scenario-mac-main">
-            <MainConversation time={time} replay={replay} />
-            <Composer
-              text={draftAt("desktop", time)}
-              placeholder="Message Dino"
-              running={mainLive}
+            <ConversationPane
+              id={selected}
+              surface="desktop"
+              time={time}
+              replay={replay}
               onStop={onStop}
             />
           </div>
@@ -204,10 +277,11 @@ function WebSurface({
   replay: string;
   onStop: () => void;
 }) {
+  const { rows, selected, name, choose } = useConversation(time);
   return (
     <figure className="scenario-surface">
       <figcaption>
-        Web <span>Main conversation</span>
+        Web <span>{name}</span>
       </figcaption>
       <div className="scenario-browser">
         <div className="scenario-browser-bar">
@@ -221,11 +295,30 @@ function WebSurface({
             localhost:3001/#/chat
           </span>
         </div>
-        <MainConversation time={time} replay={replay} />
-        <Composer
-          text={draftAt("web", time)}
-          placeholder="Message Dino"
-          running={mainRunning(time)}
+        {rows.length > 1 && (
+          <div
+            className="scenario-web-tabs"
+            role="group"
+            aria-label="Conversations"
+          >
+            {rows.map((row) => (
+              <button
+                type="button"
+                key={row.id}
+                aria-pressed={row.id === selected}
+                className={cn(row.live && "live")}
+                onClick={() => choose(row.id)}
+              >
+                {row.name.replace("↳ ", "")}
+              </button>
+            ))}
+          </div>
+        )}
+        <ConversationPane
+          id={selected}
+          surface="web"
+          time={time}
+          replay={replay}
           onStop={onStop}
         />
       </div>

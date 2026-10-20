@@ -173,6 +173,33 @@ const stepKinds: Record<string, StepKind> = {
     live: (_, span) => `Asking ${inputField(span, "agent") ?? "an agent"}`,
     done: (_, span) => `${inputField(span, "agent") ?? "An agent"} helped`,
   },
+  session_manage: {
+    icon: "agents",
+    chip: (span) =>
+      inputField(span, "action") === "create"
+        ? inputField(span, "title")
+        : null,
+    live: (_, span) =>
+      inputField(span, "action") === "get"
+        ? "Checking the sessions"
+        : "Starting a session",
+    done: (count, span) =>
+      inputField(span, "action") === "get"
+        ? "Checked the sessions"
+        : `Started ${plural(count, "session")}`,
+  },
+  session_send: {
+    icon: "chat",
+    chip: (span) => inputField(span, "session"),
+    detail: (span) => inputField(span, "message"),
+    live: () => "Messaging a session",
+    done: () => "Messaged a session",
+  },
+  agent_inbox: {
+    icon: "agents",
+    live: () => "Waiting on the sessions",
+    done: () => "Heard back from a session",
+  },
   spawn_agents: {
     icon: "agents",
     live: () => "Setting up agents",

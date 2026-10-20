@@ -113,6 +113,73 @@ test("shows the finished conversation on the Mac app, the web and Telegram", asy
   await act(async () => root.unmount());
 });
 
+test("opens a Telegram chat or a session as a log with Dino's traces", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  await act(async () =>
+    root.render(
+      <MemoryRouter initialEntries={["/scenarios"]}>
+        <ScenarioPage />
+      </MemoryRouter>,
+    ),
+  );
+  const [desktop, web] = [...host.querySelectorAll("figure")];
+  const open = async (surface: Element, name: string) => {
+    const row = [...surface.querySelectorAll("button")].find(
+      (button) => button.textContent === name,
+    )!;
+    await act(async () => row.click());
+  };
+  const labels = (surface: Element) =>
+    [...surface.querySelectorAll(".thinking-label")].map(
+      (label) => label.textContent,
+    );
+
+  await open(desktop!, "Telegram · Direct");
+  expect(desktop!.querySelector("figcaption span")?.textContent).toBe(
+    "Telegram · Direct",
+  );
+  const log = desktop!.querySelector(".scenario-channel")!;
+  // Each run Dino did for the chat has its trace: the guide fix, then the
+  // release it ran as sessions.
+  expect(log.querySelectorAll(".thinking-trace")).toHaveLength(2);
+  expect(labels(log)).toEqual(
+    expect.arrayContaining([
+      "Edited 1 file",
+      "Got your answer",
+      "Started 2 sessions",
+      "Checked the sessions",
+      "Messaged a session",
+    ]),
+  );
+  // Every message in and out is logged with where it went.
+  expect(log.querySelectorAll(".scenario-channel-out")).toHaveLength(
+    telegramChats.direct.messages.filter((message) => message.from === "dino")
+      .length,
+  );
+  expect(log.querySelector(".scenario-channel-out")?.textContent).toContain(
+    "Sent to Telegram",
+  );
+  // You reply from Telegram, not here.
+  expect(desktop!.querySelector(".scenario-composer")?.textContent).toBe(
+    "Reply from Telegram",
+  );
+  // The web keeps its own place: still on Main.
+  expect(web!.querySelector(".scenario-channel")).toBeNull();
+
+  await open(desktop!, "↳ Tests");
+  expect(desktop!.querySelectorAll(".thinking-trace")).toHaveLength(2);
+  expect(labels(desktop!)).toContain("Command failed");
+
+  await open(web!, "Telegram · Release team");
+  expect(labels(web!)).toContain("Called GitHub");
+  expect(web!.querySelector(".scenario-channel")?.textContent).toContain(
+    "Not addressed to RushDino",
+  );
+
+  await act(async () => root.unmount());
+});
+
 test("types each draft into its composer before it is sent", () => {
   const telegram = drafts[2]!;
   const middle = (telegram.from + telegram.to) / 2;

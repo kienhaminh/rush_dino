@@ -1,0 +1,383 @@
+import type { Span } from "../chat/MessageTrace";
+import {
+  direct,
+  group,
+  orchestrate,
+  telegramChats,
+  type TelegramChat,
+} from "./conversationScript";
+import { sampleSpan } from "./sampleTraces";
+
+// What the Mac app and the web show for a conversation that lives outside
+// them: the Telegram chats, and the sessions the orchestrator starts. Each
+// message in or out is a log line, and each run Dino does shows its trace.
+// All times are ms on the page clock.
+
+/** A tool or model call in a run, from `from` until `to` on the page clock. */
+type Step = {
+  name: string;
+  from: number;
+  to: number;
+  input?: Record<string, unknown>;
+  status?: "ok" | "error";
+};
+
+export type ChannelRun = {
+  id: string;
+  /** When the run starts on the page clock. */
+  start: number;
+  end: number;
+  /** Spans offset from `start`, the way `traceAt` replays them. */
+  spans: Span[];
+};
+
+function run(
+  id: string,
+  title: string,
+  start: number,
+  end: number,
+  steps: Step[],
+  status: "ok" | "error" = "ok",
+): ChannelRun {
+  const rootId = `spn_${id}_0`;
+  return {
+    id,
+    start,
+    end,
+    spans: [
+      sampleSpan(rootId, null, "request", title, status, 0, end - start),
+      ...steps.map((step, index) =>
+        sampleSpan(
+          `spn_${id}_${index + 1}`,
+          rootId,
+          step.name === "llm" ? "llm_call" : "tool_call",
+          step.name === "llm" ? "tool_loop" : step.name,
+          step.status ?? "ok",
+          step.from - start,
+          step.to - step.from,
+          step.input ? { inputExcerpt: JSON.stringify(step.input) } : {},
+        ),
+      ),
+    ],
+  };
+}
+
+export type ChannelItem =
+  | {
+      kind: "in";
+      at: number;
+      /** Who sent it: you, a teammate, or Dino handing a session its task. */
+      author: string;
+      text: string;
+      via: string;
+      reaction?: number;
+    }
+  | { kind: "out"; at: number; text: string; via: string }
+  | { kind: "run"; at: number; run: ChannelRun }
+  | { kind: "log"; at: number; text: string };
+
+export type Channel = {
+  id: string;
+  name: string;
+  /** Where its messages come from and go to. */
+  via: string;
+  items: ChannelItem[];
+};
+
+const s = orchestrate;
+
+const directRuns = [
+  run("tgd1", "Add the journal lock line", direct.sent, direct.reply, [
+    { name: "llm", from: direct.sent, to: direct.sent + 300 },
+    {
+      name: "read",
+      from: direct.sent + 300,
+      to: direct.sent + 600,
+      input: { path: "docs/recovery-guide.md" },
+    },
+    {
+      name: "edit",
+      from: direct.sent + 600,
+      to: direct.sent + 1200,
+      input: {
+        path: "docs/recovery-guide.md",
+        oldText: "3. Replay the journal.",
+        newText:
+          "3. Take the journal lock (`recovery::journal_lock`).\n4. Replay the journal.",
+      },
+    },
+    {
+      name: "request_user_input",
+      from: direct.question,
+      to: direct.answered,
+      input: { question: "New branch or main?" },
+    },
+    {
+      name: "bash",
+      from: direct.answered + 100,
+      to: direct.answered + 1600,
+      input: {
+        command:
+          'git switch -c docs/journal-lock && git commit -am "Document the journal lock"',
+      },
+    },
+    { name: "llm", from: direct.answered + 1600, to: direct.reply },
+  ]),
+  run("tgo1", "Get 0.9.3 ready", s.sent, s.summary, [
+    { name: "llm", from: s.sent, to: s.plan - 100 },
+    {
+      name: "session_manage",
+      from: s.plan - 100,
+      to: s.spawn,
+      input: { action: "create", title: "Tests" },
+    },
+    {
+      name: "session_manage",
+      from: s.spawn,
+      to: s.spawn + 100,
+      input: { action: "create", title: "Changelog" },
+    },
+    { name: "agent_inbox", from: s.spawn + 100, to: s.changelogDone },
+    {
+      name: "session_manage",
+      from: s.changelogDone,
+      to: s.notesStart,
+      input: { action: "create", title: "Release notes" },
+    },
+    { name: "agent_inbox", from: s.notesStart, to: s.asked },
+    {
+      name: "session_manage",
+      from: s.asked + 200,
+      to: s.status - 100,
+      input: { action: "get" },
+    },
+    { name: "agent_inbox", from: s.status, to: s.testsFailed },
+    { name: "llm", from: s.testsFailed, to: s.failure },
+    {
+      name: "session_manage",
+      from: s.failure,
+      to: s.fixStart,
+      input: { action: "create", title: "Fix journal_lock" },
+    },
+    { name: "agent_inbox", from: s.fixStart, to: s.fixDone },
+    {
+      name: "session_send",
+      from: s.fixDone,
+      to: s.rerunStart,
+      input: { session: "Tests", message: "Rerun the suite" },
+    },
+    { name: "agent_inbox", from: s.rerunStart, to: s.rerunDone },
+    { name: "llm", from: s.rerunDone, to: s.summary },
+  ]),
+];
+
+const groupRun = run("tgg1", "Is main green?", group.sent, group.reply, [
+  { name: "llm", from: group.sent, to: group.sent + 400 },
+  {
+    name: "github__list_workflow_runs",
+    from: group.sent + 400,
+    to: group.sent + 1600,
+    input: { branch: "main", per_page: 1 },
+  },
+  { name: "llm", from: group.sent + 1600, to: group.reply },
+]);
+
+/** A Telegram chat as a log: messages in and out, with Dino's runs. */
+function telegramChannel(
+  id: string,
+  name: string,
+  chat: TelegramChat,
+  runs: ChannelRun[],
+  logs: { at: number; text: string }[] = [],
+): Channel {
+  const via = "Telegram";
+  const items: ChannelItem[] = [
+    ...chat.messages.map((message): ChannelItem =>
+      message.from === "dino"
+        ? { kind: "out", at: message.at, text: message.text, via }
+        : {
+            kind: "in",
+            at: message.at,
+            author: message.author ?? "You",
+            text: message.text,
+            via,
+            reaction: message.reaction,
+          },
+    ),
+    ...runs.map((item): ChannelItem => ({
+      kind: "run",
+      at: item.start,
+      run: item,
+    })),
+    ...logs.map((log): ChannelItem => ({ kind: "log", ...log })),
+  ];
+  // A message comes before the run it starts.
+  const order = { in: 0, log: 1, run: 2, out: 3 };
+  items.sort((a, b) => a.at - b.at || order[a.kind] - order[b.kind]);
+  return { id, name, via, items };
+}
+
+/** A session the orchestrator started: its task, its run, its result. */
+function sessionChannel(
+  id: string,
+  name: string,
+  turns: { task: string; result: string; run: ChannelRun }[],
+): Channel {
+  const via = "Dino · orchestrator";
+  return {
+    id,
+    name,
+    via,
+    items: turns.flatMap(({ task, result, run: item }): ChannelItem[] => [
+      { kind: "in", at: item.start, author: "Dino", text: task, via },
+      { kind: "run", at: item.start, run: item },
+      { kind: "out", at: item.end, text: result, via },
+    ]),
+  };
+}
+
+export const channels: Record<string, Channel> = {
+  direct: telegramChannel(
+    "direct",
+    "Telegram · Direct",
+    telegramChats.direct,
+    directRuns,
+  ),
+  group: telegramChannel(
+    "group",
+    "Telegram · Release team",
+    telegramChats.group,
+    [groupRun],
+    [
+      {
+        at: group.silent,
+        text: "Not addressed to RushDino, so no run started",
+      },
+    ],
+  ),
+  tests: sessionChannel("tests", "Tests", [
+    {
+      task: "Run the full test suite and report what fails.",
+      result:
+        "411 of 412 tests pass. recovery::journal_lock failed: the lock was released before the replay finished.",
+      run: run(
+        "ses_t1",
+        "Run the full test suite",
+        s.spawn,
+        s.testsFailed,
+        [
+          {
+            name: "bash",
+            from: s.spawn + 100,
+            to: s.testsFailed - 200,
+            input: { command: "cargo test --workspace" },
+            status: "error",
+          },
+          { name: "llm", from: s.testsFailed - 200, to: s.testsFailed },
+        ],
+        "ok",
+      ),
+    },
+    {
+      task: "Rerun the suite.",
+      result: "All 412 tests pass.",
+      run: run("ses_t2", "Rerun the suite", s.rerunStart, s.rerunDone, [
+        {
+          name: "bash",
+          from: s.rerunStart + 100,
+          to: s.rerunDone - 200,
+          input: { command: "cargo test --workspace" },
+        },
+        { name: "llm", from: s.rerunDone - 200, to: s.rerunDone },
+      ]),
+    },
+  ]),
+  changelog: sessionChannel("changelog", "Changelog", [
+    {
+      task: "Update CHANGELOG.md with everything since v0.9.2.",
+      result: "Added 14 entries to CHANGELOG.md.",
+      run: run("ses_c1", "Update the changelog", s.spawn, s.changelogDone, [
+        {
+          name: "bash",
+          from: s.spawn + 100,
+          to: s.spawn + 900,
+          input: { command: "git log v0.9.2..HEAD --oneline" },
+        },
+        { name: "llm", from: s.spawn + 900, to: s.spawn + 2200 },
+        {
+          name: "edit",
+          from: s.spawn + 2200,
+          to: s.changelogDone - 300,
+          input: {
+            path: "CHANGELOG.md",
+            oldText: "## Unreleased",
+            newText: `## 0.9.3\n${"- entry\n".repeat(13)}- entry`,
+          },
+        },
+        { name: "llm", from: s.changelogDone - 300, to: s.changelogDone },
+      ]),
+    },
+  ]),
+  notes: sessionChannel("notes", "Release notes", [
+    {
+      task: "Draft the 0.9.3 release notes from the new changelog.",
+      result: "Drafted docs/releases/0.9.3.md.",
+      run: run("ses_n1", "Draft the release notes", s.notesStart, s.notesDone, [
+        {
+          name: "read",
+          from: s.notesStart + 100,
+          to: s.notesStart + 400,
+          input: { path: "CHANGELOG.md" },
+        },
+        { name: "llm", from: s.notesStart + 400, to: s.notesDone - 700 },
+        {
+          name: "write",
+          from: s.notesDone - 700,
+          to: s.notesDone - 200,
+          input: { path: "docs/releases/0.9.3.md" },
+        },
+        { name: "llm", from: s.notesDone - 200, to: s.notesDone },
+      ]),
+    },
+  ]),
+  fix: sessionChannel("fix", "Fix journal_lock", [
+    {
+      task: "Fix the failing recovery::journal_lock test.",
+      result:
+        "Fixed: the lock is now held until the replay finishes. recovery::journal_lock passes.",
+      run: run("ses_f1", "Fix journal_lock", s.fixStart, s.fixDone, [
+        {
+          name: "read",
+          from: s.fixStart + 100,
+          to: s.fixStart + 400,
+          input: { path: "crates/server/src/recovery/lock.rs" },
+        },
+        { name: "llm", from: s.fixStart + 400, to: s.fixStart + 1000 },
+        {
+          name: "edit",
+          from: s.fixStart + 1000,
+          to: s.fixStart + 1500,
+          input: {
+            path: "crates/server/src/recovery/lock.rs",
+            oldText: "drop(guard);\nreplay(&journal)?;",
+            newText: "replay(&journal)?;\ndrop(guard);",
+          },
+        },
+        {
+          name: "bash",
+          from: s.fixStart + 1500,
+          to: s.fixDone - 200,
+          input: {
+            command: "cargo test -p rushdino-server recovery::journal_lock",
+          },
+        },
+        { name: "llm", from: s.fixDone - 200, to: s.fixDone },
+      ]),
+    },
+  ]),
+};
+
+/** Items that have happened by `time`. */
+export function itemsAt(channel: Channel, time: number) {
+  return channel.items.filter((item) => time >= item.at);
+}
