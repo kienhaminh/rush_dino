@@ -1,5 +1,5 @@
 //! Dream runs and per-scope checkpoints.
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use serde::Serialize;
 use sqlx::{sqlite::SqliteRow, Row, Sqlite, SqlitePool, Transaction};
 use uuid::Uuid;
@@ -216,6 +216,19 @@ pub(crate) async fn count_approvals(
         .execute(&mut **tx)
         .await?;
     Ok(())
+}
+
+static BOOTED_AT: std::sync::OnceLock<DateTime<Utc>> = std::sync::OnceLock::new();
+
+/// Records when this server process started, before any tool can run; the server runs as one
+/// process, so a tool call still `running` from before then never finishes.
+pub fn mark_boot(at: DateTime<Utc>) {
+    let _ = BOOTED_AT.set(at);
+}
+
+/// When this server process started, if the server recorded it.
+pub(crate) fn booted_at() -> Option<DateTime<Utc>> {
+    BOOTED_AT.get().copied()
 }
 
 /// Marks dreams left running by a stopped server as interrupted; their checkpoints hold.

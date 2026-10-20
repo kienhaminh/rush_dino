@@ -7,6 +7,7 @@
 //! Failure scenarios this E2E guards:
 //! - an item with fewer opportunities than the minimum is retired or reverted;
 //! - one correction shared by two complied items reverts either, or is not flagged;
+//! - a new instruction after a complied reply counts as harm;
 //! - an item harmed on two complied opportunities stays in prompts;
 //! - the measured effect is missing from the records and the journal;
 //! - a hand label is not compared with Jev's judgment;
@@ -84,9 +85,15 @@ fn summaries(issues: [&'static str; 2]) -> impl Fn(&Value) -> Option<String> + S
             let (label, text) = labeled_lines(body)
                 .into_iter()
                 .rfind(|(label, _)| label.starts_with('u'))?;
+            // A request for later turns is feedback; anything else corrects the reply.
+            let kind = if text.contains("going forward") {
+                "feedback"
+            } else {
+                "correction"
+            };
             let observations: Vec<Value> = text
                 .split(" and ")
-                .map(|clause| json!({"source": label, "content": clause}))
+                .map(|clause| json!({"source": label, "content": clause, "kind": kind}))
                 .collect();
             return Some(json!({"observations": observations}).to_string());
         }
@@ -404,6 +411,49 @@ async fn an_unanswered_reply_does_not_stop_measuring_other_conversations() {
     );
     write_artifact(
         "dreaming_measurement_conversations.json",
+        &json!({"records": records, "measurements": measured}),
+    );
+}
+
+#[tokio::test]
+async fn a_new_instruction_after_a_complied_reply_is_not_harm() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |_| {}).await;
+    evaluate(&env, |item, request| {
+        let applies = item == ENGLISH && request.starts_with("Summarize");
+        (applies, applies)
+    });
+    model(&env, OWN_ISSUES);
+    two_items_in_a_new_epoch(&env).await;
+
+    env.say("Summarize the retro", "Retro summary.").await;
+    env.say("Actually, going forward avoid emoji.", "Will do.")
+        .await;
+    let dreamed = env.dream().await;
+    assert_eq!(dreamed["status"], "completed", "{dreamed}");
+
+    let records = env.records().await;
+    let english = record(&records, ENGLISH);
+    let id = english["id"].as_str().unwrap();
+    let measured = env
+        .api()
+        .get(&format!("/api/dreams/records/{id}/measurements"))
+        .await;
+    let retro = measured["measurements"]
+        .as_array()
+        .expect("measurements")
+        .iter()
+        .find(|turn| turn["request"] == "Summarize the retro")
+        .cloned()
+        .unwrap_or_else(|| panic!("the retro turn: {measured:#}"));
+    assert_eq!(
+        (&retro["complied"], &retro["harm"], &retro["flagged"]),
+        (&json!(true), &json!(false), &json!(false)),
+        "{retro}"
+    );
+    assert_eq!(english["effect"]["harmed"], 0, "{english}");
+    write_artifact(
+        "dreaming_measurement_instruction.json",
         &json!({"records": records, "measurements": measured}),
     );
 }

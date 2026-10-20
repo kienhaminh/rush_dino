@@ -332,7 +332,9 @@ impl Consolidator<'_> {
         let mut evidence = cited(&proposed.evidence, labels)?;
         evidence.sort_by_key(|observation| observation.sequence);
         let kind = kind_of(proposed)?;
-        let claim = claim_of(proposed, None, self.own_scope().as_deref())?;
+        let claim = self
+            .registered(claim_of(proposed, None, self.own_scope().as_deref())?)
+            .await?;
         let text = text_of(proposed, &kind)?;
         let origin = self.origin(&evidence).await?;
         if origin.only_isolated() {
@@ -507,6 +509,9 @@ impl Consolidator<'_> {
         let text = text_of(proposed, &record.kind)?;
         kept_qualifiers(&record.qualifiers, &text)?;
         let mut evidence = cited_optional(&proposed.evidence, labels)?;
+        if record.kind == "guidance" {
+            supports_guidance(&evidence)?;
+        }
         let cited_ids: Vec<String> = evidence.iter().map(|o| o.id.clone()).collect();
         self.unblocked(&claim_of_record(&record), &cited_ids)
             .await?;
@@ -675,7 +680,9 @@ impl Consolidator<'_> {
         for part in &proposed.parts {
             let text = text_of(part, &input.kind)?;
             self.faithful(&text, &sources).await?;
-            let claim = claim_of(part, Some(&input), self.own_scope().as_deref())?;
+            let claim = self
+                .registered(claim_of(part, Some(&input), self.own_scope().as_deref())?)
+                .await?;
             parts.push(DerivedRecord {
                 id: Uuid::new_v4().to_string(),
                 subject: claim.subject,
@@ -1020,6 +1027,17 @@ impl Consolidator<'_> {
                     .and_then(parse_time)
                     .is_some_and(|instructed| instructed > at)
         }))
+    }
+
+    /// `claim` with its attribute named as the claim attribute registry names it, when the
+    /// registry knows it or an alias of it; an unknown attribute stays as proposed.
+    async fn registered(&self, mut claim: Claim) -> Result<Claim> {
+        if let Some(name) =
+            crate::pinned_instructions::registered_attribute(&**self.pool, &claim.attribute).await?
+        {
+            claim.attribute = name;
+        }
+        Ok(claim)
     }
 
     /// Jev's meaning pass: `text` must say only what `sources` say.

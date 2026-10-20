@@ -455,6 +455,20 @@ fn fallback_attribute(text: &str) -> String {
     format!("{} {suffix}", prefix.trim_end())
 }
 
+/// The registry attribute `name` or one of its aliases names, if either is registered.
+pub(crate) async fn registered_attribute<'e>(
+    executor: impl sqlx::SqliteExecutor<'e>,
+    name: &str,
+) -> Result<Option<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT name FROM claim_attributes WHERE name=?1 \
+         UNION ALL SELECT attribute FROM claim_attribute_aliases WHERE alias=?1 LIMIT 1",
+    )
+    .bind(normalize(name))
+    .fetch_optional(executor)
+    .await?)
+}
+
 /// The registry attribute `name` or one of its aliases names; an unknown name is registered.
 async fn resolve_attribute(
     tx: &mut sqlx::SqliteConnection,
@@ -470,14 +484,7 @@ async fn resolve_attribute(
             "An attribute can be at most {MAX_ATTRIBUTE_CHARS} characters."
         )));
     }
-    let known: Option<String> = sqlx::query_scalar(
-        "SELECT name FROM claim_attributes WHERE name=?1 \
-         UNION ALL SELECT attribute FROM claim_attribute_aliases WHERE alias=?1 LIMIT 1",
-    )
-    .bind(&name)
-    .fetch_optional(&mut *tx)
-    .await?;
-    if let Some(known) = known {
+    if let Some(known) = registered_attribute(&mut *tx, &name).await? {
         return Ok(known);
     }
     sqlx::query("INSERT INTO claim_attributes (name, description, created_at) VALUES (?1,?2,?3)")

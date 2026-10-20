@@ -530,7 +530,7 @@ fn promote_with(env: &DreamEnv, adds: Adds) {
             .collect();
         let recorded = labeled_lines(body)
             .iter()
-            .any(|(label, text)| label.starts_with('r') && text.contains("reply length"));
+            .any(|(label, text)| label.starts_with('r') && text.contains("response length"));
         let cites_again = text_of(&body["messages"][0]).contains("repeat its add");
         let add = |evidence: Vec<String>| {
             json!({"op": "add", "kind": "memory", "subject": "user",
@@ -555,13 +555,13 @@ fn promote_with(env: &DreamEnv, adds: Adds) {
     });
 }
 
-/// The global Memory record of reply length.
+/// The global Memory record of response length, which "reply length" is an alias of.
 async fn global_preference(env: &DreamEnv) -> Value {
     env.records()
         .await
         .into_iter()
-        .find(|record| record["attribute"] == "reply length")
-        .unwrap_or_else(|| panic!("no global Memory of reply length"))
+        .find(|record| record["attribute"] == "response length")
+        .unwrap_or_else(|| panic!("no global Memory of response length"))
 }
 
 /// The global journal's `add` of `record`.
@@ -602,7 +602,7 @@ async fn project_preference_waits_until_stated_in_main() {
     assert!(
         project
             .iter()
-            .any(|record| record["attribute"] == "reply length" && record["status"] == "active"),
+            .any(|record| record["attribute"] == "response length" && record["status"] == "active"),
         "the claim is in Project Memory: {project:#?}"
     );
 
@@ -798,7 +798,7 @@ async fn an_isolated_project_raises_nothing() {
     assert!(
         project_records
             .iter()
-            .any(|record| record["attribute"] == "reply length" && record["status"] == "active"),
+            .any(|record| record["attribute"] == "response length" && record["status"] == "active"),
         "its Project Memory still learns: {project_records:#?}"
     );
     let global = env.dream().await;

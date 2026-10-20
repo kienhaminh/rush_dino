@@ -12,16 +12,18 @@
 //! - the dream's model calls are not traced with purpose `dreaming`;
 //! - a dream killed mid-extraction, or one past its token budget, extracts the same turn
 //!   twice when it resumes, or loses the turns it never reached;
-//! - a dream that cannot reach Jev advances its checkpoint, so the turns it skipped are lost.
+//! - a dream that cannot reach Jev advances its checkpoint, so the turns it skipped are lost;
+//! - a tool call a stopped server left running hides every later failed tool.
 //!
-//! Writes `$CARGO_TARGET_TMPDIR/dreaming_gather.json` and `dreaming_resume.json`.
+//! Writes `$CARGO_TARGET_TMPDIR/dreaming_gather.json`, `dreaming_resume.json` and
+//! `dreaming_stale_tool.json`.
 use std::{sync::atomic::Ordering, time::Duration};
 
 use serde_json::{json, Value};
 
 use crate::support::{
     dreaming::{is_stage, label_of, labeled_lines, noul, DreamEnv},
-    server::write_artifact,
+    server::{open_db, write_artifact},
 };
 
 /// The words of `text` longer than two letters, lowercased.
@@ -299,5 +301,48 @@ async fn an_interrupted_dream_resumes_without_duplicates() {
     write_artifact(
         "dreaming_resume.json",
         &json!({"interrupted": interrupted, "deferred": deferred, "budgeted": budgeted, "rest": rest}),
+    );
+}
+
+#[tokio::test]
+async fn a_tool_call_left_running_by_a_stopped_server_does_not_hide_later_failures() {
+    let home = tempfile::tempdir().expect("temp home");
+    let mut env = DreamEnv::start(home.path(), |_| {}).await;
+    select_follow_ups_with(&env, "Actually");
+    extract(&env, &[]);
+    env.say("Draft the plan", "Drafted.").await;
+    let pool = open_db(home.path()).await;
+    sqlx::query(
+        "INSERT INTO tool_invocations (id,tool_call_id,conversation_id,agent_id,provider,model,\
+         selection_source,tool_name,status,task_excerpt,arguments_excerpt,judge_status,\
+         created_at) VALUES ('stale','stale','desktop','main','recorded','recorded','default',\
+         'bash','running','','','not_ready',?1)",
+    )
+    .bind((chrono::Utc::now() - chrono::Duration::minutes(5)).to_rfc3339())
+    .execute(&pool)
+    .await
+    .expect("seed a running tool call");
+    pool.close().await;
+    env.restart(home.path()).await;
+
+    env.say(
+        &json!({"tool": "read", "args": {"path": "/definitely/not/here.txt"}}).to_string(),
+        "That file is missing.",
+    )
+    .await;
+    let dream = env.dream().await;
+    assert_eq!(dream["status"], "completed", "{dream}");
+    let observations = env.observations(&dream).await;
+    let failed = observations
+        .iter()
+        .find(|observation| observation["signal"] == "tool_failed")
+        .unwrap_or_else(|| panic!("no failed tool past the stale call in {observations:#?}"));
+    assert!(
+        failed["content"].as_str().unwrap().contains("read"),
+        "{failed}"
+    );
+    write_artifact(
+        "dreaming_stale_tool.json",
+        &json!({"dream": dream, "observations": observations}),
     );
 }

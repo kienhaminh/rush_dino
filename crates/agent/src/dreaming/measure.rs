@@ -340,7 +340,7 @@ impl Measurer<'_> {
             judged.push((item, opportunity, opportunity && complied, new));
         }
         let correction: Option<String> = sqlx::query_scalar(
-            "SELECT id FROM observations WHERE provenance='user' \
+            "SELECT id FROM observations WHERE provenance='user' AND kind='correction' \
              AND json_extract(evidence_json,'$.messageId')=?1 ORDER BY sequence LIMIT 1",
         )
         .bind(&reply.id)

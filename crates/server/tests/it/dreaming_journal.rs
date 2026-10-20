@@ -4,6 +4,7 @@
 //!
 //! Failure scenarios this E2E guards:
 //! - a claim repeated under the same key is proposed again, or rewrites the record's text;
+//! - a claim named by a registered alias of its attribute is kept as a second claim;
 //! - a claim of opposite polarity or another scope merges into the existing record, or does so
 //!   without a logged near-collision;
 //! - Guidance supported only by tool output (an injected command) is proposed;
@@ -17,8 +18,8 @@
 //! - Memory the user stated in Main waits for approval.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/dreaming_journal.json`, `dreaming_qualifiers.json`,
-//! `dreaming_split_qualifiers.json`, `dreaming_pending_edit.json` and
-//! `dreaming_bounded_batch.json`.
+//! `dreaming_split_qualifiers.json`, `dreaming_pending_edit.json`,
+//! `dreaming_bounded_batch.json` and `dreaming_attribute_alias.json`.
 use reqwest::Method;
 use serde_json::{json, Value};
 
@@ -281,6 +282,60 @@ async fn a_dream_proposes_records_and_attaches_repeated_claims() {
     write_artifact(
         "dreaming_journal.json",
         &json!({"journal": journal, "records": env.records().await}),
+    );
+}
+
+#[tokio::test]
+async fn a_claim_named_by_an_attribute_alias_attaches_to_its_record() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |_| {}).await;
+    evaluate(&env);
+    // "commit language" is a seeded alias of "commit message language".
+    model(&env, |body| {
+        [
+            (
+                "write commit messages in English",
+                "commit message language",
+            ),
+            ("commit messages must be in English", "Commit  Language"),
+        ]
+        .into_iter()
+        .filter_map(|(needle, attribute)| {
+            let evidence = labels(body, 'o', needle);
+            (!evidence.is_empty()).then(|| {
+                json!({"op": "add", "kind": "memory", "subject": "user",
+                    "attribute": attribute, "scope": "global", "polarity": "positive",
+                    "conditions": "", "text": "The user writes commit messages in English.",
+                    "evidence": evidence})
+            })
+        })
+        .collect()
+    });
+
+    env.say("Commit the fix", "Committed.").await;
+    env.say("Actually, write commit messages in English.", "Sure.")
+        .await;
+    assert_eq!(env.dream().await["status"], "completed");
+    env.say("Actually, commit messages must be in English.", "Sure.")
+        .await;
+    let second = env.dream().await;
+    assert_eq!(second["status"], "completed", "{second}");
+
+    let journal = env.journal().await;
+    let records = env.records().await;
+    assert_eq!(records.len(), 1, "one claim: {records:#?}");
+    assert_eq!(records[0]["attribute"], "commit message language");
+    assert_eq!(
+        records[0]["evidence"].as_array().map(Vec::len),
+        Some(2),
+        "{records:#?}"
+    );
+    let attached = entries(&journal, "attach", "applied");
+    assert_eq!(attached.len(), 1, "{journal:#}");
+    assert_eq!(attached[0]["recordId"], records[0]["id"]);
+    write_artifact(
+        "dreaming_attribute_alias.json",
+        &json!({"journal": journal, "records": records}),
     );
 }
 

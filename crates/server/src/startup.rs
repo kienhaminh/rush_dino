@@ -175,6 +175,8 @@ impl ServerServices {
         {
             tracing::warn!(%error, "skill suites not seeded");
         }
+        let booted_at = chrono::Utc::now();
+        rushdino_agent::dreaming::runs::mark_boot(booted_at);
         if let Err(error) =
             rushdino_agent::dreaming::runs::interrupt_stale(runtime_state.pool().as_ref()).await
         {
@@ -187,7 +189,7 @@ impl ServerServices {
         }
         // Reconcile stale runs in the background so it doesn't block server startup.
         let runtime_bg = runtime_state.agent_runtime();
-        let booted_at = chrono::Utc::now().to_rfc3339();
+        let booted_at = booted_at.to_rfc3339();
         tokio::spawn(async move {
             if let Err(e) = runtime_bg.reconcile_incomplete_runs(&booted_at).await {
                 tracing::warn!("background run reconciliation failed: {e}");
