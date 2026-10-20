@@ -31,7 +31,7 @@
 
 ## Verification
 
-- Run the full gate once before opening or updating a PR, not before every commit. All three workspace checks must pass, plus `cd macos && swift build && swift test` when Swift changed:
+- Before calling work done and before every push, all three workspace checks must pass:
 
   ```sh
   cargo check --workspace
@@ -39,7 +39,7 @@
   cargo test --workspace
   ```
 
-- Before each commit, run only `cargo check --workspace`, `cargo clippy --workspace -- -D warnings` and the tests the change touches. Run focused checks while iterating. Format touched Rust files with `cargo fmt -p <crate>` or `rustfmt <file>`.
+- Run focused checks while iterating. Format touched Rust files with `cargo fmt -p <crate>` or `rustfmt <file>`.
 - For macOS, use `./scripts/build-and-run.sh [smoke|release]` and `cd macos && swift test`. For TypeScript workspaces, use Bun and the committed `bun.lock` with `bun install --frozen-lockfile`. For landing, use `landing/package.json`; capture screenshots with `bun scripts/landing-shots.mjs`.
 
 ## Git
