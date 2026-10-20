@@ -100,6 +100,15 @@ test("lists every component group with a jump link and live samples", async () =
     host.querySelector("#ui-kit-chat .thinking-trace .thinking-header")
       ?.textContent,
   ).toContain("Worked for 8s");
+  // A finished trace folds its steps; the header opens them again.
+  expect(host.querySelectorAll("#ui-kit-chat .thinking-step")).toHaveLength(0);
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>(
+        "#ui-kit-chat .thinking-trace .thinking-header",
+      )!
+      .click(),
+  );
   expect(host.querySelectorAll("#ui-kit-chat .thinking-step")).toHaveLength(6);
   expect(host.querySelectorAll("#ui-kit-chat .answer-source")).toHaveLength(5);
   expect(host.querySelectorAll("#ui-kit-chat .answer-cite")).toHaveLength(4);

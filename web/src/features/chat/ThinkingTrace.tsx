@@ -293,10 +293,12 @@ export function ThinkingTrace({
   now?: number;
   className?: string;
 }) {
-  const [open, setOpen] = useState(true);
+  // Open while it works, folded once done, unless you toggled it.
+  const [toggled, setToggled] = useState<boolean | null>(null);
   const [allSources, setAllSources] = useState<Set<string>>(new Set());
   const root = trace.root?.span;
   const live = !root || root.status === "running";
+  const open = toggled ?? live;
   const clock = useNow(live, now);
   if (!root) return null;
   const failed = root.status === "error";
@@ -319,7 +321,7 @@ export function ThinkingTrace({
         type="button"
         className="thinking-header"
         aria-expanded={open}
-        onClick={() => setOpen(!open)}
+        onClick={() => setToggled(!open)}
       >
         {live ? (
           <PixelMark />
