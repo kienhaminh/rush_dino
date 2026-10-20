@@ -1,6 +1,7 @@
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use chrono::{DateTime, Utc};
+use serde_json::Value;
 use tokio::sync::{mpsc, oneshot, Mutex};
 use uuid::Uuid;
 
@@ -161,6 +162,19 @@ impl InputRequestGate {
         let request = entry.request.clone();
         let _ = entry.responder.send(result);
         Ok(request)
+    }
+
+    /// Submits `values` read from a free-text chat reply. They skip the spec's validation:
+    /// the asking agent interprets them.
+    pub async fn answer_in_words(&self, request_id: &str, values: Value) -> Result<InputRequest> {
+        let entry = self
+            .pending
+            .lock()
+            .await
+            .remove(request_id)
+            .ok_or_else(|| AppError::NotFound(format!("input request '{request_id}' not found")))?;
+        let _ = entry.responder.send(InputRequestResult::submitted(values));
+        Ok(entry.request)
     }
 }
 

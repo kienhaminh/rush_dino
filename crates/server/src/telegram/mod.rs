@@ -2,6 +2,7 @@ mod client;
 mod delivery;
 mod dispatch;
 mod feedback;
+mod input_replies;
 pub(crate) mod metrics;
 pub(crate) mod pairing;
 mod pairing_storage;
@@ -9,7 +10,7 @@ mod runs;
 mod storage;
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{Arc, Mutex},
     time::Duration,
@@ -25,6 +26,7 @@ use sqlx::SqlitePool;
 use crate::{input_request_gate::InputRequestGate, runtime_state::RuntimeState, state::AppState};
 
 use self::client::{ApiFailure, BotIdentity, TelegramClient, TelegramUpdate};
+use self::input_replies::{InputWait, WaitKey};
 
 const POLL_RETRY_DELAY: Duration = Duration::from_secs(1);
 const WORKER_IDLE_DELAY: Duration = Duration::from_millis(500);
@@ -38,6 +40,7 @@ struct TelegramGateway {
     credentials_path: PathBuf,
     active_updates: Arc<Mutex<HashSet<(i64, i64)>>>,
     active_group_topics: Arc<Mutex<HashSet<(i64, i64, i64)>>>,
+    input_waits: Arc<Mutex<HashMap<WaitKey, InputWait>>>,
     feedback_retry_at: Arc<Mutex<Option<tokio::time::Instant>>>,
 }
 
@@ -70,6 +73,7 @@ pub fn spawn(
         credentials_path,
         active_updates: Arc::new(Mutex::new(HashSet::new())),
         active_group_topics: Arc::new(Mutex::new(HashSet::new())),
+        input_waits: Arc::new(Mutex::new(HashMap::new())),
         feedback_retry_at: Arc::new(Mutex::new(Some(tokio::time::Instant::now()))),
     });
     tokio::spawn(gateway.clone().poll_loop());

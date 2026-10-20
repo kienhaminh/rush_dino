@@ -394,23 +394,6 @@
   animation: scenario-fade-in 200ms ease-out both;
 }
 
-.scenario-planned {
-  margin-left: 6px;
-  padding: 0 6px;
-  border: 1px dashed var(--border);
-  border-radius: 999px;
-  color: var(--muted-foreground);
-  font-size: 11px;
-  line-height: 18px;
-  white-space: nowrap;
-}
-
-.scenario-tg-message > .scenario-planned {
-  margin: 3px 0 0;
-  background: rgb(255 255 255 / 60%);
-  color: #5d6b55;
-}
-
 .scenario-tg-dots {
   display: flex;
   gap: 4px;

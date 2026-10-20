@@ -93,6 +93,7 @@ mod task_processes;
 mod team_management;
 mod telegram_gateway;
 mod telegram_groups;
+mod telegram_input_replies;
 mod telegram_pairing;
 mod tool_call_ids;
 mod tool_call_order;

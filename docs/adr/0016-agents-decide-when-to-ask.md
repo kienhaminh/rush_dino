@@ -25,5 +25,6 @@ Permission modes are not built. A background session runs its tools as any other
 ## Consequences
 
 - A message from the authorized Telegram account can start any command an agent can run. Telegram groups still have no local tools.
+- Telegram is the one surface without a question card. A Telegram run asks in its chat in plain text and stops "typing…"; the next message from the same user in that chat answers it, read into the spec's single field (a numbered choice, yes/no, a number) or passed as `reply` for the agent to interpret. Any other user or chat starts its own run. A question already answered elsewhere, or timed out, no longer catches the next message.
 - `RunState::AwaitingApproval`, `RunState::Blocked`, the `approval_state` and `policy_decision` columns and old `approval.state` command events stay readable for old rows; nothing writes them.
 - The marketing pages and any copy that promises approval gates need rewriting.

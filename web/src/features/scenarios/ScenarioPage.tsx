@@ -227,9 +227,6 @@ function TelegramThread({ chat, time }: { chat: TelegramChat; time: number }) {
                   {message.author && <b>{message.author}</b>}
                   {message.text}
                 </p>
-                {message.planned && (
-                  <span className="scenario-planned">Planned</span>
-                )}
                 {message.reaction != null && time >= message.reaction && (
                   <span className="scenario-tg-reaction" aria-label="Reacted">
                     👍
@@ -299,9 +296,7 @@ export function ScenarioPage() {
         sent from one shows up in the other. Telegram gets its own conversation,
         a 👍 and “typing…” instead of steps, and plain-text replies. When a
         Telegram run needs a decision, Dino asks in the chat and your next
-        message tells it what to do, so you never need the computer; that part
-        is planned (today the bot sends a notice and the question waits in the
-        desktop app). The Mac app is drawn with web components, so its frame is
+        message tells it what to do, so you never need the computer. The Mac app is drawn with web components, so its frame is
         an approximation. Components live in the{" "}
         <Link to="/ui-kit">UI kit</Link>.
       </p>
@@ -343,9 +338,6 @@ export function ScenarioPage() {
                   {surfaceLabels[event.surface]}
                 </span>
                 {event.text}
-                {event.planned && (
-                  <span className="scenario-planned">Planned</span>
-                )}
               </button>
             </li>
           ))}

@@ -42,13 +42,14 @@ impl TelegramGateway {
                     });
                 }
                 input = input_rx.recv(), if inputs_open => match input {
-                    Some(request) => self.notify_input(&update, request, run_token.as_deref()).await,
+                    Some(request) => self.ask_in_chat(&update, &request, run_token.as_deref()).await,
                     None => inputs_open = false,
                 },
             }
         }
 
         self.input_gate.unregister_session(&session_id).await;
+        self.stop_waiting(&update);
         self.finish_run(
             &update,
             &run_id,
@@ -58,23 +59,6 @@ impl TelegramGateway {
         )
         .await;
         self.clear_active(&update);
-    }
-
-    async fn notify_input(&self, update: &InboxRecord, request: InputRequest, token: Option<&str>) {
-        let title = request.payload.spec.title;
-        let text =
-            format!("RushDino needs your input: {title}. Continue in the RushDino desktop app.");
-        if let Err(error) = self
-            .enqueue_if_allowed(
-                update,
-                &format!("input:{}", request.request_id),
-                &text,
-                token,
-            )
-            .await
-        {
-            tracing::warn!(error = %error, update_id = update.update_id, "failed to queue Telegram input notice");
-        }
     }
 
     async fn finish_run(
@@ -172,14 +156,19 @@ impl TelegramGateway {
         };
         if initial.state == rushdino_agent::RunState::AwaitingInput {
             let token = self.current_token();
-            self.enqueue_if_allowed(
-                &update,
-                "recovered_input",
-                "RushDino is waiting for input. Continue in the RushDino desktop app.",
-                token.as_deref(),
-            )
-            .await
-            .ok();
+            match self.input_gate.find_pending_for_run(&run_id).await {
+                Some(request) => self.ask_in_chat(&update, &request, token.as_deref()).await,
+                None => {
+                    self.enqueue_if_allowed(
+                        &update,
+                        "recovered_input",
+                        "I lost the question I asked you after a restart. Send your request again.",
+                        token.as_deref(),
+                    )
+                    .await
+                    .ok();
+                }
+            }
         }
 
         let outcome = loop {
@@ -197,6 +186,7 @@ impl TelegramGateway {
                 Err(_) => break Err("runtime receipt unavailable".to_owned()),
             }
         };
+        self.stop_waiting(&update);
         let token = self.current_token();
         self.finish_run(&update, &run_id, &engine, outcome, token.as_deref())
             .await;

@@ -106,8 +106,6 @@ export type TelegramMessage = {
   text: string;
   /** When the bot's 👍 lands on this message. */
   reaction?: number;
-  /** Not built yet: the scenario shows the intended design. */
-  planned?: boolean;
 };
 
 export type TelegramChat = {
@@ -140,7 +138,6 @@ export const telegramChats: { direct: TelegramChat; group: TelegramChat } = {
         at: direct.question,
         from: "dino",
         text: "I've drafted the line. Should I commit it to a new branch, docs/journal-lock, or straight to main?",
-        planned: true,
       },
       {
         id: "tg-2b",
@@ -199,8 +196,6 @@ export type ScriptEvent = {
   at: number;
   surface: Surface;
   text: string;
-  /** Not built yet: the scenario shows the intended design. */
-  planned?: boolean;
 };
 
 /** What happens between the surfaces, in order. */
@@ -237,13 +232,11 @@ export const events: ScriptEvent[] = [
     at: direct.question,
     surface: "telegram",
     text: "Dino needs a decision, so it asks in the chat like a person would",
-    planned: true,
   },
   {
     at: direct.answered,
     surface: "telegram",
     text: "Your next message is the go-ahead: Dino reads it and carries on, no desktop needed",
-    planned: true,
   },
   {
     at: direct.reply,

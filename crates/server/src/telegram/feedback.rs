@@ -39,23 +39,7 @@ impl TelegramGateway {
         }
         let client = TelegramClient::new(&config.telegram.api_base_url, token).ok()?;
         if acknowledge {
-            if let Some(message_id) = update.message_id {
-                let gateway = self.clone();
-                let update = update.clone();
-                let fingerprint = fingerprint.clone();
-                let client = client.clone();
-                tokio::spawn(async move {
-                    if gateway.feedback_allowed(&update, &fingerprint).await
-                        && gateway.feedback_due()
-                    {
-                        if let Err(failure) =
-                            client.acknowledge_message(update.chat_id, message_id).await
-                        {
-                            gateway.feedback_failed("reaction", &failure);
-                        }
-                    }
-                });
-            }
+            self.spawn_acknowledgement(update, &client, &fingerprint);
         }
         let gateway = self.clone();
         let update = update.clone();
@@ -94,6 +78,43 @@ impl TelegramGateway {
                 tokio::time::sleep(STATE_REFRESH).await;
             }
         })))
+    }
+
+    /// Reacts 👍 to `update` when the destination still allows feedback.
+    pub(super) async fn acknowledge(self: &Arc<Self>, update: &InboxRecord) {
+        let Ok((config, credentials)) = self.load_settings() else {
+            return;
+        };
+        let Some(token) = credentials.telegram_bot_token.as_deref() else {
+            return;
+        };
+        let fingerprint = connection_fingerprint(token, &config.telegram.api_base_url);
+        let Ok(client) = TelegramClient::new(&config.telegram.api_base_url, token) else {
+            return;
+        };
+        self.spawn_acknowledgement(update, &client, &fingerprint);
+    }
+
+    fn spawn_acknowledgement(
+        self: &Arc<Self>,
+        update: &InboxRecord,
+        client: &TelegramClient,
+        fingerprint: &str,
+    ) {
+        let Some(message_id) = update.message_id else {
+            return;
+        };
+        let gateway = self.clone();
+        let update = update.clone();
+        let fingerprint = fingerprint.to_owned();
+        let client = client.clone();
+        tokio::spawn(async move {
+            if gateway.feedback_allowed(&update, &fingerprint).await && gateway.feedback_due() {
+                if let Err(failure) = client.acknowledge_message(update.chat_id, message_id).await {
+                    gateway.feedback_failed("reaction", &failure);
+                }
+            }
+        });
     }
 
     async fn feedback_allowed(&self, update: &InboxRecord, fingerprint: &str) -> bool {
