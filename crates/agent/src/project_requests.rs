@@ -394,8 +394,9 @@ impl ProjectRequests {
         let current_provider = crate::model_choice::current_provider();
         let project_name: String = sqlx::query_scalar("SELECT name FROM projects WHERE id=?")
             .bind(project)
-            .fetch_one(self.pool.as_ref())
-            .await?;
+            .fetch_optional(self.pool.as_ref())
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("Project {project} not found")))?;
         let project_link = format!("rushdino://projects/{project}");
         let task_title = task
             .lines()

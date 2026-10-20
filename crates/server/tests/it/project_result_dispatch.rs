@@ -6,6 +6,8 @@
 //!   result, so other conversations never get their answer.
 //! - a synthesis whose lane admission fails once is given up on, and the
 //!   chat gets the fallback instead of Main's summary.
+//! - a request to a Project that does not exist is a server error instead
+//!   of not found.
 use reqwest::{Method, StatusCode};
 use serde_json::json;
 
@@ -172,4 +174,20 @@ async fn a_synthesis_refused_its_lane_once_is_summarized_on_the_next_pass() {
         &json!({"run": run, "synthesis": synthesis, "delivered": delivered}),
     );
     h.stop().await;
+}
+
+#[tokio::test]
+async fn a_request_to_an_unknown_project_is_not_found() {
+    let home = tempfile::tempdir().expect("home");
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let (status, body) = h
+        .api
+        .call(
+            Method::POST,
+            "/api/runs",
+            Some(json!({"message": "hello", "conversationId": "desktop", "projectId": "proj_missing"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert!(body.to_string().contains("proj_missing"), "{body}");
 }
