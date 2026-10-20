@@ -5,7 +5,7 @@ import { cn } from "cn";
 // BRAND.md §5 buttons: md radius, 28pt default face, flat (no shadows),
 // 120ms hover. Secondary is the outlined hairline; ghost reads muted.
 const buttonVariants = cva(
-  "group/button inline-flex shrink-0 items-center justify-center rounded-lg border border-transparent bg-clip-padding text-[12.5px] font-medium whitespace-nowrap transition-colors duration-120 outline-none select-none focus-visible:ring-[1.5px] focus-visible:ring-ring/65 disabled:pointer-events-none disabled:opacity-45 aria-invalid:border-destructive aria-invalid:ring-[1.5px] aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+  "group/button inline-flex shrink-0 items-center justify-center rounded-lg border border-transparent bg-clip-padding text-[12.5px] [line-height:normal] font-medium whitespace-nowrap transition-colors duration-120 outline-none select-none focus-visible:ring-[1.5px] focus-visible:ring-ring/65 disabled:pointer-events-none disabled:opacity-45 aria-invalid:border-destructive aria-invalid:ring-[1.5px] aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
   {
     variants: {
       variant: {
