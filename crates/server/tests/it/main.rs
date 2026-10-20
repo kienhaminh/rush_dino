@@ -95,6 +95,7 @@ mod provider_errors;
 mod provider_routes;
 mod provider_secrets;
 mod reasoning_persistence;
+mod reply_surface;
 mod run_titles;
 mod runtime_clock;
 mod selected_skills;

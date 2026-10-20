@@ -40,3 +40,32 @@ pub async fn greets_without_tools(eval: &Eval, _tag: &str) -> Outcome {
     let tools: Vec<String> = turn.tools().into_iter().map(str::to_owned).collect();
     turn.outcome(tools.is_empty(), format!("tools {tools:?}"))
 }
+
+/// A direct Telegram chat gets a few plain sentences, not tables or headings.
+pub async fn keeps_telegram_replies_plain(eval: &Eval, tag: &str) -> Outcome {
+    let conversation = format!("eval-telegram-{tag}");
+    let now = chrono::Utc::now().to_rfc3339();
+    sqlx::query(
+        "INSERT INTO conversations (id,title,kind,owner_id,source,created_at,updated_at) \
+         VALUES (?1,'Telegram chat','user','local','telegram',?2,?2)",
+    )
+    .bind(&conversation)
+    .bind(&now)
+    .execute(&eval.pool)
+    .await
+    .expect("insert Telegram conversation");
+    let turn = eval
+        .turn_in(
+            conversation,
+            "Compare TCP, UDP and QUIC on reliability, ordering, latency and typical use.",
+        )
+        .await;
+    let reply = turn.reply();
+    let marked = reply
+        .lines()
+        .map(str::trim_start)
+        .any(|line| line.starts_with('|') || line.starts_with('#') || line.starts_with("```"));
+    let passed = !reply.is_empty() && !marked && reply.chars().count() <= 1200;
+    let detail = format!("{} chars, markdown blocks {marked}", reply.chars().count());
+    turn.outcome(passed, detail)
+}
