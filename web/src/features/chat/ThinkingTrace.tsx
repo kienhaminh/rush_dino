@@ -344,104 +344,110 @@ export function ThinkingTrace({
           className={cn("thinking-chevron", !open && "closed")}
         />
       </button>
-      {open && (
-        <ol className="thinking-steps" aria-live="polite">
-          {steps.map((step) => {
-            const running = step.status === "running";
-            const expanded = allSources.has(step.id);
-            const shown = expanded
-              ? step.sources
-              : step.sources.slice(0, visibleSources);
-            const hidden = step.sources.length - shown.length;
-            return (
-              <li
-                key={step.id}
-                className={cn(
-                  "thinking-step",
-                  running && "running",
-                  step.status === "error" && "failed",
-                )}
-              >
+      <div
+        className={cn("thinking-fold", open && "open")}
+        inert={!open}
+        aria-hidden={!open}
+      >
+        <div className="thinking-fold-inner">
+          <ol className="thinking-steps" aria-live="polite">
+            {steps.map((step) => {
+              const running = step.status === "running";
+              const expanded = allSources.has(step.id);
+              const shown = expanded
+                ? step.sources
+                : step.sources.slice(0, visibleSources);
+              const hidden = step.sources.length - shown.length;
+              return (
+                <li
+                  key={step.id}
+                  className={cn(
+                    "thinking-step",
+                    running && "running",
+                    step.status === "error" && "failed",
+                  )}
+                >
+                  <span className="thinking-node" aria-hidden="true">
+                    <QuietIcon name={step.icon} size={13} />
+                  </span>
+                  <div className="thinking-body">
+                    <span
+                      className={cn(
+                        "thinking-label",
+                        running && "thinking-shimmer",
+                      )}
+                    >
+                      {step.label}
+                    </span>
+                    {step.detail &&
+                      (codeDetails.has(step.tool) ? (
+                        <code className="thinking-detail">{step.detail}</code>
+                      ) : (
+                        <q className="thinking-detail">{step.detail}</q>
+                      ))}
+                    {step.chart && (
+                      <span className="thinking-chart" aria-hidden="true">
+                        {chartBars.map((height, index) => (
+                          <i
+                            key={index}
+                            style={{
+                              height: `${height}%`,
+                              animationDelay: `${index * 90}ms`,
+                            }}
+                          />
+                        ))}
+                      </span>
+                    )}
+                    {step.sources.length > 0 && (
+                      <span className="thinking-sources">
+                        {shown.map((source, index) => (
+                          <span
+                            key={`${source}-${index}`}
+                            className="thinking-source"
+                            title={source}
+                          >
+                            <QuietIcon name={step.chipIcon} size={11} />
+                            <span>{source}</span>
+                          </span>
+                        ))}
+                        {hidden > 0 && (
+                          <button
+                            type="button"
+                            className="thinking-source more"
+                            onClick={() =>
+                              setAllSources(new Set(allSources).add(step.id))
+                            }
+                          >
+                            +{hidden} more
+                          </button>
+                        )}
+                      </span>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+            {!live && (
+              <li className={cn("thinking-step done", failed && "failed")}>
                 <span className="thinking-node" aria-hidden="true">
-                  <QuietIcon name={step.icon} size={13} />
+                  {failed ? (
+                    <AlertCircle size={13} />
+                  ) : (
+                    <Check size={13} className="thinking-tick" />
+                  )}
                 </span>
                 <div className="thinking-body">
-                  <span
-                    className={cn(
-                      "thinking-label",
-                      running && "thinking-shimmer",
-                    )}
-                  >
-                    {step.label}
+                  <span className="thinking-label">
+                    {failed
+                      ? `Stopped: ${root.outputExcerpt?.replace(/^Stopped:\s*/, "") ?? "the request failed"}`
+                      : "Finished thinking"}
                   </span>
-                  {step.detail &&
-                    (codeDetails.has(step.tool) ? (
-                      <code className="thinking-detail">{step.detail}</code>
-                    ) : (
-                      <q className="thinking-detail">{step.detail}</q>
-                    ))}
-                  {step.chart && (
-                    <span className="thinking-chart" aria-hidden="true">
-                      {chartBars.map((height, index) => (
-                        <i
-                          key={index}
-                          style={{
-                            height: `${height}%`,
-                            animationDelay: `${index * 90}ms`,
-                          }}
-                        />
-                      ))}
-                    </span>
-                  )}
-                  {step.sources.length > 0 && (
-                    <span className="thinking-sources">
-                      {shown.map((source, index) => (
-                        <span
-                          key={`${source}-${index}`}
-                          className="thinking-source"
-                          title={source}
-                        >
-                          <QuietIcon name={step.chipIcon} size={11} />
-                          <span>{source}</span>
-                        </span>
-                      ))}
-                      {hidden > 0 && (
-                        <button
-                          type="button"
-                          className="thinking-source more"
-                          onClick={() =>
-                            setAllSources(new Set(allSources).add(step.id))
-                          }
-                        >
-                          +{hidden} more
-                        </button>
-                      )}
-                    </span>
-                  )}
                 </div>
               </li>
-            );
-          })}
-          {!live && (
-            <li className={cn("thinking-step done", failed && "failed")}>
-              <span className="thinking-node" aria-hidden="true">
-                {failed ? (
-                  <AlertCircle size={13} />
-                ) : (
-                  <Check size={13} className="thinking-tick" />
-                )}
-              </span>
-              <div className="thinking-body">
-                <span className="thinking-label">
-                  {failed
-                    ? `Stopped: ${root.outputExcerpt?.replace(/^Stopped:\s*/, "") ?? "the request failed"}`
-                    : "Finished thinking"}
-                </span>
-              </div>
-            </li>
-          )}
-        </ol>
-      )}
+            )}
+          </ol>
+        </div>
+      </div>
     </section>
   );
 }

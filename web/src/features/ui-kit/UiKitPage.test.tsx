@@ -101,7 +101,7 @@ test("lists every component group with a jump link and live samples", async () =
       ?.textContent,
   ).toContain("Worked for 8s");
   // A finished trace folds its steps; the header opens them again.
-  expect(host.querySelectorAll("#ui-kit-chat .thinking-step")).toHaveLength(0);
+  expect(host.querySelector("#ui-kit-chat .thinking-fold.open")).toBeNull();
   await act(async () =>
     host
       .querySelector<HTMLButtonElement>(
@@ -109,6 +109,7 @@ test("lists every component group with a jump link and live samples", async () =
       )!
       .click(),
   );
+  expect(host.querySelector("#ui-kit-chat .thinking-fold.open")).not.toBeNull();
   expect(host.querySelectorAll("#ui-kit-chat .thinking-step")).toHaveLength(6);
   expect(host.querySelectorAll("#ui-kit-chat .answer-source")).toHaveLength(5);
   expect(host.querySelectorAll("#ui-kit-chat .answer-cite")).toHaveLength(4);

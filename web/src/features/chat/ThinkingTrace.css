@@ -26,7 +26,7 @@
   outline-offset: -2px;
 }
 
-.thinking-trace:has(.thinking-steps) .thinking-header {
+.thinking-trace:has(.thinking-fold.open) .thinking-header {
   border-bottom: 1px solid var(--border);
 }
 
@@ -54,6 +54,26 @@
 
 .thinking-trace.open .thinking-steps {
   padding: 4px 0 0;
+}
+
+/* Folding glides the steps' height instead of dropping them at once. */
+.thinking-fold {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 260ms cubic-bezier(0.2, 0, 0, 1),
+    opacity 180ms ease-out;
+}
+
+.thinking-fold.open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.thinking-fold-inner {
+  min-height: 0;
+  overflow: hidden;
 }
 
 .thinking-timer {
@@ -395,6 +415,7 @@ code.thinking-detail {
     color: var(--muted-foreground) !important;
   }
   .thinking-chevron,
+  .thinking-fold,
   .thinking-node {
     transition: none;
   }
