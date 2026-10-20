@@ -850,14 +850,20 @@ impl crate::engine::AgentEngine {
             let system_message = epoch.system_message();
             (Some(epoch.id), system_message)
         };
+        // The surface hint stays in the cached prefix, ahead of per-run skills.
+        let source: Option<String> =
+            sqlx::query_scalar("SELECT source FROM conversations WHERE id=?")
+                .bind(conversation_id)
+                .fetch_optional(self.pool.as_ref())
+                .await?;
+        if let Some(hint) = source
+            .as_deref()
+            .and_then(|source| crate::reply_surface::reply_surface_hint(source, is_telegram_group))
+        {
+            push_system_layer(&mut system_message, hint.to_owned());
+        }
         if let Some(prompt) = selected_skills_prompt(selected_skills) {
-            if let Some(layers) = system_message.system_layers.as_mut() {
-                layers.push(prompt);
-                system_message.content = layers.join("\n\n");
-            } else {
-                system_message.content.push_str("\n\n");
-                system_message.content.push_str(&prompt);
-            }
+            push_system_layer(&mut system_message, prompt);
         }
         messages.insert(0, system_message);
 
@@ -947,6 +953,16 @@ async fn retract_ack(ack: Option<&crate::turn_ack::TurnAck>) {
         if let Err(error) = ack.retract().await {
             tracing::warn!(error = %error, "turn acknowledgement was not removed");
         }
+    }
+}
+
+fn push_system_layer(system_message: &mut Message, layer: String) {
+    if let Some(layers) = system_message.system_layers.as_mut() {
+        layers.push(layer);
+        system_message.content = layers.join("\n\n");
+    } else {
+        system_message.content.push_str("\n\n");
+        system_message.content.push_str(&layer);
     }
 }
 
