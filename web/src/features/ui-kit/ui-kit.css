@@ -263,3 +263,21 @@
     overflow-x: auto;
   }
 }
+.ui-kit-workflows {
+  display: block;
+  flex: none;
+  overflow: visible;
+  background: transparent;
+}
+.ui-kit-workflow-list {
+  width: 280px;
+  max-width: 100%;
+}
+.ui-kit-workflow-graph-label {
+  margin: 20px 0 8px;
+}
+.ui-kit-workflow-stage {
+  height: 360px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}

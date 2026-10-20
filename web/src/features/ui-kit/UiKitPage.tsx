@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { AlertCircle, MoreHorizontal } from "lucide-react";
 import { PageHeading, DetailRow } from "@/components/PageHeading";
 import { QuietIcon } from "@/components/QuietIcon";
@@ -110,6 +110,15 @@ import { MascotAvatar } from "../chat/MascotAvatar";
 import { MetricChart, Sparkline } from "../metrics/MetricChart";
 import { color } from "../metrics/format";
 import "../metrics/metrics.css";
+import type { WorkflowGraph as WorkflowGraphData } from "../workflows/api";
+import {
+  NodeKindMark,
+  NodeStatusIcon,
+  WorkflowGraph,
+  type NodeStatus,
+} from "../workflows/WorkflowGraph";
+import { nodeKindLabel, statusLabel } from "../workflows/workflow-node-model";
+import "../workflows/workflows.css";
 import "./ui-kit.css";
 
 const sections = [
@@ -125,6 +134,7 @@ const sections = [
   ["badges", "Badges and status"],
   ["cards", "Cards"],
   ["charts", "Charts"],
+  ["workflows", "Workflows"],
   ["tables", "Tables"],
   ["feedback", "Feedback"],
   ["chat", "Chat"],
@@ -322,6 +332,157 @@ function SampleSidebar() {
         </a>
       ))}
     </nav>
+  );
+}
+
+function sampleStep(
+  id: string,
+  dependsOn: string[],
+  capability: WorkflowGraphData["nodes"][number]["capability"] = "agent",
+  agentId: string | null = null,
+): WorkflowGraphData["nodes"][number] {
+  return {
+    id,
+    capability,
+    agentId,
+    instructions: "",
+    dependsOn,
+    inputs: dependsOn.length ? ["draft"] : [],
+    outputs: ["draft"],
+    timeoutSeconds: 600,
+    maxAttempts: 2,
+    covers: [],
+    arguments: null,
+  };
+}
+
+const sampleGraph: WorkflowGraphData = {
+  schemaVersion: 1,
+  objective: "Ship the 0.9 changelog",
+  criteria: [],
+  maxConcurrency: 2,
+  input: null,
+  nodes: [
+    sampleStep("collect_changes", [], "script"),
+    sampleStep("draft_notes", ["collect_changes"], "agent", "writer"),
+    sampleStep("check_links", ["collect_changes"], "function"),
+    sampleStep(
+      "review_copy",
+      ["draft_notes", "check_links"],
+      "agent",
+      "editor",
+    ),
+    sampleStep("publish", ["review_copy"], "agent_session"),
+  ],
+  edges: (
+    [
+      ["collect_changes", "draft_notes"],
+      ["collect_changes", "check_links"],
+      ["draft_notes", "review_copy"],
+      ["check_links", "review_copy"],
+      ["review_copy", "publish"],
+    ] as const
+  ).map(([from, to]) => ({ from, to, mappings: [] })),
+};
+
+const sampleStatuses = new Map<string, NodeStatus>([
+  ["collect_changes", "succeeded"],
+  ["draft_notes", "succeeded"],
+  ["check_links", "failed"],
+  ["review_copy", "waiting"],
+  ["publish", "pending"],
+]);
+
+const sampleDurations = new Map([
+  ["collect_changes", "4s"],
+  ["draft_notes", "1m 12s"],
+]);
+
+const nodeStatuses: NodeStatus[] = [
+  "pending",
+  "running",
+  "waiting",
+  "succeeded",
+  "failed",
+];
+
+function WorkflowSamples() {
+  const [selected, setSelected] = useState<string | null>("review_copy");
+  return (
+    // workflow-detail-page supplies the --wf-* status colours.
+    <div className="workflow-detail-page ui-kit-workflows">
+      <Specimen label="Step status">
+        {nodeStatuses.map((status) => (
+          <span key={status} className="ui-kit-status">
+            <NodeStatusIcon status={status} />
+            {statusLabel(status)}
+          </span>
+        ))}
+      </Specimen>
+      <Specimen label="Step kind">
+        {sampleGraph.nodes.slice(0, 4).map((node) => (
+          <span key={node.id} className="ui-kit-status">
+            <NodeKindMark node={node} />
+            {nodeKindLabel(node)}
+          </span>
+        ))}
+      </Specimen>
+      <Specimen label="Step chips">
+        <div className="workflow-chip-row">
+          {sampleGraph.nodes.map((node) => (
+            <button
+              key={node.id}
+              type="button"
+              className="workflow-chip"
+              onClick={() => setSelected(node.id)}
+            >
+              <i
+                className={`workflow-status-dot ${sampleStatuses.get(node.id)}`}
+              />
+              <span>{node.id.replaceAll("_", " ")}</span>
+            </button>
+          ))}
+        </div>
+      </Specimen>
+      <Specimen label="Workflow list">
+        <div className="workflow-list compact ui-kit-workflow-list">
+          {(
+            [
+              ["Ship the 0.9 changelog", "Running · 2 of 5 steps", "running"],
+              ["Triage new issues", "Paused", "waiting"],
+              ["Nightly eval run", "Completed", "succeeded"],
+              ["Rotate API keys", "Failed", "failed"],
+            ] as const
+          ).map(([title, meta, tone], index) => (
+            <button
+              key={title}
+              type="button"
+              className={`workflow-list-item${index === 0 ? " current" : ""}`}
+              aria-current={index === 0 || undefined}
+            >
+              <i className={`workflow-state-dot ${tone}`} />
+              <span className="workflow-list-copy">
+                <span className="workflow-list-title">{title}</span>
+                <span className="workflow-list-meta">{meta}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+      </Specimen>
+      <h3 className="ui-kit-label ui-kit-workflow-graph-label">Graph</h3>
+      <div
+        className="workflow-canvas-stage ui-kit-workflow-stage"
+        data-details-open="false"
+      >
+        <WorkflowGraph
+          graph={sampleGraph}
+          statuses={sampleStatuses}
+          durations={sampleDurations}
+          selectedNodeId={selected}
+          onSelectNode={setSelected}
+        />
+      </div>
+    </div>
   );
 }
 
@@ -846,6 +1007,13 @@ export function UiKitPage() {
             />
           </div>
         </div>
+      </KitSection>
+
+      <KitSection
+        id="workflows"
+        description="Workflows show steps as a graph. Each step carries a status icon and a kind mark; chips and list rows reuse the same status colours."
+      >
+        <WorkflowSamples />
       </KitSection>
 
       <KitSection
