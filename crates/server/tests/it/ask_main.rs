@@ -12,10 +12,12 @@
 //!   other than what Main cited;
 //! - a line the user quoted in an answer becomes part of the user's claim;
 //! - a team agent still reads global Memory through `memory_search`;
+//! - an Observation a Project raised answers a team agent or Main's `memory_search` before the
+//!   global dream promotes it;
 //! - Guidance drawn from a recurring question cannot pass its comprehension test, because the
 //!   question gives it no held-out episode.
 //!
-//! Writes `$CARGO_TARGET_TMPDIR/ask_main.json`.
+//! Writes `$CARGO_TARGET_TMPDIR/ask_main.json` and `ask_main_raised.json`.
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
     Arc,
@@ -244,7 +246,8 @@ async fn a_team_agent_asks_main_and_the_answers_become_observations() {
     // Memory: many older records, then where the user lives.
     env.say("Hello", "Hi.").await;
     for drink in ["tea", "green tea"] {
-        env.say(&format!("Actually, I like {drink}."), "Noted.").await;
+        env.say(&format!("Actually, I like {drink}."), "Noted.")
+            .await;
         let seeded = env.dream().await;
         assert_eq!(seeded["status"], "completed", "{seeded}");
     }
@@ -459,5 +462,150 @@ async fn a_team_agent_asks_main_and_the_answers_become_observations() {
         "ask_main.json",
         &json!({"answered": answered, "escalated": escalated, "repeated": repeated,
             "teamSearch": searched, "observations": observations}),
+    );
+}
+
+/// What a Project dream raises for the global dream, and a question it would answer.
+const RAISED: &str = "The user prefers concise replies.";
+const LENGTH_QUESTION: &str = "How long should replies to the user be?";
+
+/// The newest result Main received from a tool.
+fn main_result(env: &DreamEnv) -> String {
+    env.llm
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .rev()
+        .find_map(|request| {
+            let last = request["messages"].as_array()?.last()?;
+            (!request.to_string().contains(SCOUT) && last["role"] == "tool").then(|| text_of(last))
+        })
+        .unwrap_or_default()
+}
+
+/// Failure scenario: an Observation a Project raised for the global dream answers a team
+/// agent's question or Main's `memory_search` before the global dream promotes it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_raised_observation_answers_nobody_before_promotion() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |_| {}).await;
+    env.jev.answer_with(|name, _, state| match name {
+        "feedback" => Some(noul(
+            if state["follow_up"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("Actually")
+            {
+                0.9
+            } else {
+                0.05
+            },
+        )),
+        "faithful" => Some(noul(0.9)),
+        candidate if candidate.starts_with("candidate_") => {
+            let index: usize = candidate["candidate_".len()..].parse().ok()?;
+            let source = state["candidates"][index].as_str().unwrap_or_default();
+            Some(noul(if source.contains("concise") {
+                0.9
+            } else {
+                0.05
+            }))
+        }
+        _ => None,
+    });
+    env.respond_with(|body| {
+        if is_stage(body, "extract") {
+            let (label, text) = labeled_lines(body)
+                .into_iter()
+                .rfind(|(label, _)| label.starts_with('u'))?;
+            return Some(json!({"observations": [{"source": label, "content": text}]}).to_string());
+        }
+        if is_stage(body, "raise") {
+            let raised: Vec<Value> = labeled_lines(body)
+                .into_iter()
+                .filter(|(label, text)| label.starts_with('o') && text.contains("concise"))
+                .map(|(label, _)| json!({"source": label, "content": RAISED}))
+                .collect();
+            return Some(json!({"raised": raised}).to_string());
+        }
+        is_stage(body, "propose").then(|| json!({"operations": []}).to_string())
+    });
+    env.api()
+        .post(
+            "/api/agents",
+            json!({"name": "scout", "description": "Looks things up", "systemPrompt": SCOUT,
+                   "tools": "memory_search", "create": true}),
+        )
+        .await;
+    let atlas = env.create_project("Atlas").await;
+    env.say_to(&atlas, "Summarize the report", "A long summary.")
+        .await;
+    env.say_to(&atlas, "Actually, keep replies concise.", "Sure.")
+        .await;
+    let dreamed = env.dream_of(&atlas).await;
+    assert_eq!(dreamed["status"], "completed", "{dreamed}");
+    let observations = env.observations(&dreamed).await;
+    assert!(
+        observations
+            .iter()
+            .any(|observation| observation["projectId"].is_null()
+                && observation["content"] == RAISED),
+        "the Project dream raises the preference: {observations:#?}"
+    );
+
+    // Main's own search does not read it.
+    let run = start(
+        &env,
+        &json!({"tool": "memory_search", "args": {"query": "concise replies"}}),
+    )
+    .await;
+    completed(&env, &run).await;
+    let searched = main_result(&env);
+    assert!(!searched.is_empty(), "Main searched");
+    assert!(
+        !searched.contains(RAISED),
+        "a raised Observation is not searchable: {searched}"
+    );
+
+    // Main does not answer a team agent from it: the question reaches the user.
+    let run = start(
+        &env,
+        &delegated("ask_main", json!({"question": LENGTH_QUESTION})),
+    )
+    .await;
+    let card = wait_until(
+        "the question to reach the user or the run to end",
+        || async {
+            if let Some(card) = pending(&env).await.into_iter().next() {
+                return Some(Some(card));
+            }
+            let waited = env
+                .api()
+                .get(&format!("/api/runs/{run}/wait?timeoutMs=200"))
+                .await;
+            matches!(
+                waited["state"].as_str(),
+                Some("completed" | "failed" | "aborted")
+            )
+            .then_some(None)
+        },
+    )
+    .await
+    .unwrap_or_else(|| panic!("Main answered from the raise: {}", scout_result(&env)));
+    let id = card["requestId"].as_str().expect("request id").to_owned();
+    env.api()
+        .post(
+            &format!("/api/input-requests/{id}"),
+            json!({"status": "submitted", "values": {"answer": "Short."}}),
+        )
+        .await;
+    completed(&env, &run).await;
+    let asked: Value = serde_json::from_str(&scout_result(&env)).expect("ask_main JSON");
+    assert_eq!(asked["askedUser"], true, "{asked}");
+    assert!(!asked.to_string().contains(RAISED), "{asked}");
+    write_artifact(
+        "ask_main_raised.json",
+        &json!({"observations": observations, "mainSearch": searched, "asked": asked}),
     );
 }

@@ -167,7 +167,8 @@ Team agents learn about the user through Main, in three layers:
 
 The `ask_main` tool implements the second layer. Main's access policy for the
 asking agent is global Memory plus its own Project: active Memory records,
-Observations and earlier answers of those scopes. Jev keeps the sources that
+Observations and earlier answers of those scopes. Observations a Project raised
+are left out; only the global dream reads them. Jev keeps the sources that
 answer the question, and the answer's provenance is the least trusted of them.
 With no source, or no evaluator, the question goes to the user as an input
 request, at most once per scope; a repeat is answered from the earlier answer.

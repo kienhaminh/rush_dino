@@ -218,6 +218,7 @@ impl ObservationStore {
     }
 
     /// Unconsolidated records of one scope sharing a query term, most matching terms first.
+    /// Records a Project raised are left out: only the global dream reads them.
     pub async fn search_unconsolidated(
         &self,
         project_id: Option<&str>,
@@ -230,7 +231,10 @@ impl ObservationStore {
         }
         // SQLite folds only ASCII case, so every record of the scope is scored here, keeping
         // only the best `limit` in memory.
-        let sql = format!("SELECT {COLUMNS} FROM observations WHERE project_id IS ?");
+        let sql = format!(
+            "SELECT {COLUMNS} FROM observations \
+             WHERE project_id IS ? AND json_extract(evidence_json, '$.raisedFrom') IS NULL"
+        );
         let mut rows = sqlx::query(&sql).bind(project_id).fetch(self.pool.as_ref());
         let mut best: BinaryHeap<Reverse<Ranked>> =
             BinaryHeap::with_capacity(limit.saturating_add(1));

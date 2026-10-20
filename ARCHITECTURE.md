@@ -438,7 +438,8 @@ and `USER.md`. Its prompt persists across turns/restarts and refreshes for the
 next turn after successful compaction or context reset
 ([ADR 0005](docs/adr/0005-cache-stable-prompts-and-epoch-updates.md)). `memory_search`
 reads current `MEMORY.md`, daily notes and the unconsolidated Observations of the
-turn's scope ([`observations`](crates/agent/src/observations.rs)). Only Dreaming
+turn's scope, except those a Project raised for the global dream
+([`observations`](crates/agent/src/observations.rs)). Only Dreaming
 appends Observations ([ADR 0035](docs/adr/0035-dreaming-is-the-single-memory-writer.md));
 foreground work records no feedback, and users never rate replies. `memory_write`
 writes no memory: only Main may use it, with `file:` naming `SOUL.md` or
