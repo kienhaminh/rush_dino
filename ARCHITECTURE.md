@@ -228,9 +228,10 @@ A separate verification attempt records per-criterion quotes. The server checks
 their provenance against immutable outputs; content quality and natural-language
 criterion satisfaction remain model-assessed.
 
-Foreground chat stays available. Pause stops new claims; cancel waits for
-committed attempts to settle. Revision/retry obey version, state and attempt
-limits. Interrupted requests retain unknown outcomes; graphs
+Foreground chat stays available. Pause stops new claims and lets running
+attempts finish; a Task keeps running while its child Workflow is paused.
+Cancel waits for committed attempts to settle. Revision/retry obey version,
+state and attempt limits. Interrupted requests retain unknown outcomes; graphs
 recover after restart. Terminal and paused events deliver one deduplicated
 message to the source conversation, with links to native Workflow controls.
 

@@ -2413,3 +2413,255 @@ async fn workflow_script_builds_probes_and_releases_its_own_environment() {
     evidence.snapshot(h.state.pool().as_ref()).await;
     h.stop().await;
 }
+
+const PAUSE_CRITERION: &str = "The paused script finishes and the Workflow resumes.";
+
+/// One script node returning `{ok: true}` after `source` runs, with node and final validators.
+fn pausable_graph(source: &str) -> Value {
+    let validator = |pointer: &str| {
+        json!({
+            "source": format!("const passed = String({pointer}).includes('true'); return {{passed, summary: passed ? 'The script returned.' : 'The script returned nothing.', criteria: input.criteria.map(criterion => ({{criterion, passed, evidence: [{{nodeId: 'run', quote: 'true'}}]}}))}};"),
+            "criteria": [PAUSE_CRITERION]
+        })
+    };
+    json!({
+        "schemaVersion": 4,
+        "objective": "Run a script that outlives a pause",
+        "criteria": [PAUSE_CRITERION],
+        "maxConcurrency": 1,
+        "nodes": [{
+            "id": "run",
+            "capability": "script",
+            "instructions": "Run until the script returns.",
+            "dependsOn": [],
+            "inputs": [],
+            "outputs": [],
+            "timeoutSeconds": 60,
+            "maxAttempts": 1,
+            "script": {"source": format!("{source} return {{ok: true}};")},
+            "validator": validator("JSON.stringify(input.value)"),
+            "inputSchema": closed_object(json!({}), &[]),
+            "outputSchema": closed_object(json!({"ok": {"type": "boolean"}}), &["ok"])
+        }],
+        "edges": [],
+        "validator": validator("input.inputs.outputs.run")
+    })
+}
+
+async fn workflow_command(api: &Signed, workflow_id: &str, action: &str) -> Value {
+    let version =
+        api.get(&format!("/api/workflows/{workflow_id}")).await["workflowVersion"].clone();
+    let (status, response) = api
+        .call(
+            Method::POST,
+            &format!("/api/workflows/{workflow_id}/commands"),
+            Some(json!({"commandId": format!("{workflow_id}-{action}"), "expectedVersion": version, "action": action})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{action}: {response}");
+    response
+}
+
+/// The Workflow once `done` holds for it; panics with its last state after 30 s.
+async fn wait_workflow(api: &Signed, workflow_id: &str, done: impl Fn(&Value) -> bool) -> Value {
+    let mut last = Value::Null;
+    let waited = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let (status, workflow) = api
+                .call(Method::GET, &format!("/api/workflows/{workflow_id}"), None)
+                .await;
+            // The phase row is visible before its Workflow becomes readable.
+            if status == StatusCode::NOT_FOUND {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                continue;
+            }
+            assert!(
+                status.is_success(),
+                "GET workflow {workflow_id}: {status} {workflow}"
+            );
+            last = workflow;
+            if done(&last) {
+                return last.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    waited.unwrap_or_else(|_| {
+        panic!("Workflow {workflow_id} did not reach the expected state: {last}")
+    })
+}
+
+fn script_running(workflow: &Value) -> bool {
+    workflow["attempts"].as_array().is_some_and(|attempts| {
+        attempts.iter().any(|a| {
+            a["nodeId"] == "run"
+                && a["status"] == "running"
+                && a["scriptExecutions"]
+                    .as_array()
+                    .is_some_and(|e| e.iter().any(|e| e["state"] == "running"))
+        })
+    })
+}
+
+fn offers(workflow: &Value, action: &str) -> bool {
+    workflow["availableActions"]
+        .as_array()
+        .is_some_and(|actions| actions.iter().any(|a| a == action))
+}
+
+/// Holds `workflow_id` paused for `hold` and asserts the running attempt survives it.
+async fn assert_pause_keeps_attempt(api: &Signed, workflow_id: &str, hold: Duration) -> Value {
+    let paused = workflow_command(api, workflow_id, "pause").await;
+    assert_eq!(paused["state"], "waiting_for_input", "{paused}");
+    assert_eq!(paused["reason"], "paused", "{paused}");
+    tokio::time::sleep(hold).await;
+    let held = api.get(&format!("/api/workflows/{workflow_id}")).await;
+    assert_eq!(
+        held["state"], "waiting_for_input",
+        "pause must hold: {held}"
+    );
+    assert_eq!(attempt(&held, "run")["status"], "running", "{held}");
+    assert!(offers(&held, "resume"), "{held}");
+    let finished = wait_workflow(api, workflow_id, |w| {
+        attempt(w, "run")["status"] != "running"
+    })
+    .await;
+    assert_eq!(
+        attempt(&finished, "run")["status"],
+        "succeeded",
+        "{finished}"
+    );
+    assert_eq!(finished["state"], "waiting_for_input", "{finished}");
+    assert_eq!(finished["reason"], "paused", "{finished}");
+    assert!(offers(&finished, "resume"), "{finished}");
+    finished
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn pausing_a_standalone_workflow_lets_its_script_finish_and_resume_completes_it() {
+    let mut h = Harness::start().await;
+    let mut evidence = Evidence::new(
+        "script_workflows_pause_standalone",
+        "script_workflows::pausing_a_standalone_workflow_lets_its_script_finish_and_resume_completes_it",
+    );
+    let project_id = h.project("Standalone pause project").await;
+    let created = h
+        .api
+        .post(
+            "/api/workflows",
+            json!({
+                "commandId": "standalone-pause-create",
+                "expectedVersion": 0,
+                "projectId": project_id,
+                "graph": pausable_graph("const end = Date.now() + 5000; while (Date.now() < end) {}"),
+            }),
+        )
+        .await;
+    let workflow_id = created["workflowId"]
+        .as_str()
+        .or(created["workflow"]["workflowId"].as_str())
+        .unwrap_or_else(|| panic!("workflow id in {created}"))
+        .to_owned();
+    workflow_command(&h.api, &workflow_id, "start").await;
+    let running = wait_workflow(&h.api, &workflow_id, script_running).await;
+    evidence.record("script_running_before_pause", running);
+
+    let finished = assert_pause_keeps_attempt(&h.api, &workflow_id, Duration::from_secs(2)).await;
+    evidence.record("attempt_succeeded_while_paused", finished);
+
+    let resumed = workflow_command(&h.api, &workflow_id, "resume").await;
+    assert_eq!(resumed["state"], "executing", "{resumed}");
+    let completed = wait_workflow(&h.api, &workflow_id, |w| w["state"] != "executing").await;
+    assert_eq!(completed["state"], "completed", "{completed}");
+    evidence.record("resumed_workflow_completed", completed);
+    evidence.snapshot(h.state.pool().as_ref()).await;
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn pausing_a_task_workflow_keeps_the_task_running_and_resume_completes_it() {
+    let mut h = Harness::start().await;
+    let mut evidence = Evidence::new(
+        "script_workflows_pause_task",
+        "script_workflows::pausing_a_task_workflow_keeps_the_task_running_and_resume_completes_it",
+    );
+    let project_id = h.project("Task pause project").await;
+    let sleep = "const run = await rd.call('exec.process', {workspaceId: rd.context.workflow.workspaceId, argv: ['/bin/sleep', '4'], timeoutMs: 30000, mode: 'oneshot'}); \
+        if (run.status !== 'accepted') throw new Error('sleep was not accepted'); \
+        let state = 'running'; \
+        for (let i = 0; i < 40 && !['succeeded', 'failed', 'cancelled', 'expired', 'unknown'].includes(state); i++) { \
+          const waited = await rd.call('execution.wait', {executionId: run.executionId, cursor: 1000000, timeoutMs: 1000}); \
+          state = waited.data && waited.data.state || state; } \
+        if (state !== 'succeeded') throw new Error('sleep ended ' + state);";
+    let graph = pausable_graph(sleep);
+    let (status, process) = h
+        .api
+        .call(
+            Method::POST,
+            "/api/processes",
+            Some(process_body(0, graph, PAUSE_CRITERION)),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{process}");
+    let process_id = process["id"].as_str().expect("process id").to_owned();
+    let (status, approved) = h
+        .api
+        .call(
+            Method::POST,
+            &format!("/api/processes/{process_id}/approve"),
+            Some(json!({"expectedVersion": 1})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{approved}");
+    let task = h
+        .api
+        .post(
+            "/api/tasks",
+            json!({
+                "commandId": "task-pause-create",
+                "expectedVersion": 0,
+                "title": "Run a script that outlives a pause",
+                "request": "Run the pinned script and survive a pause.",
+                "criteria": [PAUSE_CRITERION],
+                "projectId": project_id,
+                "workflowSelection": "pinned",
+                "preferredProcessId": process_id
+            }),
+        )
+        .await;
+    let task_id = task["id"].as_str().expect("Task ID").to_owned();
+    start_task(&h.api, &task_id, "task-pause").await;
+    let workflow_id = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let task = h.api.get(&format!("/api/tasks/{task_id}")).await;
+            if let Some(id) = task["phases"][0]["workflowId"].as_str() {
+                return id.to_owned();
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("Task Workflow");
+    let running = wait_workflow(&h.api, &workflow_id, script_running).await;
+    evidence.record("script_running_before_pause", running);
+
+    let finished = assert_pause_keeps_attempt(&h.api, &workflow_id, Duration::from_secs(2)).await;
+    let task = h.api.get(&format!("/api/tasks/{task_id}")).await;
+    assert_eq!(
+        task["state"], "running",
+        "a paused child keeps its Task running: {task}"
+    );
+    evidence.record(
+        "attempt_succeeded_while_paused",
+        json!({"workflow": finished, "task": task}),
+    );
+
+    let resumed = workflow_command(&h.api, &workflow_id, "resume").await;
+    assert_eq!(resumed["state"], "executing", "{resumed}");
+    let terminal = wait_for_task_terminal(&h.api, &task_id).await;
+    assert_eq!(terminal["state"], "completed", "{terminal}");
+    evidence.record("resumed_task_completed", terminal);
+    evidence.snapshot(h.state.pool().as_ref()).await;
+    h.stop().await;
+}
