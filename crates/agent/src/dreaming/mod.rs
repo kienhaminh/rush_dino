@@ -76,6 +76,26 @@ impl Dreamer {
         trigger: DreamTrigger,
         settings: DreamingConfig,
     ) -> Result<DreamRun> {
+        let run = self.begin(&scope, trigger).await?;
+        let dreamer = self.clone();
+        let id = run.id.clone();
+        tokio::spawn(async move { dreamer.execute(&scope, &id, &settings).await });
+        Ok(run)
+    }
+
+    /// Dreams `scope` to its end and returns the finished run; refuses while one is running.
+    pub async fn run(
+        &self,
+        scope: DreamScope,
+        trigger: DreamTrigger,
+        settings: DreamingConfig,
+    ) -> Result<DreamRun> {
+        let run = self.begin(&scope, trigger).await?;
+        self.execute(&scope, &run.id, &settings).await;
+        runs::get(&self.pool, &run.id).await
+    }
+
+    async fn begin(&self, scope: &DreamScope, trigger: DreamTrigger) -> Result<DreamRun> {
         if let Some(project) = scope.project() {
             let known: bool =
                 sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)")
@@ -88,11 +108,7 @@ impl Dreamer {
                 )));
             }
         }
-        let run = runs::begin(&self.pool, &scope, trigger).await?;
-        let dreamer = self.clone();
-        let id = run.id.clone();
-        tokio::spawn(async move { dreamer.execute(&scope, &id, &settings).await });
-        Ok(run)
+        runs::begin(&self.pool, scope, trigger).await
     }
 
     async fn execute(&self, scope: &DreamScope, id: &str, settings: &DreamingConfig) {

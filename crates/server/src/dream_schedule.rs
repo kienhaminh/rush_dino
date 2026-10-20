@@ -1,6 +1,8 @@
 //! Starts the global dream and one dream per Project when they are due (ADR 0035), on one
 //! schedule: once a day in the configured overnight window, or at the next idle period after a
-//! missed window. A Project with nothing new since its checkpoint ends its dream as skipped.
+//! missed window. Due dreams run one at a time: every Project's in Project order, then the
+//! global dream, each to its end. A Project with nothing new since its checkpoint ends its
+//! dream as skipped.
 use chrono::{DateTime, Local, Utc};
 use tokio::time::{sleep, Duration};
 
@@ -16,33 +18,32 @@ pub(crate) fn spawn_dream_scheduler(state: AppState) {
     tokio::spawn(async move {
         loop {
             sleep(TICK).await;
-            if let Err(error) = start_due_dreams(&state, booted).await {
+            if let Err(error) = run_due_dreams(&state, booted).await {
                 tracing::warn!(%error, "dream schedule tick failed");
             }
         }
     });
 }
 
-async fn start_due_dreams(state: &AppState, booted: DateTime<Utc>) -> Result<()> {
+async fn run_due_dreams(state: &AppState, booted: DateTime<Utc>) -> Result<()> {
     let projects: Vec<String> =
         sqlx::query_scalar("SELECT id FROM projects ORDER BY created_at, id")
             .fetch_all(state.pool().as_ref())
             .await?;
-    // Project dreams start first; the global dream reads what they have raised by then, and the
-    // rest at its next dream.
+    // Project dreams finish first, so the global dream reads what they raised tonight.
     let scopes = projects
         .into_iter()
         .map(DreamScope::Project)
         .chain([DreamScope::Global]);
     for scope in scopes {
-        if let Err(error) = start_due_dream(state, booted, scope.clone()).await {
-            tracing::warn!(scope = scope.as_str(), %error, "scheduled dream did not start");
+        if let Err(error) = run_due_dream(state, booted, scope.clone()).await {
+            tracing::warn!(scope = scope.as_str(), %error, "scheduled dream did not run");
         }
     }
     Ok(())
 }
 
-async fn start_due_dream(state: &AppState, booted: DateTime<Utc>, scope: DreamScope) -> Result<()> {
+async fn run_due_dream(state: &AppState, booted: DateTime<Utc>, scope: DreamScope) -> Result<()> {
     let Some(engine) = state.engine_opt() else {
         return Ok(());
     };
@@ -64,7 +65,7 @@ async fn start_due_dream(state: &AppState, booted: DateTime<Utc>, scope: DreamSc
     match engine
         .dreamer(&scope)
         .await
-        .start(scope, DreamTrigger::Schedule, settings)
+        .run(scope, DreamTrigger::Schedule, settings)
         .await
     {
         Ok(_) | Err(AppError::Conflict(_)) => Ok(()),
