@@ -488,6 +488,15 @@ async fn workflow_sessions_map_typed_json_run_react_and_reject_invalid_output() 
     assert!(good_session_requests
         .iter()
         .all(|request| !names_in_tools(request).contains(&"write")));
+    assert!(
+        good_session_requests.iter().all(|request| {
+            request["messages"][0]["content"]
+                .as_str()
+                .and_then(|system| system.split_once("Available tool names: "))
+                .is_some_and(|(_, names)| names.split(", ").any(|name| name == "ask_main"))
+        }),
+        "a Workflow agent with a tool list may ask Main"
+    );
     assert_eq!(
         good_session_requests.len(),
         3,
