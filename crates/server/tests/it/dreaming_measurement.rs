@@ -7,7 +7,8 @@
 //! Failure scenarios this E2E guards:
 //! - an item with fewer opportunities than the minimum is retired or reverted;
 //! - one correction shared by two complied items reverts either, or is not flagged;
-//! - a new instruction after a complied reply counts as harm;
+//! - a new instruction, or a follow-up the model did not classify, after a complied reply
+//!   counts as harm;
 //! - an item harmed on two complied opportunities stays in prompts;
 //! - the measured effect is missing from the records and the journal;
 //! - a hand label is not compared with Jev's judgment;
@@ -85,11 +86,14 @@ fn summaries(issues: [&'static str; 2]) -> impl Fn(&Value) -> Option<String> + S
             let (label, text) = labeled_lines(body)
                 .into_iter()
                 .rfind(|(label, _)| label.starts_with('u'))?;
-            // A request for later turns is feedback; anything else corrects the reply.
+            // A request for later turns is feedback, a remark about dates is left
+            // unclassified, and anything else corrects the reply.
             let kind = if text.contains("going forward") {
-                "feedback"
+                json!("feedback")
+            } else if text.contains("dates") {
+                Value::Null
             } else {
-                "correction"
+                json!("correction")
             };
             let observations: Vec<Value> = text
                 .split(" and ")
@@ -429,6 +433,8 @@ async fn a_new_instruction_after_a_complied_reply_is_not_harm() {
     env.say("Summarize the retro", "Retro summary.").await;
     env.say("Actually, going forward avoid emoji.", "Will do.")
         .await;
+    env.say("Summarize the demo", "Demo summary.").await;
+    env.say("Actually, mind the dates.", "Will do.").await;
     let dreamed = env.dream().await;
     assert_eq!(dreamed["status"], "completed", "{dreamed}");
 
@@ -439,18 +445,21 @@ async fn a_new_instruction_after_a_complied_reply_is_not_harm() {
         .api()
         .get(&format!("/api/dreams/records/{id}/measurements"))
         .await;
-    let retro = measured["measurements"]
-        .as_array()
-        .expect("measurements")
-        .iter()
-        .find(|turn| turn["request"] == "Summarize the retro")
-        .cloned()
-        .unwrap_or_else(|| panic!("the retro turn: {measured:#}"));
-    assert_eq!(
-        (&retro["complied"], &retro["harm"], &retro["flagged"]),
-        (&json!(true), &json!(false), &json!(false)),
-        "{retro}"
-    );
+    // Neither a new instruction nor a follow-up the model did not classify is a correction.
+    for request in ["Summarize the retro", "Summarize the demo"] {
+        let turn = measured["measurements"]
+            .as_array()
+            .expect("measurements")
+            .iter()
+            .find(|turn| turn["request"] == request)
+            .cloned()
+            .unwrap_or_else(|| panic!("the {request} turn: {measured:#}"));
+        assert_eq!(
+            (&turn["complied"], &turn["harm"], &turn["flagged"]),
+            (&json!(true), &json!(false), &json!(false)),
+            "{turn}"
+        );
+    }
     assert_eq!(english["effect"]["harmed"], 0, "{english}");
     write_artifact(
         "dreaming_measurement_instruction.json",

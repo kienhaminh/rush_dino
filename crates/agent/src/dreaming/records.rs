@@ -1114,6 +1114,16 @@ pub(crate) async fn expire(pool: &SqlitePool, scope: &DreamScope, hours: u32) ->
     Ok(())
 }
 
+/// `attribute` as the claim attribute registry names it, when the registry knows it or an
+/// alias of it; an unknown attribute stays as given.
+pub(crate) async fn canonical_attribute(pool: &SqlitePool, attribute: &str) -> Result<String> {
+    Ok(
+        crate::pinned_instructions::registered_attribute(pool, attribute)
+            .await?
+            .unwrap_or_else(|| attribute.to_owned()),
+    )
+}
+
 /// The newest undo, rejection or expiry of a change that wrote the claim key (subject,
 /// attribute, claim scope) in `scope`: its change id and when it was decided. None once a
 /// later change of the key applied or was approved and stands.
@@ -1137,13 +1147,18 @@ pub(crate) async fn rejection_of(
     let key = |subject: &str, attribute: &str, claim_scope: &str| {
         [subject, attribute, claim_scope].map(super::checks::normalize)
     };
-    let wanted = key(subject, attribute, claim_scope);
+    let wanted = key(
+        subject,
+        &canonical_attribute(pool, attribute).await?,
+        claim_scope,
+    );
     let mut newest: Option<(String, chrono::DateTime<Utc>)> = None;
     let mut standing: Option<chrono::DateTime<Utc>> = None;
     for row in rows {
+        let recorded = canonical_attribute(pool, &row.try_get::<String, _>("attribute")?).await?;
         let found = key(
             &row.try_get::<String, _>("subject")?,
-            &row.try_get::<String, _>("attribute")?,
+            &recorded,
             &row.try_get::<String, _>("claim_scope")?,
         );
         let Some(at) = row

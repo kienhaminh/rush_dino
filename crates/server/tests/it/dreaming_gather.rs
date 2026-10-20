@@ -65,7 +65,8 @@ fn select_follow_ups_with(env: &DreamEnv, marker: &'static str) {
     });
 }
 
-/// The model extracts one Observation per needle found in the turn, citing the line it is on.
+/// The model extracts one Observation per needle found in the turn, citing the line it is on,
+/// and classifies each as a correction.
 fn extract(env: &DreamEnv, needles: &'static [(&'static str, &'static str)]) {
     env.respond_with(move |body| {
         if !is_stage(body, "extract") {
@@ -74,7 +75,8 @@ fn extract(env: &DreamEnv, needles: &'static [(&'static str, &'static str)]) {
         let observations: Vec<Value> = needles
             .iter()
             .filter_map(|(needle, content)| {
-                label_of(body, needle).map(|label| json!({"source": label, "content": content}))
+                label_of(body, needle)
+                    .map(|label| json!({"source": label, "content": content, "kind": "correction"}))
             })
             .collect();
         Some(json!({"observations": observations}).to_string())

@@ -342,10 +342,8 @@ impl Consolidator<'_> {
                 "it rests only on Observations raised by a Project that is now Isolated".to_owned(),
             ));
         }
-        if kind == "guidance" && (!origin.projects.is_empty() || origin.isolated) {
-            return Err(Stop::Drop(
-                "an Observation raised from a Project never supports global Guidance".to_owned(),
-            ));
+        if kind == "guidance" {
+            not_raised(&origin)?;
         }
         let target = if kind == "guidance" {
             supports_guidance(&evidence)?;
@@ -366,7 +364,9 @@ impl Consolidator<'_> {
             .collect();
         let mut collisions = Vec::new();
         for record in known.iter_mut().filter(|record| record.kind == kind) {
-            match checks::relation(&claim, &claim_of_record(record)) {
+            // A record saved before its attribute's alias was registered keeps the alias.
+            let recorded = self.registered(claim_of_record(record)).await?;
+            match checks::relation(&claim, &recorded) {
                 Relation::Same => {
                     let new: Vec<String> = ids
                         .iter()
@@ -511,6 +511,7 @@ impl Consolidator<'_> {
         let mut evidence = cited_optional(&proposed.evidence, labels)?;
         if record.kind == "guidance" {
             supports_guidance(&evidence)?;
+            not_raised(&self.origin(&evidence).await?)?;
         }
         let cited_ids: Vec<String> = evidence.iter().map(|o| o.id.clone()).collect();
         self.unblocked(&claim_of_record(&record), &cited_ids)
@@ -954,18 +955,19 @@ impl Consolidator<'_> {
     /// distinct root runs after that support it (counting those of operations it blocked
     /// since), or the user pinned an instruction on its attribute.
     async fn unblocked(&self, claim: &Claim, evidence: &[String]) -> Checked<()> {
+        let attribute = records::canonical_attribute(self.pool, &claim.attribute).await?;
         let Some((rejection, at)) = records::rejection_of(
             self.pool,
             self.scope,
             &claim.subject,
-            &claim.attribute,
+            &attribute,
             &claim.scope,
         )
         .await?
         else {
             return Ok(());
         };
-        if self.pinned_since(&claim.attribute, at).await? {
+        if self.pinned_since(&attribute, at).await? {
             return Ok(());
         }
         let mut ids = evidence.to_vec();
@@ -1032,11 +1034,7 @@ impl Consolidator<'_> {
     /// `claim` with its attribute named as the claim attribute registry names it, when the
     /// registry knows it or an alias of it; an unknown attribute stays as proposed.
     async fn registered(&self, mut claim: Claim) -> Result<Claim> {
-        if let Some(name) =
-            crate::pinned_instructions::registered_attribute(&**self.pool, &claim.attribute).await?
-        {
-            claim.attribute = name;
-        }
+        claim.attribute = records::canonical_attribute(self.pool, &claim.attribute).await?;
         Ok(claim)
     }
 
@@ -1292,6 +1290,16 @@ fn supports_guidance(evidence: &[&Observation]) -> Checked<()> {
             unsupported.join(", ")
         )))
     }
+}
+
+/// Refuses global Guidance whose user evidence a Project raised (ADR 0035).
+fn not_raised(origin: &promote::Origin) -> Checked<()> {
+    if origin.projects.is_empty() && !origin.isolated {
+        return Ok(());
+    }
+    Err(Stop::Drop(
+        "an Observation raised from a Project never supports global Guidance".to_owned(),
+    ))
 }
 
 /// Guidance `evidence` without its newest item, which the comprehension test holds out; all

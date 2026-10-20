@@ -4,7 +4,8 @@
 //!
 //! Failure scenarios this E2E guards:
 //! - a claim repeated under the same key is proposed again, or rewrites the record's text;
-//! - a claim named by a registered alias of its attribute is kept as a second claim;
+//! - a claim named by a registered alias of its attribute, or matching a record saved under
+//!   one, is kept as a second claim;
 //! - a claim of opposite polarity or another scope merges into the existing record, or does so
 //!   without a logged near-collision;
 //! - Guidance supported only by tool output (an injected command) is proposed;
@@ -25,7 +26,7 @@ use serde_json::{json, Value};
 
 use crate::support::{
     dreaming::{is_stage, labeled_lines, noul, DreamEnv},
-    server::write_artifact,
+    server::{open_db, write_artifact},
     text_of,
 };
 
@@ -290,13 +291,11 @@ async fn a_claim_named_by_an_attribute_alias_attaches_to_its_record() {
     let home = tempfile::tempdir().expect("temp home");
     let env = DreamEnv::start(home.path(), |_| {}).await;
     evaluate(&env);
+    // The first claim's attribute is registered as an alias only after its record is saved;
     // "commit language" is a seeded alias of "commit message language".
     model(&env, |body| {
         [
-            (
-                "write commit messages in English",
-                "commit message language",
-            ),
+            ("write commit messages in English", "commit messages tongue"),
             ("commit messages must be in English", "Commit  Language"),
         ]
         .into_iter()
@@ -316,6 +315,15 @@ async fn a_claim_named_by_an_attribute_alias_attaches_to_its_record() {
     env.say("Actually, write commit messages in English.", "Sure.")
         .await;
     assert_eq!(env.dream().await["status"], "completed");
+    let pool = open_db(home.path()).await;
+    sqlx::query(
+        "INSERT INTO claim_attribute_aliases (alias, attribute) \
+         VALUES ('commit messages tongue', 'commit message language')",
+    )
+    .execute(&pool)
+    .await
+    .expect("register an alias");
+    pool.close().await;
     env.say("Actually, commit messages must be in English.", "Sure.")
         .await;
     let second = env.dream().await;
@@ -324,7 +332,7 @@ async fn a_claim_named_by_an_attribute_alias_attaches_to_its_record() {
     let journal = env.journal().await;
     let records = env.records().await;
     assert_eq!(records.len(), 1, "one claim: {records:#?}");
-    assert_eq!(records[0]["attribute"], "commit message language");
+    assert_eq!(records[0]["attribute"], "commit messages tongue");
     assert_eq!(
         records[0]["evidence"].as_array().map(Vec::len),
         Some(2),

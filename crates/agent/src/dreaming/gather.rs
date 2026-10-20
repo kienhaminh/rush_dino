@@ -553,11 +553,13 @@ fn label(messages: &[Logged], relayed: bool) -> Vec<Line> {
     lines
 }
 
-/// The kind of an Observation from a line of `kind`: the model may mark one of the user's lines
-/// as feedback rather than a correction, and changes no other line's kind.
+/// The kind of an Observation from a line of `kind`: one of the user's lines is a correction
+/// only when the model says so, else feedback; no other line's kind changes.
 fn kind_of(kind: ObservationKind, extracted: Option<&str>) -> ObservationKind {
-    match (kind, extracted) {
-        (ObservationKind::Correction, Some("feedback")) => ObservationKind::Feedback,
+    let correction =
+        extracted.is_some_and(|extracted| extracted.trim().eq_ignore_ascii_case("correction"));
+    match kind {
+        ObservationKind::Correction if !correction => ObservationKind::Feedback,
         _ => kind,
     }
 }
