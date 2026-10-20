@@ -4,7 +4,8 @@
 //! unanswered proposal expires as "not now".
 //!
 //! Failure scenarios this E2E guards:
-//! - Project-scoped Memory or Guidance waits for approval instead of applying;
+//! - Project-scoped Memory or Guidance waits for approval instead of applying, also when its
+//!   Guidance says "allow" or "approve" in ordinary English;
 //! - Guidance for Main, cross-Project Guidance or Guidance with a URL applies without approval;
 //! - a dream notifies about its proposals more than once, or a dream without any notifies;
 //! - a pending proposal never expires, or expires as anything but "not now";
@@ -147,7 +148,7 @@ async fn project_changes_apply_and_team_wide_guidance_waits_until_it_expires() {
                 "linting in alpha",
                 &scope,
                 "skill:lint",
-                "When committing in alpha, run the linter first.",
+                "When committing in alpha, allow the linter to finish and approve its fixes first.",
             ),
             guidance(
                 body,
@@ -178,7 +179,7 @@ async fn project_changes_apply_and_team_wide_guidance_waits_until_it_expires() {
 
     let project_journal = env.journal_of(&alpha).await;
     for applied in [
-        "When committing in alpha, run the linter first.",
+        "When committing in alpha, allow the linter to finish and approve its fixes first.",
         "In alpha the user runs the linter before committing.",
     ] {
         let change = change_for(&project_journal, "add", applied);
