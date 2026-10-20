@@ -235,6 +235,7 @@ pub async fn update_profile(
     // Refresh engine with new config
     let _ = crate::refresh_engine_provider(&state).await;
 
+    crate::provider_connections::clear(&config.data_dir, &updated_profile.id).await;
     sync_openrouter_profile(&state, &updated_profile);
 
     Ok(Json(updated_profile))
@@ -358,6 +359,7 @@ pub async fn connect_profile_oauth_complete(
         &state.credentials_path,
     )
     .await?;
+    crate::provider_connections::clear(&config.data_dir, &profile.id).await;
 
     let _ = crate::refresh_engine_provider(&state).await;
 
@@ -384,6 +386,7 @@ pub async fn delete_profile(
 
     config.save_to_path(&state.config_path)?;
     credentials.save_to_path(&state.credentials_path)?;
+    crate::provider_connections::clear(&config.data_dir, &id).await;
 
     // Refresh engine with new config
     let _ = crate::refresh_engine_provider(&state).await;
@@ -440,6 +443,18 @@ pub async fn verify_provider_connection(
         }.to_owned(),
         model_count: models.len(),
     }))
+}
+
+pub async fn provider_connection(
+    State(state): State<AppState>,
+    Path(profile_id): Path<String>,
+) -> Result<Json<Option<crate::provider_connections::ConnectionCheck>>> {
+    let config = AppConfig::load_from_path(&state.config_path)?;
+    let (profile, _) = load_profile_catalog(&config, &profile_id)
+        .map_err(|_| AppError::NotFound(format!("Profile not found: {profile_id}")))?;
+    Ok(Json(
+        crate::provider_connections::read(&config.data_dir, &profile).await,
+    ))
 }
 
 pub async fn test_provider_connection(
@@ -584,6 +599,17 @@ pub async fn test_provider_connection(
         ),
         Err(_) => (false, CONNECTION_TEST_TIMED_OUT.to_owned(), None),
     };
+    crate::provider_connections::record(
+        &config.data_dir,
+        &profile,
+        crate::provider_connections::ConnectionCheck {
+            connected: ok,
+            message: message.clone(),
+            model: model.clone(),
+            checked_at: chrono::Utc::now().timestamp_millis(),
+        },
+    )
+    .await;
     Ok(Json(TestConnectionResponse {
         ok,
         message,

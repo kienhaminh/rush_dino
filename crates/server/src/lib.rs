@@ -25,6 +25,7 @@ mod opencode_catalog;
 mod openrouter_catalog;
 pub mod orchestration;
 mod project_store;
+mod provider_connections;
 mod provider_runtime;
 pub mod routes;
 mod runtime_log_store;

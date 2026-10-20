@@ -13,7 +13,7 @@ import {
 import { ErrorNotice } from "../../components/AsyncContent";
 import { Modal } from "../../components/Modal";
 import { ApiError } from "@/lib/http";
-import { providerConnectionSignature, settingsApi, settingsKeys } from "./api";
+import { settingsApi, settingsKeys } from "./api";
 import type {
   ProviderConnectionCheck,
   ProviderProfile,
@@ -22,11 +22,6 @@ import type {
 import { ProviderModels } from "./ProviderModels";
 import { ProviderSignIn } from "./ProviderSignIn";
 import { canSignIn, isLegacyProfile } from "./subscriptionSignIn";
-import {
-  clearProviderConnectionCheck,
-  readProviderConnectionCheck,
-  saveProviderConnectionCheck,
-} from "./connection-status";
 
 const RESTORED_FAILURE =
   "The last connection test failed. Test again to see why.";
@@ -77,7 +72,6 @@ export function ProviderRow({
   const remove = useMutation({
     mutationFn: () => settingsApi.removeProfile(profile.id),
     onSuccess: async () => {
-      clearProviderConnectionCheck(profile.id);
       client.removeQueries({ queryKey: settingsKeys.connection(profile.id) });
       client.removeQueries({ queryKey: settingsKeys.models(profile.id) });
       await Promise.all([
@@ -86,30 +80,30 @@ export function ProviderRow({
       ]);
     },
   });
-  const signature = providerConnectionSignature(profile);
-  // Restoring a badge reads local metadata and never probes the provider.
+  // The server keeps the last test, so reading it never probes the provider.
   const lastCheck = useQuery<ProviderConnectionCheck | null>({
     queryKey: settingsKeys.connection(profile.id),
-    queryFn: () => readProviderConnectionCheck(profile),
+    queryFn: ({ signal }) => settingsApi.connection(profile.id, signal),
     staleTime: 0,
     retry: false,
-    gcTime: Infinity,
   });
   const verification = useMutation({
     mutationFn: (testedProfile: ProviderProfile) =>
       settingsApi.testConnection(testedProfile.id),
-    // A request that never reached the provider says nothing about it, so
-    // only answered tests replace the saved status.
+    // The server records every answered test; show it without a refetch.
     onSuccess: async (result, testedProfile) => {
-      const check = await saveProviderConnectionCheck(testedProfile, result);
       const queryKey = settingsKeys.connection(testedProfile.id);
       await client.cancelQueries({ queryKey });
-      client.setQueryData(queryKey, check);
+      client.setQueryData<ProviderConnectionCheck>(queryKey, {
+        connected: isVerified(result),
+        message: result.message,
+        model: result.model,
+        checkedAt: Date.now(),
+      });
     },
   });
-  const check = lastCheck.data?.signature === signature ? lastCheck.data : null;
-  const connected = check ? isVerified(check) : false;
-  // A restored check keeps only its status, so it explains itself generically.
+  const check = lastCheck.data ?? null;
+  const connected = check?.connected ?? false;
   const failedVerification =
     verification.isPending || connected || !check
       ? null
