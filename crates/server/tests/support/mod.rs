@@ -102,7 +102,7 @@ pub async fn build_configured_test_app(
     db::run_migrations(pool.as_ref())
         .await
         .expect("run migrations");
-    rushdino_server::build_app_with_state(
+    let (app, state) = rushdino_server::build_app_with_state(
         Arc::new(config),
         Arc::new(credentials),
         config_path,
@@ -110,7 +110,18 @@ pub async fn build_configured_test_app(
         pool,
     )
     .await
-    .expect("build app")
+    .expect("build app");
+    // Sign-ins started by tests listen on a port of their own, never the provider's.
+    state.set_oauth_callback_port_for_tests(free_port());
+    (app, state)
+}
+
+/// A localhost port nothing listens on right now.
+pub fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|listener| listener.local_addr())
+        .expect("find a free port")
+        .port()
 }
 
 pub async fn build_test_app_with_openrouter_oauth_endpoint(

@@ -16,7 +16,8 @@ pub(crate) use token::{refresh_access_token, OAuthTokens};
 
 const CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
 const AUTHORIZE_URL: &str = "https://auth.openai.com/oauth/authorize";
-const REDIRECT_URI: &str = "http://localhost:1455/auth/callback";
+/// Where OpenAI sends the browser after sign-in; registered with its client id.
+pub(crate) const REDIRECT_URI: &str = "http://localhost:1455/auth/callback";
 const SCOPE: &str = "openid profile email offline_access";
 
 pub struct PendingOAuthLogin {

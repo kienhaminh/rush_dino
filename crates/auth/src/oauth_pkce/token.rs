@@ -3,9 +3,10 @@ use serde::Deserialize;
 
 use rushdino_common::{AppError, Result};
 
+use super::REDIRECT_URI;
+
 const TOKEN_URL: &str = "https://auth.openai.com/oauth/token";
 const CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
-const REDIRECT_URI: &str = "http://localhost:1455/auth/callback";
 
 #[derive(Deserialize)]
 struct TokenResponse {

@@ -39,11 +39,21 @@ impl PendingOAuthSession {
     }
 }
 
+/// How a sign-in that the browser finished at the local callback ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OAuthOutcome {
+    Connected,
+    Failed(String),
+}
+
 #[derive(Default)]
 pub struct PendingOAuthStore {
     sessions: RwLock<HashMap<String, PendingOAuthSession>>,
+    outcomes: RwLock<HashMap<String, (OAuthOutcome, Instant)>>,
 }
 
+/// How long the web can still read how a callback sign-in ended.
+const OUTCOME_TTL: Duration = Duration::from_secs(600);
 const OPENROUTER_PENDING_LIMIT: usize = 128;
 pub(crate) const OPENROUTER_OAUTH_TTL: Duration = Duration::from_secs(300);
 
@@ -157,6 +167,35 @@ impl PendingOAuthStore {
         self.sessions.read().await.get(session_id).cloned()
     }
 
+    /// The session whose sign-in was started with OAuth `state`.
+    pub async fn find_by_state(&self, state: &str) -> Option<String> {
+        self.sessions
+            .read()
+            .await
+            .iter()
+            .find(|(_, session)| session.state == state)
+            .map(|(id, _)| id.clone())
+    }
+
+    pub async fn is_empty(&self) -> bool {
+        self.sessions.read().await.is_empty()
+    }
+
+    pub async fn record_outcome(&self, session_id: String, outcome: OAuthOutcome) {
+        let mut outcomes = self.outcomes.write().await;
+        let now = Instant::now();
+        outcomes.retain(|_, (_, at)| now.duration_since(*at) < OUTCOME_TTL);
+        outcomes.insert(session_id, (outcome, now));
+    }
+
+    pub async fn outcome(&self, session_id: &str) -> Option<OAuthOutcome> {
+        let outcomes = self.outcomes.read().await;
+        outcomes
+            .get(session_id)
+            .filter(|(_, at)| at.elapsed() < OUTCOME_TTL)
+            .map(|(outcome, _)| outcome.clone())
+    }
+
     pub async fn take_if_fresh(
         &self,
         session_id: &str,
@@ -201,6 +240,7 @@ pub struct AppState {
     /// Temporary OAuth PKCE sessions for UI-driven headless login.
     pub pending_oauth: Arc<PendingOAuthStore>,
     pub pending_openrouter_oauth: Arc<PendingOpenRouterOAuthStore>,
+    pub(crate) oauth_callback: Arc<crate::oauth_callback::OAuthCallback>,
     openrouter_oauth_endpoint: Arc<RwLock<String>>,
     /// MCP server manager — manages connections and discovered tools.
     pub mcp_manager: Arc<McpManager>,
@@ -251,11 +291,17 @@ impl AppState {
             chat_broadcast: cfg.chat_broadcast,
             pending_oauth: cfg.pending_oauth,
             pending_openrouter_oauth: PendingOpenRouterOAuthStore::new(),
+            oauth_callback: Arc::default(),
             openrouter_oauth_endpoint: Arc::new(RwLock::new(
                 rushdino_auth::oauth_pkce::openrouter::TOKEN_URL.to_owned(),
             )),
             mcp_manager: cfg.mcp_manager,
         }
+    }
+
+    /// Points the sign-in callback at `port` instead of the provider's registered one.
+    pub fn set_oauth_callback_port_for_tests(&self, port: u16) {
+        self.oauth_callback.set_port_for_tests(port);
     }
 
     pub async fn set_openrouter_oauth_endpoint_for_tests(&self, endpoint: &str) {

@@ -26,6 +26,14 @@ export type AvailableModel = {
   } | null;
 };
 export type OpenRouterSession = { session_id: string; auth_url: string };
+export type ProfileSignInSession = OpenRouterSession & {
+  /** RushDino receives the provider's redirect itself; nothing needs pasting. */
+  callback_listening: boolean;
+};
+export type ProfileSignInStatus = {
+  status: "waiting" | "connected" | "failed" | "expired";
+  message?: string;
+};
 export type OpenRouterConnection = {
   status: "waiting" | "connected" | "failed";
   profile_id?: string;
@@ -124,9 +132,14 @@ export const settingsApi = {
   removeProfile: (id: string) =>
     request(`/api/profiles/${segment(id)}`, { method: "DELETE" }),
   startProfileSignIn: (id: string) =>
-    request<OpenRouterSession>(
+    request<ProfileSignInSession>(
       `/api/providers/${segment(id)}/connect-oauth/start`,
       { method: "POST" },
+    ),
+  profileSignInStatus: (id: string, sessionId: string, signal?: AbortSignal) =>
+    request<ProfileSignInStatus>(
+      `/api/providers/${segment(id)}/connect-oauth/status?session_id=${segment(sessionId)}`,
+      { signal },
     ),
   completeProfileSignIn: (id: string, sessionId: string, redirect: string) =>
     request<{ status: string }>(

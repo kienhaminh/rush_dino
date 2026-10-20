@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -10,11 +10,11 @@ import { settingsApi, settingsKeys } from "./api";
 import type { ProviderProfile } from "./api";
 import { signInUrl } from "./subscriptionSignIn";
 
-// Nothing in the browser listens on OpenAI's localhost callback, so its page may not load;
-// the address bar still holds the code.
+// When RushDino could not take OpenAI's localhost callback (another app holds the port, or
+// the browser runs on another machine), that page may not load; its address still holds the code.
 const PASTE_HELP: Record<string, string> = {
   openai:
-    "After you sign in, the browser opens a localhost page that may not load. Copy the full address from its address bar and paste it here.",
+    "If the localhost page after sign-in doesn't load, copy the full address from its address bar and paste it here.",
   anthropic: "After you sign in, copy the code Claude shows and paste it here.",
 };
 
@@ -33,7 +33,11 @@ export function ProviderSignIn({
       const url = signInUrl(profile.provider_kind, started.auth_url);
       if (!url)
         throw new Error("The provider returned an unsupported sign-in URL.");
-      return { sessionId: started.session_id, url };
+      return {
+        sessionId: started.session_id,
+        url,
+        listening: started.callback_listening,
+      };
     },
     onSuccess: () => setRedirect(""),
   });
@@ -49,7 +53,35 @@ export function ProviderSignIn({
       await client.invalidateQueries({ queryKey: settingsKeys.profiles });
     },
   });
-  const connected = complete.isSuccess;
+  // RushDino takes the redirect itself where it can; the paste field stays as a fallback.
+  const callback = useQuery({
+    queryKey: ["profile-sign-in", profile.id, start.data?.sessionId],
+    queryFn: ({ signal }) =>
+      settingsApi.profileSignInStatus(
+        profile.id,
+        start.data!.sessionId,
+        signal,
+      ),
+    enabled: !!start.data?.listening && !complete.isSuccess,
+    refetchInterval: (query) =>
+      !query.state.error &&
+      (query.state.data?.status ?? "waiting") === "waiting"
+        ? 1500
+        : false,
+    retry: false,
+    gcTime: 0,
+  });
+  const callbackStatus = callback.data?.status;
+  useEffect(() => {
+    if (callbackStatus !== "connected") return;
+    client.removeQueries({ queryKey: settingsKeys.connection(profile.id) });
+    void client.invalidateQueries({ queryKey: settingsKeys.profiles });
+  }, [callbackStatus, client, profile.id]);
+  const connected = complete.isSuccess || callbackStatus === "connected";
+  const callbackFailed =
+    callbackStatus === "failed"
+      ? new Error(callback.data?.message || "Sign-in didn't finish.")
+      : null;
   const busy = start.isPending || complete.isPending;
   return (
     <Modal
@@ -94,6 +126,15 @@ export function ProviderSignIn({
             >
               Open sign-in page
             </a>
+            {start.data.listening && !callbackFailed ? (
+              <p
+                className="flex items-center gap-2 text-sm text-muted-foreground"
+                role="status"
+              >
+                <Spinner />
+                Waiting for browser sign-in…
+              </p>
+            ) : null}
             <Field>
               <FieldLabel htmlFor="provider-sign-in-redirect">
                 Redirect URL or code
@@ -112,8 +153,8 @@ export function ProviderSignIn({
             </Field>
           </>
         )}
-        <ErrorNotice error={start.error ?? complete.error} />
-        {complete.error ? (
+        <ErrorNotice error={start.error ?? complete.error ?? callbackFailed} />
+        {complete.error || callbackFailed ? (
           <Button
             variant="ghost"
             size="sm"

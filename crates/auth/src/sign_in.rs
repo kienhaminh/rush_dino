@@ -18,6 +18,18 @@ pub fn supports_sign_in(provider: &Provider) -> bool {
     matches!(provider, Provider::OpenAI | Provider::Anthropic)
 }
 
+/// The local port and path the provider redirects the browser to after sign-in, when it
+/// sends the code there rather than showing it for the user to paste.
+pub fn local_callback(provider: &Provider) -> Option<(u16, String)> {
+    match provider {
+        Provider::OpenAI => {
+            let url = url::Url::parse(oauth_pkce::REDIRECT_URI).ok()?;
+            Some((url.port()?, url.path().to_owned()))
+        }
+        _ => None,
+    }
+}
+
 /// Starts a sign-in: the user opens `auth_url` and pastes the redirect back into [`complete`].
 pub fn start(provider: &Provider) -> Result<PendingOAuthLogin> {
     match provider {

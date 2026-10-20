@@ -599,6 +599,9 @@ api_routes! {
     "/api/providers/:profile_id/connect-oauth/complete" {
         POST routes::providers::connect_profile_oauth_complete => "Finish OAuth for a provider profile",
     }
+    "/api/providers/:profile_id/connect-oauth/status" {
+        GET routes::providers::connect_profile_oauth_status => "Read how a provider sign-in finished at the local callback",
+    }
     "/api/providers/openrouter/connect/start" {
         POST routes::openrouter_oauth::connect_start => "Start connecting OpenRouter",
     }
