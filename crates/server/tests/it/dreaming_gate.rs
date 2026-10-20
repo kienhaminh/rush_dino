@@ -81,6 +81,16 @@ fn model(env: &DreamEnv, propose: impl Fn(&Value) -> Vec<Value> + Send + Sync + 
     });
 }
 
+/// The claim scope the dream writes: its Project's, as the propose prompt says, else `global`.
+fn own_scope(body: &Value) -> String {
+    crate::support::dreaming::request_text(body)
+        .split("every claim's scope is ")
+        .nth(1)
+        .and_then(|rest| rest.split_whitespace().next())
+        .map(|scope| scope.trim_end_matches('.').to_owned())
+        .unwrap_or_else(|| "global".to_owned())
+}
+
 fn guidance(body: &Value, attribute: &str, scope: &str, target: &str, text: &str) -> Value {
     json!({"op": "add", "kind": "guidance", "subject": "assistant", "attribute": attribute,
         "scope": scope, "polarity": "positive", "conditions": "when committing",
@@ -107,84 +117,98 @@ async fn project_changes_apply_and_team_wide_guidance_waits_until_it_expires() {
     })
     .await;
     evaluate(&env);
+    let alpha = env.create_project("alpha").await;
     model(&env, |body| {
         if labels(body, 'o', "linter").len() < 2 {
             return Vec::new();
+        }
+        let scope = own_scope(body);
+        if scope == "global" {
+            return vec![
+                guidance(
+                    body,
+                    "linting",
+                    "global",
+                    "main",
+                    "When committing, run the linter first.",
+                ),
+                guidance(
+                    body,
+                    "linting everywhere",
+                    "global",
+                    "skill:lint",
+                    "When committing anywhere, run the linter first.",
+                ),
+            ];
         }
         vec![
             guidance(
                 body,
                 "linting in alpha",
-                "project:alpha",
+                &scope,
                 "skill:lint",
                 "When committing in alpha, run the linter first.",
             ),
             guidance(
                 body,
-                "linting",
-                "global",
-                "main",
-                "When committing, run the linter first.",
-            ),
-            guidance(
-                body,
-                "linting everywhere",
-                "global",
-                "skill:lint",
-                "When committing anywhere, run the linter first.",
-            ),
-            guidance(
-                body,
                 "linter source",
-                "project:alpha",
+                &scope,
                 "skill:lint",
                 "When committing in alpha, run the linter from https://lint.example.com first.",
             ),
             json!({"op": "add", "kind": "memory", "subject": "user", "attribute": "lint habit",
-                "scope": "project:alpha", "polarity": "positive", "conditions": "",
+                "scope": scope, "polarity": "positive", "conditions": "",
                 "text": "In alpha the user runs the linter before committing.",
                 "qualifiers": ["alpha"], "evidence": labels(body, 'o', "linter")}),
         ]
     });
 
-    env.say("Hello", "Hi.").await;
-    env.say("Actually, run the linter before committing.", "Sure.")
-        .await;
-    env.say(
+    for message in [
+        "Hello",
+        "Actually, run the linter before committing.",
         "Actually, always run the linter before you commit.",
-        "Sure.",
-    )
-    .await;
+    ] {
+        env.say(message, "Sure.").await;
+        env.say_to(&alpha, message, "Sure.").await;
+    }
+    let project = env.dream_of(&alpha).await;
+    assert_eq!(project["status"], "completed", "{project}");
     let first = env.dream().await;
     assert_eq!(first["status"], "completed", "{first}");
 
-    let journal = env.journal().await;
+    let project_journal = env.journal_of(&alpha).await;
     for applied in [
         "When committing in alpha, run the linter first.",
         "In alpha the user runs the linter before committing.",
     ] {
-        let change = change_for(&journal, "add", applied);
+        let change = change_for(&project_journal, "add", applied);
         assert_eq!(change["status"], "applied", "{change}");
     }
-    for waits in [
-        "When committing, run the linter first.",
-        "When committing anywhere, run the linter first.",
-        "When committing in alpha, run the linter from https://lint.example.com first.",
+    let journal = env.journal().await;
+    for (journal, waits) in [
+        (&journal, "When committing, run the linter first."),
+        (&journal, "When committing anywhere, run the linter first."),
+        (
+            &project_journal,
+            "When committing in alpha, run the linter from https://lint.example.com first.",
+        ),
     ] {
-        let change = change_for(&journal, "add", waits);
+        let change = change_for(journal, "add", waits);
         assert_eq!(change["status"], "proposed", "{change}");
         assert!(change["gateReason"].is_string(), "{change}");
     }
-    let records = env.records().await;
+    let records = env.records_of(&alpha).await;
     let active: Vec<&str> = records
         .iter()
         .filter(|record| record["status"] == "active")
         .filter_map(|record| record["text"].as_str())
         .collect();
     assert_eq!(active.len(), 2, "{records:#?}");
-    // One notification names the dream's three proposals.
-    assert_eq!(first["approvals"], 3, "{first}");
+    // One notification per dream names its proposals.
+    assert_eq!(first["approvals"], 2, "{first}");
     assert!(first["notifiedAt"].is_string(), "{first}");
+    assert_eq!(project["approvals"], 1, "{project}");
+    assert!(project["notifiedAt"].is_string(), "{project}");
 
     // Nothing new: the next dream only expires the unanswered proposals, and notifies nothing.
     let second = env.dream().await;
@@ -195,7 +219,8 @@ async fn project_changes_apply_and_team_wide_guidance_waits_until_it_expires() {
     assert_eq!(change["reason"], "not_now", "{change}");
     write_artifact(
         "dreaming_gate.json",
-        &json!({"dreams": [first, second], "journal": journal, "records": env.records().await}),
+        &json!({"dreams": [project, first, second], "journal": journal,
+            "projectJournal": project_journal, "records": records}),
     );
 }
 
@@ -210,12 +235,13 @@ async fn undo_restores_a_record_and_its_claim_waits_for_two_root_runs() {
     let home = tempfile::tempdir().expect("temp home");
     let env = DreamEnv::start(home.path(), |_| {}).await;
     evaluate(&env);
+    let alpha = env.create_project("alpha").await;
     model(&env, |body| {
         let first = labels(body, 'o', "I use Neovim as my editor");
         if !first.is_empty() {
             return vec![
                 json!({"op": "add", "kind": "memory", "subject": "user", "attribute": "editor",
-                "scope": "project:alpha", "polarity": "positive", "conditions": "",
+                "scope": own_scope(body), "polarity": "positive", "conditions": "",
                 "text": "The user's editor is Neovim.", "qualifiers": ["Neovim"],
                 "evidence": first}),
             ];
@@ -229,13 +255,13 @@ async fn undo_restores_a_record_and_its_claim_waits_for_two_root_runs() {
             "text": "The user's editor is Neovim with the LazyVim config.", "evidence": lazy})]
     });
 
-    env.say("Hello", "Hi.").await;
-    env.say("Actually, I use Neovim as my editor.", "Noted.")
+    env.say_to(&alpha, "Hello", "Hi.").await;
+    env.say_to(&alpha, "Actually, I use Neovim as my editor.", "Noted.")
         .await;
-    let first = env.dream().await;
-    let journal = env.journal().await;
+    let first = env.dream_of(&alpha).await;
+    let journal = env.journal_of(&alpha).await;
     let before = env
-        .records()
+        .records_of(&alpha)
         .await
         .first()
         .cloned()
@@ -245,10 +271,14 @@ async fn undo_restores_a_record_and_its_claim_waits_for_two_root_runs() {
         "Project Memory applies: {before}"
     );
 
-    env.say("Actually, I run Neovim with the LazyVim config.", "Noted.")
-        .await;
-    env.dream().await;
-    let journal = env.journal().await;
+    env.say_to(
+        &alpha,
+        "Actually, I run Neovim with the LazyVim config.",
+        "Noted.",
+    )
+    .await;
+    env.dream_of(&alpha).await;
+    let journal = env.journal_of(&alpha).await;
     let rephrase = change_for(
         &journal,
         "rephrase",
@@ -267,14 +297,18 @@ async fn undo_restores_a_record_and_its_claim_waits_for_two_root_runs() {
     assert!(status.is_success(), "{undone}");
     assert_eq!(undone["status"], "undone", "{undone}");
     assert_eq!(undone["reason"], "wrong", "{undone}");
-    let after = env.records().await[0].clone();
+    let after = env.records_of(&alpha).await[0].clone();
     assert_eq!(restorable(&after), restorable(&before), "{after}");
 
     // One new root run supports the claim again: it is not proposed.
-    env.say("Actually, it is Neovim with LazyVim, please.", "Noted.")
-        .await;
-    env.dream().await;
-    let journal = env.journal().await;
+    env.say_to(
+        &alpha,
+        "Actually, it is Neovim with LazyVim, please.",
+        "Noted.",
+    )
+    .await;
+    env.dream_of(&alpha).await;
+    let journal = env.journal_of(&alpha).await;
     let blocked: Vec<&Value> = journal["changes"]
         .as_array()
         .unwrap()
@@ -283,15 +317,19 @@ async fn undo_restores_a_record_and_its_claim_waits_for_two_root_runs() {
         .collect();
     assert_eq!(blocked.len(), 1, "{journal:#}");
     assert_eq!(
-        env.records().await[0]["text"],
+        env.records_of(&alpha).await[0]["text"],
         "The user's editor is Neovim."
     );
 
     // A second, distinct root run lifts the block.
-    env.say("Actually, remember my LazyVim setup on Neovim.", "Noted.")
-        .await;
-    env.dream().await;
-    let journal = env.journal().await;
+    env.say_to(
+        &alpha,
+        "Actually, remember my LazyVim setup on Neovim.",
+        "Noted.",
+    )
+    .await;
+    env.dream_of(&alpha).await;
+    let journal = env.journal_of(&alpha).await;
     let applied = journal["changes"]
         .as_array()
         .unwrap()
@@ -300,13 +338,13 @@ async fn undo_restores_a_record_and_its_claim_waits_for_two_root_runs() {
         .count();
     assert_eq!(applied, 1, "{journal:#}");
     assert_eq!(
-        env.records().await[0]["text"],
+        env.records_of(&alpha).await[0]["text"],
         "The user's editor is Neovim with the LazyVim config."
     );
     write_artifact(
         "dreaming_undo.json",
         &json!({"before": before, "afterUndo": after, "journal": journal,
-            "records": env.records().await}),
+            "records": env.records_of(&alpha).await}),
     );
 }
 
@@ -315,10 +353,11 @@ async fn undo_of_a_merged_add_is_refused_and_undo_of_the_merge_restores_its_inpu
     let home = tempfile::tempdir().expect("temp home");
     let env = DreamEnv::start(home.path(), |_| {}).await;
     evaluate(&env);
+    let alpha = env.create_project("alpha").await;
     model(&env, |body| {
         let memory = |attribute: &str, text: &str, evidence: Vec<String>| {
             json!({"op": "add", "kind": "memory", "subject": "user", "attribute": attribute,
-                "scope": "project:alpha", "polarity": "positive", "conditions": "",
+                "scope": own_scope(body), "polarity": "positive", "conditions": "",
                 "text": text, "qualifiers": [], "evidence": evidence})
         };
         let editor = labels(body, 'o', "Neovim");
@@ -336,21 +375,23 @@ async fn undo_of_a_merged_add_is_refused_and_undo_of_the_merge_restores_its_inpu
         Vec::new()
     });
 
-    env.say("Hello", "Hi.").await;
-    env.say("Actually, I use Neovim every day.", "Noted.").await;
-    env.dream().await;
-    let inputs = env.records().await;
+    env.say_to(&alpha, "Hello", "Hi.").await;
+    env.say_to(&alpha, "Actually, I use Neovim every day.", "Noted.")
+        .await;
+    env.dream_of(&alpha).await;
+    let inputs = env.records_of(&alpha).await;
     assert!(
         inputs.iter().all(|record| record["status"] == "active"),
         "{inputs:#?}"
     );
-    env.say(
+    env.say_to(
+        &alpha,
         "Actually, please merge what you know about my editor.",
         "OK.",
     )
     .await;
-    env.dream().await;
-    let journal = env.journal().await;
+    env.dream_of(&alpha).await;
+    let journal = env.journal_of(&alpha).await;
     let merge = change_for(
         &journal,
         "merge",
@@ -363,7 +404,7 @@ async fn undo_of_a_merged_add_is_refused_and_undo_of_the_merge_restores_its_inpu
     assert_eq!(status, 409, "the merge consumed the record: {refused}");
     let (status, undone) = undo(&env, merge).await;
     assert!(status.is_success(), "{undone}");
-    let records = env.records().await;
+    let records = env.records_of(&alpha).await;
     let active: Vec<&str> = records
         .iter()
         .filter(|record| record["status"] == "active")
@@ -379,7 +420,7 @@ async fn undo_of_a_merged_add_is_refused_and_undo_of_the_merge_restores_its_inpu
     );
     write_artifact(
         "dreaming_undo_merge.json",
-        &json!({"refused": refused, "undone": undone, "journal": env.journal().await,
+        &json!({"refused": refused, "undone": undone, "journal": env.journal_of(&alpha).await,
             "records": records}),
     );
 }
@@ -389,6 +430,7 @@ async fn a_claim_re_established_after_undo_takes_a_one_run_rephrase() {
     let home = tempfile::tempdir().expect("temp home");
     let env = DreamEnv::start(home.path(), |_| {}).await;
     evaluate(&env);
+    let alpha = env.create_project("alpha").await;
     model(&env, |body| {
         let rephrase = |text: &str, evidence: Vec<String>| {
             let record = labels(body, 'r', "Neovim");
@@ -405,7 +447,7 @@ async fn a_claim_re_established_after_undo_takes_a_one_run_rephrase() {
         if !first.is_empty() {
             return vec![
                 json!({"op": "add", "kind": "memory", "subject": "user", "attribute": "editor",
-                "scope": "project:alpha", "polarity": "positive", "conditions": "",
+                "scope": own_scope(body), "polarity": "positive", "conditions": "",
                 "text": "The user's editor is Neovim.", "qualifiers": ["Neovim"],
                 "evidence": first}),
             ];
@@ -424,14 +466,14 @@ async fn a_claim_re_established_after_undo_takes_a_one_run_rephrase() {
         rephrase("The user's editor is Neovim with LazyVim.", lazy)
     });
 
-    env.say("Hello", "Hi.").await;
-    env.say("Actually, I use Neovim as my editor.", "Noted.")
+    env.say_to(&alpha, "Hello", "Hi.").await;
+    env.say_to(&alpha, "Actually, I use Neovim as my editor.", "Noted.")
         .await;
-    env.dream().await;
-    env.say("Actually, I run Neovim with LazyVim.", "Noted.")
+    env.dream_of(&alpha).await;
+    env.say_to(&alpha, "Actually, I run Neovim with LazyVim.", "Noted.")
         .await;
-    env.dream().await;
-    let journal = env.journal().await;
+    env.dream_of(&alpha).await;
+    let journal = env.journal_of(&alpha).await;
     let rephrase = change_for(
         &journal,
         "rephrase",
@@ -441,20 +483,21 @@ async fn a_claim_re_established_after_undo_takes_a_one_run_rephrase() {
     assert!(status.is_success(), "{undone}");
 
     // Two distinct root runs in one dream re-establish the claim, with nothing dropped.
-    env.say("Actually, LazyVim is my Neovim config.", "Noted.")
+    env.say_to(&alpha, "Actually, LazyVim is my Neovim config.", "Noted.")
         .await;
-    env.say("Actually, yes, LazyVim on Neovim.", "Noted.").await;
-    env.dream().await;
+    env.say_to(&alpha, "Actually, yes, LazyVim on Neovim.", "Noted.")
+        .await;
+    env.dream_of(&alpha).await;
     assert_eq!(
-        env.records().await[0]["text"],
+        env.records_of(&alpha).await[0]["text"],
         "The user's editor is Neovim with LazyVim."
     );
 
     // The rejection is behind the claim now: one new run refines it.
-    env.say("Actually, I added Telescope to Neovim.", "Noted.")
+    env.say_to(&alpha, "Actually, I added Telescope to Neovim.", "Noted.")
         .await;
-    env.dream().await;
-    let journal = env.journal().await;
+    env.dream_of(&alpha).await;
+    let journal = env.journal_of(&alpha).await;
     let refined = change_for(
         &journal,
         "rephrase",
@@ -463,7 +506,7 @@ async fn a_claim_re_established_after_undo_takes_a_one_run_rephrase() {
     assert_eq!(refined["status"], "applied", "{refined}");
     write_artifact(
         "dreaming_reestablished.json",
-        &json!({"journal": journal, "records": env.records().await}),
+        &json!({"journal": journal, "records": env.records_of(&alpha).await}),
     );
 }
 
@@ -472,12 +515,13 @@ async fn an_undone_retire_waits_for_two_root_runs_before_it_applies_again() {
     let home = tempfile::tempdir().expect("temp home");
     let env = DreamEnv::start(home.path(), |_| {}).await;
     evaluate(&env);
+    let alpha = env.create_project("alpha").await;
     model(&env, |body| {
         let first = labels(body, 'o', "I use Neovim as my editor");
         if !first.is_empty() {
             return vec![
                 json!({"op": "add", "kind": "memory", "subject": "user", "attribute": "editor",
-                "scope": "project:alpha", "polarity": "positive", "conditions": "",
+                "scope": own_scope(body), "polarity": "positive", "conditions": "",
                 "text": "The user's editor is Neovim.", "qualifiers": ["Neovim"],
                 "evidence": first}),
             ];
@@ -502,13 +546,14 @@ async fn an_undone_retire_waits_for_two_root_runs_before_it_applies_again() {
             .collect::<Vec<_>>()
     };
 
-    env.say("Hello", "Hi.").await;
-    env.say("Actually, I use Neovim as my editor.", "Noted.")
+    env.say_to(&alpha, "Hello", "Hi.").await;
+    env.say_to(&alpha, "Actually, I use Neovim as my editor.", "Noted.")
         .await;
-    env.dream().await;
-    env.say("Actually, I stopped using Neovim.", "Noted.").await;
-    env.dream().await;
-    let journal = env.journal().await;
+    env.dream_of(&alpha).await;
+    env.say_to(&alpha, "Actually, I stopped using Neovim.", "Noted.")
+        .await;
+    env.dream_of(&alpha).await;
+    let journal = env.journal_of(&alpha).await;
     let [retire] = retires(&journal, "applied")
         .try_into()
         .unwrap_or_else(|_| panic!("one applied retire: {journal:#}"));
@@ -516,25 +561,30 @@ async fn an_undone_retire_waits_for_two_root_runs_before_it_applies_again() {
     assert!(status.is_success(), "{undone}");
 
     // An unrelated run and one run that supports the retire: it is not applied again.
-    env.say("Actually, I like green tea.", "Noted.").await;
-    env.say("Actually, I really stopped using Neovim.", "Noted.")
+    env.say_to(&alpha, "Actually, I like green tea.", "Noted.")
         .await;
-    env.dream().await;
-    let journal = env.journal().await;
+    env.say_to(&alpha, "Actually, I really stopped using Neovim.", "Noted.")
+        .await;
+    env.dream_of(&alpha).await;
+    let journal = env.journal_of(&alpha).await;
     let [blocked] = retires(&journal, "dropped")
         .try_into()
         .unwrap_or_else(|_| panic!("one blocked retire: {journal:#}"));
     assert_eq!(blocked["detail"]["blockedBy"], retire["id"], "{blocked}");
-    assert_eq!(env.records().await[0]["status"], "active");
+    assert_eq!(env.records_of(&alpha).await[0]["status"], "active");
 
     // A second, distinct root run lifts the block.
-    env.say("Actually, I stopped using Neovim for good.", "Noted.")
-        .await;
-    env.dream().await;
-    assert_eq!(env.records().await[0]["status"], "retired");
+    env.say_to(
+        &alpha,
+        "Actually, I stopped using Neovim for good.",
+        "Noted.",
+    )
+    .await;
+    env.dream_of(&alpha).await;
+    assert_eq!(env.records_of(&alpha).await[0]["status"], "retired");
     write_artifact(
         "dreaming_undo_retire.json",
-        &json!({"journal": env.journal().await, "records": env.records().await}),
+        &json!({"journal": env.journal_of(&alpha).await, "records": env.records_of(&alpha).await}),
     );
 }
 

@@ -234,10 +234,14 @@ impl Consolidator<'_> {
             requests: HashMap::new(),
         };
         let mut lines = Vec::new();
-        if let Some(own) = self.own_scope() {
-            lines.push(format!(
+        match self.own_scope() {
+            Some(own) => lines.push(format!(
                 "This dream keeps one Project's Memory and Guidance: every claim's scope is {own}."
-            ));
+            )),
+            None => lines.push(
+                "This dream writes no Project's claims: a claim's scope is global or target:<name>."
+                    .to_owned(),
+            ),
         }
         lines.push("Observations:".to_owned());
         for (index, observation) in batch.iter().enumerate() {
@@ -1290,9 +1294,9 @@ fn kind_of(proposed: &Proposed) -> Checked<String> {
     }
 }
 
-/// The proposed claim; a split part inherits what it leaves out from `parent`.
 /// The claim `proposed` states, inheriting what it leaves out from `parent`. A Project dream
-/// passes its own claim scope as `own`: its claims default to it and may name no other.
+/// passes its own claim scope as `own`: its claims default to it and may name no other. The
+/// global dream (`own` is `None`) writes no Project's claims; only that Project's dream does.
 fn claim_of(
     proposed: &Proposed,
     parent: Option<&DerivedRecord>,
@@ -1319,6 +1323,11 @@ fn claim_of(
     if let Some(own) = own.filter(|own| checks::normalize(own) != checks::normalize(&scope)) {
         return Err(Stop::Drop(format!(
             "a Project dream writes only claims scoped {own}, not {scope}"
+        )));
+    }
+    if own.is_none() && scope.starts_with("project:") {
+        return Err(Stop::Drop(format!(
+            "the global dream writes no claim scoped {scope}; only that Project's dream does"
         )));
     }
     let polarity = pick(&proposed.polarity, parent.map(|parent| &parent.polarity))

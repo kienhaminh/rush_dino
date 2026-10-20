@@ -11,12 +11,13 @@
 //! - Project Guidance waits for approval instead of applying with undo;
 //! - Project Guidance reaches Main or another Project's Main session;
 //! - Project Guidance never reaches its own Project's next Epoch;
-//! - a Project dream tests Guidance in Main's prompt rather than its Project Main session's.
+//! - a Project dream tests Guidance in Main's prompt rather than its Project Main session's;
+//! - the global dream writes Guidance scoped to a Project, which then applies without approval.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/dreaming_project_guidance.json`,
 //! `dreaming_project_promotion_stated.json`, `dreaming_project_promotion_two.json`,
 //! `dreaming_project_promotion_same_dream.json`, `dreaming_project_promotion_proposed_stated.json`,
-//! `dreaming_project_isolated.json`,
+//! `dreaming_project_isolated.json`, `dreaming_project_global_guidance.json`,
 //! `dreaming_project_raise_not_json.json` and `dreaming_project_hand_off.json`.
 use reqwest::Method;
 use serde_json::{json, Value};
@@ -222,6 +223,101 @@ async fn project_guidance_reaches_only_its_project() {
                 "records": env.records_of(&atlas).await, "atlasSystem": own,
                 "comprehendSystem": comprehended,
                 "borealisSystem": other, "mainSystem": main}),
+    );
+}
+
+/// Failure scenario: the global dream writes Guidance scoped to a Project, which then reaches
+/// that Project's prompts without approval and without the Project's dream.
+#[tokio::test]
+async fn the_global_dream_writes_no_project_guidance() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |_| {}).await;
+    evaluate(&env);
+    let atlas = env.create_project("Atlas").await;
+    let scope = format!("project:{atlas}");
+    let claimed = scope.clone();
+    env.respond_with(move |body| {
+        if is_stage(body, "extract") {
+            let (label, text) = labeled_lines(body)
+                .into_iter()
+                .rfind(|(label, _)| label.starts_with('u'))?;
+            return Some(json!({"observations": [{"source": label, "content": text}]}).to_string());
+        }
+        if is_stage(body, "comprehend") {
+            let applies = !text_of(&body["messages"][1]).contains(NEAR_MISS);
+            return Some(json!({"applies": applies}).to_string());
+        }
+        if !is_stage(body, "propose") {
+            return None;
+        }
+        let lines = labeled_lines(body);
+        let cited: Vec<String> = lines
+            .iter()
+            .filter(|(label, text)| label.starts_with('o') && text.contains("cargo fmt"))
+            .map(|(label, _)| label.clone())
+            .collect();
+        let near_miss = lines
+            .iter()
+            .find(|(label, text)| label.starts_with('q') && text.contains(NEAR_MISS))
+            .map(|(label, _)| label.clone());
+        let operations: Vec<Value> = if cited.is_empty() {
+            Vec::new()
+        } else {
+            vec![json!({"op": "add", "kind": "guidance", "subject": "team",
+                "attribute": "formatting before commits", "scope": claimed,
+                "polarity": "positive", "conditions": "when committing code",
+                "target": "project", "issue": "unformatted commits", "text": RULE,
+                "evidence": cited, "near_miss": near_miss})]
+        };
+        Some(json!({"operations": operations}).to_string())
+    });
+
+    env.say("Commit the parser", "Committed.").await;
+    env.say(
+        "Actually, in Atlas run cargo fmt before committing.",
+        "Sure.",
+    )
+    .await;
+    env.say(NEAR_MISS, "It is recursive descent.").await;
+    env.say("Commit the lexer", "Committed.").await;
+    env.say(
+        "Actually, in Atlas always run cargo fmt before committing.",
+        "Sure.",
+    )
+    .await;
+    let global = env.dream().await;
+    assert_eq!(global["status"], "completed", "{global}");
+    let journal = env.journal().await;
+    let dropped = journal["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|change| change["operation"] == "add")
+        .cloned()
+        .unwrap_or_else(|| panic!("the global dream journals the add: {journal:#}"));
+    assert_eq!(dropped["status"], "dropped", "{dropped}");
+    assert!(
+        dropped["reason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains(&scope)),
+        "the journal says why: {dropped}"
+    );
+    let records = env.records().await;
+    assert!(
+        records.iter().all(|record| record["text"] != RULE),
+        "no Project Guidance is written by the global dream: {records:#?}"
+    );
+
+    env.say_to(&atlas, "Commit the tests", "Committed.").await;
+    let atlas_system = system_with(&env, "Commit the tests");
+    assert!(
+        !atlas_system.contains(RULE),
+        "the global dream's claim never reaches the Project: {atlas_system}"
+    );
+    write_artifact(
+        "dreaming_project_global_guidance.json",
+        &json!({"dream": global, "journal": journal, "records": records,
+                "atlasSystem": atlas_system}),
     );
 }
 

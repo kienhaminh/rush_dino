@@ -323,7 +323,8 @@ the claim in Main or the same subject and attribute, with equal polarity and
 conditions, appear under two Project scopes; only then does the global dream
 write global Memory, labeled with the Projects it came from. An **Isolated
 Project** raises nothing. The global dream never edits Project
-documents.
+documents or writes a Project's Memory or Guidance: it drops any claim it
+proposes scoped to a Project.
 
 In the managed Library, a Project dream itself only marks notes that newer work
 contradicts as outdated, as DB metadata rather than file content, and repairs
