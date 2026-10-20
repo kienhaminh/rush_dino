@@ -282,11 +282,104 @@
   }
 }
 
+.answer-visual {
+  animation: answer-pop 200ms ease-out both;
+}
+
+.answer-chart {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.answer-chart-caption {
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+}
+
+.answer-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 22px;
+}
+
+.answer-metrics dt {
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+}
+
+.answer-metrics dd {
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.answer-metrics dd span {
+  margin-left: 6px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+/* Open: a wide chat drops the box and turns source cards into one row. */
+.streaming-answer.open {
+  max-width: none;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.streaming-answer.open .answer-inner {
+  padding: 2px 0;
+}
+
+.streaming-answer.open .answer-sources {
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+}
+
+.streaming-answer.open .answer-source {
+  width: auto;
+  max-width: 100%;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px 2px 6px;
+  border-color: transparent;
+  border-radius: 999px;
+  background: var(--muted);
+}
+
+.streaming-answer.open .answer-source.lit {
+  border-color: var(--primary);
+  background: var(--accent);
+}
+
+.streaming-answer.open .answer-source-index {
+  order: -1;
+  margin-left: 0;
+}
+
+.streaming-answer.open .answer-source-title {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .streaming-answer {
     transition: none;
   }
   .answer-source,
+  .answer-visual,
   .answer-word,
   .answer-cite,
   .answer-cursor,
@@ -296,6 +389,7 @@
     animation: none;
   }
   .answer-source,
+  .answer-visual,
   .answer-cite,
   .answer-follow-ups button svg,
   .answer-reasons button {

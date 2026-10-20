@@ -423,6 +423,16 @@ export type ThinkingStory = {
   sources?: AnswerSource[];
   followUps?: string[];
   failure?: string;
+  /** A chart the answer draws below its text in a wide chat. */
+  chart?: AnswerChart;
+};
+
+export type AnswerChart = {
+  label: string;
+  labels: string[];
+  /** Milliseconds per label. */
+  values: number[];
+  metrics: { label: string; value: string; detail?: string }[];
 };
 
 export const thinkingStories = {
@@ -461,7 +471,20 @@ export const thinkingStories = {
 - **Not the cause:** memory notes show the same model and provider all week [3].
 - **Fix:** raise \`pool_idle_timeout\` to 90 s in \`http.rs\` and keep HTTP/2 pings on [2,5].
 
-The panel charts p95 for the last 14 days, with the jump on Tuesday.`,
+The chart below shows p95 for the last 14 days, with the jump on Tuesday.`,
+    chart: {
+      label: "Turn latency p95, last 14 days",
+      labels: Array.from({ length: 14 }, (_, index) => `Oct ${7 + index}`),
+      values: [
+        1790, 1820, 1760, 1810, 1840, 1780, 1800, 1830, 2540, 2610, 2580, 2650,
+        2590, 2620,
+      ],
+      metrics: [
+        { label: "p95 before", value: "1.8 s" },
+        { label: "p95 now", value: "2.6 s", detail: "+44%" },
+        { label: "Since", value: "Tue, Oct 15", detail: "tokio 1.44" },
+      ],
+    },
     sources: [
       {
         name: "github.com",

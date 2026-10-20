@@ -74,6 +74,8 @@ export function StreamingAnswer({
   onSendAgain,
   onStop,
   onFeedback,
+  layout = "card",
+  visual,
 }: {
   answer: string;
   sources: AnswerSource[];
@@ -86,6 +88,13 @@ export function StreamingAnswer({
   onSendAgain?: () => void;
   onStop?: () => void;
   onFeedback?: (value: "up" | "down", reason?: string) => void;
+  /**
+   * "card" boxes the answer for a narrow column; "open" drops the box and
+   * the source cards so a wide chat shows more at once.
+   */
+  layout?: "card" | "open";
+  /** A chart or table shown under the text once it is written. */
+  visual?: ReactNode;
 }) {
   const [lit, setLit] = useState<number | null>(null);
   const [innerRef, height] = useGlideHeight();
@@ -209,7 +218,7 @@ export function StreamingAnswer({
 
   return (
     <section
-      className="streaming-answer"
+      className={cn("streaming-answer", layout)}
       aria-label="RushDino's answer"
       style={{ height }}
     >
@@ -225,6 +234,7 @@ export function StreamingAnswer({
             <li
               key={source.title}
               className={cn("answer-source", lit === index && "lit")}
+              title={source.detail}
               onMouseEnter={() => setLit(index)}
               onMouseLeave={() => setLit(null)}
             >
@@ -258,6 +268,9 @@ export function StreamingAnswer({
             })}
             {writing && limit >= total && cursor}
           </div>
+        )}
+        {visual && !reading && limit >= total && (
+          <div className="answer-visual">{visual}</div>
         )}
         {streaming && onStop && (
           <div className="answer-actions">

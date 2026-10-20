@@ -103,6 +103,12 @@ function loopSteps(
 }
 
 /** A Main-conversation turn sent from the Mac app or the web. */
+// The Mac app and the web share one conversation, so they get one shape.
+const wideShape =
+  "Surface hint in prepare_assistant_turn: desktop and web; today every direct run gets the same system prompt";
+const chatShape =
+  "Surface hint in prepare_assistant_turn: telegram; delivery already sends plain text split at 4096 characters (split_telegram_text)";
+
 function mainTurn(
   story: ThinkingStory,
   sent: number,
@@ -138,6 +144,15 @@ function mainTurn(
       surface,
       title: "Builds the prompt and opens the trace",
       code: "prepare_assistant_turn: Epoch::system_message + skills + memory and graph recall",
+    },
+    {
+      at: sent + 360,
+      stage: "context",
+      surface,
+      title:
+        "Tells the model the reply lands in a wide chat: charts, numbers and sources inline, no extra boxes",
+      code: wideShape,
+      planned: true,
     },
     ...loopSteps(story, sent, surface),
     {
@@ -188,6 +203,15 @@ const telegramDirect: BackendStep[] = [
     surface: "telegram",
     title: "Builds the prompt for the Telegram conversation",
     code: "prepare_assistant_turn: Epoch::system_message + memory and graph recall",
+  },
+  {
+    at: direct.reaction + 300,
+    stage: "context",
+    surface: "telegram",
+    title:
+      "Tells the model the reply lands in Telegram: a few plain sentences, details stay in the app",
+    code: chatShape,
+    planned: true,
   },
   {
     at: direct.reaction + 500,
@@ -325,6 +349,14 @@ const telegramOrchestrate: BackendStep[] = [
     surface: "telegram",
     title: "A bigger job arrives over Telegram",
     code: "poll_loop → ingest_update → bind_conversation → start_run",
+  },
+  {
+    at: orchestrate.sent + 150,
+    stage: "context",
+    surface: "telegram",
+    title: "Shapes every message for Telegram: short updates, one summary",
+    code: chatShape,
+    planned: true,
   },
   {
     at: orchestrate.sent + 300,

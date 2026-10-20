@@ -84,12 +84,14 @@ function MainConversation({
           time={time - desktopSent}
           replay={replay}
           onStop={onStop}
+          layout="open"
         />
         <StoryReplay
           story={webStory}
           time={time - webSent}
           replay={replay}
           onStop={onStop}
+          layout="open"
         />
         {children}
       </div>

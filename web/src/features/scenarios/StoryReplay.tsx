@@ -1,5 +1,6 @@
 import { Message, MessageContent } from "@/components/ui/message";
 import { StreamingAnswer } from "../chat/StreamingAnswer";
+import { AnswerVisual } from "./AnswerVisual";
 import { ThinkingTrace } from "../chat/ThinkingTrace";
 import { FailureBubble, UserTurn } from "../chat/TurnView";
 import {
@@ -23,11 +24,14 @@ export function StoryReplay({
   time,
   replay,
   onStop,
+  layout,
 }: {
   story: ThinkingStory;
   time: number;
   replay: string;
   onStop?: () => void;
+  /** "open" for a wide chat such as the Mac app or the web. */
+  layout?: "card" | "open";
 }) {
   if (time < 0) return null;
   const times = storyTimes(story);
@@ -71,6 +75,8 @@ export function StoryReplay({
               onSendAgain={noop}
               onStop={onStop}
               onFeedback={noop}
+              layout={layout}
+              visual={story.chart && <AnswerVisual chart={story.chart} />}
             />
           </MessageContent>
         </Message>

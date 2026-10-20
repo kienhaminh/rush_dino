@@ -55,7 +55,9 @@ test("shows the finished conversation on the Mac app, the web and Telegram", asy
   // The Mac app and the web share the Main conversation.
   for (const surface of [desktop!, web!]) {
     expect(surface.querySelectorAll(".thinking-trace")).toHaveLength(2);
-    expect(surface.querySelectorAll(".streaming-answer")).toHaveLength(2);
+    // A wide chat drops the answer box and draws the chart inline.
+    expect(surface.querySelectorAll(".streaming-answer.open")).toHaveLength(2);
+    expect(surface.querySelectorAll(".answer-chart")).toHaveLength(1);
   }
   expect(
     [...desktop!.querySelectorAll(".scenario-mac-row")].map(
@@ -140,15 +142,18 @@ test("walks every turn through receive, admit, prompt, model and save", () => {
     for (const stage of ["ingress", "lane", "context", "model", "persist"])
       expect(stages.has(stage as never)).toBe(true);
   }
-  // Not built yet: the Telegram wait and resume, and the orchestrator's
-  // parallel sessions and progress messages.
+  // Not built yet: shaping the reply for each surface, the Telegram wait
+  // and resume, and the orchestrator's sessions and progress messages.
   const planned = backendSteps.filter((step) => step.planned);
-  expect(planned.slice(0, 2).map((step) => step.stage)).toEqual([
-    "wait",
-    "ingress",
-  ]);
-  expect(planned.every((step) => step.surface === "telegram")).toBe(true);
-  expect(planned.some((step) => step.stage === "sessions")).toBe(true);
+  expect(new Set(planned.map((step) => step.stage))).toEqual(
+    new Set(["context", "wait", "ingress", "deliver", "sessions"]),
+  );
+  for (const surface of ["desktop", "web", "telegram"] as const)
+    expect(
+      planned.some(
+        (step) => step.surface === surface && step.stage === "context",
+      ),
+    ).toBe(true);
   const times = backendSteps.map((step) => step.at);
   expect(times).toEqual([...times].sort((a, b) => a - b));
 });
