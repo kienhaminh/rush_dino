@@ -387,15 +387,15 @@ const sampleGraph: WorkflowGraphData = {
 
 const sampleStatuses = new Map<string, NodeStatus>([
   ["collect_changes", "succeeded"],
-  ["draft_notes", "succeeded"],
+  ["draft_notes", "running"],
   ["check_links", "failed"],
-  ["review_copy", "waiting"],
+  ["review_copy", "pending"],
   ["publish", "pending"],
 ]);
 
 const sampleDurations = new Map([
   ["collect_changes", "4s"],
-  ["draft_notes", "1m 12s"],
+  ["draft_notes", "48s"],
 ]);
 
 const nodeStatuses: NodeStatus[] = [

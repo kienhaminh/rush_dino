@@ -209,6 +209,12 @@
 }
 .ui-kit-status[data-status="running"] i {
   background: var(--primary);
+  animation: workflow-live 3s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ui-kit-status[data-status="running"] i {
+    animation: none;
+  }
 }
 .ui-kit-status[data-status="done"] i {
   background: var(--success-fill);

@@ -1331,3 +1331,13 @@ button.workflow-chip:hover {
     padding: 20px 16px;
   }
 }
+
+.workflow-state-dot.running {
+  animation: workflow-live 3s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workflow-state-dot.running {
+    animation: none;
+  }
+}
