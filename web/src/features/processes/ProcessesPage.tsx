@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
@@ -1003,13 +1004,10 @@ function ProcessEditor({
                   </label>
                   {mode === "adaptive" ? (
                     <label className="flex items-start gap-3 rounded-lg border p-3 text-sm">
-                      <input
-                        type="checkbox"
-                        className="mt-0.5 size-4 accent-primary"
+                      <Checkbox
+                        className="mt-0.5"
                         checked={includeInitialScripts}
-                        onChange={(event) =>
-                          setIncludeInitialScripts(event.target.checked)
-                        }
+                        onCheckedChange={setIncludeInitialScripts}
                         disabled={busy}
                       />
                       <span>
@@ -1145,14 +1143,13 @@ function ProcessEditor({
                                       key={dependency}
                                       className="flex items-center gap-2 rounded-md border px-2 py-1 text-xs"
                                     >
-                                      <input
-                                        type="checkbox"
+                                      <Checkbox
                                         checked={step.dependsOn.includes(
                                           dependency,
                                         )}
-                                        onChange={(event) =>
+                                        onCheckedChange={(checked) =>
                                           updateStep(index, {
-                                            dependsOn: event.target.checked
+                                            dependsOn: checked
                                               ? [...step.dependsOn, dependency]
                                               : step.dependsOn.filter(
                                                   (item) => item !== dependency,
@@ -1285,11 +1282,10 @@ function ProcessEditor({
                 </div>
               ) : null}
               <label className="flex items-start gap-3 rounded-lg border p-3 text-sm">
-                <input
-                  type="checkbox"
-                  className="mt-0.5 size-4 accent-primary"
+                <Checkbox
+                  className="mt-0.5"
                   checked={enabled}
-                  onChange={(event) => setEnabled(event.target.checked)}
+                  onCheckedChange={setEnabled}
                   disabled={busy}
                 />
                 <span>

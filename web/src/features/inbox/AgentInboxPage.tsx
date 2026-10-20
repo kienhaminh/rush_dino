@@ -15,7 +15,7 @@ import {
   SearchIcon,
 } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Empty,
   EmptyContent,
@@ -572,48 +572,32 @@ function InboxCard({
             <div className="aic__actions">
               {task.state === "draft" ? (
                 <>
-                  <button
-                    type="button"
-                    className="aic__btn"
-                    disabled={busy}
-                    onClick={onEdit}
-                  >
+                  <Button variant="outline" disabled={busy} onClick={onEdit}>
                     Edit draft
-                  </button>
-                  <button
-                    type="button"
-                    className="aic__btn aic__btn--primary"
-                    disabled={busy}
-                    onClick={() => onCommand("start")}
-                  >
+                  </Button>
+                  <Button disabled={busy} onClick={() => onCommand("start")}>
                     {pendingAction === "start" ? "Starting…" : "Start"}
-                  </button>
+                  </Button>
                 </>
               ) : null}
               {["planning", "running", "needs_attention"].includes(
                 task.state,
               ) ? (
-                <button
-                  type="button"
-                  className="aic__btn"
+                <Button
+                  variant="outline"
                   disabled={busy}
                   onClick={() => onCommand("cancel")}
                 >
                   {pendingAction === "cancel" ? "Cancelling…" : "Cancel"}
-                </button>
+                </Button>
               ) : null}
               {task.state === "needs_attention" ? (
-                <button
-                  type="button"
-                  className="aic__btn aic__btn--primary"
-                  disabled={busy}
-                  onClick={() => onCommand("resume")}
-                >
+                <Button disabled={busy} onClick={() => onCommand("resume")}>
                   {pendingAction === "resume" ? "Resuming…" : "Resume"}
-                </button>
+                </Button>
               ) : null}
               <Link
-                className="aic__btn"
+                className={buttonVariants({ variant: "outline" })}
                 to={`/tasks/${encodeURIComponent(task.id)}`}
               >
                 Open
@@ -649,13 +633,13 @@ function CardSteps({ task, now }: { task: TaskSummary; now: number }) {
     return (
       <p className="aic__note">
         Unable to load steps.{" "}
-        <button
-          type="button"
-          className="aic__link"
+        <Button
+          variant="link"
+          className="h-auto p-0"
           onClick={() => void detail.refetch()}
         >
           Retry
-        </button>
+        </Button>
       </p>
     );
   const phases = [...detail.data.phases]

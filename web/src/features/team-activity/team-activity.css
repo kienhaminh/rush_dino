@@ -65,7 +65,6 @@
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--card);
-  box-shadow: 0 3px 10px #00000005;
   transition:
     border-color 0.15s,
     box-shadow 0.15s;
@@ -97,11 +96,11 @@
 }
 .team-node-status.is-working,
 .team-dot-live {
-  background: #10b981;
+  background: var(--success-fill);
 }
 .team-node-status.is-queued,
 .team-dot-queued {
-  background: #d49b28;
+  background: var(--attention-fill);
 }
 .team-dot {
   display: inline-block;
@@ -114,10 +113,10 @@
   flex-shrink: 0;
 }
 .team-dot.team-dot-live {
-  background: #10b981;
+  background: var(--success-fill);
 }
 .team-dot.team-dot-queued {
-  background: #d49b28;
+  background: var(--attention-fill);
 }
 .team-dot.team-dot-failed {
   background: var(--destructive);

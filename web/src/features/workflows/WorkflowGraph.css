@@ -398,25 +398,6 @@
   pointer-events: auto;
 }
 
-.workflow-zoom-controls button {
-  display: grid;
-  width: 26px;
-  height: 26px;
-  place-items: center;
-  border-radius: 50%;
-  color: var(--muted-foreground);
-}
-
-.workflow-zoom-controls button:hover {
-  background: var(--muted);
-  color: var(--foreground);
-}
-
-.workflow-zoom-controls button:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 1px;
-}
-
 .workflow-zoom-controls svg {
   width: 14px;
   height: 14px;

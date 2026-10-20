@@ -91,12 +91,12 @@
 }
 
 .workflow-detail-page {
-  --wf-ok: #068e41;
-  --wf-ok-soft: rgb(6 142 65 / 12%);
-  --wf-warn: #674103;
-  --wf-warn-dot: #c07d05;
-  --wf-warn-soft: #fff5ea;
-  --wf-bad-soft: #fef4f3;
+  --wf-ok: var(--success-fill);
+  --wf-ok-soft: color-mix(in srgb, var(--success-fill) 12%, transparent);
+  --wf-warn: var(--attention);
+  --wf-warn-dot: var(--attention-fill);
+  --wf-warn-soft: var(--attention-surface);
+  --wf-bad-soft: var(--danger-surface);
   --wf-hub-height: min(386px, calc(100% - 140px));
   --wf-motion-duration: 220ms;
   --wf-motion-easing: cubic-bezier(0.2, 0, 0, 1);
@@ -108,15 +108,6 @@
   flex-direction: column;
   overflow: hidden;
   background: var(--background);
-}
-
-.dark .workflow-detail-page {
-  --wf-ok: #3fb96f;
-  --wf-ok-soft: rgb(63 185 111 / 16%);
-  --wf-warn: #f2c15c;
-  --wf-warn-dot: #e0a020;
-  --wf-warn-soft: rgb(224 160 32 / 16%);
-  --wf-bad-soft: rgb(229 72 77 / 16%);
 }
 
 .workflow-detail-error {
@@ -540,7 +531,7 @@
 
 .workflow-pill.succeeded {
   background: var(--wf-ok-soft);
-  color: var(--wf-ok);
+  color: var(--success);
 }
 
 .workflow-pill.running {
@@ -947,7 +938,7 @@ button.workflow-chip:hover {
   line-height: 14px;
 }
 .workflow-criterion-result.met {
-  color: var(--wf-ok);
+  color: var(--success);
 }
 .workflow-criterion-result.unmet {
   color: var(--destructive);

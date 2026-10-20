@@ -148,14 +148,9 @@
   content: "· ";
 }
 .settings-page {
-  --settings-connected: #068e41;
-  --settings-success: #025a26;
-  --settings-warning: #c07d05;
-}
-.dark .settings-page {
-  --settings-connected: #59c174;
-  --settings-success: #86d797;
-  --settings-warning: #f2b361;
+  --settings-connected: var(--success-fill);
+  --settings-success: var(--success);
+  --settings-warning: var(--attention-fill);
 }
 .settings-server-address,
 .settings-path {

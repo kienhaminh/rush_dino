@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Maximize2, Minus, Plus } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import type { WorkflowGraph as WorkflowGraphData, WorkflowNode } from "./api";
 import {
   humanize,
@@ -447,14 +448,16 @@ export function WorkflowGraph({
             role="group"
             aria-label="Graph zoom controls"
           >
-            <button
-              type="button"
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="rounded-full"
               aria-label="Zoom out"
               title="Zoom out"
               onClick={() => setZoom(Math.max(minimumZoom, scale / 1.2))}
             >
               <Minus aria-hidden="true" />
-            </button>
+            </Button>
             <output
               className="workflow-zoom-value"
               aria-label="Graph zoom"
@@ -462,16 +465,20 @@ export function WorkflowGraph({
             >
               {Math.round(scale * 100)}%
             </output>
-            <button
-              type="button"
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="rounded-full"
               aria-label="Zoom in"
               title="Zoom in"
               onClick={() => setZoom(Math.min(maximumZoom, scale * 1.2))}
             >
               <Plus aria-hidden="true" />
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="rounded-full"
               aria-label="Fit graph"
               title="Fit graph"
               onClick={() => {
@@ -480,7 +487,7 @@ export function WorkflowGraph({
               }}
             >
               <Maximize2 aria-hidden="true" />
-            </button>
+            </Button>
           </div>
         </div>
       </div>
