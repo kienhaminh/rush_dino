@@ -127,6 +127,7 @@ mod trial_workspace;
 mod turn_acknowledgements;
 mod usage_cache_metrics;
 mod variant_promotion;
+mod vercel;
 mod web_host;
 mod web_search_failures;
 mod workflow_environments;

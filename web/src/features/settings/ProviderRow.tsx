@@ -35,6 +35,7 @@ const providerLogos: Record<string, { src: string; neutral?: boolean }> = {
   openai: { src: "/providers/openai.svg", neutral: true },
   opencode: { src: "/coding-agents/opencode.svg", neutral: true },
   openrouter: { src: "/providers/openrouter.svg", neutral: true },
+  vercel: { src: "/providers/vercel.svg", neutral: true },
 };
 
 export function ProviderLogo({ kind }: { kind: string }) {

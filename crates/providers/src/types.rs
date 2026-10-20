@@ -314,6 +314,12 @@ pub enum ProviderConfig {
         model: String,
         base_url: Option<String>,
     },
+    /// Vercel AI Gateway; `base_url` defaults to `https://ai-gateway.vercel.sh/v1`.
+    Vercel {
+        model: String,
+        api_key: String,
+        base_url: Option<String>,
+    },
     /// OpenCode Zen, or OpenCode Go when `base_url` ends in `/go`. `routes` is the synced
     /// catalog's model → wire API map; models it lacks fall back to the bundled snapshot.
     OpenCode {
