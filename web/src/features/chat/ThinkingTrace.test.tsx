@@ -56,7 +56,7 @@ function span(
   };
 }
 
-test("turns each tool into a step and groups searches and page reads", async () => {
+test("turns each tool into a step, and leaves the reply's panels to the answer", async () => {
   const root = span("root", "request", "Why is it slow?", "running");
   const spans = [
     root,
@@ -66,9 +66,21 @@ test("turns each tool into a step and groups searches and page reads", async () 
       url: "https://www.docs.rs/reqwest",
     }),
     span("s4", "tool_call", "grep", "ok", { pattern: "pool_idle_timeout" }),
-    span("s5", "tool_call", "message", "running", {
+    span("s5", "tool_call", "edit", "ok", {
+      path: "docs/recovery-guide.md",
+      oldText: "Replay the journal.",
+      newText: "Take the journal lock.\nReplay the journal.\nRelease the lock.",
+    }),
+    span("s6", "tool_call", "image", "ok", {
+      prompt: "Diagram of the journal lock",
+      filename: "journal-lock",
+    }),
+    span("s7", "tool_call", "message", "ok", {
       title: "Latency, 14 days",
       blocks: [{ type: "openui" }],
+    }),
+    span("s8", "tool_call", "github__create_pull_request", "running", {
+      title: "Document the journal lock",
     }),
   ];
   const host = document.body.appendChild(document.createElement("div"));
@@ -91,9 +103,11 @@ test("turns each tool into a step and groups searches and page reads", async () 
     steps.map((step) => step.querySelector(".thinking-label")?.textContent),
   ).toEqual([
     "Searched the web 2 times",
-    "Read 1 page",
+    "Fetched 1 page",
     "Searched the code",
-    "Visualizing",
+    "Edited 1 file",
+    "Created an image",
+    "Calling GitHub",
   ]);
   expect(
     [...steps[0]!.querySelectorAll(".thinking-source")].map(
@@ -106,8 +120,19 @@ test("turns each tool into a step and groups searches and page reads", async () 
   expect(steps[2]!.querySelector("code.thinking-detail")?.textContent).toBe(
     "pool_idle_timeout",
   );
-  expect(steps[3]!.classList.contains("running")).toBe(true);
-  expect(steps[3]!.querySelectorAll(".thinking-chart i")).toHaveLength(6);
+  expect(steps[3]!.querySelector(".thinking-source")?.textContent).toBe(
+    "recovery-guide.md +3 −1",
+  );
+  expect(steps[4]!.querySelector("q.thinking-detail")?.textContent).toBe(
+    "Diagram of the journal lock",
+  );
+  expect(steps[4]!.querySelector(".thinking-source")?.textContent).toBe(
+    "journal-lock.png",
+  );
+  expect(steps[5]!.classList.contains("running")).toBe(true);
+  expect(steps[5]!.querySelector("code.thinking-detail")?.textContent).toBe(
+    "create_pull_request",
+  );
   expect(host.querySelector(".thinking-header")?.textContent).toContain("4s");
 
   await act(async () => view.unmount());

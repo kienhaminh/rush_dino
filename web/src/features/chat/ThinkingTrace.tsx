@@ -16,8 +16,8 @@ type Step = {
   detail: string | null;
   sources: string[];
   status: string;
-  /** A small chart that draws itself while the step runs. */
-  chart: boolean;
+  /** Show the detail as code, such as a command or a pattern. */
+  code: boolean;
 };
 
 /**
@@ -31,7 +31,7 @@ type StepKind = {
   detail?: (span: Span) => string | null;
   live: (count: number, span: Span) => string;
   done: (count: number, span: Span) => string;
-  chart?: (span: Span) => boolean;
+  code?: boolean;
 };
 
 const plural = (count: number, one: string, many = `${one}s`) =>
@@ -40,7 +40,34 @@ const plural = (count: number, one: string, many = `${one}s`) =>
 const fileName = (span: Span) =>
   inputField(span, "path")?.split("/").at(-1) ?? null;
 
-const isPanel = (span: Span) => /openui/.test(span.inputExcerpt ?? "");
+const lineCount = (text: string | null) => (text ? text.split("\n").length : 0);
+
+/** "guide.md +3 −1": the file an edit touched and the lines it changed. */
+const editChip = (span: Span) => {
+  const file = fileName(span);
+  if (!file) return null;
+  const added = lineCount(inputField(span, "newText"));
+  const removed = lineCount(inputField(span, "oldText"));
+  return added || removed ? `${file} +${added} −${removed}` : file;
+};
+
+const hostOf = (url: string | null) => {
+  try {
+    return url ? new URL(url).hostname.replace(/^www\./, "") : null;
+  } catch {
+    return url;
+  }
+};
+
+// Connector names as people write them; others are capitalized.
+const serviceNames: Record<string, string> = {
+  github: "GitHub",
+  gitlab: "GitLab",
+  google_drive: "Google Drive",
+  notion: "Notion",
+  linear: "Linear",
+  slack: "Slack",
+};
 
 const stepKinds: Record<string, StepKind> = {
   read: {
@@ -60,26 +87,21 @@ const stepKinds: Record<string, StepKind> = {
   web_fetch: {
     icon: "side",
     chipIcon: "side",
-    chip: (span) => {
-      const url = inputField(span, "url");
-      try {
-        return url ? new URL(url).hostname.replace(/^www\./, "") : null;
-      } catch {
-        return url;
-      }
-    },
-    live: () => "Reading pages",
-    done: (count) => `Read ${plural(count, "page")}`,
+    chip: (span) => hostOf(inputField(span, "url")),
+    live: () => "Fetching",
+    done: (count) => `Fetched ${plural(count, "page")}`,
   },
   grep: {
     icon: "search",
     detail: (span) => inputField(span, "pattern"),
+    code: true,
     live: () => "Searching the code",
     done: () => "Searched the code",
   },
   glob: {
     icon: "search",
     detail: (span) => inputField(span, "pattern"),
+    code: true,
     live: () => "Finding files",
     done: () => "Found files",
   },
@@ -103,7 +125,7 @@ const stepKinds: Record<string, StepKind> = {
   },
   edit: {
     icon: "pen",
-    chip: fileName,
+    chip: editChip,
     live: () => "Editing",
     done: (count) => `Edited ${plural(count, "file")}`,
   },
@@ -116,33 +138,34 @@ const stepKinds: Record<string, StepKind> = {
   command: {
     icon: "term",
     detail: (span) => inputField(span, "command"),
+    code: true,
     live: () => "Running",
     done: (_, span) => (span.status === "error" ? "Command failed" : "Ran"),
   },
   bash: {
     icon: "term",
     detail: (span) => inputField(span, "command"),
+    code: true,
     live: () => "Running",
     done: (_, span) => (span.status === "error" ? "Command failed" : "Ran"),
-  },
-  message: {
-    icon: "metrics",
-    detail: (span) => inputField(span, "title"),
-    live: (_, span) => (isPanel(span) ? "Visualizing" : "Writing the reply"),
-    done: (_, span) => (isPanel(span) ? "Built a panel" : "Wrote the reply"),
-    chart: isPanel,
   },
   studio: {
     icon: "studio",
     detail: (span) => inputField(span, "path"),
+    code: true,
     live: () => "Building a Studio",
     done: () => "Built a Studio",
   },
   image: {
     icon: "studio",
     detail: (span) => inputField(span, "prompt"),
-    live: () => "Drawing an image",
-    done: () => "Drew an image",
+    chip: (span) => {
+      const name = inputField(span, "filename");
+      return name && `${name}.png`;
+    },
+    live: () => "Creating an image",
+    done: (count) =>
+      `Created ${count === 1 ? "an image" : plural(count, "image")}`,
   },
   delegate: {
     icon: "agents",
@@ -175,8 +198,6 @@ const stepKinds: Record<string, StepKind> = {
 };
 
 const visibleSources = 4;
-const codeDetails = new Set(["command", "bash", "grep", "glob", "studio"]);
-const chartBars = [38, 62, 48, 80, 66, 92];
 
 function inputField(span: Span, field: string): string | null {
   try {
@@ -198,13 +219,29 @@ function stepKind(span: Span): StepKind {
       live: () => "Thinking",
       done: () => `Thought for ${((span.durationMs ?? 0) / 1000).toFixed(1)}s`,
     };
-  return (
-    stepKinds[span.name] ?? {
-      icon: "settings",
-      live: () => `Using ${span.name}`,
-      done: () => `Used ${span.name}`,
-    }
-  );
+  const known = stepKinds[span.name];
+  if (known) return known;
+  // A connector tool is registered as `{server}__{tool}`.
+  const [server, tool] = span.name.split("__");
+  if (server && tool) {
+    const service =
+      serviceNames[server] ?? server.charAt(0).toUpperCase() + server.slice(1);
+    return {
+      icon: "agents",
+      detail: () => tool,
+      code: true,
+      live: () => `Calling ${service}`,
+      done: (_, call) =>
+        call.status === "error"
+          ? `${service} call failed`
+          : `Called ${service}`,
+    };
+  }
+  return {
+    icon: "settings",
+    live: () => `Using ${span.name}`,
+    done: () => `Used ${span.name}`,
+  };
 }
 
 /** One row per model call or tool call, in the order they started. */
@@ -215,6 +252,8 @@ function stepsOf(trace: Trace): Step[] {
     .sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));
   const steps: (Step & { last: Span; kind: StepKind })[] = [];
   for (const span of children) {
+    // A reply's panels and formatted blocks show in the answer, not here.
+    if (span.name === "message") continue;
     const kind = stepKind(span);
     const chip = kind.chip?.(span) ?? null;
     const previous = steps.at(-1);
@@ -233,7 +272,7 @@ function stepsOf(trace: Trace): Step[] {
       detail: kind.detail?.(span) ?? null,
       sources: chip ? [chip] : [],
       status: span.status,
-      chart: kind.chart?.(span) ?? false,
+      code: kind.code ?? false,
       last: span,
       kind,
     });
@@ -385,24 +424,11 @@ export function ThinkingTrace({
                       {step.label}
                     </span>
                     {step.detail &&
-                      (codeDetails.has(step.tool) ? (
+                      (step.code ? (
                         <code className="thinking-detail">{step.detail}</code>
                       ) : (
                         <q className="thinking-detail">{step.detail}</q>
                       ))}
-                    {step.chart && (
-                      <span className="thinking-chart" aria-hidden="true">
-                        {chartBars.map((height, index) => (
-                          <i
-                            key={index}
-                            style={{
-                              height: `${height}%`,
-                              animationDelay: `${index * 90}ms`,
-                            }}
-                          />
-                        ))}
-                      </span>
-                    )}
                     {step.sources.length > 0 && (
                       <span className="thinking-sources">
                         {shown.map((source, index) => (

@@ -240,33 +240,6 @@ code.thinking-detail {
 }
 
 /* Bars grow in one after another; while the step runs they keep breathing. */
-.thinking-chart {
-  display: flex;
-  width: 120px;
-  height: 44px;
-  align-items: flex-end;
-  gap: 4px;
-  padding: 6px 8px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--background);
-}
-
-.thinking-chart i {
-  flex: 1;
-  border-radius: 2px 2px 0 0;
-  background: var(--primary);
-  opacity: 0.85;
-  transform-origin: bottom;
-  animation: thinking-bar-in 360ms cubic-bezier(0.2, 0, 0, 1) both;
-}
-
-.thinking-step.running .thinking-chart i {
-  animation:
-    thinking-bar-in 360ms cubic-bezier(0.2, 0, 0, 1) both,
-    thinking-bar-breathe 1.6s ease-in-out 360ms infinite alternate;
-}
-
 .thinking-sources {
   display: flex;
   flex-wrap: wrap;
@@ -335,18 +308,6 @@ code.thinking-detail {
   }
 }
 
-@keyframes thinking-bar-in {
-  from {
-    transform: scaleY(0);
-  }
-}
-
-@keyframes thinking-bar-breathe {
-  to {
-    transform: scaleY(0.55);
-  }
-}
-
 @keyframes thinking-twinkle {
   0%,
   100% {
@@ -383,9 +344,7 @@ code.thinking-detail {
   .thinking-step::before,
   .thinking-step.running .thinking-node svg,
   .thinking-source,
-  .thinking-shimmer,
-  .thinking-chart i,
-  .thinking-step.running .thinking-chart i {
+  .thinking-shimmer {
     animation: none;
   }
   .thinking-shimmer {
