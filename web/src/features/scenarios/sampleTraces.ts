@@ -298,7 +298,7 @@ export const thinkingAnswer = `**All 6 recovery tests pass**, and the rollback n
 - **Rollback:** stop the server, then run \`rushdino migrate down\` as the notes say [2].
 - **Gap:** the guide doesn't mention the journal lock, which the module takes first [1,3].
 
-Add one line about the lock to the recovery guide and the notes are complete.`;
+Want me to add a line about the lock to the recovery guide?`;
 // A research question: memory, web searches and pages, the code, a metrics
 // command and a chart panel before the answer.
 export const researchSpans = [
@@ -421,7 +421,6 @@ export type ThinkingStory = {
   traceId: string;
   answer?: string;
   sources?: AnswerSource[];
-  followUps?: string[];
   failure?: string;
   /** A chart the answer draws below its text in a wide chat. */
   chart?: AnswerChart;
@@ -449,10 +448,6 @@ export const thinkingStories = {
     traceId: "tr_c27e5a19b0d4",
     answer: thinkingAnswer,
     sources: thinkingSources,
-    followUps: [
-      "Add the journal lock to the recovery guide",
-      "Run the backup tests too",
-    ],
   },
   researches: {
     label: "Researches",
@@ -471,7 +466,7 @@ export const thinkingStories = {
 - **Not the cause:** memory notes show the same model and provider all week [3].
 - **Fix:** raise \`pool_idle_timeout\` to 90 s in \`http.rs\` and keep HTTP/2 pings on [2,5].
 
-The chart below shows p95 for the last 14 days, with the jump on Tuesday.`,
+The chart below shows p95 for the last 14 days, with the jump on Tuesday. Want me to open a pull request with the fix?`,
     chart: {
       label: "Turn latency p95, last 14 days",
       labels: Array.from({ length: 14 }, (_, index) => `Oct ${7 + index}`),
@@ -516,7 +511,6 @@ The chart below shows p95 for the last 14 days, with the jump on Tuesday.`,
         detail: "rfc-editor.org",
       },
     ],
-    followUps: ["Open a pull request with the fix", "Compare with last month"],
   },
   "times out": {
     label: "Times out",

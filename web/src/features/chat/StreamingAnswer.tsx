@@ -5,7 +5,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { ArrowRight, RotateCw, ThumbsDown, ThumbsUp } from "lucide-react";
+import { RotateCw, ThumbsDown, ThumbsUp } from "lucide-react";
 import { QuietIcon, type QuietIconName } from "@/components/QuietIcon";
 import { Button } from "@/components/ui/button";
 import {
@@ -63,8 +63,6 @@ export function StreamingAnswer({
   shown = Infinity,
   streaming,
   elapsedMs,
-  followUps = [],
-  onFollowUp,
   onSendAgain,
   onFeedback,
   layout = "card",
@@ -77,8 +75,6 @@ export function StreamingAnswer({
   shown?: number;
   streaming: boolean;
   elapsedMs?: number;
-  followUps?: string[];
-  onFollowUp?: (question: string) => void;
   onSendAgain?: () => void;
   onFeedback?: (value: "up" | "down", reason?: string) => void;
   /**
@@ -275,21 +271,6 @@ export function StreamingAnswer({
         )}
         {!streaming && actions && (
           <>
-            {followUps.length > 0 && (
-              <div className="answer-follow-ups">
-                <p>Related</p>
-                {followUps.map((question) => (
-                  <button
-                    key={question}
-                    type="button"
-                    onClick={() => onFollowUp?.(question)}
-                  >
-                    {question}
-                    <ArrowRight size={13} aria-hidden="true" />
-                  </button>
-                ))}
-              </div>
-            )}
             <div className="answer-actions">
               <CopyButton content={copyText} />
               {onSendAgain && (

@@ -20,7 +20,6 @@ export const desktopStory: ThinkingStory = {
 
 One gap: the recovery guide doesn't mention the journal lock that \`recovery::journal_lock\` takes before the replay. Want me to add a line?`,
   sources: undefined,
-  followUps: undefined,
 };
 const researchSources = thinkingStories.researches.sources;
 export const webStory: ThinkingStory = {
@@ -28,9 +27,10 @@ export const webStory: ThinkingStory = {
   answer: `**Turn latency p95 rose from 1.8 s to 2.6 s** after the tokio 1.44 upgrade on Tuesday [1].
 
 - **Cause:** the HTTP client drops idle connections after 30 s, so most turns pay for a new TLS handshake [2].
-- **Fix:** raise \`pool_idle_timeout\` to 90 s in \`http.rs\` [3].`,
+- **Fix:** raise \`pool_idle_timeout\` to 90 s in \`http.rs\` [3].
+
+Want me to open a pull request with the fix?`,
   sources: [researchSources[0]!, researchSources[1]!, researchSources[3]!],
-  followUps: ["Open a pull request with the fix"],
   chart: {
     ...thinkingStories.researches.chart,
     metrics: thinkingStories.researches.chart.metrics.slice(0, 2),

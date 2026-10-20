@@ -31,7 +31,7 @@ export function StoryReplay({
   replay: string;
   /** "open" for a wide chat such as the Mac app or the web. */
   layout?: "card" | "open";
-  /** Only the newest answer in a chat keeps follow-ups and actions. */
+  /** Only the newest answer in a chat keeps its actions. */
   latest?: boolean;
 }) {
   if (time < 0) return null;
@@ -73,8 +73,6 @@ export function StoryReplay({
               }
               streaming={!done}
               elapsedMs={layout === "open" ? undefined : times.end}
-              followUps={story.followUps}
-              onFollowUp={noop}
               onSendAgain={noop}
               onFeedback={noop}
               layout={layout}

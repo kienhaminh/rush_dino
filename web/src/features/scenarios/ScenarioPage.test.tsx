@@ -57,7 +57,8 @@ test("shows the finished conversation on the Mac app, the web and Telegram", asy
     expect(surface.querySelectorAll(".streaming-answer.open")).toHaveLength(2);
     expect(surface.querySelectorAll(".answer-chart")).toHaveLength(1);
     // Each answer shows what its case needs: the test run has no sources,
-    // the research cites three in the text, and only the newest keeps its follow-ups.
+    // the research cites three in the text, and Dino offers the next step in its
+    // own words instead of follow-up buttons.
     const [testRun, research] = [
       ...surface.querySelectorAll(".streaming-answer"),
     ];
@@ -65,7 +66,10 @@ test("shows the finished conversation on the Mac app, the web and Telegram", asy
     // A wide chat cites in the text and shows no source cards.
     expect(research!.querySelector(".answer-sources")).toBeNull();
     expect(research!.querySelectorAll(".answer-cite")).toHaveLength(3);
-    expect(surface.querySelectorAll(".answer-follow-ups")).toHaveLength(1);
+    expect(surface.querySelector(".answer-follow-ups")).toBeNull();
+    expect(research!.textContent).toContain(
+      "Want me to open a pull request with the fix?",
+    );
     expect(
       [...surface.querySelectorAll(".thinking-label")].some((label) =>
         label.textContent?.startsWith("Thought for"),
