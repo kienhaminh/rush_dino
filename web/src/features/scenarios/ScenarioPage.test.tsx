@@ -8,8 +8,14 @@ const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter } = await import("react-router-dom");
 const { ScenarioPage } = await import("./ScenarioPage");
-const { draftAt, drafts, progressMessages, sessionLanes, telegramChats } =
-  await import("./conversationScript");
+const {
+  draftAt,
+  drafts,
+  group,
+  progressMessages,
+  sessionLanes,
+  telegramChats,
+} = await import("./conversationScript");
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -216,6 +222,26 @@ test("opens a Telegram chat or a session as a log with Dino's traces", async () 
   expect(web!.querySelector(".scenario-channel")?.textContent).toContain(
     "Not addressed to RushDino",
   );
+
+  // When the scenario moves on to type in the group, the phone follows it
+  // there, even with Direct open, and the draft goes into the group chat.
+  await open(desktop!, "Telegram · Direct");
+  const slider = host.querySelector<HTMLInputElement>(
+    'input[aria-label="Scenario time"]',
+  )!;
+  const typing = drafts.find((draft) => draft.to === group.sent)!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!.call(slider, String(Math.round((typing.from + typing.to) / 2)));
+    slider.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(phoneChat()).toBe("Release team");
+  expect(phone!.querySelector(".scenario-composer-text")?.textContent).not.toBe(
+    "",
+  );
+  expect(typing.text).toContain("@rushdino_bot");
 
   await act(async () => root.unmount());
 });

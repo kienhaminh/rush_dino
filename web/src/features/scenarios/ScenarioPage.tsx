@@ -405,18 +405,24 @@ function TelegramThread({ chat, time }: { chat: TelegramChat; time: number }) {
   );
 }
 
-function PhoneSurface({ time, pick }: { time: number; pick: TelegramPick }) {
-  // The phone shows the chat you opened on the Mac app or the web; until
-  // then, the one the scenario is in.
+/** The Telegram chat the scenario is typing and sending in at this time. */
+function scenarioChat(time: number): "direct" | "group" {
+  return time >= group.start && time < orchestrate.start ? "group" : "direct";
+}
+
+type PhonePick = { chat: TelegramPick; during: "direct" | "group" };
+
+function PhoneSurface({ time, pick }: { time: number; pick: PhonePick }) {
+  // The phone shows the chat you opened on the Mac app or the web, until
+  // the scenario moves on to send in another chat; then it follows that one.
+  // A draft is typed only into the chat it is sent in.
+  const active = scenarioChat(time);
   const visible = conversationRows(time).some(
-    (row) => row.visible && row.id === pick,
+    (row) => row.visible && row.id === pick.chat,
   );
-  const chat =
-    pick && visible
-      ? telegramChats[pick]
-      : time >= group.start && time < orchestrate.start
-        ? telegramChats.group
-        : telegramChats.direct;
+  const shown =
+    pick.chat && visible && pick.during === active ? pick.chat : active;
+  const chat = telegramChats[shown];
   return (
     <figure className="scenario-surface">
       <figcaption>
@@ -424,7 +430,10 @@ function PhoneSurface({ time, pick }: { time: number; pick: TelegramPick }) {
       </figcaption>
       <div className="scenario-phone">
         <TelegramThread chat={chat} time={time} />
-        <Composer text={draftAt("telegram", time)} placeholder="Message" />
+        <Composer
+          text={shown === active ? draftAt("telegram", time) : ""}
+          placeholder="Message"
+        />
       </div>
     </figure>
   );
@@ -435,8 +444,12 @@ export function ScenarioPage() {
   const { time } = scenario;
   const replay = String(scenario.run);
   const chapter = lastAt(chapters, time);
-  const [pick, setPick] = useState<TelegramPick>(null);
-  const openOnPhone = (id: string) => setPick(telegramChatOf(id));
+  const [pick, setPick] = useState<PhonePick>({
+    chat: null,
+    during: "direct",
+  });
+  const openOnPhone = (id: string) =>
+    setPick({ chat: telegramChatOf(id), during: scenarioChat(time) });
   return (
     <ScrollArea
       className="min-h-0 flex-1 overflow-hidden"
