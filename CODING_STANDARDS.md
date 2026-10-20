@@ -25,7 +25,7 @@
 - Keep dialog/sheet close controls and action footers outside their scrolling body, and verify them on short mobile viewports. Present readable labels, summaries and form controls in ordinary user flows; reserve raw JSON, internal identifiers and diagnostic payloads for tracing or logs.
 
 - Use a disposable `RUSHDINO_HOME=<tmpdir>` for manual runs and tests. Store secrets in `credentials.toml`, never `config.toml`; keep secrets out of logs, traces, errors, and evidence artifacts.
-- The desktop app manages Telegram connections and agent questions. The CLI handles bootstrap, service control, and hard repair.
+- The desktop app manages Telegram connections and agent questions; a Telegram run asks and is answered in its chat. The CLI handles bootstrap, service control, and hard repair.
 - Every UI change updates `docs/design/mock.html` in the same task, including affected screens, interactions, and states.
 - For brand changes, follow [docs/brand/BRAND.md](docs/brand/BRAND.md). Mirror `docs/brand/tokens.json` in `macos/Sources/RushDinoMac/Theme.swift` and `landing/app/globals.css`; after token changes run `python3 scripts/brand-preview.py`.
 
