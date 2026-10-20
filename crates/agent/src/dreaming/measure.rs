@@ -4,8 +4,9 @@
 //! user correction of that reply found in the day's log is harm, counted against an item only
 //! when it was the sole newly admitted item that complied on the turn; otherwise the turn is
 //! flagged for review. An item harmed on enough complied opportunities is reverted; one with
-//! persistently low compliance, or the weakest while Guidance is over budget, retires. Each turn's
-//! judgments commit with the measured checkpoint past it, so a deferred dream resumes there.
+//! persistently low compliance, or the weakest while Guidance is over budget, retires; a Project
+//! dream measures nothing but holds its Project's Guidance to the budget. Each turn's judgments
+//! commit with the measured checkpoint past it, so a deferred dream resumes there.
 use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
@@ -246,8 +247,10 @@ struct Reply {
 
 impl Measurer<'_> {
     pub async fn run(&self) -> Result<Measured> {
-        // Measurement reads Main's global replies and Epochs; Project Guidance is not measured.
+        // Measurement reads Main's global replies and Epochs; Project Guidance is not measured,
+        // only held to its budget.
         if self.scope.project().is_some() {
+            self.verdicts().await?;
             return Ok(Measured::Done);
         }
         let items = self.items().await?;

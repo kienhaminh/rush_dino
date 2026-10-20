@@ -12,13 +12,15 @@
 //! - Project Guidance reaches Main or another Project's Main session;
 //! - Project Guidance never reaches its own Project's next Epoch;
 //! - a Project dream tests Guidance in Main's prompt rather than its Project Main session's;
-//! - the global dream writes Guidance scoped to a Project, which then applies without approval.
+//! - the global dream writes Guidance scoped to a Project, which then applies without approval;
+//! - Project Guidance over the Guidance budget keeps every item instead of retiring the one
+//!   with the weakest evidence, with undo.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/dreaming_project_guidance.json`,
 //! `dreaming_project_promotion_stated.json`, `dreaming_project_promotion_two.json`,
 //! `dreaming_project_promotion_same_dream.json`, `dreaming_project_promotion_proposed_stated.json`,
 //! `dreaming_project_isolated.json`, `dreaming_project_isolated_later.json`,
-//! `dreaming_project_global_guidance.json`,
+//! `dreaming_project_global_guidance.json`, `dreaming_project_guidance_budget.json`,
 //! `dreaming_project_raise_not_json.json` and `dreaming_project_hand_off.json`.
 use reqwest::Method;
 use serde_json::{json, Value};
@@ -224,6 +226,152 @@ async fn project_guidance_reaches_only_its_project() {
                 "records": env.records_of(&atlas).await, "atlasSystem": own,
                 "comprehendSystem": comprehended,
                 "borealisSystem": other, "mainSystem": main}),
+    );
+}
+
+const LINT: &str = "When committing code, run cargo clippy first.";
+
+/// Failure scenario: Project Guidance applies without approval but is never held to the
+/// Guidance budget, so it piles up in every Project prompt.
+#[tokio::test]
+async fn project_guidance_over_its_budget_retires_the_weakest_item() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |config| {
+        config.dreaming.guidance_budget_chars = 60;
+    })
+    .await;
+    evaluate(&env);
+    let atlas = env.create_project("Atlas").await;
+    let scope = format!("project:{atlas}");
+    env.respond_with(move |body| {
+        if is_stage(body, "extract") {
+            let (label, text) = labeled_lines(body)
+                .into_iter()
+                .rfind(|(label, _)| label.starts_with('u'))?;
+            return Some(json!({"observations": [{"source": label, "content": text}]}).to_string());
+        }
+        if is_stage(body, "comprehend") {
+            let applies = !text_of(&body["messages"][1]).contains(NEAR_MISS);
+            return Some(json!({"applies": applies}).to_string());
+        }
+        if !is_stage(body, "propose") {
+            return None;
+        }
+        let lines = labeled_lines(body);
+        let near_miss = lines
+            .iter()
+            .find(|(label, text)| label.starts_with('q') && text.contains(NEAR_MISS))
+            .map(|(label, _)| label.clone());
+        let mut operations = Vec::new();
+        for (needle, text, attribute, issue) in [
+            (
+                "cargo fmt",
+                RULE,
+                "formatting before commits",
+                "unformatted commits",
+            ),
+            (
+                "clippy",
+                LINT,
+                "lints before commits",
+                "commits with lint warnings",
+            ),
+        ] {
+            let cited: Vec<String> = lines
+                .iter()
+                .filter(|(label, line)| label.starts_with('o') && line.contains(needle))
+                .map(|(label, _)| label.clone())
+                .collect();
+            if !cited.is_empty() {
+                operations.push(json!({"op": "add", "kind": "guidance", "subject": "team",
+                    "attribute": attribute, "scope": scope, "polarity": "positive",
+                    "conditions": "when committing code", "target": "project",
+                    "issue": issue, "text": text, "evidence": cited,
+                    "near_miss": near_miss}));
+            }
+        }
+        Some(json!({"operations": operations}).to_string())
+    });
+
+    // The formatting item has three Observations of evidence, the lint item two.
+    env.say_to(&atlas, "Commit the parser", "Committed.").await;
+    env.say_to(
+        &atlas,
+        "Actually, run cargo fmt and clippy before committing.",
+        "Sure.",
+    )
+    .await;
+    env.say_to(&atlas, "Commit the docs", "Committed.").await;
+    env.say_to(&atlas, "Actually, cargo fmt every time.", "Sure.")
+        .await;
+    env.say_to(&atlas, NEAR_MISS, "It is recursive descent.")
+        .await;
+    env.say_to(&atlas, "Commit the lexer", "Committed.").await;
+    env.say_to(
+        &atlas,
+        "Actually, always run cargo fmt and clippy before committing.",
+        "Sure.",
+    )
+    .await;
+    let dreamed = env.dream_of(&atlas).await;
+    assert_eq!(dreamed["status"], "completed", "{dreamed}");
+    let records = env.records_of(&atlas).await;
+    let active = |records: &[Value], text: &str| {
+        records
+            .iter()
+            .find(|record| record["text"] == text)
+            .unwrap_or_else(|| panic!("no record {text}: {records:#?}"))["status"]
+            == "active"
+    };
+    assert!(
+        active(&records, RULE) && active(&records, LINT),
+        "both items apply with undo: {records:#?}"
+    );
+
+    env.say_to(&atlas, "Commit the tests", "Committed.").await;
+    let dreamed = env.dream_of(&atlas).await;
+    assert_eq!(dreamed["status"], "completed", "{dreamed}");
+    let records = env.records_of(&atlas).await;
+    assert!(
+        active(&records, RULE) && !active(&records, LINT),
+        "the weakest item retires, which brings the Project within budget: {records:#?}"
+    );
+    let journal = env.journal_of(&atlas).await;
+    let retires: Vec<&Value> = journal["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|change| change["operation"] == "retire")
+        .collect();
+    assert_eq!(retires.len(), 1, "{journal:#}");
+    let retire = retires[0];
+    assert_eq!(retire["status"], "applied", "{retire}");
+    assert_eq!(
+        retire["gate"], "auto",
+        "a Project item retires with undo: {retire}"
+    );
+    assert!(
+        retire["reason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("budget of 60 characters")),
+        "{retire}"
+    );
+
+    env.api()
+        .post(
+            &format!("/api/sessions/project-main-{atlas}/reset"),
+            json!({}),
+        )
+        .await;
+    env.say_to(&atlas, "Commit the build", "Committed.").await;
+    let own = system_with(&env, "Commit the build");
+    assert!(
+        own.contains(RULE) && !own.contains(LINT),
+        "the retired item leaves the Project's prompt: {own}"
+    );
+    write_artifact(
+        "dreaming_project_guidance_budget.json",
+        &json!({"records": records, "journal": journal, "atlasSystem": own}),
     );
 }
 
