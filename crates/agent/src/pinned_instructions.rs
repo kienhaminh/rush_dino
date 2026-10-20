@@ -39,6 +39,9 @@ pub struct PinnedInstruction {
     pub source_message_id: Option<String>,
     pub created_at: String,
     pub updated_at: String,
+    /// The pin that replaced it; `None` while it is active or once removed. A pin is created
+    /// already superseded when one on its key was given later.
+    pub superseded_by: Option<String>,
 }
 
 /// A pin to create. `attribute` is any registry name or alias; a new name is registered.
@@ -69,7 +72,7 @@ pub struct PinnedInstructions {
 }
 
 const COLUMNS: &str = "id,project_id,text,subject,attribute,conversation_id,source_message_id,\
-                       created_at,updated_at";
+                       created_at,updated_at,superseded_by";
 const ACTIVE: &str = "superseded_by IS NULL AND removed_at IS NULL";
 
 impl PinnedInstructions {
@@ -501,5 +504,6 @@ fn map_row(row: &SqliteRow) -> Result<PinnedInstruction> {
         source_message_id: row.try_get("source_message_id")?,
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
+        superseded_by: row.try_get("superseded_by")?,
     })
 }

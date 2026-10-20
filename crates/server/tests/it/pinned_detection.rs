@@ -17,7 +17,7 @@
 //!   the user set in the Project meanwhile (a pin timed when the follow-up is committed, a few
 //!   milliseconds after it was stored, is not caught: see docs/tech-debt.md);
 //! - a manual pin is timed when Jev named its attribute, so it takes the key from a pin the
-//!   user sent after it;
+//!   user sent after it, or its response does not say it landed already superseded;
 //! - Jev judging an older instruction after the user removed the newer one brings the
 //!   replaced instruction back;
 //! - an instruction sent to a Project is pinned globally, or one said in Main lands in a
@@ -385,24 +385,28 @@ async fn explicit_instructions_in_follow_ups_become_pins_in_their_scope() {
     let classified = "Answer me in Vietnamese, SLOWLY classified.";
     let meanwhile = "Answer me in English, always.";
     let naming = asked(&env.seen, "attribute");
-    tokio::join!(
+    let (late, newer) = tokio::join!(
         api.post("/api/pinned-instructions", json!({"text": classified})),
         async {
             wait_until("Jev is asked the manual pin's attribute", || async {
                 (asked(&env.seen, "attribute") > naming).then_some(())
             })
             .await;
-            api.post(
-                "/api/pinned-instructions",
-                json!({"text": meanwhile, "attribute": "response language"}),
-            )
-            .await;
+            let newer = api
+                .post(
+                    "/api/pinned-instructions",
+                    json!({"text": meanwhile, "attribute": "response language"}),
+                )
+                .await;
             env.slow.add_permits(1);
+            newer
         }
     );
-    assert!(
-        superseded(classified).await,
-        "the older manual pin took the key"
+    assert_eq!(newer["supersededBy"], Value::Null, "{newer}");
+    assert_eq!(
+        late["supersededBy"], newer["id"],
+        "the older manual pin took the key, or its response hides that it landed replaced: \
+         {late}"
     );
     assert_eq!(
         pins(api, "scope=global").await,
