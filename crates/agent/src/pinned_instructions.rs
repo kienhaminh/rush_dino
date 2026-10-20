@@ -147,8 +147,8 @@ impl PinnedInstructions {
         self.stored_pin(&id).await?.ok_or_else(not_found)
     }
 
-    /// Replaces an active pin's text and, when given, its attribute; a changed key supersedes
-    /// the pin active on it. The edited pin counts as given now. The pin is read in the write
+    /// Replaces an active pin's text and, when given, its attribute; a changed key where another
+    /// pin is active is refused. The edited pin counts as given now. The pin is read in the write
     /// transaction, so a concurrent edit of the other field is kept.
     pub async fn edit(
         &self,
@@ -166,17 +166,22 @@ impl PinnedInstructions {
         };
         let now = Utc::now().to_rfc3339();
         if attribute != current.attribute {
-            sqlx::query(&format!(
-                "UPDATE pinned_instructions SET superseded_by=?1, updated_at=?2 \
-                 WHERE project_id IS ?3 AND subject=?4 AND attribute=?5 AND id<>?1 AND {ACTIVE}"
+            let occupied: bool = sqlx::query_scalar(&format!(
+                "SELECT EXISTS(SELECT 1 FROM pinned_instructions WHERE project_id IS ?1 \
+                 AND subject=?2 AND attribute=?3 AND id<>?4 AND {ACTIVE})"
             ))
-            .bind(id)
-            .bind(&now)
             .bind(&current.project_id)
             .bind(&current.subject)
             .bind(&attribute)
-            .execute(&mut *tx)
+            .bind(id)
+            .fetch_one(&mut *tx)
             .await?;
+            if occupied {
+                return Err(AppError::Conflict(format!(
+                    "Another pinned instruction already sets \"{attribute}\" here; edit or \
+                     remove that one instead."
+                )));
+            }
         }
         let updated = sqlx::query(&format!(
             "UPDATE pinned_instructions SET text=?2, attribute=?3, updated_at=?4, \

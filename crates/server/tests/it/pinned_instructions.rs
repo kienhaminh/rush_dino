@@ -10,8 +10,8 @@
 //! - without Jev, two different instructions that share their first words get one
 //!   attribute named from those words, so the second supersedes the first;
 //! - an edit or removal is not applied, or a superseded or removed pin can still be edited;
-//! - an attribute edit onto an occupied key (named by an alias) leaves the pin there active,
-//!   or displaces a pin of another scope;
+//! - an attribute edit onto a key (named by an alias) where another pin is active silently
+//!   replaces that pin instead of being refused;
 //! - a text-only and an attribute-only edit sent together lose one of the two changes;
 //! - an unsigned request lists, creates, edits or removes pins;
 //! - blank text, text over the budget or an unknown Project is accepted.
@@ -227,42 +227,29 @@ async fn the_user_manages_pins_and_newer_pins_supersede() {
     let unsigned_after = api.get(PINS).await;
     assert_eq!(active(&unsigned_after).len(), 3, "{unsigned_after}");
 
-    // Moving a pin onto an occupied key, named by an alias, displaces the pin there and
-    // nothing in another scope.
-    let moved = api
-        .send(
-            Method::PATCH,
-            &format!("{PINS}/{}", id(&fresh)),
-            json!({"attribute": "Tabs or Spaces"}),
-        )
-        .await;
-    assert_eq!(moved["attribute"], "code indentation", "{moved}");
-    assert_eq!(moved["text"], "Sign every email Kien.", "{moved}");
-    let last = api.get(PINS).await;
-    assert_eq!(
-        active(&last),
-        [
-            (
-                "Atlas uses spaces.".to_owned(),
-                Some(atlas.clone()),
-                "code indentation".to_owned()
-            ),
-            (
-                "Sign every email Kien.".to_owned(),
-                None,
-                "code indentation".to_owned()
-            ),
-        ],
-        "{last}"
-    );
-    let (status, body) = api
+    // Moving a pin onto a key where another pin is active, named by an alias, is refused and
+    // changes nothing.
+    let (status, moved) = api
         .call(
             Method::PATCH,
-            &format!("{PINS}/{}", id(&spaces)),
-            Some(json!({"text": "Use two spaces."})),
+            &format!("{PINS}/{}", id(&fresh)),
+            Some(json!({"attribute": "Tabs or Spaces"})),
         )
         .await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "the displaced pin: {body}");
+    assert_eq!(status, StatusCode::CONFLICT, "{moved}");
+    let last = api.get(PINS).await;
+    assert_eq!(active(&last), active(&unsigned_after), "{last}");
+    let kept = api
+        .send(
+            Method::PATCH,
+            &format!("{PINS}/{}", id(&spaces)),
+            json!({"text": "Use two spaces."}),
+        )
+        .await;
+    assert_eq!(
+        kept["text"], "Use two spaces.",
+        "the pin on the key: {kept}"
+    );
 
     // Without Jev an attribute is named from the text; two instructions that only share
     // their first words get two keys, so neither supersedes the other.
