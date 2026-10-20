@@ -1,6 +1,6 @@
 # Workflow nodes can run a function instead of an agent
 
-Status: superseded by [0024](0024-shared-agents-and-typed-workflow-sessions.md)
+Status: superseded by [0024](0024-shared-agents-and-typed-workflow-sessions.md); function nodes retired by [0036](0036-retire-graph-schema-v2-v3.md)
 
 ## Context
 

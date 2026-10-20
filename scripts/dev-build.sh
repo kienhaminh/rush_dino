@@ -5,8 +5,10 @@
 #
 # Uses the configured sccache wrapper and rebuilds with RUSTC_WRAPPER="" when sccache
 # is missing or fails. Set RUSTC_WRAPPER yourself to choose the wrapper explicitly.
+# After a successful build it removes stale target/debug/deps artifacts (see prune-target.sh).
 set -euo pipefail
 
+PRUNE="$(cd "$(dirname "$0")" && pwd)/prune-target.sh"
 cd "$(git rev-parse --show-toplevel)"
 
 if [[ -z "${RUSTC_WRAPPER+set}" ]] && ! command -v sccache >/dev/null; then
@@ -21,10 +23,13 @@ else
   if ! { cargo build --workspace 2>&1 1>&3 | tee "$log" >&2; } 3>&1; then
     grep -q '^sccache: error' "$log" || exit 1
     echo "sccache failed; rebuilding without it" >&2
-    RUSTC_WRAPPER="" cargo build --workspace
+    export RUSTC_WRAPPER=""
+    cargo build --workspace
   fi
 fi
 
 if [[ "$(uname -s)" == Darwin ]]; then
   codesign --force --sign - target/debug/rushdino-supervisor
 fi
+
+"$PRUNE" stale || true

@@ -52,10 +52,8 @@ struct InitialTask {
     conversation_id: String,
     objective: String,
     mode: Mode,
-    #[serde(default)]
-    checks: Vec<Value>,
-    #[serde(default)]
-    candidates: Vec<Value>,
+    checks: Option<Vec<Value>>,
+    candidates: Option<Vec<Value>>,
     limits: Option<Limits>,
     grant: Option<GrantArgs>,
 }
@@ -243,7 +241,7 @@ impl CommandService {
             pool,
             &args.project_id,
             &self.runtime.protected_dirs,
-            args.checks,
+            args.checks.unwrap_or_default(),
         )
         .await?;
         let epoch = engine
@@ -273,7 +271,7 @@ impl CommandService {
         .bind(&args.objective)
         .bind(&checks.text)
         .bind(&checks.sha256)
-        .bind(Value::Array(args.candidates).to_string())
+        .bind(Value::Array(args.candidates.unwrap_or_default()).to_string())
         .bind(max_admissions)
         .bind(&deadline)
         .bind(catalog.catalog_version)
@@ -447,3 +445,7 @@ fn internal(error: impl std::fmt::Display) -> CommandError {
         "task admission could not be completed",
     )
 }
+
+#[cfg(test)]
+#[path = "admission_tests.rs"]
+mod tests;

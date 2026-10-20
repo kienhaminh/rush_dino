@@ -95,6 +95,11 @@ async fn spawn_server(
 }
 
 impl ServerProcess {
+    /// Kills the server as a crash would, leaving this handle to be replaced.
+    pub async fn crash(&mut self) {
+        self.child.kill().await.expect("kill server");
+    }
+
     pub async fn kill(mut self) {
         self.child.kill().await.expect("kill server");
     }

@@ -272,7 +272,7 @@ impl TaskStore {
                WHERE b.task_id = t.id AND b.owner_id = t.owner_id \
                  AND b.work_id = a.work_id AND b.project_id = t.project_id \
                  AND p.project_id = b.project_id AND w.reason <> 'deleted' \
-                 AND w.state = 'executing' AND a.status = 'running' \
+                 AND w.state IN ('executing','waiting_for_input') AND a.status = 'running' \
              ) AS bound \
              FROM command_tasks t JOIN command_task_grants g ON g.task_id = t.id WHERE t.id = ?",
         )

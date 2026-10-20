@@ -20,6 +20,7 @@
 //! Writes `metrics_compare_models.json`, `metrics_compare_epochs.json`, and
 //! `metrics_compare_empty.json` to `$CARGO_TARGET_TMPDIR`.
 use crate::support;
+use crate::support::text_of;
 use crate::support::{
     server::{open_db, wait_until, write_artifact},
     signed::{serve, Signed},
@@ -42,18 +43,6 @@ const BETA: &str = "gpt-4.1";
 enum Usage {
     PerModel,
     Estimated,
-}
-
-fn text_of(message: &Value) -> String {
-    match &message["content"] {
-        Value::String(text) => text.clone(),
-        Value::Array(parts) => parts
-            .iter()
-            .filter_map(|part| part["text"].as_str())
-            .collect::<Vec<_>>()
-            .join(""),
-        _ => String::new(),
-    }
 }
 
 /// The engine's estimator (chars / 4 per text) applied to the request as received.

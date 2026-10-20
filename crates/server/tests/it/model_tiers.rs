@@ -11,6 +11,7 @@
 //! - a tier or a pinned name runs a costlier model than the caller's (`deep` or `gpt-6-astra` under
 //!   a `gpt-6-sol` default).
 use crate::support;
+use crate::support::text_of;
 
 use std::{
     path::Path,
@@ -58,17 +59,6 @@ impl Mock {
     }
 }
 
-fn text_of(message: &Value) -> String {
-    match &message["content"] {
-        Value::String(text) => text.clone(),
-        Value::Array(parts) => parts
-            .iter()
-            .filter_map(|part| part["text"].as_str())
-            .collect(),
-        _ => String::new(),
-    }
-}
-
 fn reply(content: &str, tool: Option<(&str, &str)>) -> String {
     let delta = match tool {
         None => json!({"id": "x", "object": "chat.completion.chunk",
@@ -93,8 +83,9 @@ async fn completions(State(mock): State<Mock>, Json(body): Json<Value>) -> Strin
         ("inbox", reply("ack", None))
     } else if last_text.starts_with("task:") {
         ("delegate", reply("result", None))
-    } else if let Some(call) = last_text.strip_prefix("call ") {
-        let (tool, args) = call.split_once(' ').expect("call <tool> <args>");
+    } else if last_text.starts_with("call ") {
+        let (tool, args) =
+            crate::support::mock_provider::parse_call(&last_text).expect("call <tool> <args>");
         ("operator", reply("", Some((tool, args))))
     } else {
         ("operator", reply("Noted.", None))

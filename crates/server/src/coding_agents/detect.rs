@@ -107,7 +107,11 @@ pub struct CodingAgentProbe {
 
 impl CodingAgentProbe {
     pub fn from_config(config: &CodingAgentsConfig) -> Self {
-        let home = dirs::home_dir().unwrap_or_default();
+        let home = config
+            .home
+            .clone()
+            .or_else(dirs::home_dir)
+            .unwrap_or_default();
         let mut search_dirs = config.bin_dirs.clone();
         if let Some(path) = std::env::var_os("PATH") {
             search_dirs.extend(std::env::split_paths(&path));

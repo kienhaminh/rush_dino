@@ -21,6 +21,7 @@ use crate::support::{
     server::{open_db, wait_until},
     spec_flow::{approve, create_workflow, Evidence, LOGIN},
     tool_llm::ToolHarness,
+    two_part_workflow::enable_scripts,
 };
 
 use serde_json::{json, Value};
@@ -39,7 +40,7 @@ struct Scheduler {
 impl Scheduler {
     async fn start() -> Self {
         let home = tempfile::tempdir().expect("home");
-        let h = ToolHarness::start(home.path(), |_| {}).await;
+        let h = ToolHarness::start(home.path(), enable_scripts).await;
         let db = open_db(home.path()).await;
         let (project, conversation) = h.create_project("Alpha").await;
         approve(&h, &project, &conversation, LOGIN).await;

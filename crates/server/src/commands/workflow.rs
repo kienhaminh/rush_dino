@@ -385,7 +385,7 @@ impl CommandService {
                AND b.owner_id = t.owner_id AND b.project_id = t.project_id \
                AND b.work_id = a.work_id AND p.project_id = b.project_id \
                AND t.state = 'running' AND b.state = 'running' \
-               AND a.status = 'running' AND w.state = 'executing' AND w.reason <> 'deleted')",
+               AND a.status = 'running' AND w.state IN ('executing','waiting_for_input') AND w.reason <> 'deleted')",
         )
         .bind(run_id)
         .bind(workflow_id)
@@ -419,7 +419,7 @@ impl CommandService {
              JOIN work_project_context p ON p.work_id = w.work_id \
              WHERE b.task_id = ? AND p.project_id = b.project_id \
                AND t.project_id = b.project_id AND b.state IN ('prepared','running') \
-               AND a.status = 'running' AND w.state = 'executing' AND w.reason <> 'deleted'",
+               AND a.status = 'running' AND w.state IN ('executing','waiting_for_input') AND w.reason <> 'deleted'",
         )
         .bind(task_id)
         .fetch_optional(self.tasks.pool())
@@ -444,7 +444,7 @@ impl CommandService {
                  JOIN work_project_context p ON p.work_id = w.work_id \
                  WHERE b.task_id = ? AND p.project_id = b.project_id \
                    AND t.project_id = b.project_id AND b.state IN ('prepared','running') \
-                   AND a.status = 'running' AND w.state = 'executing' AND w.reason <> 'deleted' \
+                   AND a.status = 'running' AND w.state IN ('executing','waiting_for_input') AND w.reason <> 'deleted' \
                    AND NOT EXISTS (SELECT 1 FROM task_script_batches batch \
                      WHERE batch.workflow_id = b.work_id AND batch.owner_id = b.owner_id) ",
             )
@@ -1051,7 +1051,7 @@ impl CommandService {
                     json!({"workflowId": workflow_id, "attemptId": attempt_id, "stage": stage}),
                 ));
             }
-            let workflow_active = work.get::<String, _>("state") == "executing"
+            let workflow_active = attempt_live(&work.get::<String, _>("state"))
                 && work.get::<String, _>("reason") != "deleted"
                 && work.get::<String, _>("status") == "running";
             let task_live: bool = sqlx::query_scalar(
@@ -1108,7 +1108,7 @@ impl CommandService {
             return Ok(binding);
         }
 
-        if work.get::<String, _>("state") != "executing"
+        if !attempt_live(&work.get::<String, _>("state"))
             || work.get::<String, _>("reason") == "deleted"
             || work.get::<String, _>("status") != "running"
         {
@@ -1597,7 +1597,7 @@ impl CommandHandler for CodingAgentRun {
              JOIN workflow_attempts a ON a.attempt_id = b.attempt_id AND a.work_id = b.work_id \
              JOIN work_project_context p ON p.work_id = w.work_id \
              WHERE b.task_id = ? AND b.project_id = ? \
-               AND p.project_id = b.project_id AND w.state = 'executing' \
+               AND p.project_id = b.project_id AND w.state IN ('executing','waiting_for_input') \
                AND w.reason <> 'deleted' AND a.status = 'running' AND b.state = 'running'",
         )
         .bind(&task.task_id)
@@ -1827,6 +1827,12 @@ impl ToolPermission for WorkflowPermission {
             )),
         }
     }
+}
+
+/// A running attempt stays live while its Workflow is paused: pause only stops
+/// new nodes from being dispatched.
+fn attempt_live(workflow_state: &str) -> bool {
+    matches!(workflow_state, "executing" | "waiting_for_input")
 }
 
 #[cfg(test)]

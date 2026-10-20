@@ -18,6 +18,7 @@
 //!
 //! Writes `metrics_bottlenecks.json` to `$CARGO_TARGET_TMPDIR`.
 use crate::support;
+use crate::support::text_of;
 use crate::support::{
     server::{open_db, wait_until, write_artifact},
     signed::{serve, Signed},
@@ -37,18 +38,6 @@ const MODEL: &str = "gpt-4.1-mini";
 const SKILL: &str = "release-notes";
 const SKILL_DESCRIPTION: &str = "Summarise release notes into a changelog entry";
 const BIG_CHARS: usize = 40_000;
-
-fn text_of(message: &Value) -> String {
-    match &message["content"] {
-        Value::String(text) => text.clone(),
-        Value::Array(parts) => parts
-            .iter()
-            .filter_map(|part| part["text"].as_str())
-            .collect::<Vec<_>>()
-            .join(""),
-        _ => String::new(),
-    }
-}
 
 fn estimated_prompt_tokens(body: &Value) -> u64 {
     let tokens = |text: &str| (text.chars().count() as u64 / 4).max(1);

@@ -14,7 +14,7 @@ use super::rollup::RollupFilter;
 const TOP_ITEMS: usize = 20;
 const TOP_TRACES: usize = 3;
 const SUB_PARTS: [&str; 2] = ["skillIndex", "agentIndex"];
-const SIDE_PURPOSES: [&str; 3] = ["compaction", "kg_extraction", "web_fetch"];
+const SIDE_PURPOSES: [&str; 4] = ["compaction", "kg_extraction", "web_fetch", "dreaming"];
 
 pub const SKILLS_NOTE: &str = "Correlation, not cause: turns that read a skill may differ from \
      turns that did not for reasons other than the skill.";

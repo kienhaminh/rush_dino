@@ -175,9 +175,21 @@ impl ServerServices {
         {
             tracing::warn!(%error, "skill suites not seeded");
         }
+        let booted_at = chrono::Utc::now();
+        rushdino_agent::dreaming::runs::mark_boot(booted_at);
+        if let Err(error) =
+            rushdino_agent::dreaming::runs::interrupt_stale(runtime_state.pool().as_ref()).await
+        {
+            tracing::warn!(%error, "interrupted dreams not marked");
+        }
+        if let Err(error) =
+            rushdino_agent::main_questions::withdraw_stale(runtime_state.pool().as_ref()).await
+        {
+            tracing::warn!(%error, "questions left waiting for the user not withdrawn");
+        }
         // Reconcile stale runs in the background so it doesn't block server startup.
         let runtime_bg = runtime_state.agent_runtime();
-        let booted_at = chrono::Utc::now().to_rfc3339();
+        let booted_at = booted_at.to_rfc3339();
         tokio::spawn(async move {
             if let Err(e) = runtime_bg.reconcile_incomplete_runs(&booted_at).await {
                 tracing::warn!("background run reconciliation failed: {e}");
@@ -262,6 +274,7 @@ impl ServerServices {
             state.credentials_path.clone(),
         );
         crate::suite_schedules::spawn_suite_scheduler(state.clone());
+        crate::dream_schedule::spawn_dream_scheduler(state.clone());
         crate::openrouter_catalog::spawn_sync(&state.openrouter_catalog, state.config_path.clone());
         crate::opencode_catalog::spawn_sync(state.clone());
         crate::routes::metrics_subscriptions::spawn_refresh(
