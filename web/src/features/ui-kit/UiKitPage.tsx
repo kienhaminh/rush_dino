@@ -118,6 +118,8 @@ import type { InputRequest, Message as ChatMessage } from "../chat/api";
 import { dinoStatus, type DinoTone } from "../chat/dinoStatus";
 import { QuestionCard } from "../chat/QuestionForm";
 import { ThinkingTrace } from "../chat/ThinkingTrace";
+import { StreamingAnswer, type AnswerSource } from "../chat/StreamingAnswer";
+import { answerLength } from "../chat/answerText";
 import {
   AgentTurn,
   FailureBubble,
@@ -805,6 +807,7 @@ function useScenario(end: number) {
     setSpeed,
     run,
     restart,
+    pause: () => setPlaying(false),
     toggle: () => (time >= end ? restart() : setPlaying(!playing)),
   };
 }
@@ -949,25 +952,56 @@ const thinkingSpans = [
   ),
 ];
 const thinkingEnd = 8200;
-const thinkingReply: ChatMessage = {
-  id: "ui-kit-agent-2",
-  role: "assistant",
-  content:
-    "All 6 recovery tests pass. The rollback notes match the down migration.",
-  created_at: `${chatDay}17:40:08`,
-  traceId: "tr_c27e5a19b0d4",
-};
+const thinkingSources: AnswerSource[] = [
+  {
+    name: "recovery-guide.md",
+    title: "Recovery guide – restore and replay",
+    detail: "docs/recovery-guide.md",
+  },
+  {
+    name: "rollback.md",
+    title: "Rollback notes for 0.9.2",
+    detail: "docs/rollback.md",
+  },
+  {
+    name: "mod.rs",
+    title: "Recovery module entry point",
+    detail: "server/src/recovery/mod.rs",
+  },
+  {
+    name: "backup.rs",
+    title: "Backup restore and checksum",
+    detail: "server/src/recovery/backup.rs",
+  },
+  {
+    name: "recovery.rs",
+    title: "Recovery integration tests",
+    detail: "server/tests/it/recovery.rs",
+  },
+];
+const thinkingAnswer = `**All 6 recovery tests pass**, and the rollback notes match the down migration [2,5].
+
+- **Restore:** the backup is restored and its checksum checked before the journal replays [4].
+- **Rollback:** stop the server, then run \`rushdino migrate down\` as the notes say [2].
+- **Gap:** the guide doesn't mention the journal lock, which the module takes first [1,3].
+
+Add one line about the lock to the recovery guide and the notes are complete.`;
+const answerSourceMs = 250;
+const answerWordMs = 45;
+const answerStart = thinkingEnd + thinkingSources.length * answerSourceMs;
+const answerEnd = answerStart + answerLength(thinkingAnswer) * answerWordMs;
 const thinkingOutcomes = ["answers", "times out"] as const;
 
 function ThinkingScenario() {
   const [outcome, setOutcome] =
     useState<(typeof thinkingOutcomes)[number]>("answers");
   const failing = outcome === "times out";
-  const scenario = useScenario(failing ? scenarioEnd : thinkingEnd);
+  const scenario = useScenario(failing ? scenarioEnd : answerEnd);
   const trace = failing
     ? traceAt(scenarioSpans, scenario.time)
     : traceAt(thinkingSpans, scenario.time, "tr_c27e5a19b0d4");
   const done = scenario.time >= scenario.end;
+  const answering = !failing && scenario.time >= thinkingEnd;
   return (
     <>
       <ScenarioBar scenario={scenario}>
@@ -1001,15 +1035,43 @@ function ThinkingScenario() {
             />
           </MessageContent>
         </Message>
-        {done &&
-          (failing ? (
-            <FailureBubble
-              error="The command timed out after 6 s."
-              onSendAgain={noop}
-            />
-          ) : (
-            <AgentTurn message={thinkingReply} onSendAgain={noop} />
-          ))}
+        {failing && done && (
+          <FailureBubble
+            error="The command timed out after 6 s."
+            onSendAgain={noop}
+          />
+        )}
+        {answering && (
+          <Message>
+            <MessageContent>
+              <StreamingAnswer
+                key={scenario.run}
+                answer={thinkingAnswer}
+                sources={thinkingSources}
+                sourcesShown={Math.min(
+                  thinkingSources.length,
+                  Math.floor((scenario.time - thinkingEnd) / answerSourceMs) +
+                    1,
+                )}
+                shown={
+                  done
+                    ? Infinity
+                    : Math.floor((scenario.time - answerStart) / answerWordMs)
+                }
+                streaming={!done}
+                elapsedMs={answerEnd}
+                followUps={[
+                  "Add the journal lock to the recovery guide",
+                  "Run the backup tests too",
+                ]}
+                onFollowUp={noop}
+                onSendAgain={noop}
+                onStop={scenario.pause}
+                onFeedback={noop}
+              />
+            </MessageContent>
+          </Message>
+        )}
       </div>
     </>
   );
@@ -2005,10 +2067,12 @@ export function UiKitPage() {
           <WorkingBubble />
         </div>
         <p className="ui-kit-label ui-kit-workflow-graph-label">
-          Thinking trace: while Dino works, each model call, file read and
-          command appears as a step with a live timer. Play it to watch steps
-          fade up, sources pop in and the tick draw itself; switch the outcome
-          to see a timeout. Select the header to fold the steps.
+          Thinking trace and streamed answer: while Dino works, each model call,
+          file read and command appears as a step with a live timer; then source
+          cards pop in and the answer streams in word by word with citation
+          chips. Play it to watch steps fade up, sources pop in and the tick
+          draw itself; switch the outcome to see a timeout. Select the header to
+          fold the steps.
         </p>
         <ThinkingScenario />
         <p className="ui-kit-label ui-kit-workflow-graph-label">

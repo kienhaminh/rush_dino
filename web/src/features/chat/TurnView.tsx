@@ -205,7 +205,7 @@ export function AgentTurn({
   );
 }
 
-function CopyButton({ content }: { content: string }) {
+export function CopyButton({ content }: { content: string }) {
   const [state, copy] = useClipboardCopy(content);
   const label =
     state === "pending"

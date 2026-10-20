@@ -101,6 +101,9 @@ test("lists every component group with a jump link and live samples", async () =
       ?.textContent,
   ).toContain("Worked for 8s");
   expect(host.querySelectorAll("#ui-kit-chat .thinking-step")).toHaveLength(6);
+  expect(host.querySelectorAll("#ui-kit-chat .answer-source")).toHaveLength(5);
+  expect(host.querySelectorAll("#ui-kit-chat .answer-cite")).toHaveLength(4);
+  expect(host.querySelector("#ui-kit-chat .answer-cursor")).toBeNull();
   expect(
     host.querySelector("#ui-kit-chat .thinking-source.more")?.textContent,
   ).toBe("+1 more");
