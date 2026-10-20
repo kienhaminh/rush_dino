@@ -2,7 +2,7 @@
 
 ## Worktrees and build isolation
 
-- Keep at most five active worktrees. Give every checkout its own `target/`; parallel builds cannot share one because they overwrite workspace-crate artifacts. The local, gitignored `.cargo/config.toml` uses `sccache` as `rustc-wrapper`; install `sccache` before building.
+- Keep at most two linked worktrees, counting every entry of `git worktree list` besides the main checkout, Claude Code's `.claude/worktrees/` included. Before creating a third, remove a clean, merged one (`gc.sh --into dev`, or `git worktree remove` for one the scripts did not make) or work in an existing one. Give every checkout its own `target/`; parallel builds cannot share one because they overwrite workspace-crate artifacts. The local, gitignored `.cargo/config.toml` uses `sccache` as `rustc-wrapper`; install `sccache` before building.
 - Manage worktrees with `scripts/worktree/`. They live in `.rushdino/worktrees/<name>`, beside the server's environments, and every script also works from inside a worktree:
 
   ```sh
