@@ -79,7 +79,7 @@ impl OrchestrationService {
             )
             .await?,
         );
-        let service = Self {
+        Ok(Self {
             store: workflow_store::WorkflowStore::new(pool.clone()),
             safety,
             operator_id,
@@ -89,9 +89,7 @@ impl OrchestrationService {
             home: config.data_dir.clone(),
             commands: std::sync::OnceLock::new(),
             environments: std::sync::OnceLock::new(),
-        };
-        service.seed_processes().await?;
-        Ok(service)
+        })
     }
 
     pub(crate) fn set_commands(&self, commands: Arc<crate::commands::CommandService>) {

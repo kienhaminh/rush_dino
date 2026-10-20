@@ -106,9 +106,9 @@ async fn fresh_database_migrates_and_reopens_with_supported_task_states() {
             .fetch_all(&pool)
             .await
             .expect("list applied migrations");
-    assert_eq!(applied_versions.len(), 45);
+    assert_eq!(applied_versions.len(), 46);
     assert_eq!(applied_versions.first(), Some(&EXPECTED_BASELINE_VERSION));
-    assert_eq!(applied_versions.last(), Some(&20261018170000));
+    assert_eq!(applied_versions.last(), Some(&20261019090000));
 
     sqlx::query(
         "INSERT INTO command_tasks (id, owner_id, project_id, conversation_id, run_id, admitted_by, \
@@ -461,4 +461,157 @@ async fn historical_session_migration_reopens_without_rewriting_checksums() {
         assert_eq!(after, before, "opening must not rewrite migration history");
         pool.close().await;
     }
+}
+
+// Upgrade proof for ADR 0036: open schemaVersion 2/3 Workflows and their
+// schedules are closed, while terminal history and version 4 work are untouched.
+#[tokio::test]
+async fn retired_graph_upgrade_closes_open_v2_v3_work_and_schedules() {
+    let home = tempfile::tempdir().unwrap();
+    let pool = init_pool(&home.path().join("data.db")).await.unwrap();
+    let previous = tempfile::tempdir().unwrap();
+    for entry in
+        std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations")).unwrap()
+    {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_str().unwrap();
+        if name.ends_with(".sql") && name < "20261019090000" {
+            std::fs::copy(&path, previous.path().join(name)).unwrap();
+        }
+    }
+    sqlx::migrate::Migrator::new(previous.path())
+        .await
+        .unwrap()
+        .run(&pool)
+        .await
+        .unwrap();
+    for (work, version, state, paused) in [
+        ("v2-running", 2, "executing", None),
+        (
+            "v3-paused",
+            3,
+            "waiting_for_input",
+            Some("2026-10-18T00:00:00.000Z"),
+        ),
+        ("v2-done", 2, "completed", None),
+        ("v4-running", 4, "executing", None),
+    ] {
+        sqlx::query("INSERT INTO works (work_id,owner_id,command_id,request,objective,criteria_json,admission_json,budget_limits_json,deadline_at,state,reason,work_version,event_cursor,revision_id,created_at,updated_at,paused_at) VALUES (?,'owner',?,'request','objective','[]','{}','{}','2026-12-01T00:00:00.000Z',?,'running',3,1,?,'2026-10-18T00:00:00.000Z','2026-10-18T00:00:00.000Z',?)")
+            .bind(work).bind(format!("cmd-{work}")).bind(state).bind(format!("rev-{work}")).bind(paused)
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO workflow_revisions (revision_id,owner_id,work_id,ordinal,graph_json,graph_digest,created_at) VALUES (?,'owner',?,1,?,'digest','2026-10-18T00:00:00.000Z')")
+            .bind(format!("rev-{work}")).bind(work).bind(format!(r#"{{"schemaVersion":{version},"objective":"objective"}}"#))
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO workflow_attempts (attempt_id,owner_id,work_id,revision_id,node_id,ordinal,status,input_json,started_at) VALUES (?,'owner',?,?,'node',1,'running','{}','2026-10-18T00:00:00.000Z')")
+            .bind(format!("attempt-{work}")).bind(work).bind(format!("rev-{work}"))
+            .execute(&pool).await.unwrap();
+    }
+    for (job, work) in [("job-v2", "v2-done"), ("job-v4", "v4-running")] {
+        sqlx::query("INSERT INTO cron_jobs (id,name,description,schedule_kind,schedule_payload,target_kind,target_payload,work_id,created_at,updated_at) VALUES (?,?,'','every','{}','workflow','{}',?,'2026-10-18T00:00:00Z','2026-10-18T00:00:00Z')")
+            .bind(job).bind(job).bind(work)
+            .execute(&pool).await.unwrap();
+    }
+
+    run_migrations(&pool).await.unwrap();
+
+    let works: Vec<(String, String, String, i64, i64, Option<String>)> = sqlx::query_as(
+        "SELECT work_id,state,reason,work_version,event_cursor,paused_at FROM works ORDER BY work_id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        works,
+        [
+            (
+                "v2-done".into(),
+                "completed".into(),
+                "running".into(),
+                3,
+                1,
+                None
+            ),
+            (
+                "v2-running".into(),
+                "failed".into(),
+                "graph_schema_retired".into(),
+                4,
+                2,
+                None
+            ),
+            (
+                "v3-paused".into(),
+                "failed".into(),
+                "graph_schema_retired".into(),
+                4,
+                2,
+                None
+            ),
+            (
+                "v4-running".into(),
+                "executing".into(),
+                "running".into(),
+                3,
+                1,
+                None
+            ),
+        ]
+    );
+    let attempts: Vec<(String, String, Option<String>, bool)> = sqlx::query_as(
+        "SELECT work_id,status,error,completed_at IS NOT NULL FROM workflow_attempts ORDER BY work_id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        attempts,
+        [
+            ("v2-done".into(), "running".into(), None, false),
+            (
+                "v2-running".into(),
+                "failed".into(),
+                Some("graph_schema_retired".into()),
+                true
+            ),
+            (
+                "v3-paused".into(),
+                "failed".into(),
+                Some("graph_schema_retired".into()),
+                true
+            ),
+            ("v4-running".into(), "running".into(), None, false),
+        ]
+    );
+    let events: Vec<(String, i64, String, String)> = sqlx::query_as(
+        "SELECT work_id,cursor,event_type,payload_json FROM work_events ORDER BY work_id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(events.len(), 2);
+    for (work, cursor, event_type, payload) in events {
+        assert_eq!((cursor, event_type.as_str()), (2, "workflow_state"));
+        let payload: serde_json::Value = serde_json::from_str(&payload).unwrap();
+        assert_eq!(
+            payload,
+            serde_json::json!({"state":"failed","reason":"graph_schema_retired","revisionId":format!("rev-{work}")})
+        );
+    }
+    let jobs: Vec<(String, i64, Option<String>)> =
+        sqlx::query_as("SELECT id,enabled,last_error FROM cron_jobs ORDER BY id")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(jobs[0].0, "job-v2");
+    assert_eq!(jobs[0].1, 0);
+    assert!(jobs[0]
+        .2
+        .as_deref()
+        .is_some_and(|error| error.starts_with("graph_schema_retired")));
+    assert_eq!(jobs[1], ("job-v4".into(), 1, None));
+    assert!(sqlx::query("PRAGMA foreign_key_check")
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+        .is_empty());
 }

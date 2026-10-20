@@ -292,7 +292,8 @@ impl Eval {
     }
 
     /// F-tpl: an operator template named `name` whose run needs the string
-    /// `inputs`; returns its id.
+    /// `inputs`; returns its id. Templates are retired (ADR 0036), so it is
+    /// inserted as one saved before retirement and stays readable.
     pub async fn template(&self, name: &str, instructions: &str, inputs: &[&str]) -> String {
         let properties: serde_json::Map<String, Value> = inputs
             .iter()
@@ -308,47 +309,60 @@ impl Eval {
             .iter()
             .map(|i| json!({"fromPointer": format!("/{i}"), "toPointer": format!("/{i}")}))
             .collect();
-        let saved = self
-            .call(
-                Method::POST,
-                "/api/workflow-templates/commands",
-                Some(json!({
-                    "commandId": command_id(),
-                    "action": "template_save",
-                    "name": name,
-                    "expectedVersion": 0,
-                    "inputSchema": schema,
-                    "graph": {
-                        "schemaVersion": 3,
-                        "objective": name,
-                        "criteria": ["The result answers the supplied topic"],
-                        "maxConcurrency": 1,
-                        "input": {},
-                        "nodes": [{
-                            "id": "write",
-                            "capability": "agent",
-                            "instructions": instructions,
-                            "dependsOn": [],
-                            "inputs": [],
-                            "outputs": [],
-                            "inputSchema": schema,
-                            "outputSchema": {"type": "string", "minLength": 1},
-                            "timeoutSeconds": 120,
-                            "maxAttempts": 1
-                        }],
-                        "edges": [{
-                            "from": "__input",
-                            "to": "write",
-                            "mappings": mappings
-                        }]
-                    }
-                })),
-            )
-            .await;
-        saved["templateId"]
-            .as_str()
-            .unwrap_or_else(|| panic!("template id in {saved}"))
-            .to_owned()
+        let graph = json!({
+            "schemaVersion": 3,
+            "objective": name,
+            "criteria": ["The result answers the supplied topic"],
+            "maxConcurrency": 1,
+            "input": {},
+            "nodes": [{
+                "id": "write",
+                "capability": "agent",
+                "instructions": instructions,
+                "dependsOn": [],
+                "inputs": [],
+                "outputs": [],
+                "inputSchema": schema,
+                "outputSchema": {"type": "string", "minLength": 1},
+                "timeoutSeconds": 120,
+                "maxAttempts": 1
+            }],
+            "edges": [{"from": "__input", "to": "write", "mappings": mappings}]
+        });
+        let id = format!("tmpl_{}", uuid::Uuid::new_v4().simple());
+        let owner: String =
+            sqlx::query_scalar("SELECT operator_id FROM operator WHERE singleton = 1")
+                .fetch_one(&self.pool)
+                .await
+                .expect("operator id");
+        let now = "2026-10-01T00:00:00Z";
+        sqlx::query(
+            "INSERT INTO workflow_templates (template_id,owner_id,scope_kind,scope_id,name,current_version,created_at,updated_at) \
+             VALUES (?,?,'operator',?,?,1,?,?)",
+        )
+        .bind(&id)
+        .bind(&owner)
+        .bind(&owner)
+        .bind(name)
+        .bind(now)
+        .bind(now)
+        .execute(&self.pool)
+        .await
+        .expect("insert template");
+        sqlx::query(
+            "INSERT INTO workflow_template_versions (template_id,owner_id,version,graph_json,input_schema_json,graph_digest,created_at) \
+             VALUES (?,?,1,?,?,?,?)",
+        )
+        .bind(&id)
+        .bind(&owner)
+        .bind(graph.to_string())
+        .bind(schema.to_string())
+        .bind(format!("digest-{id}"))
+        .bind(now)
+        .execute(&self.pool)
+        .await
+        .expect("insert template version");
+        id
     }
 }
 

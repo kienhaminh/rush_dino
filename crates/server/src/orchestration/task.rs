@@ -417,11 +417,6 @@ impl OrchestrationService {
                 }
                 let preferred: Option<String> = row.get("preferred_process_id");
                 let catalog = process_catalog_snapshot(&mut tx, owner).await?;
-                if row.get::<String, _>("workflow_selection") != "adaptive"
-                    && catalog.iter().all(|process| !process.available())
-                {
-                    return Err(AppError::Conflict("no_enabled_processes".into()));
-                }
                 let process = if let Some(id) = preferred.as_deref() {
                     let definition = catalog
                         .iter()

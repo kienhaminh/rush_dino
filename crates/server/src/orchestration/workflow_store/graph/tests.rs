@@ -54,10 +54,7 @@ async fn selection_does_not_claim_and_stale_candidates_cannot_reserve() {
     assert!(selected["attempts"].as_array().unwrap().is_empty());
     let launch = store.graph_claim(first).await.unwrap().unwrap();
     assert!(store.graph_claim(duplicate).await.unwrap().is_none());
-    store
-        .graph_finish(&launch, Ok("evidence".into()), false)
-        .await
-        .unwrap();
+    succeed(&store, &launch, "evidence").await;
     let ready = store
         .graph_ready(&std::collections::HashSet::new())
         .await
@@ -78,96 +75,101 @@ async fn selection_does_not_claim_and_stale_candidates_cannot_reserve() {
     assert_eq!(paused["attempts"].as_array().unwrap().len(), 1);
 }
 
+/// A version 4 fork/join: `collect` feeds `left` and `right`, which `synthesize` joins.
 fn graph() -> WorkflowGraph {
-    use rushdino_common::orchestration::{WorkflowGraphCapability::Agent, WorkflowNode};
-    WorkflowGraph {
-        validator: None,
-        input: serde_json::json!({}),
-        input_schema: None,
-        edges: Vec::new(),
-        schema_version: 2,
-        objective: "Prepare an evidence-based summary".into(),
-        criteria: vec![
-            "Cover the supplied evidence".into(),
-            "State a supported conclusion".into(),
+    serde_json::from_value(json!({
+        "schemaVersion": 4,
+        "objective": "Prepare an evidence-based summary",
+        "criteria": ["Cover the supplied evidence", "State a supported conclusion"],
+        "validator": {
+            "source": "return await validateWorkflow();",
+            "criteria": ["Cover the supplied evidence", "State a supported conclusion"]
+        },
+        "maxConcurrency": 2,
+        "nodes": [
+            fork_join_node("collect", &[], &[], "notes", 2),
+            fork_join_node("left", &["collect"], &["notes"], "summary", 2),
+            fork_join_node("right", &["collect"], &["notes"], "summary", 2),
+            fork_join_node("synthesize", &["left", "right"], &["left", "right"], "summary", 1)
         ],
-        max_concurrency: 2,
-        specs: Vec::new(),
-        nodes: vec![
-            WorkflowNode {
-                script: None,
-                validator: None,
-                function: None,
-                input_schema: None,
-                output_schema: None,
-                arguments: serde_json::json!({}),
-                id: "collect".into(),
-                capability: Agent,
-                agent_id: None,
-                instructions: "Collect evidence from the source material.".into(),
-                depends_on: vec![],
-                inputs: vec![],
-                outputs: vec!["source-notes".into()],
-                timeout_seconds: 120,
-                max_attempts: 2,
-                covers: Vec::new(),
-            },
-            WorkflowNode {
-                script: None,
-                validator: None,
-                function: None,
-                input_schema: None,
-                output_schema: None,
-                arguments: serde_json::json!({}),
-                id: "left".into(),
-                capability: Agent,
-                agent_id: None,
-                instructions: "Summarize the first evidence group.".into(),
-                depends_on: vec!["collect".into()],
-                inputs: vec!["source-notes".into()],
-                outputs: vec!["left-summary".into()],
-                timeout_seconds: 120,
-                max_attempts: 2,
-                covers: Vec::new(),
-            },
-            WorkflowNode {
-                script: None,
-                validator: None,
-                function: None,
-                input_schema: None,
-                output_schema: None,
-                arguments: serde_json::json!({}),
-                id: "right".into(),
-                capability: Agent,
-                agent_id: None,
-                instructions: "Summarize the second evidence group.".into(),
-                depends_on: vec!["collect".into()],
-                inputs: vec!["source-notes".into()],
-                outputs: vec!["right-summary".into()],
-                timeout_seconds: 120,
-                max_attempts: 2,
-                covers: Vec::new(),
-            },
-            WorkflowNode {
-                script: None,
-                validator: None,
-                function: None,
-                input_schema: None,
-                output_schema: None,
-                arguments: serde_json::json!({}),
-                id: "synthesize".into(),
-                capability: Agent,
-                agent_id: None,
-                instructions: "Join both summaries and check the criteria.".into(),
-                depends_on: vec!["left".into(), "right".into()],
-                inputs: vec!["left-summary".into(), "right-summary".into()],
-                outputs: vec!["final-summary".into()],
-                timeout_seconds: 180,
-                max_attempts: 1,
-                covers: Vec::new(),
-            },
-        ],
+        "edges": [
+            {"from": "collect", "to": "left", "mappings": [{"fromPointer": "/notes", "toPointer": "/notes"}]},
+            {"from": "collect", "to": "right", "mappings": [{"fromPointer": "/notes", "toPointer": "/notes"}]},
+            {"from": "left", "to": "synthesize", "mappings": [{"fromPointer": "/summary", "toPointer": "/left"}]},
+            {"from": "right", "to": "synthesize", "mappings": [{"fromPointer": "/summary", "toPointer": "/right"}]}
+        ]
+    }))
+    .unwrap()
+}
+
+fn fork_join_node(
+    id: &str,
+    depends_on: &[&str],
+    inputs: &[&str],
+    output: &str,
+    max_attempts: u32,
+) -> Value {
+    let properties: serde_json::Map<String, Value> = inputs
+        .iter()
+        .map(|key| ((*key).to_owned(), json!({"type": "string"})))
+        .collect();
+    let mut input_schema =
+        json!({"type": "object", "properties": properties, "additionalProperties": false});
+    if !inputs.is_empty() {
+        input_schema["required"] = json!(inputs);
     }
+    json!({
+        "id": id,
+        "capability": "script",
+        "script": {"source": format!("return {{{output}: '{id}'}};")},
+        "validator": {
+            "source": "return await validateNode();",
+            "criteria": [node_criterion(id)]
+        },
+        "instructions": format!("Produce the {id} value."),
+        "dependsOn": depends_on,
+        "inputs": [],
+        "outputs": [],
+        "inputSchema": input_schema,
+        "outputSchema": {
+            "type": "object",
+            "properties": {output: {"type": "string"}},
+            "required": [output],
+            "additionalProperties": false
+        },
+        "arguments": {},
+        "timeoutSeconds": 120,
+        "maxAttempts": max_attempts
+    })
+}
+
+fn node_criterion(id: &str) -> String {
+    format!("The {id} output is typed.")
+}
+
+/// Record a passing validator report for `text` under the node's output key, then finish.
+async fn succeed(store: &WorkflowStore, launch: &GraphLaunch, text: &str) {
+    let key = launch.node.output_schema.as_ref().unwrap()["required"][0]
+        .as_str()
+        .unwrap();
+    let candidate = json!({ key: text }).to_string();
+    let report = node_validation_report(
+        &node_criterion(&launch.node.id),
+        &launch.node.id,
+        text,
+        true,
+    );
+    assert!(store
+        .graph_record_validation(launch, &candidate, &report)
+        .await
+        .unwrap());
+    assert_eq!(
+        store
+            .graph_finish(launch, Ok(candidate), false)
+            .await
+            .unwrap(),
+        Some("succeeded")
+    );
 }
 
 fn command(
@@ -300,11 +302,8 @@ async fn fork_join_dispatch_waits_for_all_inputs_and_finishes_with_verification(
 
     let collect = claim(&store).await.unwrap().unwrap();
     assert_eq!(collect.node.id, "collect");
-    assert_eq!(collect.inputs["outputs"], json!({}));
-    store
-        .graph_finish(&collect, Ok("source notes".into()), false)
-        .await
-        .unwrap();
+    assert_eq!(collect.inputs, json!({}));
+    succeed(&store, &collect, "source notes").await;
 
     let left = claim(&store).await.unwrap().unwrap();
     let right = claim(&store).await.unwrap().unwrap();
@@ -312,32 +311,29 @@ async fn fork_join_dispatch_waits_for_all_inputs_and_finishes_with_verification(
         (left.node.id.as_str(), right.node.id.as_str()),
         ("left", "right")
     );
-    assert_eq!(left.inputs["outputs"]["source-notes"], "source notes");
-    assert_eq!(right.inputs["outputs"]["source-notes"], "source notes");
-    store
-        .graph_finish(&left, Ok("left details".into()), false)
-        .await
-        .unwrap();
+    assert_eq!(left.inputs, json!({"notes": "source notes"}));
+    assert_eq!(right.inputs, json!({"notes": "source notes"}));
+    succeed(&store, &left, "left details").await;
     assert!(claim(&store).await.unwrap().is_none());
-    store
-        .graph_finish(&right, Ok("right details".into()), false)
-        .await
-        .unwrap();
+    succeed(&store, &right, "right details").await;
 
     let synthesize = claim(&store).await.unwrap().unwrap();
     assert_eq!(synthesize.node.id, "synthesize");
-    assert_eq!(synthesize.inputs["outputs"]["left-summary"], "left details");
     assert_eq!(
-        synthesize.inputs["outputs"]["right-summary"],
-        "right details"
+        synthesize.inputs,
+        json!({"left": "left details", "right": "right details"})
     );
-    store
-        .graph_finish(&synthesize, Ok("combined evidence".into()), false)
-        .await
-        .unwrap();
+    succeed(&store, &synthesize, "combined evidence").await;
 
     let verify = claim(&store).await.unwrap().unwrap();
     assert_eq!(verify.node.id, "__verify");
+    assert_eq!(
+        verify.criteria,
+        [
+            "Cover the supplied evidence",
+            "State a supported conclusion"
+        ]
+    );
     let result = json!({
         "passed": true,
         "criteria": [
@@ -409,10 +405,7 @@ async fn pause_stops_dispatch_and_cancel_waits_for_the_running_attempt() {
     assert_eq!(cancelling["reason"], "waiting_for_attempts");
     assert!(claim(&store).await.unwrap().is_none());
 
-    store
-        .graph_finish(&launch, Ok("source notes".into()), false)
-        .await
-        .unwrap();
+    succeed(&store, &launch, "source notes").await;
     let cancelled = store.graph_get("owner-a", &work).await.unwrap();
     assert_eq!(cancelled["state"], "cancelled");
     assert_eq!(cancelled["reason"], "cancelled_by_operator");
@@ -537,6 +530,7 @@ async fn failed_verifier_retry_is_bounded_and_deadline_cannot_be_revived() {
     let (_home, pool, store) = setup().await;
     let mut workflow = graph();
     workflow.nodes.truncate(1);
+    workflow.edges.clear();
     let (work, _, created) = create_graph(&store, workflow).await;
     transition(
         &store,
@@ -548,10 +542,7 @@ async fn failed_verifier_retry_is_bounded_and_deadline_cannot_be_revived() {
     .await
     .unwrap();
     let first = claim(&store).await.unwrap().unwrap();
-    store
-        .graph_finish(&first, Ok("evidence".into()), false)
-        .await
-        .unwrap();
+    succeed(&store, &first, "evidence").await;
     let verifier = claim(&store).await.unwrap().unwrap();
     store
         .graph_finish(&verifier, Ok("not valid evidence".into()), false)
@@ -1282,12 +1273,11 @@ async fn task_batch_verifier_receives_only_validated_prior_outputs_with_batch_na
     ] {
         let launch = claim_script(&store).await;
         assert_eq!(launch.node.id, node_id);
-        let quote = "candidate output";
         assert!(store
             .graph_record_validation(
                 &launch,
                 candidate,
-                &node_validation_report(criterion, node_id, quote, true),
+                &node_validation_report(criterion, node_id, "candidate output", true),
             )
             .await
             .unwrap());
@@ -1421,7 +1411,7 @@ async fn task_project_binding_is_atomic_and_part_of_create_identity() {
 }
 
 #[tokio::test]
-async fn task_filters_precede_limit_and_use_current_revision_agents() {
+async fn task_filters_precede_limit_and_use_the_current_revision() {
     let (_home, pool, store) = setup().await;
     sqlx::query(
         "INSERT INTO projects(id,name,created_at,updated_at) VALUES('project-a','A','now','now')",
@@ -1429,21 +1419,21 @@ async fn task_filters_precede_limit_and_use_current_revision_agents() {
     .execute(&pool)
     .await
     .unwrap();
-    let mut assigned = graph();
-    assigned.nodes[0].agent_id = Some("old-agent".into());
-    let create = command(GraphAction::Create, 0, Some(assigned.clone()));
+    let create = command(GraphAction::Create, 0, Some(graph()));
     let mut a = admission();
     a.project_id = Some("project-a");
     store
         .graph_command("owner-a", "old-task", &create, Some(a), None)
         .await
         .unwrap();
-    assigned.nodes[0].agent_id = Some("current-agent".into());
+    let mut revised = graph();
+    revised.nodes.truncate(1);
+    revised.edges.clear();
     store
         .graph_command(
             "owner-a",
             "old-task",
-            &command(GraphAction::Revise, 1, Some(assigned)),
+            &command(GraphAction::Revise, 1, Some(revised)),
             None,
             None,
         )
@@ -1455,19 +1445,12 @@ async fn task_filters_precede_limit_and_use_current_revision_agents() {
     let all = store.graph_list("owner-a", None).await.unwrap();
     assert_eq!(all["items"].as_array().unwrap().len(), 200);
     let filtered = store
-        .graph_list_filtered("owner-a", None, Some("project-a"), Some("current-agent"))
+        .graph_list_filtered("owner-a", None, Some("project-a"), None)
         .await
         .unwrap();
     assert_eq!(filtered["items"].as_array().unwrap().len(), 1);
     assert_eq!(filtered["items"][0]["workflowId"], "old-task");
-    assert_eq!(filtered["items"][0]["nodeCount"], 4);
-    assert!(store
-        .graph_list_filtered("owner-a", None, None, Some("old-agent"))
-        .await
-        .unwrap()["items"]
-        .as_array()
-        .unwrap()
-        .is_empty());
+    assert_eq!(filtered["items"][0]["nodeCount"], 1);
 }
 
 #[tokio::test]
@@ -1615,4 +1598,51 @@ fn stored_limit_snapshots_with_removed_budget_fields_still_decode() {
     let limits: rushdino_common::WorkflowLimits = serde_json::from_value(stored).unwrap();
     assert_eq!(limits.max_attempts, 128);
     assert_eq!(limits.max_workflow_nodes, 32);
+}
+
+#[tokio::test]
+async fn dispatcher_fails_a_retired_v2_work_and_still_dispatches_v4_work() {
+    let (_home, pool, store) = setup().await;
+    let retired = start_graph(&store, graph()).await;
+    let current = start_graph(&store, graph()).await;
+    // Admission refuses version 2, so the stored revision is written directly.
+    let legacy = json!({
+        "schemaVersion": 2,
+        "objective": "A legacy agent summary",
+        "criteria": ["Summarize the notes"],
+        "maxConcurrency": 1,
+        "nodes": [{
+            "id": "summary", "capability": "agent", "instructions": "Summarize the notes.",
+            "dependsOn": [], "inputs": [], "outputs": ["summary"],
+            "timeoutSeconds": 60, "maxAttempts": 1
+        }]
+    });
+    let legacy_graph: WorkflowGraph = serde_json::from_value(legacy.clone()).unwrap();
+    let revision = uuid::Uuid::new_v4().to_string();
+    sqlx::query("INSERT INTO workflow_revisions (revision_id,owner_id,work_id,ordinal,graph_json,graph_digest,created_at) VALUES (?,'owner-a',?,2,?,?,?)")
+        .bind(&revision)
+        .bind(&retired)
+        .bind(legacy.to_string())
+        .bind(rushdino_common::orchestration::workflow_graph_digest(&legacy_graph).unwrap())
+        .bind(now_rfc3339_millis())
+        .execute(&pool)
+        .await
+        .unwrap();
+    // The retired work sorts first so the pass meets it before the v4 work.
+    sqlx::query(
+        "UPDATE works SET revision_id=?,updated_at='2000-01-01T00:00:00.000Z' WHERE work_id=?",
+    )
+    .bind(&revision)
+    .bind(&retired)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let launch = claim(&store).await.unwrap().unwrap();
+    assert_eq!(launch.workflow_id, current);
+    assert_eq!(launch.node.id, "collect");
+    let failed = store.graph_get("owner-a", &retired).await.unwrap();
+    assert_eq!(failed["state"], "failed", "{failed}");
+    assert_eq!(failed["reason"], "graph_schema_retired", "{failed}");
+    assert!(failed["attempts"].as_array().unwrap().is_empty());
 }
