@@ -349,3 +349,23 @@
     max-width: 60%;
   }
 }
+.settings-free-models > .settings-row {
+  min-height: 56px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+.settings-free-model-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+.settings-free-model-tags > * {
+  height: 18px;
+  padding: 0 6px;
+  font-size: 10px;
+}
+.settings-free-model-id {
+  font-family: ui-monospace, monospace;
+  overflow-wrap: anywhere;
+}

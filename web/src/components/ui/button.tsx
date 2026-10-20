@@ -14,6 +14,10 @@ const buttonVariants = cva(
           "border-input bg-transparent text-foreground hover:bg-muted active:bg-sidebar-accent aria-expanded:bg-muted",
         secondary:
           "bg-secondary text-secondary-foreground hover:bg-[color-mix(in_oklch,var(--secondary),var(--foreground)_5%)] aria-expanded:bg-secondary aria-expanded:text-secondary-foreground",
+        // Filled without a hairline: settings-row actions.
+        soft: "bg-muted text-foreground hover:bg-sidebar-accent dark:bg-sidebar-accent dark:hover:bg-[rgba(255,255,255,0.11)]",
+        // The row's one emphasised action.
+        tint: "bg-sidebar-accent font-semibold text-foreground hover:bg-[color-mix(in_srgb,var(--sidebar-accent),var(--foreground)_6%)]",
         ghost:
           "text-muted-foreground hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground",
         destructive:

@@ -71,55 +71,55 @@ function OpenRouterProfile({
             {selectedModel ? ` · Chat: ${selectedModel}` : ""}
           </p>
           <ErrorNotice error={sync.error ?? models.error ?? selection.error} />
-          <div
-            className="mt-4 flex flex-col gap-2"
-            role="region"
-            aria-label={`New free models · ${profile.name}`}
-          >
-            <h3 className="text-xs font-medium">New free models</h3>
-            {recentFree.length ? (
-              recentFree.map((model) => (
-                <div
-                  key={model.id}
-                  className="flex min-w-0 items-center justify-between gap-3 py-1.5"
-                >
-                  <div className="min-w-0">
-                    <p className="text-sm break-words">
-                      {model.name || model.id}
-                    </p>
-                    <div className="mt-1 flex flex-wrap gap-1">
-                      <Badge variant="secondary">New</Badge>
-                      <Badge variant="outline">Free</Badge>
-                      {model.openrouter?.is_stealth ? (
-                        <Badge
-                          variant="outline"
-                          title="Inferred from the model name or description"
-                        >
-                          Stealth
-                        </Badge>
-                      ) : null}
-                    </div>
-                  </div>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    disabled={selection.isPending || selectedModel === model.id}
-                    onClick={() => selection.mutate(model.id)}
-                  >
-                    {selectedModel === model.id ? "Selected" : "Use model"}
-                  </Button>
-                </div>
-              ))
-            ) : (
-              <p className="text-xs text-muted-foreground">
-                {models.isPending
-                  ? "Checking catalog…"
-                  : models.isError
-                    ? "Sync the catalog to check for new free models."
-                    : "No new free models in the last seven days."}
+        </div>
+        <div
+          className="settings-free-models"
+          role="region"
+          aria-label={`New free models · ${profile.name}`}
+        >
+          <div className="settings-row">
+            <div className="settings-row-content">
+              <h3 className="settings-row-name">New free models</h3>
+              <p className="settings-row-description text-secondary-foreground">
+                {recentFree.length
+                  ? "Free models first detected within the last seven days."
+                  : models.isPending
+                    ? "Checking catalog…"
+                    : models.isError
+                      ? "Sync the catalog to check for new free models."
+                      : "No new free models are listed. Automatic catalog scans continue while the server runs; this page refreshes the cached catalog every minute."}
               </p>
-            )}
+            </div>
           </div>
+          {recentFree.map((model) => (
+            <div key={model.id} className="settings-row">
+              <div className="settings-row-content">
+                <p className="settings-row-name">{model.name || model.id}</p>
+                <div className="settings-free-model-tags">
+                  <Badge>New</Badge>
+                  <Badge variant="positive">Free</Badge>
+                  {model.openrouter?.is_stealth ? (
+                    <Badge
+                      variant="secondary"
+                      title="Stealth is a heuristic based on the model namespace or description; it does not verify model identity."
+                    >
+                      Stealth
+                    </Badge>
+                  ) : null}
+                </div>
+                <p className="settings-row-description settings-free-model-id">
+                  {model.id}
+                </p>
+              </div>
+              <Button
+                variant="soft"
+                disabled={selection.isPending || selectedModel === model.id}
+                onClick={() => selection.mutate(model.id)}
+              >
+                {selectedModel === model.id ? "Selected" : "Use model"}
+              </Button>
+            </div>
+          ))}
         </div>
       </ProviderRow>
     </>
@@ -161,13 +161,12 @@ export function OpenRouterSection({
           </div>
           <div className="settings-provider-actions">
             <Button
-              size="sm"
-              variant="secondary"
+              variant={profiles.length ? "soft" : "tint"}
               onClick={() => setSignIn(true)}
             >
               Sign in with OpenRouter
             </Button>
-            <Button size="sm" variant="ghost" onClick={onAdd}>
+            <Button variant="soft" onClick={onAdd}>
               Add profile
             </Button>
           </div>
