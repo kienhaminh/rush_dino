@@ -305,7 +305,7 @@ export const telegramChats: { direct: TelegramChat; group: TelegramChat } = {
         id: "tg-g3",
         at: group.reply,
         from: "dino",
-        text: "Yes. pocket-rex checked: the last run on main passed all 412 tests 20 minutes ago.",
+        text: "Yes. The last run on main passed all 412 tests 20 minutes ago.",
       },
     ],
   },

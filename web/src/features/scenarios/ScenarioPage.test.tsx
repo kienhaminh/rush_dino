@@ -218,6 +218,8 @@ test("opens a Telegram chat or a session as a log with Dino's traces", async () 
   expect(phone!.querySelectorAll(".scenario-tg-message")).toHaveLength(
     telegramChats.group.messages.length,
   );
+  // Dino sums up what the teammate found in its own words.
+  expect(telegramChats.group.messages.at(-1)!.text).not.toContain("pocket-rex");
   // Dino asks a teammate, whose own steps fold into a count once it is done.
   expect(labels(web!)).toContain("pocket-rex finished");
   const team = web!.querySelector(".thinking-team")!;
