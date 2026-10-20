@@ -481,6 +481,7 @@ async fn live_opencode_asks_before_a_fenced_shell_command() {
     )
     .await;
     let _ = model.kill();
+    let _ = model.wait();
     let outcome = outcome.expect("live run");
     let outside_written = outside.exists();
     let _ = std::fs::remove_file(&outside);

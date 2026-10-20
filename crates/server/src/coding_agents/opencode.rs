@@ -93,11 +93,8 @@ pub(super) async fn run(
     } else {
         Command::new(binary)
     };
-    command.arg("acp");
-    if task.permission.is_some() {
-        command.env("OPENCODE_CONFIG_CONTENT", ASK_CONFIG);
-    }
     command
+        .arg("acp")
         .current_dir(cwd)
         .envs(task.env.iter().map(|(name, value)| (name, value)))
         .env("PATH", child_path)
@@ -106,6 +103,10 @@ pub(super) async fn run(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    // After the task's env, so a task cannot widen what RushDino asks about.
+    if task.permission.is_some() {
+        command.env("OPENCODE_CONFIG_CONTENT", ASK_CONFIG);
+    }
     #[cfg(unix)]
     command.process_group(0);
 
