@@ -3,6 +3,7 @@ use rushdino_common::{config::ProviderProfile, db, init, AppConfig, CredentialsC
 use std::{path::Path, sync::Arc};
 
 pub mod dreaming;
+pub mod legacy_pm;
 pub mod mock_provider;
 pub mod project_evidence;
 pub mod server;

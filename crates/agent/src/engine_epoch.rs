@@ -262,11 +262,13 @@ impl crate::engine::AgentEngine {
         self.capture_project_run_epoch(None).await
     }
 
+    /// Captures a Run's Epoch with global Guidance and, for `project`, its context and Guidance.
     pub async fn capture_project_run_epoch(&self, project: Option<&str>) -> Result<String> {
         let mut snapshot = self.current_epoch_snapshot(PromptVariant::Operator).await;
         if let Some(project) = project {
             snapshot.layers.project_context =
                 crate::project_context::snapshot(&self.pool, self.memory.root(), project).await?;
+            snapshot.layers.guidance = self.guidance_section(Some(project)).await;
         }
         Ok(self.epochs.capture(snapshot).await?.id)
     }

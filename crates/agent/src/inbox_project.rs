@@ -747,12 +747,16 @@ impl InboxDispatcher {
             .collect::<Vec<_>>()
             .join("\n");
         let skill_guidance = project_skill_guidance(&tools, &self.home_dir, &skill_index);
-        let agent_prompt = format!(
-            "{}\n\n{}\n\n{}",
+        let agent_prompt = [
             epoch.require_agent_prompt(&binding.agent_id)?,
-            skill_guidance,
+            epoch.snapshot.layers.guidance.as_str(),
+            &skill_guidance,
             rushdino_common::skills::WORKFLOW_ORCHESTRATION_SKILL,
-        );
+        ]
+        .into_iter()
+        .filter(|part| !part.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n");
         let pins = crate::pinned_instructions::PinnedInstructions::new(
             requests.pool.clone(),
             self.turn.config.pinned_instructions_max_chars,

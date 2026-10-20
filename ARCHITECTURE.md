@@ -365,8 +365,12 @@ Guidance reaches prompts by scope, not by `target`, which only orders items
 | Main's global conversations | every active global item |
 | A conversation with a Project | global items, then that Project's |
 | A Project Main session | that Project's only |
-| The PM's turns | that Project's, frozen in the Epoch but not sent to the model |
-| Workflow nodes and team briefs | none |
+| The PM's turns | that Project's only |
+| Workflow nodes | global items, then the bound Project's |
+| Team briefs | none |
+
+Each prompt takes its Guidance from the Epoch its turn or run is bound to, in the cached
+system prompt.
 
 Only Main's global replies are measured. The gaps are in
 [tech debt](docs/tech-debt.md#memory-adr-0035).
