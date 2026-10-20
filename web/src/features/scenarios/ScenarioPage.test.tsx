@@ -10,6 +10,7 @@ const { MemoryRouter } = await import("react-router-dom");
 const { ScenarioPage } = await import("./ScenarioPage");
 const { draftAt, drafts, events, telegramChats } =
   await import("./conversationScript");
+const { backendStages, backendSteps } = await import("./backendScript");
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -70,6 +71,16 @@ test("shows the finished conversation on the Mac app, the web and Telegram", asy
   expect(phone!.querySelector(".scenario-tg-note")).not.toBeNull();
   expect(phone!.querySelectorAll(".scenario-tg-reaction")).toHaveLength(1);
 
+  // Behind the scenes lists every backend step, the last one lit.
+  expect(host.querySelectorAll(".scenario-stage-node")).toHaveLength(
+    backendStages.length,
+  );
+  expect(host.querySelector(".scenario-stage-node.active b")?.textContent).toBe(
+    "Deliver",
+  );
+  expect(host.querySelectorAll(".scenario-backend-log li")).toHaveLength(
+    backendSteps.length,
+  );
   expect(host.querySelectorAll(".scenario-events li.past")).toHaveLength(
     events.length,
   );
@@ -97,4 +108,22 @@ test("types each draft into its composer before it is sent", () => {
       ([from, to]) => reply!.at - 1 >= from && reply!.at - 1 < to,
     ),
   ).toBe(false);
+});
+
+test("walks every turn through receive, admit, prompt, model and save", () => {
+  for (const surface of ["desktop", "web", "telegram"] as const) {
+    const stages = new Set(
+      backendSteps
+        .filter((step) => step.surface === surface)
+        .map((step) => step.stage),
+    );
+    for (const stage of ["ingress", "lane", "context", "model", "persist"])
+      expect(stages.has(stage as never)).toBe(true);
+  }
+  // Only the Telegram wait and resume are not built yet.
+  expect(
+    backendSteps.filter((step) => step.planned).map((step) => step.stage),
+  ).toEqual(["wait", "ingress"]);
+  const times = backendSteps.map((step) => step.at);
+  expect(times).toEqual([...times].sort((a, b) => a - b));
 });

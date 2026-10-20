@@ -21,6 +21,7 @@ import {
   type TelegramChat,
 } from "./conversationScript";
 import { storyTimes } from "./sampleTraces";
+import { BackendPipeline, BehindTheScenes } from "./BehindTheScenes";
 import { ScenarioBar } from "./ScenarioBar";
 import { StoryReplay } from "./StoryReplay";
 import { useScenario } from "./useScenario";
@@ -320,12 +321,14 @@ export function ScenarioPage() {
             ))}
           </div>
         </ScenarioBar>
+        <BackendPipeline time={time} />
       </div>
       <div className="scenario-stage">
         <DesktopSurface time={time} replay={replay} onStop={scenario.pause} />
         <WebSurface time={time} replay={replay} onStop={scenario.pause} />
         <PhoneSurface time={time} />
       </div>
+      <BehindTheScenes time={time} onSeek={scenario.seek} />
       <section className="scenario-events" aria-labelledby="scenario-events">
         <h2 id="scenario-events">What happens</h2>
         <ol>

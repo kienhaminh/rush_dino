@@ -15,11 +15,13 @@
   text-underline-offset: 2px;
 }
 
+/* Sticks flush to the top: the page's top padding would leave a gap. */
 .scenario-controls {
   position: sticky;
   z-index: 2;
-  top: 0;
-  padding: 8px 0 2px;
+  top: -21px;
+  margin-top: -13px;
+  padding: 21px 0 2px;
   background: var(--background);
 }
 
@@ -492,6 +494,127 @@
   font-size: 12px;
 }
 
+/* Behind the scenes: the pipeline with the current stage lit, then a log. */
+.scenario-backend {
+  margin-top: 28px;
+}
+
+.scenario-backend h2 {
+  margin-bottom: 4px;
+  font-weight: 600;
+}
+
+.scenario-backend-intro {
+  max-width: 760px;
+  margin-bottom: 12px;
+  color: var(--muted-foreground);
+}
+
+.scenario-pipeline {
+  display: flex;
+  padding-bottom: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  list-style: none;
+}
+
+.scenario-stage-node {
+  display: flex;
+  min-width: 104px;
+  flex-direction: column;
+  padding: 5px 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  transition:
+    border-color 200ms ease-out,
+    background-color 200ms ease-out,
+    box-shadow 200ms ease-out;
+}
+
+.scenario-stage-node b {
+  font-weight: 500;
+}
+
+.scenario-stage-node span {
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+}
+
+.scenario-stage-node.active {
+  border-color: var(--primary);
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 14%, transparent);
+}
+
+.scenario-stage-node.active b {
+  color: var(--primary);
+}
+
+.scenario-pipeline-arrow {
+  flex: none;
+  color: var(--muted-foreground);
+}
+
+.scenario-backend-log {
+  display: flex;
+  max-height: 300px;
+  flex-direction: column-reverse;
+  margin-top: 12px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+}
+
+.scenario-backend-log ol {
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  list-style: none;
+}
+
+.scenario-backend-log li {
+  animation: scenario-rise 200ms ease-out both;
+}
+
+.scenario-backend-log button {
+  display: flex;
+  width: 100%;
+  align-items: baseline;
+  gap: 10px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  text-align: left;
+  transition: background-color 120ms ease-out;
+}
+
+.scenario-backend-log button:hover {
+  background: var(--muted);
+}
+
+.scenario-backend-log .current button {
+  background: var(--accent);
+}
+
+.scenario-backend-text {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.scenario-backend-text code {
+  color: var(--muted-foreground);
+  font:
+    11.5px ui-monospace,
+    "SF Mono",
+    Menlo,
+    monospace;
+  overflow-wrap: anywhere;
+}
+
 @keyframes scenario-fade-in {
   from {
     opacity: 0;
@@ -542,11 +665,14 @@
   .scenario-tg-message,
   .scenario-tg-reaction,
   .scenario-tg-note,
-  .scenario-tg-dots i {
+  .scenario-tg-dots i,
+  .scenario-backend-log li {
     animation: none;
   }
   .scenario-chapters button,
   .scenario-send,
+  .scenario-stage-node,
+  .scenario-backend-log button,
   .scenario-events button {
     transition: none;
   }
