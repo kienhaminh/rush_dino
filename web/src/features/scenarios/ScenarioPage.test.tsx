@@ -8,8 +8,14 @@ const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter } = await import("react-router-dom");
 const { ScenarioPage } = await import("./ScenarioPage");
-const { draftAt, drafts, events, telegramChats } =
-  await import("./conversationScript");
+const {
+  draftAt,
+  drafts,
+  events,
+  progressMessages,
+  sessionLanes,
+  telegramChats,
+} = await import("./conversationScript");
 const { backendStages, backendSteps } = await import("./backendScript");
 
 (
@@ -42,7 +48,8 @@ test("shows the finished conversation on the Mac app, the web and Telegram", asy
     ["Mac app", "false"],
     ["Web", "false"],
     ["Telegram", "false"],
-    ["Group", "true"],
+    ["Group", "false"],
+    ["Orchestrate", "true"],
   ]);
 
   // The Mac app and the web share the Main conversation.
@@ -54,22 +61,35 @@ test("shows the finished conversation on the Mac app, the web and Telegram", asy
     [...desktop!.querySelectorAll(".scenario-mac-row")].map(
       (row) => row.textContent,
     ),
-  ).toEqual(["Main", "Telegram · Direct", "Telegram · Release team"]);
+  ).toEqual([
+    "Main",
+    "Telegram · Direct",
+    ...sessionLanes.slice(1).map((lane) => `↳ ${lane.name}`),
+    "Telegram · Release team",
+  ]);
   // A Telegram run asks on the phone, never in the Mac app.
   expect(desktop!.querySelector(".chat-question")).toBeNull();
   expect(web!.querySelector(".scenario-address")?.textContent).toBe(
     "localhost:3001/#/chat",
   );
 
-  // The phone ends in the group: silent for a teammate, replies when named.
+  // The phone ends back in the direct chat with the orchestrator's summary.
   expect(phone!.querySelector(".scenario-tg-title b")?.textContent).toBe(
-    "Release team",
+    "RushDino",
   );
   expect(phone!.querySelectorAll(".scenario-tg-message")).toHaveLength(
-    telegramChats.group.messages.length,
+    telegramChats.direct.messages.length,
   );
-  expect(phone!.querySelector(".scenario-tg-note")).not.toBeNull();
-  expect(phone!.querySelectorAll(".scenario-tg-reaction")).toHaveLength(1);
+
+  // Every session the orchestrator started has finished.
+  expect(
+    [...host.querySelectorAll(".scenario-lane-status")].map(
+      (status) => status.textContent,
+    ),
+  ).toEqual(sessionLanes.map(() => "Done"));
+  expect(host.querySelectorAll(".scenario-lane-message.sent")).toHaveLength(
+    progressMessages.length,
+  );
 
   // Behind the scenes lists every backend step, the last one lit.
   expect(host.querySelectorAll(".scenario-stage-node")).toHaveLength(
@@ -120,10 +140,15 @@ test("walks every turn through receive, admit, prompt, model and save", () => {
     for (const stage of ["ingress", "lane", "context", "model", "persist"])
       expect(stages.has(stage as never)).toBe(true);
   }
-  // Only the Telegram wait and resume are not built yet.
-  expect(
-    backendSteps.filter((step) => step.planned).map((step) => step.stage),
-  ).toEqual(["wait", "ingress"]);
+  // Not built yet: the Telegram wait and resume, and the orchestrator's
+  // parallel sessions and progress messages.
+  const planned = backendSteps.filter((step) => step.planned);
+  expect(planned.slice(0, 2).map((step) => step.stage)).toEqual([
+    "wait",
+    "ingress",
+  ]);
+  expect(planned.every((step) => step.surface === "telegram")).toBe(true);
+  expect(planned.some((step) => step.stage === "sessions")).toBe(true);
   const times = backendSteps.map((step) => step.at);
   expect(times).toEqual([...times].sort((a, b) => a - b));
 });

@@ -4,6 +4,7 @@ import {
   desktopStory,
   direct,
   group,
+  orchestrate,
   webSent,
   webStory,
   type Surface,
@@ -19,6 +20,7 @@ export type BackendStage =
   | "context"
   | "model"
   | "tools"
+  | "sessions"
   | "wait"
   | "persist"
   | "deliver";
@@ -33,6 +35,7 @@ export const backendStages: {
   { id: "context", label: "Build prompt", detail: "Epoch, skills, recall" },
   { id: "model", label: "Model call", detail: "ReAct loop" },
   { id: "tools", label: "Tools", detail: "Danger gate, sandbox" },
+  { id: "sessions", label: "Sessions", detail: "Child runs in parallel" },
   { id: "wait", label: "Wait for you", detail: "Run paused" },
   { id: "persist", label: "Save turn", detail: "Message, trace, usage" },
   { id: "deliver", label: "Deliver", detail: "Stream, poll, outbox" },
@@ -312,9 +315,115 @@ const telegramGroup: BackendStep[] = [
   },
 ];
 
+const parallelToday =
+  "Today: delegate runs one agent at a time and the parent waits (Delegation span)";
+
+const telegramOrchestrate: BackendStep[] = [
+  {
+    at: orchestrate.sent,
+    stage: "ingress",
+    surface: "telegram",
+    title: "A bigger job arrives over Telegram",
+    code: "poll_loop → ingest_update → bind_conversation → start_run",
+  },
+  {
+    at: orchestrate.sent + 300,
+    stage: "model",
+    surface: "telegram",
+    title: "Plans: three pieces, release notes need the changelog",
+    code: "react_loop::drive → LlmCall::start",
+  },
+  {
+    at: orchestrate.plan,
+    stage: "deliver",
+    surface: "telegram",
+    title: "Sends the plan before starting",
+    code: "Progress message mid-run; today Telegram gets only the final reply",
+    planned: true,
+  },
+  {
+    at: orchestrate.spawn,
+    stage: "sessions",
+    surface: "telegram",
+    title: "Starts Tests and Changelog in parallel; Release notes waits",
+    code: parallelToday,
+    planned: true,
+  },
+  {
+    at: orchestrate.changelogDone,
+    stage: "sessions",
+    surface: "telegram",
+    title: "Changelog finishes; its result starts Release notes",
+    code: "The orchestrator passes one session's result into the next",
+    planned: true,
+  },
+  {
+    at: orchestrate.asked,
+    stage: "ingress",
+    surface: "telegram",
+    title: "Your question reaches the orchestrator while sessions run",
+    code: "A message mid-run goes to the busy run instead of queueing behind it",
+    planned: true,
+  },
+  {
+    at: orchestrate.status,
+    stage: "deliver",
+    surface: "telegram",
+    title: "Answers with live status",
+    code: "Reads each session's state; the sessions keep going",
+    planned: true,
+  },
+  {
+    at: orchestrate.testsFailed,
+    stage: "sessions",
+    surface: "telegram",
+    title: "Tests fail: 1 of 412",
+    code: "A session ends failed; its trace keeps the root cause",
+    planned: true,
+  },
+  {
+    at: orchestrate.failure,
+    stage: "deliver",
+    surface: "telegram",
+    title: "Tells you, then starts a fix session",
+    code: parallelToday,
+    planned: true,
+  },
+  {
+    at: orchestrate.fixDone,
+    stage: "sessions",
+    surface: "telegram",
+    title: "Fix done: reruns the test suite",
+    code: "The fix session's result restarts the Tests session",
+    planned: true,
+  },
+  {
+    at: orchestrate.rerunDone,
+    stage: "model",
+    surface: "telegram",
+    title: "All sessions done: writes the summary",
+    code: "react_loop::drive → LlmCall::start",
+  },
+  {
+    at: orchestrate.summary - 200,
+    stage: "persist",
+    surface: "telegram",
+    title: "Saves the turn and closes the trace",
+    code: "complete_conversation_turn → trace.finish_ok → persist_usage_metric",
+  },
+  {
+    at: orchestrate.summary,
+    stage: "deliver",
+    surface: "telegram",
+    title: "Sends the summary and the next step",
+    code: "finish_run → enqueue_text (telegram_outbox) → deliver_pending",
+  },
+];
+
 export const backendSteps: BackendStep[] = [
   ...mainTurn(desktopStory, desktopSent, "desktop"),
   ...mainTurn(webStory, webSent, "web"),
   ...telegramDirect,
   ...telegramGroup,
+  ...telegramOrchestrate,
 ].sort((a, b) => a.at - b.at);

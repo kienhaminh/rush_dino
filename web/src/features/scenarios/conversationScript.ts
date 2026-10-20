@@ -44,7 +44,33 @@ export const group = {
   reply: groupSent + 2600,
 };
 
-export const conversationEnd = group.reply + 1000;
+// Telegram again, for a bigger job: Dino plans it, runs sessions in
+// parallel, keeps you posted, and answers you while they work.
+const orchestrateStart = group.reply + gapMs;
+const at = (ms: number) => orchestrateStart + ms;
+export const orchestrate = {
+  start: orchestrateStart,
+  sent: at(1400),
+  reaction: at(1700),
+  plan: at(2600),
+  spawn: at(2800),
+  changelogDone: at(6200),
+  notesStart: at(6300),
+  askTyping: at(6600),
+  asked: at(7600),
+  askReaction: at(7900),
+  status: at(8400),
+  testsFailed: at(9000),
+  failure: at(9300),
+  fixStart: at(9500),
+  notesDone: at(9800),
+  fixDone: at(12400),
+  rerunStart: at(12500),
+  rerunDone: at(14600),
+  summary: at(15400),
+};
+
+export const conversationEnd = orchestrate.summary + 1200;
 
 export type Surface = "desktop" | "web" | "telegram";
 
@@ -84,6 +110,18 @@ export const drafts: {
     from: groupTyping,
     to: group.sent,
     text: "@rushdino_bot is main green?",
+  },
+  {
+    surface: "telegram",
+    from: orchestrate.start,
+    to: orchestrate.sent,
+    text: "Get 0.9.3 ready: run the full test suite, update the changelog and draft the release notes.",
+  },
+  {
+    surface: "telegram",
+    from: orchestrate.askTyping,
+    to: orchestrate.asked,
+    text: "How's it going?",
   },
 ];
 
@@ -126,6 +164,9 @@ export const telegramChats: { direct: TelegramChat; group: TelegramChat } = {
     typing: [
       [direct.typing, direct.question],
       [direct.answerReaction, direct.reply],
+      [orchestrate.reaction, orchestrate.plan],
+      [orchestrate.askReaction, orchestrate.status],
+      [orchestrate.rerunDone, orchestrate.summary],
     ],
     messages: [
       {
@@ -154,6 +195,47 @@ export const telegramChats: { direct: TelegramChat; group: TelegramChat } = {
         at: direct.reply,
         from: "dino",
         text: "Done. I added a line about the journal lock to docs/recovery-guide.md and committed it to docs/journal-lock (3f2a91c).",
+      },
+      {
+        id: "tg-o1",
+        at: orchestrate.sent,
+        from: "you",
+        text: drafts[5]!.text,
+        reaction: orchestrate.reaction,
+      },
+      {
+        id: "tg-o2",
+        at: orchestrate.plan,
+        from: "dino",
+        text: "On it. I'm running this as 3 sessions: Tests and Changelog start now, Release notes starts once the changelog is done. I'll keep you posted.",
+        planned: true,
+      },
+      {
+        id: "tg-o3",
+        at: orchestrate.asked,
+        from: "you",
+        text: drafts[6]!.text,
+        reaction: orchestrate.askReaction,
+      },
+      {
+        id: "tg-o4",
+        at: orchestrate.status,
+        from: "dino",
+        text: "Changelog is done (14 entries). Tests are about 70% through, and the release notes are being written from the changelog.",
+        planned: true,
+      },
+      {
+        id: "tg-o5",
+        at: orchestrate.failure,
+        from: "dino",
+        text: "411 of 412 tests pass; recovery::journal_lock failed. I've started a session to fix it and will rerun the suite.",
+        planned: true,
+      },
+      {
+        id: "tg-o6",
+        at: orchestrate.summary,
+        from: "dino",
+        text: "0.9.3 is ready. All 412 tests pass after the journal_lock fix, CHANGELOG.md has 14 new entries, and the release notes are in docs/releases/0.9.3.md. Want me to tag and push it?",
       },
     ],
   },
@@ -193,6 +275,7 @@ export const chapters: Chapter[] = [
   { id: "web", label: "Web", at: webTyping },
   { id: "telegram", label: "Telegram", at: directTyping },
   { id: "group", label: "Group", at: groupStart },
+  { id: "orchestrate", label: "Orchestrate", at: orchestrateStart },
 ];
 
 export type ScriptEvent = {
@@ -260,7 +343,165 @@ export const events: ScriptEvent[] = [
     surface: "telegram",
     text: "Mentioned by name, Dino replies in the group",
   },
+  {
+    at: orchestrate.plan,
+    surface: "telegram",
+    text: "For a bigger job, Dino plans it and tells you the plan before starting",
+    planned: true,
+  },
+  {
+    at: orchestrate.spawn,
+    surface: "telegram",
+    text: "Dino starts sessions in parallel and waits on them, not on you",
+    planned: true,
+  },
+  {
+    at: orchestrate.status,
+    surface: "telegram",
+    text: "Ask any time: Dino answers with live status while the sessions run",
+    planned: true,
+  },
+  {
+    at: orchestrate.failure,
+    surface: "telegram",
+    text: "A session fails: Dino tells you and starts a fix session on its own",
+    planned: true,
+  },
+  {
+    at: orchestrate.summary,
+    surface: "telegram",
+    text: "All sessions done: one summary, and Dino proposes the next step",
+  },
 ];
+
+export type SessionState = "running" | "waiting" | "done" | "failed";
+
+/** A stretch of one lane: what it is doing from `from` until `to`. */
+export type SessionSegment = {
+  from: number;
+  to: number;
+  state: SessionState;
+  label: string;
+};
+
+/** The orchestrator or one session it started. */
+export type SessionLane = {
+  id: string;
+  name: string;
+  segments: SessionSegment[];
+};
+
+export const sessionLanes: SessionLane[] = [
+  {
+    id: "dino",
+    name: "Dino · orchestrator",
+    segments: [
+      {
+        from: orchestrate.sent,
+        to: orchestrate.spawn,
+        state: "running",
+        label: "Plans the work",
+      },
+      {
+        from: orchestrate.spawn,
+        to: orchestrate.rerunDone,
+        state: "waiting",
+        label: "Watches the sessions, replies to you",
+      },
+      {
+        from: orchestrate.rerunDone,
+        to: orchestrate.summary,
+        state: "running",
+        label: "Writes the summary",
+      },
+    ],
+  },
+  {
+    id: "tests",
+    name: "Tests",
+    segments: [
+      {
+        from: orchestrate.spawn,
+        to: orchestrate.testsFailed,
+        state: "running",
+        label: "cargo test --workspace",
+      },
+      {
+        from: orchestrate.testsFailed,
+        to: orchestrate.rerunStart,
+        state: "failed",
+        label: "1 failed: recovery::journal_lock",
+      },
+      {
+        from: orchestrate.rerunStart,
+        to: orchestrate.rerunDone,
+        state: "running",
+        label: "Reruns the suite",
+      },
+    ],
+  },
+  {
+    id: "changelog",
+    name: "Changelog",
+    segments: [
+      {
+        from: orchestrate.spawn,
+        to: orchestrate.changelogDone,
+        state: "running",
+        label: "git log v0.9.2.. → CHANGELOG.md",
+      },
+    ],
+  },
+  {
+    id: "notes",
+    name: "Release notes",
+    segments: [
+      {
+        from: orchestrate.spawn,
+        to: orchestrate.notesStart,
+        state: "waiting",
+        label: "Waits for the changelog",
+      },
+      {
+        from: orchestrate.notesStart,
+        to: orchestrate.notesDone,
+        state: "running",
+        label: "Drafts docs/releases/0.9.3.md",
+      },
+    ],
+  },
+  {
+    id: "fix",
+    name: "Fix journal_lock",
+    segments: [
+      {
+        from: orchestrate.fixStart,
+        to: orchestrate.fixDone,
+        state: "running",
+        label: "Edits recovery/lock.rs, reruns the test",
+      },
+    ],
+  },
+];
+
+/** Messages the orchestrator sends while the sessions work. */
+export const progressMessages = telegramChats.direct.messages.filter(
+  (message) => message.from === "dino" && message.at >= orchestrate.plan,
+);
+
+/** What a lane is doing at `time`; null before it starts. */
+export function laneStatus(lane: SessionLane, time: number) {
+  const first = lane.segments[0];
+  if (!first || time < first.from) return null;
+  const segment = lane.segments.find(
+    (item) => time >= item.from && time < item.to,
+  );
+  if (segment) return segment;
+  const last = lane.segments[lane.segments.length - 1]!;
+  return time >= last.to
+    ? { ...last, state: "done" as const, label: "Done" }
+    : null;
+}
 
 /** The last item that has started by `time`. */
 export function lastAt<T extends { at: number }>(items: T[], time: number) {
