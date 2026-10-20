@@ -401,6 +401,8 @@ pub struct DreamingConfig {
     pub guidance_budget_chars: usize,
     /// Hours after its last change during which a Library document receives only proposals.
     pub recent_document_hours: u32,
+    /// Hours a question to Main the user declined rests before it may reach the user again.
+    pub declined_question_hours: u32,
 }
 
 impl Default for DreamingConfig {
@@ -419,6 +421,7 @@ impl Default for DreamingConfig {
             observation_window_days: 14,
             guidance_budget_chars: 2_000,
             recent_document_hours: 24,
+            declined_question_hours: 168,
         }
     }
 }

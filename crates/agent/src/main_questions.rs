@@ -1,7 +1,8 @@
 //! The log of questions team agents asked Main (ADR 0035): what Main answered, the sources it
 //! cited and their provenance. Dreams read it to record each question and answer as an
-//! Observation. A question escalates to the user at most once per scope.
-use chrono::Utc;
+//! Observation. A question waits for the user at most once per scope at a time; one the user
+//! declined rests for a cooldown before it may reach the user again.
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 use uuid::Uuid;
@@ -107,7 +108,7 @@ impl MainQuestions {
     }
 
     /// Logs `question` as escalated to the user through input request `request_id`; `None`
-    /// when it already escalated in this scope.
+    /// when it already waits for the user in this scope.
     pub async fn escalate(
         &self,
         asker: &Asker,
@@ -199,19 +200,22 @@ impl MainQuestions {
         .transpose()
     }
 
-    /// The escalation of the question with `key` in the scope of `project_id` that the user
-    /// has not answered.
+    /// The escalation of the question with `key` in the scope of `project_id` that waits for
+    /// the user, or that the user declined after `declined_since`.
     pub async fn open_escalation(
         &self,
         project_id: Option<&str>,
         key: &str,
+        declined_since: DateTime<Utc>,
     ) -> Result<Option<MainQuestion>> {
         sqlx::query(&format!(
             "SELECT {COLUMNS} FROM main_questions WHERE project_id IS ?1 AND question_key=?2 \
-             AND input_request_id IS NOT NULL AND status!='answered' LIMIT 1"
+             AND (status='escalated' OR (status='unanswered' AND answered_at > ?3)) \
+             ORDER BY sequence DESC LIMIT 1"
         ))
         .bind(project_id)
         .bind(key)
+        .bind(declined_since.to_rfc3339())
         .fetch_optional(&self.pool)
         .await?
         .as_ref()

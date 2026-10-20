@@ -41,6 +41,7 @@ pub struct AskMainTool {
     observations: ObservationStore,
     jev: Option<Arc<JevClient>>,
     broker: SharedSystemBroker,
+    declined_hours: u32,
 }
 
 impl AskMainTool {
@@ -55,7 +56,14 @@ impl AskMainTool {
             pool,
             jev,
             broker,
+            declined_hours: 168,
         }
+    }
+
+    /// Lets a question the user declined reach the user again after `hours`.
+    pub fn declined_for(mut self, hours: u32) -> Self {
+        self.declined_hours = hours;
+        self
     }
 
     /// The sources under Main's access policy for `project` that Jev finds answer `question`;
@@ -204,7 +212,7 @@ impl AskMainTool {
             .escalate(asker, question, &request_id)
             .await?
         else {
-            return Ok(waiting(question));
+            return Ok(waiting(question, "escalated"));
         };
         let request = InputRequest {
             request_id: request_id.clone(),
@@ -260,7 +268,7 @@ impl AskMainTool {
                 self.questions.dismiss(&id).await?;
                 Ok(
                     json!({"question": question, "answer": null, "askedUser": true,
-                    "sources": [], "note": "The user did not answer."}),
+                    "sources": [], "note": "The user declined to answer."}),
                 )
             }
         };
@@ -308,10 +316,15 @@ fn no_answer(question: &str, note: &str) -> Value {
         "note": note})
 }
 
-fn waiting(question: &str) -> Value {
+/// No answer while the question's escalation with `status` stands.
+fn waiting(question: &str, status: &str) -> Value {
+    let note = if status == "unanswered" {
+        "The user recently declined to answer this question; Main does not ask it again yet."
+    } else {
+        "This question waits for the user's answer; Main does not ask twice."
+    };
     json!({"question": question, "answer": null, "askedUser": false, "sources": [],
-        "note": "This question was already put to the user, who has not answered it; \
-                 Main does not ask twice."})
+        "note": note})
 }
 
 /// `{agent} asks: {question}`, the question cut to fit the card title with an ellipsis.
@@ -430,13 +443,16 @@ impl Tool for AskMainTool {
                 .answered(&asker, &question, &sources[0].text, &sources)
                 .await?;
             answered(&question, &sources)
-        } else if self
+        } else if let Some(open) = self
             .questions
-            .open_escalation(project.as_deref(), &key)
+            .open_escalation(
+                project.as_deref(),
+                &key,
+                Utc::now() - chrono::Duration::hours(i64::from(self.declined_hours)),
+            )
             .await?
-            .is_some()
         {
-            waiting(&question)
+            waiting(&question, &open.status)
         } else {
             let sources = self.search(project.as_deref(), &question).await?;
             if sources.is_empty() {

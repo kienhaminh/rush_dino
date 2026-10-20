@@ -49,6 +49,8 @@ pub struct AgentConfig {
     pub compaction: rushdino_common::config::CompactionConfig,
     /// Characters of pinned-instruction text one context receives.
     pub pinned_instructions_max_chars: usize,
+    /// Hours a question to Main the user declined rests before it may reach the user again.
+    pub declined_question_hours: u32,
 }
 
 impl Default for AgentConfig {
@@ -69,6 +71,7 @@ impl Default for AgentConfig {
             repeated_tool_calls: 3,
             compaction: Default::default(),
             pinned_instructions_max_chars: crate::pinned_instructions::DEFAULT_BUDGET_CHARS,
+            declined_question_hours: 168,
         }
     }
 }

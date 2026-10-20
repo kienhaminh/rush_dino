@@ -8,6 +8,8 @@
 //! - an unanswerable question is not escalated, or the same question escalates a second time;
 //! - the user's answer does not reach the asking agent;
 //! - stopping the run that waits for the user keeps its question from being asked again;
+//! - a question the user declined blocks later askers forever, or reaches the user again before
+//!   its cooldown lapses;
 //! - a dream does not turn the logged questions into Observations, or gives them provenance
 //!   other than what Main cited;
 //! - a line the user quoted in an answer becomes part of the user's claim;
@@ -17,7 +19,8 @@
 //! - Guidance drawn from a recurring question cannot pass its comprehension test, because the
 //!   question gives it no held-out episode.
 //!
-//! Writes `$CARGO_TARGET_TMPDIR/ask_main.json` and `ask_main_raised.json`.
+//! Writes `$CARGO_TARGET_TMPDIR/ask_main.json`, `ask_main_raised.json`, `ask_main_project.json`
+//! and `ask_main_declined.json`.
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
     Arc,
@@ -681,4 +684,92 @@ async fn a_project_agent_asks_main_in_its_project() {
         "ask_main_project.json",
         &json!({"inAtlas": in_atlas, "repeated": repeated, "global": global}),
     );
+}
+
+/// Asks Scout's question of `message` and declines its card; returns Scout's result.
+async fn asked_and_declined(env: &DreamEnv, message: &Value) -> Value {
+    let run = start(env, message).await;
+    let card = wait_until("the question to reach the user", || async {
+        pending(env).await.into_iter().next()
+    })
+    .await;
+    let id = card["requestId"].as_str().expect("request id");
+    env.api()
+        .post(
+            &format!("/api/input-requests/{id}"),
+            json!({"status": "cancelled"}),
+        )
+        .await;
+    completed(env, &run).await;
+    serde_json::from_str(&scout_result(env)).expect("ask_main JSON")
+}
+
+/// Asks Scout's question of `message` and returns Scout's result, or `None` when it reached
+/// the user.
+async fn asked_without_card(env: &DreamEnv, message: &Value) -> Option<Value> {
+    let run = start(env, message).await;
+    let card = wait_until("a card or the run to end", || async {
+        if pending(env).await.into_iter().next().is_some() {
+            return Some(true);
+        }
+        let waited = env
+            .api()
+            .get(&format!("/api/runs/{run}/wait?timeoutMs=200"))
+            .await;
+        matches!(
+            waited["state"].as_str(),
+            Some("completed" | "failed" | "aborted")
+        )
+        .then_some(false)
+    })
+    .await;
+    (!card).then(|| serde_json::from_str(&scout_result(env)).expect("ask_main JSON"))
+}
+
+/// Failure scenarios: a question the user declined blocks every later asker forever, or is
+/// reported as not yet answered; or it reaches the user again before its cooldown lapses.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_declined_question_rests_until_its_cooldown_lapses() {
+    let mut evidence = serde_json::Map::new();
+    let ask = delegated("ask_main", json!({"question": SHELL_QUESTION}));
+    for hours in [168, 0] {
+        let home = tempfile::tempdir().expect("temp home");
+        let env = DreamEnv::start(home.path(), |config| {
+            config.dreaming.declined_question_hours = hours;
+        })
+        .await;
+        env.api()
+            .post(
+                "/api/agents",
+                json!({"name": "scout", "description": "Looks things up", "systemPrompt": SCOUT,
+                       "tools": "read", "create": true}),
+            )
+            .await;
+        let declined = asked_and_declined(&env, &ask).await;
+        assert_eq!(declined["askedUser"], true, "{declined}");
+        assert!(declined["answer"].is_null(), "{declined}");
+        assert!(
+            declined["note"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("declined"),
+            "{declined}"
+        );
+        let again = asked_without_card(&env, &ask).await;
+        if hours == 0 {
+            assert!(
+                again.is_none(),
+                "the lapsed question was not asked: {again:?}"
+            );
+        } else {
+            let again = again.expect("the declined question reached the user again");
+            assert_eq!(again["askedUser"], false, "{again}");
+            let note = again["note"].as_str().unwrap_or_default();
+            assert!(note.contains("declined"), "{again}");
+            assert!(!note.contains("has not answered"), "{again}");
+            evidence.insert("declined".to_owned(), declined);
+            evidence.insert("askedAgain".to_owned(), again);
+        }
+    }
+    write_artifact("ask_main_declined.json", &Value::Object(evidence));
 }

@@ -205,6 +205,7 @@ pub fn build_engine_deps(
         jev.clone(),
     ));
     let tool_timeout = config.tool_timeout_secs;
+    let declined_question_hours = config.declined_question_hours;
 
     // First Arc::new_cyclic builds the ToolRegistry. DelegateToAgentTool is
     // NOT registered here because it also needs Weak<SessionToolContext>, which
@@ -283,11 +284,14 @@ pub fn build_engine_deps(
             (*pool_c).clone(),
             home_c.clone(),
         ))));
-        r.register(crate::tools::ask_main::AskMainTool::new(
-            pool_c.clone(),
-            jev_c.clone(),
-            system_broker_c.clone(),
-        ));
+        r.register(
+            crate::tools::ask_main::AskMainTool::new(
+                pool_c.clone(),
+                jev_c.clone(),
+                system_broker_c.clone(),
+            )
+            .declined_for(declined_question_hours),
+        );
         r.register(MemorySearchTool::new(
             memory_c.clone(),
             crate::observations::ObservationStore::new(pool_c.clone()),
