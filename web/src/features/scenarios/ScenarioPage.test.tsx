@@ -54,9 +54,8 @@ test("shows the finished conversation on the Mac app, the web and Telegram", asy
       (row) => row.textContent,
     ),
   ).toEqual(["Main", "Telegram · Direct", "Telegram · Release team"]);
-  expect(desktop!.querySelector(".scenario-answered")?.textContent).toContain(
-    "docs/journal-lock",
-  );
+  // A Telegram run asks on the phone, never in the Mac app.
+  expect(desktop!.querySelector(".chat-question")).toBeNull();
   expect(web!.querySelector(".scenario-address")?.textContent).toBe(
     "localhost:3001/#/chat",
   );
@@ -86,7 +85,13 @@ test("types each draft into its composer before it is sent", () => {
   );
   expect(draftAt("telegram", telegram.to)).toBe("");
   expect(draftAt("desktop", middle)).toBe("");
-  expect(telegramChats.direct.messages[1]!.text).toBe(
-    "RushDino needs your input: Choose the branch for the guide fix. Continue in the RushDino desktop app.",
-  );
+  const question = telegramChats.direct.messages[1]!;
+  expect(question.text).not.toContain("desktop app");
+  expect(question.choice?.options).toContain(question.choice!.picked);
+  // The bot isn't "typing…" while the question waits for a tap.
+  expect(
+    telegramChats.direct.typing.some(
+      ([from, to]) => question.choice!.tap >= from && question.choice!.tap < to,
+    ),
+  ).toBe(false);
 });

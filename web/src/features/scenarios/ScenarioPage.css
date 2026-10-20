@@ -278,51 +278,6 @@
   color: var(--primary-foreground);
 }
 
-.scenario-question {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  animation: scenario-rise 200ms ease-out both;
-}
-
-.scenario-question-source,
-.scenario-answered {
-  color: var(--muted-foreground);
-  font-size: 12px;
-}
-
-.scenario-answered {
-  animation: scenario-fade-in 200ms ease-out both;
-}
-
-.scenario-notification {
-  position: absolute;
-  top: 44px;
-  right: 12px;
-  display: flex;
-  width: 260px;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--card) 92%, transparent);
-  box-shadow: 0 8px 24px rgb(15 16 20 / 14%);
-  backdrop-filter: blur(12px);
-  animation: scenario-slide-in 200ms ease-out both;
-}
-
-.scenario-notification > span {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  font-size: 12.5px;
-}
-
-.scenario-notification > span > span {
-  color: var(--muted-foreground);
-}
-
 /* Telegram on a phone. */
 .scenario-phone {
   border: 6px solid #1c1c1e;
@@ -439,6 +394,66 @@
   animation: scenario-fade-in 200ms ease-out both;
 }
 
+/* Inline buttons under a bot message; the tapped one darkens. */
+.scenario-tg-buttons {
+  display: flex;
+  width: 100%;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+  animation: scenario-rise 200ms ease-out both;
+}
+
+.scenario-tg-buttons span {
+  flex: 1;
+  padding: 7px 8px;
+  border-radius: 10px;
+  background: rgb(80 110 70 / 28%);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: center;
+  white-space: nowrap;
+  transition: background-color 120ms ease-out;
+}
+
+.scenario-tg-buttons span.pressed {
+  background: rgb(60 90 50 / 55%);
+}
+
+.scenario-tg-answer {
+  display: block;
+  margin-top: 4px;
+  color: #2a8a3e;
+  font-weight: 500;
+  animation: scenario-fade-in 200ms ease-out both;
+}
+
+.scenario-tg-answer i {
+  margin-left: 6px;
+  color: #8e8e93;
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 400;
+}
+
+.scenario-planned {
+  margin-left: 6px;
+  padding: 0 6px;
+  border: 1px dashed var(--border);
+  border-radius: 999px;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.scenario-tg-message > .scenario-planned {
+  margin: 3px 0 0;
+  background: rgb(255 255 255 / 60%);
+  color: #5d6b55;
+}
+
 .scenario-tg-dots {
   display: flex;
   gap: 4px;
@@ -533,13 +548,6 @@
   }
 }
 
-@keyframes scenario-slide-in {
-  from {
-    opacity: 0;
-    transform: translateX(16px);
-  }
-}
-
 @keyframes scenario-pop {
   from {
     opacity: 0;
@@ -574,17 +582,17 @@
   .scenario-mac-row,
   .scenario-mac-row.live::after,
   .scenario-caret,
-  .scenario-question,
-  .scenario-answered,
-  .scenario-notification,
   .scenario-tg-message,
   .scenario-tg-reaction,
   .scenario-tg-note,
+  .scenario-tg-buttons,
+  .scenario-tg-answer,
   .scenario-tg-dots i {
     animation: none;
   }
   .scenario-chapters button,
   .scenario-send,
+  .scenario-tg-buttons span,
   .scenario-events button {
     transition: none;
   }

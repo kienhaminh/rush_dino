@@ -1,4 +1,3 @@
-import type { InputRequest } from "../chat/api";
 import { storyTimes, thinkingStories } from "./sampleTraces";
 
 // One day with Dino across every place it answers: the Mac app and the web
@@ -25,10 +24,9 @@ export const direct = {
   sent: directSent,
   reaction: directSent + 300,
   typing: directSent + 500,
-  input: directSent + 1600,
-  notificationClosed: directSent + 3400,
-  answering: directSent + 3600,
-  answered: directSent + 4200,
+  question: directSent + 1600,
+  tap: directSent + 3400,
+  answered: directSent + 3800,
   reply: directSent + 6800,
 };
 
@@ -93,28 +91,17 @@ export function draftAt(surface: Surface, time: number) {
 
 export const inputTitle = "Choose the branch for the guide fix";
 
-export const telegramInputRequest: InputRequest = {
-  requestId: "scenario-telegram-question",
-  payload: {
-    spec: {
-      title: inputTitle,
-      description: "Asked from Telegram · Direct. Dino commits once you pick.",
-      submitLabel: "Answer",
-      fields: [
-        {
-          name: "branch",
-          label: "Branch",
-          type: "radio",
-          required: true,
-          defaultValue: "docs/journal-lock",
-          options: [
-            { label: "docs/journal-lock (new)", value: "docs/journal-lock" },
-            { label: "main", value: "main" },
-          ],
-        },
-      ],
-    },
-  },
+/**
+ * A question asked in the chat as inline buttons; tapping one edits the
+ * message to show the answer. Planned: today the bot only sends a notice
+ * and the question waits in the desktop app.
+ */
+export type TelegramChoice = {
+  options: string[];
+  picked: string;
+  /** When the button is tapped, then when the message shows the answer. */
+  tap: number;
+  answered: number;
 };
 
 export type TelegramMessage = {
@@ -125,13 +112,14 @@ export type TelegramMessage = {
   text: string;
   /** When the bot's 👍 lands on this message. */
   reaction?: number;
+  choice?: TelegramChoice;
 };
 
 export type TelegramChat = {
   name: string;
   status: string;
-  /** Bot "typing…" runs from `typing[0]` until `typing[1]`. */
-  typing: [number, number];
+  /** Bot "typing…" shows from the start to the end of each range. */
+  typing: [number, number][];
   messages: TelegramMessage[];
 };
 
@@ -139,7 +127,11 @@ export const telegramChats: { direct: TelegramChat; group: TelegramChat } = {
   direct: {
     name: "RushDino",
     status: "bot",
-    typing: [direct.typing, direct.reply],
+    // No "typing…" while the question waits for you.
+    typing: [
+      [direct.typing, direct.question],
+      [direct.answered, direct.reply],
+    ],
     messages: [
       {
         id: "tg-1",
@@ -150,9 +142,15 @@ export const telegramChats: { direct: TelegramChat; group: TelegramChat } = {
       },
       {
         id: "tg-2",
-        at: direct.input,
+        at: direct.question,
         from: "dino",
-        text: `RushDino needs your input: ${inputTitle}. Continue in the RushDino desktop app.`,
+        text: `${inputTitle}. I'll commit once you pick.`,
+        choice: {
+          options: ["docs/journal-lock (new)", "main"],
+          picked: "docs/journal-lock (new)",
+          tap: direct.tap,
+          answered: direct.answered,
+        },
       },
       {
         id: "tg-3",
@@ -165,7 +163,7 @@ export const telegramChats: { direct: TelegramChat; group: TelegramChat } = {
   group: {
     name: "Release team",
     status: "3 members",
-    typing: [group.typing, group.reply],
+    typing: [[group.typing, group.reply]],
     messages: [
       {
         id: "tg-g1",
@@ -200,7 +198,13 @@ export const chapters: Chapter[] = [
   { id: "group", label: "Group", at: groupStart },
 ];
 
-export type ScriptEvent = { at: number; surface: Surface; text: string };
+export type ScriptEvent = {
+  at: number;
+  surface: Surface;
+  text: string;
+  /** Not built yet: the scenario shows the intended design. */
+  planned?: boolean;
+};
 
 /** What happens between the surfaces, in order. */
 export const events: ScriptEvent[] = [
@@ -233,14 +237,16 @@ export const events: ScriptEvent[] = [
     text: "“typing…” repeats while the run works; Telegram gets no steps",
   },
   {
-    at: direct.input,
-    surface: "desktop",
-    text: "Dino needs input: Telegram gets a notice, the Mac app shows the question",
+    at: direct.question,
+    surface: "telegram",
+    text: "Dino needs input: the question comes to Telegram as buttons",
+    planned: true,
   },
   {
     at: direct.answered,
-    surface: "desktop",
-    text: "You answer on the Mac and the run carries on",
+    surface: "telegram",
+    text: "You tap an answer on the phone and the run carries on; the Mac app isn't needed",
+    planned: true,
   },
   {
     at: direct.reply,

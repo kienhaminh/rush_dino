@@ -4,8 +4,6 @@ import { ArrowUp, ChevronLeft, Lock } from "lucide-react";
 import { PageHeading } from "@/components/PageHeading";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
-import { MascotAvatar } from "../chat/MascotAvatar";
-import { QuestionCard } from "../chat/QuestionForm";
 import {
   chapters,
   conversationEnd,
@@ -15,10 +13,8 @@ import {
   draftAt,
   events,
   group,
-  inputTitle,
   lastAt,
   telegramChats,
-  telegramInputRequest,
   webSent,
   webStory,
   type Surface,
@@ -29,8 +25,6 @@ import { ScenarioBar } from "./ScenarioBar";
 import { StoryReplay } from "./StoryReplay";
 import { useScenario } from "./useScenario";
 import "./ScenarioPage.css";
-
-const noop = () => {};
 
 const surfaceLabels: Record<Surface, string> = {
   desktop: "Mac app",
@@ -158,43 +152,13 @@ function DesktopSurface({
               ))}
           </nav>
           <div className="scenario-mac-main">
-            <MainConversation time={time} replay={replay} onStop={onStop}>
-              {time >= direct.input && time < direct.answered && (
-                <div className="scenario-question">
-                  <p className="scenario-question-source">
-                    From Telegram · Direct
-                  </p>
-                  <QuestionCard
-                    request={telegramInputRequest}
-                    pending={time >= direct.answering}
-                    error={null}
-                    onSubmit={noop}
-                    onCancel={noop}
-                  />
-                </div>
-              )}
-              {time >= direct.answered && (
-                <p className="scenario-answered">
-                  Answered “{inputTitle}”: docs/journal-lock · from Telegram ·
-                  Direct
-                </p>
-              )}
-            </MainConversation>
+            <MainConversation time={time} replay={replay} onStop={onStop} />
             <Composer
               text={draftAt("desktop", time)}
               placeholder="Message Dino"
             />
           </div>
         </div>
-        {time >= direct.input && time < direct.notificationClosed && (
-          <div className="scenario-notification" role="status">
-            <MascotAvatar size={28} />
-            <span>
-              <b>RushDino</b>
-              <span>Needs your input: {inputTitle}</span>
-            </span>
-          </div>
-        )}
       </div>
     </figure>
   );
@@ -234,7 +198,7 @@ function WebSurface({
 }
 
 function TelegramThread({ chat, time }: { chat: TelegramChat; time: number }) {
-  const typing = time >= chat.typing[0] && time < chat.typing[1];
+  const typing = chat.typing.some(([from, to]) => time >= from && time < to);
   const silent = chat === telegramChats.group && time >= group.silent;
   return (
     <>
@@ -262,7 +226,32 @@ function TelegramThread({ chat, time }: { chat: TelegramChat; time: number }) {
                 <p className="scenario-tg-bubble">
                   {message.author && <b>{message.author}</b>}
                   {message.text}
+                  {message.choice && time >= message.choice.answered && (
+                    <span className="scenario-tg-answer">
+                      ✓ {message.choice.picked}
+                      <i>edited</i>
+                    </span>
+                  )}
                 </p>
+                {message.choice && time < message.choice.answered && (
+                  <span className="scenario-tg-buttons">
+                    {message.choice.options.map((option) => (
+                      <span
+                        key={option}
+                        className={cn(
+                          option === message.choice!.picked &&
+                            time >= message.choice!.tap &&
+                            "pressed",
+                        )}
+                      >
+                        {option}
+                      </span>
+                    ))}
+                  </span>
+                )}
+                {message.choice && (
+                  <span className="scenario-planned">Planned</span>
+                )}
                 {message.reaction != null && time >= message.reaction && (
                   <span className="scenario-tg-reaction" aria-label="Reacted">
                     👍
@@ -330,9 +319,11 @@ export function ScenarioPage() {
       <p className="scenario-intro">
         The Mac app and the web chat read the same Main conversation, so a turn
         sent from one shows up in the other. Telegram gets its own conversation,
-        a 👍 and “typing…” instead of steps, and plain-text replies; questions
-        are answered in the Mac app. The Mac app is drawn with web components,
-        so its frame is an approximation. Components live in the{" "}
+        a 👍 and “typing…” instead of steps, and plain-text replies. Questions
+        from a Telegram run are answered in Telegram with buttons, so you never
+        need the computer; that part is planned (today the bot sends a notice
+        and the question waits in the desktop app). The Mac app is drawn with
+        web components, so its frame is an approximation. Components live in the{" "}
         <Link to="/ui-kit">UI kit</Link>.
       </p>
       <div className="scenario-controls">
@@ -373,6 +364,9 @@ export function ScenarioPage() {
                   {surfaceLabels[event.surface]}
                 </span>
                 {event.text}
+                {event.planned && (
+                  <span className="scenario-planned">Planned</span>
+                )}
               </button>
             </li>
           ))}
