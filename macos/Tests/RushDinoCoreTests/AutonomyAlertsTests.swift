@@ -10,6 +10,15 @@ import XCTest
 // 5. A failed fetch (missing section) makes the next poll re-notify old state.
 // 6. Anything else (Workflow pauses, blocked cron runs) notifies.
 final class AutonomyAlertsTests: XCTestCase {
+    func testADreamNotifiesOnceAboutItsProposals() {
+        let quiet = DreamRun(id: "d0", status: "completed", approvals: 0, notifiedAt: nil)
+        let asking = DreamRun(id: "d1", status: "completed", approvals: 3, notifiedAt: "t1")
+        let before = AutonomySnapshot(killSwitch: nil, cronJobs: nil, agents: nil, dreams: [quiet])
+        let after = AutonomySnapshot(killSwitch: nil, cronJobs: nil, agents: nil, dreams: [asking, quiet])
+        XCTAssertEqual(AutonomySnapshot.alerts(from: before, to: after), [.dreamApprovals(count: 3)])
+        XCTAssertEqual(AutonomySnapshot.alerts(from: after, to: after), [])
+    }
+
     func testFirstSnapshotIsABaseline() throws {
         let now = try snapshot(engaged: true, cronPausedAt: "t1")
         XCTAssertEqual(AutonomySnapshot.alerts(from: nil, to: now), [])

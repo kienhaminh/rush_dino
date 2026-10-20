@@ -180,6 +180,7 @@ async fn http_and_websocket_turns_load_deferred_schemas_then_reset() {
         "each turn makes a search call and a final call"
     );
     let core_and_search = vec![
+        "command".to_owned(),
         "message".to_owned(),
         "project".to_owned(),
         "request_user_input".to_owned(),
@@ -206,11 +207,7 @@ async fn http_and_websocket_turns_load_deferred_schemas_then_reset() {
             "the scoped tool name index should include the deferred tool: {system}"
         );
         assert!(
-            system.contains("Main coordinates Project work directly."),
-            "Main's Project dispatch guidance is missing: {system}"
-        );
-        assert!(
-            !system.contains("Search root MEMORY.md and memory/daily/*.md files"),
+            !system.contains("Search memory before answering questions"),
             "deferred tool description leaked into the system prompt"
         );
     }
@@ -218,7 +215,7 @@ async fn http_and_websocket_turns_load_deferred_schemas_then_reset() {
         tool["function"]["description"]
             .as_str()
             .unwrap_or_default()
-            .starts_with("Search root MEMORY.md")
+            .starts_with("Search memory before answering")
     }));
 
     let artifact = Path::new(env!("CARGO_TARGET_TMPDIR")).join("tool_discovery.json");

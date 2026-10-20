@@ -25,13 +25,18 @@ extension AppStore {
         async let killSwitchResponse = try? api.getKillSwitch()
         async let cronResponse = try? api.getCronJobs()
         async let agentsResponse = try? api.getAgents()
-        let (killSwitch, cron, agents) = await (killSwitchResponse, cronResponse, agentsResponse)
+        async let dreamsResponse = try? api.dreamRuns()
+        let (killSwitch, cron, agents, dreams) = await (
+            killSwitchResponse, cronResponse, agentsResponse, dreamsResponse
+        )
         if let killSwitch { self.killSwitch = killSwitch }
         if let cron { cronJobs = cron.items }
         if let agents { self.agents = agents.items }
 
-        let snapshot = AutonomySnapshot(killSwitch: killSwitch, cronJobs: cron?.items, agents: agents?.items)
-            .merging(fallback: autonomySnapshot)
+        let snapshot = AutonomySnapshot(
+            killSwitch: killSwitch, cronJobs: cron?.items, agents: agents?.items, dreams: dreams
+        )
+        .merging(fallback: autonomySnapshot)
         for alert in AutonomySnapshot.alerts(from: autonomySnapshot, to: snapshot) {
             notifier.post(alert)
         }

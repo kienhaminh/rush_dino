@@ -79,7 +79,8 @@ export function MetricsPage() {
                 if (v[0]) setFilter("range", v[0]);
               }}
               size="sm"
-              spacing={0}
+              variant="segmented"
+              spacing={0.5}
               aria-label="Metrics time range"
             >
               {["24h", "7d", "30d"].map((r) => (

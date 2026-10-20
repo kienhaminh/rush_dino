@@ -1,6 +1,8 @@
 # Backpass-inspired system Learning verification
 
-The implementation covers Main and Project evidence, descendant tool activity, and operator-reviewed shared lessons frozen into subsequent Epochs. [Behavior and limits](../../learning-reviews.md) distinguish this from automatic skill-file, knowledge-record or runtime-code editing.
+Historical record: Learning reviews and lessons were removed by [ADR 0035](../../adr/0035-dreaming-is-the-single-memory-writer.md), and the tests and commands below no longer exist. [Memory](../../design/memory.md) describes the current design.
+
+The implementation covered Main and Project evidence, descendant tool activity, and operator-reviewed shared lessons frozen into subsequent Epochs. It did not edit skill files, knowledge records or runtime code automatically.
 
 ## Acceptance coverage
 

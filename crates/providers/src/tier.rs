@@ -7,14 +7,16 @@
 //! - a local Ollama profile, whose models are not in the catalog, crashes or ignores the tier;
 //! - a pinned model name that no catalog lists is accepted for a provider that has a catalog;
 //! - the resolution is cached and stale after the profile changes;
-//! - a cost claim invents dollars for a sign-in profile that is metered by quota.
+//! - a cost claim invents dollars for a sign-in profile that is metered by quota;
+//! - a sub-agent's tier resolves to a costlier model than the caller's own.
 use serde::{Deserialize, Serialize};
 
 use rushdino_common::config::{AuthMethod, Provider as ProviderKind};
 
 use crate::catalog::get_static_models_for_auth;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// Ordered by capability and cost: `Fast < Balanced < Deep`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ModelTier {
     /// High-volume or simple work: the cheapest capable model.
@@ -47,6 +49,9 @@ impl ModelTier {
     }
 }
 
+/// What each tier is for, for tool descriptions that let an agent pick one.
+pub const TIER_GUIDE: &str = "How much capability the work needs. fast: lookups, summaries, reformatting, classifying, filling a template, many repeated small steps, any step with a clear check (cheapest, about 1x). balanced: ordinary coding and edits, writing documents from sources, reviewing a patch, running a short Workflow (about 20x fast). deep: multi-phase plans, architecture, debugging with no known cause, work where a mistake is costly (about 80-100x fast). Choose the lowest tier that can do the work. A tier never runs a costlier model than the caller's own: one above it is lowered to the caller's tier. It resolves to a model of the active provider when the agent runs";
+
 /// The model a tier stands for on one profile, and why.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ResolvedModel {
@@ -69,6 +74,7 @@ fn row(kind: &ProviderKind, auth: &AuthMethod) -> Option<[&'static str; 3]> {
         (ProviderKind::Ollama, _) => None,
         (ProviderKind::OpenRouter, _) => None,
         (ProviderKind::OpenCode, _) => None,
+        (ProviderKind::Vercel, _) => None,
     }
 }
 
@@ -101,6 +107,26 @@ pub fn resolve_tier(
     }
 }
 
+/// The tier `model` stands for on its provider, or `None` when the provider's row does not list it.
+pub fn tier_of(kind: &ProviderKind, auth: &AuthMethod, model: &str) -> Option<ModelTier> {
+    let index = row(kind, auth)?.iter().position(|id| *id == model.trim())?;
+    Some(ModelTier::ALL[index])
+}
+
+/// `tier`, lowered to the tier of `ceiling`, the model of the agent asking, so work it hands on
+/// never runs a costlier model than its own. A ceiling no tier row lists caps nothing.
+pub fn cap_tier(
+    kind: &ProviderKind,
+    auth: &AuthMethod,
+    tier: ModelTier,
+    ceiling: &str,
+) -> ModelTier {
+    match tier_of(kind, auth, ceiling) {
+        Some(cap) => tier.min(cap),
+        None => tier,
+    }
+}
+
 /// Bundled providers validate pinned names against their catalog.
 pub fn check_pinned_model(
     kind: &ProviderKind,
@@ -110,7 +136,10 @@ pub fn check_pinned_model(
     if model.trim().is_empty() || model.contains(['\n', '\r']) {
         return Err("a model name is one non-empty line".to_owned());
     }
-    if matches!(kind, ProviderKind::Ollama | ProviderKind::OpenRouter) {
+    if matches!(
+        kind,
+        ProviderKind::Ollama | ProviderKind::OpenRouter | ProviderKind::Vercel
+    ) {
         return Ok(());
     }
     let models = get_static_models_for_auth(kind.clone(), auth);
@@ -123,5 +152,33 @@ pub fn check_pinned_model(
             "{model:?} is not a model of the active provider; known models include {}. To choose by capability instead of by name, set a model tier (fast, balanced or deep)",
             known.join(", ")
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tier_never_rises_above_the_callers_model() {
+        let (kind, auth) = (ProviderKind::OpenAI, AuthMethod::ApiKey);
+        assert_eq!(
+            tier_of(&kind, &auth, "gpt-6-sol"),
+            Some(ModelTier::Balanced)
+        );
+        assert_eq!(tier_of(&kind, &auth, "gpt-4.1"), None);
+        for (tier, ceiling, capped) in [
+            (ModelTier::Deep, "gpt-6-luna", ModelTier::Fast),
+            (ModelTier::Deep, "gpt-6-sol", ModelTier::Balanced),
+            (ModelTier::Fast, "gpt-6-astra", ModelTier::Fast),
+            (ModelTier::Balanced, "gpt-6-astra", ModelTier::Balanced),
+            (ModelTier::Deep, "gpt-4.1", ModelTier::Deep),
+        ] {
+            assert_eq!(
+                cap_tier(&kind, &auth, tier, ceiling),
+                capped,
+                "{tier:?} under {ceiling}"
+            );
+        }
     }
 }

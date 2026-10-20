@@ -217,13 +217,15 @@ struct RootView: View {
         case .workspace(.skills):
             SkillsView(store: store)
         case .workspace(.learning):
-            page(Destination.learning.symbol, Destination.learning.title) { SystemLearningView(store: store) }
+            page(Destination.learning.symbol, Destination.learning.title) { LearningView(store: store) }
         case .workspace(.experiments):
             ExperimentsView(store: store)
         case .workspace(.brain):
             BrainView(store: store)
         case .workspace(.automations):
             AutomationsView(store: store)
+        case .workspace(.studios):
+            StudiosView(store: store)
         case .workspace(.machine):
             MachineView(store: store)
         case .workspace(let destination) where destination.apiPath != nil:

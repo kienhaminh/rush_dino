@@ -13,7 +13,8 @@
 //! - Knowledge from one Project leaks into another Project's queries;
 //! - an agent the PM delegates to loses the Project scope;
 //! - work outside any Project (no scope) can search Libraries;
-//! - deleting a Project leaves its index rows behind.
+//! - deleting a Project leaves its index rows behind;
+//! - an unlinked folder is still found by search.
 use crate::support::tool_llm::ToolHarness;
 
 use std::{path::Path, time::Instant};
@@ -406,4 +407,53 @@ async fn project_library_and_knowledge_are_isolated_per_project() {
         ));
     }
     std::fs::write(dir.join("SHA256SUMS"), sums).expect("write sums");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_unlinked_folder_leaves_the_library() {
+    let home = tempfile::tempdir().expect("home");
+    let folder = tempfile::tempdir().expect("folder");
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let (project, pm) = h.create_project("Gamma").await;
+    write(&folder.path().join("README.md"), "Gamma okapibrine readme.");
+    let (status, linked) = h
+        .api
+        .call(
+            Method::POST,
+            &format!("/api/projects/{project}/folders"),
+            Some(json!({"path": folder.path().to_str().unwrap()})),
+        )
+        .await;
+    assert!(status.is_success(), "{linked}");
+    let found = h
+        .tool(&pm, "library_search", json!({"query": "okapibrine"}))
+        .await;
+    assert_eq!(hit_paths(&found).len(), 1, "{found}");
+
+    let folder_id = linked["id"].as_str().expect("folder id");
+    let (status, body) = h
+        .api
+        .call(
+            Method::DELETE,
+            &format!("/api/projects/{project}/folders/{folder_id}"),
+            None,
+        )
+        .await;
+    assert!(status.is_success(), "{body}");
+
+    let after = h
+        .tool(&pm, "library_search", json!({"query": "okapibrine"}))
+        .await;
+    assert!(
+        hit_paths(&after).is_empty(),
+        "unlinked folder still found: {after}"
+    );
+    let indexed: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM library_files WHERE root = ?")
+        .bind(folder_id)
+        .fetch_one(h.state.pool().as_ref())
+        .await
+        .expect("count");
+    assert_eq!(indexed, 0);
+    assert!(folder.path().join("README.md").exists());
+    h.stop().await;
 }

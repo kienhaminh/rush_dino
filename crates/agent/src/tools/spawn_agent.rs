@@ -86,7 +86,7 @@ impl Tool for SpawnAgentTool {
                 "model_tier": {
                     "type": "string",
                     "enum": ["fast", "balanced", "deep"],
-                    "description": "How much capability this agent's work needs. fast: simple or high-volume work. balanced: ordinary work (the usual choice). deep: deep reasoning or complex coding, and costlier. It resolves to a model of the active provider when the agent runs; omit it only to inherit the profile's default model"
+                    "description": format!("{}; omit it only to inherit the profile's default model", rushdino_providers::tier::TIER_GUIDE)
                 },
                 "temperament": {
                     "type": "string",

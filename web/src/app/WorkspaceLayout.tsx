@@ -237,6 +237,12 @@ function WorkspaceShell() {
                       "Team Activity",
                       <QuietIcon name="trace" />,
                     )}
+                    {nav(
+                      "/studios",
+                      "Studios",
+                      <QuietIcon name="studio" />,
+                      page === "studios",
+                    )}
                   </SidebarMenu>
                 </SidebarGroupContent>
               </SidebarGroup>
@@ -356,6 +362,11 @@ function WorkspaceShell() {
                 name="workflows"
                 className="size-4 text-muted-foreground"
               />
+            ) : page === "studios" ? (
+              <QuietIcon
+                name="studio"
+                className="size-4 text-muted-foreground"
+              />
             ) : page === "projects" ? (
               <QuietIcon
                 name="folder"
@@ -374,7 +385,10 @@ function WorkspaceShell() {
                       processes: "Phase guides",
                       agents: "Agents",
                       "team-activity": "Team Activity",
+                      studios: "Studios",
                       settings: "Settings",
+                      "ui-kit": "UI kit",
+                      scenarios: "Scenarios",
                     } as Record<string, string>
                   )[page] ?? "RushDino")}
             </span>

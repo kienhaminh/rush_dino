@@ -51,6 +51,8 @@ use crate::{
         skill_search::SkillSearchTool,
         spawn_agent::SpawnAgentTool,
         spec::SpecTool,
+        studio::StudioTool,
+        studio_action::StudioActionTool,
         task::TaskTool,
         web_fetch::WebFetchTool,
         web_search::WebSearchTool,
@@ -103,6 +105,7 @@ pub struct EngineDeps {
     pub turn_ctx: AgentTurnCtx,
     pub project_team: Arc<crate::project_team::ProjectTeam>,
     pub project_requests: Arc<crate::project_requests::ProjectRequests>,
+    pub studio_actions: Arc<crate::studios::actions::StudioActionGate>,
 }
 
 pub fn build_engine_deps(
@@ -156,6 +159,8 @@ pub fn build_engine_deps(
         SkillManager::new(home_dir.join("skills")).with_disabled(capabilities.disabled_skills),
     );
     let cron_manager = Arc::new(CronManager::new(pool.clone()));
+    let studio_actions = Arc::new(crate::studios::actions::StudioActionGate::default());
+    let studio_actions_c = studio_actions.clone();
     let task_memory = Arc::new(AgentTaskMemory::new(home_dir.clone()));
     let message_notify = runtime.inbox_notify();
     let message_store = Arc::new(AgentMessageStore::with_notify(
@@ -174,6 +179,7 @@ pub fn build_engine_deps(
     ));
     let project_requests = Arc::new(crate::project_requests::ProjectRequests {
         pool: pool.clone(),
+        pinned_instructions_max_chars: config.pinned_instructions_max_chars,
         team: project_team.clone(),
         runtime,
         conversation: conversation.clone(),
@@ -184,6 +190,7 @@ pub fn build_engine_deps(
         model_selection: config.model_selection,
         agents: agent_manager.clone(),
         safety: safety.clone(),
+        jev: jev.clone(),
     });
 
     // Clone all variables needed inside Arc::new_cyclic closures before they
@@ -203,6 +210,7 @@ pub fn build_engine_deps(
         jev.clone(),
     ));
     let tool_timeout = config.tool_timeout_secs;
+    let declined_question_hours = config.declined_question_hours;
 
     // First Arc::new_cyclic builds the ToolRegistry. DelegateToAgentTool is
     // NOT registered here because it also needs Weak<SessionToolContext>, which
@@ -281,7 +289,27 @@ pub fn build_engine_deps(
             (*pool_c).clone(),
             home_c.clone(),
         ))));
-        r.register(MemorySearchTool::new(memory_c.clone(), jev_c));
+        r.register(
+            crate::tools::ask_main::AskMainTool::new(
+                pool_c.clone(),
+                jev_c.clone(),
+                system_broker_c.clone(),
+            )
+            .declined_for(declined_question_hours),
+        );
+        r.register(StudioTool::new(crate::studios::StudioStore::new(
+            (*pool_c).clone(),
+            home_c.clone(),
+        )));
+        r.register(StudioActionTool::new(
+            crate::studios::StudioStore::new((*pool_c).clone(), home_c.clone()),
+            studio_actions_c,
+        ));
+        r.register(MemorySearchTool::new(
+            memory_c.clone(),
+            crate::observations::ObservationStore::new(pool_c.clone()),
+            jev_c,
+        ));
         r.register(MemoryWriteTool::new(memory_c, graph_c.clone()));
         r.register(WorkflowTool::new(system_broker_c.clone()));
         r.register(TaskTool::new(system_broker_c.clone()));
@@ -403,5 +431,6 @@ pub fn build_engine_deps(
         turn_ctx: turn_out.expect("session context built"),
         project_team,
         project_requests,
+        studio_actions,
     })
 }

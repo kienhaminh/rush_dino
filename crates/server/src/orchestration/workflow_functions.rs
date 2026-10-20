@@ -1,4 +1,6 @@
-//! Built-in, repeatable Workflow functions. These functions never launch a process or write documents.
+//! Built-in Workflow functions. `json.identity` and the `library.*` functions are repeatable and
+//! never launch a process or write documents; the `environment.*` functions in
+//! `workflow_environment_functions` create, probe and release runnable environments.
 use std::path::{Component, Path};
 
 use rushdino_common::{
@@ -14,10 +16,12 @@ const MAX_DOCUMENT_BYTES: u64 = 32_768;
 pub(super) fn validate(graph: &WorkflowGraph) -> Result<()> {
     for node in &graph.nodes {
         if node.capability == WorkflowGraphCapability::Function
-            && !matches!(
-                node.function.as_deref(),
-                Some("json.identity" | "library.read" | "library.search")
-            )
+            && !node.function.as_deref().is_some_and(|function| {
+                matches!(
+                    function,
+                    "json.identity" | "library.read" | "library.search"
+                ) || super::workflow_environment_functions::is_environment_function(function)
+            })
         {
             return Err(AppError::Validation("function_unknown".into()));
         }

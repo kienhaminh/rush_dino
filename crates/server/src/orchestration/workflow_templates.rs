@@ -1,16 +1,8 @@
 //! Immutable, scoped Workflow templates and independent template Runs.
 
-use super::{
-    workflow_store::graph::{GraphAction, GraphCommand},
-    OrchestrationService,
-};
+use super::OrchestrationService;
 use rushdino_agent::WorkflowToolContext;
-use rushdino_common::{
-    orchestration::{
-        command_digest, validate_workflow_graph, validate_workflow_template, WorkflowGraph,
-    },
-    AppError, Result,
-};
+use rushdino_common::{AppError, Result};
 use serde_json::{json, Value};
 use sqlx::Row;
 
@@ -19,10 +11,7 @@ use sqlx::Row;
 pub(crate) enum WorkflowTemplateScope {
     Operator,
     Conversation(String),
-    Project {
-        project_id: String,
-        agent_id: String,
-    },
+    Project { project_id: String },
 }
 
 impl WorkflowTemplateScope {
@@ -30,26 +19,18 @@ impl WorkflowTemplateScope {
         match self {
             Self::Operator => ("operator", owner.to_owned()),
             Self::Conversation(conversation) => ("conversation", conversation.clone()),
-            Self::Project { project_id, .. } => ("project", project_id.clone()),
-        }
-    }
-
-    fn project(&self) -> Option<(&str, &str)> {
-        match self {
-            Self::Project {
-                project_id,
-                agent_id,
-            } => Some((project_id, agent_id)),
-            _ => None,
+            Self::Project { project_id } => ("project", project_id.clone()),
         }
     }
 }
+
+const TEMPLATES_RETIRED: &str = "Workflow templates ran schemaVersion 3 graphs, which are retired (ADR 0036). Use a fixed script Workflow process instead; saved templates stay readable.";
 
 impl OrchestrationService {
     /// Dispatches template actions after `graph_tool` has resolved caller scope.
     pub(crate) async fn workflow_template_tool(
         &self,
-        context: WorkflowToolContext,
+        _context: WorkflowToolContext,
         scope: WorkflowTemplateScope,
         args: Value,
     ) -> Result<Value> {
@@ -60,213 +41,14 @@ impl OrchestrationService {
             .ok_or_else(|| AppError::Validation("action required".into()))?;
         validate_template_arguments(&args, action)?;
         match action {
-            "template_save" => self.save_template(&owner, &scope, &context, &args).await,
+            // Templates hold schemaVersion 3 graphs, which no longer run (ADR 0036).
+            "template_save" | "template_run" => Err(AppError::Validation(TEMPLATES_RETIRED.into())),
             "template_list" => self.list_templates(&owner, &scope, &args).await,
             "template_get" => self.get_template(&owner, &scope, &args).await,
-            "template_run" => self.run_template(&owner, &scope, &context, &args).await,
             _ => Err(AppError::Validation(format!(
                 "unsupported workflow template action: {action}"
             ))),
         }
-    }
-
-    async fn save_template(
-        &self,
-        owner: &str,
-        scope: &WorkflowTemplateScope,
-        context: &WorkflowToolContext,
-        args: &Value,
-    ) -> Result<Value> {
-        let name = required_string(args, "name")?.trim();
-        if name.len() > 128 || name.chars().any(char::is_control) {
-            return Err(AppError::Validation("template name is invalid".into()));
-        }
-        let expected = args
-            .get("expectedVersion")
-            .and_then(Value::as_u64)
-            .filter(|version| *version <= i64::MAX as u64)
-            .ok_or_else(|| AppError::Validation("expectedVersion is required".into()))?;
-        let mut graph: WorkflowGraph = serde_json::from_value(
-            args.get("graph")
-                .cloned()
-                .ok_or_else(|| AppError::Validation("graph is required".into()))?,
-        )
-        .map_err(|error| AppError::Validation(format!("invalid template graph: {error}")))?;
-        if graph.schema_version != 3 {
-            return Err(AppError::Validation(
-                "Workflow templates require graph schema version 3".into(),
-            ));
-        }
-        let input_schema = args
-            .get("inputSchema")
-            .filter(|value| value.is_object())
-            .cloned()
-            .ok_or_else(|| AppError::Validation("inputSchema is required".into()))?;
-        if graph
-            .input_schema
-            .as_ref()
-            .is_some_and(|embedded| embedded != &input_schema)
-        {
-            return Err(AppError::Validation(
-                "graph.inputSchema must match inputSchema".into(),
-            ));
-        }
-        graph.input_schema = Some(input_schema.clone());
-        validate_workflow_template(&graph).map_err(|diagnostics| {
-            AppError::Validation(format_diagnostics("invalid_workflow_template", diagnostics))
-        })?;
-        super::workflow_functions::validate(&graph)?;
-
-        let graph_json = serde_json::to_string(&graph)
-            .map_err(|error| AppError::Validation(format!("invalid template graph: {error}")))?;
-        let input_schema_json = serde_json::to_string(&input_schema)
-            .map_err(|error| AppError::Validation(format!("invalid inputSchema: {error}")))?;
-        let digest = command_digest("workflow_template_v1", &(&graph, &input_schema))
-            .map_err(|error| AppError::Validation(format!("invalid template digest: {error}")))?;
-        let (scope_kind, scope_id) = scope.key(owner);
-        let payload_digest = command_digest("workflow_template_save_v1", args)
-            .map_err(|error| AppError::Validation(format!("invalid save identity: {error}")))?;
-        let now = chrono::Utc::now().to_rfc3339();
-        let mut tx = self.store.pool().begin_with("BEGIN IMMEDIATE").await?;
-        if let Some(row) = sqlx::query(
-            "SELECT payload_digest,response_json FROM workflow_template_call_receipts \
-             WHERE owner_id=? AND scope_kind=? AND scope_id=? AND run_id=? AND tool_call_id=? \
-               AND operation='template_save'",
-        )
-        .bind(owner)
-        .bind(scope_kind)
-        .bind(&scope_id)
-        .bind(&context.run_id)
-        .bind(&context.tool_call_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        {
-            if row.get::<String, _>("payload_digest") != payload_digest {
-                return Err(AppError::Conflict(
-                    "workflow template command identity was reused with different content".into(),
-                ));
-            }
-            let response = serde_json::from_str(&row.get::<String, _>("response_json"))
-                .map_err(|_| AppError::Validation("stored template receipt is corrupt".into()))?;
-            tx.commit().await?;
-            return Ok(response);
-        }
-        let existing = sqlx::query(
-            "SELECT template_id,current_version FROM workflow_templates \
-             WHERE owner_id=? AND scope_kind=? AND scope_id=? AND name=? COLLATE NOCASE",
-        )
-        .bind(owner)
-        .bind(scope_kind)
-        .bind(&scope_id)
-        .bind(name)
-        .fetch_optional(&mut *tx)
-        .await?;
-
-        let (template_id, version) = if let Some(row) = existing {
-            let template_id: String = row.get("template_id");
-            let current: i64 = row.get("current_version");
-            if expected != current as u64 {
-                return Err(AppError::Conflict(
-                    "workflow template version conflict".into(),
-                ));
-            }
-            let next = current.checked_add(1).ok_or_else(|| {
-                AppError::Conflict("workflow template version limit reached".into())
-            })?;
-            sqlx::query(
-                "INSERT INTO workflow_template_versions \
-                 (template_id,owner_id,version,graph_json,input_schema_json,graph_digest,created_at) \
-                 VALUES (?,?,?,?,?,?,?)",
-            )
-            .bind(&template_id)
-            .bind(owner)
-            .bind(next)
-            .bind(&graph_json)
-            .bind(&input_schema_json)
-            .bind(&digest)
-            .bind(&now)
-            .execute(&mut *tx)
-            .await?;
-            let changed = sqlx::query(
-                "UPDATE workflow_templates SET current_version=?,updated_at=? \
-                 WHERE owner_id=? AND template_id=? AND current_version=?",
-            )
-            .bind(next)
-            .bind(&now)
-            .bind(owner)
-            .bind(&template_id)
-            .bind(current)
-            .execute(&mut *tx)
-            .await?
-            .rows_affected();
-            if changed != 1 {
-                return Err(AppError::Conflict(
-                    "workflow template version conflict".into(),
-                ));
-            }
-            (template_id, next)
-        } else {
-            if expected != 0 {
-                return Err(AppError::Conflict(
-                    "workflow template version conflict".into(),
-                ));
-            }
-            let template_id = format!("wftpl_{}", uuid::Uuid::new_v4().simple());
-            sqlx::query(
-                "INSERT INTO workflow_templates \
-                 (template_id,owner_id,scope_kind,scope_id,name,current_version,created_at,updated_at) \
-                 VALUES (?,?,?,?,?,1,?,?)",
-            )
-            .bind(&template_id)
-            .bind(owner)
-            .bind(scope_kind)
-            .bind(&scope_id)
-            .bind(name)
-            .bind(&now)
-            .bind(&now)
-            .execute(&mut *tx)
-            .await?;
-            sqlx::query(
-                "INSERT INTO workflow_template_versions \
-                 (template_id,owner_id,version,graph_json,input_schema_json,graph_digest,created_at) \
-                 VALUES (?,?,1,?,?,?,?)",
-            )
-            .bind(&template_id)
-            .bind(owner)
-            .bind(&graph_json)
-            .bind(&input_schema_json)
-            .bind(&digest)
-            .bind(&now)
-            .execute(&mut *tx)
-            .await?;
-            (template_id, 1)
-        };
-        let response = json!({
-            "templateId": template_id,
-            "name": name,
-            "version": version,
-            "graphDigest": digest,
-            "createdAt": now,
-        });
-        sqlx::query(
-            "INSERT INTO workflow_template_call_receipts \
-             (owner_id,scope_kind,scope_id,run_id,tool_call_id,operation,payload_digest,response_json,created_at) \
-             VALUES (?,?,?,?,?,'template_save',?,?,?)",
-        )
-        .bind(owner)
-        .bind(scope_kind)
-        .bind(&scope_id)
-        .bind(&context.run_id)
-        .bind(&context.tool_call_id)
-        .bind(&payload_digest)
-        .bind(serde_json::to_string(&response).map_err(|error| {
-            AppError::Validation(format!("could not encode template response: {error}"))
-        })?)
-        .bind(&now)
-        .execute(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        Ok(response)
     }
 
     async fn list_templates(
@@ -326,273 +108,6 @@ impl OrchestrationService {
         self.read_template(owner, scope, template_id, version).await
     }
 
-    async fn run_template(
-        &self,
-        owner: &str,
-        scope: &WorkflowTemplateScope,
-        context: &WorkflowToolContext,
-        args: &Value,
-    ) -> Result<Value> {
-        let requested_template = required_string(args, "templateId")?.to_owned();
-        let requested_version = args["version"].as_u64().unwrap_or_default();
-        let (scope_kind, scope_id) = scope.key(owner);
-        let run_digest = command_digest(
-            "workflow_template_run_identity_v1",
-            &(
-                owner,
-                scope_kind,
-                &scope_id,
-                &context.run_id,
-                &context.tool_call_id,
-            ),
-        )
-        .map_err(|error| AppError::Validation(format!("invalid template run identity: {error}")))?;
-        let request_digest = command_digest(
-            "workflow_template_run_request_v1",
-            &(&requested_template, requested_version, args.get("input")),
-        )
-        .map_err(|error| AppError::Validation(format!("invalid template run request: {error}")))?;
-        let work = format!(
-            "work_{}",
-            uuid::Uuid::from_bytes(
-                hex::decode(&run_digest[..32])
-                    .map_err(|error| AppError::Validation(format!(
-                        "invalid run identity: {error}"
-                    )))?
-                    .try_into()
-                    .map_err(|_| AppError::Validation("invalid run identity".into()))?,
-            )
-        );
-
-        let binding = sqlx::query(
-            "SELECT work_id,template_id,template_version,request_digest \
-             FROM workflow_template_run_bindings \
-             WHERE owner_id=? AND scope_kind=? AND scope_id=? AND run_id=? AND tool_call_id=?",
-        )
-        .bind(owner)
-        .bind(scope_kind)
-        .bind(&scope_id)
-        .bind(&context.run_id)
-        .bind(&context.tool_call_id)
-        .fetch_optional(self.store.pool())
-        .await?;
-        let (template_id, version, work) = if let Some(row) = binding {
-            let template_id: String = row.get("template_id");
-            let version: i64 = row.get("template_version");
-            let bound_work: String = row.get("work_id");
-            let bound_digest: String = row.get("request_digest");
-            if template_id != requested_template
-                || version != requested_version as i64
-                || bound_digest != request_digest
-                || bound_work != work
-            {
-                return Err(AppError::Conflict(
-                    "workflow template run identity was reused with different content".into(),
-                ));
-            }
-            (template_id, version, bound_work)
-        } else {
-            match self.store.graph_get(owner, &work).await {
-                Ok(_) => {
-                    return Err(AppError::Conflict(
-                        "Workflow run exists without its template binding".into(),
-                    ));
-                }
-                Err(super::workflow_store::StoreError::NotFound) => {}
-                Err(error) => return Err(graph_store_error(error)),
-            }
-            (
-                requested_template.clone(),
-                i64::try_from(requested_version)
-                    .map_err(|_| AppError::Validation("version is too large".into()))?,
-                work,
-            )
-        };
-
-        // A durable binding makes retries independent of the mutable current
-        // version and rejects a reused call identity with different arguments.
-        match self.store.graph_get(owner, &work).await {
-            Ok(existing) => {
-                self.link_project_run(scope, &work).await?;
-                if existing["state"] == "queued"
-                    && existing["reason"] == "draft"
-                    && existing["workflowVersion"] == 1
-                {
-                    let started = self
-                        .execute_graph_command(
-                            &work,
-                            &GraphCommand {
-                                action: GraphAction::Start,
-                                command_id: format!("template-run-{run_digest}-start"),
-                                expected_version: 1,
-                                graph: None,
-                                reason: None,
-                            },
-                            None,
-                            None,
-                        )
-                        .await?;
-                    return Ok(template_run_result(
-                        &template_id,
-                        version as u64,
-                        &work,
-                        started,
-                    ));
-                }
-                return Ok(template_run_result(
-                    &template_id,
-                    version as u64,
-                    &work,
-                    existing,
-                ));
-            }
-            Err(super::workflow_store::StoreError::NotFound) => {}
-            Err(error) => return Err(graph_store_error(error)),
-        }
-
-        let template = self
-            .read_template(owner, scope, &template_id, Some(version))
-            .await?;
-        let mut graph: WorkflowGraph =
-            serde_json::from_value(template["graph"].clone()).map_err(|_| {
-                AppError::Validation("stored Workflow template graph is corrupt".into())
-            })?;
-        graph.input_schema = Some(template["inputSchema"].clone());
-        graph.input = args
-            .get("input")
-            .cloned()
-            .unwrap_or_else(|| graph.input.clone());
-        validate_workflow_graph(&graph).map_err(|diagnostics| {
-            AppError::Validation(format_diagnostics("invalid_workflow_input", diagnostics))
-        })?;
-        super::workflow_functions::validate(&graph)?;
-
-        let conversation = context.conversation_id.as_str();
-        match scope {
-            WorkflowTemplateScope::Project { project_id, .. } => {
-                super::workflow_specs::admit_for_project(&self.specs(), project_id, &graph).await?;
-            }
-            WorkflowTemplateScope::Operator | WorkflowTemplateScope::Conversation(_) => {
-                super::workflow_specs::admit(
-                    self.store.pool(),
-                    &self.specs(),
-                    conversation,
-                    &graph,
-                )
-                .await?;
-            }
-        }
-        self.bind_template_run(
-            owner,
-            scope_kind,
-            &scope_id,
-            context,
-            &work,
-            &template_id,
-            version,
-            &request_digest,
-        )
-        .await?;
-
-        let created = self
-            .execute_graph_command(
-                &work,
-                &GraphCommand {
-                    action: GraphAction::Create,
-                    command_id: format!("template-run-{run_digest}-create"),
-                    expected_version: 0,
-                    graph: Some(graph),
-                    reason: None,
-                },
-                Some(conversation),
-                Some(&context.run_id),
-            )
-            .await?;
-        self.link_project_run(scope, &work).await?;
-        let workflow_version = created["workflowVersion"]
-            .as_u64()
-            .ok_or_else(|| AppError::Validation("missing workflow version".into()))?;
-        let started = self
-            .execute_graph_command(
-                &work,
-                &GraphCommand {
-                    action: GraphAction::Start,
-                    command_id: format!("template-run-{run_digest}-start"),
-                    expected_version: workflow_version,
-                    graph: None,
-                    reason: None,
-                },
-                None,
-                None,
-            )
-            .await?;
-        Ok(template_run_result(
-            &template_id,
-            version as u64,
-            &work,
-            started,
-        ))
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    async fn bind_template_run(
-        &self,
-        owner: &str,
-        scope_kind: &str,
-        scope_id: &str,
-        context: &WorkflowToolContext,
-        work: &str,
-        template_id: &str,
-        version: i64,
-        request_digest: &str,
-    ) -> Result<()> {
-        let mut tx = self.store.pool().begin_with("BEGIN IMMEDIATE").await?;
-        if let Some(row) = sqlx::query(
-            "SELECT work_id,template_id,template_version,request_digest \
-             FROM workflow_template_run_bindings \
-             WHERE owner_id=? AND scope_kind=? AND scope_id=? AND run_id=? AND tool_call_id=?",
-        )
-        .bind(owner)
-        .bind(scope_kind)
-        .bind(scope_id)
-        .bind(&context.run_id)
-        .bind(&context.tool_call_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        {
-            if row.get::<String, _>("work_id") != work
-                || row.get::<String, _>("template_id") != template_id
-                || row.get::<i64, _>("template_version") != version
-                || row.get::<String, _>("request_digest") != request_digest
-            {
-                return Err(AppError::Conflict(
-                    "workflow template run identity was reused with different content".into(),
-                ));
-            }
-            tx.commit().await?;
-            return Ok(());
-        }
-        sqlx::query(
-            "INSERT INTO workflow_template_run_bindings \
-             (owner_id,scope_kind,scope_id,run_id,tool_call_id,work_id,template_id,template_version,request_digest,created_at) \
-             VALUES (?,?,?,?,?,?,?,?,?,?)",
-        )
-        .bind(owner)
-        .bind(scope_kind)
-        .bind(scope_id)
-        .bind(&context.run_id)
-        .bind(&context.tool_call_id)
-        .bind(work)
-        .bind(template_id)
-        .bind(version)
-        .bind(request_digest)
-        .bind(chrono::Utc::now().to_rfc3339())
-        .execute(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        Ok(())
-    }
-
     async fn read_template(
         &self,
         owner: &str,
@@ -637,14 +152,6 @@ impl OrchestrationService {
             "updatedAt": row.get::<String, _>("updated_at"),
             "versionCreatedAt": row.get::<String, _>("version_created_at"),
         }))
-    }
-
-    async fn link_project_run(&self, scope: &WorkflowTemplateScope, work: &str) -> Result<()> {
-        if let Some((project_id, agent_id)) = scope.project() {
-            self.record_project_work(work, project_id, Some(agent_id))
-                .await?;
-        }
-        Ok(())
     }
 }
 
@@ -732,34 +239,4 @@ fn validate_template_arguments(args: &Value, action: &str) -> Result<()> {
         _ => unreachable!(),
     }
     Ok(())
-}
-
-fn format_diagnostics(
-    prefix: &str,
-    diagnostics: Vec<rushdino_common::orchestration::WorkflowGraphDiagnostic>,
-) -> String {
-    let listed = diagnostics
-        .iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>();
-    format!("{prefix}: {}", listed.join("; "))
-}
-
-fn graph_store_error(error: super::workflow_store::StoreError) -> AppError {
-    match error {
-        super::workflow_store::StoreError::NotFound => {
-            AppError::NotFound("workflow not found".into())
-        }
-        super::workflow_store::StoreError::Unavailable(error) => AppError::Db(Box::new(error)),
-        other => AppError::Validation(other.to_string()),
-    }
-}
-
-fn template_run_result(template_id: &str, version: u64, work: &str, workflow: Value) -> Value {
-    json!({
-        "templateId": template_id,
-        "templateVersion": version,
-        "workflowId": work,
-        "workflow": workflow,
-    })
 }

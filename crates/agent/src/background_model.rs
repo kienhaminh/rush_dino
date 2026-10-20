@@ -42,19 +42,29 @@ pub struct BackgroundChoice {
     pub effort: Option<ThinkingLevel>,
 }
 
+impl BackgroundProvider {
+    pub fn trace_identity(&self) -> crate::tracing::ModelIdentity {
+        trace_identity(&self.provider, &self.provider_name, self.provider.model())
+    }
+}
+
 impl BackgroundChoice {
     pub fn trace_identity(&self) -> crate::tracing::ModelIdentity {
-        use rushdino_common::config::AuthMethod;
-        crate::tracing::ModelIdentity {
-            provider: self.provider_name.clone(),
-            model: self.model.clone(),
-            auth_method: match self.provider.kind_and_auth().1 {
-                AuthMethod::ApiKey => "apikey",
-                AuthMethod::OAuth => "oauth",
-                AuthMethod::None => "none",
-            }
-            .to_owned(),
+        trace_identity(&self.provider, &self.provider_name, &self.model)
+    }
+}
+
+fn trace_identity(provider: &Provider, name: &str, model: &str) -> crate::tracing::ModelIdentity {
+    use rushdino_common::config::AuthMethod;
+    crate::tracing::ModelIdentity {
+        provider: name.to_owned(),
+        model: model.to_owned(),
+        auth_method: match provider.kind_and_auth().1 {
+            AuthMethod::ApiKey => "apikey",
+            AuthMethod::OAuth => "oauth",
+            AuthMethod::None => "none",
         }
+        .to_owned(),
     }
 }
 
@@ -99,6 +109,17 @@ impl BackgroundModels {
         (self.fallback.clone(), self.fallback_name.clone())
     }
 
+    /// The background provider's own model, without Jev routing.
+    pub(crate) async fn runtime(&self) -> BackgroundChoice {
+        let (provider, provider_name) = self.provider().await;
+        BackgroundChoice {
+            model: provider.model().to_owned(),
+            provider,
+            provider_name,
+            effort: None,
+        }
+    }
+
     pub(crate) async fn choose(
         &self,
         input: &str,
@@ -122,7 +143,10 @@ impl BackgroundModels {
             None
         };
         let (model, effort) = match routed {
-            Some((tier, effort)) => (provider.resolve_tier(tier).model, Some(effort)),
+            Some((tier, effort)) => {
+                let tier = provider.cap_tier(tier, provider.model());
+                (provider.resolve_tier(tier).model, Some(effort))
+            }
             None => (provider.model().to_owned(), None),
         };
         BackgroundChoice {

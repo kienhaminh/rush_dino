@@ -91,22 +91,6 @@ impl ProjectTeam {
         Ok(row.map(member_from_row))
     }
 
-    pub async fn owner_of(&self, agent_id: &str) -> Result<Option<ProjectMember>> {
-        let rows = sqlx::query(
-            "SELECT project_id, agent_id, session_id, role, manager_agent_id \
-             FROM project_team_members WHERE agent_id = ? ORDER BY project_id LIMIT 2",
-        )
-        .bind(agent_id)
-        .fetch_all(self.pool.as_ref())
-        .await?;
-        if rows.len() > 1 {
-            return Err(AppError::Validation(format!(
-                "agent {agent_id} belongs to more than one Project; supply Project scope"
-            )));
-        }
-        Ok(rows.into_iter().next().map(member_from_row))
-    }
-
     pub async fn owners_of(&self, agent_id: &str) -> Result<Vec<ProjectMember>> {
         let rows = sqlx::query(
             "SELECT project_id, agent_id, session_id, role, manager_agent_id \
@@ -352,17 +336,6 @@ impl ProjectTeam {
         .await?;
         tx.commit().await?;
         Ok(member_from_row(member))
-    }
-
-    pub async fn remove_specialist(&self, project_id: &str, agent_id: &str) -> Result<()> {
-        sqlx::query(
-            "DELETE FROM project_team_members WHERE project_id = ? AND agent_id = ? AND role = 'specialist'",
-        )
-        .bind(project_id)
-        .bind(agent_id)
-        .execute(self.pool.as_ref())
-        .await?;
-        Ok(())
     }
 }
 

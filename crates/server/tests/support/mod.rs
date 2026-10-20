@@ -2,6 +2,10 @@
 use rushdino_common::{config::ProviderProfile, db, init, AppConfig, CredentialsConfig};
 use std::{path::Path, sync::Arc};
 
+pub mod dreaming;
+pub mod fake_cli;
+pub mod legacy_pm;
+pub mod mock_provider;
 pub mod project_evidence;
 pub mod server;
 pub mod shell_run;
@@ -25,6 +29,18 @@ where
         value = probe().await;
     }
     value
+}
+
+/// The text of a provider request message: its string content or its text parts joined.
+pub fn text_of(message: &serde_json::Value) -> String {
+    match &message["content"] {
+        serde_json::Value::String(text) => text.clone(),
+        serde_json::Value::Array(parts) => parts
+            .iter()
+            .filter_map(|part| part["text"].as_str())
+            .collect(),
+        _ => String::new(),
+    }
 }
 
 pub fn is_runtime_context(message: &serde_json::Value) -> bool {

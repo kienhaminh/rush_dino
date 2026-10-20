@@ -107,7 +107,11 @@ pub struct CodingAgentProbe {
 
 impl CodingAgentProbe {
     pub fn from_config(config: &CodingAgentsConfig) -> Self {
-        let home = dirs::home_dir().unwrap_or_default();
+        let home = config
+            .home
+            .clone()
+            .or_else(dirs::home_dir)
+            .unwrap_or_default();
         let mut search_dirs = config.bin_dirs.clone();
         if let Some(path) = std::env::var_os("PATH") {
             search_dirs.extend(std::env::split_paths(&path));
@@ -141,6 +145,16 @@ impl CodingAgentProbe {
 
     pub async fn detect(&self) -> Vec<CodingAgentStatus> {
         futures::future::join_all(AGENTS.iter().map(|spec| self.detect_one(spec))).await
+    }
+
+    /// Ids of the agents that are installed and signed in, which a session can start.
+    pub async fn connected(&self) -> Vec<String> {
+        self.detect()
+            .await
+            .into_iter()
+            .filter(|agent| agent.status == CodingAgentState::Connected)
+            .map(|agent| agent.id.to_owned())
+            .collect()
     }
 
     async fn detect_one(&self, spec: &AgentSpec) -> CodingAgentStatus {

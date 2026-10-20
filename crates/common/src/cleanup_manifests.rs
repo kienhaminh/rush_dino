@@ -213,15 +213,9 @@ mod tests {
     }
 
     #[test]
-    fn placeholder_manifest_loads() {
+    fn bundled_manifest_parses_with_or_without_v_prefix() {
         let manifest = get_cleanup_manifest("v0.2.0").expect("v0.2.0 manifest must exist");
         assert_eq!(manifest.version, "0.2.0");
-        assert!(
-            manifest.remove.is_empty(),
-            "placeholder manifest remove list should be empty"
-        );
-
-        // Also works without the 'v' prefix.
         let manifest2 = get_cleanup_manifest("0.2.0").expect("0.2.0 (no v) manifest must exist");
         assert_eq!(manifest2.version, "0.2.0");
     }

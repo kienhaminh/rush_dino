@@ -44,20 +44,42 @@ pub struct AgentModel {
     pub reason: String,
 }
 
+/// The caller is the profile's default model: an agent's model never ranks above it.
 pub fn resolve_agent_model(template: &AgentTemplate, provider: &Provider) -> AgentModel {
+    let ceiling = provider.model();
     if let Some(pinned) = template.model.as_deref().filter(|m| !m.trim().is_empty()) {
+        let pinned = pinned.trim();
+        if let Some(tier) = provider.tier_of(pinned) {
+            let capped = provider.cap_tier(tier, ceiling);
+            if capped < tier {
+                return AgentModel {
+                    model: provider.resolve_tier(capped).model,
+                    source: "tier",
+                    reason: format!(
+                        "{pinned} ranks above the caller's {ceiling}, so the {} tier",
+                        capped.as_str()
+                    ),
+                };
+            }
+        }
         return AgentModel {
-            model: pinned.trim().to_owned(),
+            model: pinned.to_owned(),
             source: "pinned",
             reason: "pinned by name".to_owned(),
         };
     }
     if let Some(tier) = template.model_tier.as_deref().and_then(ModelTier::parse) {
-        let resolved = provider.resolve_tier(tier);
+        let capped = provider.cap_tier(tier, ceiling);
+        let resolved = provider.resolve_tier(capped);
+        let reason = if capped < tier {
+            format!("{} capped at the caller's {ceiling}", tier.as_str())
+        } else {
+            resolved.reason
+        };
         return AgentModel {
             model: resolved.model,
             source: "tier",
-            reason: resolved.reason,
+            reason,
         };
     }
     AgentModel {

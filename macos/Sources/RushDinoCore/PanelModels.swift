@@ -70,6 +70,16 @@ public struct PanelDocument: Codable, Hashable, Sendable {
         try container.encode(actions, forKey: .actions)
     }
 
+    /// The agent's text without the server snapshot the message tool appends to it.
+    public func explanation(in text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !fallbackText.isEmpty else { return trimmed }
+        if trimmed == fallbackText.trimmingCharacters(in: .whitespacesAndNewlines) { return "" }
+        let suffix = "\n\n" + fallbackText
+        let body = text.hasSuffix(suffix) ? String(text.dropLast(suffix.count)) : text
+        return body.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     public var supportsNativeRenderer: Bool {
         guard version == 1, libraryId == "rushdino", libraryVersion == "1",
               !panelId.isEmpty, !fallbackText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,

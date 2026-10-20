@@ -13,7 +13,7 @@ use crate::{
 pub struct ProjectTool(pub Arc<ProjectRequests>);
 
 const PROJECT_ACTIONS: [&str; 5] = ["list", "search", "dispatch", "remove", "remove_folder"];
-const DESCRIPTION: &str = "Find Projects with search (query matches name, description, or ID) or list. Dispatch a durable Project request coordinated by Main using existing teammates selected by role; results return to the originating conversation. remove unlinks a Project and remove_folder unlinks one of its folders (folder_id from the Project's folders) from the workspace; their files stay on disk. Confirm the Project or folder with the user first.";
+const DESCRIPTION: &str = "Find Projects with search (query matches name, description, or ID) or list. Dispatch a durable Project request coordinated by Main using existing teammates selected by role; results return to the originating conversation. remove unlinks a Project and remove_folder unlinks one of its folders (folder_id from the Project's folders) from the workspace; their files stay on disk. Confirm the Project or folder with the user first. To link a folder, use the `command` tool's project.folder.link.";
 
 /// Projects matching `query` (lowercase), each with the folders that
 /// remove_folder can unlink.

@@ -164,7 +164,7 @@ struct EpochRetentionSettingsView: View {
                 }
             }
 
-            Text("Cleanup runs daily. The current conversation, Workflows, tasks, and Experiments are protected. Traces and Learning entries that reference an Epoch protect it too, so linked Epochs can remain older than this limit. Saving changes future cleanup; it does not delete anything immediately.")
+            Text("Cleanup runs daily. The current conversation, Workflows, tasks, and Experiments are protected. Traces and Issues that reference an Epoch protect it too, so linked Epochs can remain older than this limit. Saving changes future cleanup; it does not delete anything immediately.")
                 .font(.system(size: Theme.micro))
                 .foregroundStyle(Theme.textMuted)
                 .fixedSize(horizontal: false, vertical: true)

@@ -374,6 +374,11 @@ class BrowserLlm(fixture.MockUpstreamHandler):
                 ]
             })}}]}
             finish = 'tool_calls'
+        elif 'web-smoke-studio-action' in content and not answered:
+            delta = {'tool_calls': [{'index': 0, 'id': 'smoke-studio-action', 'type': 'function', 'function': {'name': 'studio_action', 'arguments': json.dumps({
+                'action': 'call', 'name': 'addNote', 'input': {'text': 'from the smoke agent'}
+            })}}]}
+            finish = 'tool_calls'
         elif 'web-smoke-selected-skill' in content:
             context = json.dumps(messages, ensure_ascii=False)
             version = 'v2' if 'skill-evidence-version-two-931' in context else 'v1' if 'skill-evidence-version-one-824' in context else 'missing'
@@ -514,6 +519,8 @@ def main():
                     browser_args.append('--metrics')
                 if '--skills' in sys.argv:
                     browser_args.append('--skills')
+                if '--studios' in sys.argv:
+                    browser_args.append('--studios')
                 result = subprocess.run(browser_args, cwd=ROOT / 'web', env=env)
                 if result.returncode:
                     raise RuntimeError('Browser smoke failed; see ' + str(evidence))

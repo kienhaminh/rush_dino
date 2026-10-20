@@ -38,11 +38,22 @@ impl rushdino_agent::background_model::BackgroundProviderSource for FixedProvide
 }
 
 fn graph(objective: &str) -> WorkflowGraph {
+    let criteria = ["Summarize the supplied notes"];
     serde_json::from_value(json!({
-        "schemaVersion":2, "objective":objective, "criteria":["Summarize the supplied notes"],
-        "maxConcurrency":1, "nodes":[{
-            "id":"summary", "capability":"agent", "instructions":"Summarize the supplied notes.",
-            "dependsOn":[], "inputs":[], "outputs":["summary"], "timeoutSeconds":60, "maxAttempts":1
+        "schemaVersion": 4, "objective": objective, "criteria": criteria,
+        "validator": {"source": "return await validateWorkflow();", "criteria": criteria},
+        "maxConcurrency": 1, "nodes": [{
+            "id": "summary", "capability": "script",
+            "script": {"source": "return {summary: 'notes'};"},
+            "validator": {"source": "return await validateNode();", "criteria": ["The summary is typed."]},
+            "instructions": "Summarize the supplied notes.",
+            "dependsOn": [], "inputs": [], "outputs": [],
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
+            "outputSchema": {
+                "type": "object", "properties": {"summary": {"type": "string"}},
+                "required": ["summary"], "additionalProperties": false
+            },
+            "arguments": {}, "timeoutSeconds": 60, "maxAttempts": 1
         }]
     }))
     .unwrap()

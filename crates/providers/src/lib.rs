@@ -22,6 +22,9 @@ pub fn estimate_tokens(text: &str) -> usize {
     (text.chars().count() / 4).max(1)
 }
 
+/// Vercel AI Gateway's OpenAI-compatible endpoint.
+pub const VERCEL_BASE_URL: &str = "https://ai-gateway.vercel.sh/v1";
+
 /// Backward-compat alias — other crates import `rushdino_providers::Provider`.
 pub type Provider = ProviderService;
 
@@ -32,6 +35,7 @@ pub enum ProviderService {
     OpenRouter(CompletionsProvider),
     Anthropic(AnthropicProvider),
     OpenCode(OpenCodeProvider),
+    Vercel(CompletionsProvider),
 }
 
 impl ProviderService {
@@ -83,6 +87,22 @@ impl ProviderService {
                     Some("openrouter".to_owned()),
                 )))
             }
+            ProviderConfig::Vercel {
+                model,
+                api_key,
+                base_url,
+            } => Ok(Self::Vercel(CompletionsProvider::new(
+                base_url
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(VERCEL_BASE_URL)
+                    .trim_end_matches('/')
+                    .to_owned(),
+                model.clone(),
+                Some(api_key.clone()),
+                Some("vercel".to_owned()),
+            ))),
             ProviderConfig::Anthropic {
                 model,
                 auth,
@@ -122,7 +142,7 @@ impl ProviderService {
         let response = match self {
             Self::Ollama(p) => p.chat(request).await,
             Self::OpenAI(p) => p.chat(request).await,
-            Self::OpenRouter(p) => p.chat(request).await,
+            Self::OpenRouter(p) | Self::Vercel(p) => p.chat(request).await,
             Self::Anthropic(p) => p.chat(request).await,
             Self::OpenCode(p) => p.chat(request).await,
         }?;
@@ -147,7 +167,7 @@ impl ProviderService {
                 .await
             }
             Self::OpenAI(p) => p.stream_chat(request).await,
-            Self::OpenRouter(p) => {
+            Self::OpenRouter(p) | Self::Vercel(p) => {
                 let reasoning_effort = request
                     .thinking_level
                     .as_ref()
@@ -173,6 +193,7 @@ impl ProviderService {
             Self::Ollama(_) => "ollama",
             Self::OpenAI(_) => "openai",
             Self::OpenRouter(_) => "openrouter",
+            Self::Vercel(_) => "vercel",
             Self::Anthropic(_) => "anthropic",
             Self::OpenCode(_) => "opencode",
         }
@@ -183,7 +204,7 @@ impl ProviderService {
         match self {
             Self::Ollama(_) => false,
             Self::OpenAI(p) => p.is_codex(),
-            Self::OpenRouter(_) => false,
+            Self::OpenRouter(_) | Self::Vercel(_) => false,
             Self::Anthropic(p) => p.is_oauth(),
             Self::OpenCode(p) => p.plan() == opencode::OpenCodePlan::Go,
         }
@@ -208,6 +229,7 @@ impl ProviderService {
                 },
             ),
             Self::OpenRouter(_) => (Kind::OpenRouter, AuthMethod::ApiKey),
+            Self::Vercel(_) => (Kind::Vercel, AuthMethod::ApiKey),
             Self::Anthropic(p) => (
                 Kind::Anthropic,
                 if p.is_oauth() {
@@ -226,6 +248,18 @@ impl ProviderService {
         tier::resolve_tier(&kind, &auth, tier, self.model())
     }
 
+    /// The tier `model` stands for on this profile, if any.
+    pub fn tier_of(&self, model: &str) -> Option<ModelTier> {
+        let (kind, auth) = self.kind_and_auth();
+        tier::tier_of(&kind, &auth, model)
+    }
+
+    /// `tier`, lowered so it never stands for a costlier model than `ceiling`, the caller's model.
+    pub fn cap_tier(&self, tier: ModelTier, ceiling: &str) -> ModelTier {
+        let (kind, auth) = self.kind_and_auth();
+        tier::cap_tier(&kind, &auth, tier, ceiling)
+    }
+
     /// Whether `model` may be pinned on this profile.
     pub fn check_pinned_model(&self, model: &str) -> std::result::Result<(), String> {
         if let Self::OpenCode(p) = self {
@@ -239,7 +273,7 @@ impl ProviderService {
         match self {
             Self::Ollama(p) => &p.model,
             Self::OpenAI(p) => p.model(),
-            Self::OpenRouter(p) => &p.model,
+            Self::OpenRouter(p) | Self::Vercel(p) => &p.model,
             Self::Anthropic(p) => &p.model,
             Self::OpenCode(p) => p.model(),
         }

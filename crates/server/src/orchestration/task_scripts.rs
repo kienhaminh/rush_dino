@@ -8,7 +8,8 @@ use super::{
     OrchestrationService,
 };
 use rushdino_common::{
-    models::DESKTOP_CONVERSATION_ID,
+    commands::Catalog,
+    models::{Message, Role, DESKTOP_CONVERSATION_ID},
     orchestration::{validate_workflow_graph, WorkflowGraph},
     AppError, Result,
 };
@@ -16,7 +17,14 @@ use serde_json::{json, Value};
 use sqlx::Row;
 
 const MAX_BATCHES: i64 = 32;
-const PLANNER: &str = r#"SCRIPT_WORKFLOW_PLANNER. You are the Project Manager. Return only JSON {"processId":string|null,"graph":<schemaVersion 4 WorkflowGraph>,"reason":string}. Select an available fixed workflow without modifying its graph, or create an adaptive script batch from the task, prior validated outputs, and validator feedback. When selection is adaptive never select fixed. A v4 graph has objective,criteria,maxConcurrency,nodes,edges,validator:{source,criteria}; each node has id,capability:"script",instructions,dependsOn,arguments,inputSchema,outputSchema,script:{source},validator:{source,criteria},timeoutSeconds,maxAttempts. Every node validator and the final validator need both source and criteria. edges is required: [{from,to,mappings:[{fromPointer,toPointer}]}] with JSON Pointers; every dependsOn entry needs one edge from that node (mappings may be []), and no edge may exist without its dependsOn entry. A script's input is its node arguments overlaid by its edge mappings, and must match inputSchema. Use typed object schemas; every properties entry is itself a schema with a type, such as {"type":"string"}, never a bare type name or {}. JavaScript source has input, rd.call(command,args), rd.emit and return JSON. Command arguments: files.read {workspaceId,path}; files.write {workspaceId,path,content,createOnly?}; coding_agent.run {agent:"claude-code"|"pi",prompt,workspaceId,cwd?,timeoutSecs?} opens a coding session; exec.process executes code. workspaceId is an id from request.workspaces; cwd is a relative path inside that workspace, omitted for its root. Teammates such as Ankylo or Triceratops are not commands and cannot be called from scripts; do their work with these commands. Scripts may return continuation:{graph:<v4>,reason:string}. Validators return {passed,summary,criteria:[{criterion,passed,evidence:[{nodeId,quote}]}]} matching every supplied criterion and quoting literal nonempty substrings of inputs.outputs[nodeId] (serialized JSON strings). Node validator receives {criteria,inputs:{outputs:{nodeId:serializedCandidate}},value,input}; workflow validator receives {criteria,inputs:{outputs}}. Prior batches are namespaced batch0_nodeId. All scripts must join required children. Do not weaken the final validator. For a new adaptive workflow provide a final validator for ALL Task criteria; it runs after each batch and may reject partial progress. Failed or unvalidated executionOutcomes may guide repairs but cannot prove completion. Respect project scope and bounded execution. The final validator, not the planner, decides completion."#;
+const OVERRUN_SLACK_SECONDS: i64 = 120;
+/// Consecutive batches whose nodes failed before the phase stops for attention.
+const MAX_FAILED_BATCHES: i64 = 3;
+const NODE_ERROR_CHARS: usize = 400;
+const PLANNER: &str = r#"SCRIPT_WORKFLOW_PLANNER. You are the Project Manager. Return only JSON {"processId":string|null,"graph":<schemaVersion 4 WorkflowGraph>,"reason":string}. Select an available fixed workflow without modifying its graph, or create an adaptive script batch from the task, prior validated outputs, and validator feedback. When selection is adaptive never select fixed. A v4 graph has objective,criteria,maxConcurrency,nodes,edges,validator:{source,criteria}; each node has id,capability:"script",instructions,dependsOn,arguments,inputSchema,outputSchema,script:{source},validator:{source,criteria},timeoutSeconds,maxAttempts. Every node validator and the final validator need both source and criteria. edges is required: [{from,to,mappings:[{fromPointer,toPointer}]}] with JSON Pointers; every dependsOn entry needs one edge from that node (mappings may be []), and no edge may exist without its dependsOn entry. A script's input is its node arguments overlaid by its edge mappings, and must match inputSchema. Use typed object schemas; every properties entry is itself a schema with a type, such as {"type":"string"}, never a bare type name or {}. JavaScript source has input, rd.call(command,args), rd.emit and return JSON. Command arguments: files.read {workspaceId,path}; files.write {workspaceId,path,content,createOnly?}; coding_agent.run {agent,prompt,workspaceId,cwd?,timeoutSecs?} opens a coding session with an agent from request.codingAgents, and is unavailable when that list is empty; exec.process {workspaceId,argv:[program,...args],cwd?,timeoutMs?,mode:"oneshot"} starts a process and answers status "accepted" with executionId on the result itself; execution.wait {executionId,cursor?,timeoutMs?<=30000} returns data {state,cursor,exit,output:{stdout,stderr}} at the next change, so loop passing back data.cursor until data.state is succeeded, failed, expired, cancelled or unknown. Every rd.call returns {status,data,error}; check status before reading data. Do plain file edits, such as documents, configuration or data, in the script itself with files.read and files.write; reserve coding_agent.run for code changes that need a coding session. environment.create makes a runnable environment of the Project (worktree, branch, services, URL), coding_agent.run takes its environmentId to build there, environment.probe checks its URL and environment.release stops it after handoff. workspaceId is an id from request.workspaces; cwd is a relative path inside that workspace, omitted for its root. Teammates such as Ankylo or Triceratops are not commands and cannot be called from scripts; do their work with these commands. Scripts may return continuation:{graph:<v4>,reason:string}. Validators return {passed,summary,criteria:[{criterion,passed,evidence:[{nodeId,quote}]}]} matching every supplied criterion and quoting literal nonempty substrings of inputs.outputs[nodeId] (serialized JSON strings). Node validator receives {criteria,inputs:{outputs:{nodeId:serializedCandidate}},value,input}; workflow validator receives {criteria,inputs:{outputs}}. Prior batches are namespaced batch0_nodeId. All scripts must join required children. Do not weaken the final validator. For a new adaptive workflow provide a final validator for ALL Task criteria; it runs after each batch and may reject partial progress. Failed or unvalidated executionOutcomes may guide repairs but cannot prove completion. Respect project scope and bounded execution. The final validator, not the planner, decides completion."#;
+
+const LEGACY_PROCESS_RETIRED: &str = "This phase uses a Workflow process without a fixed or adaptive mode, which only the retired legacy planner could run. Cancel the Task and start a new one.";
+const LEGACY_PLAN_RETIRED: &str = "This Task was planned by the retired legacy planner and cannot continue. Cancel the Task and start a new one.";
 
 impl OrchestrationService {
     pub(super) async fn tick_script_task(
@@ -36,7 +44,7 @@ impl OrchestrationService {
             serde_json::from_str(&phase.get::<String, _>("catalog_snapshot_json"))
                 .map_err(encoding)?;
         if process.as_ref().is_some_and(|p| p.mode.is_none()) {
-            return Ok(false);
+            return Err(AppError::Conflict(LEGACY_PROCESS_RETIRED.into()));
         }
         if process.is_none() {
             let legacy_call: bool = sqlx::query_scalar(
@@ -47,7 +55,7 @@ impl OrchestrationService {
             .fetch_one(self.store.pool())
             .await?;
             if legacy_call {
-                return Ok(false);
+                return Err(AppError::Conflict(LEGACY_PLAN_RETIRED.into()));
             }
         }
         let latest=sqlx::query("SELECT ordinal,workflow_id,graph_json FROM task_script_batches WHERE phase_id=? ORDER BY ordinal DESC LIMIT 1").bind(&phase_id).fetch_optional(self.store.pool()).await?;
@@ -57,11 +65,6 @@ impl OrchestrationService {
             .get()
             .is_some_and(|commands| commands.script_runtime_available())
         {
-            // Without the runtime every batch would fail at admission; an
-            // unpinned Task keeps the model-planned path instead.
-            if process.is_none() && latest.is_none() && task["workflowSelection"] == "auto" {
-                return Ok(false);
-            }
             return Err(AppError::Conflict(
                 crate::commands::SCRIPT_RUNTIME_UNAVAILABLE.into(),
             ));
@@ -83,6 +86,11 @@ impl OrchestrationService {
                     return Err(AppError::Conflict(
                         "Script effects need reconciliation before continuing.".into(),
                     ));
+                }
+                if let Some(node) = overrun_attempt(&child, chrono::Utc::now()) {
+                    return Err(AppError::Conflict(format!(
+                        "Script node {node} is still running past its timeout. Review the batch Workflow and resume the Task once it settles."
+                    )));
                 }
                 return Ok(true);
             }
@@ -124,8 +132,39 @@ impl OrchestrationService {
                             "A Workflow script could not be admitted. Review its error and explicitly retry; no further batch was planned.".into(),
                         ));
                     }
+                    // A resume grants a fresh run of attempts, so only batches
+                    // planned since the latest resume count.
+                    let recent: Vec<String> = sqlx::query_scalar(
+                        "SELECT w.state || ':' || w.reason FROM task_script_batches b \
+                         JOIN works w ON w.work_id=b.workflow_id AND w.owner_id=b.owner_id \
+                         WHERE b.phase_id=? AND b.created_at > COALESCE((SELECT MAX(r.created_at) \
+                         FROM task_command_receipts r WHERE r.owner_id=? AND r.task_id=? \
+                         AND r.operation='resume'), '') ORDER BY b.ordinal DESC LIMIT ?",
+                    )
+                    .bind(&phase_id)
+                    .bind(owner)
+                    .bind(task["id"].as_str())
+                    .bind(MAX_FAILED_BATCHES)
+                    .fetch_all(self.store.pool())
+                    .await?;
+                    if recent.len() as i64 == MAX_FAILED_BATCHES
+                        && recent.iter().all(|r| r == "failed:node_failed")
+                    {
+                        return Err(AppError::Conflict(format!(
+                            "{MAX_FAILED_BATCHES} script batches in a row failed in their nodes; no further batch was planned. Last errors: {}",
+                            node_errors(&child)
+                        )));
+                    }
                 }
                 Some("executing" | "queued") => return Ok(true),
+                // A paused child holds the Task where it is until it resumes.
+                Some("waiting_for_input")
+                    if child["reason"]
+                        .as_str()
+                        .is_some_and(super::workflow_store::graph::is_paused_reason) =>
+                {
+                    return Ok(true)
+                }
                 _ => {
                     return Err(AppError::Conflict(
                         "Workflow execution needs review before continuing.".into(),
@@ -136,7 +175,7 @@ impl OrchestrationService {
                 .as_ref()
                 .ok_or_else(|| AppError::Agent("Missing script policy.".into()))?;
             if policy.mode == Some(WorkflowMode::Fixed) {
-                return Err(AppError::Conflict("Fixed workflow failed validation. Review its evidence and explicitly retry or update the workflow.".into()));
+                return Err(AppError::Conflict("Fixed workflow failed validation. Review its evidence, retry or update the workflow, and resume the Task once the workflow completes.".into()));
             }
             if ordinal + 1 >= MAX_BATCHES {
                 return Err(AppError::Validation(
@@ -432,7 +471,11 @@ impl OrchestrationService {
             .iter()
             .map(|row| json!({"id":row.get::<String,_>("id"),"path":row.get::<String,_>("path")}))
             .collect();
-            let request = json!({"task":task,"workspaces":workspaces,"process":policy,"processes":available,"batchOrdinal":ordinal,"previous":history,"executionOutcomes":outcomes,"executionOutcomesTruncated":truncated});
+            let coding_agents = match self.commands.get() {
+                Some(commands) => commands.workflow_coding_agents().await,
+                None => Vec::new(),
+            };
+            let request = json!({"task":task,"workspaces":workspaces,"codingAgents":coding_agents,"process":policy,"processes":available,"batchOrdinal":ordinal,"previous":history,"executionOutcomes":outcomes,"executionOutcomesTruncated":truncated});
             let input = request.to_string();
             if input.len() > 196608 {
                 return Err(AppError::Validation(
@@ -459,10 +502,42 @@ impl OrchestrationService {
             .await?;
             sqlx::query("INSERT INTO task_script_plans(call_id,phase_id,request_json,planned_tokens,state,created_at) VALUES(?,?,?,?,'planning',?)").bind(&call).bind(phase).bind(input.clone()).bind(tokens).bind(chrono::Utc::now().to_rfc3339()).execute(&mut *tx).await?;
             tx.commit().await?;
-            match self
-                .call_task_router_prompt(task, &call, input, PLANNER)
+            let planned = match self
+                .call_task_router_prompt(task, &call, input.clone(), PLANNER)
                 .await
             {
+                Ok(response) => match plan_error(&response, &task["criteria"], policy, catalog) {
+                    None => Ok(response),
+                    // A malformed plan gets one repair turn before the Task needs attention.
+                    Some(error) => {
+                        tracing::warn!(%error, "PM plan is invalid; asking for a corrected plan");
+                        self.call_task_router_messages(
+                            task,
+                            vec![
+                                Message::new(format!("{call}_system"), Role::System, PLANNER),
+                                Message::new(format!("{call}_user"), Role::User, input),
+                                Message::new(format!("{call}_plan"), Role::Assistant, response),
+                                Message::new(
+                                    format!("{call}_repair"),
+                                    Role::User,
+                                    format!(
+                                        "That reply is not a valid plan: {error}. Reply with only the corrected, complete JSON object."
+                                    ),
+                                ),
+                            ],
+                        )
+                        .await
+                        .and_then(|repaired| match plan_error(&repaired, &task["criteria"], policy, catalog) {
+                            None => Ok(repaired),
+                            Some(error) => Err(AppError::Validation(format!(
+                                "The PM plan is still invalid after one repair: {error}"
+                            ))),
+                        })
+                    }
+                },
+                Err(e) => Err(e),
+            };
+            match planned {
                 Ok(response) => {
                     sqlx::query("UPDATE task_script_plans SET state='completed',response_text=? WHERE call_id=?").bind(&response).bind(&call).execute(self.store.pool()).await?;
                     response
@@ -478,7 +553,7 @@ impl OrchestrationService {
                 }
             }
         };
-        let decision: Value = serde_json::from_str(&response).map_err(encoding)?;
+        let decision = decision(&response, &task["criteria"]).map_err(encoding)?;
         let graph: WorkflowGraph =
             serde_json::from_value(decision["graph"].clone()).map_err(encoding)?;
         let selected = if let Some(policy) = policy {
@@ -527,11 +602,197 @@ impl OrchestrationService {
         Ok((selected, graph))
     }
 }
+/// The PM's decision, with the Task's criteria filled in where the PM left
+/// out the graph's or its final validator's; the server sets both from the
+/// Task and its Workflow after decoding.
+fn decision(response: &str, criteria: &Value) -> serde_json::Result<Value> {
+    let mut decision: Value = serde_json::from_str(response)?;
+    let Some(fields) = decision.as_object_mut() else {
+        return Err(serde::de::Error::custom(
+            "the reply must be one JSON object",
+        ));
+    };
+    if let Some(graph) = fields.get_mut("graph").and_then(Value::as_object_mut) {
+        graph.entry("criteria").or_insert_with(|| criteria.clone());
+        if let Some(validator) = graph.get_mut("validator").and_then(Value::as_object_mut) {
+            validator
+                .entry("criteria")
+                .or_insert_with(|| criteria.clone());
+        }
+    }
+    Ok(decision)
+}
+
+/// Why a PM reply cannot be decoded into a decision and graph, or why the
+/// scripts of a graph it wrote would fail when run, if either holds.
+fn plan_error(
+    response: &str,
+    criteria: &Value,
+    policy: Option<&ProcessDefinition>,
+    catalog: &[ProcessDefinition],
+) -> Option<String> {
+    let decision = match decision(response, criteria) {
+        Ok(decision) => decision,
+        Err(error) => return Some(error.to_string()),
+    };
+    let graph = match serde_json::from_value::<WorkflowGraph>(decision["graph"].clone()) {
+        Ok(graph) => graph,
+        Err(error) => return Some(format!("graph: {error}")),
+    };
+    // A fixed Workflow runs its own reviewed graph instead of the reply's.
+    let selected = policy.or_else(|| {
+        let id = decision["processId"].as_str()?;
+        catalog.iter().find(|p| p.id == id)
+    });
+    if selected.is_some_and(|p| p.mode == Some(WorkflowMode::Fixed)) {
+        return None;
+    }
+    let problems = super::script_lint::graph_problems(&graph, Catalog::compiled());
+    (!problems.is_empty()).then(|| format!("its scripts would fail: {}", problems.join("; ")))
+}
+
+/// Each failed node's latest error, bounded, for an attention reason.
+fn node_errors(child: &Value) -> String {
+    let mut errors: Vec<(String, String)> = Vec::new();
+    for attempt in child["attempts"].as_array().into_iter().flatten() {
+        let (Some(node), Some(error)) = (attempt["nodeId"].as_str(), attempt["error"].as_str())
+        else {
+            continue;
+        };
+        if attempt["status"] != "failed" {
+            continue;
+        }
+        let error = match error.char_indices().nth(NODE_ERROR_CHARS) {
+            Some((end, _)) => format!("{}…", &error[..end]),
+            None => error.to_owned(),
+        };
+        match errors.iter_mut().find(|(id, _)| id == node) {
+            Some(entry) => entry.1 = error,
+            None => errors.push((node.to_owned(), error)),
+        }
+    }
+    errors
+        .iter()
+        .map(|(node, error)| format!("{node}: {error}"))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// A running attempt older than its node's execute and validate timeouts plus slack;
+/// nodes absent from the graph (`__verify`) use the server's 120-second verifier timeout.
+fn overrun_attempt(child: &Value, now: chrono::DateTime<chrono::Utc>) -> Option<String> {
+    child["attempts"]
+        .as_array()?
+        .iter()
+        .filter(|a| a["status"] == "running")
+        .find(|a| {
+            let timeout = child["graph"]["nodes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|n| n["id"] == a["nodeId"])
+                .and_then(|n| n["timeoutSeconds"].as_i64())
+                .unwrap_or(120);
+            a["startedAt"]
+                .as_str()
+                .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+                .is_some_and(|started| {
+                    now - started.with_timezone(&chrono::Utc)
+                        > chrono::Duration::seconds(2 * timeout + OVERRUN_SLACK_SECONDS)
+                })
+        })
+        .map(|a| a["nodeId"].as_str().unwrap_or_default().to_owned())
+}
+
 fn encoding(error: serde_json::Error) -> AppError {
     tracing::warn!(%error, "invalid persisted script workflow or PM response");
     AppError::Validation("Invalid persisted script workflow or PM response.".into())
 }
 
 #[cfg(test)]
-#[path = "task_scripts_tests.rs"]
-mod tests;
+mod tests {
+    use super::{decision, plan_error};
+    use crate::orchestration::process::{ProcessDefinition, WorkflowMode};
+
+    fn process(id: &str, mode: WorkflowMode) -> ProcessDefinition {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "version": 1, "name": id, "purpose": "p", "instructions": "i",
+            "completionCriteria": ["done"], "enabled": true, "maxNodes": 4,
+            "mode": mode, "createdAt": "t", "updatedAt": "t"
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn only_a_fixed_workflow_skips_the_script_check() {
+        let criteria = serde_json::json!(["done"]);
+        let reply = |process_id: Option<&str>| {
+            serde_json::json!({"processId": process_id, "reason": "r", "graph": {
+                "schemaVersion": 4, "objective": "x", "maxConcurrency": 1, "edges": [],
+                "nodes": [{"id": "a", "capability": "script", "instructions": "i",
+                    "dependsOn": [], "inputs": [], "outputs": [], "timeoutSeconds": 60,
+                    "maxAttempts": 1, "script": {"source": "return inputs;"},
+                    "inputSchema": {"type": "object"}, "outputSchema": {"type": "object"}}],
+                "validator": {"source": "return input;"}
+            }})
+            .to_string()
+        };
+        let fixed = process("fixed", WorkflowMode::Fixed);
+        let adaptive = process("adaptive", WorkflowMode::Adaptive);
+        let catalog = [fixed.clone(), adaptive.clone()];
+        assert_eq!(plan_error(&reply(None), &criteria, Some(&fixed), &[]), None);
+        assert_eq!(
+            plan_error(&reply(Some("fixed")), &criteria, None, &catalog),
+            None
+        );
+        for (process_id, policy) in [
+            (Some("fixed"), Some(&adaptive)),
+            (Some("adaptive"), None),
+            (None, None),
+        ] {
+            let refused = plan_error(&reply(process_id), &criteria, policy, &catalog).unwrap();
+            assert!(
+                refused.contains("node a script: line 1: `inputs` is not defined"),
+                "{refused}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_broken_plan_names_what_to_repair() {
+        let criteria = serde_json::json!(["done"]);
+        for reply in ["[]", "\"error\"", "1"] {
+            let refused = plan_error(reply, &criteria, None, &[]).unwrap();
+            assert!(refused.contains("one JSON object"), "{refused}");
+        }
+        let cut = plan_error(
+            r#"{"processId":null,"graph":{"objective":"x""#,
+            &criteria,
+            None,
+            &[],
+        )
+        .unwrap();
+        assert!(cut.contains("EOF"), "{cut}");
+        let incomplete = plan_error(
+            r#"{"processId":null,"graph":{"schemaVersion":4,"objective":"x"},"reason":"r"}"#,
+            &criteria,
+            None,
+            &[],
+        )
+        .unwrap();
+        assert!(
+            incomplete.starts_with("graph: missing field"),
+            "{incomplete}"
+        );
+    }
+
+    #[test]
+    fn criteria_the_server_sets_may_be_left_out() {
+        let criteria = serde_json::json!(["done"]);
+        let filled = decision(r#"{"graph":{"validator":{"source":"s"}}}"#, &criteria).unwrap();
+        assert_eq!(filled["graph"]["criteria"], criteria);
+        assert_eq!(filled["graph"]["validator"]["criteria"], criteria);
+        let kept = decision(r#"{"graph":{"criteria":["own"]}}"#, &criteria).unwrap();
+        assert_eq!(kept["graph"]["criteria"], serde_json::json!(["own"]));
+    }
+}

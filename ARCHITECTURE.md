@@ -18,7 +18,7 @@ those sources of truth.
 | macOS app | Operator interaction, server launch, authenticated transport |
 | Local web app | React operator interaction; the server's web listener or the loopback dev gateway admits same-origin requests as the operator without exposing HMAC credentials to browser code |
 | Server | HTTP/WebSocket adapters, provider resolution, Workflow dispatch/store, Telegram gateway |
-| Agent runtime | Turns, conversation completion, queues, cron lifecycle, Epochs, kill switch, tools, Library, Specs, learning and Trials |
+| Agent runtime | Turns, conversation completion, queues, cron lifecycle, Epochs, kill switch, tools, Library, Specs and Trials |
 | Providers | LLM transports, model catalog/tiers and subscription quotas |
 | Security | Authentication, policy, path confinement and task grants |
 | Supervisor | Confined process execution, journaling and recovery |
@@ -211,8 +211,13 @@ Version 3 edges map producer JSON values into consumer inputs with JSON Pointers
 Admission validates the DAG and declared schemas; dispatch validates assembled
 inputs and completed outputs before scheduling consumers. The supported schema
 subset is explicit and rejects unsupported keywords. Built-in functions are
-`json.identity`, `library.read` and `library.search`; Library reads stay inside the
-bound Project and do not execute arbitrary scripts.
+`json.identity`, `library.read`, `library.search` and `environment.create`,
+`environment.probe` and `environment.release`; Library reads stay inside the
+bound Project and do not execute arbitrary scripts. Environment functions create,
+probe and release a runnable environment of the bound Project, owned by the
+creating Workflow node and its Task phase. A session node whose input names an
+environment works in its worktree; v4 scripts reach the same environments
+through the `environment.*` commands and `coding_agent.run` with `environmentId`.
 
 Named Workflow templates have immutable versions and declared input schemas.
 `template_save`, `template_list`, `template_get` and `template_run` share the
@@ -223,9 +228,10 @@ A separate verification attempt records per-criterion quotes. The server checks
 their provenance against immutable outputs; content quality and natural-language
 criterion satisfaction remain model-assessed.
 
-Foreground chat stays available. Pause stops new claims; cancel waits for
-committed attempts to settle. Revision/retry obey version, state and attempt
-limits. Interrupted requests retain unknown outcomes; graphs
+Foreground chat stays available. Pause stops new claims and lets running
+attempts finish; a Task keeps running while its child Workflow is paused.
+Cancel waits for committed attempts to settle. Revision/retry obey version,
+state and attempt limits. Interrupted requests retain unknown outcomes; graphs
 recover after restart. Terminal and paused events deliver one deduplicated
 message to the source conversation, with links to native Workflow controls.
 
@@ -332,10 +338,11 @@ paired identities survive restart and can be unpaired in the app.
 
 Allowed groups have separate topic conversations with speaker/reply metadata
 and restricted prompts/tools. They can access topic history and shared memory
-and Knowledge, including extraction and memory writes, but receive no general
+and Knowledge, including extraction, but receive no `memory_write` and no general
 file, execution or action tools. Selective participation permits silence and
 uses a persistent cooldown. All admitted turns use the queued main-agent runtime
-and input gate and deliver responses to their source chat. See
+and input gate and deliver responses to their source chat. Group messages carry
+`sender.owner`, so only the owner's follow-ups can pin an instruction. See
 [Telegram](docs/telegram.md) for configuration and delivery contracts.
 
 ### Token analytics
@@ -348,20 +355,43 @@ and service usage have separate views. See
 [prompt-cache metrics](docs/prompt-cache-metrics.md) and
 [cost metrics](docs/metrics-costs.md).
 
-### System and Project learning
+### Learning
 
-Learning reviews analyze bounded, redacted run/tool evidence against recorded
-Epochs, including completed and failed background sessions. Findings preserve
-source snapshots and attribution; recurrence counts independent root runs.
-The analyzer has no tools and stops on the kill switch.
-Operators can adopt eligible system findings as reviewed, revocable shared
-lessons; Main-specific lessons stay with Main. Fresh Epochs capture guidance
-after successful compaction or context reset. Learning does not mutate skills,
-Knowledge, code or permissions. See [Learning reviews](docs/learning-reviews.md).
+Dreaming ([ADR 0035](docs/adr/0035-dreaming-is-the-single-memory-writer.md),
+[memory design](docs/design/memory.md)) replaces Learning reviews and lessons.
+A global dream ([`dreaming`](crates/agent/src/dreaming)) runs overnight or when
+idle, or when the operator starts one, from its checkpoint: it extracts
+Observations from feedback turns, then proposes keyed operations on derived
+Memory and Guidance that pass deterministic and Jev checks; new or rephrased
+Guidance must also pass a comprehension test against Main's Epoch prompt. Every change is a
+proposal in the journal the operator approves or rejects; approved Guidance
+reaches Main's system prompt from its next Epoch, in its own `guidance` layer.
+Each Project also has its own dream, whose changes to that Project's Memory and
+Guidance apply with undo unless the gate holds them, and whose Guidance is tested against the Project Main
+prompt.
+
+Guidance reaches prompts by scope, not by `target`, which only orders items
+([`engine_epoch.rs`](crates/agent/src/engine_epoch.rs),
+[`project_context.rs`](crates/agent/src/project_context.rs)):
+
+| Prompt | Guidance layer |
+| --- | --- |
+| Main's global conversations | every active global item |
+| A conversation with a Project | global items, then that Project's |
+| A Project Main session | that Project's only |
+| The PM's turns | that Project's only |
+| Workflow nodes | global items, then the bound Project's |
+| Team briefs | none |
+
+Each prompt takes its Guidance from the Epoch its turn or run is bound to, in the cached
+system prompt.
+
+Only Main's global replies are measured. The gaps are in
+[tech debt](docs/tech-debt.md#memory-adr-0035).
 
 `prompt.epoch_retention_days` controls daily pruning by last use (`0` keeps
 forever). Current bindings, Workflow/task/Variant references, retained traces and
-saved Learning evidence protect Epochs. Preview and cleanup use the same rules;
+Issue evidence protect Epochs. Preview and cleanup use the same rules;
 selection, deletion and persisted results are atomic. Settings exposes counts,
 retention and manual cleanup; cleanup returns updated state.
 
@@ -442,8 +472,18 @@ profile/model at creation; an unavailable bound provider fails with
 Main loads `BOOTSTRAP.md` initially or `AGENTS.md`, plus `SOUL.md`, `IDENTITY.md`
 and `USER.md`. Its prompt persists across turns/restarts and refreshes for the
 next turn after successful compaction or context reset
-([ADR 0005](docs/adr/0005-cache-stable-prompts-and-epoch-updates.md)). Memory
-tools read current `MEMORY.md` and daily notes independently and write those files.
+([ADR 0005](docs/adr/0005-cache-stable-prompts-and-epoch-updates.md)). `memory_search`
+reads current `MEMORY.md`, daily notes and the unconsolidated Observations of the
+turn's scope, except those a Project raised for the global dream
+([`observations`](crates/agent/src/observations.rs)). Only Dreaming
+appends Observations ([ADR 0035](docs/adr/0035-dreaming-is-the-single-memory-writer.md));
+foreground work records no feedback, and users never rate replies. `memory_write`
+writes no memory: only Main may use it, with `file:` naming `SOUL.md` or
+`IDENTITY.md`. When the user's next message in an operator conversation arrives,
+including one sent to a Project from Main, Jev judges whether it is an explicit
+instruction for later work; if so, the user's own words become a Pinned
+instruction ([`follow_up_pins`](crates/agent/src/follow_up_pins.rs)). Without Jev
+nothing is pinned.
 
 PMs and specialists receive their own prompt, workspace and task log rather
 than Main's identity files, and report through Main or their PM.
@@ -500,8 +540,8 @@ its kill switch works with the server down. Workflow/session/agent/cron commands
 support app-unavailable operation; `health`, `status` and `doctor` need a server.
 `projects`, `skills`, `config` and `runs` commands give agents the same reach
 over `bash` with signed requests. The bash danger detector asks the user before
-an agent deletes a project or skill, changes a `security` setting, releases the
-kill switch, or resets or uninstalls RushDino.
+an agent deletes a project or skill, unlinks a Project folder, changes a
+`security` setting, releases the kill switch, or resets or uninstalls RushDino.
 
 Documented CLI, `/api/commands/v1/*` and agent `command` calls share one catalog,
 versioned envelope and admission path. Per-task Supervisors own Seatbelt
@@ -509,6 +549,11 @@ versioned envelope and admission path. Per-task Supervisors own Seatbelt
 `sandbox_unavailable`. Domains reach only their task's commands through fd 3,
 without credentials in environment/arguments. See
 [ADR 0006](docs/adr/0006-headless-runtime-and-agent-command-interface.md).
+Operations on RushDino itself (projects and folders, settings, schedules, runs)
+are documented commands in
+[`catalog.json`](crates/common/src/commands/catalog.json); the
+[CLI](crates/cli/src/commands/scoped.rs) and the agent's `command` tool are
+generated from it, so add new operations there.
 
 Command lifecycle changes append cursor-ordered `command_events` in the same
 transaction and project command/script/process/verification Spans; check
@@ -516,6 +561,12 @@ processes sit under verification. Trace loss/retention cannot erase the journal.
 Activity reads by cursor; task credentials cannot read the feed. `machine.status`
 and `machine.usage` serve app/Agent reviews; disk-wide `machine.scan` and
 `machine.cleanup` are operator-only.
+`project.list`, `project.get` and `project.folder.list` are task-grantable reads
+limited to the caller's bound Project. `project.folder.link` and
+`project.folder.unlink` share the folder logic of `/api/projects/:id/folders`;
+only an unbound agent run or the operator holds them, so no task grant can
+widen its own Project's folders. The `agent-cli` skill points agents to
+`catalog.list`/`catalog.describe` for these and documents only older CLI commands.
 
 ### Safety
 
@@ -525,9 +576,11 @@ and `machine.usage` serve app/Agent reviews; disk-wide `machine.scan` and
   decides. Other questions use
   `request_user_input` ([ADR 0017](docs/adr/0017-jev-rates-shell-commands.md),
   [ADR 0016](docs/adr/0016-agents-decide-when-to-ask.md)).
-- `bash` and Claude Code use Seatbelt: writes are confined to the Agent workspace,
-  linked Project folders, temp directories and package caches, excluding runtime
-  credentials/database; reads and network stay open. Without a qualified fence,
+- `bash` and the coding agents (Claude Code, OpenCode, Pi) use Seatbelt: writes are
+  confined to the Agent workspace, linked Project folders, temp directories and package
+  caches, excluding runtime credentials/database; reads and network stay open. OpenCode
+  runs over ACP so its shell commands ask RushDino
+  ([ADR 0037](docs/adr/0037-opencode-runs-as-a-coding-agent-over-acp.md)). Without a qualified fence,
   health/Settings report Off and commands beyond plainly read-only wait for
   approval ([ADR 0018](docs/adr/0018-shell-commands-run-in-a-seatbelt-fence.md)).
 - Tool scope excludes Main-only and Project-blocked tools from delegation.
@@ -598,4 +651,5 @@ skills, workspace assets or extensions for optional capability.
 
 Keep runtime, UI, memory and tool changes aligned with persistent Project teams,
 one outward identity and a local desktop operator surface. Library Parts and
-Plugins remain planned; see the [glossary](GLOSSARY.md).
+Plugins remain planned; see the [glossary](GLOSSARY.md). Studios, sandboxed
+apps that agents build and operators permit, are described in [ADR 0035](docs/adr/0035-studios-are-sandboxed-agent-built-apps.md).

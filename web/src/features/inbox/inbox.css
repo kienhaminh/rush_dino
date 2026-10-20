@@ -114,7 +114,7 @@
   flex: 0 0 auto;
   gap: 2px;
   padding: 3px;
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--aic-lane);
 }
 .aic__view {
@@ -123,7 +123,7 @@
   align-items: center;
   gap: 6px;
   padding: 0 10px;
-  border-radius: 7px;
+  border-radius: 8px;
   color: var(--aic-muted);
   font-size: 12.5px;
   font-weight: 500;
@@ -201,7 +201,7 @@
 .aic__lane {
   min-width: 0;
   padding: 4px;
-  border-radius: 14px;
+  border-radius: 12px;
   background: var(--aic-lane);
 }
 .aic__lane-head {
@@ -253,7 +253,7 @@
 }
 .aic__card {
   position: relative;
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--aic-card);
   box-shadow:
     0 0 0 1px var(--aic-line),
@@ -269,7 +269,7 @@
   width: 100%;
   gap: 6px;
   padding: 12px 14px 12px 12px;
-  border-radius: 10px;
+  border-radius: 8px;
   text-align: left;
   container: aic-card / inline-size;
 }

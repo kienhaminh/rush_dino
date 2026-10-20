@@ -192,18 +192,15 @@ pub async fn update_profile(
         .find(|p| p.id == id)
         .ok_or_else(|| AppError::Validation(format!("Profile not found: {}", id)))?;
 
-    if matches!(
-        profile.provider_kind,
-        Provider::OpenRouter | Provider::OpenCode
-    ) && payload.auth_method != AuthMethod::ApiKey
-    {
+    let key_only = match profile.provider_kind {
+        Provider::OpenRouter => Some("OpenRouter"),
+        Provider::OpenCode => Some("OpenCode"),
+        Provider::Vercel => Some("Vercel AI Gateway"),
+        _ => None,
+    };
+    if let Some(name) = key_only.filter(|_| payload.auth_method != AuthMethod::ApiKey) {
         return Err(AppError::Validation(format!(
-            "{} requires API-key authentication",
-            if profile.provider_kind == Provider::OpenCode {
-                "OpenCode"
-            } else {
-                "OpenRouter"
-            }
+            "{name} requires API-key authentication"
         )));
     }
     if payload.default_model.trim().is_empty() {
@@ -235,6 +232,7 @@ pub async fn update_profile(
     // Refresh engine with new config
     let _ = crate::refresh_engine_provider(&state).await;
 
+    crate::provider_connections::clear(&config.data_dir, &updated_profile.id).await;
     sync_openrouter_profile(&state, &updated_profile);
 
     Ok(Json(updated_profile))
@@ -243,6 +241,7 @@ pub async fn update_profile(
 fn validate_base_url(profile: &ProviderProfile) -> Result<()> {
     match profile.provider_kind {
         Provider::OpenRouter => crate::openrouter_catalog::base_url(profile).map(drop),
+        Provider::Vercel => crate::vercel_catalog::base_url(profile).map(drop),
         Provider::OpenCode => {
             rushdino_providers::opencode::resolve_base_url(profile.base_url.as_deref()).map(drop)
         }
@@ -253,6 +252,13 @@ fn validate_base_url(profile: &ProviderProfile) -> Result<()> {
 pub(crate) fn sync_openrouter_profile(state: &AppState, profile: &ProviderProfile) {
     if profile.provider_kind == Provider::OpenRouter {
         let catalog = state.openrouter_catalog.clone();
+        let profile = profile.clone();
+        tokio::spawn(async move {
+            let _ = catalog.models(&profile, false).await;
+        });
+    }
+    if profile.provider_kind == Provider::Vercel {
+        let catalog = state.vercel_catalog.clone();
         let profile = profile.clone();
         tokio::spawn(async move {
             let _ = catalog.models(&profile, false).await;
@@ -358,6 +364,7 @@ pub async fn connect_profile_oauth_complete(
         &state.credentials_path,
     )
     .await?;
+    crate::provider_connections::clear(&config.data_dir, &profile.id).await;
 
     let _ = crate::refresh_engine_provider(&state).await;
 
@@ -384,6 +391,7 @@ pub async fn delete_profile(
 
     config.save_to_path(&state.config_path)?;
     credentials.save_to_path(&state.credentials_path)?;
+    crate::provider_connections::clear(&config.data_dir, &id).await;
 
     // Refresh engine with new config
     let _ = crate::refresh_engine_provider(&state).await;
@@ -403,6 +411,10 @@ pub async fn list_provider_models(
     }
     if profile.provider_kind == Provider::OpenCode {
         let result = state.opencode_catalog.models(&profile, false).await?;
+        return Ok(catalog_response(result.models, result.source));
+    }
+    if profile.provider_kind == Provider::Vercel {
+        let result = state.vercel_catalog.models(&profile, false).await?;
         return Ok(catalog_response(result.models, result.source));
     }
     Ok(catalog_response(models, "static_catalog"))
@@ -425,6 +437,11 @@ pub async fn verify_provider_connection(
         models = result.models;
         source = result.source;
     }
+    if profile.provider_kind == Provider::Vercel {
+        let result = state.vercel_catalog.models(&profile, true).await?;
+        models = result.models;
+        source = result.source;
+    }
 
     Ok(Json(VerifyProviderResponse {
         // `ok` remains false for compatibility with callers that used it as a
@@ -435,11 +452,25 @@ pub async fn verify_provider_connection(
         remote_verified: false,
         message: if profile.provider_kind == Provider::OpenRouter {
             "OpenRouter model catalog is available. Catalog sync does not verify API-key validity or inference readiness."
+        } else if profile.provider_kind == Provider::Vercel {
+            "Vercel AI Gateway model catalog is available. Catalog sync does not verify API-key validity or inference readiness."
         } else {
             "The local model catalog is available. No provider request or credential validation was performed; catalog entries do not establish remote availability, account entitlement, or inference readiness."
         }.to_owned(),
         model_count: models.len(),
     }))
+}
+
+pub async fn provider_connection(
+    State(state): State<AppState>,
+    Path(profile_id): Path<String>,
+) -> Result<Json<Option<crate::provider_connections::ConnectionCheck>>> {
+    let config = AppConfig::load_from_path(&state.config_path)?;
+    let (profile, _) = load_profile_catalog(&config, &profile_id)
+        .map_err(|_| AppError::NotFound(format!("Profile not found: {profile_id}")))?;
+    Ok(Json(
+        crate::provider_connections::read(&config.data_dir, &profile).await,
+    ))
 }
 
 pub async fn test_provider_connection(
@@ -584,6 +615,17 @@ pub async fn test_provider_connection(
         ),
         Err(_) => (false, CONNECTION_TEST_TIMED_OUT.to_owned(), None),
     };
+    crate::provider_connections::record(
+        &config.data_dir,
+        &profile,
+        crate::provider_connections::ConnectionCheck {
+            connected: ok,
+            message: message.clone(),
+            model: model.clone(),
+            checked_at: chrono::Utc::now().timestamp_millis(),
+        },
+    )
+    .await;
     Ok(Json(TestConnectionResponse {
         ok,
         message,
@@ -654,6 +696,8 @@ pub(crate) fn load_profile_catalog(
         crate::openrouter_catalog::cached_models(&config.data_dir, &profile)
     } else if profile.provider_kind == Provider::OpenCode {
         crate::opencode_catalog::cached_models(&config.data_dir, &profile)
+    } else if profile.provider_kind == Provider::Vercel {
+        crate::vercel_catalog::cached_models(&config.data_dir, &profile)
     } else {
         rushdino_providers::catalog::get_static_models_for_auth(
             profile.provider_kind.clone(),
@@ -721,46 +765,46 @@ mod tests {
     }
 
     #[test]
-    fn create_profile_requires_api_key_for_api_key_auth() {
-        let err = validate_create_profile_request(&CreateProfileRequest {
-            name: "OpenAI".to_owned(),
-            provider_kind: Provider::OpenAI,
-            auth_method: AuthMethod::ApiKey,
-            default_model: "gpt-5.4".to_owned(),
-            base_url: None,
-            api_key: None,
-        })
-        .expect_err("missing API key should be rejected");
-
-        assert!(matches!(err, AppError::Validation(_)));
-    }
-
-    #[test]
-    fn create_profile_allows_oauth_without_api_key() {
-        validate_create_profile_request(&CreateProfileRequest {
-            name: "OpenAI OAuth".to_owned(),
-            provider_kind: Provider::OpenAI,
-            auth_method: AuthMethod::OAuth,
-            default_model: "gpt-5.4".to_owned(),
-            base_url: None,
-            api_key: None,
-        })
-        .expect("OAuth profiles should not require an API key");
-    }
-
-    #[test]
-    fn create_profile_rejects_oauth_for_ollama() {
-        let err = validate_create_profile_request(&CreateProfileRequest {
-            name: "Ollama".to_owned(),
-            provider_kind: Provider::Ollama,
-            auth_method: AuthMethod::OAuth,
-            default_model: "llama3.2".to_owned(),
-            base_url: Some("http://localhost:11434".to_owned()),
-            api_key: None,
-        })
-        .expect_err("Ollama should not accept OAuth");
-
-        assert!(matches!(err, AppError::Validation(_)));
+    fn create_profile_requires_an_api_key_only_for_api_key_auth() {
+        for (case, provider_kind, auth_method, base_url, valid) in [
+            (
+                "API-key auth without a key",
+                Provider::OpenAI,
+                AuthMethod::ApiKey,
+                None,
+                false,
+            ),
+            (
+                "OAuth without a key",
+                Provider::OpenAI,
+                AuthMethod::OAuth,
+                None,
+                true,
+            ),
+            (
+                "OAuth for Ollama",
+                Provider::Ollama,
+                AuthMethod::OAuth,
+                Some("http://localhost:11434".to_owned()),
+                false,
+            ),
+        ] {
+            let result = validate_create_profile_request(&CreateProfileRequest {
+                name: case.to_owned(),
+                provider_kind,
+                auth_method,
+                default_model: "model".to_owned(),
+                base_url,
+                api_key: None,
+            });
+            match result {
+                Ok(()) => assert!(valid, "{case}: accepted"),
+                Err(err) => {
+                    assert!(!valid, "{case}: rejected with {err}");
+                    assert!(matches!(err, AppError::Validation(_)), "{case}: {err}");
+                }
+            }
+        }
     }
 
     #[tokio::test]

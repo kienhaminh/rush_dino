@@ -14,6 +14,7 @@
 //! - removed tools stay advertised;
 //! - an unreachable server drops its tools and changes the Epoch.
 use crate::support;
+use crate::support::text_of;
 use crate::support::{signed, signed::serve};
 
 use std::{
@@ -167,14 +168,7 @@ async fn completions(State(mock): State<ProviderMock>, Json(body): Json<Value>) 
 }
 
 fn system_of(body: &Value) -> String {
-    match &body["messages"][0]["content"] {
-        Value::String(text) => text.clone(),
-        Value::Array(parts) => parts
-            .iter()
-            .filter_map(|part| part["text"].as_str())
-            .collect(),
-        _ => String::new(),
-    }
+    text_of(&body["messages"][0])
 }
 
 fn tool_names(body: &Value) -> Vec<String> {

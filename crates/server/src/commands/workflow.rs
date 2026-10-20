@@ -26,7 +26,7 @@ use super::{
     Caller, CommandHandler, CommandService, Invocation,
 };
 
-const WORKFLOW_CAPABILITIES: [&str; 11] = [
+const WORKFLOW_CAPABILITIES: [&str; 13] = [
     "catalog.read",
     "exec.script",
     "exec.process",
@@ -38,8 +38,10 @@ const WORKFLOW_CAPABILITIES: [&str; 11] = [
     "files.write",
     "workspace.read",
     "coding_agent.run",
+    "environment.read",
+    "environment.manage",
 ];
-const VALIDATOR_CAPABILITIES: [&str; 9] = [
+const VALIDATOR_CAPABILITIES: [&str; 10] = [
     "catalog.read",
     "exec.script",
     "exec.process",
@@ -49,6 +51,7 @@ const VALIDATOR_CAPABILITIES: [&str; 9] = [
     "artifact.write",
     "files.read",
     "workspace.read",
+    "environment.read",
 ];
 pub(crate) const SCRIPT_RUNTIME_UNAVAILABLE: &str =
     "Enable and qualify the confined Supervisor process backend before running script Workflows.";
@@ -57,6 +60,7 @@ const SCRIPT_ARGUMENTS_MAX: usize = 64 * 1024;
 const SCRIPT_WAIT_CHUNK_MS: u64 = 30_000;
 const SCRIPT_OUTPUT_MAX: u64 = 32 * 1024;
 const SCRIPT_CALLS_MAX: u64 = 64;
+const FAILURE_DETAIL_CHARS: usize = 600;
 const TASK_ADMISSIONS: i64 = 65;
 const WORKFLOW_OUTCOME_LIMIT: usize = 32 * 1024;
 
@@ -79,7 +83,9 @@ pub(crate) struct WorkflowScriptRequest<'a> {
 struct CodingAgentArgs {
     agent: String,
     prompt: String,
-    workspace_id: String,
+    workspace_id: Option<String>,
+    /// An environment of the Workflow or Task; the session works in its worktree.
+    environment_id: Option<String>,
     cwd: Option<String>,
     resume_session_id: Option<String>,
     timeout_secs: Option<u64>,
@@ -322,6 +328,14 @@ impl CommandService {
         self.processes.backend.available()
     }
 
+    /// The coding agents `coding_agent.run` can start on this host.
+    pub(crate) async fn workflow_coding_agents(&self) -> Vec<String> {
+        match self.workflow_broker.get() {
+            Some(broker) => broker.workflow_coding_agents().await,
+            None => Vec::new(),
+        }
+    }
+
     /// Requests cancellation of all script tasks bound to a Work.
     pub(crate) async fn cancel_workflow_scripts(&self, workflow_id: &str) -> Result<()> {
         let task_ids: Vec<String> = sqlx::query_scalar(
@@ -371,7 +385,7 @@ impl CommandService {
                AND b.owner_id = t.owner_id AND b.project_id = t.project_id \
                AND b.work_id = a.work_id AND p.project_id = b.project_id \
                AND t.state = 'running' AND b.state = 'running' \
-               AND a.status = 'running' AND w.state = 'executing' AND w.reason <> 'deleted')",
+               AND a.status = 'running' AND w.state IN ('executing','waiting_for_input') AND w.reason <> 'deleted')",
         )
         .bind(run_id)
         .bind(workflow_id)
@@ -405,7 +419,7 @@ impl CommandService {
              JOIN work_project_context p ON p.work_id = w.work_id \
              WHERE b.task_id = ? AND p.project_id = b.project_id \
                AND t.project_id = b.project_id AND b.state IN ('prepared','running') \
-               AND a.status = 'running' AND w.state = 'executing' AND w.reason <> 'deleted'",
+               AND a.status = 'running' AND w.state IN ('executing','waiting_for_input') AND w.reason <> 'deleted'",
         )
         .bind(task_id)
         .fetch_optional(self.tasks.pool())
@@ -430,7 +444,7 @@ impl CommandService {
                  JOIN work_project_context p ON p.work_id = w.work_id \
                  WHERE b.task_id = ? AND p.project_id = b.project_id \
                    AND t.project_id = b.project_id AND b.state IN ('prepared','running') \
-                   AND a.status = 'running' AND w.state = 'executing' AND w.reason <> 'deleted' \
+                   AND a.status = 'running' AND w.state IN ('executing','waiting_for_input') AND w.reason <> 'deleted' \
                    AND NOT EXISTS (SELECT 1 FROM task_script_batches batch \
                      WHERE batch.workflow_id = b.work_id AND batch.owner_id = b.owner_id) ",
             )
@@ -729,12 +743,20 @@ impl CommandService {
             script["completion"].as_str().unwrap_or("unknown"),
             &children,
         );
+        let error = error.map(|error| match status {
+            ScriptStatus::Failed => {
+                let mut detail = Value::String(failure_detail(error, &script));
+                self.artifacts.redactor().redact_value(&mut detail);
+                detail.as_str().unwrap_or(error).to_owned()
+            }
+            _ => error.to_owned(),
+        });
         let outcome = status_outcome(
             status.as_str(),
             Some(&execution_id),
             script["value"].clone(),
             children,
-            error,
+            error.as_deref(),
         );
         Ok((status, outcome))
     }
@@ -1029,7 +1051,7 @@ impl CommandService {
                     json!({"workflowId": workflow_id, "attemptId": attempt_id, "stage": stage}),
                 ));
             }
-            let workflow_active = work.get::<String, _>("state") == "executing"
+            let workflow_active = attempt_live(&work.get::<String, _>("state"))
                 && work.get::<String, _>("reason") != "deleted"
                 && work.get::<String, _>("status") == "running";
             let task_live: bool = sqlx::query_scalar(
@@ -1086,7 +1108,7 @@ impl CommandService {
             return Ok(binding);
         }
 
-        if work.get::<String, _>("state") != "executing"
+        if !attempt_live(&work.get::<String, _>("state"))
             || work.get::<String, _>("reason") == "deleted"
             || work.get::<String, _>("status") != "running"
         {
@@ -1334,6 +1356,48 @@ fn classify_script(
     }
 }
 
+/// The classification plus what the audit says went wrong: the script's thrown
+/// error or stop reason and each failed child call, bounded for attempt errors.
+fn failure_detail(error: &str, script: &Value) -> String {
+    let mut causes = Vec::new();
+    let completion = script["completion"].as_str().unwrap_or("unknown");
+    if completion != "returned" {
+        let mut cause = format!("script {completion}");
+        if let Some(reason) = script["reason"].as_str() {
+            cause.push_str(&format!(" ({reason})"));
+        }
+        if let Some(message) = script["error"]["message"].as_str() {
+            match script["error"]["name"].as_str() {
+                Some(name) => cause.push_str(&format!(": {name}: {message}")),
+                None => cause.push_str(&format!(": {message}")),
+            }
+        }
+        causes.push(cause);
+    }
+    for child in script["children"].as_array().into_iter().flatten() {
+        let state = child["executionState"].as_str();
+        if child["status"] != "failed" && !matches!(state, Some("failed" | "expired" | "cancelled"))
+        {
+            continue;
+        }
+        let mut cause = format!(
+            "{} {}",
+            child["commandId"].as_str().unwrap_or("command"),
+            state.unwrap_or_else(|| child["status"].as_str().unwrap_or("failed"))
+        );
+        if let Some(code) = child["errorCode"].as_str() {
+            cause.push_str(&format!(" ({code})"));
+        }
+        causes.push(cause);
+    }
+    let detail = format!("{error}: {}", causes.join("; "));
+    match detail.char_indices().nth(FAILURE_DETAIL_CHARS) {
+        Some((end, _)) => format!("{}…", &detail[..end]),
+        None if causes.is_empty() => error.to_owned(),
+        None => detail,
+    }
+}
+
 fn is_validator_stage(stage: &str) -> bool {
     let stage = stage.to_ascii_lowercase();
     stage.contains("validator") || stage == "validate" || stage == "verify" || stage == "__verify"
@@ -1499,9 +1563,9 @@ impl CommandHandler for CodingAgentRun {
         arguments: Value,
     ) -> std::result::Result<Value, CommandError> {
         let args: CodingAgentArgs = crate::commands::parse_arguments(arguments)?;
-        if !matches!(args.agent.as_str(), "claude-code" | "pi") {
+        if !matches!(args.agent.as_str(), "claude-code" | "opencode" | "pi") {
             return Err(CommandError::invalid(
-                "agent must be claude-code or pi; Codex and Antigravity sessions are not implemented",
+                "agent must be claude-code, opencode or pi; Codex and Antigravity sessions are not implemented",
             ));
         }
         if args.prompt.trim().is_empty() || args.prompt.len() > 32 * 1024 {
@@ -1516,6 +1580,11 @@ impl CommandHandler for CodingAgentRun {
                 "resumeSessionId must contain 1-256 bytes",
             ));
         }
+        if args.workspace_id.is_some() == args.environment_id.is_some() {
+            return Err(CommandError::invalid(
+                "pass exactly one of workspaceId and environmentId",
+            ));
+        }
         let timeout_secs = args.timeout_secs.unwrap_or(1800);
         if !(1..=1800).contains(&timeout_secs) {
             return Err(CommandError::invalid("timeoutSecs must be 1-1800"));
@@ -1528,7 +1597,7 @@ impl CommandHandler for CodingAgentRun {
              JOIN workflow_attempts a ON a.attempt_id = b.attempt_id AND a.work_id = b.work_id \
              JOIN work_project_context p ON p.work_id = w.work_id \
              WHERE b.task_id = ? AND b.project_id = ? \
-               AND p.project_id = b.project_id AND w.state = 'executing' \
+               AND p.project_id = b.project_id AND w.state IN ('executing','waiting_for_input') \
                AND w.reason <> 'deleted' AND a.status = 'running' AND b.state = 'running'",
         )
         .bind(&task.task_id)
@@ -1576,10 +1645,17 @@ impl CommandHandler for CodingAgentRun {
             )
         })?;
         let (_, mut cancellation) = service.workflow_cancellation_channel(&task.task_id);
-        let (_workspace, cwd, _) = call
-            .processes
-            .resolve(task, &args.workspace_id, args.cwd.as_deref())
-            .await?;
+        let (cwd, env) = match (&args.workspace_id, &args.environment_id) {
+            (Some(workspace), _) => {
+                let (_workspace, cwd, _) = call
+                    .processes
+                    .resolve(task, workspace, args.cwd.as_deref())
+                    .await?;
+                (cwd, Vec::new())
+            }
+            (None, Some(id)) => environment_cwd(call, id, args.cwd.as_deref()).await?,
+            (None, None) => unreachable!("one of them was required above"),
+        };
         let permission = Arc::new(WorkflowPermission {
             cwd: cwd.clone(),
             sandboxed: rushdino_agent::seatbelt::available(),
@@ -1595,6 +1671,7 @@ impl CommandHandler for CodingAgentRun {
             run_id: Some(task.run_id.clone()),
             permission: Some(permission),
             events: None,
+            env,
         };
         let run = broker.run_workflow_coding_agent(coding_task, workflow_id, attempt_id);
         let outcome = tokio::select! {
@@ -1626,6 +1703,61 @@ impl CommandHandler for CodingAgentRun {
             "activity": outcome.activity,
         }))
     }
+}
+
+/// The working directory and `RUSHDINO_ENV_*` variables of a session in a ready environment
+/// of the calling stage's Workflow or Task; `cwd` is relative to its worktree.
+async fn environment_cwd(
+    call: &Invocation<'_>,
+    id: &str,
+    cwd: Option<&str>,
+) -> std::result::Result<(PathBuf, Vec<(String, String)>), CommandError> {
+    let stage = super::environment::stage(call).await?;
+    let environments = super::environment::environments(call)?;
+    let record = super::environment::usable(call, &environments, &stage, id).await?;
+    if record.state != crate::environments::EnvironmentState::Ready {
+        return Err(CommandError::new(
+            ErrorCode::TaskInactive,
+            format!(
+                "environment {id} is {}; start it before a session",
+                record.state.as_str()
+            ),
+        ));
+    }
+    let root = record
+        .worktree
+        .canonicalize()
+        .map_err(|error| CommandError::new(ErrorCode::ExecutionFailed, error.to_string()))?;
+    let dir = match cwd {
+        None => root.clone(),
+        Some(relative) => {
+            let relative = Path::new(relative);
+            if relative.is_absolute()
+                || relative
+                    .components()
+                    .any(|part| !matches!(part, Component::Normal(_)))
+            {
+                return Err(CommandError::new(
+                    ErrorCode::PathDenied,
+                    "cwd must be a relative path inside the environment",
+                ));
+            }
+            root.join(relative).canonicalize().map_err(|error| {
+                CommandError::invalid(format!("cwd is not a directory: {error}"))
+            })?
+        }
+    };
+    if !dir.starts_with(&root) || !dir.is_dir() {
+        return Err(CommandError::new(
+            ErrorCode::PathDenied,
+            "cwd must stay inside the environment",
+        ));
+    }
+    let vars = environments
+        .session_vars(&record)
+        .await
+        .map_err(|error| CommandError::new(ErrorCode::ExecutionFailed, error.to_string()))?;
+    Ok((dir, vars))
 }
 
 struct WorkflowPermission {
@@ -1695,6 +1827,12 @@ impl ToolPermission for WorkflowPermission {
             )),
         }
     }
+}
+
+/// A running attempt stays live while its Workflow is paused: pause only stops
+/// new nodes from being dispatched.
+fn attempt_live(workflow_state: &str) -> bool {
+    matches!(workflow_state, "executing" | "waiting_for_input")
 }
 
 #[cfg(test)]

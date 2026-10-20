@@ -52,3 +52,21 @@ fn sensitivity_strict_catches_email() {
     assert_eq!(matches.len(), 1);
     assert_eq!(matches[0].pattern_type, SecretType::Pii);
 }
+
+#[test]
+fn redact_hides_credentials_in_database_urls() {
+    let registry = PatternRegistry::default();
+    let input = "createdb failed for postgres://app:hunter2secret@127.0.0.1:5432/rushdino_env_ab12";
+    let redacted = registry.redact(input);
+    assert!(!redacted.contains("hunter2secret"), "{redacted}");
+    assert!(
+        redacted.contains("[REDACTED:password:sha256:"),
+        "{redacted}"
+    );
+    assert!(
+        redacted.contains("127.0.0.1:5432/rushdino_env_ab12"),
+        "{redacted}"
+    );
+    // A URL without a password is not a secret.
+    assert!(registry.scan("postgres://127.0.0.1:5432/app").is_empty());
+}

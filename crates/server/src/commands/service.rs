@@ -5,9 +5,9 @@ use rushdino_common::commands::Catalog;
 use sqlx::Row;
 
 use super::{
-    artifact, catalog_commands, events, files, machine, process, reconciliation, script,
-    system_commands, task, verify, workflow, workspace, ArtifactStore, Backends, Caller,
-    CommandHandler, Observations, Registry, TaskStore, AGENT_CAPABILITIES,
+    artifact, catalog_commands, environment, events, files, machine, process, project,
+    reconciliation, script, system_commands, task, verify, workflow, workspace, ArtifactStore,
+    Backends, Caller, CommandHandler, Observations, Registry, TaskStore, AGENT_CAPABILITIES,
 };
 
 /// Runtime facts the system commands report.
@@ -26,6 +26,8 @@ pub struct RuntimeFacts {
     pub machine_scan_root: std::path::PathBuf,
     /// Persistent snapshot file for the last whole-disk scan.
     pub machine_snapshot_path: Option<std::path::PathBuf>,
+    /// The data folder the Project Library index lives in.
+    pub data_dir: std::path::PathBuf,
 }
 
 pub struct CommandService {
@@ -37,6 +39,7 @@ pub struct CommandService {
     pub(super) observations: Observations,
     pub(super) notices: tokio::sync::broadcast::Sender<events::EventNotice>,
     pub(super) workflow_broker: std::sync::OnceLock<rushdino_agent::SharedSystemBroker>,
+    pub(super) environments: std::sync::OnceLock<Arc<crate::environments::EnvironmentService>>,
     pub(super) workflow_cancellations:
         Arc<std::sync::Mutex<HashMap<String, tokio::sync::watch::Sender<bool>>>>,
 }
@@ -61,6 +64,11 @@ impl CommandService {
             Arc::new(machine::Cleanup),
             Arc::new(machine::Usage(scanner.clone())),
             Arc::new(machine::Scan(scanner)),
+            Arc::new(project::List),
+            Arc::new(project::Get),
+            Arc::new(project::FolderList),
+            Arc::new(project::FolderLink),
+            Arc::new(project::FolderUnlink),
             Arc::new(task::commands::Task),
             Arc::new(artifact::commands::Put),
             Arc::new(artifact::commands::Get),
@@ -77,6 +85,10 @@ impl CommandService {
             Arc::new(process::commands::Launch),
             Arc::new(script::commands::Script),
             Arc::new(workflow::CodingAgentRun),
+            Arc::new(environment::Create),
+            Arc::new(environment::Get),
+            Arc::new(environment::Probe),
+            Arc::new(environment::Release),
             Arc::new(process::commands::Get),
             Arc::new(process::commands::Wait),
             Arc::new(process::commands::Input),
@@ -99,6 +111,7 @@ impl CommandService {
             observations: Observations::default(),
             notices: tokio::sync::broadcast::channel(256).0,
             workflow_broker: std::sync::OnceLock::new(),
+            environments: std::sync::OnceLock::new(),
             workflow_cancellations: Arc::new(std::sync::Mutex::new(HashMap::new())),
         })
     }
@@ -112,6 +125,15 @@ impl CommandService {
         self.workflow_broker.set(broker).map_err(|_| {
             rushdino_common::AppError::Agent("workflow broker is already attached".to_owned())
         })
+    }
+
+    /// Attaches the runnable environments `environment.*` commands and environment-bound
+    /// coding-agent sessions use.
+    pub(crate) fn set_environments(
+        &self,
+        environments: Arc<crate::environments::EnvironmentService>,
+    ) {
+        let _ = self.environments.set(environments);
     }
 
     pub fn tasks(&self) -> &TaskStore {

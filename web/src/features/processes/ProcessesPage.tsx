@@ -466,7 +466,7 @@ export function ProcessesPage() {
           {!processes.isPending &&
           !processes.error &&
           processes.data?.items.length === 0 ? (
-            <div className="rounded-xl border border-dashed p-6 text-center">
+            <div className="rounded-lg border border-dashed p-6 text-center">
               <h2 className="font-medium">No phase guides yet</h2>
               <p className="mt-1 text-sm text-muted-foreground">
                 Create a reusable guide that agents can follow for one phase.
@@ -480,7 +480,7 @@ export function ProcessesPage() {
             {processes.data?.items.map((process) => (
               <article
                 key={process.id}
-                className="min-w-0 space-y-4 rounded-xl border bg-card p-4 [overflow-wrap:anywhere]"
+                className="min-w-0 space-y-4 rounded-lg border bg-card p-4 [overflow-wrap:anywhere]"
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0">
@@ -973,7 +973,7 @@ function ProcessEditor({
                 </span>
               </label>
               {scriptMode ? (
-                <div className="space-y-4 rounded-xl border p-4">
+                <div className="space-y-4 rounded-lg border p-4">
                   <div>
                     <h3 className="font-medium">Workflow validator</h3>
                     <p className="mt-1 text-xs text-muted-foreground">

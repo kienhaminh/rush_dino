@@ -24,18 +24,23 @@ fn node(output_schema: Option<serde_json::Value>) -> WorkflowNode {
 }
 
 #[test]
-fn the_node_sees_the_output_schema_it_must_match() {
+fn node_task_content_includes_the_output_schema_only_when_the_node_has_one() {
     let schema = json!({"type":"object","properties":{"recommendations":{"type":"string"}},"required":["recommendations"],"additionalProperties":false});
-    let content = node_task_content(&node(Some(schema.clone())), "Goal", &[], &json!({}));
-    let content: serde_json::Value = serde_json::from_str(&content).unwrap();
-    assert_eq!(content["outputSchema"], schema);
-    assert_eq!(content["inputSchema"], json!({"type":"object"}));
-    assert_eq!(content["instructions"], "Write three bullets.");
-}
-
-#[test]
-fn nodes_without_a_schema_keep_their_free_form_request() {
-    let content = node_task_content(&node(None), "Goal", &[], &json!({}));
-    let content: serde_json::Value = serde_json::from_str(&content).unwrap();
-    assert!(content.get("outputSchema").is_none());
+    let cases = [
+        ("with an output schema", Some(schema)),
+        ("free-form request", None),
+    ];
+    for (label, output_schema) in cases {
+        let content = node_task_content(&node(output_schema.clone()), "Goal", &[], &json!({}));
+        let content: serde_json::Value = serde_json::from_str(&content).unwrap();
+        assert_eq!(
+            content.get("outputSchema"),
+            output_schema.as_ref(),
+            "{label}"
+        );
+        if output_schema.is_some() {
+            assert_eq!(content["inputSchema"], json!({"type":"object"}), "{label}");
+            assert_eq!(content["instructions"], "Write three bullets.", "{label}");
+        }
+    }
 }

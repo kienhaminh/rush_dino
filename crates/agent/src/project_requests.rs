@@ -23,12 +23,41 @@ pub struct ProjectRun {
     pub root_run_id: Option<String>,
 }
 
+/// Where a Project request came from: the operator's Main chat, a background
+/// conversation, or a Project-bound Studio session.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RequestOrigin {
+    Main,
+    Background,
+    Studio,
+}
+
+impl RequestOrigin {
+    fn source(self) -> &'static str {
+        match self {
+            Self::Main => "desktop",
+            Self::Background => "background",
+            Self::Studio => crate::studios::STUDIO_SESSION_SOURCE,
+        }
+    }
+}
+
+/// The coordinator run of a Studio session's request whose answer has not
+/// been delivered. Delivery receipts outlive a reset of the session.
+const OPEN_STUDIO_REQUEST: &str = "SELECT r.id FROM runtime_runs r \
+     JOIN runtime_run_projects rp ON rp.run_id=r.id \
+     WHERE rp.origin_conversation_id=? AND r.source='project_main' \
+       AND NOT EXISTS (SELECT 1 FROM project_result_messages d WHERE d.run_id=r.id) \
+     ORDER BY r.created_at DESC LIMIT 1";
+
 pub fn project_main_session_id(project_id: &str) -> String {
     format!("project-main-{project_id}")
 }
 
 pub struct ProjectRequests {
     pub pool: Arc<SqlitePool>,
+    /// Bounds a pin taken from a message sent to a Project.
+    pub pinned_instructions_max_chars: usize,
     pub team: Arc<ProjectTeam>,
     pub runtime: Arc<AgentRuntime>,
     pub conversation: Arc<ConversationManager>,
@@ -39,6 +68,7 @@ pub struct ProjectRequests {
     pub model_selection: rushdino_common::config::ModelSelection,
     pub agents: Arc<crate::agent_manager::AgentManager>,
     pub safety: Arc<crate::safety::Safety>,
+    pub jev: Option<Arc<rushdino_common::jev::JevClient>>,
 }
 
 struct PreparedProjectRequest {
@@ -177,7 +207,6 @@ impl ProjectRequests {
         save_user_message: bool,
         overrides: crate::engine::AssistantRunOverrides,
     ) -> Result<RunSnapshot> {
-        validate_nonempty_request(project, task)?;
         let conversation = self
             .conversation
             .get_owned_conversation("local", origin)
@@ -210,10 +239,54 @@ impl ProjectRequests {
             task,
             root_run,
             save_user_message,
-            &conversation.source,
+            if is_main {
+                RequestOrigin::Main
+            } else {
+                RequestOrigin::Background
+            },
             prepared,
         )
         .await
+    }
+
+    /// Sends a message in a Project-bound Studio session to the Project's Main.
+    /// The session holds one open request at a time and gets no
+    /// acknowledgement, so the app hears one answer per message.
+    pub async fn enqueue_studio(
+        &self,
+        session: &crate::studios::StudioSession,
+        task: &str,
+        overrides: crate::engine::AssistantRunOverrides,
+    ) -> Result<RunSnapshot> {
+        let project = session.project_id.as_deref().ok_or_else(|| {
+            AppError::Validation("the Studio session is not bound to a Project".into())
+        })?;
+        let origin = &session.conversation_id;
+        let prepared = self.prepare_request(project, task, overrides).await?;
+        self.enqueue_prepared(
+            project,
+            origin,
+            origin,
+            task,
+            None,
+            true,
+            RequestOrigin::Studio,
+            prepared,
+        )
+        .await
+    }
+
+    /// The coordinator run of the open request from a Studio session, which
+    /// holds the session until its answer is delivered.
+    pub async fn open_studio_request(&self, origin: &str) -> Result<Option<RunSnapshot>> {
+        let run: Option<String> = sqlx::query_scalar(OPEN_STUDIO_REQUEST)
+            .bind(origin)
+            .fetch_optional(self.pool.as_ref())
+            .await?;
+        match run {
+            Some(run) => Ok(Some(self.runtime.get_run(&run).await?)),
+            None => Ok(None),
+        }
     }
 
     /// A Main-originated Project dispatch should keep the concrete model that
@@ -261,7 +334,6 @@ impl ProjectRequests {
         title: Option<&str>,
         overrides: crate::engine::AssistantRunOverrides,
     ) -> Result<RunSnapshot> {
-        validate_nonempty_request(project, task)?;
         let mut prepared = self.prepare_request(project, task, overrides).await?;
         let title = title
             .map(str::trim)
@@ -298,7 +370,7 @@ impl ProjectRequests {
                 task,
                 None,
                 true,
-                &conversation.source,
+                RequestOrigin::Background,
                 prepared,
             )
             .await
@@ -318,11 +390,13 @@ impl ProjectRequests {
         task: &str,
         overrides: crate::engine::AssistantRunOverrides,
     ) -> Result<PreparedProjectRequest> {
+        validate_nonempty_request(project, task)?;
         let current_provider = crate::model_choice::current_provider();
         let project_name: String = sqlx::query_scalar("SELECT name FROM projects WHERE id=?")
             .bind(project)
-            .fetch_one(self.pool.as_ref())
-            .await?;
+            .fetch_optional(self.pool.as_ref())
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("Project {project} not found")))?;
         let project_link = format!("rushdino://projects/{project}");
         let task_title = task
             .lines()
@@ -373,7 +447,7 @@ impl ProjectRequests {
         task: &str,
         root_run: Option<&str>,
         save_user_message: bool,
-        origin_source: &str,
+        origin_kind: RequestOrigin,
         prepared: PreparedProjectRequest,
     ) -> Result<RunSnapshot> {
         self.conversation
@@ -395,10 +469,27 @@ impl ProjectRequests {
                 "Could not bind Project Main conversation to Project".into(),
             ));
         }
+        let previous_reply = if save_user_message {
+            crate::follow_up_pins::previous_reply(self.pool.as_ref(), origin).await?
+        } else {
+            None
+        };
         let id = Uuid::new_v4().to_string();
         let message = Uuid::new_v4().to_string();
-        let now = Utc::now().to_rfc3339();
+        let sent_at = Utc::now();
+        let now = sent_at.to_rfc3339();
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let studio = origin_kind == RequestOrigin::Studio;
+        if studio
+            && sqlx::query_scalar::<_, bool>(&format!("SELECT EXISTS({OPEN_STUDIO_REQUEST})"))
+                .bind(origin)
+                .fetch_one(&mut *tx)
+                .await?
+        {
+            return Err(AppError::Conflict(
+                "Main is still working on this Studio session's last request".into(),
+            ));
+        }
         if save_user_message {
             sqlx::query("INSERT INTO messages (id,conversation_id,role,content,created_at) VALUES (?,?,'user',?,?)")
                 .bind(format!("project-user-{id}")).bind(origin).bind(task).bind(&now).execute(&mut *tx).await?;
@@ -407,14 +498,16 @@ impl ProjectRequests {
                 .bind(origin)
                 .execute(&mut *tx)
                 .await?;
-            let name = prepared
-                .project_name
-                .replace('\\', "\\\\")
-                .replace('[', "\\[")
-                .replace(']', "\\]")
-                .replace('\n', " ");
-            sqlx::query("INSERT INTO messages (id,conversation_id,role,content,created_at) VALUES (?,?,'assistant',?,?)")
-                .bind(format!("project-ack-{id}")).bind(origin).bind(format!("Main is coordinating this Project request. [{name}](rushdino://projects/{project})")).bind(&now).execute(&mut *tx).await?;
+            if !studio {
+                let name = prepared
+                    .project_name
+                    .replace('\\', "\\\\")
+                    .replace('[', "\\[")
+                    .replace(']', "\\]")
+                    .replace('\n', " ");
+                sqlx::query("INSERT INTO messages (id,conversation_id,role,content,created_at) VALUES (?,?,'assistant',?,?)")
+                    .bind(format!("project-ack-{id}")).bind(origin).bind(format!("Main is coordinating this Project request. [{name}](rushdino://projects/{project})")).bind(&now).execute(&mut *tx).await?;
+            }
         }
         AgentRuntime::insert_assistant_run_in(
             &mut tx,
@@ -452,7 +545,20 @@ impl ProjectRequests {
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
-        let _ = self.broadcast.send(json!({"type":"conversation_activity","conversation_id":origin,"source":origin_source,"activity":"user_message"}));
+        crate::follow_up_pins::spawn(
+            &self.pool,
+            &self.jev,
+            self.pinned_instructions_max_chars,
+            previous_reply,
+            crate::follow_up_pins::Spoken {
+                conversation_id: origin,
+                message_id: &format!("project-user-{id}"),
+                text: task,
+                said_at: sent_at,
+                project: Some(project),
+            },
+        );
+        let _ = self.broadcast.send(json!({"type":"conversation_activity","conversation_id":origin,"source":origin_kind.source(),"activity":"user_message"}));
         self.notify.notify_one();
         self.runtime.get_run(&id).await
     }

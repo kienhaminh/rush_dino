@@ -42,18 +42,35 @@ pub async fn remove_project(pool: &SqlitePool, id: &str) -> Result<RemovedProjec
     Ok(RemovedProject { name, kept_paths })
 }
 
-/// Unlinks one folder from its Project and returns its path.
+/// Unlinks one folder from its Project, drops its files from the Library
+/// index so search no longer finds them, and returns its path.
 pub async fn remove_project_folder(
     pool: &SqlitePool,
     project: &str,
     folder: &str,
 ) -> Result<String> {
-    sqlx::query_scalar("DELETE FROM project_folders WHERE project_id = ? AND id = ? RETURNING path")
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let path: String = sqlx::query_scalar(
+        "DELETE FROM project_folders WHERE project_id = ? AND id = ? RETURNING path",
+    )
+    .bind(project)
+    .bind(folder)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("folder {folder} not found")))?;
+    sqlx::query("DELETE FROM library_fts WHERE project_id = ? AND path IN (SELECT path FROM library_files WHERE project_id = ? AND root = ?)")
+        .bind(project)
         .bind(project)
         .bind(folder)
-        .fetch_optional(pool)
-        .await?
-        .ok_or_else(|| AppError::NotFound(format!("folder {folder} not found")))
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM library_files WHERE project_id = ? AND root = ?")
+        .bind(project)
+        .bind(folder)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(path)
 }
 
 #[cfg(test)]

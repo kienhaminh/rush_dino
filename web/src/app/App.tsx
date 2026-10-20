@@ -47,9 +47,31 @@ const AgentPage = lazy(() =>
     default: module.AgentPage,
   })),
 );
+const StudiosPage = lazy(() =>
+  import("../features/studios/StudiosPage").then((module) => ({
+    default: module.StudiosPage,
+  })),
+);
+const StudioPage = lazy(() =>
+  import("../features/studios/StudioPage").then((module) => ({
+    default: module.StudioPage,
+  })),
+);
 const SettingsPage = lazy(() =>
   import("../features/settings/SettingsPage").then((module) => ({
     default: module.SettingsPage,
+  })),
+);
+
+const UiKitPage = lazy(() =>
+  import("../features/ui-kit/UiKitPage").then((module) => ({
+    default: module.UiKitPage,
+  })),
+);
+
+const ScenarioPage = lazy(() =>
+  import("../features/scenarios/ScenarioPage").then((module) => ({
+    default: module.ScenarioPage,
   })),
 );
 
@@ -73,7 +95,11 @@ export function App() {
         <Route path="agents" element={<AgentsPage />} />
         <Route path="team-activity" element={<TeamActivityPage />} />
         <Route path="agents/:id" element={<AgentPage />} />
+        <Route path="studios" element={<StudiosPage />} />
+        <Route path="studios/:id" element={<StudioPage />} />
         <Route path="settings" element={<SettingsPage />} />
+        <Route path="ui-kit" element={<UiKitPage />} />
+        <Route path="scenarios" element={<ScenarioPage />} />
         <Route path="*" element={<Navigate to="/chat" replace />} />
       </Route>
     </Routes>

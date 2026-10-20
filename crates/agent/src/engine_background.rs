@@ -161,92 +161,100 @@ mod tests {
         pool
     }
 
-    #[tokio::test]
-    async fn list_background_actions_returns_child_runs_with_parent_title() {
-        let pool = make_test_pool().await;
-        let runtime = Arc::new(crate::runtime::AgentRuntime::new(pool.clone()));
-
-        // Insert parent conversation
-        sqlx::query(
-            "INSERT INTO conversations (id, title, created_at, updated_at, kind, owner_id, source) \
-             VALUES ('parent-s1', 'Main Investigation', '2026-10-06T12:00:00Z', '2026-10-06T12:00:00Z', 'user', 'local', 'desktop')"
-        )
-        .execute(pool.as_ref())
-        .await
-        .unwrap();
-
-        // Insert child conversation with parent_id
-        sqlx::query(
-            "INSERT INTO conversations (id, title, created_at, updated_at, kind, owner_id, source, parent_id) \
-             VALUES ('child-s1', 'Specialist Subtask', '2026-10-06T12:01:00Z', '2026-10-06T12:01:00Z', 'agent', 'local', 'agent', 'parent-s1')"
-        )
-        .execute(pool.as_ref())
-        .await
-        .unwrap();
-
-        // Insert child run into runtime_runs
-        use crate::session_hook::{ChildRunStartParams, ToolSessionHook};
-        let hook = crate::session_hook::RuntimeSessionHook::new(pool.clone());
-        hook.on_child_run_started(ChildRunStartParams {
-            run_id: "run-sub-1",
-            child_session_id: "child-s1",
-            title: "Specialist Subtask",
-            input_text: "Task input",
-            parent_session_id: Some("parent-s1"),
-            parent_run_id: Some("run-main"),
-            source: "tool:delegate",
-        })
-        .await
-        .unwrap();
-
-        let actions = list_background_actions_in(pool.as_ref(), runtime.as_ref(), 10)
-            .await
-            .unwrap();
-        assert_eq!(actions.len(), 1);
-        let action = &actions[0];
-        assert_eq!(action.id, "run-sub-1");
-        assert_eq!(action.parent_session_id.as_deref(), Some("parent-s1"));
-        assert_eq!(action.parent_run_id.as_deref(), Some("run-main"));
-        assert_eq!(action.parent_title.as_deref(), Some("Main Investigation"));
+    struct ParentTitleCase {
+        label: &'static str,
+        parent_conversation: Option<&'static str>,
+        child_id: &'static str,
+        child_title: &'static str,
+        run_id: &'static str,
+        parent_session_id: &'static str,
+        parent_run_id: Option<&'static str>,
+        expected_title: &'static str,
     }
 
     #[tokio::test]
-    async fn list_background_actions_desktop_parent_title() {
-        let pool = make_test_pool().await;
-        let runtime = Arc::new(crate::runtime::AgentRuntime::new(pool.clone()));
-
-        sqlx::query(
-            "INSERT INTO conversations (id, title, created_at, updated_at, kind, owner_id, source) \
-             VALUES ('child-s2', 'Child Task', '2026-10-06T12:00:00Z', '2026-10-06T12:00:00Z', 'agent', 'local', 'agent')"
-        )
-        .execute(pool.as_ref())
-        .await
-        .unwrap();
-
+    async fn list_background_actions_returns_child_runs_with_their_parent_title() {
         use crate::session_hook::{ChildRunStartParams, ToolSessionHook};
-        let hook = crate::session_hook::RuntimeSessionHook::new(pool.clone());
-        hook.on_child_run_started(ChildRunStartParams {
-            run_id: "run-sub-2",
-            child_session_id: "child-s2",
-            title: "Child Task",
-            input_text: "Task input",
-            parent_session_id: Some(rushdino_common::models::DESKTOP_CONVERSATION_ID),
-            parent_run_id: None,
-            source: "tool:delegate",
-        })
-        .await
-        .unwrap();
 
-        let actions = list_background_actions_in(pool.as_ref(), runtime.as_ref(), 10)
+        let cases = [
+            ParentTitleCase {
+                label: "stored parent conversation",
+                parent_conversation: Some(
+                    "INSERT INTO conversations (id, title, created_at, updated_at, kind, owner_id, source) \
+                     VALUES ('parent-s1', 'Main Investigation', '2026-10-06T12:00:00Z', '2026-10-06T12:00:00Z', 'user', 'local', 'desktop')",
+                ),
+                child_id: "child-s1",
+                child_title: "Specialist Subtask",
+                run_id: "run-sub-1",
+                parent_session_id: "parent-s1",
+                parent_run_id: Some("run-main"),
+                expected_title: "Main Investigation",
+            },
+            ParentTitleCase {
+                label: "desktop parent",
+                parent_conversation: None,
+                child_id: "child-s2",
+                child_title: "Child Task",
+                run_id: "run-sub-2",
+                parent_session_id: rushdino_common::models::DESKTOP_CONVERSATION_ID,
+                parent_run_id: None,
+                expected_title: "Desktop Chat",
+            },
+        ];
+
+        for case in cases {
+            let label = case.label;
+            let pool = make_test_pool().await;
+            let runtime = Arc::new(crate::runtime::AgentRuntime::new(pool.clone()));
+            if let Some(insert) = case.parent_conversation {
+                sqlx::query(insert).execute(pool.as_ref()).await.unwrap();
+            }
+            let parent_id = case.parent_conversation.map(|_| case.parent_session_id);
+            sqlx::query(
+                "INSERT INTO conversations (id, title, created_at, updated_at, kind, owner_id, source, parent_id) \
+                 VALUES (?, ?, '2026-10-06T12:01:00Z', '2026-10-06T12:01:00Z', 'agent', 'local', 'agent', ?)",
+            )
+            .bind(case.child_id)
+            .bind(case.child_title)
+            .bind(parent_id)
+            .execute(pool.as_ref())
             .await
             .unwrap();
-        assert_eq!(actions.len(), 1);
-        let action = &actions[0];
-        assert_eq!(action.id, "run-sub-2");
-        assert_eq!(
-            action.parent_session_id.as_deref(),
-            Some(rushdino_common::models::DESKTOP_CONVERSATION_ID)
-        );
-        assert_eq!(action.parent_title.as_deref(), Some("Desktop Chat"));
+
+            let hook = crate::session_hook::RuntimeSessionHook::new(pool.clone());
+            hook.on_child_run_started(ChildRunStartParams {
+                run_id: case.run_id,
+                child_session_id: case.child_id,
+                title: case.child_title,
+                input_text: "Task input",
+                parent_session_id: Some(case.parent_session_id),
+                parent_run_id: case.parent_run_id,
+                source: "tool:delegate",
+            })
+            .await
+            .unwrap();
+
+            let actions = list_background_actions_in(pool.as_ref(), runtime.as_ref(), 10)
+                .await
+                .unwrap();
+            assert_eq!(actions.len(), 1, "{label}");
+            let action = &actions[0];
+            assert_eq!(action.id, case.run_id, "{label}");
+            assert_eq!(
+                action.parent_session_id.as_deref(),
+                Some(case.parent_session_id),
+                "{label}"
+            );
+            assert_eq!(
+                action.parent_run_id.as_deref(),
+                case.parent_run_id,
+                "{label}"
+            );
+            assert_eq!(
+                action.parent_title.as_deref(),
+                Some(case.expected_title),
+                "{label}"
+            );
+        }
     }
 }

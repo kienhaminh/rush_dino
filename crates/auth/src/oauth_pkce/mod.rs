@@ -136,24 +136,27 @@ mod tests {
     }
 
     #[test]
-    fn extract_authorization_code_accepts_full_redirect_url() {
-        let code = extract_authorization_code(
-            "http://localhost:1455/auth/callback?code=abc123&state=expected-state",
-            "expected-state",
-        )
-        .expect("redirect URL should parse");
-
-        assert_eq!(code, "abc123");
-    }
-
-    #[test]
-    fn extract_authorization_code_rejects_state_mismatch() {
-        let error = extract_authorization_code(
-            "http://localhost:1455/auth/callback?code=abc123&state=wrong-state",
-            "expected-state",
-        )
-        .expect_err("state mismatch should fail");
-
-        assert!(error.to_string().contains("state mismatch"));
+    fn extract_authorization_code_checks_the_redirect_state() {
+        for (input, expected) in [
+            (
+                "http://localhost:1455/auth/callback?code=abc123&state=expected-state",
+                Ok("abc123"),
+            ),
+            (
+                "http://localhost:1455/auth/callback?code=abc123&state=wrong-state",
+                Err("state mismatch"),
+            ),
+        ] {
+            match (
+                extract_authorization_code(input, "expected-state"),
+                expected,
+            ) {
+                (Ok(code), Ok(want)) => assert_eq!(code, want, "{input}"),
+                (Err(error), Err(message)) => {
+                    assert!(error.to_string().contains(message), "{input}: {error}")
+                }
+                (actual, _) => panic!("{input}: unexpected {actual:?}"),
+            }
+        }
     }
 }

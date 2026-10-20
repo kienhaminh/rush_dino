@@ -34,12 +34,14 @@ pub use trials::{Trial, TrialInput, TrialStore};
 pub use verdicts::{Judgement, Verdict, VerdictRequest};
 
 /// Trials cannot invoke external operators or read skills outside their frozen subset.
-pub const TRIAL_BLOCKED_TOOLS: [&str; 5] = [
+pub const TRIAL_BLOCKED_TOOLS: [&str; 7] = [
     "coding_agent",
     "image",
     "request_user_input",
     "skill_search",
     "skill_load",
+    "studio",
+    "studio_action",
 ];
 
 pub const CODE_TOOL_BLOCKED: &str = "variant_tool_blocked";

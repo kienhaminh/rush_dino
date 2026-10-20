@@ -1,6 +1,7 @@
 //! A Project's Library: its managed folder plus its linked folders, indexed
 //! with FTS5 and refreshed on every search.
 pub mod documents;
+pub mod housekeeping;
 mod index;
 pub mod uploads;
 
@@ -16,9 +17,16 @@ use rushdino_common::{jev::JevClient, Result};
 
 use crate::project_scope::ProjectScope;
 
+/// The folders from the runtime home down to a Project's managed folder.
+pub fn managed_parts(project_id: &str) -> [&str; 3] {
+    ["projects", project_id, "library"]
+}
+
 /// The folder of a Project's Library that RushDino manages.
 pub fn managed_dir(home: &Path, project_id: &str) -> PathBuf {
-    home.join("projects").join(project_id).join("library")
+    managed_parts(project_id)
+        .iter()
+        .fold(home.to_path_buf(), |path, part| path.join(part))
 }
 
 #[derive(Debug, Clone)]
@@ -37,6 +45,18 @@ pub struct Hit {
     pub path: String,
     pub root: String,
     pub snippet: String,
+    /// Why a Project dream marked the document outdated.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outdated: Option<String>,
+    /// Broken links in the document and the documents they mean.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub repaired_links: Vec<RepairedLink>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RepairedLink {
+    pub link: String,
+    pub target: String,
 }
 
 pub struct Library {
@@ -154,7 +174,41 @@ impl Library {
             }
         }
         hits.truncate(limit);
+        self.annotate(&mut hits).await?;
         Ok(hits)
+    }
+
+    /// Adds the outdated marks and link repairs that stand on each hit's document.
+    async fn annotate(&self, hits: &mut [Hit]) -> Result<()> {
+        let mut projects: Vec<&str> = hits.iter().map(|hit| hit.project_id.as_str()).collect();
+        projects.sort_unstable();
+        projects.dedup();
+        let mut marks = Vec::new();
+        for project in projects {
+            let roots = self.roots(project).await?;
+            for mark in self.marks(project).await? {
+                if let Some(root) = roots.iter().find(|root| root.name == mark.root) {
+                    marks.push((project.to_owned(), root.path.join(&mark.path), mark));
+                }
+            }
+        }
+        for hit in hits.iter_mut() {
+            for (_, _, mark) in marks.iter().filter(|(project, path, mark)| {
+                *project == hit.project_id && mark.root == hit.root && Path::new(&hit.path) == path
+            }) {
+                match (mark.kind.as_str(), &mark.link, &mark.target) {
+                    ("outdated", ..) => {
+                        hit.outdated = Some(mark.reason.clone().unwrap_or_default());
+                    }
+                    ("link", Some(link), Some(target)) => hit.repaired_links.push(RepairedLink {
+                        link: link.clone(),
+                        target: target.clone(),
+                    }),
+                    _ => {}
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Another Project whose Library `path` reaches: `path` lies inside one of
@@ -193,6 +247,17 @@ impl Library {
         }
         Ok(None)
     }
+}
+
+/// Whether `name` names `folder` on a file system that folds Unicode case,
+/// as APFS does (`ſpecs` is `specs`).
+pub(crate) fn names_folder(name: &std::ffi::OsStr, folder: &str) -> bool {
+    name.to_str().is_some_and(|name| {
+        name.chars()
+            .flat_map(char::to_uppercase)
+            .flat_map(char::to_lowercase)
+            .eq(folder.chars())
+    })
 }
 
 /// `path` with its longest existing ancestor resolved.

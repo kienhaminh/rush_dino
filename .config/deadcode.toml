@@ -2,10 +2,9 @@
 ignore = [
   # Compiled on Linux only.
   "orphan-files:crates/cli/src/service/linux.rs",
-  # Manual validation harnesses for Seatbelt, the supervisor and the QuickJS worker.
-  "unused-scripts:scripts/headless-js-worker",
+  # Manual validation harnesses for Seatbelt, the supervisor and workflow chat.
   "unused-scripts:scripts/sandbox-validation",
-  "unused-scripts:scripts/test-plan-chat.py",
+  "unused-scripts:scripts/test-workflow-chat.py",
   # Periphery false positives: `as type:` parameters drive generic inference; `_body` is a SwiftUI protocol requirement.
   "unused-swift:macos/Sources/RushDinoCore/APIClient.swift var.parameter type",
   "unused-swift:macos/Tests/RushDinoCoreTests/ExperimentModelsTests.swift var.parameter type",

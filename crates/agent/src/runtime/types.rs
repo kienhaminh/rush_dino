@@ -140,6 +140,18 @@ pub struct RunSnapshot {
     pub selected_skills: Vec<SelectedSkillProvenance>,
 }
 
+/// The run source of Main's synthesis of a Project result.
+pub const PROJECT_SYNTHESIS_SOURCE: &str = "project_synthesis";
+
+/// The run source of a command task, which runs in its own lane.
+pub const COMMAND_TASK_SOURCE: &str = "command_task";
+
+impl RunSnapshot {
+    pub fn is_project_synthesis(&self) -> bool {
+        self.source.as_deref() == Some(PROJECT_SYNTHESIS_SOURCE)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SelectedSkillProvenance {

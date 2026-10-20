@@ -478,15 +478,23 @@ fn serialize_ws_event(event: WsStreamEvent, source: &str) -> serde_json::Value {
         WsStreamEvent::AssistantMessage {
             run_id,
             conversation_id,
+            message_id,
             content,
             rich_content,
-        } => serde_json::json!({
-            "type": "assistant_message",
-            "run_id": run_id,
-            "conversation_id": conversation_id,
-            "content": content,
-            "rich_content": rich_content,
-        }),
+        } => {
+            let mut frame = serde_json::json!({
+                "type": "assistant_message",
+                "run_id": run_id,
+                "conversation_id": conversation_id,
+                "content": content,
+                "rich_content": rich_content,
+            });
+            // Absent rather than null: the app reads a present id as the saved message's.
+            if let Some(message_id) = message_id {
+                frame["message_id"] = serde_json::json!(message_id);
+            }
+            frame
+        }
         WsStreamEvent::Error {
             run_id,
             conversation_id,
@@ -662,148 +670,5 @@ async fn resolve_profile_override(
 }
 
 #[cfg(test)]
-mod tests {
-    use std::{collections::HashMap, fs};
-
-    use rushdino_common::{
-        config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
-        AppConfig, CredentialsConfig,
-    };
-    use rushdino_providers::types::ThinkingLevel;
-
-    use super::{
-        filter_broadcast_event, filter_direct_event, parse_chat_payload, resolve_profile_override,
-    };
-
-    fn temp_credentials_path() -> std::path::PathBuf {
-        std::env::temp_dir().join(format!(
-            "rushdino-ws-overrides-{}.toml",
-            uuid::Uuid::new_v4()
-        ))
-    }
-
-    fn profile(id: &str, model: &str) -> ProviderProfile {
-        ProviderProfile {
-            id: id.to_owned(),
-            name: id.to_owned(),
-            provider_kind: Provider::OpenAI,
-            auth_method: AuthMethod::ApiKey,
-            default_model: model.to_owned(),
-            base_url: Some("https://api.openai.com/v1".to_owned()),
-        }
-    }
-
-    #[test]
-    fn parse_chat_payload_accepts_plain_text() {
-        let payload = parse_chat_payload("hello");
-
-        assert_eq!(payload.message.as_deref(), Some("hello"));
-        assert_eq!(payload.profile_id, None);
-        assert_eq!(payload.thinking_mode, None);
-    }
-
-    #[test]
-    fn websocket_sends_full_content_only_for_selected_owned_conversation() {
-        let allowed = HashMap::from([
-            ("desktop".to_owned(), "desktop".to_owned()),
-            ("telegram-1".to_owned(), "telegram".to_owned()),
-        ]);
-        let current = serde_json::json!({
-            "type":"assistant_message",
-            "conversation_id":"desktop",
-            "content":"desktop response",
-        });
-        let current = filter_direct_event(current, "desktop", &allowed)
-            .expect("selected conversation event is delivered");
-        assert_eq!(current["source"], "desktop");
-        assert_eq!(current["content"], "desktop response");
-
-        let other = serde_json::json!({
-            "type":"assistant_message",
-            "conversation_id":"telegram-1",
-            "content":"private channel response",
-        });
-        assert!(filter_direct_event(other.clone(), "desktop", &allowed).is_none());
-        let activity = filter_broadcast_event(other, "desktop", &allowed)
-            .expect("owned non-selected conversations report activity");
-        assert_eq!(activity["type"], "conversation_activity");
-        assert_eq!(activity["conversation_id"], "telegram-1");
-        assert_eq!(activity["source"], "telegram");
-        assert!(activity.get("content").is_none());
-
-        let unowned = serde_json::json!({
-            "type":"assistant_message",
-            "conversation_id":"foreign",
-            "content":"must not leak",
-        });
-        assert!(filter_broadcast_event(unowned, "desktop", &allowed).is_none());
-    }
-
-    #[tokio::test]
-    async fn resolve_profile_override_builds_run_specific_provider_and_model() {
-        let credentials_path = temp_credentials_path();
-        let config = AppConfig {
-            profiles: vec![
-                profile("primary", "gpt-5.4"),
-                profile("secondary", "gpt-4.1-mini"),
-            ],
-            ..AppConfig::default()
-        };
-
-        let mut credentials = CredentialsConfig::default();
-        credentials.profiles.insert(
-            "secondary".to_owned(),
-            ProfileSecrets {
-                api_key: Some("sk-secondary".to_owned()),
-                ..ProfileSecrets::default()
-            },
-        );
-        credentials
-            .save_to_path(&credentials_path)
-            .expect("credentials should save");
-
-        let overrides = resolve_profile_override(
-            &config,
-            credentials_path.as_path(),
-            "secondary",
-            None,
-            Some(ThinkingLevel::Low),
-        )
-        .await
-        .expect("profile override should resolve");
-
-        assert_eq!(overrides.profile_id.as_deref(), Some("secondary"));
-        assert_eq!(overrides.provider_name.as_deref(), Some("openai"));
-        assert_eq!(overrides.model.as_deref(), Some("gpt-4.1-mini"));
-        assert_eq!(overrides.thinking_level, Some(ThinkingLevel::Low));
-        assert!(
-            overrides.provider.is_some(),
-            "provider override should be built"
-        );
-
-        let _ = fs::remove_file(credentials_path);
-    }
-
-    #[tokio::test]
-    async fn resolve_profile_override_rejects_unknown_profile() {
-        let credentials_path = temp_credentials_path();
-        CredentialsConfig::default()
-            .save_to_path(&credentials_path)
-            .expect("credentials should save");
-
-        let err = resolve_profile_override(
-            &AppConfig::default(),
-            credentials_path.as_path(),
-            "missing",
-            None,
-            Some(ThinkingLevel::Medium),
-        )
-        .await
-        .err()
-        .expect("missing profile should fail");
-
-        assert!(err.to_string().contains("does not exist"));
-
-        let _ = fs::remove_file(credentials_path);
-    }
-}
+#[path = "ws_tests.rs"]
+mod tests;

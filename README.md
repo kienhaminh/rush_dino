@@ -56,6 +56,7 @@ rushdino start              # add --foreground to stay attached
 | `rushdino health`, `rushdino doctor` | Check the running system |
 | `rushdino workflow` | List, inspect, pause, resume, cancel or retry workflows |
 | `rushdino projects` / `skills` / `runs` | Manage projects, install or remove skills, inspect and abort runs |
+| `rushdino env` | Run a project branch in its own worktree from `.rushdino/environment.toml` and open it at `http://<id>.<project>.localhost:28849` |
 | `rushdino config get` / `set <key> <value>` | Read or change one `config.toml` value on the running server |
 | `rushdino kill-switch engage` / `release` / `status` | Halt or resume all autonomous work, even while the server is down |
 | `rushdino upgrade [--beta \| --version <v>]` | Upgrade to the latest stable, beta or a pinned release |
@@ -80,8 +81,8 @@ Release with `./scripts/release.sh patch --latest` (stable) or `./scripts/releas
 - [Coding standards](./CODING_STANDARDS.md)
 - [Architecture decisions](./docs/adr/)
 - [Brand and design system](./docs/brand/BRAND.md)
-- Operating guides: [Telegram](./docs/telegram.md), [OpenRouter](./docs/openrouter.md), [OpenCode](./docs/opencode.md), [dictation](./docs/dictation.md), [metrics and costs](./docs/metrics-costs.md)
-- [Learning reviews](./docs/learning-reviews.md) and [known gaps](./docs/tech-debt.md)
+- Operating guides: [Telegram](./docs/telegram.md), [OpenRouter](./docs/openrouter.md), [OpenCode](./docs/opencode.md), [Vercel AI Gateway](./docs/vercel-ai-gateway.md), [dictation](./docs/dictation.md), [metrics and costs](./docs/metrics-costs.md)
+- [Known gaps](./docs/tech-debt.md)
 
 ## License
 

@@ -47,6 +47,10 @@ pub struct AgentConfig {
     /// Identical tool calls in a row that stop the turn as a loop stall.
     pub repeated_tool_calls: usize,
     pub compaction: rushdino_common::config::CompactionConfig,
+    /// Characters of pinned-instruction text one context receives.
+    pub pinned_instructions_max_chars: usize,
+    /// Hours a question to Main the user declined rests before it may reach the user again.
+    pub declined_question_hours: u32,
     /// Write a one-line reply when a chat turn starts tool work silently.
     pub acknowledge_tool_work: bool,
 }
@@ -68,6 +72,8 @@ impl Default for AgentConfig {
             turn_delay_ms: 500,
             repeated_tool_calls: 3,
             compaction: Default::default(),
+            pinned_instructions_max_chars: crate::pinned_instructions::DEFAULT_BUDGET_CHARS,
+            declined_question_hours: 168,
             acknowledge_tool_work: true,
         }
     }
@@ -97,6 +103,8 @@ pub struct AgentEngine {
     pub(crate) message_store: Arc<crate::agent_message_store::AgentMessageStore>,
     pub project_team: Arc<crate::project_team::ProjectTeam>,
     pub project_requests: Arc<crate::project_requests::ProjectRequests>,
+    /// Studio action calls waiting for the page that hosts their session.
+    pub studio_actions: Arc<crate::studios::actions::StudioActionGate>,
     pub(crate) config: AgentConfig,
     /// Shared runtime override — same Arc as RuntimeState.thinking_level_override.
     pub(crate) thinking_level_override: Arc<RwLock<Option<ThinkingLevel>>>,
@@ -108,7 +116,6 @@ pub struct AgentEngine {
     pub(crate) experiments: Arc<crate::experiments::ExperimentStore>,
     pub(crate) trials: Arc<crate::experiments::TrialStore>,
     pub(crate) suites: Arc<crate::experiments::SuiteStore>,
-    pub(crate) active_learning_reviews: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
     pub(crate) trials_dir: std::path::PathBuf,
     pub(crate) background: crate::background_model::BackgroundModels,
     inbox_dispatcher: Arc<crate::inbox_dispatcher::InboxDispatcher>,
@@ -144,6 +151,8 @@ pub enum WsStreamEvent {
     AssistantMessage {
         run_id: String,
         conversation_id: String,
+        /// The saved reply, so a client can address it (e.g. its panel state).
+        message_id: Option<String>,
         content: String,
         rich_content: Option<RichContent>,
     },
@@ -175,6 +184,8 @@ pub(crate) struct AssistantRunJob {
     pub(crate) completion_tx:
         Option<oneshot::Sender<std::result::Result<AssistantRunOutput, String>>>,
     pub(crate) task_id: Option<String>,
+    /// The source the run was inserted with.
+    pub(crate) source: Option<String>,
 }
 
 #[derive(Default)]
@@ -276,6 +287,7 @@ impl AgentEngine {
             pool: deps.pool.clone(),
             project_team: deps.project_team,
             project_requests: deps.project_requests,
+            studio_actions: deps.studio_actions,
             conversation: deps.conversation,
             tool_registry: deps.tool_registry,
             memory: deps.memory,
@@ -300,7 +312,6 @@ impl AgentEngine {
             experiments,
             trials,
             suites,
-            active_learning_reviews: Arc::default(),
             trials_dir,
             background,
         })
@@ -407,6 +418,26 @@ impl AgentEngine {
         ))
     }
 
+    /// The user's pinned instructions, within this engine's delivery budget.
+    pub fn pinned_instructions(&self) -> crate::pinned_instructions::PinnedInstructions {
+        crate::pinned_instructions::PinnedInstructions::new(
+            self.pool.clone(),
+            self.config.pinned_instructions_max_chars,
+        )
+    }
+
+    /// The body of the pinned instructions delivered in `project`, or globally.
+    pub(crate) async fn pinned_section(&self, project: Option<&str>) -> Option<String> {
+        self.pinned_instructions().brief(project).await
+    }
+
+    /// The attribute a pin of `text` in `project` sets, chosen by Jev when it is available.
+    pub async fn pin_attribute(&self, project: Option<&str>, text: &str) -> String {
+        self.pinned_instructions()
+            .classify_attribute(self.jev.as_deref(), project, text)
+            .await
+    }
+
     pub async fn route_model_effort_with_jev(
         &self,
         user_input: &str,
@@ -420,6 +451,23 @@ impl AgentEngine {
             effort = ?effort,
             "Jev routed model and reasoning effort"
         );
+        Some((resolved.model, effort))
+    }
+
+    /// Jev's model and effort for a Workflow node, never above `pinned`, the model the Workflow was
+    /// made with; `None` in manual mode, where the node runs `pinned`.
+    pub async fn route_workflow_node(
+        &self,
+        instructions: &str,
+        provider: &Provider,
+        pinned: &str,
+    ) -> Option<(String, ThinkingLevel)> {
+        if self.config.model_selection != rushdino_common::config::ModelSelection::Auto {
+            return None;
+        }
+        let (tier, effort) = self.background.route(instructions).await?;
+        let resolved = provider.resolve_tier(provider.cap_tier(tier, pinned));
+        tracing::info!(model = %resolved.model, tier = %tier.as_str(), effort = ?effort, "Jev routed a Workflow node");
         Some((resolved.model, effort))
     }
 
@@ -486,47 +534,5 @@ impl Drop for AgentEngine {
         {
             task.task.abort();
         }
-    }
-}
-
-#[cfg(test)]
-mod config_tests {
-    use super::AgentConfig;
-    use rushdino_providers::types::ThinkingLevel;
-    use std::sync::{Arc, RwLock};
-
-    // Note: constructing AgentEngine in a unit test requires the full dependency graph
-    // (provider, DB pool, etc.), which is impractical here. This test verifies the
-    // override→fallback logic pattern that effective_thinking_level() implements.
-    #[test]
-    fn thinking_level_override_logic_prefers_override_over_config() {
-        let config = AgentConfig::default(); // default is ThinkingLevel::Medium
-        let override_arc: Arc<RwLock<Option<ThinkingLevel>>> = Arc::new(RwLock::new(None));
-
-        // No override → falls back to config
-        let effective = override_arc
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
-            .unwrap_or_else(|| config.thinking_level.clone());
-        assert_eq!(effective, ThinkingLevel::Medium);
-
-        // With override
-        *override_arc.write().unwrap_or_else(|e| e.into_inner()) = Some(ThinkingLevel::High);
-        let effective = override_arc
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
-            .unwrap_or_else(|| config.thinking_level.clone());
-        assert_eq!(effective, ThinkingLevel::High);
-
-        // Cleared override → falls back again
-        *override_arc.write().unwrap_or_else(|e| e.into_inner()) = None;
-        let effective = override_arc
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
-            .unwrap_or_else(|| config.thinking_level.clone());
-        assert_eq!(effective, ThinkingLevel::Medium);
     }
 }

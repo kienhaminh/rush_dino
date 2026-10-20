@@ -375,7 +375,6 @@ async fn template_scope(
     }
     Ok(WorkflowTemplateScope::Project {
         project_id: project_id.to_owned(),
-        agent_id: "main".to_owned(),
     })
 }
 

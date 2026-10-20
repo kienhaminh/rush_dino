@@ -465,7 +465,6 @@ function layerTitle(layer: string) {
     l2Slow: "L2 slow",
     l3Fast: "L3 fast",
     project_context: "Project context",
-    learning: "Learning",
   };
   return titles[layer] ?? layer.replaceAll("_", " ");
 }

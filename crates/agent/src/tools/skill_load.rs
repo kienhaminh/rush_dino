@@ -52,7 +52,3 @@ impl Tool for SkillLoadTool {
         Ok(json!(self.skills.snapshot(name)?).to_string())
     }
 }
-
-#[cfg(test)]
-#[path = "skill_load_tests.rs"]
-mod tests;

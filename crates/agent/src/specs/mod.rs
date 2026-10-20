@@ -5,7 +5,10 @@
 mod context;
 pub mod format;
 
-use std::path::{Path, PathBuf};
+use std::{
+    ffi::OsStr,
+    path::{Path, PathBuf},
+};
 
 use chrono::Utc;
 use rushdino_common::digest::sha256_hex;
@@ -141,11 +144,19 @@ pub fn protected(home: &Path, path: &Path) -> bool {
     let Ok(relative) = path.strip_prefix(library::canonical(&home.join("projects"))) else {
         return false;
     };
-    let parts: Vec<_> = relative.components().collect();
-    parts.len() >= 4
-        && parts[1].as_os_str() == "library"
-        && parts[2].as_os_str() == "specs"
-        && !path.to_string_lossy().ends_with(".draft.md")
+    let parts: Vec<_> = relative.components().map(|part| part.as_os_str()).collect();
+    parts.len() >= 2
+        && library::names_folder(parts[1], "library")
+        && protected_below_managed(&parts[2..])
+}
+
+/// `parts`, below a managed folder, name a Spec file an agent may not write.
+pub fn protected_below_managed(parts: &[&OsStr]) -> bool {
+    parts.len() >= 2
+        && library::names_folder(parts[0], "specs")
+        && !parts[parts.len() - 1]
+            .to_string_lossy()
+            .ends_with(".draft.md")
 }
 
 impl SpecStore {

@@ -468,6 +468,11 @@ impl OrchestrationService {
         } else {
             None
         };
+        if action == "create" && create_project.is_none() {
+            return Err(AppError::Validation(
+                "A Workflow runs its scripts in a Project workspace; resolve the Project with the project list tool and pass its projectId.".into(),
+            ));
+        }
         if let Some(project) = create_project.as_deref() {
             let exists: bool =
                 sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM projects WHERE id=?)")
@@ -483,7 +488,6 @@ impl OrchestrationService {
             let scope = if let Some(run) = &project_run {
                 WorkflowTemplateScope::Project {
                     project_id: run.project_id.clone(),
-                    agent_id: run.agent_id.clone(),
                 }
             } else if local {
                 WorkflowTemplateScope::Operator
@@ -747,7 +751,7 @@ impl OrchestrationService {
                     "Project coordinator run has no persisted Project binding".into(),
                 ));
             }
-            if source.as_deref() == Some("command_task") {
+            if source.as_deref() == Some(rushdino_agent::runtime::COMMAND_TASK_SOURCE) {
                 let run_conversation_id: Option<String> = row.get("conversation_id");
                 if run_conversation_id.as_deref() != Some(context.conversation_id.as_str()) {
                     return Err(AppError::Validation(

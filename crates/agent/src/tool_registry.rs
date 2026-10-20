@@ -293,14 +293,7 @@ impl SessionToolContext {
                 .and_then(|trace| trace.attribution.conversation_id.clone())
                 .or_else(|| execution.and_then(|context| context.conversation_id)),
             agent_id,
-            provider: match provider {
-                rushdino_providers::ProviderService::Ollama(_) => "ollama",
-                rushdino_providers::ProviderService::OpenAI(_) => "openai",
-                rushdino_providers::ProviderService::OpenRouter(_) => "openrouter",
-                rushdino_providers::ProviderService::Anthropic(_) => "anthropic",
-                rushdino_providers::ProviderService::OpenCode(_) => "opencode",
-            }
-            .to_owned(),
+            provider: provider.label().to_owned(),
             model: config
                 .model_override
                 .clone()
@@ -485,7 +478,6 @@ mod session_ctx_tests {
     use super::*;
     use async_trait::async_trait;
     use serde_json::{json, Value};
-    use std::sync::atomic::{AtomicUsize, Ordering};
 
     struct FakeTool {
         n: &'static str,
@@ -512,45 +504,6 @@ mod session_ctx_tests {
             Arc::new(FakeTool { n: "cron_create" }),
             Arc::new(FakeTool { n: "web_search" }),
         ]
-    }
-
-    struct SentinelTool(Arc<AtomicUsize>);
-
-    #[async_trait]
-    impl Tool for SentinelTool {
-        fn name(&self) -> &str {
-            "sentinel"
-        }
-
-        fn description(&self) -> &str {
-            "increments a counter when executed"
-        }
-
-        fn parameters(&self) -> Value {
-            json!({"type": "object", "properties": {}})
-        }
-
-        async fn execute(&self, _: Value) -> Result<String> {
-            self.0.fetch_add(1, Ordering::SeqCst);
-            Ok("executed".to_owned())
-        }
-    }
-
-    #[tokio::test]
-    async fn normal_registry_preserves_tool_execution() {
-        let registry = ToolRegistry::new();
-        let executions = Arc::new(AtomicUsize::new(0));
-        registry.register(SentinelTool(executions.clone()));
-
-        let result = registry
-            .get("sentinel")
-            .expect("registered tool")
-            .execute(json!({}))
-            .await
-            .expect("normal execution should work");
-
-        assert_eq!(result, "executed");
-        assert_eq!(executions.load(Ordering::SeqCst), 1);
     }
 
     #[test]

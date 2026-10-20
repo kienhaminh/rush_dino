@@ -11,15 +11,16 @@ enum SmokeTest {
         let openUISmoke = CommandLine.arguments.contains("--openui-smoke")
         if !openUISmoke && environment["RUSHDINO_HERD_ARTIFACT_DIR"] == nil && environment["RUSHDINO_PAGES_ARTIFACT_DIR"] == nil
             && environment["RUSHDINO_PROMPT_CACHE_ARTIFACT"] == nil
-            && environment["RUSHDINO_LEARNING_ARTIFACT"] == nil
             && environment["RUSHDINO_WINDOW_CHROME_ARTIFACT_DIR"] == nil
             && environment["RUSHDINO_RETENTION_ARTIFACT_DIR"] == nil
-            && environment["RUSHDINO_SCROLLER_ARTIFACT_DIR"] == nil {
+            && environment["RUSHDINO_SCROLLER_ARTIFACT_DIR"] == nil
+            && environment["RUSHDINO_STUDIO_SMOKE_ARTIFACT"] == nil {
             Task.detached { exit(await run()) }
             dispatchMain()
         }
         let app = NSApplication.shared
         let interactive = openUISmoke || environment["RUSHDINO_WINDOW_CHROME_ARTIFACT_DIR"] != nil || environment["RUSHDINO_SCROLLER_ARTIFACT_DIR"] != nil
+            || environment["RUSHDINO_STUDIO_SMOKE_ARTIFACT"] != nil
         if openUISmoke { app.delegate = nil }
         app.setActivationPolicy(interactive ? .regular : .prohibited)
         if interactive { app.finishLaunching() }
@@ -47,6 +48,10 @@ enum SmokeTest {
                 try await renderModelChoiceArtifact(path)
                 return 0
             }
+            if ProcessInfo.processInfo.environment["RUSHDINO_STUDIO_SMOKE_ARTIFACT"] != nil {
+                try await studioRoundTrip()
+                return 0
+            }
             if ProcessInfo.processInfo.environment["RUSHDINO_SCROLLER_ARTIFACT_DIR"] != nil {
                 try await scrollerRoundTrip()
                 return 0
@@ -57,10 +62,6 @@ enum SmokeTest {
             }
             if ProcessInfo.processInfo.environment["RUSHDINO_PROMPT_CACHE_ARTIFACT"] != nil {
                 try await renderPromptCacheArtifact()
-                return 0
-            }
-            if ProcessInfo.processInfo.environment["RUSHDINO_LEARNING_ARTIFACT"] != nil {
-                try await renderLearningArtifact()
                 return 0
             }
             if ProcessInfo.processInfo.environment["RUSHDINO_RETENTION_ARTIFACT_DIR"] != nil {
@@ -171,7 +172,6 @@ private func chatControlsRoundTrip(_ api: APIClient) async throws {
     }
     print("smoke: metrics report ok")
     try await projectCoordinationRoundTrip(api)
-    try await learningRoundTrip(api)
     try await commandTaskRoundTrip(api)
     try await api.deleteProfile(id: profileID)
 }

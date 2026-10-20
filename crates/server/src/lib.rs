@@ -11,6 +11,8 @@ mod codex_oauth;
 pub mod coding_agents;
 pub mod commands;
 pub mod cron_runtime;
+mod dream_schedule;
+pub mod environments;
 mod epoch_retention;
 mod host_metrics;
 #[cfg(target_os = "macos")]
@@ -23,6 +25,7 @@ mod opencode_catalog;
 mod openrouter_catalog;
 pub mod orchestration;
 mod project_store;
+mod provider_connections;
 mod provider_runtime;
 pub mod routes;
 mod runtime_log_store;
@@ -34,7 +37,9 @@ mod system_broker;
 mod telegram;
 mod trace_retention;
 mod usage_pricing;
+mod vercel_catalog;
 pub mod web_host;
+pub mod web_listener;
 pub mod ws;
 
 use std::sync::Arc;
@@ -145,7 +150,7 @@ pub async fn run_server() -> Result<()> {
 
     let pool = Arc::new(db::open_and_migrate(&config.db_path).await?);
 
-    let app = build_app(
+    let (app, state) = build_app_with_state(
         config.clone(),
         credentials,
         config_path,
@@ -168,10 +173,33 @@ pub async fn run_server() -> Result<()> {
             );
         }
         tracing::info!("browser workspace listening on http://{web_addr}");
+        state
+            .environments
+            .set_shared_port(web_listener.local_addr()?.port());
         Some((web_listener, web_app))
     } else {
         None
     };
+
+    if config.environments.proxy_enabled {
+        let proxy_addr = ("127.0.0.1", config.environments.proxy_port);
+        match TcpListener::bind(proxy_addr).await {
+            Ok(listener) => {
+                let port = listener.local_addr()?.port();
+                state.environments.set_proxy_port(port);
+                tracing::info!("environment proxy listening on http://*.localhost:{port}");
+                tokio::spawn(environments::proxy::serve(
+                    listener,
+                    state.environments.clone(),
+                ));
+            }
+            Err(error) => tracing::warn!(
+                %error,
+                port = config.environments.proxy_port,
+                "environment proxy cannot bind; environments are reachable on their direct ports"
+            ),
+        }
+    }
 
     let asset_home = init::default_home_dir();
     tokio::spawn(async move {
@@ -183,11 +211,19 @@ pub async fn run_server() -> Result<()> {
     let api = axum::serve(listener, app).with_graceful_shutdown(shutdown_signal());
     let served = match web {
         Some((web_listener, web_app)) => {
-            let web = axum::serve(web_listener, web_app).with_graceful_shutdown(shutdown_signal());
-            tokio::try_join!(api.into_future(), web.into_future()).map(|_| ())
+            let web = web_listener::serve(
+                web_listener,
+                web_app,
+                state.environments.clone(),
+                Arc::new(web_host::operator_hosts(&config.web)),
+                shutdown_signal(),
+            );
+            let (api, ()) = tokio::join!(api.into_future(), web);
+            api
         }
         None => api.await,
     };
+    state.environments.stop_all().await;
     served.map_err(|e| AppError::Agent(format!("server error: {e}")))
 }
 

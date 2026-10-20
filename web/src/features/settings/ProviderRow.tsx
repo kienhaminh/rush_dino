@@ -7,20 +7,21 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { ErrorNotice } from "../../components/AsyncContent";
+import { Modal } from "../../components/Modal";
 import { ApiError } from "@/lib/http";
-import { providerConnectionSignature, settingsApi, settingsKeys } from "./api";
+import { settingsApi, settingsKeys } from "./api";
 import type {
   ProviderConnectionCheck,
   ProviderProfile,
   ProviderVerification,
 } from "./api";
 import { ProviderModels } from "./ProviderModels";
-import {
-  readProviderConnectionCheck,
-  saveProviderConnectionCheck,
-} from "./connection-status";
+import { ProviderSignIn } from "./ProviderSignIn";
+import { canSignIn, isLegacyProfile } from "./subscriptionSignIn";
 
 const RESTORED_FAILURE =
   "The last connection test failed. Test again to see why.";
@@ -34,6 +35,7 @@ const providerLogos: Record<string, { src: string; neutral?: boolean }> = {
   openai: { src: "/providers/openai.svg", neutral: true },
   opencode: { src: "/coding-agents/opencode.svg", neutral: true },
   openrouter: { src: "/providers/openrouter.svg", neutral: true },
+  vercel: { src: "/providers/vercel.svg", neutral: true },
 };
 
 export function ProviderLogo({ kind }: { kind: string }) {
@@ -65,31 +67,44 @@ export function ProviderRow({
   children?: ReactNode;
 }) {
   const [viewModels, setViewModels] = useState(false);
+  const [signingIn, setSigningIn] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const client = useQueryClient();
-  const signature = providerConnectionSignature(profile);
-  // Restoring a badge reads local metadata and never probes the provider.
+  const remove = useMutation({
+    mutationFn: () => settingsApi.removeProfile(profile.id),
+    onSuccess: async () => {
+      client.removeQueries({ queryKey: settingsKeys.connection(profile.id) });
+      client.removeQueries({ queryKey: settingsKeys.models(profile.id) });
+      await Promise.all([
+        client.invalidateQueries({ queryKey: settingsKeys.profiles }),
+        client.invalidateQueries({ queryKey: settingsKeys.config }),
+      ]);
+    },
+  });
+  // The server keeps the last test, so reading it never probes the provider.
   const lastCheck = useQuery<ProviderConnectionCheck | null>({
     queryKey: settingsKeys.connection(profile.id),
-    queryFn: () => readProviderConnectionCheck(profile),
+    queryFn: ({ signal }) => settingsApi.connection(profile.id, signal),
     staleTime: 0,
     retry: false,
-    gcTime: Infinity,
   });
   const verification = useMutation({
     mutationFn: (testedProfile: ProviderProfile) =>
       settingsApi.testConnection(testedProfile.id),
-    // A request that never reached the provider says nothing about it, so
-    // only answered tests replace the saved status.
+    // The server records every answered test; show it without a refetch.
     onSuccess: async (result, testedProfile) => {
-      const check = await saveProviderConnectionCheck(testedProfile, result);
       const queryKey = settingsKeys.connection(testedProfile.id);
       await client.cancelQueries({ queryKey });
-      client.setQueryData(queryKey, check);
+      client.setQueryData<ProviderConnectionCheck>(queryKey, {
+        connected: isVerified(result),
+        message: result.message,
+        model: result.model,
+        checkedAt: Date.now(),
+      });
     },
   });
-  const check = lastCheck.data?.signature === signature ? lastCheck.data : null;
-  const connected = check ? isVerified(check) : false;
-  // A restored check keeps only its status, so it explains itself generically.
+  const check = lastCheck.data ?? null;
+  const connected = check?.connected ?? false;
   const failedVerification =
     verification.isPending || connected || !check
       ? null
@@ -182,7 +197,26 @@ export function ProviderRow({
               >
                 Edit…
               </DropdownMenuItem>
+              {canSignIn(profile) ? (
+                <DropdownMenuItem
+                  disabled={verification.isPending}
+                  onClick={() => setSigningIn(true)}
+                >
+                  Sign in again…
+                </DropdownMenuItem>
+              ) : null}
               {menuItems}
+              {isLegacyProfile(profile) ? null : (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    variant="destructive"
+                    onClick={() => setRemoving(true)}
+                  >
+                    Remove…
+                  </DropdownMenuItem>
+                </>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
@@ -201,6 +235,43 @@ export function ProviderRow({
           profile={profile}
           onClose={() => setViewModels(false)}
         />
+      ) : null}
+      {signingIn ? (
+        <ProviderSignIn profile={profile} onClose={() => setSigningIn(false)} />
+      ) : null}
+      {removing ? (
+        <Modal
+          title={`Remove ${profile.name}?`}
+          busy={remove.isPending}
+          onClose={() => setRemoving(false)}
+          footer={
+            <div className="flex justify-end gap-2">
+              <Button
+                variant="outline"
+                disabled={remove.isPending}
+                onClick={() => setRemoving(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                variant="destructive"
+                disabled={remove.isPending}
+                onClick={() => remove.mutate()}
+              >
+                {remove.isPending ? "Removing…" : "Remove profile"}
+              </Button>
+            </div>
+          }
+        >
+          <p className="text-sm text-muted-foreground">
+            {profile.auth_method === "oauth"
+              ? "This removes the provider profile and its saved sign-in."
+              : profile.auth_method === "none"
+                ? "This removes the provider profile."
+                : "This removes the provider profile and its saved API key."}
+          </p>
+          <ErrorNotice error={remove.error} />
+        </Modal>
       ) : null}
     </div>
   );

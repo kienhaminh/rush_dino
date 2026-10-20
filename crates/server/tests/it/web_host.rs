@@ -17,18 +17,18 @@ use tokio::net::TcpListener;
 
 use crate::support::{self, signed::Signed};
 
-const SECRET: &str = "web-host-e2e-secret";
+pub(crate) const SECRET: &str = "web-host-e2e-secret";
 const TAILNET_HOST: &str = "box.tailnet-e2e.ts.net";
 const INDEX: &str = "<!doctype html><title>RushDino web e2e</title>";
 
-async fn free_port() -> u16 {
+pub(crate) async fn free_port() -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
         .expect("reserve port");
     listener.local_addr().expect("addr").port()
 }
 
-fn write_config(home: &Path, api_port: u16, web: Value) {
+pub(crate) fn write_config(home: &Path, api_port: u16, web: Value) {
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("initialize home");
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
     config.port = api_port;
