@@ -2,7 +2,9 @@
 //! claim in Main. A claim raised from one Project's dream stays in that Project's Memory, and
 //! its global record waits; seen under two Project scopes it is proposed for approval, labeled
 //! with its Projects, and applies once the user states it in Main. Raised Observations never support global Guidance.
+//! What a Project raised counts for nothing once that Project is Isolated.
 use serde_json::json;
+use sqlx::Row;
 
 use super::{Checked, Consolidator, Plan};
 use crate::{
@@ -21,13 +23,20 @@ pub(super) struct Origin {
     pub stated: bool,
     /// The Projects whose dreams raised it, as (id, name), in order of first citation.
     pub projects: Vec<(String, String)>,
+    /// Some of it was raised by a Project that is now Isolated, and counts for nothing.
+    pub isolated: bool,
 }
 
 impl Origin {
     /// Whether the claim waits in its one Project's Memory rather than reaching the global
     /// scope.
     pub fn waits(&self) -> bool {
-        !self.stated && self.projects.len() == 1
+        !self.stated && (self.projects.len() == 1 || self.only_isolated())
+    }
+
+    /// Whether the only user evidence was raised by Projects that are now Isolated.
+    pub fn only_isolated(&self) -> bool {
+        self.isolated && !self.stated && self.projects.is_empty()
     }
 }
 
@@ -49,13 +58,19 @@ impl Consolidator<'_> {
             if origin.projects.iter().any(|(id, _)| id == project) {
                 continue;
             }
-            let name: Option<String> = sqlx::query_scalar("SELECT name FROM projects WHERE id=?1")
+            let row = sqlx::query("SELECT name, isolated FROM projects WHERE id=?1")
                 .bind(project)
                 .fetch_optional(&**self.pool)
                 .await?;
-            origin
-                .projects
-                .push((project.clone(), name.unwrap_or_else(|| project.clone())));
+            let (name, isolated) = match row {
+                Some(row) => (row.try_get("name")?, row.try_get("isolated")?),
+                None => (project.clone(), false),
+            };
+            if isolated {
+                origin.isolated = true;
+                continue;
+            }
+            origin.projects.push((project.clone(), name));
         }
         Ok(origin)
     }

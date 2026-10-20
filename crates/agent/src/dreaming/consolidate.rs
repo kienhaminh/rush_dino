@@ -335,7 +335,12 @@ impl Consolidator<'_> {
         let claim = claim_of(proposed, None, self.own_scope().as_deref())?;
         let text = text_of(proposed, &kind)?;
         let origin = self.origin(&evidence).await?;
-        if kind == "guidance" && !origin.projects.is_empty() {
+        if origin.only_isolated() {
+            return Err(Stop::Drop(
+                "it rests only on Observations raised by a Project that is now Isolated".to_owned(),
+            ));
+        }
+        if kind == "guidance" && (!origin.projects.is_empty() || origin.isolated) {
             return Err(Stop::Drop(
                 "an Observation raised from a Project never supports global Guidance".to_owned(),
             ));

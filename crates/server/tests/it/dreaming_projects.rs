@@ -3,7 +3,7 @@
 //! only that Project's prompts. A Project user Observation about the user is raised to the
 //! global scope without its Project; the global dream applies it once the user states it in
 //! Main and proposes it, labeled with its Projects, once two Projects raise it. An Isolated
-//! Project raises nothing.
+//! Project raises nothing, and what it raised before it was Isolated no longer counts.
 //!
 //! Failure scenarios this E2E guards:
 //! - a Project dream reads nothing the user sent its Project, or reads another Project's turns;
@@ -17,7 +17,8 @@
 //! Writes `$CARGO_TARGET_TMPDIR/dreaming_project_guidance.json`,
 //! `dreaming_project_promotion_stated.json`, `dreaming_project_promotion_two.json`,
 //! `dreaming_project_promotion_same_dream.json`, `dreaming_project_promotion_proposed_stated.json`,
-//! `dreaming_project_isolated.json`, `dreaming_project_global_guidance.json`,
+//! `dreaming_project_isolated.json`, `dreaming_project_isolated_later.json`,
+//! `dreaming_project_global_guidance.json`,
 //! `dreaming_project_raise_not_json.json` and `dreaming_project_hand_off.json`.
 use reqwest::Method;
 use serde_json::{json, Value};
@@ -663,6 +664,60 @@ async fn an_isolated_project_raises_nothing() {
         "dreaming_project_isolated.json",
         &json!({"project": project, "observations": observations,
                 "projectRecords": project_records, "globalDream": global}),
+    );
+}
+
+/// Failure scenario: a claim an Isolated Project raised before it was Isolated still counts
+/// toward promotion, so a second Project's raise proposes it for global Memory.
+#[tokio::test]
+async fn an_isolated_projects_earlier_raise_is_not_promoted() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |_| {}).await;
+    evaluate(&env);
+    promote(&env);
+    let atlas = env.create_project("Atlas").await;
+    let borealis = env.create_project("Borealis").await;
+    env.say_to(&atlas, "Summarize the report", "A long summary.")
+        .await;
+    env.say_to(&atlas, "Actually, keep replies concise.", "Sure.")
+        .await;
+    assert_eq!(env.dream_of(&atlas).await["status"], "completed");
+    assert_eq!(env.dream().await["status"], "completed");
+    assert_eq!(global_preference(&env).await["status"], "waiting");
+
+    let (status, updated) = env
+        .api()
+        .call(
+            Method::PATCH,
+            &format!("/api/projects/{atlas}"),
+            Some(json!({"isolated": true})),
+        )
+        .await;
+    assert!(status.is_success(), "{updated}");
+    env.say_to(&borealis, "Summarize the report", "A long summary.")
+        .await;
+    env.say_to(&borealis, "Actually, keep replies concise.", "Sure.")
+        .await;
+    assert_eq!(env.dream_of(&borealis).await["status"], "completed");
+    let global = env.dream().await;
+    assert_eq!(global["status"], "completed", "{global}");
+    let record = global_preference(&env).await;
+    let journal = env.journal().await;
+    assert_eq!(
+        record["status"], "waiting",
+        "with Atlas Isolated, only Borealis raised the claim: {record} {journal:#}"
+    );
+    assert!(
+        journal["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|change| change["gate"] != "approval"),
+        "nothing is proposed for approval: {journal:#}"
+    );
+    write_artifact(
+        "dreaming_project_isolated_later.json",
+        &json!({"dream": global, "record": record, "journal": journal}),
     );
 }
 
