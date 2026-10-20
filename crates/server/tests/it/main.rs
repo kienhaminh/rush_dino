@@ -39,6 +39,7 @@ mod dreaming_library;
 mod dreaming_measurement;
 mod dreaming_projects;
 mod dreaming_runs;
+mod dreaming_upgrade;
 mod epoch_diff;
 mod epoch_retention;
 mod experiment_stop;
