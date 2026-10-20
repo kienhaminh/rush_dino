@@ -9,6 +9,7 @@
 //! - a Project dream reads nothing the user sent its Project, or reads another Project's turns;
 //! - the global dream reads a request the user sent a Project as something said to Main;
 //! - Project Guidance waits for approval instead of applying with undo;
+//! - Project Guidance that would run a command applies without approval;
 //! - Project Guidance reaches Main or another Project's Main session;
 //! - Project Guidance never reaches its own Project's next Epoch;
 //! - a Project dream tests Guidance in Main's prompt rather than its Project Main session's;
@@ -20,7 +21,8 @@
 //! `dreaming_project_promotion_stated.json`, `dreaming_project_promotion_two.json`,
 //! `dreaming_project_promotion_same_dream.json`, `dreaming_project_promotion_proposed_stated.json`,
 //! `dreaming_project_isolated.json`, `dreaming_project_isolated_later.json`,
-//! `dreaming_project_global_guidance.json`, `dreaming_project_guidance_budget.json`,
+//! `dreaming_project_global_guidance.json`,
+//! `dreaming_project_command_guidance.json`, `dreaming_project_guidance_budget.json`,
 //! `dreaming_project_raise_not_json.json` and `dreaming_project_hand_off.json`.
 use reqwest::Method;
 use serde_json::{json, Value};
@@ -31,7 +33,8 @@ use crate::support::{
     text_of,
 };
 
-const RULE: &str = "When committing code, run cargo fmt first.";
+const RULE: &str = "When committing code, keep each commit to one change.";
+const COMMAND: &str = "When committing code, run cargo fmt first.";
 const NEAR_MISS: &str = "Explain the parser design";
 
 /// The system prompt of the first provider request whose last user message contains `marker`:
@@ -81,14 +84,10 @@ fn evaluate(env: &DreamEnv) {
     });
 }
 
-#[tokio::test]
-async fn project_guidance_reaches_only_its_project() {
-    let home = tempfile::tempdir().expect("temp home");
-    let env = DreamEnv::start(home.path(), |_| {}).await;
-    evaluate(&env);
-    let atlas = env.create_project("Atlas").await;
-    let borealis = env.create_project("Borealis").await;
-    let scope = format!("project:{atlas}");
+/// A runtime model that extracts the user's last line, tests `text` as applying everywhere but
+/// the near-miss, and proposes Guidance `text` for the Project in `scope`, citing every
+/// Observation about cargo fmt.
+fn propose_guidance(env: &DreamEnv, scope: String, text: &'static str) {
     env.respond_with(move |body| {
         if is_stage(body, "extract") {
             let (label, text) = labeled_lines(body)
@@ -117,30 +116,26 @@ async fn project_guidance_reaches_only_its_project() {
             Vec::new()
         } else {
             vec![json!({"op": "add", "kind": "guidance", "subject": "team",
-                "attribute": "formatting before commits", "scope": scope,
+                "attribute": "commit habits", "scope": scope,
                 "polarity": "positive", "conditions": "when committing code",
-                "target": "project", "issue": "unformatted commits", "text": RULE,
+                "target": "project", "issue": "messy commits", "text": text,
                 "evidence": cited, "near_miss": near_miss})]
         };
         Some(json!({"operations": operations}).to_string())
     });
+}
 
-    env.say_to(&atlas, "Commit the parser", "Committed.").await;
-    env.say_to(
-        &atlas,
-        "Actually, run cargo fmt before committing.",
-        "Sure.",
-    )
-    .await;
-    env.say_to(&atlas, NEAR_MISS, "It is recursive descent.")
-        .await;
-    env.say_to(&atlas, "Commit the lexer", "Committed.").await;
-    env.say_to(
-        &atlas,
-        "Actually, always run cargo fmt before committing.",
-        "Sure.",
-    )
-    .await;
+#[tokio::test]
+async fn project_guidance_reaches_only_its_project() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |_| {}).await;
+    evaluate(&env);
+    let atlas = env.create_project("Atlas").await;
+    let borealis = env.create_project("Borealis").await;
+    let scope = format!("project:{atlas}");
+    propose_guidance(&env, scope, RULE);
+
+    ask_for_formatting(&env, &atlas).await;
 
     let global = env.dream().await;
     assert_eq!(global["status"], "completed", "{global}");
@@ -229,7 +224,80 @@ async fn project_guidance_reaches_only_its_project() {
     );
 }
 
-const LINT: &str = "When committing code, run cargo clippy first.";
+/// Two corrections in `project` asking for cargo fmt before commits, around the near-miss.
+async fn ask_for_formatting(env: &DreamEnv, project: &str) {
+    env.say_to(project, "Commit the parser", "Committed.").await;
+    env.say_to(
+        project,
+        "Actually, run cargo fmt before committing.",
+        "Sure.",
+    )
+    .await;
+    env.say_to(project, NEAR_MISS, "It is recursive descent.")
+        .await;
+    env.say_to(project, "Commit the lexer", "Committed.").await;
+    env.say_to(
+        project,
+        "Actually, always run cargo fmt before committing.",
+        "Sure.",
+    )
+    .await;
+}
+
+/// Failure scenario: Project Guidance that would run a command applies without approval.
+#[tokio::test]
+async fn project_guidance_with_a_command_waits_for_approval() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |_| {}).await;
+    evaluate(&env);
+    let atlas = env.create_project("Atlas").await;
+    propose_guidance(&env, format!("project:{atlas}"), COMMAND);
+    ask_for_formatting(&env, &atlas).await;
+
+    let dreamed = env.dream_of(&atlas).await;
+    assert_eq!(dreamed["status"], "completed", "{dreamed}");
+    let journal = env.journal_of(&atlas).await;
+    let add = journal["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|change| change["operation"] == "add")
+        .cloned()
+        .unwrap_or_else(|| panic!("the Project dream journals the add: {journal:#}"));
+    assert_eq!(add["status"], "proposed", "{add}");
+    assert_eq!(add["gate"], "approval", "{add}");
+    assert!(
+        add["gateReason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("cargo")),
+        "the journal names the command: {add}"
+    );
+    let records = env.records_of(&atlas).await;
+    let record = records
+        .iter()
+        .find(|record| record["text"] == COMMAND)
+        .unwrap_or_else(|| panic!("no record {COMMAND}: {records:#?}"));
+    assert_eq!(record["status"], "proposed", "{record}");
+
+    env.api()
+        .post(
+            &format!("/api/sessions/project-main-{atlas}/reset"),
+            json!({}),
+        )
+        .await;
+    env.say_to(&atlas, "Commit the tests", "Committed.").await;
+    let own = system_with(&env, "Commit the tests");
+    assert!(
+        !own.contains(COMMAND),
+        "Guidance with a command stays out of the Project's prompt until approved: {own}"
+    );
+    write_artifact(
+        "dreaming_project_command_guidance.json",
+        &json!({"dream": dreamed, "journal": journal, "records": records, "atlasSystem": own}),
+    );
+}
+
+const LINT: &str = "When committing code, fix every lint warning first.";
 
 /// Failure scenario: Project Guidance applies without approval but is never held to the
 /// Guidance budget, so it piles up in every Project prompt.
@@ -264,12 +332,7 @@ async fn project_guidance_over_its_budget_retires_the_weakest_item() {
             .map(|(label, _)| label.clone());
         let mut operations = Vec::new();
         for (needle, text, attribute, issue) in [
-            (
-                "cargo fmt",
-                RULE,
-                "formatting before commits",
-                "unformatted commits",
-            ),
+            ("cargo fmt", RULE, "commit size", "commits mixing changes"),
             (
                 "clippy",
                 LINT,
@@ -385,41 +448,7 @@ async fn the_global_dream_writes_no_project_guidance() {
     let atlas = env.create_project("Atlas").await;
     let scope = format!("project:{atlas}");
     let claimed = scope.clone();
-    env.respond_with(move |body| {
-        if is_stage(body, "extract") {
-            let (label, text) = labeled_lines(body)
-                .into_iter()
-                .rfind(|(label, _)| label.starts_with('u'))?;
-            return Some(json!({"observations": [{"source": label, "content": text}]}).to_string());
-        }
-        if is_stage(body, "comprehend") {
-            let applies = !text_of(&body["messages"][1]).contains(NEAR_MISS);
-            return Some(json!({"applies": applies}).to_string());
-        }
-        if !is_stage(body, "propose") {
-            return None;
-        }
-        let lines = labeled_lines(body);
-        let cited: Vec<String> = lines
-            .iter()
-            .filter(|(label, text)| label.starts_with('o') && text.contains("cargo fmt"))
-            .map(|(label, _)| label.clone())
-            .collect();
-        let near_miss = lines
-            .iter()
-            .find(|(label, text)| label.starts_with('q') && text.contains(NEAR_MISS))
-            .map(|(label, _)| label.clone());
-        let operations: Vec<Value> = if cited.is_empty() {
-            Vec::new()
-        } else {
-            vec![json!({"op": "add", "kind": "guidance", "subject": "team",
-                "attribute": "formatting before commits", "scope": claimed,
-                "polarity": "positive", "conditions": "when committing code",
-                "target": "project", "issue": "unformatted commits", "text": RULE,
-                "evidence": cited, "near_miss": near_miss})]
-        };
-        Some(json!({"operations": operations}).to_string())
-    });
+    propose_guidance(&env, claimed, RULE);
 
     env.say("Commit the parser", "Committed.").await;
     env.say(
