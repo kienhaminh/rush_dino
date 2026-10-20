@@ -85,13 +85,16 @@ test("types each draft into its composer before it is sent", () => {
   );
   expect(draftAt("telegram", telegram.to)).toBe("");
   expect(draftAt("desktop", middle)).toBe("");
-  const question = telegramChats.direct.messages[1]!;
-  expect(question.text).not.toContain("desktop app");
-  expect(question.choice?.options).toContain(question.choice!.picked);
-  // The bot isn't "typing…" while the question waits for a tap.
+  // Dino asks in plain words and your next message is the go-ahead.
+  const [, question, reply] = telegramChats.direct.messages;
+  expect(question!.from).toBe("dino");
+  expect(question!.text).not.toContain("desktop app");
+  expect(reply!.from).toBe("you");
+  expect(drafts.some((draft) => draft.text === reply!.text)).toBe(true);
+  // The bot isn't "typing…" while it waits for that message.
   expect(
     telegramChats.direct.typing.some(
-      ([from, to]) => question.choice!.tap >= from && question.choice!.tap < to,
+      ([from, to]) => reply!.at - 1 >= from && reply!.at - 1 < to,
     ),
   ).toBe(false);
 });

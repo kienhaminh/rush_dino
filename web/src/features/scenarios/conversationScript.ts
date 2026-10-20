@@ -25,8 +25,9 @@ export const direct = {
   reaction: directSent + 300,
   typing: directSent + 500,
   question: directSent + 1600,
-  tap: directSent + 3400,
-  answered: directSent + 3800,
+  replyTyping: directSent + 2800,
+  answered: directSent + 4000,
+  answerReaction: directSent + 4300,
   reply: directSent + 6800,
 };
 
@@ -74,6 +75,12 @@ export const drafts: {
   },
   {
     surface: "telegram",
+    from: direct.replyTyping,
+    to: direct.answered,
+    text: "New branch is fine, go ahead",
+  },
+  {
+    surface: "telegram",
     from: groupTyping,
     to: group.sent,
     text: "@rushdino_bot is main green?",
@@ -91,19 +98,6 @@ export function draftAt(surface: Surface, time: number) {
 
 export const inputTitle = "Choose the branch for the guide fix";
 
-/**
- * A question asked in the chat as inline buttons; tapping one edits the
- * message to show the answer. Planned: today the bot only sends a notice
- * and the question waits in the desktop app.
- */
-export type TelegramChoice = {
-  options: string[];
-  picked: string;
-  /** When the button is tapped, then when the message shows the answer. */
-  tap: number;
-  answered: number;
-};
-
 export type TelegramMessage = {
   id: string;
   at: number;
@@ -112,7 +106,8 @@ export type TelegramMessage = {
   text: string;
   /** When the bot's 👍 lands on this message. */
   reaction?: number;
-  choice?: TelegramChoice;
+  /** Not built yet: the scenario shows the intended design. */
+  planned?: boolean;
 };
 
 export type TelegramChat = {
@@ -127,10 +122,10 @@ export const telegramChats: { direct: TelegramChat; group: TelegramChat } = {
   direct: {
     name: "RushDino",
     status: "bot",
-    // No "typing…" while the question waits for you.
+    // No "typing…" while Dino waits for your reply.
     typing: [
       [direct.typing, direct.question],
-      [direct.answered, direct.reply],
+      [direct.answerReaction, direct.reply],
     ],
     messages: [
       {
@@ -144,13 +139,15 @@ export const telegramChats: { direct: TelegramChat; group: TelegramChat } = {
         id: "tg-2",
         at: direct.question,
         from: "dino",
-        text: `${inputTitle}. I'll commit once you pick.`,
-        choice: {
-          options: ["docs/journal-lock (new)", "main"],
-          picked: "docs/journal-lock (new)",
-          tap: direct.tap,
-          answered: direct.answered,
-        },
+        text: "I've drafted the line. Should I commit it to a new branch, docs/journal-lock, or straight to main?",
+        planned: true,
+      },
+      {
+        id: "tg-2b",
+        at: direct.answered,
+        from: "you",
+        text: drafts[3]!.text,
+        reaction: direct.answerReaction,
       },
       {
         id: "tg-3",
@@ -176,7 +173,7 @@ export const telegramChats: { direct: TelegramChat; group: TelegramChat } = {
         id: "tg-g2",
         at: group.sent,
         from: "you",
-        text: drafts[3]!.text,
+        text: drafts[4]!.text,
         reaction: group.reaction,
       },
       {
@@ -239,13 +236,13 @@ export const events: ScriptEvent[] = [
   {
     at: direct.question,
     surface: "telegram",
-    text: "Dino needs input: the question comes to Telegram as buttons",
+    text: "Dino needs a decision, so it asks in the chat like a person would",
     planned: true,
   },
   {
     at: direct.answered,
     surface: "telegram",
-    text: "You tap an answer on the phone and the run carries on; the Mac app isn't needed",
+    text: "Your next message is the go-ahead: Dino reads it and carries on, no desktop needed",
     planned: true,
   },
   {

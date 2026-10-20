@@ -226,30 +226,8 @@ function TelegramThread({ chat, time }: { chat: TelegramChat; time: number }) {
                 <p className="scenario-tg-bubble">
                   {message.author && <b>{message.author}</b>}
                   {message.text}
-                  {message.choice && time >= message.choice.answered && (
-                    <span className="scenario-tg-answer">
-                      ✓ {message.choice.picked}
-                      <i>edited</i>
-                    </span>
-                  )}
                 </p>
-                {message.choice && time < message.choice.answered && (
-                  <span className="scenario-tg-buttons">
-                    {message.choice.options.map((option) => (
-                      <span
-                        key={option}
-                        className={cn(
-                          option === message.choice!.picked &&
-                            time >= message.choice!.tap &&
-                            "pressed",
-                        )}
-                      >
-                        {option}
-                      </span>
-                    ))}
-                  </span>
-                )}
-                {message.choice && (
+                {message.planned && (
                   <span className="scenario-planned">Planned</span>
                 )}
                 {message.reaction != null && time >= message.reaction && (
@@ -319,11 +297,12 @@ export function ScenarioPage() {
       <p className="scenario-intro">
         The Mac app and the web chat read the same Main conversation, so a turn
         sent from one shows up in the other. Telegram gets its own conversation,
-        a 👍 and “typing…” instead of steps, and plain-text replies. Questions
-        from a Telegram run are answered in Telegram with buttons, so you never
-        need the computer; that part is planned (today the bot sends a notice
-        and the question waits in the desktop app). The Mac app is drawn with
-        web components, so its frame is an approximation. Components live in the{" "}
+        a 👍 and “typing…” instead of steps, and plain-text replies. When a
+        Telegram run needs a decision, Dino asks in the chat and your next
+        message tells it what to do, so you never need the computer; that part
+        is planned (today the bot sends a notice and the question waits in the
+        desktop app). The Mac app is drawn with web components, so its frame is
+        an approximation. Components live in the{" "}
         <Link to="/ui-kit">UI kit</Link>.
       </p>
       <div className="scenario-controls">

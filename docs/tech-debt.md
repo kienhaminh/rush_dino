@@ -71,7 +71,7 @@ Gaps we shipped with on purpose. Each entry says what is missing, why it matters
 
 ## Telegram
 
-- **Questions can't be answered in Telegram.** When a Telegram run needs input, the bot only sends "RushDino needs your input: {title}. Continue in the RushDino desktop app." (`crates/server/src/telegram/runs.rs`), and the question waits in the Mac app's Main chat. Someone away from the computer can't answer, so the run stalls. Send choice questions as an inline keyboard, handle `callback_query` to resolve the pending request and edit the message to show the answer, and accept a text reply for free-text fields; keep the desktop hand-off only for forms Telegram can't show. The Scenarios page (`/scenarios`) already plays the intended flow, marked Planned.
+- **Telegram runs can't continue from a chat reply.** When a Telegram run needs input, the bot only sends "RushDino needs your input: {title}. Continue in the RushDino desktop app." (`crates/server/src/telegram/runs.rs`), and the question waits in the Mac app. Someone away from the computer can't move the run on. On Telegram only, Dino should ask in a normal chat message, stop "typing…", and take the user's next message in that chat as the answer and the go-ahead; no inline buttons or forms. The Mac app and web keep their question cards. The Scenarios page (`/scenarios`) already plays this flow, marked Planned.
 
 ## Providers and auth
 
