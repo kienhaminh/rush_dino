@@ -106,7 +106,7 @@ th {
 }
 .bar {
   background: #67ac83;
-  border-radius: 5px 5px 0 0;
+  border-radius: 6px 6px 0 0;
 }
 .panel-scroll {
   position: relative;
@@ -127,7 +127,7 @@ th {
 }
 .panel-scroll [data-slot="scroll-area-thumb"] {
   background: #81978a88;
-  border-radius: 5px;
+  border-radius: 6px;
   width: 6px;
 }
 .host {

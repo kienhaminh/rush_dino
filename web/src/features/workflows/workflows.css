@@ -185,7 +185,7 @@
   align-items: flex-start;
   gap: 6px;
   padding: 8px 12px;
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--wf-warn-soft);
   color: var(--wf-warn);
   font-size: 12.5px;
@@ -214,7 +214,7 @@
   gap: 2px;
   margin-left: auto;
   padding: 4px 6px;
-  border-radius: 14px;
+  border-radius: 12px;
   background: var(--card);
   box-shadow:
     inset 0 0 0 1px var(--border),
@@ -295,7 +295,7 @@
   min-height: 0;
   flex-direction: column;
   overflow: hidden;
-  border-radius: 18px;
+  border-radius: 12px;
   background: var(--card);
   box-shadow:
     inset 0 0 0 1px var(--border),
@@ -304,7 +304,7 @@
 
 .workflow-hub.collapsed {
   height: 46px;
-  border-radius: 14px;
+  border-radius: 12px;
 }
 
 .workflow-hub-header {
@@ -387,7 +387,7 @@
   flex: 1;
   gap: 5px;
   padding: 0 9px;
-  border-radius: 9px;
+  border-radius: 8px;
   color: var(--muted-foreground);
   font-size: 12.5px;
   font-weight: 500;
@@ -429,7 +429,7 @@
   gap: 10px;
   padding: 9px 10px;
   border: 0;
-  border-radius: 10px;
+  border-radius: 8px;
   background: transparent;
 }
 
@@ -571,7 +571,7 @@
 .workflow-node-assignment .workflow-kind-mark {
   width: 34px;
   height: 34px;
-  border-radius: 10px;
+  border-radius: 8px;
   font-size: 15px;
 }
 
@@ -606,7 +606,7 @@
   align-items: center;
   gap: 10px;
   padding: 9px 12px;
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--wf-warn-soft);
   color: var(--foreground);
   font-size: 12.5px;
@@ -697,7 +697,7 @@
   margin: 6px 0 0;
   padding: 9px;
   overflow: auto;
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--muted);
   font-family: ui-monospace, "SF Mono", Menlo, monospace;
   font-size: 11px;
@@ -862,7 +862,7 @@ button.workflow-chip:hover {
   flex-direction: column;
   gap: 6px;
   padding: 9px;
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--muted);
   font-size: 12px;
 }
@@ -1108,7 +1108,7 @@ button.workflow-chip:hover {
   align-items: center;
   gap: 12px;
   padding: 9px 10px;
-  border-radius: 10px;
+  border-radius: 8px;
 }
 .workflow-template-row:hover {
   background: var(--muted);

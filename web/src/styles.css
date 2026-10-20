@@ -25,6 +25,9 @@
   --primary: #4749b7;
   --primary-foreground: #ffffff;
   --radius: 12px;
+  /* Light only: floating layers get a soft shadow; dark has none. */
+  --elevation-float: 0 4px 16px
+    color-mix(in srgb, var(--foreground) 7%, transparent);
   --ring: #4749b7;
   --secondary: #f3f3f3;
   --secondary-foreground: #515257;
@@ -86,17 +89,23 @@
   --color-card: var(--card);
   --color-foreground: var(--foreground);
   --color-background: var(--background);
-  --radius-sm: calc(var(--radius) * 0.6);
-  --radius-md: calc(var(--radius) * 0.8);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) * 1.4);
-  --radius-2xl: calc(var(--radius) * 1.8);
-  --radius-3xl: calc(var(--radius) * 2.2);
-  --radius-4xl: calc(var(--radius) * 2.6);
+  /* BRAND.md §5 radius (docs/brand/tokens.json). Tailwind names sit one step
+     below the brand names: rounded-sm = xs 4 (tags), rounded-md = sm 6 (rows,
+     chips), rounded-lg = md 8 (cards, inputs, buttons), rounded-xl = lg 12
+     (sheets, popovers, dialogs, composer). Larger names cap at lg. */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: var(--radius);
+  --radius-2xl: var(--radius);
+  --radius-3xl: var(--radius);
+  --radius-4xl: var(--radius);
+  --shadow-float: var(--elevation-float);
 }
 
 .dark {
   color-scheme: dark;
+  --elevation-float: 0 0 #0000;
   --background: #0f1014;
   --foreground: #fafafa;
   --card: #17181c;
@@ -312,7 +321,7 @@
   width: 18px;
   height: 18px;
   border: 1px solid var(--border);
-  border-radius: 5px;
+  border-radius: 6px;
   background: var(--muted);
   color: var(--sidebar-foreground);
   font-size: 10px;
@@ -480,7 +489,7 @@
   width: 28px;
   height: 28px;
   margin: 0;
-  border-radius: 7px;
+  border-radius: 8px;
 }
 .chat-toolbar .chat-toolbar-actions button[aria-expanded="true"] {
   background: transparent;
@@ -528,7 +537,7 @@
 .quiet-header button {
   width: 28px;
   height: 28px;
-  border-radius: 7px;
+  border-radius: 8px;
 }
 .workspace-sidebar
   [data-slot="sidebar-header"]
@@ -969,7 +978,7 @@
 .workspace-sidebar [data-slot="sidebar-header"] [data-slot="sidebar-trigger"] {
   width: 28px;
   height: 28px;
-  border-radius: 7px;
+  border-radius: 8px;
   color: var(--sidebar-icon);
 }
 .workspace-sidebar
@@ -998,7 +1007,7 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border-radius: 16px;
+  border-radius: 12px;
   background: var(--background);
 }
 .trace-toolbar {
@@ -1030,12 +1039,12 @@
 .trace-segments {
   display: flex;
   padding: 2px;
-  border-radius: 7px;
+  border-radius: 8px;
   background: var(--muted);
 }
 .trace-segments button {
   padding: 3px 9px;
-  border-radius: 5px;
+  border-radius: 6px;
   font-size: 11px;
   white-space: nowrap;
 }
@@ -1082,7 +1091,7 @@
   width: 100%;
   height: 26px;
   border: 0;
-  border-radius: 7px;
+  border-radius: 8px;
   padding: 0 6px;
   background: var(--muted);
   font-size: 12px;
@@ -1135,7 +1144,7 @@
 }
 .trace-status {
   padding: 2px 8px;
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--muted);
   font-size: 11px;
   font-weight: 600;
@@ -1509,7 +1518,7 @@
 }
 .runtime-status-stack {
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--card);
   overflow: hidden;
 }
@@ -1642,7 +1651,7 @@
   margin-bottom: 8px;
   padding: 12px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--card);
 }
 .dino-card-head {
