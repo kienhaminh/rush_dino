@@ -164,12 +164,21 @@ fn model(env: &DreamEnv) {
 
 /// Starts a Main run of `message` in the desktop conversation; returns its id.
 async fn start(env: &DreamEnv, message: &Value) -> String {
+    start_in(env, None, message).await
+}
+
+/// Starts a run of `message` in the desktop conversation, by the Main session of `project`
+/// when one is given; returns its id.
+async fn start_in(env: &DreamEnv, project: Option<&str>, message: &Value) -> String {
     let (status, run) = env
         .api()
         .call(
             Method::POST,
             "/api/runs",
-            Some(json!({"message": message.to_string(), "conversationId": "desktop"})),
+            Some(
+                json!({"message": message.to_string(), "conversationId": "desktop",
+                "projectId": project}),
+            ),
         )
         .await;
     assert!(status.is_success(), "{run}");
@@ -607,5 +616,69 @@ async fn a_raised_observation_answers_nobody_before_promotion() {
     write_artifact(
         "ask_main_raised.json",
         &json!({"observations": observations, "mainSearch": searched, "asked": asked}),
+    );
+}
+
+/// Asks the question of `message`, run in `project` or by Main, and answers its card with
+/// `answer`; returns Scout's result.
+async fn asked_and_answered(
+    env: &DreamEnv,
+    project: Option<&str>,
+    message: &Value,
+    answer: &str,
+) -> Value {
+    let run = start_in(env, project, message).await;
+    let card = wait_until("the question to reach the user", || async {
+        pending(env).await.into_iter().next()
+    })
+    .await;
+    let id = card["requestId"].as_str().expect("request id");
+    env.api()
+        .post(
+            &format!("/api/input-requests/{id}"),
+            json!({"status": "submitted", "values": {"answer": answer}}),
+        )
+        .await;
+    completed(env, &run).await;
+    serde_json::from_str(&scout_result(env)).expect("ask_main JSON")
+}
+
+/// Failure scenarios: a Project's team agent cannot ask Main, its question is answered from
+/// another Project's or the global scope's answer to the same question, or is not logged in
+/// its Project, so Main asks the user again for every Project agent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_project_agent_asks_main_in_its_project() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |_| {}).await;
+    env.api()
+        .post(
+            "/api/agents",
+            json!({"name": "scout", "description": "Looks things up", "systemPrompt": SCOUT,
+                   "tools": "read", "create": true}),
+        )
+        .await;
+    let atlas = env.create_project("Atlas").await;
+    let ask = delegated("ask_main", json!({"question": EDITOR_QUESTION}));
+
+    // Atlas's Main session delegates to Scout, whose question reaches the user in Main's chat.
+    let in_atlas = asked_and_answered(&env, Some(&atlas), &ask, "Helix").await;
+    assert_eq!(in_atlas["askedUser"], true, "{in_atlas}");
+    assert_eq!(in_atlas["answer"], "Helix", "{in_atlas}");
+
+    // Asked again in Atlas, the answer comes from its log.
+    let run = start_in(&env, Some(&atlas), &ask).await;
+    completed(&env, &run).await;
+    let repeated: Value = serde_json::from_str(&scout_result(&env)).expect("ask_main JSON");
+    assert_eq!(repeated["askedUser"], false, "{repeated}");
+    assert_eq!(repeated["answer"], "Helix", "{repeated}");
+
+    // Atlas's answer is not the global one: asked outside the Project, the user is asked.
+    let global = asked_and_answered(&env, None, &ask, "Vim").await;
+    assert_eq!(global["askedUser"], true, "{global}");
+    assert_eq!(global["answer"], "Vim", "{global}");
+
+    write_artifact(
+        "ask_main_project.json",
+        &json!({"inAtlas": in_atlas, "repeated": repeated, "global": global}),
     );
 }

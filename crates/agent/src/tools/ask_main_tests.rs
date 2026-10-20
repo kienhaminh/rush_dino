@@ -204,3 +204,50 @@ async fn a_question_dropped_while_its_cancelled_card_is_recorded_can_reach_the_u
     assert_eq!(again["askedUser"], true, "{again}");
     assert_eq!(again["answer"], "fish", "{again}");
 }
+
+#[tokio::test]
+async fn a_workflow_session_does_not_put_its_question_to_the_user() {
+    use crate::tool_registry::Tool;
+
+    let home = tempfile::tempdir().expect("temp home");
+    let pool = rushdino_common::db::init_pool(&home.path().join("data.db"))
+        .await
+        .expect("pool");
+    rushdino_common::db::run_migrations(&pool)
+        .await
+        .expect("migrations");
+    sqlx::query(
+        "INSERT INTO conversations (id, title, kind, owner_id, source, created_at, updated_at) \
+         VALUES ('workflow-session-a1', 'Workflow session: n1', 'agent', 'local', \
+         'workflow_session', '2026-10-20T00:00:00Z', '2026-10-20T00:00:00Z')",
+    )
+    .execute(&pool)
+    .await
+    .expect("workflow session");
+    let broker = std::sync::Arc::new(Broker::default());
+    let tool = super::AskMainTool::new(std::sync::Arc::new(pool), None, broker.clone());
+    let session = crate::tools::bash::ToolExecutionContext {
+        session_id: Some("workflow-session-a1".to_owned()),
+        conversation_id: Some("workflow-session-a1".to_owned()),
+        run_id: Some("a1".to_owned()),
+        ..scout()
+    };
+
+    let asked = crate::tools::bash::with_tool_execution_context(
+        session,
+        tool.execute(serde_json::json!({"question": "Which shell does the user use?"})),
+    )
+    .await
+    .expect("ask_main");
+    let asked: serde_json::Value = serde_json::from_str(&asked).expect("JSON");
+    assert_eq!(asked["askedUser"], false, "{asked}");
+    assert!(asked["answer"].is_null(), "{asked}");
+    assert!(
+        asked["note"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Workflow"),
+        "{asked}"
+    );
+    assert_eq!(*broker.asked.lock().unwrap(), 0, "the user was asked");
+}

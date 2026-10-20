@@ -159,10 +159,33 @@ impl AskMainTool {
             > 0)
     }
 
+    /// Whether `context` runs a Workflow node's session, which never asks the user.
+    async fn in_workflow_session(
+        &self,
+        context: &crate::tools::bash::ToolExecutionContext,
+    ) -> Result<bool> {
+        let Some(conversation) = &context.conversation_id else {
+            return Ok(false);
+        };
+        Ok(
+            sqlx::query_scalar::<_, String>("SELECT source FROM conversations WHERE id=?1")
+                .bind(conversation)
+                .fetch_optional(&*self.pool)
+                .await?
+                .is_some_and(|source| source == "workflow_session"),
+        )
+    }
+
     /// Asks the user `question` for `asker`; logs it so it never escalates twice.
     async fn escalate(&self, asker: &Asker, question: &str) -> Result<Value> {
         let context = current_tool_execution_context()
             .ok_or_else(|| AppError::Agent("ask_main requires a run context".to_owned()))?;
+        if self.in_workflow_session(&context).await? {
+            return Ok(no_answer(
+                question,
+                "Memory has no answer, and a Workflow session does not ask the user.",
+            ));
+        }
         let (session_id, conversation_id) = match context.root_chat {
             Some(root) => (root.session_id, Some(root.conversation_id)),
             None => (context.session_id, context.conversation_id),
@@ -277,6 +300,12 @@ impl Drop for Pending {
             }
         });
     }
+}
+
+/// No answer, for the reason `note`; nothing is logged.
+fn no_answer(question: &str, note: &str) -> Value {
+    json!({"question": question, "answer": null, "askedUser": false, "sources": [],
+        "note": note})
 }
 
 fn waiting(question: &str) -> Value {
