@@ -352,6 +352,24 @@ Memory and Guidance that pass deterministic and Jev checks; new or rephrased
 Guidance must also pass a comprehension test against Main's Epoch prompt. Every change is a
 proposal in the journal the operator approves or rejects; approved Guidance
 reaches Main's system prompt from its next Epoch, in its own `guidance` layer.
+Each Project also has its own dream, whose changes to that Project's Memory and
+Guidance apply with undo unless the gate holds them, and whose Guidance is tested against the Project Main
+prompt.
+
+Guidance reaches prompts by scope, not by `target`, which only orders items
+([`engine_epoch.rs`](crates/agent/src/engine_epoch.rs),
+[`project_context.rs`](crates/agent/src/project_context.rs)):
+
+| Prompt | Guidance layer |
+| --- | --- |
+| Main's global conversations | every active global item |
+| A conversation with a Project | global items, then that Project's |
+| A Project Main session | that Project's only |
+| The PM's turns | that Project's, frozen in the Epoch but not sent to the model |
+| Workflow nodes and team briefs | none |
+
+Only Main's global replies are measured. The gaps are in
+[tech debt](docs/tech-debt.md#memory-adr-0035).
 
 `prompt.epoch_retention_days` controls daily pruning by last use (`0` keeps
 forever). Current bindings, Workflow/task/Variant references, retained traces and
