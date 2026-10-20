@@ -604,6 +604,12 @@ pub async fn test_provider_connection(
                 (rushdino_common::ProviderErrorKind::StreamError, _) => {
                     "The provider response was incomplete. Try again."
                 }
+                (rushdino_common::ProviderErrorKind::AccountVerificationRequired, _) => {
+                    "Vercel AI Gateway needs a credit card on file before it serves requests. Add one in your Vercel dashboard, then test again."
+                }
+                (rushdino_common::ProviderErrorKind::FreeTierRestricted, _) => {
+                    "OpenCode free models only work inside OpenCode itself. Pick a paid OpenCode Zen model, then test again."
+                }
             };
             (false, message.to_owned(), None)
         }
