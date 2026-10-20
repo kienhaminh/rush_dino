@@ -117,6 +117,7 @@ import {
 import type { InputRequest, Message as ChatMessage } from "../chat/api";
 import { dinoStatus, type DinoTone } from "../chat/dinoStatus";
 import { QuestionCard } from "../chat/QuestionForm";
+import { ThinkingTrace } from "../chat/ThinkingTrace";
 import {
   AgentTurn,
   FailureBubble,
@@ -682,8 +683,12 @@ const scenarioSpans = [
 ];
 const scenarioEnd = 9000;
 
-function traceAt(time: number): Trace {
-  const spans = scenarioSpans
+function traceAt(
+  script: Span[],
+  time: number,
+  traceId = "tr_5f9be2a017c4",
+): Trace {
+  const spans = script
     .filter((span) => Date.parse(span.startedAt) - traceStart <= time)
     .map((span) => {
       const end = Date.parse(span.endedAt!) - traceStart;
@@ -703,11 +708,7 @@ function traceAt(time: number): Trace {
             outputExcerpt: null,
           };
     });
-  return {
-    traceId: "tr_5f9be2a017c4",
-    root: sampleTree(spans, null)[0] ?? null,
-    spans,
-  };
+  return { traceId, root: sampleTree(spans, null)[0] ?? null, spans };
 }
 
 function sampleTree(spans: Span[], parent: string | null): TraceNode[] {
@@ -716,7 +717,7 @@ function sampleTree(spans: Span[], parent: string | null): TraceNode[] {
     .map((span) => ({ span, children: sampleTree(spans, span.spanId) }));
 }
 
-const sampleTrace = traceAt(scenarioEnd);
+const sampleTrace = traceAt(scenarioSpans, scenarioEnd);
 
 const sampleTraceHistory = [
   {
@@ -769,14 +770,9 @@ const traceFilters: [SpanFilter, string][] = [
 
 const scenarioSpeeds = ["0.5", "1", "2"] as const;
 
-function TraceScenario({
-  filter,
-  onFilterChange,
-}: {
-  filter: SpanFilter;
-  onFilterChange: (filter: SpanFilter) => void;
-}) {
-  const [time, setTime] = useState(scenarioEnd);
+/** A replay clock: `time` runs from 0 to `end` ms at the chosen speed. */
+function useScenario(end: number) {
+  const [time, setTime] = useState(end);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState<(typeof scenarioSpeeds)[number]>("1");
   const [run, setRun] = useState(0);
@@ -789,68 +785,231 @@ function TraceScenario({
       const step = (now - last) * Number(speed);
       last = now;
       setTime((current) => {
-        const next = Math.min(scenarioEnd, current + step);
-        if (next >= scenarioEnd) setPlaying(false);
+        const next = Math.min(end, current + step);
+        if (next >= end) setPlaying(false);
         return next;
       });
     }, 50);
     return () => window.clearInterval(timer);
-  }, [playing, speed]);
-  const play = () => {
-    if (time >= scenarioEnd) {
-      setTime(0);
-      setRun((value) => value + 1);
-    }
-    setPlaying(!playing);
+  }, [playing, speed, end]);
+  const restart = () => {
+    setTime(0);
+    setRun((value) => value + 1);
+    setPlaying(true);
   };
+  return {
+    time,
+    end,
+    playing,
+    speed,
+    setSpeed,
+    run,
+    restart,
+    toggle: () => (time >= end ? restart() : setPlaying(!playing)),
+  };
+}
+
+function ScenarioBar({
+  scenario,
+  children,
+}: {
+  scenario: ReturnType<typeof useScenario>;
+  children?: ReactNode;
+}) {
+  const { time, end, playing, speed, setSpeed } = scenario;
+  return (
+    <div className="ui-kit-scenario-bar">
+      <Button variant="outline" size="sm" onClick={scenario.toggle}>
+        {playing ? "Pause" : time >= end ? "Play scenario" : "Resume"}
+      </Button>
+      <Button variant="ghost" size="sm" onClick={scenario.restart}>
+        Restart
+      </Button>
+      <ToggleGroup
+        variant="segmented"
+        aria-label="Playback speed"
+        value={[speed]}
+        onValueChange={(value: string[]) => {
+          const next = scenarioSpeeds.find((item) => item === value[0]);
+          if (next) setSpeed(next);
+        }}
+      >
+        {scenarioSpeeds.map((item) => (
+          <ToggleGroupItem key={item} value={item} aria-label={`${item}×`}>
+            {item}×
+          </ToggleGroupItem>
+        ))}
+      </ToggleGroup>
+      {children}
+      <Progress
+        aria-label="Scenario progress"
+        value={(time / end) * 100}
+        className="w-40"
+      />
+      <span className="ui-kit-scenario-time">{(time / 1000).toFixed(1)} s</span>
+    </div>
+  );
+}
+
+function TraceScenario({
+  filter,
+  onFilterChange,
+}: {
+  filter: SpanFilter;
+  onFilterChange: (filter: SpanFilter) => void;
+}) {
+  const scenario = useScenario(scenarioEnd);
   return (
     <>
-      <div className="ui-kit-scenario-bar">
-        <Button variant="outline" size="sm" onClick={play}>
-          {playing ? "Pause" : time >= scenarioEnd ? "Play scenario" : "Resume"}
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => {
-            setTime(0);
-            setRun((value) => value + 1);
-            setPlaying(true);
-          }}
-        >
-          Restart
-        </Button>
-        <ToggleGroup
-          variant="segmented"
-          aria-label="Playback speed"
-          value={[speed]}
-          onValueChange={(value: string[]) => {
-            const next = scenarioSpeeds.find((item) => item === value[0]);
-            if (next) setSpeed(next);
-          }}
-        >
-          {scenarioSpeeds.map((item) => (
-            <ToggleGroupItem key={item} value={item} aria-label={`${item}×`}>
-              {item}×
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
-        <Progress
-          aria-label="Scenario progress"
-          value={(time / scenarioEnd) * 100}
-          className="w-40"
-        />
-        <span className="ui-kit-scenario-time">
-          {(time / 1000).toFixed(1)} s
-        </span>
-      </div>
+      <ScenarioBar scenario={scenario} />
       <div className="ui-kit-trace">
         <TraceView
-          key={run}
-          trace={traceAt(time)}
+          key={scenario.run}
+          trace={traceAt(scenarioSpans, scenario.time)}
           filter={filter}
           onFilterChange={onFilterChange}
         />
+      </div>
+    </>
+  );
+}
+
+const chatDay = "2026-10-20T";
+
+// The same kind of request, answered: it plans, reads five files, runs the
+// tests and writes the reply.
+const thinkingSpans = [
+  sampleSpan(
+    "spn_e40b10",
+    null,
+    "request",
+    "Run the recovery tests",
+    "ok",
+    0,
+    8200,
+  ),
+  sampleSpan(
+    "spn_e40b11",
+    "spn_e40b10",
+    "llm_call",
+    "tool_loop",
+    "ok",
+    0,
+    1300,
+  ),
+  ...[
+    "docs/recovery-guide.md",
+    "docs/rollback.md",
+    "server/src/recovery/mod.rs",
+    "server/src/recovery/backup.rs",
+    "server/tests/it/recovery.rs",
+  ].map((path, index) =>
+    sampleSpan(
+      `spn_e40b2${index}`,
+      "spn_e40b10",
+      "tool_call",
+      "file_read",
+      "ok",
+      1300 + index * 350,
+      300,
+      { inputExcerpt: JSON.stringify({ path }) },
+    ),
+  ),
+  sampleSpan(
+    "spn_e40b12",
+    "spn_e40b10",
+    "llm_call",
+    "tool_loop",
+    "ok",
+    3100,
+    700,
+  ),
+  sampleSpan(
+    "spn_e40b13",
+    "spn_e40b10",
+    "tool_call",
+    "command",
+    "ok",
+    3800,
+    2900,
+    {
+      inputExcerpt: JSON.stringify({
+        command: "cargo test -p rushdino-server --test it recovery::",
+      }),
+    },
+  ),
+  sampleSpan(
+    "spn_e40b14",
+    "spn_e40b10",
+    "llm_call",
+    "tool_loop",
+    "ok",
+    6700,
+    1500,
+  ),
+];
+const thinkingEnd = 8200;
+const thinkingReply: ChatMessage = {
+  id: "ui-kit-agent-2",
+  role: "assistant",
+  content:
+    "All 6 recovery tests pass. The rollback notes match the down migration.",
+  created_at: `${chatDay}17:40:08`,
+  traceId: "tr_c27e5a19b0d4",
+};
+const thinkingOutcomes = ["answers", "times out"] as const;
+
+function ThinkingScenario() {
+  const [outcome, setOutcome] =
+    useState<(typeof thinkingOutcomes)[number]>("answers");
+  const failing = outcome === "times out";
+  const scenario = useScenario(failing ? scenarioEnd : thinkingEnd);
+  const trace = failing
+    ? traceAt(scenarioSpans, scenario.time)
+    : traceAt(thinkingSpans, scenario.time, "tr_c27e5a19b0d4");
+  const done = scenario.time >= scenario.end;
+  return (
+    <>
+      <ScenarioBar scenario={scenario}>
+        <ToggleGroup
+          variant="segmented"
+          aria-label="Outcome"
+          value={[outcome]}
+          onValueChange={(value: string[]) => {
+            const next = thinkingOutcomes.find((item) => item === value[0]);
+            if (next) {
+              setOutcome(next);
+              scenario.restart();
+            }
+          }}
+        >
+          {thinkingOutcomes.map((item) => (
+            <ToggleGroupItem key={item} value={item}>
+              {item === "answers" ? "Answers" : "Times out"}
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+      </ScenarioBar>
+      <div className="ui-kit-chat">
+        <UserTurn message={sampleThinking} />
+        <Message>
+          <MessageContent>
+            <ThinkingTrace
+              key={`${outcome}-${scenario.run}`}
+              trace={trace}
+              now={traceStart + scenario.time}
+            />
+          </MessageContent>
+        </Message>
+        {done &&
+          (failing ? (
+            <FailureBubble
+              error="The command timed out after 6 s."
+              onSendAgain={noop}
+            />
+          ) : (
+            <AgentTurn message={thinkingReply} onSendAgain={noop} />
+          ))}
       </div>
     </>
   );
@@ -912,8 +1071,6 @@ function TraceSamples() {
     </>
   );
 }
-
-const chatDay = "2026-10-20T";
 
 const sampleQuestion: ChatMessage = {
   id: "ui-kit-user-1",
@@ -1847,6 +2004,13 @@ export function UiKitPage() {
           <UserTurn message={sampleThinking} />
           <WorkingBubble />
         </div>
+        <p className="ui-kit-label ui-kit-workflow-graph-label">
+          Thinking trace: while Dino works, each model call, file read and
+          command appears as a step with a live timer. Play it to watch steps
+          fade up, sources pop in and the tick draw itself; switch the outcome
+          to see a timeout. Select the header to fold the steps.
+        </p>
+        <ThinkingScenario />
         <p className="ui-kit-label ui-kit-workflow-graph-label">
           Dino asks a question
         </p>

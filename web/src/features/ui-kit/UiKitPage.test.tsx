@@ -97,6 +97,14 @@ test("lists every component group with a jump link and live samples", async () =
   ).not.toBeNull();
   expect(host.querySelector("#ui-kit-chat .chat-question")).not.toBeNull();
   expect(
+    host.querySelector("#ui-kit-chat .thinking-trace .thinking-header")
+      ?.textContent,
+  ).toContain("Worked for 8s");
+  expect(host.querySelectorAll("#ui-kit-chat .thinking-step")).toHaveLength(6);
+  expect(
+    host.querySelector("#ui-kit-chat .thinking-source.more")?.textContent,
+  ).toBe("+1 more");
+  expect(
     host.querySelectorAll(
       "#ui-kit-intelligent-ui [aria-label='Interactive panel']",
     ),
