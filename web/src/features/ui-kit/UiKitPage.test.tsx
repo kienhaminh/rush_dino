@@ -1,0 +1,74 @@
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { afterAll, expect, test } from "bun:test";
+
+GlobalRegistrator.register();
+afterAll(() => GlobalRegistrator.unregister());
+
+const { act } = await import("react");
+const { createRoot } = await import("react-dom/client");
+const { MemoryRouter } = await import("react-router-dom");
+const { UiKitPage } = await import("./UiKitPage");
+
+(
+  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
+
+test("lists every component group with a jump link and live samples", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  await act(async () =>
+    root.render(
+      <MemoryRouter initialEntries={["/ui-kit"]}>
+        <UiKitPage />
+      </MemoryRouter>,
+    ),
+  );
+
+  const headings = [...host.querySelectorAll(".ui-kit-section-title")].map(
+    (h) => h.textContent,
+  );
+  expect(headings).toEqual([
+    "Colors",
+    "Typography",
+    "Icons",
+    "Buttons",
+    "Icon buttons",
+    "Menu bar",
+    "Menus and overlays",
+    "Tabs and toggles",
+    "Forms",
+    "Badges and status",
+    "Cards",
+    "Charts",
+    "Tables",
+    "Feedback",
+    "Chat",
+  ]);
+  const links = [
+    ...host.querySelectorAll("nav[aria-label='UI kit sections'] a"),
+  ];
+  expect(links).toHaveLength(headings.length);
+  for (const link of links) {
+    expect(
+      host.querySelector(link.getAttribute("href")!)?.tagName.toLowerCase(),
+    ).toBe("section");
+    // The app uses a HashRouter: a default anchor jump would change the route.
+    expect(
+      link.dispatchEvent(
+        new MouseEvent("click", { bubbles: true, cancelable: true }),
+      ),
+    ).toBe(false);
+  }
+
+  expect(host.querySelector("[role='menubar']")).not.toBeNull();
+  expect(
+    host.querySelectorAll("#ui-kit-icons [data-icon-name]").length,
+  ).toBeGreaterThan(20);
+  expect(host.querySelectorAll("#ui-kit-charts svg[role='img']")).toHaveLength(
+    3,
+  );
+  for (const button of host.querySelectorAll("#ui-kit-icon-buttons button"))
+    expect(button.getAttribute("aria-label")).toBeTruthy();
+
+  await act(async () => root.unmount());
+});

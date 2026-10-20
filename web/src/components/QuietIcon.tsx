@@ -128,12 +128,14 @@ const icons = {
   ),
 };
 
+export type QuietIconName = keyof typeof icons;
+
 export function QuietIcon({
   name,
   size = 16,
   ...props
 }: {
-  name: keyof typeof icons;
+  name: QuietIconName;
   size?: number;
 } & Omit<SVGProps<SVGSVGElement>, "name">) {
   return (

@@ -63,6 +63,12 @@ const SettingsPage = lazy(() =>
   })),
 );
 
+const UiKitPage = lazy(() =>
+  import("../features/ui-kit/UiKitPage").then((module) => ({
+    default: module.UiKitPage,
+  })),
+);
+
 export function App() {
   return (
     <Routes>
@@ -86,6 +92,7 @@ export function App() {
         <Route path="studios" element={<StudiosPage />} />
         <Route path="studios/:id" element={<StudioPage />} />
         <Route path="settings" element={<SettingsPage />} />
+        <Route path="ui-kit" element={<UiKitPage />} />
         <Route path="*" element={<Navigate to="/chat" replace />} />
       </Route>
     </Routes>

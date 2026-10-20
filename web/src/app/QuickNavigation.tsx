@@ -29,6 +29,7 @@ export function QuickNavigation({
       to: "/team-activity",
     },
     { label: "Studios", detail: "Agent-built apps", to: "/studios" },
+    { label: "UI kit", detail: "Component reference", to: "/ui-kit" },
     { label: "General", detail: "Settings", to: "/settings" },
     {
       label: "Coding Agents",
