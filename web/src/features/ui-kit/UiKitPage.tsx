@@ -107,6 +107,16 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { ContentLoading } from "@/components/AsyncContent";
+import {
+  SpanDetails,
+  TraceHistoryRow,
+  TraceStatus,
+  TraceView,
+  type Span,
+  type SpanFilter,
+  type Trace,
+  type TraceNode,
+} from "../chat/MessageTrace";
 import { MascotAvatar } from "../chat/MascotAvatar";
 import { MetricChart, Sparkline } from "../metrics/MetricChart";
 import { color } from "../metrics/format";
@@ -136,6 +146,7 @@ const sections = [
   ["cards", "Cards"],
   ["charts", "Charts"],
   ["workflows", "Workflows"],
+  ["traces", "Agent traces"],
   ["tables", "Tables"],
   ["skeletons", "Skeletons"],
   ["feedback", "Feedback"],
@@ -485,6 +496,264 @@ function WorkflowSamples() {
         />
       </div>
     </div>
+  );
+}
+
+const traceStart = Date.parse("2026-10-20T15:42:30Z");
+
+function sampleSpan(
+  spanId: string,
+  parentSpanId: string | null,
+  kind: string,
+  name: string,
+  status: string,
+  offsetMs: number,
+  durationMs: number | null,
+  extra: Partial<Span> = {},
+): Span {
+  return {
+    spanId,
+    parentSpanId,
+    kind,
+    name,
+    status,
+    provider: null,
+    model: null,
+    agentId: "dino",
+    failureClass: null,
+    conversationId: "desktop",
+    workflowId: null,
+    nodeAttemptId: null,
+    cronJobId: null,
+    projectId: null,
+    epochId: "epoch-14",
+    authMethod: null,
+    retentionPin: false,
+    durationMs,
+    promptTokens: null,
+    completionTokens: null,
+    cacheReadTokens: null,
+    cacheWriteTokens: null,
+    costMicroUsd: null,
+    startedAt: new Date(traceStart + offsetMs).toISOString(),
+    endedAt:
+      durationMs == null
+        ? null
+        : new Date(traceStart + offsetMs + durationMs).toISOString(),
+    inputExcerpt: null,
+    outputExcerpt: null,
+    attributes: null,
+    ...extra,
+  };
+}
+
+const llmCall = (
+  promptTokens: number,
+  completionTokens: number,
+  costMicroUsd: number,
+): Partial<Span> => ({
+  provider: "anthropic",
+  model: "claude-sonnet-5-5",
+  authMethod: "api_key",
+  promptTokens,
+  completionTokens,
+  cacheReadTokens: 1280,
+  cacheWriteTokens: 0,
+  costMicroUsd,
+});
+
+const sampleSpans = [
+  sampleSpan(
+    "spn_d31a90",
+    null,
+    "request",
+    "Verify rollback notes",
+    "error",
+    0,
+    12800,
+    {
+      inputExcerpt: "Verify the database migration rollback notes.",
+      outputExcerpt: "Stopped: the command timed out after 10 s.",
+    },
+  ),
+  sampleSpan(
+    "spn_d31a91",
+    "spn_d31a90",
+    "llm_call",
+    "tool_loop",
+    "ok",
+    0,
+    1400,
+    {
+      ...llmCall(1620, 74, 4100),
+      inputExcerpt: "System prompt · epoch-14 · 3 skills · user request",
+      outputExcerpt: "file_read: docs/recovery-guide.md",
+    },
+  ),
+  sampleSpan(
+    "spn_d31a92",
+    "spn_d31a90",
+    "tool_call",
+    "file_read",
+    "ok",
+    1400,
+    300,
+    {
+      inputExcerpt: '{ "path": "docs/recovery-guide.md" }',
+      outputExcerpt:
+        "## Recovery\nRestore the last backup, then replay the journal.",
+    },
+  ),
+  sampleSpan(
+    "spn_d31a93",
+    "spn_d31a90",
+    "tool_call",
+    "command",
+    "error",
+    1700,
+    11100,
+    {
+      inputExcerpt:
+        '{ "command": "cargo test -p rushdino-server --test it recovery::" }',
+      outputExcerpt: "timed out after 10 s",
+    },
+  ),
+  sampleSpan(
+    "spn_d31a94",
+    "spn_d31a93",
+    "command",
+    "cargo test -p rushdino-server --test it recovery::",
+    "error",
+    1800,
+    11000,
+    {
+      failureClass: "timeout",
+      retentionPin: true,
+      inputExcerpt: "cargo test -p rushdino-server --test it recovery::",
+      outputExcerpt: "running 6 tests\ntest recovery::restore_backup … ok",
+    },
+  ),
+];
+
+function sampleTree(spans: Span[], parent: string | null): TraceNode[] {
+  return spans
+    .filter((span) => span.parentSpanId === parent)
+    .map((span) => ({ span, children: sampleTree(spans, span.spanId) }));
+}
+
+const sampleTrace: Trace = {
+  traceId: "tr_5f9be2a017c4",
+  root: sampleTree(sampleSpans, null)[0] ?? null,
+  spans: sampleSpans,
+};
+
+const sampleTraceHistory = [
+  {
+    traceId: "tr_e07b94c15a3d",
+    name: "Working on your request",
+    status: "running",
+    kind: "request",
+    failureClass: null,
+    durationMs: null,
+    startedAt: "2026-10-20T18:05:41Z",
+    promptTokens: 1980,
+    completionTokens: 88,
+    costMicroUsd: 5200,
+    spanCount: 3,
+  },
+  {
+    traceId: sampleTrace.traceId,
+    name: "Verify rollback notes",
+    status: "error",
+    kind: "request",
+    failureClass: "timeout",
+    durationMs: 12800,
+    startedAt: new Date(traceStart).toISOString(),
+    promptTokens: 1620,
+    completionTokens: 74,
+    costMicroUsd: 4100,
+    spanCount: sampleSpans.length,
+  },
+  {
+    traceId: "tr_8a41c0d9e3f2",
+    name: "Compare release checklist",
+    status: "ok",
+    kind: "request",
+    failureClass: null,
+    durationMs: 4200,
+    startedAt: "2026-10-20T18:00:12Z",
+    promptTokens: 4964,
+    completionTokens: 308,
+    costMicroUsd: 12300,
+    spanCount: 6,
+  },
+];
+
+const traceFilters: [SpanFilter, string][] = [
+  ["all", "All spans"],
+  ["failures", "Failures"],
+  ["llm", "LLM calls"],
+  ["tools", "Tool calls"],
+];
+
+function TraceSamples() {
+  const [filter, setFilter] = useState<SpanFilter>("all");
+  const [history, setHistory] = useState(sampleTrace.traceId);
+  return (
+    <>
+      <Specimen label="Status">
+        <TraceStatus status="ok" />
+        <TraceStatus status="running" />
+        <TraceStatus status="error" />
+        <TraceStatus status="error" label="timeout" />
+      </Specimen>
+      <Specimen label="Open and filter">
+        <Button variant="ghost" size="icon-xs" aria-label="View message trace">
+          <QuietIcon name="trace" />
+        </Button>
+        <div className="trace-segments" role="group" aria-label="Filter spans">
+          {traceFilters.map(([value, label]) => (
+            <button
+              type="button"
+              key={value}
+              aria-pressed={filter === value}
+              onClick={() => setFilter(value)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </Specimen>
+      <Specimen label="Recent traces">
+        <div className="ui-kit-trace-history">
+          {sampleTraceHistory.map((item) => (
+            <TraceHistoryRow
+              key={item.traceId}
+              item={item}
+              pressed={history === item.traceId}
+              onSelect={() => setHistory(item.traceId)}
+            />
+          ))}
+        </div>
+      </Specimen>
+      <p className="ui-kit-label ui-kit-workflow-graph-label">
+        Span tree with waterfall and span details. Select a span or collapse a
+        branch.
+      </p>
+      <div className="ui-kit-trace">
+        <TraceView
+          trace={sampleTrace}
+          filter={filter}
+          onFilterChange={setFilter}
+        />
+      </div>
+      <p className="ui-kit-label ui-kit-workflow-graph-label">
+        Span details for a model call
+      </p>
+      <div className="ui-kit-trace-details">
+        <SpanDetails span={sampleSpans[1]!} rootCause={false} />
+      </div>
+    </>
   );
 }
 
@@ -1016,6 +1285,13 @@ export function UiKitPage() {
         description="Workflows show steps as a graph. Each step carries a status icon and a kind mark; chips and list rows reuse the same status colours."
       >
         <WorkflowSamples />
+      </KitSection>
+
+      <KitSection
+        id="traces"
+        description="A trace records what an agent did for one request: each model call, tool call and command is a span with its timing, tokens and cost. A failure is traced to its root cause."
+      >
+        <TraceSamples />
       </KitSection>
 
       <KitSection

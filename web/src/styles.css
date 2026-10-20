@@ -1170,6 +1170,12 @@
 .trace-status-running {
   color: var(--primary);
   background: var(--accent);
+  animation: var(--animate-live);
+}
+@media (prefers-reduced-motion: reduce) {
+  .trace-status-running {
+    animation: none;
+  }
 }
 .trace-main {
   display: flex;

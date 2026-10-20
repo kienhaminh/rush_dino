@@ -41,6 +41,7 @@ test("lists every component group with a jump link and live samples", async () =
     "Cards",
     "Charts",
     "Workflows",
+    "Agent traces",
     "Tables",
     "Skeletons",
     "Feedback",
@@ -81,6 +82,15 @@ test("lists every component group with a jump link and live samples", async () =
   expect(
     host.querySelector("#ui-kit-skeletons [role='status']"),
   ).not.toBeNull();
+  expect(host.querySelectorAll("#ui-kit-traces .trace-span-row")).toHaveLength(
+    5,
+  );
+  expect(
+    host.querySelector("#ui-kit-traces .trace-root-cause")?.textContent,
+  ).toBe("root cause");
+  expect(
+    host.querySelectorAll("#ui-kit-traces .trace-history-row"),
+  ).toHaveLength(3);
   for (const button of host.querySelectorAll("#ui-kit-icon-buttons button"))
     expect(button.getAttribute("aria-label")).toBeTruthy();
 

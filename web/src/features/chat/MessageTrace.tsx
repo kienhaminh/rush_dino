@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/dialog";
 import { request, segment } from "@/lib/http";
 
-type Span = {
+export type Span = {
   spanId: string;
   parentSpanId: string | null;
   kind: string;
@@ -43,8 +43,8 @@ type Span = {
   outputExcerpt: string | null;
   attributes: Record<string, unknown> | null;
 };
-type TraceNode = { span: Span; children: TraceNode[] };
-type Trace = { traceId: string; root: TraceNode | null; spans: Span[] };
+export type TraceNode = { span: Span; children: TraceNode[] };
+export type Trace = { traceId: string; root: TraceNode | null; spans: Span[] };
 
 export function MessageTraceButton({ traceId }: { traceId?: string | null }) {
   const [open, setOpen] = useState(false);
@@ -67,7 +67,7 @@ export function MessageTraceButton({ traceId }: { traceId?: string | null }) {
   );
 }
 
-type TraceRoot = Pick<
+export type TraceRoot = Pick<
   Span,
   | "status"
   | "name"
@@ -79,7 +79,7 @@ type TraceRoot = Pick<
   | "completionTokens"
   | "costMicroUsd"
 > & { traceId: string; spanCount: number };
-type SpanFilter = "all" | "failures" | "llm" | "tools";
+export type SpanFilter = "all" | "failures" | "llm" | "tools";
 const filters: [SpanFilter, string][] = [
   ["all", "All spans"],
   ["failures", "Failures"],
@@ -95,9 +95,7 @@ function MessageTrace({
   onClose: () => void;
 }) {
   const [currentTraceId, setTraceId] = useState(traceId);
-  const [selectedId, select] = useState<string | null>(null);
   const [filter, setFilter] = useState<SpanFilter>("all");
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [scope, setScope] = useState("conversation");
   const [status, setStatus] = useState("");
   const [time, setTime] = useState("");
@@ -136,79 +134,6 @@ function MessageTrace({
     refetchInterval: 5000,
   });
   const trace = query.data;
-  let failedNode =
-    trace?.root?.span.status === "error" ? trace.root : undefined;
-  const visited = new Set<string>();
-  while (failedNode && !visited.has(failedNode.span.spanId)) {
-    visited.add(failedNode.span.spanId);
-    const cause = failedNode.span.attributes?.causedBySpanId;
-    const child: TraceNode | undefined =
-      failedNode.children.find((node) => node.span.spanId === cause) ??
-      failedNode.children.find((node) => node.span.status === "error");
-    if (!child) break;
-    failedNode = child;
-  }
-  const failure = failedNode?.span;
-  const selected =
-    trace?.spans.find((span) => span.spanId === selectedId) ??
-    failure ??
-    trace?.root?.span ??
-    trace?.spans[0];
-  const selectedRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    selectedRef.current?.scrollIntoView({ block: "nearest" });
-  }, [selected?.spanId, filter, collapsed]);
-  const llm = trace?.spans.filter((span) => span.kind === "llm_call") ?? [];
-  const root = trace?.root?.span;
-  const sum = (key: "promptTokens" | "completionTokens" | "costMicroUsd") =>
-    llm.some((span) => span[key] != null)
-      ? llm.reduce((total, span) => total + (span[key] ?? 0), 0)
-      : null;
-  const failurePath = new Set<string>();
-  let ancestor = failure;
-  while (ancestor && !failurePath.has(ancestor.spanId)) {
-    failurePath.add(ancestor.spanId);
-    ancestor = trace?.spans.find(
-      (span) => span.spanId === ancestor?.parentSpanId,
-    );
-  }
-  const rows: { span: Span; depth: number; children: boolean }[] = [];
-  const walk = (node: TraceNode, depth: number) => {
-    rows.push({ span: node.span, depth, children: node.children.length > 0 });
-    if (!collapsed.has(node.span.spanId))
-      node.children.forEach((child) => walk(child, depth + 1));
-  };
-  if (filter === "all" && trace?.root) walk(trace.root, 0);
-  else
-    trace?.spans
-      .filter(
-        (span) =>
-          filter === "all" ||
-          (filter === "failures"
-            ? span.status === "error" || span.failureClass
-            : span.kind === (filter === "llm" ? "llm_call" : "tool_call")),
-      )
-      .forEach((span) => rows.push({ span, depth: 0, children: false }));
-  const started = root ? Date.parse(root.startedAt) : 0;
-  const extent = Math.max(
-    1,
-    root?.durationMs ?? 0,
-    ...(trace?.spans.map(
-      (span) => Date.parse(span.startedAt) - started + (span.durationMs ?? 0),
-    ) ?? []),
-  );
-  const changeTrace = (id: string) => {
-    setTraceId(id);
-    select(null);
-    setCollapsed(new Set());
-  };
-  const jumpToFailure = () => {
-    if (failure) {
-      select(failure.spanId);
-      setFilter("all");
-      setCollapsed(new Set());
-    }
-  };
   return (
     <Dialog
       open
@@ -332,31 +257,12 @@ function MessageTrace({
                 retry={recent.refetch}
               >
                 {recent.data?.items.map((item) => (
-                  <button
-                    type="button"
-                    className="trace-history-row"
+                  <TraceHistoryRow
                     key={item.traceId}
-                    aria-pressed={currentTraceId === item.traceId}
-                    onClick={() => changeTrace(item.traceId)}
-                  >
-                    <span className="trace-history-title">
-                      <Status status={item.status} />
-                      <b>{item.name}</b>
-                    </span>
-                    {item.failureClass && (
-                      <span className="trace-failure">{item.failureClass}</span>
-                    )}
-                    <small>
-                      {new Date(item.startedAt).toLocaleString()} ·{" "}
-                      {item.durationMs == null
-                        ? "—"
-                        : duration(item.durationMs)}{" "}
-                      · {item.spanCount} spans
-                      {item.costMicroUsd != null
-                        ? ` · ${cost(item.costMicroUsd)}`
-                        : ""}
-                    </small>
-                  </button>
+                    item={item}
+                    pressed={currentTraceId === item.traceId}
+                    onSelect={() => setTraceId(item.traceId)}
+                  />
                 ))}
                 {recent.data?.items.length === 0 && (
                   <p className="trace-empty">No traces match</p>
@@ -392,168 +298,13 @@ function MessageTrace({
             error={query.error}
             retry={query.refetch}
           >
-            <div className="trace-main">
-              {root && (
-                <div className="trace-summary">
-                  <div>
-                    <Status status={root.status} />
-                    <h3>{root.name}</h3>
-                    <span>{root.kind}</span>
-                  </div>
-                  <p>
-                    {new Date(root.startedAt).toLocaleString()} ·{" "}
-                    {root.durationMs == null ? "—" : duration(root.durationMs)}{" "}
-                    · {trace?.spans.length} spans · {llm.length} LLM calls
-                    {sum("promptTokens") != null
-                      ? ` · ${sum("promptTokens")?.toLocaleString()} in / ${sum("completionTokens")?.toLocaleString() ?? "—"} out`
-                      : ""}
-                    {sum("costMicroUsd") != null
-                      ? ` · ${cost(sum("costMicroUsd")!)}`
-                      : ""}
-                  </p>
-                  {failure && (
-                    <button
-                      type="button"
-                      className="trace-failure-link"
-                      onClick={jumpToFailure}
-                    >
-                      Failed at {failure.kind} “{failure.name}” ·{" "}
-                      {failure.failureClass ?? failure.status}
-                    </button>
-                  )}
-                </div>
-              )}
-              <ScrollArea
-                className="trace-tree-scroll"
-                viewportProps={{
-                  "aria-label": "Trace spans",
-                  className: "trace-tree",
-                  role: "region",
-                }}
-              >
-                {rows.map(({ span, depth, children }) => {
-                  const left = Math.max(
-                    0,
-                    Math.min(
-                      100,
-                      ((Date.parse(span.startedAt) - started) / extent) * 100,
-                    ),
-                  );
-                  const width = Math.max(
-                    0.8,
-                    Math.min(
-                      100 - left,
-                      span.durationMs == null
-                        ? 100 - left
-                        : (span.durationMs / extent) * 100,
-                    ),
-                  );
-                  return (
-                    <div
-                      className={`trace-span-row ${failurePath.has(span.spanId) ? "failure-path" : ""}`}
-                      key={span.spanId}
-                      style={{
-                        paddingLeft: `${Math.min(depth, 12) * 16 + 6}px`,
-                      }}
-                    >
-                      <span className="trace-collapse">
-                        {children && (
-                          <button
-                            type="button"
-                            aria-label={`${collapsed.has(span.spanId) ? "Expand" : "Collapse"} ${span.name}`}
-                            aria-expanded={!collapsed.has(span.spanId)}
-                            onClick={() =>
-                              setCollapsed((previous) => {
-                                const next = new Set(previous);
-                                if (next.has(span.spanId))
-                                  next.delete(span.spanId);
-                                else next.add(span.spanId);
-                                return next;
-                              })
-                            }
-                          >
-                            <QuietIcon
-                              name="chevD"
-                              style={{
-                                transform: collapsed.has(span.spanId)
-                                  ? "rotate(-90deg)"
-                                  : undefined,
-                              }}
-                            />
-                          </button>
-                        )}
-                      </span>
-                      <button
-                        type="button"
-                        ref={
-                          selected?.spanId === span.spanId
-                            ? selectedRef
-                            : undefined
-                        }
-                        className="trace-span-select"
-                        aria-pressed={selected?.spanId === span.spanId}
-                        onClick={() => select(span.spanId)}
-                        title={span.name}
-                      >
-                        <QuietIcon
-                          name={
-                            span.kind === "llm_call"
-                              ? "chip"
-                              : span.kind === "tool_call"
-                                ? "settings"
-                                : "trace"
-                          }
-                        />
-                        <span className="trace-span-name">{span.name}</span>
-                        {failure?.spanId === span.spanId && (
-                          <span className="trace-root-cause">root cause</span>
-                        )}
-                        {span.failureClass ? (
-                          <Status status="error" label={span.failureClass} />
-                        ) : span.status === "running" ? (
-                          <Status status={span.status} />
-                        ) : null}
-                        <span className="trace-span-tokens">
-                          {span.promptTokens != null
-                            ? `${span.promptTokens.toLocaleString()} / ${span.completionTokens?.toLocaleString() ?? "—"}`
-                            : ""}
-                        </span>
-                        <span
-                          className="trace-waterfall"
-                          aria-label={`Timing: ${span.durationMs == null ? (span.status === "running" ? "running" : "unavailable") : duration(span.durationMs)}`}
-                        >
-                          <i style={{ left: `${left}%`, width: `${width}%` }} />
-                        </span>
-                        <span className="trace-duration">
-                          {span.durationMs == null
-                            ? "—"
-                            : duration(span.durationMs)}
-                        </span>
-                      </button>
-                    </div>
-                  );
-                })}
-                {rows.length === 0 && (
-                  <p className="trace-empty">
-                    No spans match. Try another span filter.
-                  </p>
-                )}
-              </ScrollArea>
-            </div>
-            {selected && (
-              <ScrollArea
-                className="trace-details-scroll"
-                viewportProps={{
-                  "aria-label": "Span details",
-                  className: "trace-details",
-                  role: "region",
-                }}
-              >
-                <SpanDetails
-                  span={selected}
-                  rootCause={selected.spanId === failure?.spanId}
-                />
-              </ScrollArea>
+            {trace && (
+              <TraceView
+                key={currentTraceId}
+                trace={trace}
+                filter={filter}
+                onFilterChange={setFilter}
+              />
             )}
           </AsyncContent>
         </ScrollArea>
@@ -562,7 +313,288 @@ function MessageTrace({
   );
 }
 
-function Status({ status, label }: { status: string; label?: string }) {
+export function TraceView({
+  trace,
+  filter,
+  onFilterChange,
+}: {
+  trace: Trace;
+  filter: SpanFilter;
+  onFilterChange: (filter: SpanFilter) => void;
+}) {
+  const [selectedId, select] = useState<string | null>(null);
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  let failedNode = trace.root?.span.status === "error" ? trace.root : undefined;
+  const visited = new Set<string>();
+  while (failedNode && !visited.has(failedNode.span.spanId)) {
+    visited.add(failedNode.span.spanId);
+    const cause = failedNode.span.attributes?.causedBySpanId;
+    const child: TraceNode | undefined =
+      failedNode.children.find((node) => node.span.spanId === cause) ??
+      failedNode.children.find((node) => node.span.status === "error");
+    if (!child) break;
+    failedNode = child;
+  }
+  const failure = failedNode?.span;
+  const selected =
+    trace.spans.find((span) => span.spanId === selectedId) ??
+    failure ??
+    trace.root?.span ??
+    trace.spans[0];
+  const selectedRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    selectedRef.current?.scrollIntoView({ block: "nearest" });
+  }, [selected?.spanId, filter, collapsed]);
+  const llm = trace.spans.filter((span) => span.kind === "llm_call");
+  const root = trace.root?.span;
+  const sum = (key: "promptTokens" | "completionTokens" | "costMicroUsd") =>
+    llm.some((span) => span[key] != null)
+      ? llm.reduce((total, span) => total + (span[key] ?? 0), 0)
+      : null;
+  const failurePath = new Set<string>();
+  let ancestor = failure;
+  while (ancestor && !failurePath.has(ancestor.spanId)) {
+    failurePath.add(ancestor.spanId);
+    ancestor = trace.spans.find(
+      (span) => span.spanId === ancestor?.parentSpanId,
+    );
+  }
+  const rows: { span: Span; depth: number; children: boolean }[] = [];
+  const walk = (node: TraceNode, depth: number) => {
+    rows.push({ span: node.span, depth, children: node.children.length > 0 });
+    if (!collapsed.has(node.span.spanId))
+      node.children.forEach((child) => walk(child, depth + 1));
+  };
+  if (filter === "all" && trace.root) walk(trace.root, 0);
+  else
+    trace.spans
+      .filter(
+        (span) =>
+          filter === "all" ||
+          (filter === "failures"
+            ? span.status === "error" || span.failureClass
+            : span.kind === (filter === "llm" ? "llm_call" : "tool_call")),
+      )
+      .forEach((span) => rows.push({ span, depth: 0, children: false }));
+  const started = root ? Date.parse(root.startedAt) : 0;
+  const extent = Math.max(
+    1,
+    root?.durationMs ?? 0,
+    ...trace.spans.map(
+      (span) => Date.parse(span.startedAt) - started + (span.durationMs ?? 0),
+    ),
+  );
+  const jumpToFailure = () => {
+    if (failure) {
+      select(failure.spanId);
+      onFilterChange("all");
+      setCollapsed(new Set());
+    }
+  };
+  return (
+    <>
+      <div className="trace-main">
+        {root && (
+          <div className="trace-summary">
+            <div>
+              <TraceStatus status={root.status} />
+              <h3>{root.name}</h3>
+              <span>{root.kind}</span>
+            </div>
+            <p>
+              {new Date(root.startedAt).toLocaleString()} ·{" "}
+              {root.durationMs == null ? "—" : duration(root.durationMs)} ·{" "}
+              {trace?.spans.length} spans · {llm.length} LLM calls
+              {sum("promptTokens") != null
+                ? ` · ${sum("promptTokens")?.toLocaleString()} in / ${sum("completionTokens")?.toLocaleString() ?? "—"} out`
+                : ""}
+              {sum("costMicroUsd") != null
+                ? ` · ${cost(sum("costMicroUsd")!)}`
+                : ""}
+            </p>
+            {failure && (
+              <button
+                type="button"
+                className="trace-failure-link"
+                onClick={jumpToFailure}
+              >
+                Failed at {failure.kind} “{failure.name}” ·{" "}
+                {failure.failureClass ?? failure.status}
+              </button>
+            )}
+          </div>
+        )}
+        <ScrollArea
+          className="trace-tree-scroll"
+          viewportProps={{
+            "aria-label": "Trace spans",
+            className: "trace-tree",
+            role: "region",
+          }}
+        >
+          {rows.map(({ span, depth, children }) => {
+            const left = Math.max(
+              0,
+              Math.min(
+                100,
+                ((Date.parse(span.startedAt) - started) / extent) * 100,
+              ),
+            );
+            const width = Math.max(
+              0.8,
+              Math.min(
+                100 - left,
+                span.durationMs == null
+                  ? 100 - left
+                  : (span.durationMs / extent) * 100,
+              ),
+            );
+            return (
+              <div
+                className={`trace-span-row ${failurePath.has(span.spanId) ? "failure-path" : ""}`}
+                key={span.spanId}
+                style={{
+                  paddingLeft: `${Math.min(depth, 12) * 16 + 6}px`,
+                }}
+              >
+                <span className="trace-collapse">
+                  {children && (
+                    <button
+                      type="button"
+                      aria-label={`${collapsed.has(span.spanId) ? "Expand" : "Collapse"} ${span.name}`}
+                      aria-expanded={!collapsed.has(span.spanId)}
+                      onClick={() =>
+                        setCollapsed((previous) => {
+                          const next = new Set(previous);
+                          if (next.has(span.spanId)) next.delete(span.spanId);
+                          else next.add(span.spanId);
+                          return next;
+                        })
+                      }
+                    >
+                      <QuietIcon
+                        name="chevD"
+                        style={{
+                          transform: collapsed.has(span.spanId)
+                            ? "rotate(-90deg)"
+                            : undefined,
+                        }}
+                      />
+                    </button>
+                  )}
+                </span>
+                <button
+                  type="button"
+                  ref={
+                    selected?.spanId === span.spanId ? selectedRef : undefined
+                  }
+                  className="trace-span-select"
+                  aria-pressed={selected?.spanId === span.spanId}
+                  onClick={() => select(span.spanId)}
+                  title={span.name}
+                >
+                  <QuietIcon
+                    name={
+                      span.kind === "llm_call"
+                        ? "chip"
+                        : span.kind === "tool_call"
+                          ? "settings"
+                          : "trace"
+                    }
+                  />
+                  <span className="trace-span-name">{span.name}</span>
+                  {failure?.spanId === span.spanId && (
+                    <span className="trace-root-cause">root cause</span>
+                  )}
+                  {span.failureClass ? (
+                    <TraceStatus status="error" label={span.failureClass} />
+                  ) : span.status === "running" ? (
+                    <TraceStatus status={span.status} />
+                  ) : null}
+                  <span className="trace-span-tokens">
+                    {span.promptTokens != null
+                      ? `${span.promptTokens.toLocaleString()} / ${span.completionTokens?.toLocaleString() ?? "—"}`
+                      : ""}
+                  </span>
+                  <span
+                    className="trace-waterfall"
+                    aria-label={`Timing: ${span.durationMs == null ? (span.status === "running" ? "running" : "unavailable") : duration(span.durationMs)}`}
+                  >
+                    <i style={{ left: `${left}%`, width: `${width}%` }} />
+                  </span>
+                  <span className="trace-duration">
+                    {span.durationMs == null ? "—" : duration(span.durationMs)}
+                  </span>
+                </button>
+              </div>
+            );
+          })}
+          {rows.length === 0 && (
+            <p className="trace-empty">
+              No spans match. Try another span filter.
+            </p>
+          )}
+        </ScrollArea>
+      </div>
+      {selected && (
+        <ScrollArea
+          className="trace-details-scroll"
+          viewportProps={{
+            "aria-label": "Span details",
+            className: "trace-details",
+            role: "region",
+          }}
+        >
+          <SpanDetails
+            span={selected}
+            rootCause={selected.spanId === failure?.spanId}
+          />
+        </ScrollArea>
+      )}
+    </>
+  );
+}
+
+export function TraceHistoryRow({
+  item,
+  pressed,
+  onSelect,
+}: {
+  item: TraceRoot;
+  pressed: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="trace-history-row"
+      aria-pressed={pressed}
+      onClick={onSelect}
+    >
+      <span className="trace-history-title">
+        <TraceStatus status={item.status} />
+        <b>{item.name}</b>
+      </span>
+      {item.failureClass && (
+        <span className="trace-failure">{item.failureClass}</span>
+      )}
+      <small>
+        {new Date(item.startedAt).toLocaleString()} ·{" "}
+        {item.durationMs == null ? "—" : duration(item.durationMs)} ·{" "}
+        {item.spanCount} spans
+        {item.costMicroUsd != null ? ` · ${cost(item.costMicroUsd)}` : ""}
+      </small>
+    </button>
+  );
+}
+
+export function TraceStatus({
+  status,
+  label,
+}: {
+  status: string;
+  label?: string;
+}) {
   return (
     <span className={`trace-status trace-status-${status}`}>
       {label ?? status}
@@ -576,7 +608,13 @@ function cost(microUsd: number) {
 function duration(ms: number) {
   return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(2)} s`;
 }
-function SpanDetails({ span, rootCause }: { span: Span; rootCause: boolean }) {
+export function SpanDetails({
+  span,
+  rootCause,
+}: {
+  span: Span;
+  rootCause: boolean;
+}) {
   const sections: [string, [string, string | number | null | undefined][]][] = [
     [
       "Timing",
@@ -622,7 +660,7 @@ function SpanDetails({ span, rootCause }: { span: Span; rootCause: boolean }) {
       </div>
       <h3>{span.name}</h3>
       <div className="trace-detail-status">
-        <Status status={span.status} />
+        <TraceStatus status={span.status} />
         {span.failureClass && (
           <span className="trace-failure">{span.failureClass}</span>
         )}

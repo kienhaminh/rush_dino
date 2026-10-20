@@ -297,3 +297,31 @@
   border: 1px solid var(--border);
   border-radius: 8px;
 }
+.ui-kit-trace-history {
+  display: flex;
+  width: 300px;
+  max-width: 100%;
+  flex-direction: column;
+}
+.ui-kit-trace {
+  display: grid;
+  height: 380px;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--background);
+}
+.ui-kit-trace-details {
+  max-width: 420px;
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--popover);
+}
+@media (max-width: 800px) {
+  .ui-kit-trace {
+    height: auto;
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
