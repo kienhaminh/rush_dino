@@ -1388,6 +1388,69 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* Motion (BRAND.md 5.3): spans slide in as they start, bars ease to their
+   new extent, running spans pulse, and the root cause pops in when found. */
+.trace-span-row {
+  transition:
+    background-color 120ms ease-out,
+    color 200ms ease-out;
+  animation: trace-span-in 200ms ease-out both;
+}
+.trace-waterfall i {
+  transition:
+    left 200ms ease-out,
+    width 200ms ease-out,
+    background-color 200ms ease-out;
+}
+.trace-span-row.running .trace-waterfall i {
+  animation: var(--animate-live);
+}
+.trace-status {
+  transition:
+    color 120ms ease-out,
+    background-color 120ms ease-out;
+}
+.trace-span-tokens,
+.trace-root-cause,
+.trace-failure-link,
+.trace-detail-status .trace-failure {
+  animation: trace-fade-in 200ms ease-out both;
+}
+.trace-root-cause {
+  animation-name: trace-pop-in;
+}
+@keyframes trace-span-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+@keyframes trace-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes trace-pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .trace-span-row,
+  .trace-span-row.running .trace-waterfall i,
+  .trace-span-tokens,
+  .trace-root-cause,
+  .trace-failure-link,
+  .trace-detail-status .trace-failure {
+    animation: none;
+  }
+  .trace-waterfall i,
+  .trace-status,
+  .trace-span-row {
+    transition: none;
+  }
+}
 .trace-pagination {
   display: flex;
   justify-content: space-between;

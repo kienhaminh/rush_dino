@@ -577,7 +577,9 @@ const llmCall = (
   costMicroUsd,
 });
 
-const sampleSpans = [
+// A request that reads two files, runs a command and times out. The
+// scenario replays it: spans exist once started and stay running until done.
+const scenarioSpans = [
   sampleSpan(
     "spn_d31a90",
     null,
@@ -585,10 +587,10 @@ const sampleSpans = [
     "Verify rollback notes",
     "error",
     0,
-    12800,
+    9000,
     {
       inputExcerpt: "Verify the database migration rollback notes.",
-      outputExcerpt: "Stopped: the command timed out after 10 s.",
+      outputExcerpt: "Stopped: the command timed out after 6 s.",
     },
   ),
   sampleSpan(
@@ -598,11 +600,11 @@ const sampleSpans = [
     "tool_loop",
     "ok",
     0,
-    1400,
+    1200,
     {
       ...llmCall(1620, 74, 4100),
       inputExcerpt: "System prompt · epoch-14 · 3 skills · user request",
-      outputExcerpt: "file_read: docs/recovery-guide.md",
+      outputExcerpt: "file_read ×2: docs/recovery-guide.md, docs/rollback.md",
     },
   ),
   sampleSpan(
@@ -611,8 +613,8 @@ const sampleSpans = [
     "tool_call",
     "file_read",
     "ok",
-    1400,
-    300,
+    1200,
+    400,
     {
       inputExcerpt: '{ "path": "docs/recovery-guide.md" }',
       outputExcerpt:
@@ -623,24 +625,53 @@ const sampleSpans = [
     "spn_d31a93",
     "spn_d31a90",
     "tool_call",
-    "command",
-    "error",
-    1700,
-    11100,
+    "file_read",
+    "ok",
+    1600,
+    300,
     {
-      inputExcerpt:
-        '{ "command": "cargo test -p rushdino-server --test it recovery::" }',
-      outputExcerpt: "timed out after 10 s",
+      inputExcerpt: '{ "path": "docs/rollback.md" }',
+      outputExcerpt:
+        "## Rollback\n1. Stop the server\n2. Run the down migration",
     },
   ),
   sampleSpan(
     "spn_d31a94",
-    "spn_d31a93",
+    "spn_d31a90",
+    "llm_call",
+    "tool_loop",
+    "ok",
+    1900,
+    1000,
+    {
+      ...llmCall(2380, 52, 5200),
+      inputExcerpt: "…tool results from 2 file_read calls",
+      outputExcerpt:
+        "command: cargo test -p rushdino-server --test it recovery::",
+    },
+  ),
+  sampleSpan(
+    "spn_d31a95",
+    "spn_d31a90",
+    "tool_call",
+    "command",
+    "error",
+    2900,
+    6100,
+    {
+      inputExcerpt:
+        '{ "command": "cargo test -p rushdino-server --test it recovery::" }',
+      outputExcerpt: "timed out after 6 s",
+    },
+  ),
+  sampleSpan(
+    "spn_d31a96",
+    "spn_d31a95",
     "command",
     "cargo test -p rushdino-server --test it recovery::",
     "error",
-    1800,
-    11000,
+    3000,
+    6000,
     {
       failureClass: "timeout",
       retentionPin: true,
@@ -649,6 +680,35 @@ const sampleSpans = [
     },
   ),
 ];
+const scenarioEnd = 9000;
+
+function traceAt(time: number): Trace {
+  const spans = scenarioSpans
+    .filter((span) => Date.parse(span.startedAt) - traceStart <= time)
+    .map((span) => {
+      const end = Date.parse(span.endedAt!) - traceStart;
+      return end <= time
+        ? span
+        : {
+            ...span,
+            status: "running",
+            durationMs: null,
+            endedAt: null,
+            failureClass: null,
+            promptTokens: null,
+            completionTokens: null,
+            cacheReadTokens: null,
+            cacheWriteTokens: null,
+            costMicroUsd: null,
+            outputExcerpt: null,
+          };
+    });
+  return {
+    traceId: "tr_5f9be2a017c4",
+    root: sampleTree(spans, null)[0] ?? null,
+    spans,
+  };
+}
 
 function sampleTree(spans: Span[], parent: string | null): TraceNode[] {
   return spans
@@ -656,11 +716,7 @@ function sampleTree(spans: Span[], parent: string | null): TraceNode[] {
     .map((span) => ({ span, children: sampleTree(spans, span.spanId) }));
 }
 
-const sampleTrace: Trace = {
-  traceId: "tr_5f9be2a017c4",
-  root: sampleTree(sampleSpans, null)[0] ?? null,
-  spans: sampleSpans,
-};
+const sampleTrace = traceAt(scenarioEnd);
 
 const sampleTraceHistory = [
   {
@@ -682,12 +738,12 @@ const sampleTraceHistory = [
     status: "error",
     kind: "request",
     failureClass: "timeout",
-    durationMs: 12800,
+    durationMs: scenarioEnd,
     startedAt: new Date(traceStart).toISOString(),
-    promptTokens: 1620,
-    completionTokens: 74,
-    costMicroUsd: 4100,
-    spanCount: sampleSpans.length,
+    promptTokens: 4000,
+    completionTokens: 126,
+    costMicroUsd: 9300,
+    spanCount: scenarioSpans.length,
   },
   {
     traceId: "tr_8a41c0d9e3f2",
@@ -710,6 +766,95 @@ const traceFilters: [SpanFilter, string][] = [
   ["llm", "LLM calls"],
   ["tools", "Tool calls"],
 ];
+
+const scenarioSpeeds = ["0.5", "1", "2"] as const;
+
+function TraceScenario({
+  filter,
+  onFilterChange,
+}: {
+  filter: SpanFilter;
+  onFilterChange: (filter: SpanFilter) => void;
+}) {
+  const [time, setTime] = useState(scenarioEnd);
+  const [playing, setPlaying] = useState(false);
+  const [speed, setSpeed] = useState<(typeof scenarioSpeeds)[number]>("1");
+  const [run, setRun] = useState(0);
+  useEffect(() => {
+    if (!playing) return;
+    // Advance by wall-clock time so throttled timers keep the right pace.
+    let last = performance.now();
+    const timer = window.setInterval(() => {
+      const now = performance.now();
+      const step = (now - last) * Number(speed);
+      last = now;
+      setTime((current) => {
+        const next = Math.min(scenarioEnd, current + step);
+        if (next >= scenarioEnd) setPlaying(false);
+        return next;
+      });
+    }, 50);
+    return () => window.clearInterval(timer);
+  }, [playing, speed]);
+  const play = () => {
+    if (time >= scenarioEnd) {
+      setTime(0);
+      setRun((value) => value + 1);
+    }
+    setPlaying(!playing);
+  };
+  return (
+    <>
+      <div className="ui-kit-scenario-bar">
+        <Button variant="outline" size="sm" onClick={play}>
+          {playing ? "Pause" : time >= scenarioEnd ? "Play scenario" : "Resume"}
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => {
+            setTime(0);
+            setRun((value) => value + 1);
+            setPlaying(true);
+          }}
+        >
+          Restart
+        </Button>
+        <ToggleGroup
+          variant="segmented"
+          aria-label="Playback speed"
+          value={[speed]}
+          onValueChange={(value: string[]) => {
+            const next = scenarioSpeeds.find((item) => item === value[0]);
+            if (next) setSpeed(next);
+          }}
+        >
+          {scenarioSpeeds.map((item) => (
+            <ToggleGroupItem key={item} value={item} aria-label={`${item}×`}>
+              {item}×
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+        <Progress
+          aria-label="Scenario progress"
+          value={(time / scenarioEnd) * 100}
+          className="w-40"
+        />
+        <span className="ui-kit-scenario-time">
+          {(time / 1000).toFixed(1)} s
+        </span>
+      </div>
+      <div className="ui-kit-trace">
+        <TraceView
+          key={run}
+          trace={traceAt(time)}
+          filter={filter}
+          onFilterChange={onFilterChange}
+        />
+      </div>
+    </>
+  );
+}
 
 function TraceSamples() {
   const [filter, setFilter] = useState<SpanFilter>("all");
@@ -752,21 +897,17 @@ function TraceSamples() {
         </div>
       </Specimen>
       <p className="ui-kit-label ui-kit-workflow-graph-label">
-        Span tree with waterfall and span details. Select a span or collapse a
-        branch.
+        Scenario: a request calls the model, reads two files, runs a command and
+        times out. Play it to watch spans start, bars grow, running spans pulse
+        and the root cause get selected. Select a span or collapse a branch at
+        any time.
       </p>
-      <div className="ui-kit-trace">
-        <TraceView
-          trace={sampleTrace}
-          filter={filter}
-          onFilterChange={setFilter}
-        />
-      </div>
+      <TraceScenario filter={filter} onFilterChange={setFilter} />
       <p className="ui-kit-label ui-kit-workflow-graph-label">
         Span details for a model call
       </p>
       <div className="ui-kit-trace-details">
-        <SpanDetails span={sampleSpans[1]!} rootCause={false} />
+        <SpanDetails span={scenarioSpans[1]!} rootCause={false} />
       </div>
     </>
   );

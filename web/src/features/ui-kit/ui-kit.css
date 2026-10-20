@@ -334,3 +334,20 @@
 .ui-kit-panels > section {
   margin-top: 0;
 }
+.ui-kit-scenario-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 10px;
+}
+.ui-kit-scenario-time {
+  min-width: 44px;
+  color: var(--muted-foreground);
+  font:
+    11.5px ui-monospace,
+    "SF Mono",
+    Menlo,
+    monospace;
+  font-variant-numeric: tabular-nums;
+}

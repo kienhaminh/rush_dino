@@ -84,7 +84,7 @@ test("lists every component group with a jump link and live samples", async () =
     host.querySelector("#ui-kit-skeletons [role='status']"),
   ).not.toBeNull();
   expect(host.querySelectorAll("#ui-kit-traces .trace-span-row")).toHaveLength(
-    5,
+    7,
   );
   expect(
     host.querySelector("#ui-kit-traces .trace-root-cause")?.textContent,

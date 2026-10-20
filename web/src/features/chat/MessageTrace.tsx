@@ -12,6 +12,7 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { request, segment } from "@/lib/http";
+import { cn } from "@/lib/utils";
 
 export type Span = {
   spanId: string;
@@ -451,7 +452,11 @@ export function TraceView({
             );
             return (
               <div
-                className={`trace-span-row ${failurePath.has(span.spanId) ? "failure-path" : ""}`}
+                className={cn(
+                  "trace-span-row",
+                  failurePath.has(span.spanId) && "failure-path",
+                  span.status === "running" && "running",
+                )}
                 key={span.spanId}
                 style={{
                   paddingLeft: `${Math.min(depth, 12) * 16 + 6}px`,
