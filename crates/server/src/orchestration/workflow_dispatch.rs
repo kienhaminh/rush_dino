@@ -307,8 +307,8 @@ impl GraphDispatcher {
         }
     }
 
-    /// Has Dino write a short report of a completed Workflow in the background;
-    /// delivery posts the plain result if it fails or takes too long.
+    /// Has Dino write a short report of a Workflow outcome in the background;
+    /// delivery posts the plain template if it fails or takes too long.
     fn write_report(&self, engine: Arc<AgentEngine>, request: ReportRequest) {
         self.reports.start(&request.key, Instant::now());
         if self.safety.kill_switch.engaged() {
@@ -320,6 +320,7 @@ impl GraphDispatcher {
             let report = tokio::time::timeout(
                 super::workflow_reports::REPORT_LIMIT,
                 engine.report_workflow(
+                    request.outcome,
                     &request.objective,
                     &request.draft,
                     request.user_text.as_deref(),
@@ -718,14 +719,19 @@ impl GraphDispatcher {
             })
     }
 
-    /// Builds the node request under the Run's Epoch; the error is the no-launch reason.
+    /// Builds the node request under the Run's Epoch with the current pins of its Project;
+    /// the error is the no-launch reason.
     async fn prepare(
         &self,
         engine: &AgentEngine,
         launch: &GraphLaunch,
         attempt: &rushdino_agent::tracing::TraceContext,
     ) -> std::result::Result<ChatRequest, String> {
-        engine
+        let project = self
+            .bound_project(launch)
+            .await
+            .map_err(|error| error.to_string())?;
+        let mut request = engine
             .workflow_run_epoch(&launch.workflow_id)
             .await
             .and_then(|epoch| {
@@ -741,7 +747,11 @@ impl GraphDispatcher {
             .map_err(|error| match error {
                 AppError::Validation(reason) => reason,
                 error => error.to_string(),
-            })
+            })?;
+        engine
+            .add_workflow_pins(&mut request, project.as_deref())
+            .await;
+        Ok(request)
     }
 
     /// Races the provider call against its node timeout and the kill switch.

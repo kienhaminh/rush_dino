@@ -7,7 +7,8 @@
 //! - a create, update or delete does not reach the server, or sends keys it ignores;
 //! - `skills install` drops instructions piped on stdin;
 //! - `config set` patches the wrong key or stores a JSON value as text;
-//! - a server error exits zero.
+//! - a server error exits zero;
+//! - `runs start --project` takes only an ID, so a project's name is a server error.
 use std::{
     io::Write,
     path::Path,
@@ -186,6 +187,41 @@ async fn domain_commands_drive_projects_skills_config_and_runs() {
         gone.stdout
     );
 
+    // Runs get their own project, which keeps them while they run.
+    let runs_id = call!(&["projects", "create", "--name", "Runs", "--path", folder, "--json"])
+        .json()["id"]
+        .as_str()
+        .expect("project id")
+        .to_owned();
+    for project in [runs_id.as_str(), "Runs"] {
+        let started = call!(&[
+            "runs",
+            "start",
+            "--project",
+            project,
+            "--message",
+            "Check the folder",
+            "--json"
+        ])
+        .json();
+        assert!(started["id"].is_string(), "{started}");
+    }
+    let unknown_args = [
+        "runs",
+        "start",
+        "--project",
+        "no-such-project",
+        "--message",
+        "Check the folder",
+    ];
+    let unknown = rushdino(home, &unknown_args, None).await;
+    transcript.push(unknown.record(&unknown_args));
+    assert_eq!(unknown.code, 1, "{}", unknown.stdout);
+    assert!(
+        unknown.stderr.contains("no-such-project") && !unknown.stderr.contains("500"),
+        "{}",
+        unknown.stderr
+    );
     call!(
         &[
             "skills",

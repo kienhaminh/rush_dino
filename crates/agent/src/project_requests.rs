@@ -56,6 +56,8 @@ pub fn project_main_session_id(project_id: &str) -> String {
 
 pub struct ProjectRequests {
     pub pool: Arc<SqlitePool>,
+    /// Bounds a pin taken from a message sent to a Project.
+    pub pinned_instructions_max_chars: usize,
     pub team: Arc<ProjectTeam>,
     pub runtime: Arc<AgentRuntime>,
     pub conversation: Arc<ConversationManager>,
@@ -66,6 +68,7 @@ pub struct ProjectRequests {
     pub model_selection: rushdino_common::config::ModelSelection,
     pub agents: Arc<crate::agent_manager::AgentManager>,
     pub safety: Arc<crate::safety::Safety>,
+    pub jev: Option<Arc<rushdino_common::jev::JevClient>>,
 }
 
 struct PreparedProjectRequest {
@@ -391,8 +394,9 @@ impl ProjectRequests {
         let current_provider = crate::model_choice::current_provider();
         let project_name: String = sqlx::query_scalar("SELECT name FROM projects WHERE id=?")
             .bind(project)
-            .fetch_one(self.pool.as_ref())
-            .await?;
+            .fetch_optional(self.pool.as_ref())
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("Project {project} not found")))?;
         let project_link = format!("rushdino://projects/{project}");
         let task_title = task
             .lines()
@@ -465,9 +469,15 @@ impl ProjectRequests {
                 "Could not bind Project Main conversation to Project".into(),
             ));
         }
+        let previous_reply = if save_user_message {
+            crate::follow_up_pins::previous_reply(self.pool.as_ref(), origin).await?
+        } else {
+            None
+        };
         let id = Uuid::new_v4().to_string();
         let message = Uuid::new_v4().to_string();
-        let now = Utc::now().to_rfc3339();
+        let sent_at = Utc::now();
+        let now = sent_at.to_rfc3339();
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let studio = origin_kind == RequestOrigin::Studio;
         if studio
@@ -535,6 +545,19 @@ impl ProjectRequests {
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
+        crate::follow_up_pins::spawn(
+            &self.pool,
+            &self.jev,
+            self.pinned_instructions_max_chars,
+            previous_reply,
+            crate::follow_up_pins::Spoken {
+                conversation_id: origin,
+                message_id: &format!("project-user-{id}"),
+                text: task,
+                said_at: sent_at,
+                project: Some(project),
+            },
+        );
         let _ = self.broadcast.send(json!({"type":"conversation_activity","conversation_id":origin,"source":origin_kind.source(),"activity":"user_message"}));
         self.notify.notify_one();
         self.runtime.get_run(&id).await

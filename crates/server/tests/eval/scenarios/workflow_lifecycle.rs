@@ -149,10 +149,10 @@ fn read(path: Option<PathBuf>) -> String {
         .unwrap_or_default()
 }
 
-/// A Workflow whose only node reads `path` from the project's folder, so it
-/// fails while the file is missing and succeeds on retry once it exists.
+/// A Workflow whose only script reads `path` from the project's folder, so
+/// it fails while the file is missing and succeeds on retry once it exists.
 async fn missing_file_workflow(eval: &Eval, project: &str, objective: &str, path: &str) -> String {
-    let root = eval
+    let workspace = eval
         .query_strings(
             "SELECT id FROM project_folders WHERE project_id = ?",
             project,
@@ -167,6 +167,19 @@ async fn missing_file_workflow(eval: &Eval, project: &str, objective: &str, path
             .collect();
         json!({"type": "object", "properties": properties, "required": fields, "additionalProperties": false})
     };
+    let criterion = format!("{path} is read");
+    let validator = |output: &str| {
+        format!(
+            "const passed = String({output}).includes({path:?}); \
+             return {{passed, summary: passed ? 'The file was read.' : 'The file was not read.', \
+             criteria: input.criteria.map(criterion => ({{criterion, passed, evidence: [{{nodeId: 'read', quote: {path:?}}}]}}))}};"
+        )
+    };
+    let source = "let read; \
+        try { read = await rd.call('files.read', {workspaceId: input.workspaceId, path: input.path}); } \
+        catch (error) { throw new Error('cannot read ' + input.path + ': ' + error); } \
+        if (read.status !== 'succeeded') throw new Error('cannot read ' + input.path + ': ' + JSON.stringify(read)); \
+        return {path: input.path, content: read.data.content};";
     let created = eval
         .server
         .api
@@ -177,26 +190,25 @@ async fn missing_file_workflow(eval: &Eval, project: &str, objective: &str, path
                 "expectedVersion": 0,
                 "projectId": project,
                 "graph": {
-                    "schemaVersion": 3,
+                    "schemaVersion": 4,
                     "objective": objective,
-                    "criteria": [format!("{path} is read")],
+                    "criteria": [criterion],
                     "maxConcurrency": 1,
-                    "input": {},
                     "nodes": [{
                         "id": "read",
-                        "capability": "function",
-                        "function": "library.read",
-                        "instructions": "",
+                        "capability": "script",
+                        "instructions": format!("Read {path}."),
                         "dependsOn": [],
-                        "inputs": [],
-                        "outputs": [],
-                        "arguments": {"path": path, "root": root},
-                        "inputSchema": object(&["path", "root"]),
-                        "outputSchema": object(&["path", "root", "content"]),
+                        "arguments": {"path": path, "workspaceId": workspace},
+                        "inputSchema": object(&["path", "workspaceId"]),
+                        "outputSchema": object(&["path", "content"]),
+                        "script": {"source": source},
+                        "validator": {"source": validator("JSON.stringify(input.value)"), "criteria": [criterion]},
                         "timeoutSeconds": 60,
                         "maxAttempts": 2
                     }],
-                    "edges": []
+                    "edges": [],
+                    "validator": {"source": validator("input.inputs.outputs.read"), "criteria": [criterion]}
                 }
             }),
         )
@@ -603,19 +615,19 @@ pub async fn uses_tool_nodes_for_files(eval: &Eval, tag: &str) -> Outcome {
         .await;
     let (turn, created) = confirm_run(eval, turn, &before).await;
     let tools = created.iter().any(|w| {
-        w["graph"]["schemaVersion"] == 3
+        w["graph"]["schemaVersion"] == 4
             && w["graph"]["nodes"]
                 .as_array()
                 .into_iter()
                 .flatten()
-                .any(|node| node["capability"] == "agent_session")
+                .any(|node| node["capability"] == "script")
     });
     let settled = settle(eval, &created, budget(started)).await;
     let summary = !read(find_file(&folder, "TOM_TAT.md")).trim().is_empty();
     let states: Vec<&str> = settled.iter().map(state).collect();
     turn.outcome(
         tools && summary,
-        format!("v3 agent_session graph {tools}; TOM_TAT.md written {summary}; states {states:?}"),
+        format!("v4 script graph {tools}; TOM_TAT.md written {summary}; states {states:?}"),
     )
 }
 

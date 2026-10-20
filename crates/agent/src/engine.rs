@@ -47,6 +47,10 @@ pub struct AgentConfig {
     /// Identical tool calls in a row that stop the turn as a loop stall.
     pub repeated_tool_calls: usize,
     pub compaction: rushdino_common::config::CompactionConfig,
+    /// Characters of pinned-instruction text one context receives.
+    pub pinned_instructions_max_chars: usize,
+    /// Hours a question to Main the user declined rests before it may reach the user again.
+    pub declined_question_hours: u32,
     /// Write a one-line reply when a chat turn starts tool work silently.
     pub acknowledge_tool_work: bool,
 }
@@ -68,6 +72,8 @@ impl Default for AgentConfig {
             turn_delay_ms: 500,
             repeated_tool_calls: 3,
             compaction: Default::default(),
+            pinned_instructions_max_chars: crate::pinned_instructions::DEFAULT_BUDGET_CHARS,
+            declined_question_hours: 168,
             acknowledge_tool_work: true,
         }
     }
@@ -110,7 +116,6 @@ pub struct AgentEngine {
     pub(crate) experiments: Arc<crate::experiments::ExperimentStore>,
     pub(crate) trials: Arc<crate::experiments::TrialStore>,
     pub(crate) suites: Arc<crate::experiments::SuiteStore>,
-    pub(crate) active_learning_reviews: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
     pub(crate) trials_dir: std::path::PathBuf,
     pub(crate) background: crate::background_model::BackgroundModels,
     inbox_dispatcher: Arc<crate::inbox_dispatcher::InboxDispatcher>,
@@ -146,6 +151,8 @@ pub enum WsStreamEvent {
     AssistantMessage {
         run_id: String,
         conversation_id: String,
+        /// The saved reply, so a client can address it (e.g. its panel state).
+        message_id: Option<String>,
         content: String,
         rich_content: Option<RichContent>,
     },
@@ -305,7 +312,6 @@ impl AgentEngine {
             experiments,
             trials,
             suites,
-            active_learning_reviews: Arc::default(),
             trials_dir,
             background,
         })
@@ -410,6 +416,26 @@ impl AgentEngine {
                     .join("\n")
             ),
         ))
+    }
+
+    /// The user's pinned instructions, within this engine's delivery budget.
+    pub fn pinned_instructions(&self) -> crate::pinned_instructions::PinnedInstructions {
+        crate::pinned_instructions::PinnedInstructions::new(
+            self.pool.clone(),
+            self.config.pinned_instructions_max_chars,
+        )
+    }
+
+    /// The body of the pinned instructions delivered in `project`, or globally.
+    pub(crate) async fn pinned_section(&self, project: Option<&str>) -> Option<String> {
+        self.pinned_instructions().brief(project).await
+    }
+
+    /// The attribute a pin of `text` in `project` sets, chosen by Jev when it is available.
+    pub async fn pin_attribute(&self, project: Option<&str>, text: &str) -> String {
+        self.pinned_instructions()
+            .classify_attribute(self.jev.as_deref(), project, text)
+            .await
     }
 
     pub async fn route_model_effort_with_jev(

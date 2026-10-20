@@ -1,4 +1,8 @@
-import { storyTimes, thinkingStories } from "./sampleTraces";
+import {
+  storyTimes,
+  thinkingStories,
+  type ThinkingStory,
+} from "./sampleTraces";
 
 // One day with Dino across every place it answers: the Mac app and the web
 // chat share the Main conversation, so each mirrors the other; Telegram gets
@@ -7,8 +11,31 @@ import { storyTimes, thinkingStories } from "./sampleTraces";
 const typingMs = 1400;
 const gapMs = 1200;
 
-export const desktopStory = thinkingStories.answers;
-export const webStory = thinkingStories.researches;
+// Each turn shows what its case needs: a test run reports the result, with
+// no sources or citations; research cites a few sources and charts the
+// numbers it found.
+export const desktopStory: ThinkingStory = {
+  ...thinkingStories.answers,
+  answer: `**All 6 recovery tests pass.** Nothing fails.
+
+One gap: the recovery guide doesn't mention the journal lock that \`recovery::journal_lock\` takes before the replay. Want me to add a line?`,
+  sources: undefined,
+};
+const researchSources = thinkingStories.researches.sources;
+export const webStory: ThinkingStory = {
+  ...thinkingStories.researches,
+  answer: `**Turn latency p95 rose from 1.8 s to 2.6 s** after the tokio 1.44 upgrade on Tuesday [1].
+
+- **Cause:** the HTTP client drops idle connections after 30 s, so most turns pay for a new TLS handshake [2].
+- **Fix:** raise \`pool_idle_timeout\` to 90 s in \`http.rs\` [3].
+
+Want me to open a pull request with the fix?`,
+  sources: [researchSources[0]!, researchSources[1]!, researchSources[3]!],
+  chart: {
+    ...thinkingStories.researches.chart,
+    metrics: thinkingStories.researches.chart.metrics.slice(0, 2),
+  },
+};
 
 const desktopTyping = 0;
 export const desktopSent = desktopTyping + typingMs;
@@ -28,7 +55,11 @@ export const direct = {
   replyTyping: directSent + 2800,
   answered: directSent + 4000,
   answerReaction: directSent + 4300,
-  reply: directSent + 6800,
+  // While Dino commits, you ask for one more thing: it steers the run.
+  steerTyping: directSent + 4600,
+  steer: directSent + 5400,
+  steerReaction: directSent + 5700,
+  reply: directSent + 7800,
 };
 
 const groupStart = direct.reply + gapMs;
@@ -41,10 +72,38 @@ export const group = {
   sent: groupSent,
   reaction: groupSent + 300,
   typing: groupSent + 500,
-  reply: groupSent + 2600,
+  delegate: groupSent + 400,
+  delegated: groupSent + 4400,
+  reply: groupSent + 5200,
 };
 
-export const conversationEnd = group.reply + 1000;
+// Telegram again, for a bigger job: Dino plans it, runs sessions in
+// parallel, keeps you posted, and answers you while they work.
+const orchestrateStart = group.reply + gapMs;
+const at = (ms: number) => orchestrateStart + ms;
+export const orchestrate = {
+  start: orchestrateStart,
+  sent: at(1400),
+  reaction: at(1700),
+  plan: at(2600),
+  spawn: at(2800),
+  changelogDone: at(6200),
+  notesStart: at(6300),
+  askTyping: at(6600),
+  asked: at(7600),
+  askReaction: at(7900),
+  status: at(8400),
+  testsFailed: at(9000),
+  failure: at(9300),
+  fixStart: at(9500),
+  notesDone: at(9800),
+  fixDone: at(12400),
+  rerunStart: at(12500),
+  rerunDone: at(14600),
+  summary: at(15400),
+};
+
+export const conversationEnd = orchestrate.summary + 1200;
 
 export type Surface = "desktop" | "web" | "telegram";
 
@@ -81,9 +140,27 @@ export const drafts: {
   },
   {
     surface: "telegram",
+    from: direct.steerTyping,
+    to: direct.steer,
+    text: "Push it too",
+  },
+  {
+    surface: "telegram",
     from: groupTyping,
     to: group.sent,
     text: "@rushdino_bot is main green?",
+  },
+  {
+    surface: "telegram",
+    from: orchestrate.start,
+    to: orchestrate.sent,
+    text: "Get 0.9.3 ready: run the full test suite, update the changelog and draft the release notes.",
+  },
+  {
+    surface: "telegram",
+    from: orchestrate.askTyping,
+    to: orchestrate.asked,
+    text: "How's it going?",
   },
 ];
 
@@ -106,6 +183,8 @@ export type TelegramMessage = {
   text: string;
   /** When the bot's 👍 lands on this message. */
   reaction?: number;
+  /** Sent while Dino works, to change what it is doing. */
+  steers?: boolean;
 };
 
 export type TelegramChat = {
@@ -124,6 +203,9 @@ export const telegramChats: { direct: TelegramChat; group: TelegramChat } = {
     typing: [
       [direct.typing, direct.question],
       [direct.answerReaction, direct.reply],
+      [orchestrate.reaction, orchestrate.plan],
+      [orchestrate.askReaction, orchestrate.status],
+      [orchestrate.rerunDone, orchestrate.summary],
     ],
     messages: [
       {
@@ -147,10 +229,56 @@ export const telegramChats: { direct: TelegramChat; group: TelegramChat } = {
         reaction: direct.answerReaction,
       },
       {
+        id: "tg-2c",
+        at: direct.steer,
+        from: "you",
+        text: "Push it too",
+        reaction: direct.steerReaction,
+        steers: true,
+      },
+      {
         id: "tg-3",
         at: direct.reply,
         from: "dino",
-        text: "Done. I added a line about the journal lock to docs/recovery-guide.md and committed it to docs/journal-lock (3f2a91c).",
+        text: "Done. I added a line about the journal lock to docs/recovery-guide.md, committed it to docs/journal-lock (3f2a91c) and pushed the branch.",
+      },
+      {
+        id: "tg-o1",
+        at: orchestrate.sent,
+        from: "you",
+        text: drafts[6]!.text,
+        reaction: orchestrate.reaction,
+      },
+      {
+        id: "tg-o2",
+        at: orchestrate.plan,
+        from: "dino",
+        text: "On it. I'm running this as 3 sessions: Tests and Changelog start now, Release notes starts once the changelog is done. I'll keep you posted.",
+      },
+      {
+        id: "tg-o3",
+        at: orchestrate.asked,
+        from: "you",
+        text: drafts[7]!.text,
+        reaction: orchestrate.askReaction,
+      },
+      {
+        id: "tg-o4",
+        at: orchestrate.status,
+        from: "dino",
+        text: "Changelog is done (14 entries). Tests are about 70% through, and the release notes are being written from the changelog.",
+      },
+      {
+        id: "tg-o5",
+        at: orchestrate.failure,
+        from: "dino",
+        text: "411 of 412 tests pass; recovery::journal_lock failed. I've started a session to fix it and will rerun the suite.",
+      },
+      {
+        id: "tg-o6",
+        at: orchestrate.summary,
+        from: "dino",
+        text: "0.9.3 is ready. All 412 tests pass after the journal_lock fix, CHANGELOG.md has 14 new entries, and the release notes are in docs/releases/0.9.3.md. Want me to tag and push it?",
       },
     ],
   },
@@ -170,7 +298,7 @@ export const telegramChats: { direct: TelegramChat; group: TelegramChat } = {
         id: "tg-g2",
         at: group.sent,
         from: "you",
-        text: drafts[4]!.text,
+        text: drafts[5]!.text,
         reaction: group.reaction,
       },
       {
@@ -190,70 +318,137 @@ export const chapters: Chapter[] = [
   { id: "web", label: "Web", at: webTyping },
   { id: "telegram", label: "Telegram", at: directTyping },
   { id: "group", label: "Group", at: groupStart },
+  { id: "orchestrate", label: "Orchestrate", at: orchestrateStart },
 ];
 
-export type ScriptEvent = {
-  at: number;
-  surface: Surface;
-  text: string;
+export type SessionState = "running" | "waiting" | "done" | "failed";
+
+/** A stretch of one lane: what it is doing from `from` until `to`. */
+export type SessionSegment = {
+  from: number;
+  to: number;
+  state: SessionState;
+  label: string;
 };
 
-/** What happens between the surfaces, in order. */
-export const events: ScriptEvent[] = [
-  { at: desktopTyping, surface: "desktop", text: "You ask in the Mac app" },
+/** The orchestrator or one session it started. */
+export type SessionLane = {
+  id: string;
+  name: string;
+  segments: SessionSegment[];
+};
+
+export const sessionLanes: SessionLane[] = [
   {
-    at: desktopSent,
-    surface: "web",
-    text: "The web chat shows the same turn: both read the Main conversation",
+    id: "dino",
+    name: "Dino · orchestrator",
+    segments: [
+      {
+        from: orchestrate.sent,
+        to: orchestrate.spawn,
+        state: "running",
+        label: "Plans the work",
+      },
+      {
+        from: orchestrate.spawn,
+        to: orchestrate.rerunDone,
+        state: "waiting",
+        label: "Watches the sessions, replies to you",
+      },
+      {
+        from: orchestrate.rerunDone,
+        to: orchestrate.summary,
+        state: "running",
+        label: "Writes the summary",
+      },
+    ],
   },
   {
-    at: desktopSent + desktopStory.end,
-    surface: "desktop",
-    text: "The answer streams to the Mac app and the web at once",
-  },
-  { at: webTyping, surface: "web", text: "You follow up from the browser" },
-  {
-    at: webSent,
-    surface: "desktop",
-    text: "The Mac app mirrors the web turn and its research steps",
-  },
-  { at: directTyping, surface: "telegram", text: "You message the bot" },
-  {
-    at: direct.reaction,
-    surface: "telegram",
-    text: "The bot reacts 👍 so you know it got the message",
-  },
-  {
-    at: direct.typing,
-    surface: "telegram",
-    text: "“typing…” repeats while the run works; Telegram gets no steps",
-  },
-  {
-    at: direct.question,
-    surface: "telegram",
-    text: "Dino needs a decision, so it asks in the chat like a person would",
+    id: "tests",
+    name: "Tests",
+    segments: [
+      {
+        from: orchestrate.spawn,
+        to: orchestrate.testsFailed,
+        state: "running",
+        label: "cargo test --workspace",
+      },
+      {
+        from: orchestrate.testsFailed,
+        to: orchestrate.rerunStart,
+        state: "failed",
+        label: "1 failed: recovery::journal_lock",
+      },
+      {
+        from: orchestrate.rerunStart,
+        to: orchestrate.rerunDone,
+        state: "running",
+        label: "Reruns the suite",
+      },
+    ],
   },
   {
-    at: direct.answered,
-    surface: "telegram",
-    text: "Your next message is the go-ahead: Dino reads it and carries on, no desktop needed",
+    id: "changelog",
+    name: "Changelog",
+    segments: [
+      {
+        from: orchestrate.spawn,
+        to: orchestrate.changelogDone,
+        state: "running",
+        label: "git log v0.9.2.. → CHANGELOG.md",
+      },
+    ],
   },
   {
-    at: direct.reply,
-    surface: "telegram",
-    text: "The final reply goes back to Telegram as plain text",
+    id: "notes",
+    name: "Release notes",
+    segments: [
+      {
+        from: orchestrate.spawn,
+        to: orchestrate.notesStart,
+        state: "waiting",
+        label: "Waits for the changelog",
+      },
+      {
+        from: orchestrate.notesStart,
+        to: orchestrate.notesDone,
+        state: "running",
+        label: "Drafts docs/releases/0.9.3.md",
+      },
+    ],
   },
   {
-    at: group.silent,
-    surface: "telegram",
-    text: "In a group, Dino stays silent unless you address it",
-  },
-  {
-    at: group.reply,
-    surface: "telegram",
-    text: "Mentioned by name, Dino replies in the group",
+    id: "fix",
+    name: "Fix journal_lock",
+    segments: [
+      {
+        from: orchestrate.fixStart,
+        to: orchestrate.fixDone,
+        state: "running",
+        label: "Edits recovery/lock.rs, reruns the test",
+      },
+    ],
   },
 ];
+
+/** Messages the orchestrator sends while the sessions work. */
+export const progressMessages = telegramChats.direct.messages.filter(
+  (message) => message.from === "dino" && message.at >= orchestrate.plan,
+);
+
+/** What a lane is doing at `time`; null before it starts. */
+export function laneStatus(lane: SessionLane, time: number) {
+  const first = lane.segments[0];
+  if (!first || time < first.from) return null;
+  const segment = lane.segments.find(
+    (item) => time >= item.from && time < item.to,
+  );
+  if (segment) return segment;
+  const last = lane.segments[lane.segments.length - 1]!;
+  return time >= last.to
+    ? { ...last, state: "done" as const, label: "Done" }
+    : null;
+}
 
 /** The last item that has started by `time`. */
 export function lastAt<T extends { at: number }>(items: T[], time: number) {

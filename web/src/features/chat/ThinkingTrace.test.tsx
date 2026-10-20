@@ -56,7 +56,7 @@ function span(
   };
 }
 
-test("turns each tool into a step and groups searches and page reads", async () => {
+test("turns each tool into a step, and leaves the reply's panels to the answer", async () => {
   const root = span("root", "request", "Why is it slow?", "running");
   const spans = [
     root,
@@ -66,9 +66,21 @@ test("turns each tool into a step and groups searches and page reads", async () 
       url: "https://www.docs.rs/reqwest",
     }),
     span("s4", "tool_call", "grep", "ok", { pattern: "pool_idle_timeout" }),
-    span("s5", "tool_call", "message", "running", {
+    span("s5", "tool_call", "edit", "ok", {
+      path: "docs/recovery-guide.md",
+      oldText: "Replay the journal.",
+      newText: "Take the journal lock.\nReplay the journal.\nRelease the lock.",
+    }),
+    span("s6", "tool_call", "image", "ok", {
+      prompt: "Diagram of the journal lock",
+      filename: "journal-lock",
+    }),
+    span("s7", "tool_call", "message", "ok", {
       title: "Latency, 14 days",
       blocks: [{ type: "openui" }],
+    }),
+    span("s8", "tool_call", "github__create_pull_request", "running", {
+      title: "Document the journal lock",
     }),
   ];
   const host = document.body.appendChild(document.createElement("div"));
@@ -91,9 +103,11 @@ test("turns each tool into a step and groups searches and page reads", async () 
     steps.map((step) => step.querySelector(".thinking-label")?.textContent),
   ).toEqual([
     "Searched the web 2 times",
-    "Read 1 page",
+    "Fetched 1 page",
     "Searched the code",
-    "Visualizing",
+    "Edited 1 file",
+    "Created an image",
+    "Calling GitHub",
   ]);
   expect(
     [...steps[0]!.querySelectorAll(".thinking-source")].map(
@@ -106,9 +120,103 @@ test("turns each tool into a step and groups searches and page reads", async () 
   expect(steps[2]!.querySelector("code.thinking-detail")?.textContent).toBe(
     "pool_idle_timeout",
   );
-  expect(steps[3]!.classList.contains("running")).toBe(true);
-  expect(steps[3]!.querySelectorAll(".thinking-chart i")).toHaveLength(6);
+  expect(steps[3]!.querySelector(".thinking-source")?.textContent).toBe(
+    "recovery-guide.md +3 −1",
+  );
+  expect(steps[4]!.querySelector("q.thinking-detail")?.textContent).toBe(
+    "Diagram of the journal lock",
+  );
+  expect(steps[4]!.querySelector(".thinking-source")?.textContent).toBe(
+    "journal-lock.png",
+  );
+  expect(steps[5]!.classList.contains("running")).toBe(true);
+  expect(steps[5]!.querySelector("code.thinking-detail")?.textContent).toBe(
+    "create_pull_request",
+  );
   expect(host.querySelector(".thinking-header")?.textContent).toContain("4s");
+
+  await act(async () => view.unmount());
+});
+
+test("shows each teammate Dino asks, what it is doing and how it ended", async () => {
+  const root = span("root", "request", "Prepare the release", "running");
+  const under = (child: Span, parent: string) => ({
+    ...child,
+    parentSpanId: parent,
+  });
+  const ask = (id: string, agent: string, status: string, task: string) => [
+    span(id, "tool_call", "delegate", status, { agent_name: agent, task }),
+    under(span(`${id}0`, "delegation", agent, status), id),
+  ];
+  const spans = [
+    root,
+    // Working: its current step shows in its status.
+    ...ask("s1", "pocket-rex", "running", "Check whether main is green."),
+    under(
+      span("s11", "tool_call", "read", "ok", { path: "report.xml" }),
+      "s10",
+    ),
+    under(
+      span("s12", "tool_call", "bash", "running", { command: "cargo test" }),
+      "s10",
+    ),
+    // Waiting: it asked you something and stopped there.
+    ...ask("s2", "steggy", "running", "Draft the release notes."),
+    under(span("s21", "tool_call", "request_user_input", "running"), "s20"),
+    // Failed: the reason it stopped.
+    ...ask("s3", "trici", "error", "Tag the release."),
+    span("s4", "tool_call", "agent_inbox", "ok", {
+      action: "send",
+      to: "steggy",
+      content: "Use the 0.9.3 changelog.",
+    }),
+  ];
+  spans[spans.length - 2] = {
+    ...spans[spans.length - 2]!,
+    outputExcerpt: "No permission to push tags",
+  };
+  const host = document.body.appendChild(document.createElement("div"));
+  const view = createRoot(host);
+  await act(async () =>
+    view.render(
+      <ThinkingTrace
+        trace={{ traceId: "tr_2", root: { span: root, children: [] }, spans }}
+        now={start + 5000}
+      />,
+    ),
+  );
+
+  const labels = [...host.querySelectorAll(".thinking-label")].map(
+    (label) => label.textContent,
+  );
+  expect(labels).toEqual([
+    "Asking pocket-rex",
+    "Asking steggy",
+    "trici couldn't finish",
+    // The last chip step stays live until the run moves on.
+    "Messaging a teammate",
+  ]);
+  const teams = [...host.querySelectorAll(".thinking-team")];
+  expect(teams.map((team) => team.className.split(" ")[1])).toEqual([
+    "working",
+    "waiting",
+    "failed",
+  ]);
+  expect(
+    teams.map(
+      (team) => team.querySelector(".thinking-team-status")?.textContent,
+    ),
+  ).toEqual([
+    "Working · Running",
+    "Waiting for your answer",
+    "Failed · No permission to push tags",
+  ]);
+  // While it works, its own steps show under its name.
+  expect(
+    [...teams[0]!.querySelectorAll(".thinking-team-steps li")].map(
+      (step) => step.textContent,
+    ),
+  ).toEqual(["Read 1 filereport.xml", "Runningcargo test"]);
 
   await act(async () => view.unmount());
 });

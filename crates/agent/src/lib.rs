@@ -16,6 +16,7 @@ mod cron_expr;
 pub mod cron_manager;
 mod cron_runs;
 pub mod danger;
+pub mod dreaming;
 pub mod engine;
 mod engine_agents;
 mod engine_assistant_runs;
@@ -28,7 +29,6 @@ mod engine_cron;
 pub mod engine_deps;
 mod engine_epoch;
 mod engine_experiments;
-mod engine_learning_reviews;
 mod engine_project_results;
 mod engine_promotions;
 mod engine_skills;
@@ -40,21 +40,18 @@ mod engine_workflow_nodes;
 mod engine_workflow_sessions;
 pub mod epoch;
 pub mod experiments;
+mod follow_up_pins;
 pub mod inbox_dispatcher;
 mod inbox_project;
 pub mod input_validation;
 pub mod knowledge_graph;
-pub mod learning_lessons;
-mod learning_review_budget;
-mod learning_review_sources;
-pub mod learning_review_store;
-mod learning_review_validation;
-pub mod learning_reviews;
-mod learning_tool_sources;
 pub mod library;
+pub mod main_questions;
 pub mod memory;
 pub mod memory_bootstrap;
 pub mod model_choice;
+pub mod observations;
+pub mod pinned_instructions;
 mod project_checkpoint;
 mod project_context;
 pub mod project_removal;
@@ -64,6 +61,7 @@ pub mod project_team;
 pub mod prompt_cache;
 pub mod react_loop;
 mod react_loop_guard;
+pub mod reply_surface;
 mod run_titles;
 pub mod runtime;
 mod runtime_context;
@@ -106,7 +104,6 @@ pub use engine_trial_workspace::{sweep_trials, TRIAL_DISCARDED, TRIAL_INTERRUPTE
 pub use engine_trials::TrialRun;
 pub use engine_workflow_sessions::{WorkflowSessionOutput, WorkflowSessionRequest};
 pub use knowledge_graph::KnowledgeGraphAccess;
-pub use learning_reviews::{LearningEvidence, LearningFinding, LearningReview, LearningReviewList};
 pub use runtime::{
     AbortRunOutcome, AgentRuntime, RunCounts, RunDetail, RunEventRecord, RunKind, RunListFilter,
     RunOriginMetadata, RunPolicySnapshot, RunSnapshot, RunState,
@@ -121,6 +118,7 @@ pub use system_broker::{
 };
 pub use tool_registry::{Tool, ToolRegistry};
 pub use usage_metrics_store::{UsageMetricRow, UsageMetricSnapshot, UsageMetricsStore};
+pub use workflow_reports::WorkflowOutcome;
 
 pub use team_ops::{
     assign_work, default_temperament, handoff, list_teammates, persist_teammate,

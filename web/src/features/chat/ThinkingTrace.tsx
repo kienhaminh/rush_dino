@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AlertCircle, Check } from "lucide-react";
+import { AlertCircle } from "lucide-react";
 import { QuietIcon, type QuietIconName } from "@/components/QuietIcon";
 import { cn } from "@/lib/utils";
 import type { Span, Trace } from "./MessageTrace";
@@ -16,8 +16,22 @@ type Step = {
   detail: string | null;
   sources: string[];
   status: string;
-  /** A small chart that draws itself while the step runs. */
-  chart: boolean;
+  /** Show the detail as code, such as a command or a pattern. */
+  code: boolean;
+  /** A teammate Dino handed work to, and how far it has got. */
+  team: Teammate | null;
+};
+
+type TeammateState = "starting" | "working" | "waiting" | "done" | "failed";
+
+type Teammate = {
+  agent: string;
+  state: TeammateState;
+  /** "Working · Calling GitHub", "Waiting for your answer", "Done · 3 steps". */
+  status: string;
+  steps: Step[];
+  durationMs: number | null;
+  startedAt: string;
 };
 
 /**
@@ -31,7 +45,7 @@ type StepKind = {
   detail?: (span: Span) => string | null;
   live: (count: number, span: Span) => string;
   done: (count: number, span: Span) => string;
-  chart?: (span: Span) => boolean;
+  code?: boolean;
 };
 
 const plural = (count: number, one: string, many = `${one}s`) =>
@@ -40,7 +54,34 @@ const plural = (count: number, one: string, many = `${one}s`) =>
 const fileName = (span: Span) =>
   inputField(span, "path")?.split("/").at(-1) ?? null;
 
-const isPanel = (span: Span) => /openui/.test(span.inputExcerpt ?? "");
+const lineCount = (text: string | null) => (text ? text.split("\n").length : 0);
+
+/** "guide.md +3 −1": the file an edit touched and the lines it changed. */
+const editChip = (span: Span) => {
+  const file = fileName(span);
+  if (!file) return null;
+  const added = lineCount(inputField(span, "newText"));
+  const removed = lineCount(inputField(span, "oldText"));
+  return added || removed ? `${file} +${added} −${removed}` : file;
+};
+
+const hostOf = (url: string | null) => {
+  try {
+    return url ? new URL(url).hostname.replace(/^www\./, "") : null;
+  } catch {
+    return url;
+  }
+};
+
+// Connector names as people write them; others are capitalized.
+const serviceNames: Record<string, string> = {
+  github: "GitHub",
+  gitlab: "GitLab",
+  google_drive: "Google Drive",
+  notion: "Notion",
+  linear: "Linear",
+  slack: "Slack",
+};
 
 const stepKinds: Record<string, StepKind> = {
   read: {
@@ -60,26 +101,21 @@ const stepKinds: Record<string, StepKind> = {
   web_fetch: {
     icon: "side",
     chipIcon: "side",
-    chip: (span) => {
-      const url = inputField(span, "url");
-      try {
-        return url ? new URL(url).hostname.replace(/^www\./, "") : null;
-      } catch {
-        return url;
-      }
-    },
-    live: () => "Reading pages",
-    done: (count) => `Read ${plural(count, "page")}`,
+    chip: (span) => hostOf(inputField(span, "url")),
+    live: () => "Fetching",
+    done: (count) => `Fetched ${plural(count, "page")}`,
   },
   grep: {
     icon: "search",
     detail: (span) => inputField(span, "pattern"),
+    code: true,
     live: () => "Searching the code",
     done: () => "Searched the code",
   },
   glob: {
     icon: "search",
     detail: (span) => inputField(span, "pattern"),
+    code: true,
     live: () => "Finding files",
     done: () => "Found files",
   },
@@ -103,7 +139,7 @@ const stepKinds: Record<string, StepKind> = {
   },
   edit: {
     icon: "pen",
-    chip: fileName,
+    chip: editChip,
     live: () => "Editing",
     done: (count) => `Edited ${plural(count, "file")}`,
   },
@@ -116,44 +152,90 @@ const stepKinds: Record<string, StepKind> = {
   command: {
     icon: "term",
     detail: (span) => inputField(span, "command"),
+    code: true,
     live: () => "Running",
     done: (_, span) => (span.status === "error" ? "Command failed" : "Ran"),
   },
   bash: {
     icon: "term",
     detail: (span) => inputField(span, "command"),
+    code: true,
     live: () => "Running",
     done: (_, span) => (span.status === "error" ? "Command failed" : "Ran"),
-  },
-  message: {
-    icon: "metrics",
-    detail: (span) => inputField(span, "title"),
-    live: (_, span) => (isPanel(span) ? "Visualizing" : "Writing the reply"),
-    done: (_, span) => (isPanel(span) ? "Built a panel" : "Wrote the reply"),
-    chart: isPanel,
   },
   studio: {
     icon: "studio",
     detail: (span) => inputField(span, "path"),
+    code: true,
     live: () => "Building a Studio",
     done: () => "Built a Studio",
   },
   image: {
     icon: "studio",
     detail: (span) => inputField(span, "prompt"),
-    live: () => "Drawing an image",
-    done: () => "Drew an image",
+    chip: (span) => {
+      const name = inputField(span, "filename");
+      return name && `${name}.png`;
+    },
+    live: () => "Creating an image",
+    done: (count) =>
+      `Created ${count === 1 ? "an image" : plural(count, "image")}`,
   },
   delegate: {
     icon: "agents",
     detail: (span) => inputField(span, "task"),
-    live: (_, span) => `Asking ${inputField(span, "agent") ?? "an agent"}`,
-    done: (_, span) => `${inputField(span, "agent") ?? "An agent"} helped`,
+    live: (_, span) => `Asking ${agentOf(span)}`,
+    done: (_, span) =>
+      span.status === "error"
+        ? `${agentOf(span)} couldn't finish`
+        : `${agentOf(span)} finished`,
+  },
+  session_manage: {
+    icon: "agents",
+    chip: (span) =>
+      inputField(span, "action") === "create"
+        ? inputField(span, "title")
+        : null,
+    live: (_, span) =>
+      inputField(span, "action") === "get"
+        ? "Checking the sessions"
+        : "Starting a session",
+    done: (count, span) =>
+      inputField(span, "action") === "get"
+        ? "Checked the sessions"
+        : `Started ${plural(count, "session")}`,
+  },
+  session_send: {
+    icon: "chat",
+    chip: (span) => inputField(span, "session"),
+    detail: (span) => inputField(span, "message"),
+    live: () => "Messaging a session",
+    done: () => "Messaged a session",
+  },
+  agent_inbox: {
+    icon: "agents",
+    chip: (span) =>
+      inputField(span, "action") === "send" ? inputField(span, "to") : null,
+    detail: (span) =>
+      inputField(span, "action") === "send"
+        ? inputField(span, "content")
+        : null,
+    live: (_, span) =>
+      ({ send: "Messaging a teammate", check: "Checking the inbox" })[
+        inputField(span, "action") ?? ""
+      ] ?? "Waiting on the sessions",
+    done: (count, span) =>
+      ({
+        send: `Messaged ${plural(count, "teammate")}`,
+        check: "Checked the inbox",
+      })[inputField(span, "action") ?? ""] ?? "Heard back from a session",
   },
   spawn_agents: {
     icon: "agents",
-    live: () => "Setting up agents",
-    done: () => "Set up agents",
+    chip: (span) => inputField(span, "name"),
+    detail: (span) => inputField(span, "description"),
+    live: () => "Adding a teammate",
+    done: (count) => `Added ${plural(count, "teammate")}`,
   },
   workflow: {
     icon: "workflows",
@@ -167,6 +249,13 @@ const stepKinds: Record<string, StepKind> = {
     live: () => "Loading a skill",
     done: () => "Loaded a skill",
   },
+  // A message you sent while Dino worked, read at its next step.
+  user_message: {
+    icon: "chat",
+    detail: (span) => inputField(span, "text"),
+    live: () => "Reading your message",
+    done: () => "Read your message",
+  },
   request_user_input: {
     icon: "chat",
     live: () => "Waiting for your answer",
@@ -175,8 +264,10 @@ const stepKinds: Record<string, StepKind> = {
 };
 
 const visibleSources = 4;
-const codeDetails = new Set(["command", "bash", "grep", "glob", "studio"]);
-const chartBars = [38, 62, 48, 80, 66, 92];
+
+/** The teammate a `delegate` call hands work to. */
+const agentOf = (span: Span) =>
+  inputField(span, "agent_name") ?? inputField(span, "agent") ?? "a teammate";
 
 function inputField(span: Span, field: string): string | null {
   try {
@@ -198,23 +289,89 @@ function stepKind(span: Span): StepKind {
       live: () => "Thinking",
       done: () => `Thought for ${((span.durationMs ?? 0) / 1000).toFixed(1)}s`,
     };
-  return (
-    stepKinds[span.name] ?? {
-      icon: "settings",
-      live: () => `Using ${span.name}`,
-      done: () => `Used ${span.name}`,
-    }
-  );
+  const known = stepKinds[span.name];
+  if (known) return known;
+  // A connector tool is registered as `{server}__{tool}`.
+  const [server, tool] = span.name.split("__");
+  if (server && tool) {
+    const service =
+      serviceNames[server] ?? server.charAt(0).toUpperCase() + server.slice(1);
+    return {
+      icon: "agents",
+      detail: () => tool,
+      code: true,
+      live: () => `Calling ${service}`,
+      done: (_, call) =>
+        call.status === "error"
+          ? `${service} call failed`
+          : `Called ${service}`,
+    };
+  }
+  return {
+    icon: "settings",
+    live: () => `Using ${span.name}`,
+    done: () => `Used ${span.name}`,
+  };
 }
 
-/** One row per model call or tool call, in the order they started. */
-function stepsOf(trace: Trace): Step[] {
-  const rootId = trace.root?.span.spanId;
+/**
+ * What a teammate is doing, from the delegation span `delegate` opens: the
+ * teammate's own model and tool calls hang under it.
+ */
+function teammateOf(trace: Trace, call: Span): Teammate | null {
+  const run = trace.spans.find(
+    (span) => span.parentSpanId === call.spanId && span.kind === "delegation",
+  );
+  const agent = inputField(call, "agent_name") ?? run?.name ?? null;
+  if (!agent) return null;
+  const live = call.status === "running";
+  const steps = run
+    ? stepsOf(trace, run.spanId, live).filter(
+        (step) => step.tool !== "llm_call" || step.status === "running",
+      )
+    : [];
+  const current = steps.filter((step) => step.status === "running").at(-1);
+  const state: TeammateState =
+    call.status === "error"
+      ? "failed"
+      : !live
+        ? "done"
+        : current?.tool === "request_user_input"
+          ? "waiting"
+          : current || steps.length > 0
+            ? "working"
+            : "starting";
+  const reason = (run?.outputExcerpt ?? call.outputExcerpt)?.split("\n")[0];
+  const status = {
+    starting: "Starting",
+    working: `Working · ${current?.label ?? "Thinking"}`,
+    waiting: "Waiting for your answer",
+    done: `Done · ${plural(steps.length, "step")}`,
+    failed: `Failed${reason ? ` · ${reason}` : ""}`,
+  }[state];
+  return {
+    agent,
+    state,
+    status,
+    steps,
+    durationMs: run?.durationMs ?? call.durationMs,
+    startedAt: (run ?? call).startedAt,
+  };
+}
+
+/** One row per model call or tool call under `parentId`, in start order. */
+function stepsOf(
+  trace: Trace,
+  parentId = trace.root?.span.spanId,
+  live = trace.root?.span.status === "running",
+): Step[] {
   const children = trace.spans
-    .filter((span) => span.parentSpanId === rootId)
+    .filter((span) => span.parentSpanId === parentId)
     .sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));
   const steps: (Step & { last: Span; kind: StepKind })[] = [];
   for (const span of children) {
+    // A reply's panels and formatted blocks show in the answer, not here.
+    if (span.name === "message") continue;
     const kind = stepKind(span);
     const chip = kind.chip?.(span) ?? null;
     const previous = steps.at(-1);
@@ -233,7 +390,8 @@ function stepsOf(trace: Trace): Step[] {
       detail: kind.detail?.(span) ?? null,
       sources: chip ? [chip] : [],
       status: span.status,
-      chart: kind.chart?.(span) ?? false,
+      code: kind.code ?? false,
+      team: span.name === "delegate" ? teammateOf(trace, span) : null,
       last: span,
       kind,
     });
@@ -241,12 +399,7 @@ function stepsOf(trace: Trace): Step[] {
   // A run of grouped calls is one step: keep it live in the gap between two
   // calls so the label and shimmer don't flicker.
   const last = steps.at(-1);
-  if (
-    last?.kind.chip &&
-    last.status === "ok" &&
-    trace.root?.span.status === "running"
-  )
-    last.status = "running";
+  if (last?.kind.chip && last.status === "ok" && live) last.status = "running";
   return steps.map(({ last: span, kind, ...step }) => {
     const count = Math.max(1, step.sources.length);
     return {
@@ -269,6 +422,73 @@ function useNow(live: boolean, now: number | undefined): number {
   return now ?? clock;
 }
 
+/**
+ * The teammate a step hands work to: its name, what it is doing now, and
+ * its own steps while it works. Once it is done the steps fold into a count.
+ */
+function TeammateCard({ team, now }: { team: Teammate; now: number }) {
+  const [toggled, setToggled] = useState<boolean | null>(null);
+  const settled = team.state === "done" || team.state === "failed";
+  const open = toggled ?? !settled;
+  const elapsed = settled
+    ? (team.durationMs ?? 0)
+    : now - Date.parse(team.startedAt);
+  return (
+    <div
+      className={cn("thinking-team", team.state)}
+      aria-label={`${team.agent}'s steps`}
+    >
+      <button
+        type="button"
+        className="thinking-team-head"
+        aria-expanded={open}
+        disabled={team.steps.length === 0}
+        onClick={() => setToggled(!open)}
+      >
+        <span className="thinking-team-avatar" aria-hidden="true">
+          {team.agent.charAt(0).toUpperCase()}
+        </span>
+        <b>{team.agent}</b>
+        <span
+          className={cn(
+            "thinking-team-status",
+            team.state === "working" && "thinking-shimmer",
+          )}
+        >
+          {team.status}
+        </span>
+        <span className="thinking-timer">{seconds(elapsed)}</span>
+        {team.steps.length > 0 && (
+          <QuietIcon
+            name="chevD"
+            size={12}
+            className={cn("thinking-chevron", !open && "closed")}
+          />
+        )}
+      </button>
+      {open && team.steps.length > 0 && (
+        <ol className="thinking-team-steps">
+          {team.steps.map((step) => (
+            <li
+              key={step.id}
+              className={cn(
+                step.status === "running" && "running",
+                step.status === "error" && "failed",
+              )}
+            >
+              <QuietIcon name={step.icon} size={11} aria-hidden="true" />
+              <span>{step.label}</span>
+              {(step.detail ?? step.sources[0]) && (
+                <code>{step.detail ?? step.sources.join(", ")}</code>
+              )}
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}
+
 function PixelMark() {
   return (
     <span className="thinking-pixels" aria-hidden="true">
@@ -288,24 +508,31 @@ export function ThinkingTrace({
   trace,
   now,
   className,
+  thoughts = true,
 }: {
   trace: Trace;
   now?: number;
   className?: string;
+  /** false drops finished "Thought for …" steps and keeps the actions. */
+  thoughts?: boolean;
 }) {
-  const [open, setOpen] = useState(true);
+  // Open while it works, folded once done, unless you toggled it.
+  const [toggled, setToggled] = useState<boolean | null>(null);
   const [allSources, setAllSources] = useState<Set<string>>(new Set());
   const root = trace.root?.span;
   const live = !root || root.status === "running";
+  const open = toggled ?? live;
   const clock = useNow(live, now);
   if (!root) return null;
   const failed = root.status === "error";
   const elapsed = live
     ? clock - Date.parse(root.startedAt)
     : (root.durationMs ?? 0);
-  const steps = stepsOf(trace);
+  const steps = stepsOf(trace).filter(
+    (step) => thoughts || step.tool !== "llm_call" || step.status === "running",
+  );
   const title = live
-    ? "Thinking"
+    ? "Working"
     : failed
       ? `Stopped after ${seconds(elapsed)}`
       : `Worked for ${seconds(elapsed)}`;
@@ -319,7 +546,7 @@ export function ThinkingTrace({
         type="button"
         className="thinking-header"
         aria-expanded={open}
-        onClick={() => setOpen(!open)}
+        onClick={() => setToggled(!open)}
       >
         {live ? (
           <PixelMark />
@@ -342,104 +569,93 @@ export function ThinkingTrace({
           className={cn("thinking-chevron", !open && "closed")}
         />
       </button>
-      {open && (
-        <ol className="thinking-steps" aria-live="polite">
-          {steps.map((step) => {
-            const running = step.status === "running";
-            const expanded = allSources.has(step.id);
-            const shown = expanded
-              ? step.sources
-              : step.sources.slice(0, visibleSources);
-            const hidden = step.sources.length - shown.length;
-            return (
-              <li
-                key={step.id}
-                className={cn(
-                  "thinking-step",
-                  running && "running",
-                  step.status === "error" && "failed",
-                )}
-              >
+      <div
+        className={cn("thinking-fold", open && "open")}
+        inert={!open}
+        aria-hidden={!open}
+      >
+        <div className="thinking-fold-inner">
+          <ol className="thinking-steps" aria-live="polite">
+            {steps.map((step) => {
+              const running = step.status === "running";
+              const expanded = allSources.has(step.id);
+              const shown = expanded
+                ? step.sources
+                : step.sources.slice(0, visibleSources);
+              const hidden = step.sources.length - shown.length;
+              return (
+                <li
+                  key={step.id}
+                  className={cn(
+                    "thinking-step",
+                    running && "running",
+                    step.status === "error" && "failed",
+                  )}
+                >
+                  <span className="thinking-node" aria-hidden="true">
+                    <QuietIcon name={step.icon} size={13} />
+                  </span>
+                  <div className="thinking-body">
+                    <span
+                      className={cn(
+                        "thinking-label",
+                        running && "thinking-shimmer",
+                      )}
+                    >
+                      {step.label}
+                    </span>
+                    {step.detail &&
+                      (step.code ? (
+                        <code className="thinking-detail">{step.detail}</code>
+                      ) : (
+                        <q className="thinking-detail">{step.detail}</q>
+                      ))}
+                    {step.sources.length > 0 && (
+                      <span className="thinking-sources">
+                        {shown.map((source, index) => (
+                          <span
+                            key={`${source}-${index}`}
+                            className="thinking-source"
+                            title={source}
+                          >
+                            <QuietIcon name={step.chipIcon} size={11} />
+                            <span>{source}</span>
+                          </span>
+                        ))}
+                        {hidden > 0 && (
+                          <button
+                            type="button"
+                            className="thinking-source more"
+                            onClick={() =>
+                              setAllSources(new Set(allSources).add(step.id))
+                            }
+                          >
+                            +{hidden} more
+                          </button>
+                        )}
+                      </span>
+                    )}
+                    {step.team && <TeammateCard team={step.team} now={clock} />}
+                  </div>
+                </li>
+              );
+            })}
+            {/* Only a failed run ends with a step: the reason it stopped. */}
+            {failed && (
+              <li className="thinking-step done failed">
                 <span className="thinking-node" aria-hidden="true">
-                  <QuietIcon name={step.icon} size={13} />
+                  <AlertCircle size={13} />
                 </span>
                 <div className="thinking-body">
-                  <span
-                    className={cn(
-                      "thinking-label",
-                      running && "thinking-shimmer",
-                    )}
-                  >
-                    {step.label}
+                  <span className="thinking-label">
+                    {`Stopped: ${root.outputExcerpt?.replace(/^Stopped:\s*/, "") ?? "the request failed"}`}
                   </span>
-                  {step.detail &&
-                    (codeDetails.has(step.tool) ? (
-                      <code className="thinking-detail">{step.detail}</code>
-                    ) : (
-                      <q className="thinking-detail">{step.detail}</q>
-                    ))}
-                  {step.chart && (
-                    <span className="thinking-chart" aria-hidden="true">
-                      {chartBars.map((height, index) => (
-                        <i
-                          key={index}
-                          style={{
-                            height: `${height}%`,
-                            animationDelay: `${index * 90}ms`,
-                          }}
-                        />
-                      ))}
-                    </span>
-                  )}
-                  {step.sources.length > 0 && (
-                    <span className="thinking-sources">
-                      {shown.map((source, index) => (
-                        <span
-                          key={`${source}-${index}`}
-                          className="thinking-source"
-                          title={source}
-                        >
-                          <QuietIcon name={step.chipIcon} size={11} />
-                          <span>{source}</span>
-                        </span>
-                      ))}
-                      {hidden > 0 && (
-                        <button
-                          type="button"
-                          className="thinking-source more"
-                          onClick={() =>
-                            setAllSources(new Set(allSources).add(step.id))
-                          }
-                        >
-                          +{hidden} more
-                        </button>
-                      )}
-                    </span>
-                  )}
                 </div>
               </li>
-            );
-          })}
-          {!live && (
-            <li className={cn("thinking-step done", failed && "failed")}>
-              <span className="thinking-node" aria-hidden="true">
-                {failed ? (
-                  <AlertCircle size={13} />
-                ) : (
-                  <Check size={13} className="thinking-tick" />
-                )}
-              </span>
-              <div className="thinking-body">
-                <span className="thinking-label">
-                  {failed
-                    ? `Stopped: ${root.outputExcerpt?.replace(/^Stopped:\s*/, "") ?? "the request failed"}`
-                    : "Finished thinking"}
-                </span>
-              </div>
-            </li>
-          )}
-        </ol>
-      )}
+            )}
+          </ol>
+        </div>
+      </div>
     </section>
   );
 }

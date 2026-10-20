@@ -63,7 +63,7 @@ impl CommandService {
                WHERE b.task_id=t.id AND b.owner_id=t.owner_id AND b.project_id=t.project_id \
                  AND p.project_id=t.project_id AND w.conversation_id=t.conversation_id \
                  AND b.state IN ('prepared','running') AND a.status='running' \
-                 AND w.state='executing' AND w.reason<>'deleted' \
+                 AND w.state IN ('executing','waiting_for_input') AND w.reason<>'deleted' \
              ) AS bound \
              FROM command_executions e JOIN command_tasks t ON t.id = e.task_id \
              JOIN command_task_grants g ON g.task_id = t.id \

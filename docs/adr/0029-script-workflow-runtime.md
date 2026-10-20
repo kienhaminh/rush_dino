@@ -1,7 +1,8 @@
 # PM-managed fixed and adaptive script Workflows
 
-Status: accepted. Extends ADR 0028 for schemaVersion 4 execution; legacy graphs
-and phase recovery retain their existing contracts. Amended by
+Status: accepted. Extends ADR 0028 for schemaVersion 4 execution. Amended by
+[ADR 0036](0036-retire-graph-schema-v2-v3.md): legacy graphs are retired and no
+longer keep their contracts. Amended by
 [ADR 0033](0033-remove-resource-budgets.md): cumulative planning reservations no
 longer exist; batch count, graph size, node duration and retry limits still bound
 adaptive execution.

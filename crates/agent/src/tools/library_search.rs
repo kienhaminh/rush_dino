@@ -30,8 +30,10 @@ impl Tool for LibrarySearchTool {
     fn description(&self) -> &str {
         "Full-text search of the current Project's Library: its managed folder and the text \
          files of its linked folders, always up to date with disk. Returns absolute paths and \
-         snippets; open a hit with `read`. Search before acting on a request so no Spec, \
-         Decision or note is missed. In Main it searches every Project."
+         snippets; open a hit with `read`. A hit with `outdated` was contradicted by newer \
+         work, and `repairedLinks` names the document each broken link means. Search before \
+         acting on a request so no Spec, Decision or note is missed. In Main it searches every \
+         Project."
     }
 
     fn parameters(&self) -> Value {

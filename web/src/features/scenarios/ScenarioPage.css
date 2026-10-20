@@ -15,11 +15,13 @@
   text-underline-offset: 2px;
 }
 
+/* Sticks flush to the top: the page's top padding would leave a gap. */
 .scenario-controls {
   position: sticky;
   z-index: 2;
-  top: 0;
-  padding: 8px 0 2px;
+  top: -21px;
+  margin-top: -13px;
+  padding: 21px 0 10px;
   background: var(--background);
 }
 
@@ -167,6 +169,18 @@
   animation: scenario-fade-in 200ms ease-out both;
 }
 
+.scenario-mac-row {
+  width: 100%;
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.scenario-mac-row:hover:not(.selected) {
+  background: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
 .scenario-mac-row.selected {
   background: var(--accent);
 }
@@ -273,9 +287,14 @@
     background-color 120ms ease-out;
 }
 
-.scenario-send.ready {
+.scenario-send.ready,
+.scenario-send.stop {
   background: var(--primary);
   color: var(--primary-foreground);
+}
+
+.scenario-send.stop {
+  cursor: pointer;
 }
 
 /* Telegram on a phone. */
@@ -394,6 +413,23 @@
   animation: scenario-fade-in 200ms ease-out both;
 }
 
+.scenario-planned {
+  margin-left: 6px;
+  padding: 0 6px;
+  border: 1px dashed var(--border);
+  border-radius: 999px;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.scenario-tg-message > .scenario-planned {
+  margin: 3px 0 0;
+  background: rgb(255 255 255 / 60%);
+  color: #5d6b55;
+}
+
 .scenario-tg-dots {
   display: flex;
   gap: 4px;
@@ -416,63 +452,210 @@
   animation-delay: 300ms;
 }
 
-.scenario-events {
-  max-width: 760px;
+/* Orchestration: the orchestrator's loop, then one lane per session. */
+.scenario-orch {
   margin-top: 28px;
 }
 
-.scenario-events h2 {
-  margin-bottom: 8px;
+.scenario-orch h2 {
+  display: flex;
+  align-items: center;
+  margin-bottom: 4px;
   font-weight: 600;
 }
 
-.scenario-events ol {
+.scenario-logic {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
+  gap: 6px;
   list-style: none;
 }
 
-.scenario-events button {
+.scenario-logic li {
   display: flex;
-  width: 100%;
-  align-items: baseline;
-  gap: 10px;
-  padding: 5px 8px;
-  border-radius: 6px;
-  color: var(--foreground);
-  text-align: left;
-  transition:
-    color 200ms ease-out,
-    background-color 120ms ease-out;
-}
-
-.scenario-events button:hover {
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px 3px 4px;
+  border-radius: 999px;
   background: var(--muted);
-}
-
-.scenario-events .future button {
   color: var(--muted-foreground);
+  font-size: 12.5px;
+  transition:
+    background-color 200ms ease-out,
+    color 200ms ease-out;
 }
 
-.scenario-events .current button {
-  background: var(--accent);
-}
-
-.scenario-event-time {
-  min-width: 48px;
-  color: var(--muted-foreground);
-  font:
-    11.5px ui-monospace,
-    "SF Mono",
-    Menlo,
-    monospace;
+.scenario-logic-index {
+  display: grid;
+  width: 18px;
+  height: 18px;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--card);
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
 
-.scenario-event-surface {
-  min-width: 64px;
+.scenario-logic li.active {
+  background: var(--accent);
+  color: var(--primary);
+  font-weight: 500;
+}
+
+.scenario-logic li.active .scenario-logic-index {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+
+.scenario-lanes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 14px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+}
+
+.scenario-lane {
+  display: grid;
+  align-items: center;
+  gap: 12px;
+  grid-template-columns: 150px minmax(0, 1fr) 240px;
+}
+
+.scenario-lane-name {
+  font-weight: 500;
+}
+
+.scenario-lane-track {
+  position: relative;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--muted);
+}
+
+.scenario-lane-bar {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--primary) 18%, transparent);
+}
+
+.scenario-lane-bar i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--primary);
+}
+
+.scenario-lane-bar.waiting {
+  background: repeating-linear-gradient(
+    -45deg,
+    color-mix(in srgb, var(--muted-foreground) 14%, transparent) 0 4px,
+    transparent 4px 8px
+  );
+}
+
+.scenario-lane-bar.waiting i {
+  background: color-mix(in srgb, var(--muted-foreground) 45%, transparent);
+}
+
+.scenario-lane-bar.failed {
+  background: color-mix(in srgb, var(--destructive) 15%, transparent);
+}
+
+.scenario-lane-bar.failed i {
+  background: var(--destructive);
+}
+
+.scenario-lane-message {
+  position: absolute;
+  top: 50%;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--card);
+  border-radius: 50%;
+  background: color-mix(in srgb, #2a9ef1 35%, var(--muted));
+  transform: translate(-50%, -50%);
+  transition: background-color 200ms ease-out;
+}
+
+.scenario-lane-message.sent {
+  background: #2a9ef1;
+  animation: scenario-pop 240ms cubic-bezier(0.3, 1.4, 0.6, 1) both;
+}
+
+.scenario-lane-playhead {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 1.5px;
+  background: var(--foreground);
+  pointer-events: none;
+}
+
+.scenario-lane-status {
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scenario-lane-status.running {
+  color: var(--foreground);
+}
+
+.scenario-lane-status.failed {
+  color: var(--destructive);
+}
+
+.scenario-lane-status.done::before {
+  content: "✓ ";
+  color: var(--primary);
+}
+
+.scenario-lane-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-top: 8px;
   color: var(--muted-foreground);
   font-size: 12px;
+}
+
+.scenario-lane-legend span::before {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 5px;
+  border-radius: 3px;
+  background: var(--primary);
+  content: "";
+  vertical-align: -1px;
+}
+
+.scenario-lane-legend .waiting::before {
+  background: color-mix(in srgb, var(--muted-foreground) 45%, transparent);
+}
+
+.scenario-lane-legend .failed::before {
+  background: var(--destructive);
+}
+
+.scenario-lane-legend .message::before {
+  border-radius: 50%;
+  background: #2a9ef1;
+}
+
+/* Behind the scenes: the pipeline with the current stage lit, then a log. */
+.scenario-orch-intro {
+  max-width: 760px;
+  margin-bottom: 12px;
+  color: var(--muted-foreground);
 }
 
 @keyframes scenario-fade-in {
@@ -505,6 +688,15 @@
   }
 }
 
+@media (max-width: 1000px) {
+  .scenario-lane {
+    grid-template-columns: 110px minmax(0, 1fr);
+  }
+  .scenario-lane-status {
+    grid-column: 2;
+  }
+}
+
 @media (max-width: 760px) {
   .scenario-stage {
     grid-template-columns: minmax(0, 1fr);
@@ -525,12 +717,126 @@
   .scenario-tg-message,
   .scenario-tg-reaction,
   .scenario-tg-note,
-  .scenario-tg-dots i {
+  .scenario-tg-dots i,
+  .scenario-lane-message.sent {
     animation: none;
   }
   .scenario-chapters button,
   .scenario-send,
-  .scenario-events button {
+  .scenario-logic li,
+  .scenario-lane-message {
     transition: none;
+  }
+}
+
+/* The web lists the same conversations as tabs above the chat. */
+.scenario-web-tabs {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  overflow-x: auto;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  scrollbar-width: none;
+}
+
+.scenario-web-tabs button {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  white-space: nowrap;
+  animation: scenario-fade-in 200ms ease-out both;
+}
+
+.scenario-web-tabs button:hover {
+  color: var(--foreground);
+}
+
+.scenario-web-tabs button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+.scenario-web-tabs button.live::after {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--primary);
+  content: "";
+  animation: var(--animate-live);
+}
+
+/* A Telegram chat or a session, read as a log with Dino's traces. */
+.scenario-channel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.scenario-channel-log {
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+  text-align: center;
+  animation: scenario-fade-in 200ms ease-out both;
+}
+
+.scenario-channel-log time,
+.scenario-channel-meta time {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+
+.scenario-channel-in {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  animation: scenario-fade-in 200ms ease-out both;
+}
+
+/* Someone else in a group chat writes from the left. */
+.scenario-channel-in.other {
+  align-items: flex-start;
+}
+
+.scenario-channel-in.other .scenario-channel-bubble {
+  border: 1px solid var(--border);
+  background: var(--card);
+}
+
+.scenario-channel-bubble {
+  max-width: 80%;
+  padding: 8px 12px;
+  border-radius: 14px;
+  background: var(--accent);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.scenario-channel-out {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  line-height: 1.55;
+  animation: scenario-fade-in 200ms ease-out both;
+}
+
+.scenario-channel-meta {
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scenario-web-tabs button,
+  .scenario-channel-log,
+  .scenario-channel-in,
+  .scenario-channel-out {
+    animation: none;
   }
 }

@@ -379,14 +379,23 @@ impl InboxDispatcher {
             .iter()
             .map(|d| d.name.clone())
             .collect();
+        let pins = crate::pinned_instructions::PinnedInstructions::new(
+            self.turn.conversation.pool().clone(),
+            self.turn.config.pinned_instructions_max_chars,
+        )
+        .brief(None)
+        .await;
         let mut messages = agent_run_messages(
             epoch.require_agent_prompt(agent_name)?,
             &agent_workspace,
             &tool_names,
-            &[(
-                "Your Task History",
-                self.task_memory.load_task_log(agent_name),
-            )],
+            &[
+                (
+                    "Your Task History",
+                    self.task_memory.load_task_log(agent_name),
+                ),
+                (crate::pinned_instructions::TITLE, pins),
+            ],
         );
 
         let user_content = format!(

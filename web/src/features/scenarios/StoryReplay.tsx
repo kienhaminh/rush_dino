@@ -1,5 +1,6 @@
 import { Message, MessageContent } from "@/components/ui/message";
 import { StreamingAnswer } from "../chat/StreamingAnswer";
+import { AnswerVisual } from "./AnswerVisual";
 import { ThinkingTrace } from "../chat/ThinkingTrace";
 import { FailureBubble, UserTurn } from "../chat/TurnView";
 import {
@@ -22,12 +23,16 @@ export function StoryReplay({
   story,
   time,
   replay,
-  onStop,
+  layout,
+  latest = true,
 }: {
   story: ThinkingStory;
   time: number;
   replay: string;
-  onStop?: () => void;
+  /** "open" for a wide chat such as the Mac app or the web. */
+  layout?: "card" | "open";
+  /** Only the newest answer in a chat keeps its actions. */
+  latest?: boolean;
 }) {
   if (time < 0) return null;
   const times = storyTimes(story);
@@ -42,6 +47,8 @@ export function StoryReplay({
             key={replay}
             trace={traceAt(story.spans, time, story.traceId)}
             now={traceStart + time}
+            className={layout}
+            thoughts={layout !== "open"}
           />
         </MessageContent>
       </Message>
@@ -65,12 +72,12 @@ export function StoryReplay({
                   : Math.floor((time - times.answerStart) / answerWordMs)
               }
               streaming={!done}
-              elapsedMs={times.end}
-              followUps={story.followUps}
-              onFollowUp={noop}
+              elapsedMs={layout === "open" ? undefined : times.end}
               onSendAgain={noop}
-              onStop={onStop}
               onFeedback={noop}
+              layout={layout}
+              actions={latest}
+              visual={story.chart && <AnswerVisual chart={story.chart} />}
             />
           </MessageContent>
         </Message>

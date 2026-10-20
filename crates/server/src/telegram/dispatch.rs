@@ -149,7 +149,7 @@ impl TelegramGateway {
         if !self.admitted(&update).await? {
             return Ok(());
         }
-        let input = group_user_input(&update);
+        let input = group_user_input(&update, self.sender_is_owner(&update).await?);
         self.start_run(update, engine, &conversation_id, response_reason, input)
             .await
     }
@@ -235,7 +235,7 @@ impl TelegramGateway {
         }
         let receipt = UpdateReceipt::new(self.pool.as_ref(), &update);
         receipt.observing(&conversation_id, response_reason).await?;
-        let user_input = group_user_input(&update);
+        let user_input = group_user_input(&update, self.sender_is_owner(&update).await?);
         let message_id = format!(
             "telegram-observation:{}:{}",
             update.bot_id, update.update_id
@@ -355,7 +355,8 @@ async fn telegram_conversation(
     Ok(conversation_id)
 }
 
-fn group_user_input(update: &InboxRecord) -> String {
+/// `owner` says the sender is the paired or an allowed owner, whose words are the user's.
+fn group_user_input(update: &InboxRecord, owner: bool) -> String {
     json!({
         "chat": {
             "id": update.chat_id,
@@ -367,6 +368,7 @@ fn group_user_input(update: &InboxRecord) -> String {
             "id": update.user_id,
             "name": update.author_display_name,
             "username": update.author_username,
+            "owner": owner,
         },
         "message_id": update.message_id,
         "date": update.message_date,

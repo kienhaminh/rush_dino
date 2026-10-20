@@ -32,17 +32,26 @@ async fn recovery_cli_creates_reopens_and_guards_the_schema_baseline() {
             .fetch_all(&pool)
             .await
             .expect("versions");
-    assert_eq!(versions.len(), 45);
+    assert_eq!(versions.len(), 69);
     assert_eq!(versions.first(), Some(&20261005151800));
-    assert_eq!(versions.last(), Some(&20261018170000));
+    assert_eq!(versions.last(), Some(&20261020150000));
     let obsolete: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM sqlite_master WHERE name IN \
-         ('command_approvals', 'sandbox_audit_log', 'idx_telegram_group_bindings_conversation', 'library_pins')",
+         ('command_approvals', 'sandbox_audit_log', 'idx_telegram_group_bindings_conversation', 'library_pins', \
+         'learning_reviews', 'learning_issue_occurrences', 'learning_lessons', 'idx_global_learning_issue_key', \
+         'output_seen', 'idx_telegram_outbox_message')",
     )
     .fetch_one(&pool)
     .await
     .expect("obsolete objects");
     assert_eq!(obsolete, 0);
+    let reaction_ids: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM pragma_table_info('telegram_outbox') WHERE name='telegram_message_id'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("telegram_outbox columns");
+    assert_eq!(reaction_ids, 0);
     let retained_command_pins: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='command_artifact_pins'",
     )
@@ -141,7 +150,7 @@ async fn recovery_cli_creates_reopens_and_guards_the_schema_baseline() {
     .fetch_one(&pool)
     .await
     .expect("completed migrations");
-    assert_eq!(partial_result, (1, 45));
+    assert_eq!(partial_result, (1, 69));
     pool.close().await;
 
     let legacy = tempfile::tempdir().expect("legacy home");
@@ -381,8 +390,6 @@ async fn workflow_name_upgrade_preserves_legacy_runtime_data_and_frozen_epochs()
         serde_json::from_str(&frozen.0).expect("decode frozen Epoch layers");
     assert_eq!(frozen_layers.l1_static, "old prefix");
     assert_eq!(frozen_layers.project_context, "frozen project files");
-    assert_eq!(frozen_layers.learning, "old learning");
-    assert_eq!(frozen_layers.team_learning, "old team learning");
     let budget_json: String =
         sqlx::query_scalar("SELECT budget_limits_json FROM works WHERE work_id='legacy-workflow'")
             .fetch_one(&pool)

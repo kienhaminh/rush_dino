@@ -87,19 +87,23 @@ fn arguments_built_at_runtime_are_left_to_the_command() {
 #[test]
 fn null_unsets_an_optional_argument_but_not_a_required_one() {
     let found = lint(
-        "await rd.call('exec.process', {workspaceId: 'w', argv: ['ls'], cwd: null, timeoutMs: null, mode: 'oneshot'});\n\
+        "await rd.call('exec.process', {workspaceId: 'w', argv: ['ls'], cwd: null, env: null, timeoutMs: null, mode: 'oneshot'});\n\
+         await rd.call('execution.wait', {executionId: 'e', cursor: null, stdoutOffset: null, stderrOffset: null});\n\
+         await rd.call('execution.get', {executionId: 'e', stdoutOffset: null, stderrOffset: null});\n\
+         await rd.call('execution.input', {executionId: 'e', sessionId: 's', data: null, encoding: null, closeInput: null});\n\
+         await rd.call('exec.script', {source: 'return 1;', input: null, limits: null});\n\
          await rd.call('execution.wait', {executionId: null});\n\
          await rd.call('execution.wait', {executionId: 'e', curser: null});",
     );
     assert_eq!(found.len(), 2, "{found:?}");
     assert!(
         found[0].starts_with(
-            "line 2: rd.call('execution.wait'): `executionId` must be string, not null"
+            "line 6: rd.call('execution.wait'): `executionId` must be string, not null"
         ),
         "{found:?}"
     );
     assert!(
-        found[1].starts_with("line 3: rd.call('execution.wait'): unknown argument `curser`"),
+        found[1].starts_with("line 7: rd.call('execution.wait'): unknown argument `curser`"),
         "{found:?}"
     );
 }

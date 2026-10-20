@@ -8,6 +8,8 @@ pub enum Provider {
     OpenRouter,
     Anthropic,
     OpenCode,
+    /// Vercel AI Gateway: an OpenAI-compatible router across many vendors' models.
+    Vercel,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -81,6 +83,13 @@ impl NewProfile {
             Provider::OpenCode => {
                 if self.auth_method != AuthMethod::ApiKey || !has_key {
                     return Err(AppError::Validation("OpenCode requires an API key".into()));
+                }
+            }
+            Provider::Vercel => {
+                if self.auth_method != AuthMethod::ApiKey || !has_key {
+                    return Err(AppError::Validation(
+                        "Vercel AI Gateway requires an API key".into(),
+                    ));
                 }
             }
             Provider::Ollama => {

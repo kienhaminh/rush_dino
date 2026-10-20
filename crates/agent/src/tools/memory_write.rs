@@ -5,7 +5,18 @@ use serde_json::{json, Value};
 
 use rushdino_common::{AppError, Result};
 
-use crate::{knowledge_graph::KnowledgeGraphAccess, memory::MemoryManager, tool_registry::Tool};
+use crate::{
+    knowledge_graph::KnowledgeGraphAccess, memory::MemoryManager, tool_registry::Tool,
+    tools::bash::current_tool_execution_context,
+};
+
+/// The hand-authored files Main may write through `file:` (ADR 0035).
+const MAIN_FILES: [&str; 2] = ["SOUL.md", "IDENTITY.md"];
+
+/// Why nothing else is written: Dreaming alone writes derived Memory (ADR 0035).
+const NO_MEMORY_WRITES: &str = "memory_write only writes SOUL.md or IDENTITY.md for Main. \
+     It does not record memory: say what matters in your reply or a Library Document, and \
+     Dreaming learns it from the conversation.";
 
 pub struct MemoryWriteTool {
     memory: Arc<MemoryManager>,
@@ -16,6 +27,30 @@ impl MemoryWriteTool {
     pub fn new(memory: Arc<MemoryManager>, graph: Option<Arc<dyn KnowledgeGraphAccess>>) -> Self {
         Self { memory, graph }
     }
+
+    async fn write_main_file(&self, file: &str, content: &str) -> Result<String> {
+        let context = current_tool_execution_context();
+        if !context
+            .as_ref()
+            .is_some_and(|context| context.actor_id == "main" && context.delegation_depth == 0)
+        {
+            return Err(AppError::Validation(NO_MEMORY_WRITES.to_owned()));
+        }
+        let name = file.trim().trim_start_matches(['/', '\\']);
+        let Some(name) = MAIN_FILES
+            .into_iter()
+            .find(|allowed| allowed.eq_ignore_ascii_case(name))
+        else {
+            return Err(AppError::Validation(NO_MEMORY_WRITES.to_owned()));
+        };
+        let path = self.memory.write_named(name, content)?;
+        if let Some(graph) = &self.graph {
+            graph
+                .ingest_text("memory", &path.display().to_string(), content, None)
+                .await?;
+        }
+        Ok(format!("written: {}", path.display()))
+    }
 }
 
 #[async_trait]
@@ -25,13 +60,9 @@ impl Tool for MemoryWriteTool {
     }
 
     fn description(&self) -> &str {
-        "Write text content to a memory file. \
-         You MUST supply the full text as the 'content' parameter. \
-         Use 'file' to target a specific file (e.g. SOUL.md, IDENTITY.md, USER.md, AGENTS.md, TOOLS.md); \
-         omit 'file' to append to MEMORY.md. \
-         Use 'daily: true' to append to today's daily log (memory/daily/YYYY-MM-DD.md) — \
-         call this after completing any non-trivial task to log what was done and key findings. \
-         Example: {\"content\": \"# Identity\\n\\nMy name is Aria.\", \"file\": \"IDENTITY.md\"}"
+        "Main only: write SOUL.md or IDENTITY.md in full, e.g. during onboarding: \
+         {\"content\": \"# Identity\\n\\nMy name is Aria.\", \"file\": \"IDENTITY.md\"}. \
+         It writes no other memory; Dreaming learns from the conversation."
     }
 
     fn parameters(&self) -> Value {
@@ -40,49 +71,28 @@ impl Tool for MemoryWriteTool {
             "properties": {
                 "content": {
                     "type": "string",
-                    "description": "Content to write"
+                    "description": "The full file content"
                 },
                 "file": {
                     "type": "string",
-                    "description": "Named soul file to write (e.g. SOUL.md, IDENTITY.md, USER.md). \
-                                    Omit to write to MEMORY.md."
-                },
-                "daily": {
-                    "type": "boolean",
-                    "description": "If true and no `file` is given, writes to today's daily summary instead of MEMORY.md"
+                    "description": "SOUL.md or IDENTITY.md"
                 }
             },
-            "required": ["content"]
+            "required": ["content", "file"]
         })
     }
 
     async fn execute(&self, args: Value) -> Result<String> {
-        let content = args
-            .get("content")
-            .and_then(Value::as_str)
-            .ok_or_else(|| AppError::Validation(
+        let content = args.get("content").and_then(Value::as_str).ok_or_else(|| {
+            AppError::Validation(
                 "missing required parameter 'content'. \
-                 Call as: memory_write({\"content\": \"<the text to write>\", \"file\": \"SOUL.md\"})".to_owned()
-            ))?;
-
-        // If a specific soul file is requested, write there directly.
-        if let Some(file) = args.get("file").and_then(Value::as_str) {
-            let path = self.memory.write_named(file, content)?;
-            if let Some(graph) = &self.graph {
-                graph
-                    .ingest_text("memory", &path.display().to_string(), content, None)
-                    .await?;
-            }
-            return Ok(format!("written: {}", path.display()));
+                 Call as: memory_write({\"content\": \"<file content>\", \"file\": \"IDENTITY.md\"})"
+                    .to_owned(),
+            )
+        })?;
+        match args.get("file").and_then(Value::as_str) {
+            Some(file) => self.write_main_file(file, content).await,
+            None => Err(AppError::Validation(NO_MEMORY_WRITES.to_owned())),
         }
-
-        let daily = args.get("daily").and_then(Value::as_bool).unwrap_or(false);
-        let path = self.memory.write_memory(content, daily)?;
-        if let Some(graph) = &self.graph {
-            graph
-                .ingest_text("memory", &path.display().to_string(), content, None)
-                .await?;
-        }
-        Ok(format!("written: {}", path.display()))
     }
 }

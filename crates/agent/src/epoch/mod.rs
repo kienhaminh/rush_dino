@@ -1,6 +1,5 @@
 //! Epochs: prompt snapshots a conversation or Workflow run keeps until a boundary.
 pub mod diff;
-mod learning;
 pub mod retention;
 mod store;
 

@@ -178,6 +178,7 @@ pub struct AppState {
     pub(crate) host_metrics: Arc<crate::host_metrics::HostMetricsCollector>,
     pub(crate) openrouter_catalog: Arc<crate::openrouter_catalog::OpenRouterCatalog>,
     pub(crate) opencode_catalog: Arc<crate::opencode_catalog::OpenCodeCatalog>,
+    pub(crate) vercel_catalog: Arc<crate::vercel_catalog::VercelCatalog>,
     pub(crate) dictation_slots: Arc<tokio::sync::Semaphore>,
     pub runtime: Arc<RuntimeState>,
     pub start_time: Instant,
@@ -226,6 +227,9 @@ impl AppState {
         Self {
             host_metrics: Arc::new(crate::host_metrics::HostMetricsCollector::default()),
             openrouter_catalog: Arc::new(crate::openrouter_catalog::OpenRouterCatalog::new(
+                cfg.runtime.config().data_dir.clone(),
+            )),
+            vercel_catalog: Arc::new(crate::vercel_catalog::VercelCatalog::new(
                 cfg.runtime.config().data_dir.clone(),
             )),
             opencode_catalog: Arc::new(crate::opencode_catalog::OpenCodeCatalog::new(

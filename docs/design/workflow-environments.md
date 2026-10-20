@@ -315,7 +315,7 @@ source_folder_id, base_commit, branch, candidate_commit, worktree_path,
 spec_hash, state, data_strategy, data_ref, created_at, last_active_at,
 expires_at) và `workflow_environment_services` (environment_id, name, port,
 domain_label, state, log_artifact). Khi triển khai, tạo migration mới và cập
-nhật [schema.md](../schema.md).
+nhật [schema](../schema/environments.md).
 
 ## Lộ trình
 

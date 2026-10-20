@@ -24,6 +24,7 @@
 //! Writes `loop_stall_turn.json`, `loop_stall_burst.json`, `loop_stall_delegation.json`,
 //! `loop_max_iterations.json`, and `loop_stall_config.json` to `$CARGO_TARGET_TMPDIR`.
 use crate::support;
+use crate::support::text_of;
 use crate::support::{server::write_artifact, signed, signed::serve};
 
 use std::{path::Path, time::Duration};
@@ -46,18 +47,6 @@ use tokio_tungstenite::{
 
 const MODEL: &str = "gpt-6-astra";
 const SECRET: &str = "loop-stall-secret";
-
-fn text_of(message: &Value) -> String {
-    match &message["content"] {
-        Value::String(text) => text.clone(),
-        Value::Array(parts) => parts
-            .iter()
-            .filter_map(|part| part["text"].as_str())
-            .collect::<Vec<_>>()
-            .join(""),
-        _ => String::new(),
-    }
-}
 
 fn sse(delta: Value) -> Response {
     let usage = json!({

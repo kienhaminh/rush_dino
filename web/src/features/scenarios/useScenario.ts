@@ -45,6 +45,11 @@ export function useScenario(end: number) {
       setRun((value) => value + 1);
       setPlaying(true);
     },
+    /** Pauses on `at` ms, to look at one moment. */
+    scrub: (at: number) => {
+      setPlaying(false);
+      setTime(Math.min(end, Math.max(0, at)));
+    },
     toggle: () => (time >= end ? restart() : setPlaying(!playing)),
   };
 }

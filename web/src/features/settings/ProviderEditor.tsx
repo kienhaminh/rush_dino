@@ -16,7 +16,6 @@ import { Modal } from "../../components/Modal";
 import { ErrorNotice } from "../../components/AsyncContent";
 import { settingsApi, settingsKeys } from "./api";
 import type { ProviderProfile } from "./api";
-import { clearProviderConnectionCheck } from "./connection-status";
 
 export function ProviderEditor({
   profile,
@@ -55,7 +54,6 @@ export function ProviderEditor({
         await client.cancelQueries({
           queryKey: settingsKeys.connection(profile.id),
         });
-        clearProviderConnectionCheck(profile.id);
         client.setQueryData(settingsKeys.connection(profile.id), null);
       }
       await Promise.all([
@@ -135,6 +133,9 @@ export function ProviderEditor({
                 Anthropic
               </NativeSelectOption>
               <NativeSelectOption value="opencode">OpenCode</NativeSelectOption>
+              <NativeSelectOption value="vercel">
+                Vercel AI Gateway
+              </NativeSelectOption>
             </NativeSelect>
           </Field>
           <Field>
@@ -147,10 +148,20 @@ export function ProviderEditor({
               key={kind}
               defaultValue={
                 profile?.default_model ??
-                (kind === "openrouter" ? "openrouter/auto" : "")
+                (kind === "openrouter"
+                  ? "openrouter/auto"
+                  : kind === "vercel"
+                    ? "anthropic/claude-sonnet-5.5"
+                    : "")
               }
               required
-              placeholder={kind === "ollama" ? "llama3.2" : "Model ID"}
+              placeholder={
+                kind === "ollama"
+                  ? "llama3.2"
+                  : kind === "vercel"
+                    ? "vendor/model"
+                    : "Model ID"
+              }
             />
           </Field>
           <Field>
@@ -167,7 +178,9 @@ export function ProviderEditor({
                     ? "https://opencode.ai/inference"
                     : kind === "openrouter"
                       ? "https://openrouter.ai/api/v1"
-                      : "Provider default"
+                      : kind === "vercel"
+                        ? "https://ai-gateway.vercel.sh/v1"
+                        : "Provider default"
               }
             />
             {kind === "opencode" ? (

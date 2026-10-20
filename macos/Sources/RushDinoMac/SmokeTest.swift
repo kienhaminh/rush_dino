@@ -11,7 +11,6 @@ enum SmokeTest {
         let openUISmoke = CommandLine.arguments.contains("--openui-smoke")
         if !openUISmoke && environment["RUSHDINO_HERD_ARTIFACT_DIR"] == nil && environment["RUSHDINO_PAGES_ARTIFACT_DIR"] == nil
             && environment["RUSHDINO_PROMPT_CACHE_ARTIFACT"] == nil
-            && environment["RUSHDINO_LEARNING_ARTIFACT"] == nil
             && environment["RUSHDINO_WINDOW_CHROME_ARTIFACT_DIR"] == nil
             && environment["RUSHDINO_RETENTION_ARTIFACT_DIR"] == nil
             && environment["RUSHDINO_SCROLLER_ARTIFACT_DIR"] == nil
@@ -63,10 +62,6 @@ enum SmokeTest {
             }
             if ProcessInfo.processInfo.environment["RUSHDINO_PROMPT_CACHE_ARTIFACT"] != nil {
                 try await renderPromptCacheArtifact()
-                return 0
-            }
-            if ProcessInfo.processInfo.environment["RUSHDINO_LEARNING_ARTIFACT"] != nil {
-                try await renderLearningArtifact()
                 return 0
             }
             if ProcessInfo.processInfo.environment["RUSHDINO_RETENTION_ARTIFACT_DIR"] != nil {
@@ -177,7 +172,6 @@ private func chatControlsRoundTrip(_ api: APIClient) async throws {
     }
     print("smoke: metrics report ok")
     try await projectCoordinationRoundTrip(api)
-    try await learningRoundTrip(api)
     try await commandTaskRoundTrip(api)
     try await api.deleteProfile(id: profileID)
 }

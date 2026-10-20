@@ -5,13 +5,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import {
-  ArrowRight,
-  RotateCw,
-  Square,
-  ThumbsDown,
-  ThumbsUp,
-} from "lucide-react";
+import { RotateCw, ThumbsDown, ThumbsUp } from "lucide-react";
 import { QuietIcon, type QuietIconName } from "@/components/QuietIcon";
 import { Button } from "@/components/ui/button";
 import {
@@ -69,11 +63,11 @@ export function StreamingAnswer({
   shown = Infinity,
   streaming,
   elapsedMs,
-  followUps = [],
-  onFollowUp,
   onSendAgain,
-  onStop,
   onFeedback,
+  layout = "card",
+  visual,
+  actions = true,
 }: {
   answer: string;
   sources: AnswerSource[];
@@ -81,11 +75,17 @@ export function StreamingAnswer({
   shown?: number;
   streaming: boolean;
   elapsedMs?: number;
-  followUps?: string[];
-  onFollowUp?: (question: string) => void;
   onSendAgain?: () => void;
-  onStop?: () => void;
   onFeedback?: (value: "up" | "down", reason?: string) => void;
+  /**
+   * "card" boxes the answer for a narrow column; "open" drops the box and
+   * the source cards so a wide chat shows more at once.
+   */
+  layout?: "card" | "open";
+  /** A chart or table shown under the text once it is written. */
+  visual?: ReactNode;
+  /** Follow-ups, copy and feedback; older turns in a chat leave them out. */
+  actions?: boolean;
 }) {
   const [lit, setLit] = useState<number | null>(null);
   const [innerRef, height] = useGlideHeight();
@@ -209,34 +209,41 @@ export function StreamingAnswer({
 
   return (
     <section
-      className="streaming-answer"
+      className={cn("streaming-answer", layout)}
       aria-label="RushDino's answer"
       style={{ height }}
     >
       <div ref={innerRef} className="answer-inner">
-        <p className={cn("answer-label", reading && "thinking-shimmer")}>
-          <QuietIcon name="folder" size={13} />
-          {reading
-            ? `Reading ${sources.length} sources`
-            : `${sources.length} sources`}
-        </p>
-        <ol className="answer-sources">
-          {sources.slice(0, sourcesShown).map((source, index) => (
-            <li
-              key={source.title}
-              className={cn("answer-source", lit === index && "lit")}
-              onMouseEnter={() => setLit(index)}
-              onMouseLeave={() => setLit(null)}
-            >
-              <span className="answer-source-name">
-                <QuietIcon name={source.icon ?? "folder"} size={11} />
-                <span className="answer-source-label">{source.name}</span>
-                <span className="answer-source-index">{index + 1}</span>
-              </span>
-              <span className="answer-source-title">{source.title}</span>
-            </li>
-          ))}
-        </ol>
+        {/* A wide chat keeps sources in the citation chips: it shows only
+            "Reading N sources" while it reads, and no source cards. */}
+        {sources.length > 0 && (layout === "card" || reading) && (
+          <p className={cn("answer-label", reading && "thinking-shimmer")}>
+            <QuietIcon name="folder" size={13} />
+            {reading
+              ? `Reading ${sources.length} sources`
+              : `${sources.length} sources`}
+          </p>
+        )}
+        {sources.length > 0 && layout === "card" && (
+          <ol className="answer-sources">
+            {sources.slice(0, sourcesShown).map((source, index) => (
+              <li
+                key={source.title}
+                className={cn("answer-source", lit === index && "lit")}
+                title={source.detail}
+                onMouseEnter={() => setLit(index)}
+                onMouseLeave={() => setLit(null)}
+              >
+                <span className="answer-source-name">
+                  <QuietIcon name={source.icon ?? "folder"} size={11} />
+                  <span className="answer-source-label">{source.name}</span>
+                  <span className="answer-source-index">{index + 1}</span>
+                </span>
+                <span className="answer-source-title">{source.title}</span>
+              </li>
+            ))}
+          </ol>
+        )}
         {!reading && (
           <div className="answer-body" aria-busy={streaming}>
             {blocks.map((block, index) => {
@@ -259,31 +266,11 @@ export function StreamingAnswer({
             {writing && limit >= total && cursor}
           </div>
         )}
-        {streaming && onStop && (
-          <div className="answer-actions">
-            <Button variant="outline" size="sm" onClick={onStop}>
-              <Square data-icon="inline-start" />
-              Stop
-            </Button>
-          </div>
+        {visual && !reading && limit >= total && (
+          <div className="answer-visual">{visual}</div>
         )}
-        {!streaming && (
+        {!streaming && actions && (
           <>
-            {followUps.length > 0 && (
-              <div className="answer-follow-ups">
-                <p>Related</p>
-                {followUps.map((question) => (
-                  <button
-                    key={question}
-                    type="button"
-                    onClick={() => onFollowUp?.(question)}
-                  >
-                    {question}
-                    <ArrowRight size={13} aria-hidden="true" />
-                  </button>
-                ))}
-              </div>
-            )}
             <div className="answer-actions">
               <CopyButton content={copyText} />
               {onSendAgain && (

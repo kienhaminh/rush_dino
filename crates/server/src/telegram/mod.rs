@@ -429,7 +429,7 @@ impl TelegramGateway {
                 return Ok(());
             }
         }
-        let paired_user = match update.message.as_ref().filter(|message| {
+        let owner = match update.message.as_ref().filter(|message| {
             message.chat.kind == "private"
                 && message.sender_chat.is_none()
                 && message.from.as_ref().is_some_and(|user| {
@@ -445,8 +445,14 @@ impl TelegramGateway {
                     .as_ref()
                     .map(|user| user.id)
                     .expect("filtered Telegram message has a sender");
-                pairing_storage::is_paired_user(self.pool.as_ref(), fingerprint, bot.id, user_id)
-                    .await?
+                pairing_storage::is_owner(
+                    self.pool.as_ref(),
+                    allowed_user_ids,
+                    fingerprint,
+                    bot.id,
+                    user_id,
+                )
+                .await?
             }
             None => false,
         };
@@ -469,7 +475,7 @@ impl TelegramGateway {
                     message.sender_chat.is_none()
                         && user.id == message.chat.id
                         && (1..=4_503_599_627_370_495).contains(&message.message_id)
-                        && (allowed_user_ids.contains(&user.id) || paired_user)
+                        && owner
                 }
                 "group" | "supergroup" => {
                     message.sender_chat.is_none()

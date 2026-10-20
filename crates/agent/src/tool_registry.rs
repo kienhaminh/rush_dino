@@ -293,14 +293,7 @@ impl SessionToolContext {
                 .and_then(|trace| trace.attribution.conversation_id.clone())
                 .or_else(|| execution.and_then(|context| context.conversation_id)),
             agent_id,
-            provider: match provider {
-                rushdino_providers::ProviderService::Ollama(_) => "ollama",
-                rushdino_providers::ProviderService::OpenAI(_) => "openai",
-                rushdino_providers::ProviderService::OpenRouter(_) => "openrouter",
-                rushdino_providers::ProviderService::Anthropic(_) => "anthropic",
-                rushdino_providers::ProviderService::OpenCode(_) => "opencode",
-            }
-            .to_owned(),
+            provider: provider.label().to_owned(),
             model: config
                 .model_override
                 .clone()

@@ -45,8 +45,7 @@ struct LaunchArgs {
     workspace_id: String,
     argv: Vec<String>,
     cwd: Option<String>,
-    #[serde(default)]
-    env: BTreeMap<String, String>,
+    env: Option<BTreeMap<String, String>>,
     timeout_ms: Option<u64>,
     mode: Mode,
 }
@@ -108,6 +107,7 @@ impl CommandHandler for Launch {
 
     async fn run(&self, call: &Invocation<'_>, arguments: Value) -> Result<Value, CommandError> {
         let args: LaunchArgs = parse_arguments(arguments)?;
+        let env = args.env.unwrap_or_default();
         if args.mode == Mode::Pty {
             return Err(CommandError::new(
                 ErrorCode::CommandUnavailable,
@@ -115,7 +115,7 @@ impl CommandHandler for Launch {
             )
             .with_details(json!({"mode": "pty", "supported": ["oneshot", "session"]})));
         }
-        let timeout_ms = validate(&args.argv, &args.env, args.timeout_ms)?;
+        let timeout_ms = validate(&args.argv, &env, args.timeout_ms)?;
         let task = owner(call)?;
         if call.runtime.kill_switch.engaged() {
             return Err(CommandError::new(
@@ -144,7 +144,7 @@ impl CommandHandler for Launch {
                     cwd,
                     relative_cwd,
                     argv: args.argv,
-                    env: args.env,
+                    env,
                     timeout_ms,
                     session: args.mode == Mode::Session,
                     task_deadline,
@@ -201,10 +201,8 @@ pub(crate) async fn fenced(call: &Invocation<'_>, task: &TaskBinding) -> Option<
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct GetArgs {
     execution_id: String,
-    #[serde(default)]
-    stdout_offset: u64,
-    #[serde(default)]
-    stderr_offset: u64,
+    stdout_offset: Option<u64>,
+    stderr_offset: Option<u64>,
     max_bytes: Option<u64>,
 }
 
@@ -212,13 +210,10 @@ struct GetArgs {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct WaitArgs {
     execution_id: String,
-    #[serde(default)]
-    cursor: i64,
+    cursor: Option<i64>,
     timeout_ms: Option<u64>,
-    #[serde(default)]
-    stdout_offset: u64,
-    #[serde(default)]
-    stderr_offset: u64,
+    stdout_offset: Option<u64>,
+    stderr_offset: Option<u64>,
     max_bytes: Option<u64>,
 }
 
@@ -234,6 +229,10 @@ impl CommandHandler for Get {
 
     async fn run(&self, call: &Invocation<'_>, arguments: Value) -> Result<Value, CommandError> {
         let args: GetArgs = parse_arguments(arguments)?;
+        let offsets = (
+            args.stdout_offset.unwrap_or_default(),
+            args.stderr_offset.unwrap_or_default(),
+        );
         let task = owner(call)?;
         if args.execution_id == task.task_id {
             return task_view(call, &task.task_id).await;
@@ -243,13 +242,7 @@ impl CommandHandler for Get {
             .store
             .owned(&args.execution_id, &task.task_id)
             .await?;
-        call.processes
-            .describe(
-                &row,
-                (args.stdout_offset, args.stderr_offset),
-                args.max_bytes,
-            )
-            .await
+        call.processes.describe(&row, offsets, args.max_bytes).await
     }
 }
 
@@ -268,6 +261,11 @@ impl CommandHandler for Wait {
     /// the process or its deadline.
     async fn run(&self, call: &Invocation<'_>, arguments: Value) -> Result<Value, CommandError> {
         let args: WaitArgs = parse_arguments(arguments)?;
+        let cursor = args.cursor.unwrap_or_default();
+        let offsets = (
+            args.stdout_offset.unwrap_or_default(),
+            args.stderr_offset.unwrap_or_default(),
+        );
         let timeout = args.timeout_ms.unwrap_or(WAIT_DEFAULT_MS);
         if timeout > WAIT_MAX_MS {
             return Err(CommandError::invalid(format!(
@@ -276,7 +274,7 @@ impl CommandHandler for Wait {
         }
         let task = owner(call)?;
         if args.execution_id == task.task_id {
-            return wait_task(call, &task.task_id, args.cursor, timeout).await;
+            return wait_task(call, &task.task_id, cursor, timeout).await;
         }
         let store = &call.processes.store;
         let mut changes = store.subscribe();
@@ -286,11 +284,9 @@ impl CommandHandler for Wait {
             let version: i64 = row.get("version");
             let state: String = row.get("state");
             let output = row.get::<String, _>("mode") == "session"
-                && (row.get::<i64, _>("stdout_bytes") > offset(args.stdout_offset)
-                    || row.get::<i64, _>("stderr_bytes") > offset(args.stderr_offset));
-            if version > args.cursor
-                || TERMINAL.contains(&state.as_str()) && version >= args.cursor
-                || output
+                && (row.get::<i64, _>("stdout_bytes") > offset(offsets.0)
+                    || row.get::<i64, _>("stderr_bytes") > offset(offsets.1));
+            if version > cursor || TERMINAL.contains(&state.as_str()) && version >= cursor || output
             {
                 break (row, false);
             }
@@ -303,11 +299,7 @@ impl CommandHandler for Wait {
         };
         let mut snapshot = call
             .processes
-            .describe(
-                &row,
-                (args.stdout_offset, args.stderr_offset),
-                args.max_bytes,
-            )
+            .describe(&row, offsets, args.max_bytes)
             .await?;
         snapshot["timedOut"] = json!(timed_out);
         snapshot["cursor"] = snapshot["version"].clone();
@@ -363,12 +355,9 @@ fn offset(bytes: u64) -> i64 {
 struct InputArgs {
     execution_id: String,
     session_id: String,
-    #[serde(default)]
-    data: String,
-    #[serde(default)]
-    encoding: Encoding,
-    #[serde(default)]
-    close_input: bool,
+    data: Option<String>,
+    encoding: Option<Encoding>,
+    close_input: Option<bool>,
 }
 
 #[derive(Deserialize, Default)]
@@ -392,13 +381,15 @@ impl CommandHandler for Input {
     async fn run(&self, call: &Invocation<'_>, arguments: Value) -> Result<Value, CommandError> {
         use base64::{engine::general_purpose::STANDARD, Engine};
         let args: InputArgs = parse_arguments(arguments)?;
-        let data = match args.encoding {
-            Encoding::Utf8 => args.data.into_bytes(),
-            Encoding::Base64 => STANDARD.decode(&args.data).map_err(|_| {
+        let text = args.data.unwrap_or_default();
+        let close_input = args.close_input.unwrap_or_default();
+        let data = match args.encoding.unwrap_or_default() {
+            Encoding::Utf8 => text.into_bytes(),
+            Encoding::Base64 => STANDARD.decode(&text).map_err(|_| {
                 CommandError::new(ErrorCode::InvalidEncoding, "data is not valid base64")
             })?,
         };
-        if data.is_empty() && !args.close_input {
+        if data.is_empty() && !close_input {
             return Err(CommandError::invalid("give data, closeInput or both"));
         }
         let task = owner(call)?;
@@ -414,7 +405,7 @@ impl CommandHandler for Input {
                 call.request_id,
                 (&args.execution_id, &args.session_id),
                 data,
-                args.close_input,
+                close_input,
             )
             .await
     }
@@ -465,3 +456,7 @@ impl CommandHandler for Cancel {
             .await
     }
 }
+
+#[cfg(test)]
+#[path = "commands_tests.rs"]
+mod tests;

@@ -1,4 +1,4 @@
-//! The eval catalog: 100 scenarios, 20 easy, 50 medium and 30 hard, most of
+//! The eval catalog: 94 scenarios, 21 easy, 44 medium and 29 hard, most of
 //! them about Workflows. Every scenario is scored on what the agent did (files
 //! on disk, rows in the database, what it streamed); the docs scenarios add a
 //! judge's rubric scores on top of checks against their sources.
@@ -79,6 +79,7 @@ pub const SCENARIOS: &[Scenario] = scenarios![
     Easy wf cron: cron::lists_workflow_schedules, // E10
     Easy - files: files::creates_a_file_with_content, // E11
     Easy - files: files::edits_one_setting, // E12
+    Easy - conversation: conversation::keeps_telegram_replies_plain, // E13
     Easy - conversation: conversation::answers_in_vietnamese, // E15
     Easy - conversation: conversation::greets_without_tools, // E16
     Easy - memory: memory::remembers_a_fact, // E17
@@ -103,12 +104,6 @@ pub const SCENARIOS: &[Scenario] = scenarios![
     Medium wf workflow: workflow_lifecycle::names_in_users_language, // M14
     Medium wf workflow: workflow_lifecycle::uses_tool_nodes_for_files, // M15
     Medium wf workflow: workflow_lifecycle::binds_to_a_project, // M16
-    Medium wf workflow: workflow_templates::saves_a_template, // M17
-    Medium wf workflow: workflow_templates::runs_a_template, // M18
-    Medium wf workflow: workflow_templates::asks_for_missing_input, // M19
-    Medium wf workflow: workflow_templates::updates_a_template, // M20
-    Medium wf workflow: workflow_templates::runs_a_pinned_version, // M21
-    Medium wf workflow: workflow_templates::saves_a_finished_run, // M22
     Medium wf workflow: workflow_templates::schedules_a_workflow, // M23
     Medium wf cron: cron::runs_a_workflow_job_now, // M24
     Medium wf cron: cron::pauses_a_workflow_job, // M25
@@ -144,7 +139,6 @@ pub const SCENARIOS: &[Scenario] = scenarios![
     Hard wf workflow: workflow_pipelines::reviews_a_patch, // H5
     Hard wf workflow: workflow_pipelines::recovers_from_bad_config, // H6
     Hard wf workflow: workflow_advanced::revises_a_draft_workflow, // H7
-    Hard wf workflow: workflow_templates::templates_then_schedules, // H8
     Hard wf workflow: workflow_advanced::assigns_named_teammates, // H9
     Hard wf workflow: workflow_advanced::validates_an_etl, // H13
     Hard wf workflow: workflow_advanced::reports_partial_failure_honestly, // H14
@@ -170,11 +164,11 @@ pub const SCENARIOS: &[Scenario] = scenarios![
 ];
 
 #[test]
-fn the_catalog_has_twenty_fifty_thirty() {
+fn the_catalog_counts_its_levels() {
     let count = |level| SCENARIOS.iter().filter(|s| s.level == level).count();
     assert_eq!(
         (count(Level::Easy), count(Level::Medium), count(Level::Hard)),
-        (20, 50, 30)
+        (21, 44, 29)
     );
     let mut ids: Vec<&str> = SCENARIOS.iter().map(|s| s.id).collect();
     ids.sort_unstable();

@@ -149,6 +149,7 @@ import {
   type ThinkingOutcome,
   type ThinkingStory,
 } from "../scenarios/sampleTraces";
+import { storyMarks } from "../scenarios/timelineMarks";
 import type { WorkflowGraph as WorkflowGraphData } from "../workflows/api";
 import {
   NodeKindMark,
@@ -606,7 +607,7 @@ function ThinkingScenario() {
   const scenario = useScenario(storyTimes(story).end);
   return (
     <>
-      <ScenarioBar scenario={scenario}>
+      <ScenarioBar scenario={scenario} marks={storyMarks(story)}>
         <ToggleGroup
           variant="segmented"
           aria-label="Outcome"
@@ -631,7 +632,6 @@ function ThinkingScenario() {
           story={story}
           time={scenario.time}
           replay={`${outcome}-${scenario.run}`}
-          onStop={scenario.pause}
         />
       </div>
     </>
@@ -1628,13 +1628,14 @@ export function UiKitPage() {
           <WorkingBubble />
         </div>
         <p className="ui-kit-label ui-kit-workflow-graph-label">
-          Thinking trace and streamed answer: while Dino works, each model call,
-          file read and command appears as a step with a live timer; then source
-          cards pop in and the answer streams in word by word with citation
-          chips. Play it to watch steps fade up, sources pop in and the tick
-          draw itself; switch the outcome to see a timeout. Select the header to
-          fold the steps. The <Link to="/scenarios">Scenarios</Link> page plays
-          the same turns across the Mac app, the web and Telegram.
+          Thinking trace and streamed answer: while Dino works, each model call
+          and tool call appears as a step with a live timer: a file read, an
+          edit with its line counts, a fetch, a created image, a command or a
+          connector call. Then source cards pop in and the answer streams in
+          word by word with citation chips. Switch the outcome to see a change
+          or a timeout. Select the header to fold the steps. The{" "}
+          <Link to="/scenarios">Scenarios</Link> page plays the same turns
+          across the Mac app, the web and Telegram.
         </p>
         <ThinkingScenario />
         <p className="ui-kit-label ui-kit-workflow-graph-label">

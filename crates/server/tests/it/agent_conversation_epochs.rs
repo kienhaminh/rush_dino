@@ -16,6 +16,7 @@
 //! - a tool-driven turn reuses an Epoch bound by the operator variant.
 //! - a tool-driven compaction drops old rows without storing its replacement summary.
 use crate::support;
+use crate::support::text_of;
 use crate::support::{signed, signed::serve};
 
 use std::{
@@ -55,17 +56,6 @@ impl Mock {
             .filter(|(l, _)| l == label)
             .map(|(_, body)| system_of(body))
             .collect()
-    }
-}
-
-fn text_of(message: &Value) -> String {
-    match &message["content"] {
-        Value::String(text) => text.clone(),
-        Value::Array(parts) => parts
-            .iter()
-            .filter_map(|part| part["text"].as_str())
-            .collect(),
-        _ => String::new(),
     }
 }
 
@@ -152,8 +142,9 @@ async fn completions(State(mock): State<Mock>, Json(body): Json<Value>) -> Strin
         (conversation, reply(&response, None))
     } else if last["role"] == "tool" {
         ("operator".to_owned(), reply("Done.", None))
-    } else if let Some(call) = last_text.strip_prefix("call ") {
-        let (tool, args) = call.split_once(' ').expect("call <tool> <json args>");
+    } else if last_text.starts_with("call ") {
+        let (tool, args) =
+            crate::support::mock_provider::parse_call(&last_text).expect("call <tool> <json args>");
         ("operator".to_owned(), reply("", Some((tool, args))))
     } else {
         ("operator".to_owned(), reply("Noted.", None))
