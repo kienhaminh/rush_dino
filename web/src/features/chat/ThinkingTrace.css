@@ -26,7 +26,7 @@
   outline-offset: -2px;
 }
 
-.thinking-trace:has(.thinking-fold.open) .thinking-header {
+.thinking-trace:not(.open):has(.thinking-fold.open) .thinking-header {
   border-bottom: 1px solid var(--border);
 }
 
