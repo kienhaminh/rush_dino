@@ -115,7 +115,7 @@ function PrototypeCard({
 
   return (
     <article
-      className="min-w-0 space-y-4 rounded-xl border bg-card p-4 [overflow-wrap:anywhere]"
+      className="min-w-0 space-y-4 rounded-lg border bg-card p-4 [overflow-wrap:anywhere]"
       aria-label={`Prototype ${environment.id}`}
     >
       <div className="flex flex-wrap items-start justify-between gap-3">

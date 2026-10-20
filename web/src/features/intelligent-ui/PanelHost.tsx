@@ -6,10 +6,7 @@ import {
   type RefObject,
 } from "react";
 import { useNavigate } from "react-router-dom";
-import { AlertCircleIcon, CheckIcon, LayoutDashboardIcon } from "lucide-react";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { PanelShell, PanelUnavailable } from "./PanelShell";
 import { cn } from "@/lib/utils";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { ApiError } from "@/lib/http";
@@ -500,9 +497,6 @@ export function PanelHost({
     frame.current?.contentWindow?.postMessage(mount, "*");
   };
 
-  const snapshotLabel = Number.isFinite(Date.parse(panel?.snapshotAt))
-    ? `Snapshot ${new Date(panel.snapshotAt).toLocaleString()}`
-    : "Saved snapshot";
   const status =
     notice ||
     (actionPending
@@ -514,47 +508,20 @@ export function PanelHost({
           : "Read-only snapshot");
 
   return (
-    <section
-      ref={section}
-      className="mt-3 flex min-w-0 flex-col overflow-hidden rounded-lg border bg-card"
+    <PanelShell
+      sectionRef={section}
+      snapshotAt={panel?.snapshotAt}
+      status={status}
+      done={ready && !notice && !actionPending}
+      announce={Boolean(notice || actionPending)}
       style={{ minHeight: ready ? undefined : reservedHeight }}
-      aria-label="Interactive panel"
     >
-      <header className="flex min-h-9 min-w-0 items-center gap-2 border-b px-3 py-1.5">
-        <LayoutDashboardIcon
-          className="size-3.5 shrink-0 text-primary"
-          aria-hidden="true"
-        />
-        <span className="text-sm font-medium">Interactive view</span>
-        <Badge variant="secondary">Read-only</Badge>
-        <span className="ml-auto truncate text-xs text-muted-foreground tabular-nums">
-          {snapshotLabel}
-        </span>
-      </header>
       {failure ? (
-        <div className="flex min-w-0 flex-col items-start gap-3 p-3 [overflow-wrap:anywhere]">
-          <Alert variant="destructive">
-            <AlertCircleIcon />
-            <AlertTitle>Interactive view unavailable</AlertTitle>
-            <AlertDescription>{failure}</AlertDescription>
-          </Alert>
-          <p
-            className="whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground"
-            aria-label="Interactive panel summary"
-          >
-            {fallbackText}
-          </p>
-          {documentValid && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => void activate()}
-            >
-              Try again
-            </Button>
-          )}
-        </div>
+        <PanelUnavailable
+          reason={failure}
+          summary={fallbackText}
+          onRetry={documentValid ? () => void activate() : undefined}
+        />
       ) : (
         <div className="relative h-[26rem] shrink-0">
           {!ready && (
@@ -591,15 +558,6 @@ export function PanelHost({
           )}
         </div>
       )}
-      <footer
-        className="flex min-h-8 min-w-0 items-center gap-2 border-t px-3 py-1.5 text-xs text-muted-foreground"
-        aria-live={notice || actionPending ? "polite" : "off"}
-      >
-        {ready && !notice && !actionPending && (
-          <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" />
-        )}
-        <span className="min-w-0">{status}</span>
-      </footer>
-    </section>
+    </PanelShell>
   );
 }

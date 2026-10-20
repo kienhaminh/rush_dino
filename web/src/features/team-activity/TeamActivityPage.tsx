@@ -295,7 +295,7 @@ function ActivityFeed({
                       key={m.id}
                       aria-pressed={selected === m.id}
                       onClick={() => setSelected(m.id)}
-                      className={`min-w-0 rounded-xl border p-4 text-left transition-colors hover:bg-muted/50 focus-visible:outline-ring ${selected === m.id ? "border-primary bg-primary/5" : "bg-card"}`}
+                      className={`min-w-0 rounded-lg border p-4 text-left transition-colors hover:bg-muted/50 focus-visible:outline-ring ${selected === m.id ? "border-primary bg-primary/5" : "bg-card"}`}
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="min-w-0 break-words text-sm font-medium">
@@ -339,7 +339,7 @@ function ActivityFeed({
                 aria-label="Exchange details"
                 ref={detailPanel}
                 tabIndex={-1}
-                className="min-w-0 rounded-xl border bg-card p-4 lg:sticky lg:top-0"
+                className="min-w-0 rounded-lg border bg-card p-4 lg:sticky lg:top-0"
               >
                 {selected ? (
                   <ExchangeDetails

@@ -11,7 +11,6 @@ import {
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
-import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
 import { PanelHost } from "../intelligent-ui/PanelHost";
 import { panelExplanation } from "../intelligent-ui/types";
 
@@ -206,7 +205,7 @@ export function AgentTurn({
   );
 }
 
-function CopyButton({ content }: { content: string }) {
+export function CopyButton({ content }: { content: string }) {
   const [state, copy] = useClipboardCopy(content);
   const label =
     state === "pending"
@@ -318,25 +317,38 @@ export function FailureBubble({
   onSendAgain?: () => void;
 }) {
   return (
-    <Alert variant="destructive">
-      <AlertCircle />
-      <AlertTitle>The reply stopped</AlertTitle>
-      <AlertDescription>
-        {error ||
-          "Nothing came back for this message, and RushDino will not retry on its own."}
-        {onSendAgain && (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={onSendAgain}
-            aria-label="Send again"
-            title="Send again (adds a new turn)"
-          >
-            <RotateCw data-icon="inline-start" />
-            Send again (adds a new turn)
-          </Button>
-        )}
-      </AlertDescription>
-    </Alert>
+    <Message>
+      <MessageContent>
+        <Bubble variant="muted">
+          <BubbleContent role="alert" className="flex items-start gap-2.5">
+            <AlertCircle
+              className="mt-px size-[14px] shrink-0 text-destructive"
+              aria-hidden="true"
+            />
+            <div className="flex min-w-0 flex-col gap-[3px]">
+              <p className="font-semibold">The reply stopped</p>
+              <p className="text-[12.5px] text-muted-foreground">
+                {error ||
+                  "Nothing came back for this message, and RushDino will not retry on its own."}
+              </p>
+              {onSendAgain && (
+                <div className="mt-[5px] flex">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={onSendAgain}
+                    aria-label="Send again"
+                    title="Send again (adds a new turn)"
+                  >
+                    <RotateCw data-icon="inline-start" />
+                    Send again
+                  </Button>
+                </div>
+              )}
+            </div>
+          </BubbleContent>
+        </Bubble>
+      </MessageContent>
+    </Message>
   );
 }

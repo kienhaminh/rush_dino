@@ -6,6 +6,7 @@ RushDino is a local AI workspace: an agent team with one outward identity, worki
 - **Visual check:** run `python3 scripts/brand-preview.py`. It writes [`preview.html`](preview.html) and exits non-zero if any text pair or chart colour misses its contrast target.
 - **Implementations:**
   - macOS: `macos/Sources/RushDinoMac/Theme.swift` (the `semantic` tokens with the `nativeSemantic` overrides, see 2.2)
+  - Web: `web/src/styles.css` (the same `nativeSemantic` overrides, see 2.2)
   - Landing: `landing/app/globals.css`
 
 ## 1. Brand idea
@@ -60,7 +61,7 @@ Components use semantic tokens only, each with dark and light values:
 | `danger`, `dangerSurface` | Failures, destructive actions |
 | `syntaxKeyword`, `syntaxString`, `syntaxNumber` | Code highlighting |
 
-macOS overrides neutral tokens with `nativeSemantic` in `tokens.json` and adds `chrome`. Its three layers are `chrome` (frame and sidebar), `canvas` (content panel, inset 4 pt from the window edge with 16 pt corners inside a compact-toolbar window), and `surface` (cards). Omitted overrides retain their `semantic` values; the web uses `semantic` only.
+macOS overrides neutral tokens with `nativeSemantic` in `tokens.json` and adds `chrome`. Its three layers are `chrome` (frame and sidebar), `canvas` (content panel, inset 4 pt from the window edge with 16 pt corners inside a compact-toolbar window), and `surface` (cards). Omitted overrides retain their `semantic` values. The web app uses the same overrides, mapping `chrome` to its sidebar, `canvas` to the page background and `surface` to cards, so it matches the design mock; the landing page uses `semantic` only.
 
 ### 2.3 Contrast targets
 

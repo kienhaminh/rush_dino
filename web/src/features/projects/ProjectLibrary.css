@@ -344,7 +344,7 @@
 
 .project-library-link-notice {
   margin: 0 0 12px;
-  border-radius: 5px;
+  border-radius: 6px;
   padding: 7px 10px;
   background: color-mix(in srgb, var(--muted) 60%, transparent);
   color: var(--muted-foreground);

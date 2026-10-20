@@ -4,7 +4,7 @@ Unshipped static references for comparing the macOS app with its intended design
 
 ## `mock.html`
 
-A clickable light/dark mock of Chat, Agents, Workflows, Automations, Experiments, Project, Brain, Machine, Channels and Settings (General, Metrics, Providers, Coding Agents, API Keys, Security).
+A clickable light/dark mock of Chat, Agents, Workflows, Automations, Experiments, Project, Brain, Machine, Channels, Settings (General, Metrics, Providers, Coding Agents, API Keys, Security) and the web-only UI kit (`#screen=uikit`).
 
 ```bash
 open docs/design/mock.html

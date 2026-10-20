@@ -20,7 +20,7 @@
   height: 40px;
   flex: none;
   place-items: center;
-  border-radius: 11px;
+  border-radius: 8px;
   background: var(--muted);
   box-shadow: inset 0 0 0 1px var(--border);
   color: var(--muted-foreground);
@@ -116,7 +116,7 @@
 
 .project-toolbar > [data-slot="button"] {
   height: 28px;
-  border-radius: 7px;
+  border-radius: 8px;
   padding-inline: 11px;
   gap: 8px;
   font-size: 12.5px;
@@ -289,7 +289,7 @@
   align-items: center;
   gap: 12px;
   padding: 12px 8px;
-  border-radius: 9px;
+  border-radius: 8px;
 }
 
 .project-list-row:hover {

@@ -309,7 +309,7 @@ export function TaskDetailPage() {
           ) : null}
           {detail ? (
             <>
-              <section className="space-y-4 rounded-xl border bg-card p-4">
+              <section className="space-y-4 rounded-lg border bg-card p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h2 className="font-semibold">Request</h2>
@@ -374,7 +374,7 @@ export function TaskDetailPage() {
                     ))}
                   </div>
                 ) : (
-                  <div className="rounded-xl border border-dashed p-5 text-sm text-muted-foreground">
+                  <div className="rounded-lg border border-dashed p-5 text-sm text-muted-foreground">
                     {detail.state === "draft"
                       ? "No phase has started yet."
                       : "The first Workflow will appear here when planning begins."}
@@ -461,7 +461,7 @@ function TaskPhaseCard({ phase }: { phase: TaskPhase }) {
       : [];
 
   return (
-    <article className="min-w-0 space-y-4 rounded-xl border bg-card p-4 [overflow-wrap:anywhere]">
+    <article className="min-w-0 space-y-4 rounded-lg border bg-card p-4 [overflow-wrap:anywhere]">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">

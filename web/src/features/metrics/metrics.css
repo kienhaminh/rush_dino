@@ -49,7 +49,7 @@
   padding: 0 10px;
   flex: none;
   border: 0;
-  border-radius: 7px;
+  border-radius: 8px;
   color: var(--muted-foreground);
   background: transparent;
   box-shadow: none;
@@ -74,13 +74,13 @@
 .metrics-bar [data-slot="toggle-group"] {
   background: var(--muted);
   padding: 2px;
-  border-radius: 7px;
+  border-radius: 8px;
 }
 .metrics-bar [data-slot="toggle-group-item"] {
   height: 24px;
   min-width: 34px;
   font-size: 11px;
-  border-radius: 5px;
+  border-radius: 6px;
 }
 .metrics-bar [data-slot="toggle-group-item"][data-pressed] {
   background: var(--card);
@@ -571,13 +571,13 @@
 }
 .metrics-breakdown-controls {
   background: var(--muted);
-  border-radius: 7px;
+  border-radius: 8px;
   padding: 2px;
   gap: 0;
 }
 .metrics-breakdown-controls button {
   height: 24px;
-  border-radius: 5px;
+  border-radius: 6px;
   font-size: 12px;
   padding: 0 9px;
 }
@@ -901,7 +901,7 @@
 .metrics-body [data-slot="select-trigger"],
 .metrics-body [data-slot="native-select"] {
   border: 0;
-  border-radius: 7px;
+  border-radius: 8px;
   background: var(--muted);
   padding-block: 0;
 }
