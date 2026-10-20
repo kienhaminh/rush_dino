@@ -4,4 +4,4 @@ Brand SVG marks from [Lobe Icons](https://github.com/lobehub/lobe-icons/tree/8a1
 
 The SVGs are unmodified; see [LICENSE](LICENSE) for the upstream MIT license. Brand marks belong to their respective owners.
 
-Claude uses the upstream color variant. OpenAI, Ollama and OpenRouter keep their black marks, inverted only for dark appearance. Settings → Providers renders them as decorative images; the mock uses the same files through its relative asset path.
+Claude uses the upstream color variant. OpenAI, Ollama, OpenRouter and Vercel keep their black marks, inverted only for dark appearance. Settings → Providers renders them as decorative images; the mock uses the same files through its relative asset path.

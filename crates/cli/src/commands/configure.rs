@@ -18,7 +18,7 @@ pub struct ConfigureArgs {
     #[arg(long, requires = "provider")]
     pub model: Option<String>,
 
-    /// The profile's base URL (Ollama, OpenRouter, OpenCode)
+    /// The profile's base URL (Ollama, OpenRouter, OpenCode, Vercel)
     #[arg(long, requires = "provider")]
     pub base_url: Option<String>,
 
@@ -73,8 +73,9 @@ fn parse_provider(value: &str) -> std::result::Result<Provider, String> {
         "anthropic" => Ok(Provider::Anthropic),
         "openrouter" => Ok(Provider::OpenRouter),
         "opencode" => Ok(Provider::OpenCode),
+        "vercel" => Ok(Provider::Vercel),
         other => Err(format!(
-            "unknown provider {other:?}; use ollama, openai, anthropic, openrouter or opencode"
+            "unknown provider {other:?}; use ollama, openai, anthropic, openrouter, opencode or vercel"
         )),
     }
 }
@@ -183,7 +184,7 @@ fn default_model(kind: &Provider, config: &AppConfig) -> Option<String> {
         Provider::Ollama => Some(config.ollama.model.clone()),
         Provider::OpenAI => Some(config.openai.model.clone()),
         Provider::Anthropic => Some(config.anthropic.model.clone()),
-        Provider::OpenRouter | Provider::OpenCode => None,
+        Provider::OpenRouter | Provider::OpenCode | Provider::Vercel => None,
     }
 }
 
@@ -194,6 +195,7 @@ fn display_name(kind: &Provider) -> &'static str {
         Provider::Anthropic => "Anthropic",
         Provider::OpenRouter => "OpenRouter",
         Provider::OpenCode => "OpenCode",
+        Provider::Vercel => "Vercel AI Gateway",
     }
 }
 
@@ -279,6 +281,7 @@ fn ask_profile(config: &AppConfig) -> Result<NewProfile> {
         Provider::OpenAI,
         Provider::OpenRouter,
         Provider::OpenCode,
+        Provider::Vercel,
         Provider::Ollama,
     ];
     let labels: Vec<_> = kinds.iter().map(display_name).collect();
