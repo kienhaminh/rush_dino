@@ -46,6 +46,7 @@ export function StoryReplay({
             key={replay}
             trace={traceAt(story.spans, time, story.traceId)}
             now={traceStart + time}
+            className={layout}
           />
         </MessageContent>
       </Message>
