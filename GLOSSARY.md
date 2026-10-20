@@ -177,7 +177,7 @@ An immutable record a dream extracts from a turn in the day's messages or work t
 A global copy of a Project user Observation about the user, restated by the Project's dream without the Project's entities, for the global dream. Raised from one Project, its claim stays in that Project's Memory and the global record waits; once the user states it in Main it applies, and seen under two Projects it is proposed for approval, labeled with them. It never supports global Guidance.
 
 **Guidance item**:
-One learned instruction in the form "when ‹condition›, ‹action›" with a target, evidence and Issue, proposed by a dream once it passes a comprehension test (Main's prompt applies it to a held-out episode and not to a near-miss; it waits for a second episode, and is dropped after two failed rephrases), and approved by the operator in the dream journal; approved global items reach Main's system prompt from its next Epoch. Measurement and a shared prompt budget are planned. Replaces Learning lessons, which are removed.
+One learned instruction in the form "when ‹condition›, ‹action›" with a target, evidence and Issue, proposed by a dream once it passes a comprehension test (Main's prompt applies it to a held-out episode and not to a near-miss; it waits for a second episode, and is dropped after two failed rephrases), and approved by the operator in the dream journal; approved global items reach Main's system prompt from its next Epoch. Dreams measure Main's items, revert harmful ones and retire weak ones, and keep each scope's Guidance within `dreaming.guidance_budget_chars`. Replaces Learning lessons, which are removed.
 _Avoid_: Lesson (for the planned model)
 
 ### Quality and improvement
