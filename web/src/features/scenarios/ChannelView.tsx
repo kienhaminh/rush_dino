@@ -72,6 +72,7 @@ export function ChannelView({
               <span className="scenario-channel-meta">
                 {item.author} · {telegram ? "via Telegram" : "task"} ·{" "}
                 <time>{clock(item.at)}</time>
+                {item.steers && " · steered the run"}
                 {item.reaction != null && time >= item.reaction && " · 👍"}
               </span>
             </div>

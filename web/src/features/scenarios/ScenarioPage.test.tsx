@@ -142,13 +142,44 @@ test("opens a Telegram chat or a session as a log with Dino's traces", async () 
     "Telegram · Direct",
   );
   const log = desktop!.querySelector(".scenario-channel")!;
-  // Each run Dino did for the chat has its trace: the guide fix, then the
-  // release it ran as sessions.
-  expect(log.querySelectorAll(".thinking-trace")).toHaveLength(2);
+  // Each run's trace is cut where a message lands mid-run, so every part
+  // sits between the messages around it.
+  const { channels } = await import("./channelScript");
+  expect(log.querySelectorAll(".thinking-trace")).toHaveLength(
+    channels.direct!.items.filter((item) => item.kind === "run").length,
+  );
+  const order = [...log.children].map((child) =>
+    child.classList.contains("thinking-trace")
+      ? "trace"
+      : child.classList.contains("scenario-channel-in")
+        ? "in"
+        : child.classList.contains("scenario-channel-out")
+          ? "out"
+          : "log",
+  );
+  // The guide fix: the ask, your answer, the commit, then your steer
+  // joins the run and Dino pushes before it replies.
+  expect(order.slice(0, 9)).toEqual([
+    "log",
+    "in",
+    "trace",
+    "out",
+    "in",
+    "trace",
+    "in",
+    "trace",
+    "out",
+  ]);
+  const steer = [...log.querySelectorAll(".scenario-channel-in")].find((item) =>
+    item.textContent?.includes("Push it too"),
+  )!;
+  expect(steer.textContent).toContain("steered the run");
+  expect(labels(log)).toContain("Read your message");
   expect(labels(log)).toEqual(
     expect.arrayContaining([
       "Edited 1 file",
       "Got your answer",
+      "Read your message",
       "Started 2 sessions",
       "Checked the sessions",
       "Messaged a session",

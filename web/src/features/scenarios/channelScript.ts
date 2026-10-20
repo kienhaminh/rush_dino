@@ -6,7 +6,7 @@ import {
   telegramChats,
   type TelegramChat,
 } from "./conversationScript";
-import { sampleSpan } from "./sampleTraces";
+import { sampleSpan, traceStart } from "./sampleTraces";
 
 // What the Mac app and the web show for a conversation that lives outside
 // them: the Telegram chats, and the sessions the orchestrator starts. Each
@@ -71,6 +71,8 @@ export type ChannelItem =
       text: string;
       via: string;
       reaction?: number;
+      /** Sent while Dino works, to change what it is doing. */
+      steers?: boolean;
     }
   | { kind: "out"; at: number; text: string; via: string }
   | { kind: "run"; at: number; run: ChannelRun }
@@ -108,7 +110,8 @@ const directRuns = [
     },
     {
       name: "request_user_input",
-      from: direct.question,
+      // Dino asks as this step starts, so it sits above the question.
+      from: direct.question - 100,
       to: direct.answered,
       input: { question: "New branch or main?" },
     },
@@ -121,23 +124,37 @@ const directRuns = [
           'git switch -c docs/journal-lock && git commit -am "Document the journal lock"',
       },
     },
-    { name: "llm", from: direct.answered + 1600, to: direct.reply },
+    // Your message joins the run at its next step instead of starting one.
+    {
+      name: "user_message",
+      from: direct.answered + 1600,
+      to: direct.answered + 1700,
+      input: { text: "Push it too" },
+    },
+    {
+      name: "bash",
+      from: direct.answered + 1700,
+      to: direct.answered + 2800,
+      input: { command: "git push -u origin docs/journal-lock" },
+    },
+    { name: "llm", from: direct.answered + 2800, to: direct.reply },
   ]),
   run("tgo1", "Get 0.9.3 ready", s.sent, s.summary, [
-    { name: "llm", from: s.sent, to: s.plan - 100 },
+    // Both sessions start before Dino tells you the plan.
+    { name: "llm", from: s.sent, to: s.plan - 400 },
     {
       name: "session_manage",
-      from: s.plan - 100,
-      to: s.spawn,
+      from: s.plan - 400,
+      to: s.plan - 200,
       input: { action: "create", title: "Tests" },
     },
     {
       name: "session_manage",
-      from: s.spawn,
-      to: s.spawn + 100,
+      from: s.plan - 200,
+      to: s.plan - 10,
       input: { action: "create", title: "Changelog" },
     },
-    { name: "agent_inbox", from: s.spawn + 100, to: s.changelogDone },
+    { name: "agent_inbox", from: s.plan, to: s.changelogDone },
     {
       name: "session_manage",
       from: s.changelogDone,
@@ -145,6 +162,12 @@ const directRuns = [
       input: { action: "create", title: "Release notes" },
     },
     { name: "agent_inbox", from: s.notesStart, to: s.asked },
+    {
+      name: "user_message",
+      from: s.asked,
+      to: s.asked + 200,
+      input: { text: "How's it going?" },
+    },
     {
       name: "session_manage",
       from: s.asked + 200,
@@ -182,6 +205,58 @@ const groupRun = run("tgg1", "Is main green?", group.sent, group.reply, [
   { name: "llm", from: group.sent + 1600, to: group.reply },
 ]);
 
+/**
+ * A run cut where a message lands mid-run, such as Dino's question, your
+ * answer or a steer, so each part of the trace sits between the messages
+ * around it. A part keeps the steps that start in it and lasts until they end.
+ */
+function runParts(item: ChannelRun, cuts: number[]): ChannelItem[] {
+  const [root, ...steps] = item.spans;
+  const at = (span: Span) =>
+    item.start + Date.parse(span.startedAt) - traceStart;
+  const ends = (span: Span) => at(span) + (span.durationMs ?? 0);
+  const bounds = [
+    item.start,
+    ...cuts.filter((cut) => cut > item.start && cut < item.end),
+    item.end,
+  ];
+  const taken = new Set<Span>();
+  const parts: ChannelItem[] = [];
+  for (let index = 0; index < bounds.length - 1; index += 1) {
+    const from = bounds[index]!;
+    const to = bounds[index + 1]!;
+    const last = index === bounds.length - 2;
+    // A step that starts as a message lands belongs after it.
+    const own = steps.filter(
+      (span) => !taken.has(span) && at(span) >= from && (last || at(span) < to),
+    );
+    if (own.length === 0) continue;
+    own.forEach((span) => taken.add(span));
+    const end = last ? item.end : Math.max(to, ...own.map(ends));
+    const id = `${root!.spanId}_${index}`;
+    parts.push({
+      kind: "run",
+      at: from,
+      run: {
+        id: `${item.id}_${index}`,
+        start: item.start,
+        end,
+        spans: [
+          {
+            ...root!,
+            spanId: id,
+            startedAt: new Date(traceStart + from - item.start).toISOString(),
+            endedAt: new Date(traceStart + end - item.start).toISOString(),
+            durationMs: end - from,
+          },
+          ...own.map((span) => ({ ...span, parentSpanId: id })),
+        ],
+      },
+    });
+  }
+  return parts;
+}
+
 /** A Telegram chat as a log: messages in and out, with Dino's runs. */
 function telegramChannel(
   id: string,
@@ -202,17 +277,19 @@ function telegramChannel(
             text: message.text,
             via,
             reaction: message.reaction,
+            steers: message.steers,
           },
     ),
-    ...runs.map((item): ChannelItem => ({
-      kind: "run",
-      at: item.start,
-      run: item,
-    })),
+    ...runs.flatMap((item) =>
+      runParts(
+        item,
+        chat.messages.map((message) => message.at),
+      ),
+    ),
     ...logs.map((log): ChannelItem => ({ kind: "log", ...log })),
   ];
-  // A message comes before the run it starts.
-  const order = { in: 0, log: 1, run: 2, out: 3 };
+  // A message comes before the run part it starts.
+  const order = { in: 0, out: 1, log: 2, run: 3 };
   items.sort((a, b) => a.at - b.at || order[a.kind] - order[b.kind]);
   return { id, name, via, items };
 }

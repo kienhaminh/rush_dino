@@ -55,7 +55,11 @@ export const direct = {
   replyTyping: directSent + 2800,
   answered: directSent + 4000,
   answerReaction: directSent + 4300,
-  reply: directSent + 6800,
+  // While Dino commits, you ask for one more thing: it steers the run.
+  steerTyping: directSent + 4600,
+  steer: directSent + 5400,
+  steerReaction: directSent + 5700,
+  reply: directSent + 7800,
 };
 
 const groupStart = direct.reply + gapMs;
@@ -134,6 +138,12 @@ export const drafts: {
   },
   {
     surface: "telegram",
+    from: direct.steerTyping,
+    to: direct.steer,
+    text: "Push it too",
+  },
+  {
+    surface: "telegram",
     from: groupTyping,
     to: group.sent,
     text: "@rushdino_bot is main green?",
@@ -171,6 +181,8 @@ export type TelegramMessage = {
   text: string;
   /** When the bot's 👍 lands on this message. */
   reaction?: number;
+  /** Sent while Dino works, to change what it is doing. */
+  steers?: boolean;
 };
 
 export type TelegramChat = {
@@ -215,16 +227,24 @@ export const telegramChats: { direct: TelegramChat; group: TelegramChat } = {
         reaction: direct.answerReaction,
       },
       {
+        id: "tg-2c",
+        at: direct.steer,
+        from: "you",
+        text: "Push it too",
+        reaction: direct.steerReaction,
+        steers: true,
+      },
+      {
         id: "tg-3",
         at: direct.reply,
         from: "dino",
-        text: "Done. I added a line about the journal lock to docs/recovery-guide.md and committed it to docs/journal-lock (3f2a91c).",
+        text: "Done. I added a line about the journal lock to docs/recovery-guide.md, committed it to docs/journal-lock (3f2a91c) and pushed the branch.",
       },
       {
         id: "tg-o1",
         at: orchestrate.sent,
         from: "you",
-        text: drafts[5]!.text,
+        text: drafts[6]!.text,
         reaction: orchestrate.reaction,
       },
       {
@@ -237,7 +257,7 @@ export const telegramChats: { direct: TelegramChat; group: TelegramChat } = {
         id: "tg-o3",
         at: orchestrate.asked,
         from: "you",
-        text: drafts[6]!.text,
+        text: drafts[7]!.text,
         reaction: orchestrate.askReaction,
       },
       {
@@ -276,7 +296,7 @@ export const telegramChats: { direct: TelegramChat; group: TelegramChat } = {
         id: "tg-g2",
         at: group.sent,
         from: "you",
-        text: drafts[4]!.text,
+        text: drafts[5]!.text,
         reaction: group.reaction,
       },
       {

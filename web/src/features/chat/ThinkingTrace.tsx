@@ -217,6 +217,13 @@ const stepKinds: Record<string, StepKind> = {
     live: () => "Loading a skill",
     done: () => "Loaded a skill",
   },
+  // A message you sent while Dino worked, read at its next step.
+  user_message: {
+    icon: "chat",
+    detail: (span) => inputField(span, "text"),
+    live: () => "Reading your message",
+    done: () => "Read your message",
+  },
   request_user_input: {
     icon: "chat",
     live: () => "Waiting for your answer",
