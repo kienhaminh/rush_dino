@@ -186,38 +186,36 @@ mod tests {
     }
 
     #[test]
-    fn build_truncation_warning_lines_format() {
-        let files = vec![BootstrapContextFile {
-            label: "SOUL.md".to_owned(),
-            content: "x".repeat(200),
-            truncated: true,
-            original_len: 1000,
-        }];
-        let lines = build_truncation_warning_lines(&files);
-        assert!(!lines.is_empty());
-        assert!(lines[0].contains("SOUL.md"));
-        assert!(lines[0].contains("1000 raw"));
-        assert!(lines[0].contains("200 injected"));
-        assert!(lines[0].contains("80% removed"));
-    }
-
-    #[test]
-    fn build_truncation_warning_lines_handles_zero_original_length() {
-        for content in ["", "truncation marker"] {
+    fn build_truncation_warning_lines_reports_raw_injected_and_removed_sizes() {
+        let cases = [
+            (
+                "truncated file",
+                "x".repeat(200),
+                1000,
+                "SOUL.md: 1000 raw -> 200 injected (~80% removed).",
+            ),
+            (
+                "zero original length, empty content",
+                String::new(),
+                0,
+                "SOUL.md: 0 raw -> 0 injected (~0% removed).",
+            ),
+            (
+                "zero original length, marker content",
+                "truncation marker".to_owned(),
+                0,
+                "SOUL.md: 0 raw -> 17 injected (~0% removed).",
+            ),
+        ];
+        for (label, content, original_len, expected) in cases {
             let files = [BootstrapContextFile {
                 label: "SOUL.md".to_owned(),
-                content: content.to_owned(),
+                content,
                 truncated: true,
-                original_len: 0,
+                original_len,
             }];
             let lines = build_truncation_warning_lines(&files);
-            assert_eq!(
-                lines[0],
-                format!(
-                    "SOUL.md: 0 raw -> {} injected (~0% removed).",
-                    content.len()
-                )
-            );
+            assert_eq!(lines.first().map(String::as_str), Some(expected), "{label}");
         }
     }
 }

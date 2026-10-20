@@ -3,6 +3,9 @@
 mod claude_code;
 mod claude_hooks;
 mod detect;
+#[cfg(all(test, unix))]
+#[path = "../../tests/support/fake_cli.rs"]
+mod fake_cli;
 mod folders;
 mod pi;
 mod stream;
@@ -14,6 +17,17 @@ use rushdino_common::{init, AppError, Result};
 
 pub use detect::{CodingAgentProbe, CodingAgentState, CodingAgentStatus};
 pub(crate) use folders::writable_folder;
+
+/// The agents `run` has an adapter for.
+pub const RUNNABLE: [&str; 2] = ["claude-code", "pi"];
+
+/// The agents a session can start here: an adapter exists, and the agent is
+/// installed and signed in.
+pub async fn runnable(probe: &CodingAgentProbe) -> Vec<String> {
+    let mut connected = probe.connected().await;
+    connected.retain(|id| RUNNABLE.contains(&id.as_str()));
+    connected
+}
 
 /// Runs the task. With a `task.permission` the agent asks before each tool call it is not
 /// already allowed; without one it runs without asking.

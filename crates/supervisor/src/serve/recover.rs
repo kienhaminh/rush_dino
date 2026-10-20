@@ -53,6 +53,7 @@ impl Supervisor {
                 label: Arc::new(Label::since(&domain, prepared_secs)),
                 session: None,
                 idle_since: None,
+                service: prepare["service"] == true,
             };
             match kind.as_str() {
                 "launch_failed" => {

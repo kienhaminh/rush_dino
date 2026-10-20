@@ -133,6 +133,9 @@ api_routes! {
     "/api/runs/:id" {
         GET routes::runs::get_run => "Get a run",
     }
+    "/api/runs/:id/summary" {
+        POST routes::runs::summarize_run => "Title a completed run",
+    }
     "/api/runs/:id/abort" {
         POST routes::runs::abort_run => "Abort a run",
     }
@@ -221,6 +224,10 @@ api_routes! {
     "/api/environments/:id/logs" {
         GET routes::environments::environment_logs => "Tail an environment service log",
     }
+    "/api/environments/:id/handoff" {
+        GET routes::environments::handoff_preflight => "What a handoff of an environment would meet",
+        POST routes::environments::hand_off_environment => "Open a draft PR, merge or discard an environment",
+    }
     "/api/projects" {
         GET routes::projects::list_projects => "List projects",
         POST routes::projects::create_project => "Create a project",
@@ -254,23 +261,11 @@ api_routes! {
     "/api/projects/:id/library/documents" {
         GET routes::library::documents => "List a project's library documents",
     }
+    "/api/projects/:id/library/marks" {
+        GET routes::library::marks => "List the outdated marks and link repairs Project dreams keep on a project's library documents",
+    }
     "/api/projects/:id/library/documents/text" {
         GET routes::library::document_text => "Extracted text of a library document",
-    }
-    "/api/learning-lessons" {
-        GET routes::learning_reviews::lessons => "List learned lessons",
-        POST routes::learning_reviews::approve_lesson => "Approve a lesson",
-    }
-    "/api/learning-lessons/:id" {
-        DELETE routes::learning_reviews::revoke_lesson => "Revoke a lesson",
-    }
-    "/api/learning-reviews" {
-        GET routes::learning_reviews::list_system => "List system learning reviews",
-        POST routes::learning_reviews::analyze_system => "Run a system learning review",
-    }
-    "/api/projects/:id/learning-reviews" {
-        GET routes::learning_reviews::list => "List a project's learning reviews",
-        POST routes::learning_reviews::analyze => "Run a project learning review",
     }
     "/api/projects/:id/specs" {
         GET routes::specs::list => "List a project's specs",
@@ -330,6 +325,51 @@ api_routes! {
     }
     "/api/conversations/:id" {
         GET routes::conversations::get_conversation => "Get a conversation",
+    }
+    "/api/dreams" {
+        GET routes::dreams::list => "List a scope's dreams, newest first",
+        POST routes::dreams::start => "Start a dream of a scope (operator trigger)",
+    }
+    "/api/dreams/journal" {
+        GET routes::dreams::journal => "List a scope's journal of dream changes, newest first",
+    }
+    "/api/dreams/journal/:id/approve" {
+        POST routes::dreams::approve => "Approve a dream proposal against the record version it was proposed on",
+    }
+    "/api/dreams/journal/:id/reject" {
+        POST routes::dreams::reject => "Reject a dream proposal as wrong, unclear or not now",
+    }
+    "/api/dreams/journal/:id/undo" {
+        POST routes::dreams::undo => "Undo an applied dream change as wrong, unclear or not now",
+    }
+    "/api/dreams/records" {
+        GET routes::dreams::records => "List a scope's derived Memory records and Guidance items",
+    }
+    "/api/dreams/records/:id/measurements" {
+        GET routes::dreams::measurements => "List the Main turns measured for a Guidance item",
+    }
+    "/api/dreams/measurements/:id/label" {
+        POST routes::dreams::label => "Hand-label a measured turn's opportunity and compliance",
+    }
+    "/api/dreams/calibration" {
+        GET routes::dreams::calibration => "Compare Jev's Guidance judgments with the hand-labeled sample",
+    }
+    "/api/dreams/records/:id/cases" {
+        GET routes::dreams::cases => "List the comprehension cases a Guidance item passed, rerun when the runtime model changes",
+    }
+    "/api/dreams/:id" {
+        GET routes::dreams::get => "Read one dream",
+    }
+    "/api/dreams/:id/observations" {
+        GET routes::dreams::observations => "List the Observations a dream extracted",
+    }
+    "/api/pinned-instructions" {
+        GET routes::pinned_instructions::list => "List the user's active pinned instructions",
+        POST routes::pinned_instructions::create => "Pin an instruction, superseding the pin on its claim key",
+    }
+    "/api/pinned-instructions/:id" {
+        PATCH routes::pinned_instructions::edit => "Edit a pinned instruction",
+        DELETE routes::pinned_instructions::remove => "Remove a pinned instruction",
     }
     "/api/conversations/:conversation_id/messages/:message_id/panels/:panel_id/state" {
         GET routes::panels::get_state => "Read saved panel controls",

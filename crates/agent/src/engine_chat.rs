@@ -14,19 +14,6 @@ use crate::{
 };
 
 impl crate::engine::AgentEngine {
-    /// Runs the turn under `trace` when given (the caller owns its close);
-    /// otherwise the turn opens and closes its own request root.
-    pub async fn chat_traced(
-        &self,
-        conversation_id: &str,
-        user_input: &str,
-        trace: Option<std::sync::Arc<crate::tracing::TraceContext>>,
-    ) -> Result<ChatResponse> {
-        let choice = self.background.choose(user_input, None).await;
-        self.chat_traced_with_choice(conversation_id, user_input, trace, choice)
-            .await
-    }
-
     pub(crate) async fn chat_traced_with_choice(
         &self,
         conversation_id: &str,

@@ -12,11 +12,6 @@ enum Selection: Hashable {
     case settings
 }
 
-enum LearningReviewContext: Hashable {
-    case system
-    case project(String)
-}
-
 /// Settings-screen payload fetched from the server on demand.
 struct SettingsData {
     var profiles: JSONValue?
@@ -253,14 +248,6 @@ final class AppStore {
     var projectDetailLoading = false
     var projectCommandPending = false
     var projectError: String?
-    var learningReviewsByScope: [LearningReviewContext: ProjectLearningReviewState] = [:]
-    @ObservationIgnored var learningReviewRequestIDs: [LearningReviewContext: UUID] = [:]
-    var learningLessons: [LearningLesson] = []
-    var learningLessonsLoading = false
-    var learningLessonsLoaded = false
-    var learningLessonsError: String?
-    var learningLessonPendingID: String?
-    @ObservationIgnored var learningLessonsRequestID: UUID?
     var showingNewProjectSheet = false
 
     var killSwitch: KillSwitchState?

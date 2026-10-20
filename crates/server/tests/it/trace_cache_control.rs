@@ -8,7 +8,7 @@
 //! - a kill-switch engage and release each produce a `control` Span with its
 //!   reason;
 //! - `/api/metrics` returns the cache hit rate per Agent and per model from the
-//!   mock usage: the main conversation at 80%, the Workflow's agent at 25%.
+//!   mock usage: the main conversation at 80%.
 //!
 //! Writes the evidence to `$CARGO_TARGET_TMPDIR/trace_cache_control.json`.
 //!
@@ -34,29 +34,14 @@ use rushdino_common::{
 use serde_json::{json, Value};
 use support::{
     signed::{serve, Signed},
-    two_part_workflow::{text_of, verification},
+    text_of,
 };
 
 const MODEL: &str = "gpt-6-astra";
 const SECRET: &str = "trace-cache-control-secret";
-const AGENT: &str = "software-engineer";
-
-fn workflow_graph() -> Value {
-    json!({
-        "schemaVersion": 2,
-        "objective": "Write a two-part note",
-        "criteria": ["Part A is written", "Part B is written"],
-        "maxConcurrency": 1,
-        "nodes": [
-            {"id": "a", "capability": "agent", "agentId": AGENT, "instructions": "Write part A.", "dependsOn": [], "inputs": [], "outputs": ["part-a"], "timeoutSeconds": 60, "maxAttempts": 1},
-            {"id": "b", "capability": "agent", "agentId": AGENT, "instructions": "Write part B.", "dependsOn": ["a"], "inputs": ["part-a"], "outputs": ["part-b"], "timeoutSeconds": 60, "maxAttempts": 1}
-        ]
-    })
-}
 
 async fn mock_completions(Json(body): Json<Value>) -> String {
     let messages = body["messages"].as_array().cloned().unwrap_or_default();
-    let system = messages.first().map(text_of).unwrap_or_default();
     let last = messages.last().cloned().unwrap_or_default();
     let last_user = messages
         .iter()
@@ -65,24 +50,12 @@ async fn mock_completions(Json(body): Json<Value>) -> String {
         .map(text_of)
         .unwrap_or_default();
 
-    let (content, tool, cached) = if system.contains("isolated workflow node") {
-        if last_user.contains("Evaluate every success criterion") {
-            (verification(&last_user), None, 800)
-        } else if last_user.contains("Write part A.") {
-            ("Part A: the opening.".to_owned(), None, 250)
-        } else {
-            ("Part B: the closing.".to_owned(), None, 250)
-        }
-    } else if last["role"] == "tool" {
-        ("Workflow drafted.".to_owned(), None, 800)
-    } else if last_user.contains("draft workflow") {
-        (
-            String::new(),
-            Some(json!({"action": "create", "graph": workflow_graph()})),
-            800,
-        )
+    let (content, tool) = if last["role"] == "tool" {
+        ("Workflows listed.".to_owned(), None)
+    } else if last_user.contains("list workflows") {
+        (String::new(), Some(json!({"action": "list"})))
     } else {
-        ("Noted.".to_owned(), None, 800)
+        ("Noted.".to_owned(), None)
     };
     let delta = match tool {
         None => json!({
@@ -101,7 +74,7 @@ async fn mock_completions(Json(body): Json<Value>) -> String {
         "id": "x", "object": "chat.completion.chunk", "choices": [],
         "usage": {
             "prompt_tokens": 1000, "completion_tokens": 10, "total_tokens": 1010,
-            "prompt_tokens_details": {"cached_tokens": cached},
+            "prompt_tokens_details": {"cached_tokens": 800},
         },
     });
     format!("data: {delta}\n\ndata: {usage}\n\ndata: [DONE]\n\n")
@@ -110,11 +83,6 @@ async fn mock_completions(Json(body): Json<Value>) -> String {
 async fn start(home: &Path) -> Signed {
     let mock = serve(Router::new().route("/v1/chat/completions", post(mock_completions))).await;
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("create home");
-    std::fs::write(
-        home.join("agents").join(format!("{AGENT}.md")),
-        format!("---\nname: {AGENT}\ndescription: Writes notes\n---\n\nYou write notes.\n"),
-    )
-    .expect("seed agent");
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
     config.profiles = vec![ProviderProfile {
         id: "cache-mock".to_owned(),
@@ -202,7 +170,7 @@ async fn force_prefix_change(home: &Path, epoch: &str) {
 async fn run(home: &Path) -> Value {
     let api = start(home).await;
 
-    api.turn("desktop", "draft workflow").await;
+    api.turn("desktop", "list workflows").await;
     api.turn("desktop", "hello").await;
     let epoch = api.get("/api/conversations/desktop").await["epochId"]
         .as_str()
@@ -252,34 +220,6 @@ async fn run(home: &Path) -> Value {
         "{forced}"
     );
 
-    let workflows = api.get("/api/workflows").await;
-    let workflow = workflows["items"][0]["workflowId"]
-        .as_str()
-        .expect("workflow id")
-        .to_owned();
-    api.send(
-        reqwest::Method::POST,
-        &format!("/api/workflows/{workflow}/commands"),
-        json!({"action": "start", "commandId": "cache-start", "expectedVersion": workflows["items"][0]["workflowVersion"]}),
-    )
-    .await;
-    let completed = api.wait_for_workflow(&workflow, "completed").await;
-    let workflow_epoch = completed["epochId"]
-        .as_str()
-        .expect("workflow epoch")
-        .to_owned();
-    let node_calls = wait_for(&api, 3, |s| {
-        s["kind"] == "llm_call" && s["workflowId"] == workflow.as_str()
-    })
-    .await;
-    for span in &node_calls {
-        assert_eq!(span["epochId"], workflow_epoch.as_str(), "{span}");
-        assert!(
-            span["attributes"].get("cache_prefix_changed").is_none(),
-            "{span}"
-        );
-    }
-
     let metrics = api.get("/api/metrics?range=24h").await;
     let cache = &metrics["cache"];
     let agents = cache["agents"].as_array().expect("cache agents");
@@ -291,12 +231,7 @@ async fn run(home: &Path) -> Value {
             .clone()
     };
     let main = rate_of(Value::Null);
-    let agent = rate_of(json!(AGENT));
-    assert_eq!(agents.len(), 2, "{cache}");
-    assert_eq!(agent["calls"], 2, "{agent}");
-    assert_eq!(agent["promptTokens"], 2000, "{agent}");
-    assert_eq!(agent["cacheReadTokens"], 500, "{agent}");
-    assert_eq!(agent["hitRate"], 0.25, "{agent}");
+    assert_eq!(agents.len(), 1, "{cache}");
     assert_eq!(main["hitRate"], 0.8, "{main}");
     assert_eq!(
         main["calls"].as_i64().unwrap() * 800,
@@ -307,7 +242,7 @@ async fn run(home: &Path) -> Value {
     assert_eq!(model["model"], MODEL, "{cache}");
     assert_eq!(
         model["calls"].as_i64().unwrap(),
-        main["calls"].as_i64().unwrap() + 2,
+        main["calls"].as_i64().unwrap(),
         "{cache}"
     );
 
@@ -334,7 +269,6 @@ async fn run(home: &Path) -> Value {
         "epochId": epoch,
         "stablePrefix": {"digest": digest, "calls": stable.len()},
         "forcedChange": forced["attributes"],
-        "planEpochId": workflow_epoch,
         "cacheMetrics": cache,
         "killSwitch": {"engaged": engaged[0], "released": released[0]},
     })

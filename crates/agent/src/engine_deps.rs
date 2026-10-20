@@ -179,6 +179,7 @@ pub fn build_engine_deps(
     ));
     let project_requests = Arc::new(crate::project_requests::ProjectRequests {
         pool: pool.clone(),
+        pinned_instructions_max_chars: config.pinned_instructions_max_chars,
         team: project_team.clone(),
         runtime,
         conversation: conversation.clone(),
@@ -189,6 +190,7 @@ pub fn build_engine_deps(
         model_selection: config.model_selection,
         agents: agent_manager.clone(),
         safety: safety.clone(),
+        jev: jev.clone(),
     });
 
     // Clone all variables needed inside Arc::new_cyclic closures before they
@@ -208,6 +210,7 @@ pub fn build_engine_deps(
         jev.clone(),
     ));
     let tool_timeout = config.tool_timeout_secs;
+    let declined_question_hours = config.declined_question_hours;
 
     // First Arc::new_cyclic builds the ToolRegistry. DelegateToAgentTool is
     // NOT registered here because it also needs Weak<SessionToolContext>, which
@@ -286,6 +289,14 @@ pub fn build_engine_deps(
             (*pool_c).clone(),
             home_c.clone(),
         ))));
+        r.register(
+            crate::tools::ask_main::AskMainTool::new(
+                pool_c.clone(),
+                jev_c.clone(),
+                system_broker_c.clone(),
+            )
+            .declined_for(declined_question_hours),
+        );
         r.register(StudioTool::new(crate::studios::StudioStore::new(
             (*pool_c).clone(),
             home_c.clone(),
@@ -294,7 +305,11 @@ pub fn build_engine_deps(
             crate::studios::StudioStore::new((*pool_c).clone(), home_c.clone()),
             studio_actions_c,
         ));
-        r.register(MemorySearchTool::new(memory_c.clone(), jev_c));
+        r.register(MemorySearchTool::new(
+            memory_c.clone(),
+            crate::observations::ObservationStore::new(pool_c.clone()),
+            jev_c,
+        ));
         r.register(MemoryWriteTool::new(memory_c, graph_c.clone()));
         r.register(WorkflowTool::new(system_broker_c.clone()));
         r.register(TaskTool::new(system_broker_c.clone()));

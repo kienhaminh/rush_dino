@@ -77,6 +77,12 @@ impl PatternRegistry {
                 regex: r#"(?i)(?:password|passwd|secret|token)\s*[=:]\s*["']?[^\s"']{8,}"#.into(),
                 pattern_type: SecretType::Password,
             },
+            // Credentials in a database URL (`postgres://user:pass@host`)
+            PatternEntry {
+                name: "database_url_credentials".into(),
+                regex: r"(?i)\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?)://[^\s:/@]+:[^\s/@]+@".into(),
+                pattern_type: SecretType::Password,
+            },
         ];
 
         // Add PII patterns only for Strict sensitivity

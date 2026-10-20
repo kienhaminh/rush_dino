@@ -54,11 +54,14 @@ pub struct Fence {
 }
 
 /// Package-manager and build caches under the user's home that stay writable.
-const HOME_CACHES: [&str; 8] = [
+const HOME_CACHES: [&str; 11] = [
     ".cargo/registry",
     ".cargo/git",
     ".cargo/.package-cache",
     ".npm",
+    ".bun/install/cache",
+    "Library/pnpm",
+    ".yarn/berry",
     ".cache",
     "Library/Caches",
     ".swiftpm",

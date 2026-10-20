@@ -51,7 +51,7 @@ pub(crate) enum WorkflowMode {
 
 impl ProcessDefinition {
     pub(super) fn available(&self) -> bool {
-        self.enabled && (self.mode.is_none() || self.review_state == "approved")
+        self.enabled && self.mode.is_some() && self.review_state == "approved"
     }
 }
 
@@ -115,9 +115,9 @@ impl ProcessInput {
                     ))
                 })?;
             }
-        } else if self.graph.is_some() || self.validator.is_some() {
+        } else {
             return Err(AppError::Validation(
-                "Script graph and validators require a fixed or adaptive mode.".into(),
+                "A Workflow process requires a fixed or adaptive mode.".into(),
             ));
         }
         for (name, value, limit) in [
@@ -156,41 +156,6 @@ impl ProcessInput {
 }
 
 impl OrchestrationService {
-    pub(crate) async fn seed_processes(&self) -> Result<()> {
-        let Some(owner) = self.operator_id.as_deref() else {
-            return Ok(());
-        };
-        let mut tx = self.store.pool().begin_with("BEGIN IMMEDIATE").await?;
-        for (id, name, purpose, instructions, criterion) in [
-            ("analysis", "Analysis", "Understand the request and determine the next useful work.",
-             "Inspect the request, Project context and available evidence. Plan only the analysis nodes this Task needs. Identify constraints, gaps and a concrete handoff; do not claim implementation or verification has occurred.",
-             "The scope, relevant evidence and next work are clear."),
-            ("implementation", "Implementation", "Produce the requested change or deliverable.",
-             "Use the request and previous phase evidence to plan bounded implementation nodes. Select existing agents with suitable tools and skills. Preserve constraints and return actual deliverables and evidence for later verification.",
-             "The requested phase deliverables and remaining limitations are recorded."),
-            ("verification", "Verification", "Check deliverables against the Task's completion criteria.",
-             "Plan independent checks suitable for the actual deliverables. Use execution evidence, inspect results and identify concrete defects. Never infer a command passed without its result. Report unmet criteria so the next phase can address them.",
-             "Every relevant completion condition has evidence or an explicit unresolved gap."),
-            ("general_response", "General response", "Produce a supported answer or written deliverable.",
-             "Plan the research, synthesis or writing nodes this request needs. Use supplied evidence or agents with appropriate retrieval tools. Preserve source attribution and flag uncertainty; keep the result focused on the user's request.",
-             "The answer addresses the request with supported claims and clear limitations."),
-        ] {
-            let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM process_definitions WHERE owner_id=? AND id=?)")
-                .bind(owner).bind(id).fetch_one(&mut *tx).await?;
-            if exists { continue; }
-            let now = chrono::Utc::now().to_rfc3339();
-            let definition = ProcessDefinition {
-                id: id.into(), version: 1, name: name.into(), purpose: purpose.into(),
-                instructions: instructions.into(), completion_criteria: vec![criterion.into()],
-                enabled: true, max_nodes: 4, created_at: now.clone(), updated_at: now,
-                mode: None, graph: None, validator: None, review_state: approved(),
-            };
-            insert_definition(&mut tx, owner, &definition).await?;
-        }
-        tx.commit().await?;
-        Ok(())
-    }
-
     pub(crate) async fn process_list(&self, owner: &str) -> Result<Vec<ProcessDefinition>> {
         let mut connection = self.store.pool().acquire().await?;
         process_catalog_in(&mut connection, owner).await
@@ -285,11 +250,7 @@ impl OrchestrationService {
                 .validator
                 .or_else(|| input.graph.as_ref().and_then(|g| g.validator.clone())),
             graph: input.graph,
-            review_state: if input.mode.is_some() {
-                "draft".into()
-            } else {
-                approved()
-            },
+            review_state: "draft".into(),
             created_at,
             updated_at: now,
         };

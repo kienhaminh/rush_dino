@@ -5,6 +5,7 @@ use rushdino_common::Result;
 use crate::{
     agent_manager::AgentTemplate,
     conversation_completion::TurnCompletion,
+    dreaming::DreamScope,
     epoch::{prompt_snapshot, Epoch, EpochSnapshot, EpochStatus, PromptVariant},
     tool_registry::SessionToolContext,
 };
@@ -40,10 +41,64 @@ impl crate::engine::AgentEngine {
             variant,
         )
         .await;
-        if let Err(error) = self.epochs.with_learning(&mut snapshot, variant).await {
-            tracing::warn!("learning guidance unavailable: {error}");
-        }
+        snapshot.layers.guidance = self.guidance_section(None).await;
         snapshot
+    }
+
+    /// The prompt a Project Main session's next turn would freeze: Project Main's tools, the
+    /// Project's context and its own Guidance only.
+    pub(crate) async fn project_main_snapshot(&self, project: &str) -> EpochSnapshot {
+        let tools = self.session_ctx.for_project_main();
+        let agents = self.agent_manager.list();
+        match crate::project_context::main_snapshot(
+            &self.config,
+            self.memory.as_ref(),
+            self.skill_manager.as_ref(),
+            &tools,
+            agents.clone(),
+            &self.pool,
+            project,
+        )
+        .await
+        {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                tracing::warn!(project, "Project context: {error}");
+                prompt_snapshot(
+                    &self.config,
+                    self.memory.as_ref(),
+                    self.skill_manager.as_ref(),
+                    &tools,
+                    agents,
+                    PromptVariant::Operator,
+                )
+                .await
+            }
+        }
+    }
+
+    /// The approved Guidance a conversation carries: Main's, then `project`'s own when it is a
+    /// Project's conversation. No other Project's Guidance reaches it.
+    async fn guidance_section(&self, project: Option<&str>) -> String {
+        let mut items = match crate::dreaming::records::active_guidance(
+            &self.pool,
+            &DreamScope::Global,
+        )
+        .await
+        {
+            Ok(items) => items,
+            Err(error) => {
+                tracing::warn!("approved guidance unavailable: {error}");
+                Vec::new()
+            }
+        };
+        if let Some(project) = project {
+            match crate::dreaming::records::project_guidance(&self.pool, project).await {
+                Ok(own) => items.extend(own),
+                Err(error) => tracing::warn!(project, "Project guidance unavailable: {error}"),
+            }
+        }
+        crate::dreaming::records::guidance_section(items.iter().map(|item| item.text.as_str()))
     }
 
     /// The prompt a conversation's next Epoch would freeze, with its Project's
@@ -84,6 +139,15 @@ impl crate::engine::AgentEngine {
                 Err(error) => tracing::warn!(project, "Project context: {error}"),
             }
         }
+        let project = conversation
+            .as_ref()
+            .and_then(|conversation| conversation.project_id.as_deref());
+        if project.is_some() {
+            snapshot.layers.guidance = self.guidance_section(project).await;
+        }
+        if let Some(body) = self.pinned_section(project).await {
+            snapshot.layers.pinned_instructions = crate::pinned_instructions::titled(&body);
+        }
         if conversation.is_some_and(|conversation| conversation.source == "background") {
             snapshot.layers.l1_static.push_str("\n\nYou are executing a UI action in a dedicated background session. Complete the requested work and report its result in this session. This is separate from the operator's Main conversation.");
         }
@@ -99,18 +163,19 @@ impl crate::engine::AgentEngine {
                     &binding.epoch.snapshot.layers.project_context,
                 ) || crate::system_prompt::needs_main_response_upgrade(
                     &binding.epoch.snapshot.layers,
-                ) || (self.background_kind(conversation_id).await?.is_none()
-                    && self
-                        .session_ctx
-                        .active_definitions()
-                        .iter()
-                        .any(|tool| tool.name == "task")
-                    && !binding
-                        .epoch
-                        .snapshot
-                        .layers
-                        .l1_static
-                        .contains("## Task processing"))
+                ) || crate::system_prompt::needs_safety_upgrade(&binding.epoch.snapshot.layers)
+                    || (self.background_kind(conversation_id).await?.is_none()
+                        && self
+                            .session_ctx
+                            .active_definitions()
+                            .iter()
+                            .any(|tool| tool.name == "task")
+                        && !binding
+                            .epoch
+                            .snapshot
+                            .layers
+                            .l1_static
+                            .contains("## Task processing"))
                     || (self.background_kind(conversation_id).await?.is_none()
                         && self
                             .session_ctx
@@ -198,11 +263,13 @@ impl crate::engine::AgentEngine {
         self.capture_project_run_epoch(None).await
     }
 
+    /// Captures a Run's Epoch with global Guidance and, for `project`, its context and Guidance.
     pub async fn capture_project_run_epoch(&self, project: Option<&str>) -> Result<String> {
         let mut snapshot = self.current_epoch_snapshot(PromptVariant::Operator).await;
         if let Some(project) = project {
             snapshot.layers.project_context =
                 crate::project_context::snapshot(&self.pool, self.memory.root(), project).await?;
+            snapshot.layers.guidance = self.guidance_section(Some(project)).await;
         }
         Ok(self.epochs.capture(snapshot).await?.id)
     }

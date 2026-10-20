@@ -90,14 +90,18 @@ impl RuntimeState {
         self.config.load_full()
     }
 
+    /// The engine, or the provider error that keeps it unavailable. `unavailable_error` is
+    /// already displayed with the provider prefix, which the returned error adds again.
     pub fn engine(&self) -> Result<Arc<AgentEngine>> {
         self.engine.load_full().ok_or_else(|| {
-            let status = self.status();
-            AppError::Provider(
-                status
-                    .unavailable_error
-                    .unwrap_or_else(|| "Connect a provider to start".to_owned()),
-            )
+            let unavailable = self
+                .status()
+                .unavailable_error
+                .unwrap_or_else(|| "Connect a provider to start".to_owned());
+            AppError::Provider(match unavailable.strip_prefix("provider error: ") {
+                Some(message) => message.to_owned(),
+                None => unavailable,
+            })
         })
     }
 

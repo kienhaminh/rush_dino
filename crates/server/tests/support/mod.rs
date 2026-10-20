@@ -2,6 +2,10 @@
 use rushdino_common::{config::ProviderProfile, db, init, AppConfig, CredentialsConfig};
 use std::{path::Path, sync::Arc};
 
+pub mod dreaming;
+pub mod fake_cli;
+pub mod legacy_pm;
+pub mod mock_provider;
 pub mod project_evidence;
 pub mod server;
 pub mod shell_run;
@@ -27,6 +31,18 @@ where
     value
 }
 
+/// The text of a provider request message: its string content or its text parts joined.
+pub fn text_of(message: &serde_json::Value) -> String {
+    match &message["content"] {
+        serde_json::Value::String(text) => text.clone(),
+        serde_json::Value::Array(parts) => parts
+            .iter()
+            .filter_map(|part| part["text"].as_str())
+            .collect(),
+        _ => String::new(),
+    }
+}
+
 pub fn is_runtime_context(message: &serde_json::Value) -> bool {
     let content = &message["content"];
     let text = content.as_str().or_else(|| {
@@ -50,6 +66,17 @@ pub async fn create_test_app(home: &Path, profiles: Vec<ProviderProfile>) -> axu
 /// Caller supplies only fixture credentials. This helper never loads user auth.
 /// Startup itself does not perform inference; tests choose offline providers.
 pub async fn build_test_app_with_state(
+    home: &Path,
+    mut config: AppConfig,
+    credentials: CredentialsConfig,
+) -> (axum::Router, rushdino_server::AppState) {
+    // Scripted providers answer requests in order; an extra acknowledgement call would shift them.
+    config.agent.acknowledge_tool_work = false;
+    build_configured_test_app(home, config, credentials).await
+}
+
+/// Like `build_test_app_with_state`, keeping every setting of `config`.
+pub async fn build_configured_test_app(
     home: &Path,
     mut config: AppConfig,
     credentials: CredentialsConfig,

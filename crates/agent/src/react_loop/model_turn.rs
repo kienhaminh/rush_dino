@@ -102,7 +102,8 @@ impl ModelTurns<'_> {
     }
 }
 
-/// Text that arrives before a tool call is retracted with `AssistantReset`.
+/// Text that arrives before a tool call is retracted from the live stream with
+/// `AssistantReset` and kept on the tool step, where the chat shows it.
 async fn stream_reply(
     provider: &Provider,
     request: ChatRequest,
@@ -127,7 +128,6 @@ async fn stream_reply(
         if !chunk.tool_calls.is_empty() {
             if emitted_text {
                 emitted_text = false;
-                response.content.clear();
                 let _ = events.send(StreamingEvent::AssistantReset).await;
             }
             response.tool_calls.extend(chunk.tool_calls);

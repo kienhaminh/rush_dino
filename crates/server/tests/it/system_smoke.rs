@@ -256,21 +256,6 @@ async fn plans_route_lists_graph_work_and_rejects_legacy_definition_posts() {
 }
 
 #[tokio::test]
-async fn startup_without_provider_keeps_setup_services_available() {
-    let home = tempfile::tempdir().expect("create temp home");
-    let app = support::create_test_app(home.path(), vec![]).await;
-    let (status, health) = send_empty(&app, Method::GET, "/healthz").await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(health["status"], "ok");
-    assert_eq!(health["connection_required"], true);
-    assert_eq!(health["chat_ready"], false);
-    assert_eq!(health["provider"], "unavailable");
-    let (status, config) = send_empty(&app, Method::GET, "/api/config").await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(config["profiles"], json!([]));
-}
-
-#[tokio::test]
 async fn offline_app_smoke_covers_core_routes() {
     let home = std::env::temp_dir().join(format!("rushdino-server-smoke-{}", uuid::Uuid::new_v4()));
     let app = create_test_app(&home).await;

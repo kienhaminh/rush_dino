@@ -11,6 +11,7 @@ mod codex_oauth;
 pub mod coding_agents;
 pub mod commands;
 pub mod cron_runtime;
+mod dream_schedule;
 pub mod environments;
 mod epoch_retention;
 mod host_metrics;
@@ -36,6 +37,7 @@ mod telegram;
 mod trace_retention;
 mod usage_pricing;
 pub mod web_host;
+pub mod web_listener;
 pub mod ws;
 
 use std::sync::Arc;
@@ -169,6 +171,9 @@ pub async fn run_server() -> Result<()> {
             );
         }
         tracing::info!("browser workspace listening on http://{web_addr}");
+        state
+            .environments
+            .set_shared_port(web_listener.local_addr()?.port());
         Some((web_listener, web_app))
     } else {
         None
@@ -204,8 +209,15 @@ pub async fn run_server() -> Result<()> {
     let api = axum::serve(listener, app).with_graceful_shutdown(shutdown_signal());
     let served = match web {
         Some((web_listener, web_app)) => {
-            let web = axum::serve(web_listener, web_app).with_graceful_shutdown(shutdown_signal());
-            tokio::try_join!(api.into_future(), web.into_future()).map(|_| ())
+            let web = web_listener::serve(
+                web_listener,
+                web_app,
+                state.environments.clone(),
+                Arc::new(web_host::operator_hosts(&config.web)),
+                shutdown_signal(),
+            );
+            let (api, ()) = tokio::join!(api.into_future(), web);
+            api
         }
         None => api.await,
     };

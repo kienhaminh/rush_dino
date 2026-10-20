@@ -107,17 +107,36 @@ an Observation carries the provenance of the turn it came from: the user (in
 any channel, including allowed groups), a system signal (Verifier, failed tool,
 rejected approval), an agent's own output, or third-party content (tool output,
 web pages, documents, other group members). Third-party text quoted inside a
-user message stays third-party. An answer Main gives from Memory inherits the
+user message stays third-party. An Observation a dream attributes to the user's
+own words keeps the user's provenance only when Jev finds those words say it;
+otherwise it is third-party. An answer Main gives from Memory inherits the
 provenance of the sources it cites. Only user and system provenance may support
 Guidance; third-party content may support facts, never instructions.
 
 An explicit user instruction or correction becomes a **Pinned instruction** at
 once, scoped to the Project where it was given or global when given in Main. It
-reaches the next brief and the current Main conversation as a context message,
-not the cache-stable system prefix, and the Epoch at its next refresh. Pinned
+reaches the next brief, Workflow node and the current Main conversation as a
+context message, not the cache-stable system prefix, and the Epoch at its next
+refresh. Pinned
 instructions have a small budget of their own; a newer one on the same claim key
-supersedes the older. Dreaming may flag a conflict with one but never rephrases,
+supersedes the older, newer by when the user gave it, not when it was stored. Dreaming may flag a conflict with one but never rephrases,
 merges or retires it; only the user can.
+
+Jev judges each follow-up the user sends after a reply. When it is an explicit
+instruction for later work, the user's own words (quoted third-party text
+removed) are pinned in the Project the message was sent to, or else the
+conversation's scope. The claim key is the scope, the subject (the user) and an
+attribute from the attribute registry, which maps aliases ("tabs or spaces") to
+one attribute; Jev picks it, and an instruction no attribute fits registers a new
+one named from its first words and a digest of its whole text, so only the same
+instruction lands on that key. Delivery takes whole pins, the Project's first,
+then global, newest first, until `prompt.pinned_instructions_max_chars` is
+spent; the Learning page marks pins left out, and a global pin that Projects'
+own pins leave out of their briefs. A Main turn whose Epoch froze
+other pins gets the current ones in its context message.
+One pin is at most that budget long. The API refuses a longer pin with HTTP
+400; a detected instruction over it is not pinned, and only a server warning
+records it, so the user should restate it shorter or pin a short form by hand.
 
 Save sources before extraction; failed extraction remains retryable. Reprocessing
 the same source must not multiply evidence or usage. Explicit corrections become
@@ -146,6 +165,20 @@ Team agents learn about the user through Main, in three layers:
    Main's answer carries the provenance of what it cites.
 3. Each question and answer stays in the conversation log. Dreams turn
    recurring questions into Guidance, so the same question stops being asked.
+
+The `ask_main` tool implements the second layer. Main's access policy for the
+asking agent is global Memory plus its own Project: active Memory records,
+Observations and earlier answers of those scopes. Observations a Project raised
+are left out; only the global dream reads them. Jev keeps the sources that
+answer the question, and the answer's provenance is the least trusted of them.
+With no source, or no evaluator, the question goes to the user as an input
+request, at most once per scope; a repeat is answered from the earlier answer.
+The log is `main_questions`; each dream records its answered questions as
+question-and-answer Observations linked to what Main cited; lines an answer
+quotes stay out of the claim as third-party evidence. Guidance drawn from such
+an Observation is tested on its question, held out without the answer. Team
+agents cannot
+call `memory_search`.
 
 Agents search when the current context lacks needed history, preferences,
 decisions, explanations or evidence. Search covers both memory tiers and returns
@@ -291,8 +324,10 @@ Project entities removed. They stay in Project Memory until the user states
 the claim in Main or the same subject and attribute, with equal polarity and
 conditions, appear under two Project scopes; only then does the global dream
 write global Memory, labeled with the Projects it came from. An **Isolated
-Project** raises nothing. The global dream never edits Project
-documents.
+Project** raises nothing, and what it raised before it was Isolated no longer
+counts toward promotion. The global dream never edits Project
+documents or writes a Project's Memory or Guidance: it drops any claim it
+proposes scoped to a Project.
 
 In the managed Library, a Project dream itself only marks notes that newer work
 contradicts as outdated, as DB metadata rather than file content, and repairs
@@ -342,7 +377,7 @@ The gate follows the target and keeps ADR 0004's high-risk list:
 
 | Applies with undo | Waits for approval |
 | --- | --- |
-| Project Memory; Guidance for a Project, or for a shared Agent, skill or tool within one Project; tier changes; outdated marks and link repairs | Guidance for Main, the PM, the team, or a shared Agent, skill or tool across Projects; user preferences and global Memory not stated by the user; AGENTS.md edits; Library moves, merges and splits |
+| Project Memory; Guidance for a Project, or for a shared Agent, skill or tool within one Project; tier changes; outdated marks and link repairs | Guidance for Main, the PM, the team, or a shared Agent, skill or tool across Projects; user preferences and global Memory not stated by the user; AGENTS.md edits; Library merges and splits |
 
 Skills, tools and Agents are shared across Projects, so cross-Project Guidance
 for them reaches the whole team. This tightens ADR 0004's low-risk tier for
@@ -350,7 +385,8 @@ cross-Project prompt changes only. Guidance text containing a command, URL or a
 permission or credential verb always waits for approval. Changes to models,
 tools or compaction are suggested as an Experiment, never promoted by Dreaming.
 New Guidance reaches conversations at their next Epoch; pinned user instructions
-reach them sooner.
+reach them sooner. A Library move is only logged in the journal, with nothing to
+approve; the user or the PM applies it through the Library outline.
 
 Every applied change has a changelog entry and one-click undo. An undo or a
 rejected proposal records a rejection Observation with a reason (wrong, unclear

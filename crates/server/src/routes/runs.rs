@@ -167,6 +167,15 @@ pub async fn get_run(
     Ok(Json(detail))
 }
 
+/// Titles a completed run in a few words, once, and returns the title.
+pub async fn summarize_run(
+    Path(run_id): Path<String>,
+    State(state): State<AppState>,
+) -> Result<Json<serde_json::Value>> {
+    let summary = state.engine()?.summarize_run(&run_id).await?;
+    Ok(Json(serde_json::json!({ "summary": summary })))
+}
+
 pub async fn abort_run(
     Path(run_id): Path<String>,
     State(state): State<AppState>,

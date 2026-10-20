@@ -158,6 +158,7 @@ pub async fn refresh_runtime_from_disk(
                     tool_selection: config.agent.tool_selection,
                     model_selection: config.effective_model_selection(&credentials),
                     tool_evaluation: config.agent.tool_evaluation,
+                    acknowledge_tool_work: config.agent.acknowledge_tool_work,
                     thinking_level: config
                         .agent
                         .thinking_level
@@ -179,6 +180,8 @@ pub async fn refresh_runtime_from_disk(
                         .unwrap_or(AgentConfig::default().max_iterations),
                     repeated_tool_calls: config.limits.repeated_tool_calls,
                     compaction: config.compaction.clone(),
+                    pinned_instructions_max_chars: config.prompt.pinned_instructions_max_chars,
+                    declined_question_hours: config.dreaming.declined_question_hours,
                     ..AgentConfig::default()
                 }
             };

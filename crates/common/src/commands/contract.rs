@@ -461,3 +461,7 @@ pub fn canonical_json(value: &Value) -> String {
         other => other.to_string(),
     }
 }
+
+#[cfg(test)]
+#[path = "contract_tests.rs"]
+mod tests;

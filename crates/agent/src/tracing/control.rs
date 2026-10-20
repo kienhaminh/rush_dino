@@ -1,7 +1,7 @@
 //! `control` Spans: pauses, cap hits and kill-switch changes, with their reason.
 use chrono::Utc;
 use serde_json::{json, Value};
-use sqlx::{Sqlite, SqlitePool};
+use sqlx::Sqlite;
 use uuid::Uuid;
 
 use rushdino_common::Result;
@@ -69,12 +69,4 @@ where
         ended_at: Some(now),
     };
     insert_span(executor, &record).await
-}
-
-/// Records outside a transaction; a failed write is logged, not returned.
-pub async fn record_logged(pool: &SqlitePool, span: ControlSpan<'_>) {
-    let name = span.name.to_owned();
-    if let Err(error) = record(pool, span).await {
-        tracing::warn!(name, %error, "control span write failed");
-    }
 }

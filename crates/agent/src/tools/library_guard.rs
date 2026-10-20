@@ -118,11 +118,34 @@ impl Tool for LibraryGuard {
                     let target = crate::library::canonical(&target);
                     if target.starts_with(&managed) {
                         if let Some(mut context) = current_tool_execution_context() {
+                            let relative = target
+                                .strip_prefix(&managed)
+                                .ok()
+                                .and_then(|path| path.to_str())
+                                .map(|path| path.replace(std::path::MAIN_SEPARATOR, "/"));
+                            let before = std::fs::read(&target).ok();
                             context.workspace_override = Some(managed);
                             let mut args = args;
                             args["path"] = Value::String(target.to_string_lossy().into_owned());
-                            return with_tool_execution_context(context, self.inner.execute(args))
-                                .await;
+                            let written =
+                                with_tool_execution_context(context, self.inner.execute(args))
+                                    .await?;
+                            if let (Some(relative), Ok(after)) = (relative, std::fs::read(&target))
+                            {
+                                if let Err(error) = self
+                                    .library
+                                    .record_agent_write(
+                                        &project_id,
+                                        &relative,
+                                        before.as_deref(),
+                                        &after,
+                                    )
+                                    .await
+                                {
+                                    tracing::warn!(%error, "Library agent write not recorded");
+                                }
+                            }
+                            return Ok(written);
                         }
                     }
                 }

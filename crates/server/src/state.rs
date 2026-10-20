@@ -218,6 +218,7 @@ pub struct AppStateConfig {
     pub chat_broadcast: Arc<ChatBroadcastHub>,
     pub pending_oauth: Arc<PendingOAuthStore>,
     pub mcp_manager: Arc<McpManager>,
+    pub environments: Arc<crate::environments::EnvironmentService>,
 }
 
 impl AppState {
@@ -231,10 +232,7 @@ impl AppState {
                 cfg.runtime.config().data_dir.clone(),
                 cfg.runtime.config().opencode_metadata_url.clone(),
             )),
-            environments: Arc::new(crate::environments::EnvironmentService::new(
-                &cfg.runtime.config().data_dir,
-                cfg.runtime.pool(),
-            )),
+            environments: cfg.environments,
             config_path: cfg.runtime.config_path().to_path_buf(),
             credentials_path: cfg.runtime.credentials_path().to_path_buf(),
             orchestration: cfg.runtime.orchestration().clone(),
@@ -306,53 +304,35 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn pending_oauth_store_returns_fresh_session() {
-        let store = PendingOAuthStore::new();
-        let created_at = std::time::Instant::now();
-        store
-            .insert(
-                "session-1".to_owned(),
-                PendingOAuthSession::from_login(
-                    "profile-1".to_owned(),
-                    pending_login(),
-                    created_at,
-                ),
-            )
-            .await;
+    async fn pending_oauth_store_takes_fresh_sessions_and_drops_expired_ones() {
+        for (case, age_secs, fresh) in [("fresh", 0, true), ("expired", 301, false)] {
+            let store = PendingOAuthStore::new();
+            let created_at = std::time::Instant::now();
+            store
+                .insert(
+                    "session-1".to_owned(),
+                    PendingOAuthSession::from_login(
+                        "profile-1".to_owned(),
+                        pending_login(),
+                        created_at,
+                    ),
+                )
+                .await;
 
-        let session = store
-            .take_if_fresh("session-1", Duration::from_secs(300), created_at)
-            .await
-            .expect("fresh session should exist");
+            let session = store
+                .take_if_fresh(
+                    "session-1",
+                    Duration::from_secs(300),
+                    created_at + Duration::from_secs(age_secs),
+                )
+                .await;
 
-        assert_eq!(session.profile_id, "profile-1");
-        assert!(store.get("session-1").await.is_none());
-    }
-
-    #[tokio::test]
-    async fn pending_oauth_store_expires_old_session() {
-        let store = PendingOAuthStore::new();
-        let created_at = std::time::Instant::now();
-        store
-            .insert(
-                "session-1".to_owned(),
-                PendingOAuthSession::from_login(
-                    "profile-1".to_owned(),
-                    pending_login(),
-                    created_at,
-                ),
-            )
-            .await;
-
-        let session = store
-            .take_if_fresh(
-                "session-1",
-                Duration::from_secs(300),
-                created_at + Duration::from_secs(301),
-            )
-            .await;
-
-        assert!(session.is_none());
-        assert!(store.get("session-1").await.is_none());
+            assert_eq!(
+                session.map(|session| session.profile_id).as_deref(),
+                fresh.then_some("profile-1"),
+                "{case}"
+            );
+            assert!(store.get("session-1").await.is_none(), "{case}: removed");
+        }
     }
 }

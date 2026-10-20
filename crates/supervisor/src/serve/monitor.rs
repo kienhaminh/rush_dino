@@ -33,7 +33,7 @@ impl Supervisor {
                     .collect();
                 for id in ids {
                     let execution = state.executions.get_mut(&id).expect("listed");
-                    if execution.output.truncated() {
+                    if execution.output.truncated() && !execution.service {
                         self.begin_stop(&mut state, &id, "output_limit", false);
                         continue;
                     }

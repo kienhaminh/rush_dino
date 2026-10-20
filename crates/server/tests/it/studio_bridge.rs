@@ -6,8 +6,19 @@
 //!   revision awaiting approval;
 //! - storage escapes the Studio's `data/` directory or ignores its cap;
 //! - an app message admits a Run without the `agent` permission;
-//! - a Studio and Project pair gets more than one session, or a bound session
-//!   is refused by run admission;
+//! - a Studio and Project pair gets more than one session;
+//! - a bound session's message runs outside the Project's Main, so it skips
+//!   teammate selection (ADR 0026), or Main and its teammates lose
+//!   `studio_action`, or the answer never returns to the Studio session;
+//! - a bound session admits a Run directly, or a Project request through the
+//!   runs API, bypassing the Studio route;
+//! - a bound session holds two open Project requests, or the app hears an
+//!   acknowledgement it may answer, doubling requests;
+//! - the session shows no active Run while Main works, or stays busy after a
+//!   stopped or failed request or after its history is cleared;
+//! - Main answers without the Studio session's earlier turns, or gets the
+//!   current message, an uncut long turn or more than 10 turns among them;
+//! - clearing the session while Main's answer is being written strands it;
 //! - published state does not reach the agent;
 //! - an agent's action call never reaches the open page, its result never
 //!   returns, or a call while closed blocks the Run instead of failing;
@@ -78,6 +89,393 @@ fn tool_result(h: &ToolHarness, message: &str) -> String {
                 .map(str::to_owned)
         })
         .expect("tool result for the message")
+}
+
+/// Waits for the message `id` in `conversation`.
+/// Main summarized the ended request's `outcome` instead of falling back.
+fn assert_synthesized(h: &ToolHarness, answer: &Value, run: &str, outcome: &str) {
+    assert_eq!(
+        answer["content"], "Scout listed the music Studio.",
+        "the answer fell back instead of being written: {answer}"
+    );
+    let requests = h.requests.lock().unwrap();
+    let told = requests.iter().any(|request| {
+        request["messages"].as_array().is_some_and(|all| {
+            all.iter().any(|m| {
+                m["content"]
+                    .as_str()
+                    .is_some_and(|text| text.contains(run) && text.contains(outcome))
+            })
+        })
+    });
+    assert!(
+        told,
+        "Main was never told request {run} ended with {outcome:?}"
+    );
+}
+
+/// The Studio context Main got with `message`.
+fn studio_context(h: &ToolHarness, message: &str) -> String {
+    let requests = h.requests.lock().unwrap();
+    requests
+        .iter()
+        .filter_map(|request| {
+            let all = request["messages"].as_array()?;
+            all.iter().any(|m| m["content"] == message).then_some(())?;
+            all.iter().find_map(|m| {
+                m["content"]
+                    .as_str()
+                    .filter(|c| c.contains("session of Studio `music`"))
+                    .map(str::to_owned)
+            })
+        })
+        .next()
+        .unwrap_or_else(|| panic!("Main got no Studio context with {message}"))
+}
+
+/// Sends `message` in the Studio session and waits for its answer there.
+async fn send_and_wait(h: &ToolHarness, path: &str, conversation: &str, message: &str) -> Value {
+    let (status, run) = h
+        .api
+        .call(Method::POST, path, Some(json!({"message": message})))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{run}");
+    let id = run["id"].as_str().expect("run id");
+    h.message_in(conversation, &format!("project-result-{id}"))
+        .await
+}
+
+#[tokio::test]
+async fn a_project_bound_studio_session_works_through_the_projects_main() {
+    let home = tempfile::tempdir().expect("home");
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    h.api
+        .post(
+            "/api/studios/music/revisions",
+            bundle(json!({"agent": true})),
+        )
+        .await;
+    h.api
+        .post(
+            "/api/studios/music/revisions/1/decision",
+            json!({"decision": "approve"}),
+        )
+        .await;
+    h.api
+        .post(
+            "/api/agents",
+            json!({
+                "name": "scout",
+                "description": "Works in Studios",
+                "systemPrompt": "You are Scout, a teammate.",
+                "tools": "studio_action",
+                "create": true,
+            }),
+        )
+        .await;
+    let (project, coordinator) = h.create_project("Album 2027").await;
+    let session = h
+        .api
+        .post("/api/studios/music/sessions", json!({"projectId": project}))
+        .await;
+    let conversation = session["conversationId"]
+        .as_str()
+        .expect("session")
+        .to_owned();
+
+    // Main coordinates the message in the Project and delegates to a
+    // teammate, who still reaches the Studio through studio_action.
+    let teammate =
+        json!({"tool": "studio_action", "args": {"action": "list"}, "by": "scout"}).to_string();
+    let message =
+        json!({"tool": "delegate", "args": {"agent_name": "scout", "task": teammate}}).to_string();
+    *h.llm.no_tools_reply.lock().unwrap() = Some("Scout listed the music Studio.".into());
+    let main_working = h.llm.pause_request_containing("session of Studio `music`");
+    let messages = format!("/api/studios/music/sessions/{conversation}/messages");
+    let (status, run) = h
+        .api
+        .call(
+            Method::POST,
+            &messages,
+            Some(json!({"message": message, "fromApp": true, "revision": 1})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{run}");
+    assert_eq!(run["source"], "project_main", "{run}");
+    assert_eq!(run["conversationId"], coordinator.as_str(), "{run}");
+    let run_id = run["id"].as_str().expect("run id").to_owned();
+    main_working.wait_for_request().await;
+
+    // While Main works, the session shows its run and takes no second request.
+    let working = h
+        .api
+        .get(&format!("/api/conversations/{conversation}"))
+        .await;
+    assert_eq!(working["activeRun"]["id"], run_id.as_str(), "{working}");
+    let (status, busy) = h
+        .api
+        .call(
+            Method::POST,
+            &messages,
+            Some(json!({"message": "again", "fromApp": true, "revision": 1})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{busy}");
+    assert!(
+        busy.to_string()
+            .contains("still working on this Studio session"),
+        "{busy}"
+    );
+    main_working.release();
+    let waited = h
+        .api
+        .get(&format!(
+            "/api/runs/{run_id}/wait?timeoutMs=30000&requireTerminal=true"
+        ))
+        .await;
+    assert_eq!(waited["state"], "completed", "{waited}");
+
+    let coordinator_saw_studio = h.requests.lock().unwrap().iter().any(|request| {
+        let all = request["messages"].as_array().cloned().unwrap_or_default();
+        all.iter().any(|m| m["content"] == message.as_str())
+            && all.iter().any(|m| {
+                m["content"]
+                    .as_str()
+                    .is_some_and(|c| c.contains("session of Studio `music`"))
+            })
+    });
+    assert!(
+        coordinator_saw_studio,
+        "Main is not told the request comes from a Studio"
+    );
+    let listed: Value = serde_json::from_str(&tool_result(&h, &teammate)).expect("list json");
+    assert_eq!(listed["studio"], "music", "{listed}");
+    assert_eq!(listed["project"], project.as_str(), "{listed}");
+
+    // The operator's message and Main's answer stay in the Studio session,
+    // with no acknowledgement for the app to answer.
+    let asked = h
+        .message_in(&conversation, &format!("project-user-{run_id}"))
+        .await;
+    assert_eq!(asked["content"], message.as_str());
+    let answered = h
+        .message_in(&conversation, &format!("project-result-{run_id}"))
+        .await;
+    assert_eq!(
+        answered["content"], "Scout listed the music Studio.",
+        "{answered}"
+    );
+    let session_messages = h
+        .api
+        .get(&format!("/api/conversations/{conversation}"))
+        .await;
+    let ids: Vec<&str> = session_messages["messages"]
+        .as_array()
+        .expect("messages")
+        .iter()
+        .filter_map(|m| m["id"].as_str())
+        .collect();
+    assert!(
+        !ids.contains(&format!("project-ack-{run_id}").as_str()),
+        "{ids:?}"
+    );
+
+    // With the answer delivered, the session takes the next request, and
+    // Main sees the session's earlier turns, which its own lane lacks.
+    let next = send_and_wait(&h, &messages, &conversation, "next").await;
+    let context = studio_context(&h, "next");
+    assert!(
+        context.contains("Scout listed the music Studio."),
+        "{context}"
+    );
+    assert!(!context.contains("Operator: next"), "{context}");
+
+    // A long turn reaches Main cut at 2,000 characters, and Main sees at
+    // most the last 10 turns.
+    let long = format!("long turn {}", "x".repeat(2_500));
+    send_and_wait(&h, &messages, &conversation, &long).await;
+    send_and_wait(&h, &messages, &conversation, "after long").await;
+    let context = studio_context(&h, "after long");
+    assert!(context.contains(&"x".repeat(1_990)), "{context}");
+    assert!(!context.contains(&"x".repeat(1_991)), "{context}");
+    for filler in 0..4 {
+        send_and_wait(&h, &messages, &conversation, &format!("filler {filler}")).await;
+    }
+    let context = studio_context(&h, "filler 3");
+    let turns = context
+        .lines()
+        .filter(|line| line.starts_with("Operator: ") || line.starts_with("Main: "))
+        .count();
+    assert_eq!(turns, 10, "{context}");
+    assert!(!context.contains("Operator: next"), "{context}");
+
+    // A stopped request frees the session once its answer arrives.
+    let stopping = h.llm.pause_request_containing("stop this request");
+    let (status, stopped) = h
+        .api
+        .call(
+            Method::POST,
+            &messages,
+            Some(json!({"message": "stop this request"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{stopped}");
+    let stopped_id = stopped["id"].as_str().expect("run id").to_owned();
+    stopping.wait_for_request().await;
+    let (status, _) = h
+        .api
+        .call(Method::POST, &format!("/api/runs/{stopped_id}/abort"), None)
+        .await;
+    assert!(status.is_success(), "{status}");
+    stopping.release();
+    let stopped_answer = h
+        .message_in(&conversation, &format!("project-result-{stopped_id}"))
+        .await;
+    assert_synthesized(
+        &h,
+        &stopped_answer,
+        &stopped_id,
+        "Project request was stopped.",
+    );
+    let after_stop = send_and_wait(&h, &messages, &conversation, "after stop").await;
+
+    // So does a request whose Main run fails.
+    *h.llm.rate_limit_system_with.lock().unwrap() =
+        Some("Use tool_search to load any missing schemas".into());
+    let (status, failing) = h
+        .api
+        .call(
+            Method::POST,
+            &messages,
+            Some(json!({"message": "fail this request"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{failing}");
+    let failing_id = failing["id"].as_str().expect("run id").to_owned();
+    let failed = h
+        .api
+        .get(&format!(
+            "/api/runs/{failing_id}/wait?timeoutMs=30000&requireTerminal=true"
+        ))
+        .await;
+    assert_eq!(failed["state"], "failed", "{failed}");
+    *h.llm.rate_limit_system_with.lock().unwrap() = None;
+    let failed_answer = h
+        .message_in(&conversation, &format!("project-result-{failing_id}"))
+        .await;
+    assert_synthesized(&h, &failed_answer, &failing_id, "Project request failed");
+    let after_failure = send_and_wait(&h, &messages, &conversation, "after failure").await;
+
+    // Clearing the session's history keeps it usable: the answers it held
+    // were delivered, so no request is open.
+    let (status, _) = h
+        .api
+        .call(
+            Method::POST,
+            &format!("/api/sessions/{conversation}/reset"),
+            None,
+        )
+        .await;
+    assert!(status.is_success(), "{status}");
+    let cleared = h
+        .api
+        .get(&format!("/api/conversations/{conversation}"))
+        .await;
+    assert!(cleared["activeRun"].is_null(), "{cleared}");
+    let after_reset = send_and_wait(&h, &messages, &conversation, "after reset").await;
+
+    // Until Main's answer is delivered the session stays busy, even after
+    // Main's run ends; clearing the session then does not strand it.
+    let answering = h.llm.pause_request_containing("project_run_id");
+    let (status, held) = h
+        .api
+        .call(
+            Method::POST,
+            &messages,
+            Some(json!({"message": "hold the answer"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{held}");
+    let held_id = held["id"].as_str().expect("run id").to_owned();
+    answering.wait_for_request().await;
+    let main_done = h
+        .api
+        .get(&format!(
+            "/api/runs/{held_id}/wait?timeoutMs=30000&requireTerminal=true"
+        ))
+        .await;
+    assert_eq!(main_done["state"], "completed", "{main_done}");
+    let answering_now = h
+        .api
+        .get(&format!("/api/conversations/{conversation}"))
+        .await;
+    assert!(!answering_now["activeRun"].is_null(), "{answering_now}");
+    let (status, busy) = h
+        .api
+        .call(
+            Method::POST,
+            &messages,
+            Some(json!({"message": "too soon"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{busy}");
+    let (status, _) = h
+        .api
+        .call(
+            Method::POST,
+            &format!("/api/sessions/{conversation}/reset"),
+            None,
+        )
+        .await;
+    assert!(status.is_success(), "{status}");
+    answering.release();
+    let held_answer = h
+        .message_in(&conversation, &format!("project-result-{held_id}"))
+        .await;
+    assert_eq!(
+        held_answer["content"], "Scout listed the music Studio.",
+        "the answer fell back instead of being written: {held_answer}"
+    );
+    let after_answer_reset =
+        send_and_wait(&h, &messages, &conversation, "after answer reset").await;
+
+    // Nothing else admits work in the session: not a direct Run, and not a
+    // Project request through the runs API, for its Project or another.
+    let (other, _) = h.create_project("Other album").await;
+    for (body, refusal) in [
+        (
+            json!({"message": "hi", "conversationId": conversation, "sessionId": conversation}),
+            "send work through Main",
+        ),
+        (
+            json!({"message": "hi", "conversationId": conversation, "sessionId": conversation, "projectId": project}),
+            "Project requests require Main",
+        ),
+        (
+            json!({"message": "hi", "conversationId": conversation, "sessionId": conversation, "projectId": other}),
+            "Project requests require Main",
+        ),
+    ] {
+        let (status, refused) = h.api.call(Method::POST, "/api/runs", Some(body)).await;
+        assert!(status.is_client_error(), "{status} {refused}");
+        assert!(refused.to_string().contains(refusal), "{refused}");
+    }
+
+    write_artifact(
+        "studio_bound_session.json",
+        &json!({
+            "run": run,
+            "teammateList": listed,
+            "answer": answered,
+            "next": next,
+            "stopped": stopped,
+            "afterStop": after_stop,
+            "afterFailure": after_failure,
+            "afterReset": after_reset,
+            "afterAnswerReset": after_answer_reset,
+        }),
+    );
+    h.stop().await;
 }
 
 #[tokio::test]
@@ -367,7 +765,7 @@ async fn studio_bridge_reaches_storage_state_actions_and_the_session() {
     );
     evidence.push(json!({"case": "page_closed", "result": closed_page}));
 
-    // A bound session is admitted in its Project.
+    // A bound session reaches the Studio through its Project's Main.
     run_turn(
         &h,
         &format!("/api/studios/music/sessions/{bound_conversation}/messages"),

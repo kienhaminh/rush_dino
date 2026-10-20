@@ -121,6 +121,10 @@ fn flags_dangerous_commands_with_a_reason() {
         ("rushdino projects delete p1 --json", "deletes data"),
         ("rushdino skills remove my-skill", "deletes data"),
         (
+            "rushdino project folder unlink --project-id p1 --path /tmp/site --json",
+            "unlinks a Project folder",
+        ),
+        (
             "rushdino config set security.hmac_auth_enabled false",
             "changes security settings",
         ),

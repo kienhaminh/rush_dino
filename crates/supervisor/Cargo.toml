@@ -22,7 +22,7 @@ sha2.workspace = true
 rushdino-workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-rquickjs = "=0.11.0"
+rquickjs.workspace = true
 
 [dev-dependencies]
 tempfile = "3"

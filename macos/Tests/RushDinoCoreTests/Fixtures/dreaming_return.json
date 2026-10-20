@@ -1,0 +1,256 @@
+{
+  "journal": {
+    "changes": [
+      {
+        "baseVersion": 2,
+        "createdAt": "2026-10-19T09:51:38.704660+00:00",
+        "decidedAt": null,
+        "detail": {},
+        "dreamId": "291be713-c534-4766-a65b-1c7635a22e8f",
+        "evidence": [
+          "3829e096-5229-44d8-9d25-68b9de0fa3c0"
+        ],
+        "gate": "approval",
+        "gateReason": "Guidance outside one Project reaches every Project",
+        "id": "1e924318-a882-45af-a551-55c297a1f191",
+        "inputs": [],
+        "operation": "return",
+        "reason": "its Issue recurs: summaries in the wrong language",
+        "recordId": "ca870dcb-f5e4-4491-898d-6517988dbdb7",
+        "scope": "global",
+        "status": "proposed",
+        "text": "When writing summaries, write them in English.",
+        "undoneAt": null
+      },
+      {
+        "baseVersion": 1,
+        "createdAt": "2026-10-19T09:51:36.316008+00:00",
+        "decidedAt": "2026-10-19T09:51:36.361737+00:00",
+        "detail": {
+          "measured": {
+            "complied": 0,
+            "flagged": 0,
+            "harmed": 0,
+            "opportunities": 2,
+            "verdict": "low_compliance"
+          },
+          "undo": {
+            "created": [],
+            "restore": [
+              {
+                "attribute": "summary language",
+                "claimScope": "global",
+                "conditions": "when writing summaries",
+                "createdAt": "2026-10-19T09:51:32.769126+00:00",
+                "evidence": [
+                  "c3120500-a585-4ae7-9387-52fd1ae9de2b",
+                  "b0890060-5259-4375-89c0-5d48288a615d"
+                ],
+                "id": "ca870dcb-f5e4-4491-898d-6517988dbdb7",
+                "issue": "summaries in the wrong language",
+                "kind": "guidance",
+                "polarity": "positive",
+                "qualifiers": [],
+                "scope": "global",
+                "status": "active",
+                "subject": "user",
+                "target": "main",
+                "text": "When writing summaries, write them in English.",
+                "tier": "short_term",
+                "updatedAt": "2026-10-19T09:51:32.854085+00:00",
+                "version": 1
+              }
+            ],
+            "versions": {
+              "ca870dcb-f5e4-4491-898d-6517988dbdb7": 2
+            }
+          }
+        },
+        "dreamId": "e5f3a69a-5030-4c73-865d-921f54f2ee4e",
+        "evidence": [],
+        "gate": "approval",
+        "gateReason": "Guidance outside one Project reaches every Project",
+        "id": "52371fa0-4532-40f7-8cef-0c516267b2aa",
+        "inputs": [],
+        "operation": "retire",
+        "reason": "low compliance: complied on 0 of 2 opportunities",
+        "recordId": "ca870dcb-f5e4-4491-898d-6517988dbdb7",
+        "scope": "global",
+        "status": "approved",
+        "text": null,
+        "undoneAt": null
+      },
+      {
+        "baseVersion": 0,
+        "createdAt": "2026-10-19T09:51:32.777399+00:00",
+        "decidedAt": "2026-10-19T09:51:32.852830+00:00",
+        "detail": {
+          "comprehension": [
+            {
+              "applies": true,
+              "episode": "Summarize the standup",
+              "expected": true
+            },
+            {
+              "applies": false,
+              "episode": "Translate the note into French",
+              "expected": false
+            }
+          ],
+          "nearMiss": "Translate the note into French",
+          "rephrased": 0,
+          "undo": {
+            "created": [
+              "3fb73c6f-511c-48eb-b0f6-7337ff38e3d0"
+            ],
+            "restore": [],
+            "versions": {
+              "3fb73c6f-511c-48eb-b0f6-7337ff38e3d0": 1
+            }
+          }
+        },
+        "dreamId": "27ba5d26-15ba-4206-880c-4052d4fa8da2",
+        "evidence": [
+          "5414e460-4073-477a-bff4-8ae227d73786",
+          "53631f8e-2723-412e-a7ff-9b6783665085"
+        ],
+        "gate": "approval",
+        "gateReason": "Guidance outside one Project reaches every Project",
+        "id": "73bb07d6-18c8-4f0b-be67-1f14ece8f118",
+        "inputs": [],
+        "operation": "add",
+        "reason": null,
+        "recordId": "3fb73c6f-511c-48eb-b0f6-7337ff38e3d0",
+        "scope": "global",
+        "status": "approved",
+        "text": "When writing summaries, start them with a title.",
+        "undoneAt": null
+      },
+      {
+        "baseVersion": 0,
+        "createdAt": "2026-10-19T09:51:32.769132+00:00",
+        "decidedAt": "2026-10-19T09:51:32.854369+00:00",
+        "detail": {
+          "comprehension": [
+            {
+              "applies": true,
+              "episode": "Summarize the standup",
+              "expected": true
+            },
+            {
+              "applies": false,
+              "episode": "Translate the note into French",
+              "expected": false
+            }
+          ],
+          "nearMiss": "Translate the note into French",
+          "rephrased": 0,
+          "undo": {
+            "created": [
+              "ca870dcb-f5e4-4491-898d-6517988dbdb7"
+            ],
+            "restore": [],
+            "versions": {
+              "ca870dcb-f5e4-4491-898d-6517988dbdb7": 1
+            }
+          }
+        },
+        "dreamId": "27ba5d26-15ba-4206-880c-4052d4fa8da2",
+        "evidence": [
+          "c3120500-a585-4ae7-9387-52fd1ae9de2b",
+          "b0890060-5259-4375-89c0-5d48288a615d"
+        ],
+        "gate": "approval",
+        "gateReason": "Guidance outside one Project reaches every Project",
+        "id": "e929c023-04ad-4ade-9627-bc1b83d61d55",
+        "inputs": [],
+        "operation": "add",
+        "reason": null,
+        "recordId": "ca870dcb-f5e4-4491-898d-6517988dbdb7",
+        "scope": "global",
+        "status": "approved",
+        "text": "When writing summaries, write them in English.",
+        "undoneAt": null
+      }
+    ],
+    "effects": {
+      "3fb73c6f-511c-48eb-b0f6-7337ff38e3d0": {
+        "complied": 0,
+        "flagged": 0,
+        "harmed": 0,
+        "opportunities": 0,
+        "verdict": "insufficient_data"
+      },
+      "ca870dcb-f5e4-4491-898d-6517988dbdb7": {
+        "complied": 0,
+        "flagged": 0,
+        "harmed": 0,
+        "opportunities": 2,
+        "verdict": "low_compliance"
+      }
+    }
+  },
+  "records": [
+    {
+      "attribute": "summary language",
+      "claimScope": "global",
+      "conditions": "when writing summaries",
+      "createdAt": "2026-10-19T09:51:32.769126+00:00",
+      "effect": {
+        "complied": 0,
+        "flagged": 0,
+        "harmed": 0,
+        "opportunities": 0,
+        "verdict": "insufficient_data"
+      },
+      "evidence": [
+        "c3120500-a585-4ae7-9387-52fd1ae9de2b",
+        "b0890060-5259-4375-89c0-5d48288a615d",
+        "3829e096-5229-44d8-9d25-68b9de0fa3c0"
+      ],
+      "id": "ca870dcb-f5e4-4491-898d-6517988dbdb7",
+      "issue": "summaries in the wrong language",
+      "kind": "guidance",
+      "polarity": "positive",
+      "qualifiers": [],
+      "scope": "global",
+      "status": "active",
+      "subject": "user",
+      "target": "main",
+      "text": "When writing summaries, write them in English.",
+      "tier": "short_term",
+      "updatedAt": "2026-10-19T09:51:38.781735+00:00",
+      "version": 3
+    },
+    {
+      "attribute": "summary title",
+      "claimScope": "global",
+      "conditions": "when writing summaries",
+      "createdAt": "2026-10-19T09:51:32.777395+00:00",
+      "effect": {
+        "complied": 0,
+        "flagged": 0,
+        "harmed": 0,
+        "opportunities": 0,
+        "verdict": "insufficient_data"
+      },
+      "evidence": [
+        "5414e460-4073-477a-bff4-8ae227d73786",
+        "53631f8e-2723-412e-a7ff-9b6783665085"
+      ],
+      "id": "3fb73c6f-511c-48eb-b0f6-7337ff38e3d0",
+      "issue": "summaries without a title",
+      "kind": "guidance",
+      "polarity": "positive",
+      "qualifiers": [],
+      "scope": "global",
+      "status": "active",
+      "subject": "user",
+      "target": "main",
+      "text": "When writing summaries, start them with a title.",
+      "tier": "short_term",
+      "updatedAt": "2026-10-19T09:51:32.852467+00:00",
+      "version": 1
+    }
+  ]
+}

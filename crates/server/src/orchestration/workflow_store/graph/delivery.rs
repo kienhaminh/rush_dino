@@ -7,10 +7,39 @@ const WORKFLOW_LABEL_LIMIT: usize = 60;
 const VERIFIER_SUMMARY_LIMIT: usize = 600;
 const VERIFIER_CRITERION_LIMIT: usize = 180;
 const VERIFIER_CRITERIA_LIMIT: usize = 8;
+pub(super) const RESULT_LIMIT: usize = 3_000;
+
+/// Dino's chat report for a completed Workflow, keyed by its transcript message ID.
+pub(crate) enum WorkflowReport {
+    Writing,
+    Written(String),
+    Unavailable,
+}
+
+/// A completed Workflow waiting for Dino to report it back to the user.
+pub(crate) struct ReportRequest {
+    pub key: String,
+    pub objective: String,
+    /// The plain result and review, which is posted if no report is written.
+    pub draft: String,
+    pub user_text: Option<String>,
+}
 
 impl WorkflowStore {
     /// Persist each meaningful lifecycle event once in its source transcript.
+    #[cfg(test)]
     pub(crate) async fn graph_publish(&self) -> Result<Vec<Value>, StoreError> {
+        Ok(self.graph_publish_with(None).await?.0)
+    }
+
+    /// Like `graph_publish`, but with `reports` a completed Workflow is posted
+    /// only once Dino's report is written or unavailable; until then it is
+    /// returned as a request.
+    pub(crate) async fn graph_publish_with(
+        &self,
+        reports: Option<&std::collections::HashMap<String, WorkflowReport>>,
+    ) -> Result<(Vec<Value>, Vec<ReportRequest>), StoreError> {
+        let mut requests = Vec::new();
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let rows=sqlx::query("SELECT e.work_id,e.cursor,e.payload_json,e.created_at AS event_created_at,w.conversation_id,g.revision_id,g.graph_json,json_extract(g.graph_json,'$.objective') AS objective FROM work_events e JOIN works w ON w.work_id=e.work_id JOIN conversations c ON c.id=w.conversation_id JOIN workflow_revisions g ON g.revision_id=json_extract(e.payload_json,'$.revisionId') WHERE w.reason <> 'deleted' AND e.event_type='workflow_state' AND json_extract(e.payload_json,'$.state') IN ('completed','failed','cancelled','unknown','waiting_for_input') AND NOT EXISTS (SELECT 1 FROM workflow_result_messages d WHERE d.work_id=e.work_id AND d.event_cursor=e.cursor) ORDER BY e.created_at,e.cursor LIMIT 100").fetch_all(&mut *tx).await?;
         let mut frames = Vec::new();
@@ -37,15 +66,44 @@ impl WorkflowStore {
             let at = now_rfc3339_millis();
             let content = match state {
                 "completed" => {
-                    let mut content = format!("{link}\n\nThis workflow completed successfully.");
+                    let mut content = String::new();
                     let event_created_at: String = row.get("event_created_at");
+                    let graph_json: String = row.get("graph_json");
+                    if let Some(result) =
+                        final_result(&mut tx, &work, &revision, &graph_json, &event_created_at)
+                            .await?
+                    {
+                        content.push_str("\n\nResult:\n\n");
+                        content.push_str(&result);
+                    }
                     if let Some(summary) =
                         verifier_summary(&mut tx, &work, &revision, &event_created_at).await?
                     {
                         content.push_str("\n\nReview summary: ");
                         content.push_str(&summary);
                     }
-                    content
+                    let plain = format!("{link}\n\nThis workflow completed successfully.{content}");
+                    match reports.map(|reports| reports.get(&message)) {
+                        None | Some(Some(WorkflowReport::Unavailable)) => plain,
+                        // A report reads as an ordinary chat message, without the link card.
+                        Some(Some(WorkflowReport::Written(report))) => report.clone(),
+                        Some(Some(WorkflowReport::Writing)) => continue,
+                        Some(None) => {
+                            let user_text: Option<String> = sqlx::query_scalar("SELECT content FROM messages WHERE conversation_id=? AND role='user' ORDER BY created_at DESC LIMIT 1")
+                                .bind(&conversation)
+                                .fetch_optional(&mut *tx)
+                                .await?;
+                            requests.push(ReportRequest {
+                                key: message,
+                                objective: row
+                                    .get::<Option<String>, _>("objective")
+                                    .unwrap_or_default(),
+                                draft: content.trim_start().to_owned(),
+                                user_text,
+                            });
+                            continue;
+                        }
+                    }
                 }
                 "failed" => {
                     let graph_json: String = row.get("graph_json");
@@ -103,7 +161,7 @@ impl WorkflowStore {
             frames.push(json!({"type":"assistant_message","message_id":message,"run_id":message,"conversation_id":conversation,"content":content,"workflow_id":work}));
         }
         tx.commit().await?;
-        Ok(frames)
+        Ok((frames, requests))
     }
 }
 
@@ -191,6 +249,106 @@ async fn failed_verification_report(
         summary: safe_bounded_text(summary, VERIFIER_SUMMARY_LIMIT),
         unmet_criteria,
     }))
+}
+
+/// What the Workflow produced: the latest successful output of each node no
+/// other node consumes, so the chat carries the answer and not only a link.
+async fn final_result(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    work: &str,
+    revision: &str,
+    graph_json: &str,
+    event_created_at: &str,
+) -> Result<Option<String>, StoreError> {
+    let Ok(graph) = serde_json::from_str::<Value>(graph_json) else {
+        return Ok(None);
+    };
+    let nodes = graph["nodes"].as_array().cloned().unwrap_or_default();
+    let consumed: std::collections::HashSet<&str> = nodes
+        .iter()
+        .flat_map(|node| node["dependsOn"].as_array().into_iter().flatten())
+        .chain(
+            graph["edges"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|edge| &edge["from"]),
+        )
+        .filter_map(Value::as_str)
+        .collect();
+    let sinks: Vec<&str> = nodes
+        .iter()
+        .filter_map(|node| node["id"].as_str())
+        .filter(|id| !consumed.contains(id))
+        .collect();
+    let mut parts = Vec::new();
+    for sink in &sinks {
+        let output: Option<String> = sqlx::query_scalar(
+            "SELECT output FROM workflow_attempts WHERE work_id=? AND revision_id=? AND node_id=? AND status='succeeded' AND completed_at<=? ORDER BY ordinal DESC LIMIT 1",
+        )
+        .bind(work)
+        .bind(revision)
+        .bind(sink)
+        .bind(event_created_at)
+        .fetch_optional(&mut **tx)
+        .await?
+        .flatten();
+        let Some(text) = output.as_deref().map(result_text) else {
+            continue;
+        };
+        if text.trim().is_empty() {
+            continue;
+        }
+        parts.push(if sinks.len() > 1 {
+            format!("{}:\n{text}", safe_bounded_text(sink, WORKFLOW_LABEL_LIMIT))
+        } else {
+            text
+        });
+    }
+    Ok((!parts.is_empty()).then(|| bounded_result(&parts.join("\n\n"))))
+}
+
+/// A node output as readable text: prose fields of a JSON object, or the text itself.
+pub(super) fn result_text(output: &str) -> String {
+    match serde_json::from_str::<Value>(output) {
+        Ok(Value::Object(fields)) if fields.len() == 1 => {
+            fields.values().next().map(value_text).unwrap_or_default()
+        }
+        Ok(Value::Object(fields)) => fields
+            .iter()
+            .map(|(name, value)| match value {
+                Value::Array(_) => format!("{name}:\n{}", value_text(value)),
+                _ => format!("{name}: {}", value_text(value)),
+            })
+            .collect::<Vec<_>>()
+            .join("\n\n"),
+        Ok(value @ (Value::String(_) | Value::Array(_))) => value_text(&value),
+        _ => output.trim().to_owned(),
+    }
+}
+
+/// Strings and lists of strings read as prose; anything else stays JSON.
+fn value_text(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Array(items) if items.iter().all(Value::is_string) => items
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join("\n"),
+        other => other.to_string(),
+    }
+}
+
+pub(super) fn bounded_result(text: &str) -> String {
+    if text.chars().count() <= RESULT_LIMIT {
+        return text.to_owned();
+    }
+    let cut: String = text.chars().take(RESULT_LIMIT).collect();
+    format!(
+        "{}…\n\nOpen the workflow for the full result.",
+        cut.trim_end()
+    )
 }
 
 fn parse_summary(output: &str) -> Option<String> {

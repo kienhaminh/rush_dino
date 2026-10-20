@@ -7,6 +7,43 @@ use rushdino_common::{AppError, Result};
 use rushdino_security::workspace_fs::{EntryKind, WorkspaceRoot};
 use sqlx::SqlitePool;
 
+/// The prompt a Project Main session's next turn freezes: Main's prompt over Project Main's
+/// `tools`, with `project`'s context and its own Guidance.
+pub(crate) async fn main_snapshot(
+    config: &crate::engine::AgentConfig,
+    memory: &crate::memory::MemoryManager,
+    skill_manager: &crate::skill_manager::SkillManager,
+    tools: &crate::tool_registry::SessionToolContext,
+    agents: Vec<crate::agent_manager::AgentTemplate>,
+    pool: &SqlitePool,
+    project: &str,
+) -> Result<crate::epoch::EpochSnapshot> {
+    let mut snapshot = crate::epoch::prompt_snapshot(
+        config,
+        memory,
+        skill_manager,
+        tools,
+        agents,
+        crate::epoch::PromptVariant::Operator,
+    )
+    .await;
+    fill_layers(pool, memory.root(), project, &mut snapshot.layers).await?;
+    Ok(snapshot)
+}
+
+/// Fills the Project layers of a Project prompt: its context and its own Guidance, which
+/// replaces Main's.
+pub(crate) async fn fill_layers(
+    pool: &SqlitePool,
+    home: &Path,
+    project: &str,
+    layers: &mut crate::system_prompt::PromptLayers,
+) -> Result<()> {
+    layers.project_context = snapshot(pool, home, project).await?;
+    layers.guidance = crate::dreaming::records::project_guidance_section(pool, project).await;
+    Ok(())
+}
+
 pub(crate) async fn snapshot(pool: &SqlitePool, home: &Path, project: &str) -> Result<String> {
     let linked: Vec<String> = sqlx::query_scalar(
         "SELECT path FROM project_folders WHERE project_id = ? ORDER BY created_at",

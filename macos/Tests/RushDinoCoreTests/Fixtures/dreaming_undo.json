@@ -1,0 +1,239 @@
+{
+  "afterUndo": {
+    "attribute": "editor",
+    "claimScope": "project:alpha",
+    "conditions": "",
+    "createdAt": "2026-10-19T06:05:37.759196+00:00",
+    "evidence": [
+      "200351f9-137e-470f-8ffe-490810811584"
+    ],
+    "id": "ec13edbb-95c2-4727-9a6b-2b2da05d7d28",
+    "kind": "memory",
+    "polarity": "positive",
+    "qualifiers": [
+      "Neovim"
+    ],
+    "scope": "global",
+    "status": "active",
+    "subject": "user",
+    "target": null,
+    "text": "The user's editor is Neovim.",
+    "tier": "short_term",
+    "updatedAt": "2026-10-19T06:05:39.091468+00:00",
+    "version": 3
+  },
+  "before": {
+    "attribute": "editor",
+    "claimScope": "project:alpha",
+    "conditions": "",
+    "createdAt": "2026-10-19T06:05:37.759196+00:00",
+    "evidence": [
+      "200351f9-137e-470f-8ffe-490810811584"
+    ],
+    "id": "ec13edbb-95c2-4727-9a6b-2b2da05d7d28",
+    "kind": "memory",
+    "polarity": "positive",
+    "qualifiers": [
+      "Neovim"
+    ],
+    "scope": "global",
+    "status": "active",
+    "subject": "user",
+    "target": null,
+    "text": "The user's editor is Neovim.",
+    "tier": "short_term",
+    "updatedAt": "2026-10-19T06:05:37.759614+00:00",
+    "version": 1
+  },
+  "journal": {
+    "changes": [
+      {
+        "baseVersion": 3,
+        "createdAt": "2026-10-19T06:05:41.490719+00:00",
+        "decidedAt": "2026-10-19T06:05:41.491158+00:00",
+        "detail": {
+          "undo": {
+            "created": [],
+            "restore": [
+              {
+                "attribute": "editor",
+                "claimScope": "project:alpha",
+                "conditions": "",
+                "createdAt": "2026-10-19T06:05:37.759196+00:00",
+                "evidence": [
+                  "200351f9-137e-470f-8ffe-490810811584"
+                ],
+                "id": "ec13edbb-95c2-4727-9a6b-2b2da05d7d28",
+                "kind": "memory",
+                "polarity": "positive",
+                "qualifiers": [
+                  "Neovim"
+                ],
+                "scope": "global",
+                "status": "active",
+                "subject": "user",
+                "target": null,
+                "text": "The user's editor is Neovim.",
+                "tier": "short_term",
+                "updatedAt": "2026-10-19T06:05:39.091468+00:00",
+                "version": 3
+              }
+            ],
+            "versions": {
+              "ec13edbb-95c2-4727-9a6b-2b2da05d7d28": 4
+            }
+          }
+        },
+        "dreamId": "0c697524-e3e9-4614-9954-7cb46edce265",
+        "evidence": [
+          "449c2711-fba5-49ab-b1dc-44fbbf7600a2"
+        ],
+        "gate": "auto",
+        "gateReason": null,
+        "id": "578b74a0-e99e-4b6a-8db2-769eb104771d",
+        "inputs": [],
+        "operation": "rephrase",
+        "reason": null,
+        "recordId": "ec13edbb-95c2-4727-9a6b-2b2da05d7d28",
+        "scope": "global",
+        "status": "applied",
+        "text": "The user's editor is Neovim with the LazyVim config.",
+        "undoneAt": null
+      },
+      {
+        "baseVersion": null,
+        "createdAt": "2026-10-19T06:05:40.222545+00:00",
+        "decidedAt": null,
+        "detail": {
+          "blockedBy": "2f9e6c6e-a972-4957-9d9b-4a8a64858d40",
+          "proposed": "rephrase"
+        },
+        "dreamId": "59ba6efe-4a2d-4050-bd29-34ef19ce590f",
+        "evidence": [
+          "0c69e209-43e9-4571-b59f-c0e4980ffcf4"
+        ],
+        "gate": null,
+        "gateReason": null,
+        "id": "32ffef2b-6024-412e-a2db-1269aa5f1af1",
+        "inputs": [],
+        "operation": "rephrase",
+        "reason": "this claim was turned down; it waits for support from two distinct runs since (now 1) or the user stating it",
+        "recordId": "ec13edbb-95c2-4727-9a6b-2b2da05d7d28",
+        "scope": "global",
+        "status": "dropped",
+        "text": "The user's editor is Neovim with the LazyVim config.",
+        "undoneAt": null
+      },
+      {
+        "baseVersion": 1,
+        "createdAt": "2026-10-19T06:05:38.990159+00:00",
+        "decidedAt": "2026-10-19T06:05:38.990548+00:00",
+        "detail": {
+          "undo": {
+            "created": [],
+            "restore": [
+              {
+                "attribute": "editor",
+                "claimScope": "project:alpha",
+                "conditions": "",
+                "createdAt": "2026-10-19T06:05:37.759196+00:00",
+                "evidence": [
+                  "200351f9-137e-470f-8ffe-490810811584"
+                ],
+                "id": "ec13edbb-95c2-4727-9a6b-2b2da05d7d28",
+                "kind": "memory",
+                "polarity": "positive",
+                "qualifiers": [
+                  "Neovim"
+                ],
+                "scope": "global",
+                "status": "active",
+                "subject": "user",
+                "target": null,
+                "text": "The user's editor is Neovim.",
+                "tier": "short_term",
+                "updatedAt": "2026-10-19T06:05:37.759614+00:00",
+                "version": 1
+              }
+            ],
+            "versions": {
+              "ec13edbb-95c2-4727-9a6b-2b2da05d7d28": 2
+            }
+          }
+        },
+        "dreamId": "9aeaf127-b19e-4df0-9c64-7cc0fd88747d",
+        "evidence": [
+          "9fabf9d6-dd42-4cbf-8e47-a1e2763b72ea"
+        ],
+        "gate": "auto",
+        "gateReason": null,
+        "id": "2f9e6c6e-a972-4957-9d9b-4a8a64858d40",
+        "inputs": [],
+        "operation": "rephrase",
+        "reason": "wrong",
+        "recordId": "ec13edbb-95c2-4727-9a6b-2b2da05d7d28",
+        "scope": "global",
+        "status": "undone",
+        "text": "The user's editor is Neovim with the LazyVim config.",
+        "undoneAt": "2026-10-19T06:05:39.091579+00:00"
+      },
+      {
+        "baseVersion": 0,
+        "createdAt": "2026-10-19T06:05:37.759199+00:00",
+        "decidedAt": "2026-10-19T06:05:37.759805+00:00",
+        "detail": {
+          "undo": {
+            "created": [
+              "ec13edbb-95c2-4727-9a6b-2b2da05d7d28"
+            ],
+            "restore": [],
+            "versions": {
+              "ec13edbb-95c2-4727-9a6b-2b2da05d7d28": 1
+            }
+          }
+        },
+        "dreamId": "243da562-fddc-45fd-85c5-e800b8c0b42a",
+        "evidence": [
+          "200351f9-137e-470f-8ffe-490810811584"
+        ],
+        "gate": "auto",
+        "gateReason": null,
+        "id": "e46f745c-c5e6-4b9a-b552-5dad4244b71e",
+        "inputs": [],
+        "operation": "add",
+        "reason": null,
+        "recordId": "ec13edbb-95c2-4727-9a6b-2b2da05d7d28",
+        "scope": "global",
+        "status": "applied",
+        "text": "The user's editor is Neovim.",
+        "undoneAt": null
+      }
+    ]
+  },
+  "records": [
+    {
+      "attribute": "editor",
+      "claimScope": "project:alpha",
+      "conditions": "",
+      "createdAt": "2026-10-19T06:05:37.759196+00:00",
+      "evidence": [
+        "200351f9-137e-470f-8ffe-490810811584",
+        "449c2711-fba5-49ab-b1dc-44fbbf7600a2"
+      ],
+      "id": "ec13edbb-95c2-4727-9a6b-2b2da05d7d28",
+      "kind": "memory",
+      "polarity": "positive",
+      "qualifiers": [
+        "Neovim"
+      ],
+      "scope": "global",
+      "status": "active",
+      "subject": "user",
+      "target": null,
+      "text": "The user's editor is Neovim with the LazyVim config.",
+      "tier": "short_term",
+      "updatedAt": "2026-10-19T06:05:41.491051+00:00",
+      "version": 4
+    }
+  ]
+}

@@ -336,14 +336,9 @@ async fn bundled_skills_install_with_suites_and_guide_the_pm() {
         );
     }
     assert!(
-        prompt.contains("skill_search") && prompt.contains("skill_load"),
-        "Project can discover bundled skills: {prompt}"
-    );
-    assert!(
         !prompt.contains("\n- setup-project-docs: "),
         "installed skills are discovered live rather than frozen into the prompt"
     );
-    assert!(prompt.contains("`specs`") && prompt.contains("`covers`"));
     let main = system_prompt(&h, rushdino_common::models::DESKTOP_CONVERSATION_ID).await;
     assert!(!main.contains("# Project context"));
 

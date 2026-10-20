@@ -1,174 +1,85 @@
 //! A Workflow paused by the kill switch keeps its wall time.
-//! The test backdates the paused Workflow's pause and deadline so that the original
-//! deadline has passed with one hour of wall time left at pause, waits until the
-//! deadline sweep fails a queued control Workflow, and checks the paused Workflow is
-//! untouched. Resume must push the deadline to resume time plus that hour, and a
-//! Workflow still executing past its deadline must fail with `deadline_expired`.
+//! Looping blocker scripts hold every dispatcher slot, so the schema 4 Workflow
+//! started after them is executing with no attempt in flight when the switch
+//! engages. The test backdates the paused Workflow's pause and deadline so that
+//! the original deadline has passed with one hour of wall time left at pause,
+//! waits until the deadline sweep fails a queued control Workflow, and checks the
+//! paused Workflow is untouched. Resume must push the deadline to resume time
+//! plus that hour, and a Workflow still executing past its deadline must fail
+//! with `deadline_expired`.
 //! Writes `$CARGO_TARGET_TMPDIR/pause_deadline_kill_switch.json`.
 //!
 //! Failure modes this guards:
 //! - the deadline sweep fails paused Workflows;
-//! - a node finishing while its Workflow is paused fails the Workflow on the old deadline;
 //! - Resume keeps the original deadline, so the Workflow fails right after it resumes;
 //! - Resume restarts the full wall time instead of the time left at pause;
 //! - an executing Workflow past its deadline is no longer failed.
-use crate::support;
-use crate::support::server::write_artifact;
-
-use std::{
-    path::Path,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
-    time::Duration,
+use crate::support::{
+    server::{wait_until, write_artifact},
+    tool_llm::ToolHarness,
+    two_part_workflow::{enable_scripts, slot_blocker_graph, workflow_graph, DISPATCH_SLOTS},
 };
 
-use axum::{extract::State, routing::post, Json, Router};
+use std::{path::Path, time::Duration};
+
 use chrono::{DateTime, Utc};
-use rushdino_common::{
-    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
-    AppConfig, CredentialsConfig,
-};
 use serde_json::{json, Value};
-use support::{
-    signed::{serve, Signed},
-    two_part_workflow::{text_of, verification, workflow_graph},
-};
 
-const MODEL: &str = "gpt-6-astra";
-const SECRET: &str = "pause-deadline-operator-secret";
 const LEFT_AT_PAUSE: i64 = 3_600;
 
-#[derive(Default)]
-struct Mock {
-    hang_node_a: AtomicBool,
-}
-
-fn chunk(delta: Value, finish: &str) -> Value {
-    json!({"id": "x", "object": "chat.completion.chunk",
-        "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]})
-}
-
-async fn completions(State(mock): State<Arc<Mock>>, Json(body): Json<Value>) -> String {
-    let messages = body["messages"].as_array().cloned().unwrap_or_default();
-    let system = messages.first().map(text_of).unwrap_or_default();
-    let last = messages.last().cloned().unwrap_or_default();
-    let last_user = messages
-        .iter()
-        .rev()
-        .find(|m| m["role"] == "user")
-        .map(text_of)
-        .unwrap_or_default();
-    let text = |content: &str| (chunk(json!({"content": content}), "stop"), 1_000, 100);
-    let (delta, prompt, completion) = if system.contains("isolated workflow node") {
-        if last_user.contains("Evaluate every success criterion") {
-            text(&verification(&last_user))
-        } else if last_user.contains("Write part A.") {
-            if mock.hang_node_a.load(Ordering::SeqCst) {
-                tokio::time::sleep(Duration::from_secs(600)).await;
-            }
-            (
-                chunk(json!({"content": "Part A: the opening."}), "stop"),
-                20_000,
-                10_000,
-            )
-        } else {
-            text("Part B: the closing.")
-        }
-    } else if last["role"] == "tool" {
-        text("Workflow drafted.")
-    } else if last_user.contains("draft workflow") {
-        let call = json!({"tool_calls": [{"index": 0, "id": format!("call_{}", uuid::Uuid::new_v4().simple()), "type": "function",
-            "function": {"name": "workflow", "arguments": json!({"action": "create", "graph": workflow_graph()}).to_string()}}]});
-        (chunk(call, "tool_calls"), 1_000, 100)
-    } else {
-        text("Still here.")
-    };
-    let usage = json!({"id": "x", "object": "chat.completion.chunk", "choices": [],
-        "usage": {"prompt_tokens": prompt, "completion_tokens": completion, "total_tokens": prompt + completion}});
-    format!("data: {delta}\n\ndata: {usage}\n\ndata: [DONE]\n\n")
-}
-
 struct Harness {
-    api: Signed,
-    db: sqlx::SqlitePool,
-    mock: Arc<Mock>,
+    h: ToolHarness,
+    project: String,
 }
 
 async fn start(home: &Path) -> Harness {
-    let mock = Arc::new(Mock::default());
-    let base = serve(
-        Router::new()
-            .route("/v1/chat/completions", post(completions))
-            .with_state(mock.clone()),
-    )
-    .await;
-    rushdino_common::init::ensure_rushdino_dir_at(home).expect("create home");
-    let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
-    config.profiles = vec![ProviderProfile {
-        id: "deadline-mock".to_owned(),
-        name: "deadline-mock".to_owned(),
-        provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::ApiKey,
-        default_model: MODEL.to_owned(),
-        base_url: Some(format!("{base}/v1")),
-    }];
-    config.security.hmac_auth_enabled = true;
-    let mut credentials = CredentialsConfig {
-        api_secret: Some(SECRET.to_owned()),
-        ..Default::default()
-    };
-    credentials.profiles.insert(
-        "deadline-mock".to_owned(),
-        ProfileSecrets {
-            api_key: Some("test-key".to_owned()),
-            access_token: None,
-            refresh_token: None,
-            token_expires_at: None,
-        },
-    );
-    let app = support::build_test_app(home, config, credentials).await;
-    let api = Signed::new(serve(app).await, SECRET);
-    let db = rushdino_common::db::init_pool(&home.join("data.db"))
-        .await
-        .expect("open db");
-    Harness { api, db, mock }
+    let h = ToolHarness::start(home, enable_scripts).await;
+    let (project, _) = h.create_project("Deadlines").await;
+    Harness { h, project }
 }
 
 impl Harness {
-    async fn draft(&self, title: &str) -> String {
-        let conversation = self
+    async fn create(&self, graph: Value) -> String {
+        let created = self
+            .h
             .api
-            .send(
-                reqwest::Method::POST,
-                "/api/conversations",
-                json!({ "source": "mobile", "title": title }),
+            .post(
+                "/api/workflows",
+                json!({"commandId": format!("create-{}", uuid::Uuid::new_v4()), "expectedVersion": 0, "projectId": self.project, "graph": graph}),
             )
-            .await["id"]
+            .await;
+        created["workflowId"]
             .as_str()
-            .expect("conversation id")
-            .to_owned();
-        self.api.turn(&conversation, "draft workflow").await;
-        let workflows = self.api.get("/api/workflows").await;
-        let items = workflows["items"].as_array().expect("workflows");
-        let workflow = items
-            .iter()
-            .find(|item| item["conversationId"] == conversation.as_str())
-            .unwrap_or_else(|| panic!("no workflow in {title}: {workflows}"));
-        workflow["workflowId"]
-            .as_str()
-            .expect("workflow id")
+            .unwrap_or_else(|| panic!("workflow id: {created}"))
             .to_owned()
     }
 
+    /// Starts the blockers and waits until they hold every dispatcher slot.
+    async fn fill_slots(&self) -> String {
+        let blocker = self.create(slot_blocker_graph()).await;
+        self.command(&blocker, "start").await;
+        wait_until("the blockers to hold every slot", || async {
+            let detail = self.workflow(&blocker).await;
+            let running = detail["attempts"].as_array().map_or(0, |attempts| {
+                attempts
+                    .iter()
+                    .filter(|attempt| attempt["status"] == "running")
+                    .count()
+            });
+            (running == DISPATCH_SLOTS).then_some(())
+        })
+        .await;
+        blocker
+    }
+
     async fn workflow(&self, workflow: &str) -> Value {
-        self.api.get(&format!("/api/workflows/{workflow}")).await
+        self.h.api.get(&format!("/api/workflows/{workflow}")).await
     }
 
     async fn command(&self, workflow: &str, action: &str) -> Value {
         let version = self.workflow(workflow).await["workflowVersion"].clone();
-        self.api
+        self.h
+            .api
             .send(
                 reqwest::Method::POST,
                 &format!("/api/workflows/{workflow}/commands"),
@@ -196,15 +107,6 @@ impl Harness {
         .await
     }
 
-    async fn wait_running_attempt(&self, workflow: &str) -> Value {
-        self.wait(workflow, "a running attempt", |p| {
-            p["attempts"]
-                .as_array()
-                .is_some_and(|a| a.iter().any(|a| a["status"] == "running"))
-        })
-        .await
-    }
-
     async fn set_times(
         &self,
         workflow: &str,
@@ -215,7 +117,7 @@ impl Harness {
             .bind(stamp(deadline))
             .bind(paused.map(stamp))
             .bind(workflow)
-            .execute(&self.db)
+            .execute(self.h.state.pool().as_ref())
             .await
             .expect("backdate workflow");
     }
@@ -262,12 +164,14 @@ async fn kill_switch_paused_plan_keeps_its_wall_time_until_release() {
     let home = tempfile::tempdir().expect("temp home");
     let h = start(home.path()).await;
 
-    let control = h.draft("control").await;
-    let workflow = h.draft("desktop").await;
-    h.mock.hang_node_a.store(true, Ordering::SeqCst);
+    let control = h.create(workflow_graph()).await;
+    let workflow = h.create(workflow_graph()).await;
+    let blocker = h.fill_slots().await;
     h.command(&workflow, "start").await;
-    h.wait_running_attempt(&workflow).await;
-    h.api
+    let queued = h.workflow(&workflow).await;
+    assert_eq!(queued["state"], "executing", "{queued}");
+    assert_eq!(queued["attempts"], json!([]), "{queued}");
+    h.h.api
         .send(
             reqwest::Method::POST,
             "/api/system/kill-switch",
@@ -278,15 +182,17 @@ async fn kill_switch_paused_plan_keeps_its_wall_time_until_release() {
         .wait_state(&workflow, "waiting_for_input", "kill_switch")
         .await;
     assert!(paused["pausedAt"].is_string(), "{paused}");
+    let blocker = h
+        .wait_state(&blocker, "unknown", "node_outcome_unknown")
+        .await;
 
     let control = h.pass_deadline_while_paused(&workflow, &control).await;
     let still_paused = h.workflow(&workflow).await;
     assert_eq!(still_paused["state"], "waiting_for_input", "{still_paused}");
     assert_eq!(still_paused["reason"], "kill_switch", "{still_paused}");
 
-    h.mock.hang_node_a.store(false, Ordering::SeqCst);
     let before_release = Utc::now();
-    h.api
+    h.h.api
         .send(
             reqwest::Method::POST,
             "/api/system/kill-switch",
@@ -311,6 +217,7 @@ async fn kill_switch_paused_plan_keeps_its_wall_time_until_release() {
         "pause_deadline_kill_switch.json",
         &json!({
             "paused": {"state": paused["state"], "reason": paused["reason"], "pausedAt": paused["pausedAt"], "deadlineAt": paused["deadlineAt"]},
+            "blocker": {"state": blocker["state"], "reason": blocker["reason"]},
             "control": {"state": control["state"], "reason": control["reason"]},
             "pastOriginalDeadline": {"state": still_paused["state"], "reason": still_paused["reason"], "deadlineAt": still_paused["deadlineAt"]},
             "releasedBetween": [stamp(before_release), stamp(after_release)],

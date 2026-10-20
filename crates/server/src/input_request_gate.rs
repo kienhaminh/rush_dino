@@ -54,8 +54,27 @@ impl InputRequestGate {
         run_id: Option<&str>,
         payload: InputRequestPayload,
     ) -> Result<InputRequestResult> {
+        self.request_input_as(
+            Uuid::new_v4().to_string(),
+            session_id,
+            conversation_id,
+            run_id,
+            payload,
+        )
+        .await
+    }
+
+    /// Like `request_input`, under the caller's `request_id`, so a caller that records the
+    /// request can name the one the user sees.
+    pub async fn request_input_as(
+        &self,
+        request_id: String,
+        session_id: &str,
+        conversation_id: &str,
+        run_id: Option<&str>,
+        payload: InputRequestPayload,
+    ) -> Result<InputRequestResult> {
         validate_input_spec(&payload.spec)?;
-        let request_id = Uuid::new_v4().to_string();
         let created_at = Utc::now();
         let request = InputRequest {
             request_id: request_id.clone(),

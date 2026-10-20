@@ -2,7 +2,8 @@
 //! candidates or ties cross the selection cap, missing keys make requests,
 //! Jev errors escape instead of falling back, disabled or teammate tools leak,
 //! partial batches activate tools, turn selections persist, tool_search cannot
-//! add a later capability, and Agent mode performs Jev selection.
+//! add a later capability, Agent mode performs Jev selection, and a follow-up
+//! such as "Add bread to that list." reaches Jev without the earlier turns.
 
 use std::{
     sync::{Arc, Mutex, RwLock},
@@ -523,10 +524,10 @@ async fn jev_tool_selection_ranks_safely_and_runs_before_model_turns() {
     )
     .await;
     let selected_query = stub.requests().last().cloned().unwrap();
-    assert_eq!(
-        selected_query["state"]["query"],
-        "Tìm file cấu hình của dự án"
-    );
+    assert!(selected_query["state"]["query"]
+        .as_str()
+        .unwrap()
+        .starts_with("Tìm file cấu hình của dự án"));
     let first_provider_turn = provider_requests.lock().unwrap()[0].clone();
     let first_provider_tools: Vec<_> = first_provider_turn["tools"]
         .as_array()
@@ -624,6 +625,67 @@ async fn jev_tool_selection_ranks_safely_and_runs_before_model_turns() {
         serde_json::to_vec_pretty(&artifact).unwrap(),
     )
     .unwrap();
+    jev_task.abort();
+    provider_task.abort();
+}
+
+#[tokio::test]
+async fn jev_selection_for_a_follow_up_sees_the_earlier_turns() {
+    let stub = JevStub {
+        requests: Arc::new(Mutex::new(Vec::new())),
+        authorizations: Arc::new(Mutex::new(Vec::new())),
+        mode: Arc::new(RwLock::new(JevMode::TaskSpecific)),
+        release: Arc::new(Notify::new()),
+    };
+    let (endpoint, jev_task) = serve_jev(stub.clone()).await;
+    let provider_requests: ProviderLog = Arc::new(Mutex::new(Vec::new()));
+    let (provider_url, provider_task) = serve_provider(provider_requests).await;
+    let provider = Arc::new(
+        ProviderService::from_config(&ProviderConfig::Ollama {
+            base_url: provider_url,
+            model: "tool-selection-model".to_owned(),
+            api_key: None,
+        })
+        .unwrap(),
+    );
+    let registry = registry();
+    run_turn(
+        provider,
+        registry.clone(),
+        Arc::new(context(&registry, Some(jev_client(&endpoint)))),
+        vec![
+            user_message(
+                "create",
+                "Create /tmp/groceries/todo.md with a list of two items: eggs and milk.",
+                false,
+            ),
+            Message::new(
+                "created",
+                Role::Assistant,
+                "Created /tmp/groceries/todo.md with eggs and milk.",
+            ),
+            user_message("follow-up", "Add bread to that list.", false),
+            user_message(
+                "runtime",
+                "[runtime context — ephemeral]\nCurrent time: now",
+                true,
+            ),
+        ],
+        AgentConfig {
+            max_iterations: 1,
+            ..AgentConfig::default()
+        },
+    )
+    .await;
+
+    let query = stub.requests().last().cloned().unwrap()["state"]["query"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(query.starts_with("Add bread to that list."), "{query}");
+    assert!(query.contains("/tmp/groceries/todo.md"), "{query}");
+    assert!(query.contains("Created /tmp/groceries/todo.md"), "{query}");
+    assert!(!query.contains("Current time"), "{query}");
     jev_task.abort();
     provider_task.abort();
 }

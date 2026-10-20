@@ -17,6 +17,7 @@ mod legacy_config;
 mod machine_health;
 mod process_sessions;
 mod project_files;
+mod project_folders;
 mod schema_baseline;
 mod script_worker;
 mod task_admission;

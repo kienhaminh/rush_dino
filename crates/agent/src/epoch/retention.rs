@@ -45,10 +45,6 @@ WITH protected(epoch_id) AS (
     UNION SELECT epoch_id FROM command_tasks WHERE epoch_id IS NOT NULL
     UNION SELECT epoch_id FROM variants
     UNION SELECT epoch_id FROM trace_spans WHERE epoch_id IS NOT NULL
-    UNION SELECT j.value FROM learning_reviews r, json_tree(r.findings_json) j
-      WHERE j.key = 'epochId' AND j.type = 'text'
-    UNION SELECT j.value FROM learning_issue_occurrences o, json_tree(o.evidence_json) j
-      WHERE j.key = 'epochId' AND j.type = 'text'
     UNION SELECT j.value FROM issues i, json_tree(i.last_evidence_json) j
       WHERE j.key = 'epochId' AND j.type = 'text'
 ), expired_history AS (

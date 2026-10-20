@@ -10,6 +10,7 @@ export type Run = {
   title: string;
   error: string | null;
   model: string;
+  summary?: string | null;
   selectedSkills?: { name: string; path: string; hash: string }[];
 };
 export type ChatSkill = {
@@ -102,6 +103,7 @@ export type Conversation = {
 export const chatKeys = {
   conversation: ["conversation", "desktop"] as const,
   runs: ["runs", "desktop"] as const,
+  recentRuns: ["runs", "desktop", "recent"] as const,
   skillCatalog: ["skills", "catalog"] as const,
 };
 export const chatApi = {
@@ -114,6 +116,15 @@ export const chatApi = {
       "/api/runs?conversationId=desktop&kind=assistant&limit=1",
       { signal },
     ),
+  recentRuns: (signal?: AbortSignal) =>
+    request<{ items: Run[] }>(
+      "/api/runs?conversationId=desktop&kind=assistant&state=completed&limit=3",
+      { signal },
+    ),
+  summarizeRun: (id: string) =>
+    request<{ summary: string }>(`/api/runs/${segment(id)}/summary`, {
+      method: "POST",
+    }),
   submit: (body: {
     message: string;
     skillNames: string[];

@@ -3,11 +3,15 @@
 //!
 //! Evidence is written under `$CARGO_TARGET_TMPDIR/project_pm/script_workflows/`.
 use crate::support::{
+    self,
     project_evidence::Evidence,
     signed::{OwnedServer, Signed},
 };
 use reqwest::{Method, StatusCode};
-use rushdino_common::{init, AppConfig, CredentialsConfig};
+use rushdino_common::{
+    config::{AuthMethod, CodingAgentsConfig, ProfileSecrets, Provider, ProviderProfile},
+    init, AppConfig, CredentialsConfig,
+};
 use serde_json::{json, Value};
 use sqlx::Row;
 use std::{path::PathBuf, time::Duration};
@@ -50,6 +54,9 @@ struct Harness {
     api: Signed,
     state: rushdino_server::AppState,
     server: OwnedServer,
+    planner: Option<OwnedServer>,
+    /// The bodies the script planner received, in order.
+    planned: std::sync::Arc<std::sync::Mutex<Vec<Value>>>,
 }
 
 impl Harness {
@@ -58,21 +65,56 @@ impl Harness {
     }
 
     async fn start_with_coding_agent_bin_dirs(coding_agent_bin_dirs: Vec<PathBuf>) -> Self {
-        Self::start_with(coding_agent_bin_dirs, true).await
+        let coding_agents = CodingAgentsConfig {
+            bin_dirs: coding_agent_bin_dirs,
+            ..Default::default()
+        };
+        Self::start_with(coding_agents, true, None).await
     }
 
     async fn start_without_process_backend() -> Self {
-        Self::start_with(Vec::new(), false).await
+        Self::start_with(Default::default(), false, None).await
     }
 
-    async fn start_with(coding_agent_bin_dirs: Vec<PathBuf>, process_backend: bool) -> Self {
+    /// The script planner (PM) answers its requests with `replies` in turn, cycling.
+    async fn start_with_planner_replies(replies: Vec<String>) -> Self {
+        Self::start_with_planner_and_coding_agents(replies, Default::default()).await
+    }
+
+    async fn start_with_planner_and_coding_agents(
+        replies: Vec<String>,
+        coding_agents: CodingAgentsConfig,
+    ) -> Self {
+        let planned = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = planned.clone();
+        let planner = OwnedServer::start(axum::Router::new().route(
+            "/v1/chat/completions",
+            axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+                let mut seen = seen.lock().unwrap();
+                let reply = replies[seen.len() % replies.len()].clone();
+                seen.push(body);
+                async move { planner_sse(&reply) }
+            }),
+        ))
+        .await;
+        let mut harness = Self::start_with(coding_agents, true, Some(&planner.base)).await;
+        harness.planner = Some(planner);
+        harness.planned = planned;
+        harness
+    }
+
+    async fn start_with(
+        coding_agents: CodingAgentsConfig,
+        process_backend: bool,
+        planner_base: Option<&str>,
+    ) -> Self {
         let home = tempfile::tempdir().expect("temporary runtime home");
         init::ensure_rushdino_dir_at(home.path()).expect("initialize isolated runtime home");
         let mut config = AppConfig::load_from_path(&home.path().join("config.toml"))
             .expect("load isolated config");
         config.security.hmac_auth_enabled = true;
         config.commands.process.enabled = process_backend;
-        config.coding_agents.bin_dirs = coding_agent_bin_dirs;
+        config.coding_agents = coding_agents;
         let test_binary = std::env::current_exe().expect("integration test executable");
         let supervisor = test_binary
             .parent()
@@ -84,11 +126,28 @@ impl Harness {
             "build and sign the rushdino-supervisor helper before this integration test: {}",
             supervisor.display()
         );
-        config.commands.process.supervisor_path = Some(PathBuf::from(supervisor));
-        let credentials = CredentialsConfig {
+        config.commands.process.supervisor_path = Some(supervisor);
+        let mut credentials = CredentialsConfig {
             api_secret: Some(SECRET.to_owned()),
             ..Default::default()
         };
+        if let Some(base) = planner_base {
+            config.profiles = vec![ProviderProfile {
+                id: "script-planner-mock".to_owned(),
+                name: "script-planner-mock".to_owned(),
+                provider_kind: Provider::OpenAI,
+                auth_method: AuthMethod::ApiKey,
+                default_model: "gpt-6-astra".to_owned(),
+                base_url: Some(format!("{base}/v1")),
+            }];
+            credentials.profiles.insert(
+                "script-planner-mock".to_owned(),
+                ProfileSecrets {
+                    api_key: Some("script-planner-test-key".to_owned()),
+                    ..Default::default()
+                },
+            );
+        }
         let (app, state) =
             crate::support::build_test_app_with_state(home.path(), config, credentials).await;
         let server = OwnedServer::start(app).await;
@@ -100,6 +159,8 @@ impl Harness {
             api,
             state,
             server,
+            planner: None,
+            planned: Default::default(),
         }
     }
 
@@ -117,7 +178,25 @@ impl Harness {
 
     async fn stop(&mut self) {
         self.server.stop().await;
+        if let Some(planner) = &mut self.planner {
+            planner.stop().await;
+        }
     }
+}
+
+fn planner_sse(content: &str) -> String {
+    let chunk = json!({
+        "id": "script-planner-test",
+        "object": "chat.completion.chunk",
+        "choices": [{"index": 0, "delta": {"content": content}, "finish_reason": "stop"}]
+    });
+    let usage = json!({
+        "id": "script-planner-test",
+        "object": "chat.completion.chunk",
+        "choices": [],
+        "usage": {"prompt_tokens": 100, "completion_tokens": 30, "total_tokens": 130}
+    });
+    format!("data: {chunk}\n\ndata: {usage}\n\ndata: [DONE]\n\n")
 }
 
 fn closed_object(properties: Value, required: &[&str]) -> Value {
@@ -915,13 +994,8 @@ async fn approved_fixed_process_runs_its_pinned_script_chain_without_a_provider(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn workflow_script_runs_coding_agent_and_validates_session_output() {
-    use std::os::unix::fs::PermissionsExt;
-
     let agent_bin = tempfile::tempdir().expect("fake coding-agent bin directory");
-    let claude = agent_bin.path().join("claude");
-    std::fs::write(&claude, FAKE_WORKFLOW_CLAUDE).expect("write fake Claude CLI");
-    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755))
-        .expect("make fake Claude CLI executable");
+    support::fake_cli::install(agent_bin.path(), "claude", FAKE_WORKFLOW_CLAUDE);
 
     let mut h =
         Harness::start_with_coding_agent_bin_dirs(vec![agent_bin.path().to_path_buf()]).await;
@@ -1508,6 +1582,316 @@ async fn cancelling_adaptive_second_batch_waits_for_script_and_child_settlement(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn script_batch_overrunning_its_node_timeout_needs_attention() {
+    let mut h = Harness::start().await;
+    let mut evidence = Evidence::new(
+        "script_workflows_overrun",
+        "script_workflows::script_batch_overrunning_its_node_timeout_needs_attention",
+    );
+    let project_id = h.project("Adaptive overrun project").await;
+    let (create_status, process) = h
+        .api
+        .call(
+            Method::POST,
+            "/api/processes",
+            Some(adaptive_process_body(
+                adaptive_initial_graph(true),
+                adaptive_final_validator(true),
+            )),
+        )
+        .await;
+    assert_eq!(create_status, StatusCode::OK, "{process}");
+    let process_id = process["id"].as_str().expect("adaptive process id");
+    let (approval_status, approved) = h
+        .api
+        .call(
+            Method::POST,
+            &format!("/api/processes/{process_id}/approve"),
+            Some(json!({"expectedVersion":1})),
+        )
+        .await;
+    assert_eq!(approval_status, StatusCode::OK, "{approved}");
+    let task = create_adaptive_task(&h.api, &project_id, process_id, "adaptive-overrun").await;
+    let task_id = task["id"].as_str().expect("adaptive Task ID").to_owned();
+    start_task(&h.api, &task_id, "adaptive-overrun-start").await;
+
+    let (running_task, workflow, _, _) = wait_for_running_process_child(&h, &task_id).await;
+    assert_eq!(running_task["state"], "running", "{running_task}");
+    let followup = attempt(&workflow, "followup");
+    // Simulates an attempt whose dispatcher never settled it. 300 s exceeds the
+    // 60-second node's deadline (2 x 60 + 120 slack) but not the 120-second default's.
+    let pool = h.state.pool();
+    sqlx::query("DROP TRIGGER workflow_attempt_identity_immutable")
+        .execute(pool.as_ref())
+        .await
+        .expect("allow backdating the attempt");
+    sqlx::query("UPDATE workflow_attempts SET started_at=? WHERE attempt_id=?")
+        .bind((chrono::Utc::now() - chrono::Duration::seconds(300)).to_rfc3339())
+        .bind(followup["attemptId"].as_str())
+        .execute(pool.as_ref())
+        .await
+        .expect("backdate the running attempt");
+
+    // The child process sleeps 30 seconds; the Task must not wait for it.
+    let settled = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let task = h.api.get(&format!("/api/tasks/{task_id}")).await;
+            if task["state"] != "running" {
+                return task;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("Task {task_id} stayed running past its batch deadline"));
+    evidence.record("overrun_task", settled.clone());
+    assert_eq!(settled["state"], "needs_attention", "{settled}");
+    assert!(
+        settled["reason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("followup") && reason.contains("timeout")),
+        "{settled}"
+    );
+    evidence.snapshot(pool.as_ref()).await;
+    h.stop().await;
+}
+
+const FAILING_SCRIPT_MARKER: &str = "failing-script-marker: the input file is missing";
+
+/// One node whose script always throws `FAILING_SCRIPT_MARKER`.
+fn failing_graph() -> Value {
+    json!({
+        "schemaVersion": 4,
+        "objective": "Check an input file that does not exist",
+        "criteria": [ADAPTIVE_FIRST_CRITERION],
+        "maxConcurrency": 1,
+        "nodes": [{
+            "id": "inspect",
+            "capability": "script",
+            "instructions": "Inspect the input file.",
+            "dependsOn": [],
+            "inputs": [],
+            "outputs": [],
+            "timeoutSeconds": 60,
+            "maxAttempts": 1,
+            "script": {"source": format!("throw new Error({});", serde_json::to_string(FAILING_SCRIPT_MARKER).unwrap())},
+            "validator": node_validator("inspect", ADAPTIVE_FIRST_CRITERION, "true", "'checked'"),
+            "inputSchema": closed_object(json!({}), &[]),
+            "outputSchema": closed_object(json!({"checked": {"type": "string"}}), &["checked"])
+        }],
+        "edges": [],
+        "validator": {
+            "source": "return {passed: false, summary: 'The inspection produced no output.', criteria: input.criteria.map(criterion => ({criterion, passed: false, evidence: []}))};",
+            "criteria": [ADAPTIVE_FIRST_CRITERION]
+        }
+    })
+}
+
+/// Runs an adaptive Task whose approved first batch is `failing_graph`, to its end.
+async fn run_failing_task(h: &Harness, key: &str) -> Value {
+    let project_id = h.project("Failing batches project").await;
+    let (create_status, process) = h
+        .api
+        .call(
+            Method::POST,
+            "/api/processes",
+            Some(adaptive_process_body(
+                failing_graph(),
+                adaptive_final_validator(true),
+            )),
+        )
+        .await;
+    assert_eq!(create_status, StatusCode::OK, "{process}");
+    let process_id = process["id"].as_str().expect("process ID").to_owned();
+    let (approval_status, approved) = h
+        .api
+        .call(
+            Method::POST,
+            &format!("/api/processes/{process_id}/approve"),
+            Some(json!({"expectedVersion":1})),
+        )
+        .await;
+    assert_eq!(approval_status, StatusCode::OK, "{approved}");
+    let task = create_adaptive_task(&h.api, &project_id, &process_id, key).await;
+    let task_id = task["id"].as_str().expect("Task ID").to_owned();
+    start_task(&h.api, &task_id, key).await;
+    wait_for_task_terminal(&h.api, &task_id).await
+}
+
+/// `failing_graph` with a script that reads the validator's `inputs`, which
+/// the script worker does not bind, planned under `process_id`.
+fn unbound_plan(process_id: Option<&str>) -> String {
+    let mut graph = failing_graph();
+    graph["nodes"][0]["script"]["source"] = json!("return {checked: inputs.outputs.file};");
+    json!({"processId": process_id, "graph": graph, "reason": "Inspect again."}).to_string()
+}
+
+/// The user messages of one planner request, joined.
+fn planner_user_text(request: &Value) -> String {
+    request["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|m| m["role"] == "user")
+        .filter_map(|m| m["content"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_plan_whose_script_would_fail_gets_one_repair_naming_the_problem() {
+    let good =
+        json!({"processId": null, "graph": failing_graph(), "reason": "Retry the inspection."});
+    let mut h =
+        Harness::start_with_planner_replies(vec![unbound_plan(None), good.to_string()]).await;
+    let terminal = run_failing_task(&h, "lint-repair").await;
+    let task_id = terminal["id"].as_str().expect("Task ID").to_owned();
+    assert_eq!(terminal["state"], "needs_attention", "{terminal}");
+    // Each planned batch took a plan and its repair; only repaired plans ran.
+    assert_eq!(script_planning_counts(&h, &task_id).await, (2, 3));
+    let planned = h.planned.lock().unwrap().clone();
+    assert_eq!(planned.len(), 4, "two plans, each repaired once");
+    let repair = planner_user_text(&planned[1]);
+    assert!(
+        repair.contains("node inspect script: line 1: `inputs` is not defined"),
+        "the repair turn must name the script problem: {repair}"
+    );
+    let reason = terminal["reason"].as_str().unwrap_or_default();
+    assert!(reason.contains(FAILING_SCRIPT_MARKER), "{reason}");
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_plan_still_failing_its_script_check_after_repair_is_not_run() {
+    // The adaptive process the Task runs under still takes the reply's graph.
+    let mut h = Harness::start_with_planner_replies(vec![unbound_plan(Some("adaptive"))]).await;
+    let terminal = run_failing_task(&h, "lint-unrepaired").await;
+    let task_id = terminal["id"].as_str().expect("Task ID").to_owned();
+    assert_eq!(terminal["state"], "needs_attention", "{terminal}");
+    assert_eq!(
+        script_planning_counts(&h, &task_id).await,
+        (1, 1),
+        "only the approved first batch ran"
+    );
+    assert_eq!(
+        h.planned.lock().unwrap().len(),
+        2,
+        "one plan and one repair"
+    );
+    let reason = terminal["reason"].as_str().unwrap_or_default();
+    assert!(
+        reason.contains("still invalid after one repair")
+            && reason.contains("`inputs` is not defined"),
+        "{reason}"
+    );
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn consecutive_failed_batches_stop_the_phase_with_the_script_error() {
+    let plan =
+        json!({"processId": null, "graph": failing_graph(), "reason": "Retry the inspection."});
+    // A signed-in Claude Code the planner must be told about, wherever the test runs.
+    let agent_home = tempfile::tempdir().expect("fake coding-agent home");
+    std::fs::create_dir_all(agent_home.path().join(".claude")).expect("fake Claude home");
+    std::fs::write(agent_home.path().join(".claude/.credentials.json"), "{}")
+        .expect("fake Claude sign-in");
+    let agent_bin = tempfile::tempdir().expect("fake coding-agent bin directory");
+    let claude = support::fake_cli::install(agent_bin.path(), "claude", FAKE_WORKFLOW_CLAUDE);
+    let coding_agents = CodingAgentsConfig {
+        bin_dirs: vec![agent_bin.path().to_path_buf()],
+        home: Some(agent_home.path().to_path_buf()),
+    };
+    let mut h =
+        Harness::start_with_planner_and_coding_agents(vec![plan.to_string()], coding_agents).await;
+    let mut evidence = Evidence::new(
+        "script_workflows_failed_batches",
+        "script_workflows::consecutive_failed_batches_stop_the_phase_with_the_script_error",
+    );
+    let terminal = run_failing_task(&h, "failing-batches").await;
+    let task_id = terminal["id"].as_str().expect("Task ID").to_owned();
+    let batches = terminal["phases"][0]["batches"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let last = batches
+        .last()
+        .and_then(|batch| batch["workflowId"].as_str())
+        .map(str::to_owned)
+        .expect("last batch Workflow ID");
+    let workflow = h.api.get(&format!("/api/workflows/{last}")).await;
+    let counts = script_planning_counts(&h, &task_id).await;
+    evidence.record(
+        "failed_batches_stopped_the_phase",
+        json!({"task":&terminal,"lastWorkflow":&workflow,"scriptPlans":counts.0,"scriptBatches":counts.1}),
+    );
+    evidence.snapshot(h.state.pool().as_ref()).await;
+    let error = attempt(&workflow, "inspect")["error"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(
+        error.contains(FAILING_SCRIPT_MARKER),
+        "the node error must carry the script's own error: {error}"
+    );
+    assert_eq!(terminal["state"], "needs_attention", "{terminal}");
+    assert_eq!(
+        terminal["phases"][0]["state"], "needs_attention",
+        "{terminal}"
+    );
+    assert_eq!(counts, (2, 3), "three failed batches, two of them planned");
+    // The planner is told which coding agents this host can run.
+    let first = h
+        .planned
+        .lock()
+        .unwrap()
+        .first()
+        .cloned()
+        .expect("a planner call");
+    let user = planner_user_text(&first);
+    let request: Value = serde_json::from_str(&user).expect("planner request JSON");
+    let agents = h.api.get("/api/coding-agents").await;
+    let claude_code = agents
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|agent| agent["id"] == "claude-code")
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(claude_code["status"], "connected", "{agents}");
+    assert_eq!(
+        claude_code["path"],
+        json!(claude.display().to_string()),
+        "{agents}"
+    );
+    assert_eq!(request["codingAgents"], json!(["claude-code"]), "{request}");
+    let reason = terminal["reason"].as_str().unwrap_or_default();
+    assert!(
+        reason.contains("inspect") && reason.contains(FAILING_SCRIPT_MARKER),
+        "the reason must quote the last batch's node errors: {reason}"
+    );
+
+    // A resume grants a fresh run of batches instead of stopping at once.
+    let (resume_status, resumed) = h
+        .api
+        .call(
+            Method::POST,
+            &format!("/api/tasks/{task_id}/commands"),
+            Some(json!({"commandId":"resume-failing","expectedVersion":terminal["version"],"action":"resume"})),
+        )
+        .await;
+    assert_eq!(resume_status, StatusCode::OK, "{resumed}");
+    let resumed = wait_for_task_terminal(&h.api, &task_id).await;
+    assert_eq!(resumed["state"], "needs_attention", "{resumed}");
+    assert_eq!(
+        script_planning_counts(&h, &task_id).await,
+        (5, 6),
+        "the resume planned three more batches"
+    );
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn final_verification_cannot_write_files_or_run_coding_agents() {
     let mut h = Harness::start().await;
     let mut evidence = Evidence::new(
@@ -1798,5 +2182,507 @@ async fn adaptive_batch_with_an_unadmitted_script_is_not_replanned() {
         (0, 1),
         "a refused admission must not plan or admit another batch"
     );
+    h.stop().await;
+}
+
+const ENVIRONMENT_CRITERION: &str =
+    "The prototype runs in its own environment and the parent checkout stays untouched.";
+const ENVIRONMENT_SPEC: &str = r#"version = 1
+
+[[services]]
+name = "web"
+run = "exec python3 -m http.server $PORT --bind 127.0.0.1"
+ready = { http = "/", timeout_s = 20 }
+"#;
+/// Writes the prototype where it runs and reports the environment it was given.
+const FAKE_ENVIRONMENT_CLAUDE: &str = r#"#!/bin/sh
+set -eu
+IFS= read -r prompt || true
+printf '%s' "$RUSHDINO_ENV_ID" > prototype.txt
+printf '%s\n' '{"type":"system","subtype":"init","session_id":"environment-session"}'
+printf '{"type":"result","subtype":"success","is_error":false,"result":"%s %s","session_id":"environment-session"}\n' "$RUSHDINO_ENV_ID" "$RUSHDINO_ENV_URL"
+"#;
+
+fn environment_graph() -> Value {
+    let id = json!({"environmentId": {"type": "string"}});
+    let prototype = "const created = await rd.call('environment.create', {}); \
+        if (created.status !== 'succeeded') throw new Error('environment.create: ' + JSON.stringify(created)); \
+        const environment = created.data; \
+        const run = await rd.call('coding_agent.run', {agent: 'claude-code', prompt: 'Build the prototype.', environmentId: environment.id, timeoutSecs: 10}); \
+        if (run.status !== 'succeeded') throw new Error('coding_agent.run: ' + JSON.stringify(run)); \
+        return {environmentId: environment.id, worktree: environment.worktree, url: environment.url, result: run.data.result};";
+    let prototype_validator = "const probe = await rd.call('environment.probe', {environmentId: input.value.environmentId, path: '/'}); \
+         const passed = probe.status === 'succeeded' && probe.data.status === 200 && probe.data.body.includes('prototype.txt') && !probe.data.stale \
+           && input.value.result.startsWith(input.value.environmentId + ' '); \
+         return {passed, summary: passed ? 'The prototype is served from its environment.' : 'Probe: ' + JSON.stringify(probe), \
+           criteria: input.criteria.map(criterion => ({criterion, passed, evidence: [{nodeId: 'prototype', quote: input.value.environmentId}]}))};";
+    let release = "const released = await rd.call('environment.release', {environmentId: input.environmentId, ttlHours: 1}); \
+        if (released.status !== 'succeeded') throw new Error('environment.release: ' + JSON.stringify(released)); \
+        return {state: released.data.state, expiresAt: released.data.expiresAt};";
+    json!({
+        "schemaVersion": 4,
+        "objective": "Build a prototype in a runnable environment and release it",
+        "criteria": [ENVIRONMENT_CRITERION],
+        "maxConcurrency": 1,
+        "nodes": [
+            {
+                "id": "prototype",
+                "capability": "script",
+                "instructions": "Create an environment and build the prototype in it.",
+                "dependsOn": [],
+                "inputs": [],
+                "outputs": [],
+                "timeoutSeconds": 60,
+                "maxAttempts": 1,
+                "script": {"source": prototype},
+                "validator": {"source": prototype_validator, "criteria": [ENVIRONMENT_CRITERION]},
+                "inputSchema": closed_object(json!({}), &[]),
+                "outputSchema": closed_object(
+                    json!({
+                        "environmentId": {"type": "string"},
+                        "worktree": {"type": "string"},
+                        "url": {"type": ["string", "null"]},
+                        "result": {"type": "string"}
+                    }),
+                    &["environmentId", "worktree", "url", "result"]
+                )
+            },
+            {
+                "id": "release",
+                "capability": "script",
+                "instructions": "Release the prototype environment.",
+                "dependsOn": ["prototype"],
+                "inputs": [],
+                "outputs": [],
+                "timeoutSeconds": 60,
+                "maxAttempts": 1,
+                "script": {"source": release},
+                "validator": node_validator("release", ENVIRONMENT_CRITERION, "candidate.state === 'stopped' && typeof candidate.expiresAt === 'string'", "'stopped'"),
+                "inputSchema": closed_object(id, &["environmentId"]),
+                "outputSchema": closed_object(
+                    json!({"state": {"type": "string"}, "expiresAt": {"type": "string"}}),
+                    &["state", "expiresAt"]
+                )
+            }
+        ],
+        "edges": [{
+            "from": "prototype",
+            "to": "release",
+            "mappings": [{"fromPointer": "/environmentId", "toPointer": "/environmentId"}]
+        }],
+        "validator": {
+            "source": "const passed = input.inputs.outputs.release.includes('stopped'); return {passed, summary: passed ? 'The environment was released.' : 'The environment was not released.', criteria: input.criteria.map(criterion => ({criterion, passed, evidence: [{nodeId: 'release', quote: 'stopped'}]}))};",
+            "criteria": [ENVIRONMENT_CRITERION]
+        }
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn workflow_script_builds_probes_and_releases_its_own_environment() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let agent_bin = tempfile::tempdir().expect("fake coding-agent bin directory");
+    let claude = agent_bin.path().join("claude");
+    std::fs::write(&claude, FAKE_ENVIRONMENT_CLAUDE).expect("write fake Claude CLI");
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755))
+        .expect("make fake Claude CLI executable");
+    let mut h =
+        Harness::start_with_coding_agent_bin_dirs(vec![agent_bin.path().to_path_buf()]).await;
+    h.state.environments.set_proxy_port(38898);
+    let mut evidence = Evidence::new(
+        "script_workflows_environment",
+        "script_workflows::workflow_script_builds_probes_and_releases_its_own_environment",
+    );
+    let repo = h._workspace.path().to_path_buf();
+    std::fs::create_dir_all(repo.join(".rushdino")).expect("spec directory");
+    std::fs::write(repo.join(".rushdino/environment.toml"), ENVIRONMENT_SPEC).expect("spec");
+    std::fs::write(repo.join("hello.txt"), "hello from main\n").expect("hello");
+    for args in [
+        &["init", "--quiet", "-b", "main"][..],
+        &["add", "-A"],
+        &["commit", "--quiet", "-m", "init"],
+    ] {
+        let status = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+            .args(args)
+            .status()
+            .expect("git");
+        assert!(status.success(), "git {args:?}");
+    }
+    let project_id = h.project("Workflow environment project").await;
+
+    let (create_status, process) = h
+        .api
+        .call(
+            Method::POST,
+            "/api/processes",
+            Some(process_body(0, environment_graph(), ENVIRONMENT_CRITERION)),
+        )
+        .await;
+    assert_eq!(create_status, StatusCode::OK, "{process}");
+    let process_id = process["id"].as_str().expect("environment process ID");
+    let (approval_status, approved) = h
+        .api
+        .call(
+            Method::POST,
+            &format!("/api/processes/{process_id}/approve"),
+            Some(json!({"expectedVersion":1})),
+        )
+        .await;
+    assert_eq!(approval_status, StatusCode::OK, "{approved}");
+    let task = h
+        .api
+        .post(
+            "/api/tasks",
+            json!({
+                "commandId": "environment-create",
+                "expectedVersion": 0,
+                "title": "Build a prototype in its own environment",
+                "request": "Build the prototype in a runnable environment and release it.",
+                "criteria": [ENVIRONMENT_CRITERION],
+                "projectId": project_id,
+                "workflowSelection": "pinned",
+                "preferredProcessId": process_id
+            }),
+        )
+        .await;
+    let task_id = task["id"].as_str().expect("environment Task ID").to_owned();
+    let (start_status, started) = h
+        .api
+        .call(
+            Method::POST,
+            &format!("/api/tasks/{task_id}/commands"),
+            Some(json!({"commandId":"environment-start","expectedVersion":0,"action":"start"})),
+        )
+        .await;
+    assert!(start_status.is_success(), "{started}");
+
+    let terminal = wait_for_task_terminal(&h.api, &task_id).await;
+    let workflow_id = terminal["phases"][0]["workflowId"]
+        .as_str()
+        .expect("environment Workflow ID")
+        .to_owned();
+    let workflow = h.api.get(&format!("/api/workflows/{workflow_id}")).await;
+    evidence.record(
+        "environment_workflow_terminal_diagnostics",
+        json!({
+            "task": &terminal,
+            "workflow": &workflow,
+            "scriptAudit": coding_agent_script_audit(&h, &workflow_id).await
+        }),
+    );
+    assert_eq!(terminal["state"], "completed", "{terminal}");
+    let prototype = attempt(&workflow, "prototype");
+    assert_eq!(prototype["nodeValidation"]["passed"], true, "{prototype}");
+    let output: Value =
+        serde_json::from_str(prototype["output"].as_str().expect("prototype output"))
+            .expect("prototype JSON output");
+    let environment_id = output["environmentId"].as_str().expect("environment ID");
+    let worktree = PathBuf::from(output["worktree"].as_str().expect("worktree"));
+    assert_eq!(
+        std::fs::read_to_string(worktree.join("prototype.txt")).expect("prototype in worktree"),
+        environment_id
+    );
+    assert!(
+        !repo.join("prototype.txt").exists(),
+        "the coding agent must not work in the parent checkout"
+    );
+    let record = h
+        .state
+        .environments
+        .get(environment_id)
+        .await
+        .expect("environment record");
+    assert_eq!(record.state.as_str(), "stopped");
+    assert!(record.expires_at.is_some());
+    assert_eq!(
+        record.owner.workflow_id.as_deref(),
+        Some(workflow_id.as_str())
+    );
+    assert_eq!(record.owner.node_id.as_deref(), Some("prototype"));
+    assert_eq!(record.owner.task_id.as_deref(), Some(task_id.as_str()));
+    let calls: Vec<String> = sqlx::query_scalar(
+        "SELECT c.command_id FROM command_script_calls c \
+         JOIN workflow_script_bindings b ON b.execution_id = c.execution_id \
+         WHERE b.work_id = ? AND c.status = 'succeeded' ORDER BY c.rowid",
+    )
+    .bind(&workflow_id)
+    .fetch_all(h.state.pool().as_ref())
+    .await
+    .expect("environment script calls");
+    assert_eq!(
+        calls,
+        [
+            "environment.create",
+            "coding_agent.run",
+            "environment.probe",
+            "environment.release"
+        ]
+    );
+    evidence.record(
+        "environment_script_calls_settled_and_environment_released",
+        json!({
+            "environmentId": environment_id,
+            "state": record.state.as_str(),
+            "expiresAt": record.expires_at,
+            "calls": calls,
+            "parentCheckoutUntouched": true
+        }),
+    );
+    evidence.snapshot(h.state.pool().as_ref()).await;
+    h.stop().await;
+}
+
+const PAUSE_CRITERION: &str = "The paused script finishes and the Workflow resumes.";
+
+/// One script node returning `{ok: true}` after `source` runs, with node and final validators.
+fn pausable_graph(source: &str) -> Value {
+    let validator = |pointer: &str| {
+        json!({
+            "source": format!("const passed = String({pointer}).includes('true'); return {{passed, summary: passed ? 'The script returned.' : 'The script returned nothing.', criteria: input.criteria.map(criterion => ({{criterion, passed, evidence: [{{nodeId: 'run', quote: 'true'}}]}}))}};"),
+            "criteria": [PAUSE_CRITERION]
+        })
+    };
+    json!({
+        "schemaVersion": 4,
+        "objective": "Run a script that outlives a pause",
+        "criteria": [PAUSE_CRITERION],
+        "maxConcurrency": 1,
+        "nodes": [{
+            "id": "run",
+            "capability": "script",
+            "instructions": "Run until the script returns.",
+            "dependsOn": [],
+            "inputs": [],
+            "outputs": [],
+            "timeoutSeconds": 60,
+            "maxAttempts": 1,
+            "script": {"source": format!("{source} return {{ok: true}};")},
+            "validator": validator("JSON.stringify(input.value)"),
+            "inputSchema": closed_object(json!({}), &[]),
+            "outputSchema": closed_object(json!({"ok": {"type": "boolean"}}), &["ok"])
+        }],
+        "edges": [],
+        "validator": validator("input.inputs.outputs.run")
+    })
+}
+
+async fn workflow_command(api: &Signed, workflow_id: &str, action: &str) -> Value {
+    let version =
+        api.get(&format!("/api/workflows/{workflow_id}")).await["workflowVersion"].clone();
+    let (status, response) = api
+        .call(
+            Method::POST,
+            &format!("/api/workflows/{workflow_id}/commands"),
+            Some(json!({"commandId": format!("{workflow_id}-{action}"), "expectedVersion": version, "action": action})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{action}: {response}");
+    response
+}
+
+/// The Workflow once `done` holds for it; panics with its last state after 30 s.
+async fn wait_workflow(api: &Signed, workflow_id: &str, done: impl Fn(&Value) -> bool) -> Value {
+    let mut last = Value::Null;
+    let waited = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let (status, workflow) = api
+                .call(Method::GET, &format!("/api/workflows/{workflow_id}"), None)
+                .await;
+            // The phase row is visible before its Workflow becomes readable.
+            if status == StatusCode::NOT_FOUND {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                continue;
+            }
+            assert!(
+                status.is_success(),
+                "GET workflow {workflow_id}: {status} {workflow}"
+            );
+            last = workflow;
+            if done(&last) {
+                return last.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    waited.unwrap_or_else(|_| {
+        panic!("Workflow {workflow_id} did not reach the expected state: {last}")
+    })
+}
+
+fn script_running(workflow: &Value) -> bool {
+    workflow["attempts"].as_array().is_some_and(|attempts| {
+        attempts.iter().any(|a| {
+            a["nodeId"] == "run"
+                && a["status"] == "running"
+                && a["scriptExecutions"]
+                    .as_array()
+                    .is_some_and(|e| e.iter().any(|e| e["state"] == "running"))
+        })
+    })
+}
+
+fn offers(workflow: &Value, action: &str) -> bool {
+    workflow["availableActions"]
+        .as_array()
+        .is_some_and(|actions| actions.iter().any(|a| a == action))
+}
+
+/// Holds `workflow_id` paused for `hold` and asserts the running attempt survives it.
+async fn assert_pause_keeps_attempt(api: &Signed, workflow_id: &str, hold: Duration) -> Value {
+    let paused = workflow_command(api, workflow_id, "pause").await;
+    assert_eq!(paused["state"], "waiting_for_input", "{paused}");
+    assert_eq!(paused["reason"], "paused", "{paused}");
+    tokio::time::sleep(hold).await;
+    let held = api.get(&format!("/api/workflows/{workflow_id}")).await;
+    assert_eq!(
+        held["state"], "waiting_for_input",
+        "pause must hold: {held}"
+    );
+    assert_eq!(attempt(&held, "run")["status"], "running", "{held}");
+    assert!(offers(&held, "resume"), "{held}");
+    let finished = wait_workflow(api, workflow_id, |w| {
+        attempt(w, "run")["status"] != "running"
+    })
+    .await;
+    assert_eq!(
+        attempt(&finished, "run")["status"],
+        "succeeded",
+        "{finished}"
+    );
+    assert_eq!(finished["state"], "waiting_for_input", "{finished}");
+    assert_eq!(finished["reason"], "paused", "{finished}");
+    assert!(offers(&finished, "resume"), "{finished}");
+    finished
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn pausing_a_standalone_workflow_lets_its_script_finish_and_resume_completes_it() {
+    let mut h = Harness::start().await;
+    let mut evidence = Evidence::new(
+        "script_workflows_pause_standalone",
+        "script_workflows::pausing_a_standalone_workflow_lets_its_script_finish_and_resume_completes_it",
+    );
+    let project_id = h.project("Standalone pause project").await;
+    let created = h
+        .api
+        .post(
+            "/api/workflows",
+            json!({
+                "commandId": "standalone-pause-create",
+                "expectedVersion": 0,
+                "projectId": project_id,
+                "graph": pausable_graph("const end = Date.now() + 5000; while (Date.now() < end) {}"),
+            }),
+        )
+        .await;
+    let workflow_id = created["workflowId"]
+        .as_str()
+        .or(created["workflow"]["workflowId"].as_str())
+        .unwrap_or_else(|| panic!("workflow id in {created}"))
+        .to_owned();
+    workflow_command(&h.api, &workflow_id, "start").await;
+    let running = wait_workflow(&h.api, &workflow_id, script_running).await;
+    evidence.record("script_running_before_pause", running);
+
+    let finished = assert_pause_keeps_attempt(&h.api, &workflow_id, Duration::from_secs(2)).await;
+    evidence.record("attempt_succeeded_while_paused", finished);
+
+    let resumed = workflow_command(&h.api, &workflow_id, "resume").await;
+    assert_eq!(resumed["state"], "executing", "{resumed}");
+    let completed = wait_workflow(&h.api, &workflow_id, |w| w["state"] != "executing").await;
+    assert_eq!(completed["state"], "completed", "{completed}");
+    evidence.record("resumed_workflow_completed", completed);
+    evidence.snapshot(h.state.pool().as_ref()).await;
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn pausing_a_task_workflow_keeps_the_task_running_and_resume_completes_it() {
+    let mut h = Harness::start().await;
+    let mut evidence = Evidence::new(
+        "script_workflows_pause_task",
+        "script_workflows::pausing_a_task_workflow_keeps_the_task_running_and_resume_completes_it",
+    );
+    let project_id = h.project("Task pause project").await;
+    let sleep = "const run = await rd.call('exec.process', {workspaceId: rd.context.workflow.workspaceId, argv: ['/bin/sleep', '4'], timeoutMs: 30000, mode: 'oneshot'}); \
+        if (run.status !== 'accepted') throw new Error('sleep was not accepted'); \
+        let state = 'running'; \
+        for (let i = 0; i < 40 && !['succeeded', 'failed', 'cancelled', 'expired', 'unknown'].includes(state); i++) { \
+          const waited = await rd.call('execution.wait', {executionId: run.executionId, cursor: 1000000, timeoutMs: 1000}); \
+          state = waited.data && waited.data.state || state; } \
+        if (state !== 'succeeded') throw new Error('sleep ended ' + state);";
+    let graph = pausable_graph(sleep);
+    let (status, process) = h
+        .api
+        .call(
+            Method::POST,
+            "/api/processes",
+            Some(process_body(0, graph, PAUSE_CRITERION)),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{process}");
+    let process_id = process["id"].as_str().expect("process id").to_owned();
+    let (status, approved) = h
+        .api
+        .call(
+            Method::POST,
+            &format!("/api/processes/{process_id}/approve"),
+            Some(json!({"expectedVersion": 1})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{approved}");
+    let task = h
+        .api
+        .post(
+            "/api/tasks",
+            json!({
+                "commandId": "task-pause-create",
+                "expectedVersion": 0,
+                "title": "Run a script that outlives a pause",
+                "request": "Run the pinned script and survive a pause.",
+                "criteria": [PAUSE_CRITERION],
+                "projectId": project_id,
+                "workflowSelection": "pinned",
+                "preferredProcessId": process_id
+            }),
+        )
+        .await;
+    let task_id = task["id"].as_str().expect("Task ID").to_owned();
+    start_task(&h.api, &task_id, "task-pause").await;
+    let workflow_id = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let task = h.api.get(&format!("/api/tasks/{task_id}")).await;
+            if let Some(id) = task["phases"][0]["workflowId"].as_str() {
+                return id.to_owned();
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("Task Workflow");
+    let running = wait_workflow(&h.api, &workflow_id, script_running).await;
+    evidence.record("script_running_before_pause", running);
+
+    let finished = assert_pause_keeps_attempt(&h.api, &workflow_id, Duration::from_secs(2)).await;
+    let task = h.api.get(&format!("/api/tasks/{task_id}")).await;
+    assert_eq!(
+        task["state"], "running",
+        "a paused child keeps its Task running: {task}"
+    );
+    evidence.record(
+        "attempt_succeeded_while_paused",
+        json!({"workflow": finished, "task": task}),
+    );
+
+    let resumed = workflow_command(&h.api, &workflow_id, "resume").await;
+    assert_eq!(resumed["state"], "executing", "{resumed}");
+    let terminal = wait_for_task_terminal(&h.api, &task_id).await;
+    assert_eq!(terminal["state"], "completed", "{terminal}");
+    evidence.record("resumed_task_completed", terminal);
+    evidence.snapshot(h.state.pool().as_ref()).await;
     h.stop().await;
 }

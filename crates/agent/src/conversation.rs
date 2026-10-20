@@ -172,16 +172,6 @@ impl ConversationManager {
         rows.into_iter().map(map_conversation).collect()
     }
 
-    /// Read history only after the conversation has been explicitly created.
-    pub async fn ensure_conversation(
-        &self,
-        id: &str,
-        _title: &str,
-    ) -> Result<Vec<rushdino_common::models::Message>> {
-        self.get_conversation(id).await?;
-        self.get_messages(id).await
-    }
-
     /// History sent to `model` for the next turn. A model switch restarts the
     /// context at the last `SWITCH_CONTEXT_EXCHANGES` user turns; compaction
     /// restarts it at the kept messages behind a summary. The full transcript
