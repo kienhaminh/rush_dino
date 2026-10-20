@@ -1,4 +1,5 @@
 use crate::orchestration::workflow_store::WorkflowStore;
+use rushdino_agent::WorkflowOutcome;
 use rushdino_common::orchestration::WorkflowGraph;
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
@@ -489,6 +490,135 @@ async fn an_unavailable_report_falls_back_to_the_plain_result() {
     let (frames, _) = store.graph_publish_with(Some(&reports)).await.unwrap();
     let content = content_for(&frames, &work).await;
     assert!(content.contains("Result:\n\nThe source provides useful notes."));
+}
+
+/// Takes a Workflow through Dino's report: nothing is posted while it is being
+/// written, and the written report is posted verbatim.
+async fn report_round_trip(
+    store: &WorkflowStore,
+    work: &str,
+    report: &str,
+) -> super::ReportRequest {
+    use super::WorkflowReport;
+    let mut reports = std::collections::HashMap::new();
+    let (frames, mut requests) = store.graph_publish_with(Some(&reports)).await.unwrap();
+    assert!(frames.is_empty(), "nothing is posted before the report");
+    assert_eq!(requests.len(), 1);
+    let request = requests.remove(0);
+    reports.insert(request.key.clone(), WorkflowReport::Writing);
+    let (frames, requests) = store.graph_publish_with(Some(&reports)).await.unwrap();
+    assert!(frames.is_empty() && requests.is_empty());
+    reports.insert(request.key.clone(), WorkflowReport::Written(report.into()));
+    let (frames, _) = store.graph_publish_with(Some(&reports)).await.unwrap();
+    assert_eq!(content_for(&frames, work).await, report);
+    request
+}
+
+async fn add_user_message(pool: &SqlitePool, content: &str) {
+    sqlx::query("INSERT INTO messages (id,conversation_id,role,content,created_at) VALUES ('u1',?,'user',?,'2026-01-01T00:00:00.000Z')")
+        .bind(CONVERSATION)
+        .bind(content)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn failed_workflows_are_reported_by_dino_without_provider_detail() {
+    let (_home, pool, store) = setup().await;
+    add_user_message(&pool, "Làm giúp tôi nhé").await;
+    let work = create_and_start(&store, "So sánh Bun và Node").await;
+    let collect = claim(&store).await;
+    store
+        .graph_finish(&collect, Err("PRIVATE_PROVIDER_ERROR".into()), false)
+        .await
+        .unwrap();
+
+    let request = report_round_trip(&store, &work, "Workflow không chạy xong.").await;
+    assert_eq!(request.outcome, WorkflowOutcome::Failed);
+    assert_eq!(request.objective, "So sánh Bun và Node");
+    assert_eq!(request.user_text.as_deref(), Some("Làm giúp tôi nhé"));
+    assert!(request.draft.contains("did not complete successfully"));
+    assert!(!request.draft.contains("PRIVATE_"));
+    assert!(!request.draft.contains("rushdino://"));
+}
+
+#[tokio::test]
+async fn failed_verification_gives_dino_the_review_and_unmet_criteria() {
+    let (_home, _pool, store) = setup().await;
+    let work = create_and_start(&store, "Prepare a verified summary").await;
+    collect_notes(&store).await;
+    let verify = claim(&store).await;
+    let verdict = json!({
+        "passed": false,
+        "summary": "The conclusion is not supported.",
+        "criteria": [
+            {"criterion": "Mention the provided source", "passed": true, "evidence": [{"nodeId":"collect","quote":"useful notes"}]},
+            {"criterion": "Reach a supported conclusion", "passed": false, "evidence": []}
+        ]
+    });
+    store
+        .graph_finish(&verify, Ok(verdict.to_string()), false)
+        .await
+        .unwrap();
+
+    let request = report_round_trip(&store, &work, "Chưa xác nhận được kết luận.").await;
+    assert_eq!(request.outcome, WorkflowOutcome::Failed);
+    assert!(request.draft.contains("The conclusion is not supported."));
+    assert!(request.draft.contains("- Reach a supported conclusion"));
+}
+
+#[tokio::test]
+async fn cancelled_workflows_are_reported_by_dino() {
+    let (_home, _pool, store) = setup().await;
+    let work = create_and_start(&store, "So sánh Bun và Node").await;
+    let version = store.graph_get(OWNER, &work).await.unwrap()["workflowVersion"].clone();
+    transition(&store, &work, GraphAction::Cancel, version).await;
+
+    let request = report_round_trip(&store, &work, "Đã huỷ workflow.").await;
+    assert_eq!(request.outcome, WorkflowOutcome::Cancelled);
+    assert_eq!(request.draft, "This workflow was cancelled.");
+}
+
+#[tokio::test]
+async fn paused_workflows_are_reported_by_dino_with_the_reason() {
+    let (_home, _pool, store) = setup().await;
+    let work = create_and_start(&store, "So sánh Bun và Node").await;
+    let version = store.graph_get(OWNER, &work).await.unwrap()["workflowVersion"].clone();
+    transition(&store, &work, GraphAction::Pause, version).await;
+
+    let request = report_round_trip(&store, &work, "Workflow đang tạm dừng.").await;
+    assert_eq!(request.outcome, WorkflowOutcome::Paused);
+    assert!(request.draft.contains("paused and needs attention"));
+    assert!(request.draft.contains("It was paused on request."));
+}
+
+#[tokio::test]
+async fn an_unavailable_report_keeps_the_template_for_every_outcome() {
+    use super::WorkflowReport;
+    let (_home, _pool, store) = setup().await;
+    let cancelled = create_and_start(&store, "Cancel me").await;
+    let version = store.graph_get(OWNER, &cancelled).await.unwrap()["workflowVersion"].clone();
+    transition(&store, &cancelled, GraphAction::Cancel, version).await;
+    let paused = create_and_start(&store, "Pause me").await;
+    let version = store.graph_get(OWNER, &paused).await.unwrap()["workflowVersion"].clone();
+    transition(&store, &paused, GraphAction::Pause, version).await;
+
+    let (_, requests) = store
+        .graph_publish_with(Some(&Default::default()))
+        .await
+        .unwrap();
+    let reports = requests
+        .iter()
+        .map(|request| (request.key.clone(), WorkflowReport::Unavailable))
+        .collect();
+    let (frames, _) = store.graph_publish_with(Some(&reports)).await.unwrap();
+    let content = content_for(&frames, &cancelled).await;
+    assert!(content.starts_with("[Cancel me](rushdino://workflows/"));
+    assert!(content.ends_with("\n\nThis workflow was cancelled."));
+    let content = content_for(&frames, &paused).await;
+    assert!(content.starts_with("[Pause me](rushdino://workflows/"));
+    assert!(content.contains("This workflow is paused and needs attention."));
 }
 
 #[test]

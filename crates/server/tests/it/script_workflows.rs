@@ -91,9 +91,13 @@ impl Harness {
             "/v1/chat/completions",
             axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
                 let mut seen = seen.lock().unwrap();
+                // Dino's report of a finished Workflow is not a planner call.
+                if planner_user_text(&body).starts_with("You are Dino, the user's assistant.") {
+                    return std::future::ready(planner_sse("The workflow did not finish."));
+                }
                 let reply = replies[seen.len() % replies.len()].clone();
                 seen.push(body);
-                async move { planner_sse(&reply) }
+                std::future::ready(planner_sse(&reply))
             }),
         ))
         .await;

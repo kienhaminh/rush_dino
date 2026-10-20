@@ -118,6 +118,7 @@ pub use system_broker::{
 };
 pub use tool_registry::{Tool, ToolRegistry};
 pub use usage_metrics_store::{UsageMetricRow, UsageMetricSnapshot, UsageMetricsStore};
+pub use workflow_reports::WorkflowOutcome;
 
 pub use team_ops::{
     assign_work, default_temperament, handoff, list_teammates, persist_teammate,

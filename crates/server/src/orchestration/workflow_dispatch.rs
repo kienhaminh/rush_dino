@@ -307,8 +307,8 @@ impl GraphDispatcher {
         }
     }
 
-    /// Has Dino write a short report of a completed Workflow in the background;
-    /// delivery posts the plain result if it fails or takes too long.
+    /// Has Dino write a short report of a Workflow outcome in the background;
+    /// delivery posts the plain template if it fails or takes too long.
     fn write_report(&self, engine: Arc<AgentEngine>, request: ReportRequest) {
         self.reports.start(&request.key, Instant::now());
         if self.safety.kill_switch.engaged() {
@@ -320,6 +320,7 @@ impl GraphDispatcher {
             let report = tokio::time::timeout(
                 super::workflow_reports::REPORT_LIMIT,
                 engine.report_workflow(
+                    request.outcome,
                     &request.objective,
                     &request.draft,
                     request.user_text.as_deref(),
