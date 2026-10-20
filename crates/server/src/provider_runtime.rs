@@ -131,9 +131,9 @@ pub async fn refresh_runtime_from_disk(
             });
 
             let auth_method = match &resolved.provider_config {
-                ProviderConfig::OpenRouter { .. } | ProviderConfig::OpenCode { .. } => {
-                    AuthMethod::ApiKey
-                }
+                ProviderConfig::OpenRouter { .. }
+                | ProviderConfig::OpenCode { .. }
+                | ProviderConfig::Vercel { .. } => AuthMethod::ApiKey,
                 ProviderConfig::OpenAI { auth, .. } => match auth {
                     OpenAIAuth::ApiKey { .. } => AuthMethod::ApiKey,
                     OpenAIAuth::Codex { .. } => AuthMethod::OAuth,
@@ -285,6 +285,15 @@ pub async fn resolve_selected_provider(
                 .await?
                 .models;
         }
+        if profile.provider_kind == Provider::Vercel
+            && model != profile.default_model
+            && catalog.is_empty()
+        {
+            catalog = crate::vercel_catalog::VercelCatalog::new(config.data_dir.clone())
+                .models(&profile, false)
+                .await?
+                .models;
+        }
         if profile.provider_kind == Provider::OpenCode
             && model != profile.default_model
             && !catalog.iter().any(|entry| entry.id == model)
@@ -319,6 +328,9 @@ pub async fn resolve_selected_provider(
                 model: selected, ..
             }
             | ProviderConfig::OpenCode {
+                model: selected, ..
+            }
+            | ProviderConfig::Vercel {
                 model: selected, ..
             } => *selected = model.to_owned(),
         }
@@ -525,6 +537,18 @@ pub(crate) async fn provider_config_from_profile(
                 routes: crate::opencode_catalog::cached_routes(&config.data_dir, profile),
             })
         }
+        Provider::Vercel => {
+            if profile.auth_method != AuthMethod::ApiKey {
+                return Err(AppError::Validation(
+                    "Vercel AI Gateway requires API-key authentication".into(),
+                ));
+            }
+            Ok(ProviderConfig::Vercel {
+                api_key: require_api_key(credentials.profiles.get(&profile.id), &profile.id)?,
+                model: profile.default_model.clone(),
+                base_url: Some(crate::vercel_catalog::base_url(profile)?),
+            })
+        }
         Provider::Ollama => Ok(ProviderConfig::Ollama {
             base_url: normalize_ollama_base_url(profile.base_url.as_deref()),
             model: profile.default_model.clone(),
@@ -601,5 +625,6 @@ pub fn provider_kind_label(kind: &Provider) -> &'static str {
         Provider::Anthropic => "anthropic",
         Provider::OpenRouter => "openrouter",
         Provider::OpenCode => "opencode",
+        Provider::Vercel => "vercel",
     }
 }

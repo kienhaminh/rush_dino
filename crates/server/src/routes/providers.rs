@@ -192,18 +192,15 @@ pub async fn update_profile(
         .find(|p| p.id == id)
         .ok_or_else(|| AppError::Validation(format!("Profile not found: {}", id)))?;
 
-    if matches!(
-        profile.provider_kind,
-        Provider::OpenRouter | Provider::OpenCode
-    ) && payload.auth_method != AuthMethod::ApiKey
-    {
+    let key_only = match profile.provider_kind {
+        Provider::OpenRouter => Some("OpenRouter"),
+        Provider::OpenCode => Some("OpenCode"),
+        Provider::Vercel => Some("Vercel AI Gateway"),
+        _ => None,
+    };
+    if let Some(name) = key_only.filter(|_| payload.auth_method != AuthMethod::ApiKey) {
         return Err(AppError::Validation(format!(
-            "{} requires API-key authentication",
-            if profile.provider_kind == Provider::OpenCode {
-                "OpenCode"
-            } else {
-                "OpenRouter"
-            }
+            "{name} requires API-key authentication"
         )));
     }
     if payload.default_model.trim().is_empty() {
@@ -243,6 +240,7 @@ pub async fn update_profile(
 fn validate_base_url(profile: &ProviderProfile) -> Result<()> {
     match profile.provider_kind {
         Provider::OpenRouter => crate::openrouter_catalog::base_url(profile).map(drop),
+        Provider::Vercel => crate::vercel_catalog::base_url(profile).map(drop),
         Provider::OpenCode => {
             rushdino_providers::opencode::resolve_base_url(profile.base_url.as_deref()).map(drop)
         }
@@ -253,6 +251,13 @@ fn validate_base_url(profile: &ProviderProfile) -> Result<()> {
 pub(crate) fn sync_openrouter_profile(state: &AppState, profile: &ProviderProfile) {
     if profile.provider_kind == Provider::OpenRouter {
         let catalog = state.openrouter_catalog.clone();
+        let profile = profile.clone();
+        tokio::spawn(async move {
+            let _ = catalog.models(&profile, false).await;
+        });
+    }
+    if profile.provider_kind == Provider::Vercel {
+        let catalog = state.vercel_catalog.clone();
         let profile = profile.clone();
         tokio::spawn(async move {
             let _ = catalog.models(&profile, false).await;
@@ -405,6 +410,10 @@ pub async fn list_provider_models(
         let result = state.opencode_catalog.models(&profile, false).await?;
         return Ok(catalog_response(result.models, result.source));
     }
+    if profile.provider_kind == Provider::Vercel {
+        let result = state.vercel_catalog.models(&profile, false).await?;
+        return Ok(catalog_response(result.models, result.source));
+    }
     Ok(catalog_response(models, "static_catalog"))
 }
 
@@ -425,6 +434,11 @@ pub async fn verify_provider_connection(
         models = result.models;
         source = result.source;
     }
+    if profile.provider_kind == Provider::Vercel {
+        let result = state.vercel_catalog.models(&profile, true).await?;
+        models = result.models;
+        source = result.source;
+    }
 
     Ok(Json(VerifyProviderResponse {
         // `ok` remains false for compatibility with callers that used it as a
@@ -435,6 +449,8 @@ pub async fn verify_provider_connection(
         remote_verified: false,
         message: if profile.provider_kind == Provider::OpenRouter {
             "OpenRouter model catalog is available. Catalog sync does not verify API-key validity or inference readiness."
+        } else if profile.provider_kind == Provider::Vercel {
+            "Vercel AI Gateway model catalog is available. Catalog sync does not verify API-key validity or inference readiness."
         } else {
             "The local model catalog is available. No provider request or credential validation was performed; catalog entries do not establish remote availability, account entitlement, or inference readiness."
         }.to_owned(),
@@ -654,6 +670,8 @@ pub(crate) fn load_profile_catalog(
         crate::openrouter_catalog::cached_models(&config.data_dir, &profile)
     } else if profile.provider_kind == Provider::OpenCode {
         crate::opencode_catalog::cached_models(&config.data_dir, &profile)
+    } else if profile.provider_kind == Provider::Vercel {
+        crate::vercel_catalog::cached_models(&config.data_dir, &profile)
     } else {
         rushdino_providers::catalog::get_static_models_for_auth(
             profile.provider_kind.clone(),

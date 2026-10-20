@@ -115,6 +115,8 @@ impl CompletionsProvider {
         let is_cerebras = provider == "cerebras" || base_url.contains("cerebras.ai");
         let is_opencode = provider == "opencode" || base_url.contains("opencode.ai");
         let is_openrouter = provider == "openrouter" || base_url.contains("openrouter.ai");
+        // The gateway forwards to many vendors, so it gets the portable request shape.
+        let is_vercel = provider == "vercel" || base_url.contains("ai-gateway.vercel.sh");
         let is_chutes = base_url.contains("chutes.ai");
         let is_deepseek = base_url.contains("deepseek.com");
 
@@ -122,12 +124,13 @@ impl CompletionsProvider {
             || is_xai
             || is_mistral
             || is_openrouter
+            || is_vercel
             || is_chutes
             || is_deepseek
             || is_zai
             || is_opencode;
 
-        let use_max_tokens = is_mistral || is_chutes || is_openrouter;
+        let use_max_tokens = is_mistral || is_chutes || is_openrouter || is_vercel;
 
         // Groq + qwen3-32b maps all effort levels to "default"
         let reasoning_effort_map: HashMap<String, String> =
@@ -163,7 +166,7 @@ impl CompletionsProvider {
             } else {
                 ThinkingFormat::OpenAI
             },
-            supports_strict_mode: !is_openrouter,
+            supports_strict_mode: !is_openrouter && !is_vercel,
         }
     }
 

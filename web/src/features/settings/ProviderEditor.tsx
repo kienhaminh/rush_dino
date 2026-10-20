@@ -135,6 +135,9 @@ export function ProviderEditor({
                 Anthropic
               </NativeSelectOption>
               <NativeSelectOption value="opencode">OpenCode</NativeSelectOption>
+              <NativeSelectOption value="vercel">
+                Vercel AI Gateway
+              </NativeSelectOption>
             </NativeSelect>
           </Field>
           <Field>
@@ -147,10 +150,20 @@ export function ProviderEditor({
               key={kind}
               defaultValue={
                 profile?.default_model ??
-                (kind === "openrouter" ? "openrouter/auto" : "")
+                (kind === "openrouter"
+                  ? "openrouter/auto"
+                  : kind === "vercel"
+                    ? "anthropic/claude-sonnet-5.5"
+                    : "")
               }
               required
-              placeholder={kind === "ollama" ? "llama3.2" : "Model ID"}
+              placeholder={
+                kind === "ollama"
+                  ? "llama3.2"
+                  : kind === "vercel"
+                    ? "vendor/model"
+                    : "Model ID"
+              }
             />
           </Field>
           <Field>
@@ -167,7 +180,9 @@ export function ProviderEditor({
                     ? "https://opencode.ai/inference"
                     : kind === "openrouter"
                       ? "https://openrouter.ai/api/v1"
-                      : "Provider default"
+                      : kind === "vercel"
+                        ? "https://ai-gateway.vercel.sh/v1"
+                        : "Provider default"
               }
             />
             {kind === "opencode" ? (

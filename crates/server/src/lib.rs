@@ -36,6 +36,7 @@ mod system_broker;
 mod telegram;
 mod trace_retention;
 mod usage_pricing;
+mod vercel_catalog;
 pub mod web_host;
 pub mod web_listener;
 pub mod ws;
