@@ -105,7 +105,7 @@ export function Orchestration({
       <h2 id="scenario-orch">
         Orchestration <span className="scenario-planned">Planned</span>
       </h2>
-      <p className="scenario-backend-intro">
+      <p className="scenario-orch-intro">
         On Telegram, Dino coordinates instead of doing everything in one turn.
         Today it can only hand work to one agent at a time and wait for it
         (delegate), and Telegram hears back once, at the end. Play the

@@ -8,15 +8,8 @@ const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter } = await import("react-router-dom");
 const { ScenarioPage } = await import("./ScenarioPage");
-const {
-  draftAt,
-  drafts,
-  events,
-  progressMessages,
-  sessionLanes,
-  telegramChats,
-} = await import("./conversationScript");
-const { backendStages, backendSteps } = await import("./backendScript");
+const { draftAt, drafts, progressMessages, sessionLanes, telegramChats } =
+  await import("./conversationScript");
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -93,20 +86,6 @@ test("shows the finished conversation on the Mac app, the web and Telegram", asy
     progressMessages.length,
   );
 
-  // Behind the scenes lists every backend step, the last one lit.
-  expect(host.querySelectorAll(".scenario-stage-node")).toHaveLength(
-    backendStages.length,
-  );
-  expect(host.querySelector(".scenario-stage-node.active b")?.textContent).toBe(
-    "Deliver",
-  );
-  expect(host.querySelectorAll(".scenario-backend-log li")).toHaveLength(
-    backendSteps.length,
-  );
-  expect(host.querySelectorAll(".scenario-events li.past")).toHaveLength(
-    events.length,
-  );
-
   await act(async () => root.unmount());
 });
 
@@ -130,30 +109,4 @@ test("types each draft into its composer before it is sent", () => {
       ([from, to]) => reply!.at - 1 >= from && reply!.at - 1 < to,
     ),
   ).toBe(false);
-});
-
-test("walks every turn through receive, admit, prompt, model and save", () => {
-  for (const surface of ["desktop", "web", "telegram"] as const) {
-    const stages = new Set(
-      backendSteps
-        .filter((step) => step.surface === surface)
-        .map((step) => step.stage),
-    );
-    for (const stage of ["ingress", "lane", "context", "model", "persist"])
-      expect(stages.has(stage as never)).toBe(true);
-  }
-  // Not built yet: shaping the reply for each surface, the Telegram wait
-  // and resume, and the orchestrator's sessions and progress messages.
-  const planned = backendSteps.filter((step) => step.planned);
-  expect(new Set(planned.map((step) => step.stage))).toEqual(
-    new Set(["context", "wait", "ingress", "deliver", "sessions"]),
-  );
-  for (const surface of ["desktop", "web", "telegram"] as const)
-    expect(
-      planned.some(
-        (step) => step.surface === surface && step.stage === "context",
-      ),
-    ).toBe(true);
-  const times = backendSteps.map((step) => step.at);
-  expect(times).toEqual([...times].sort((a, b) => a - b));
 });

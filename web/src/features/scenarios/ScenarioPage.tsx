@@ -11,7 +11,6 @@ import {
   desktopStory,
   direct,
   draftAt,
-  events,
   group,
   lastAt,
   laneStatus,
@@ -20,24 +19,14 @@ import {
   telegramChats,
   webSent,
   webStory,
-  type Surface,
   type TelegramChat,
 } from "./conversationScript";
 import { storyTimes } from "./sampleTraces";
-import { BackendPipeline, BehindTheScenes } from "./BehindTheScenes";
 import { Orchestration } from "./Orchestration";
 import { ScenarioBar } from "./ScenarioBar";
 import { StoryReplay } from "./StoryReplay";
 import { useScenario } from "./useScenario";
 import "./ScenarioPage.css";
-
-const surfaceLabels: Record<Surface, string> = {
-  desktop: "Mac app",
-  web: "Web",
-  telegram: "Telegram",
-};
-
-const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 
 /** Whether `time` falls inside a story's run, from send to last word. */
 function running(time: number, sent: number, story: typeof desktopStory) {
@@ -302,7 +291,6 @@ export function ScenarioPage() {
   const { time } = scenario;
   const replay = String(scenario.run);
   const chapter = lastAt(chapters, time);
-  const current = lastAt(events, time);
   return (
     <ScrollArea
       className="min-h-0 flex-1 overflow-hidden"
@@ -344,7 +332,6 @@ export function ScenarioPage() {
             ))}
           </div>
         </ScenarioBar>
-        <BackendPipeline time={time} />
       </div>
       <div className="scenario-stage">
         <DesktopSurface time={time} replay={replay} onStop={scenario.pause} />
@@ -352,32 +339,6 @@ export function ScenarioPage() {
         <PhoneSurface time={time} />
       </div>
       <Orchestration time={time} onSeek={scenario.seek} />
-      <BehindTheScenes time={time} onSeek={scenario.seek} />
-      <section className="scenario-events" aria-labelledby="scenario-events">
-        <h2 id="scenario-events">What happens</h2>
-        <ol>
-          {events.map((event) => (
-            <li
-              key={`${event.at}-${event.text}`}
-              className={cn(
-                time >= event.at ? "past" : "future",
-                event === current && "current",
-              )}
-            >
-              <button type="button" onClick={() => scenario.seek(event.at)}>
-                <span className="scenario-event-time">{seconds(event.at)}</span>
-                <span className={cn("scenario-event-surface", event.surface)}>
-                  {surfaceLabels[event.surface]}
-                </span>
-                {event.text}
-                {event.planned && (
-                  <span className="scenario-planned">Planned</span>
-                )}
-              </button>
-            </li>
-          ))}
-        </ol>
-      </section>
     </ScrollArea>
   );
 }
