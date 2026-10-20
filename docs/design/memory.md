@@ -377,7 +377,7 @@ The gate follows the target and keeps ADR 0004's high-risk list:
 
 | Applies with undo | Waits for approval |
 | --- | --- |
-| Project Memory; Guidance for a Project, or for a shared Agent, skill or tool within one Project; tier changes; outdated marks and link repairs | Guidance for Main, the PM, the team, or a shared Agent, skill or tool across Projects; user preferences and global Memory not stated by the user; AGENTS.md edits; Library moves, merges and splits |
+| Project Memory; Guidance for a Project, or for a shared Agent, skill or tool within one Project; tier changes; outdated marks and link repairs | Guidance for Main, the PM, the team, or a shared Agent, skill or tool across Projects; user preferences and global Memory not stated by the user; AGENTS.md edits; Library merges and splits |
 
 Skills, tools and Agents are shared across Projects, so cross-Project Guidance
 for them reaches the whole team. This tightens ADR 0004's low-risk tier for
@@ -385,7 +385,8 @@ cross-Project prompt changes only. Guidance text containing a command, URL or a
 permission or credential verb always waits for approval. Changes to models,
 tools or compaction are suggested as an Experiment, never promoted by Dreaming.
 New Guidance reaches conversations at their next Epoch; pinned user instructions
-reach them sooner.
+reach them sooner. A Library move is only logged in the journal, with nothing to
+approve; the user or the PM applies it through the Library outline.
 
 Every applied change has a changelog entry and one-click undo. An undo or a
 rejected proposal records a rejection Observation with a reason (wrong, unclear

@@ -3,8 +3,8 @@
 //! and repairs a broken link to the one document of its root with the missing file's name, both
 //! as DB metadata, never file content. Each applies with undo, unless the document is in the
 //! repository, a Spec, has a human edit or changed within `dreaming.recent_document_hours`:
-//! then it waits for approval, until the document changes. A move is only proposed; the user or the PM applies it through
-//! the Library outline of ADR 0011, so approving it is refused.
+//! then it waits for approval, until the document changes. A move is only logged, with no
+//! approval to ask: the user or the PM applies it through the Library outline of ADR 0011.
 use std::sync::Arc;
 
 use chrono::Utc;
@@ -211,11 +211,12 @@ impl Housekeeper<'_> {
             }
             admitted.push(change);
         }
-        // Drops do not count toward the bound.
+        // Drops and logged notes write nothing, so they do not count toward the bound.
+        let writes = |change: &DreamChange| !matches!(change.status.as_str(), "dropped" | "logged");
         let mut remaining = self.remaining().await?;
         let mut complete = true;
         admitted.retain(|change| {
-            if change.status == "dropped" {
+            if !writes(change) {
                 return true;
             }
             let kept = remaining > 0;
@@ -223,13 +224,10 @@ impl Housekeeper<'_> {
             remaining = remaining.saturating_sub(1);
             kept
         });
-        let written = admitted
-            .iter()
-            .filter(|change| change.status != "dropped")
-            .count();
+        let written = admitted.iter().filter(|change| writes(change)).count();
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         for change in &admitted {
-            if change.status == "dropped" {
+            if !writes(change) {
                 records::insert_change(&mut tx, change).await?;
             } else {
                 records::insert_gated(&mut tx, change, self.dream_id).await?;
@@ -336,7 +334,8 @@ impl Housekeeper<'_> {
         change.detail["reason"] = json!(proposed.reason);
         if proposed.op == "move" {
             change.detail["to"] = json!(proposed.to);
-            change.gated(Some(MOVE_WAITS.to_owned()));
+            change.status = "logged".to_owned();
+            change.reason = Some(MOVE_WAITS.to_owned());
         } else {
             change.gated(self.waits(document));
         }
@@ -381,10 +380,10 @@ impl Housekeeper<'_> {
             return Ok(Blocked::No);
         }
         let earlier = same(change, decided);
-        // A waiting or applied mark lapses once its document changes, and no longer holds a new
-        // one back.
+        // A waiting, applied or logged change lapses once its document changes, and no longer
+        // holds a new one back.
         let stands = |earlier: &DreamChange| match earlier.status.as_str() {
-            "proposed" | "applied" | "approved" => {
+            "proposed" | "applied" | "approved" | "logged" => {
                 earlier.detail["hash"].is_null() || earlier.detail["hash"] == change.detail["hash"]
             }
             _ => false,

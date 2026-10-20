@@ -1,14 +1,14 @@
 //! Project Library housekeeping by the Project dream (ADR 0035, #319): a Project dream marks a
 //! note that newer work contradicts as outdated and repairs a broken link, both as DB metadata
 //! with undo, never by changing the file. A document with a human edit or in the repository
-//! (a linked folder) receives only proposals, and a move is only proposed: approving it is
-//! refused until the Library outline of ADR 0011 exists.
+//! (a linked folder) receives only proposals, and a move is only logged: nothing applies it
+//! until the Library outline of ADR 0011 exists.
 //!
 //! Failure scenarios this E2E guards:
 //! - a Project dream rewrites a Library file instead of recording metadata;
 //! - an outdated mark or link repair on an agent-written note waits for approval;
 //! - a human-edited or repository document is marked or repaired without approval;
-//! - a move applies, or its approval moves anything;
+//! - a move applies, waits for approval or counts toward the dream's approval notice;
 //! - an undone mark still shows on the document;
 //! - a mark, applied or waiting, still shows once its document changed, or holds back a mark
 //!   of the new content;
@@ -182,7 +182,7 @@ async fn project_dream_marks_outdated_notes_and_repairs_links() {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|change| change["status"] != "dropped")
+        .filter(|change| !matches!(change["status"].as_str(), Some("dropped" | "logged")))
         .count();
     assert!(
         journal["changes"]
@@ -194,7 +194,18 @@ async fn project_dream_marks_outdated_notes_and_repairs_links() {
     );
     assert_eq!(
         dreamed["operations"], written,
-        "the dream counts the changes it wrote, not the dropped ones: {dreamed}"
+        "the dream counts the changes it wrote, not the dropped or logged ones: {dreamed}"
+    );
+    let waiting = journal["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|change| change["status"] == "proposed")
+        .count();
+    assert_eq!(waiting, 2, "the human-edited mark and the README repair: {journal:#}");
+    assert_eq!(
+        dreamed["approvals"], waiting,
+        "the dream notifies only of what waits for approval: {dreamed}"
     );
 
     let outdated = change(&journal, "mark_outdated", "decisions/storage.md");
@@ -222,8 +233,8 @@ async fn project_dream_marks_outdated_notes_and_repairs_links() {
     assert_eq!(readme["gate"], "approval", "{readme}");
     assert_eq!(readme["detail"]["target"], "docs/setup.md", "{readme}");
     let moved = change(&journal, "move", "decisions/storage.md");
-    assert_eq!(moved["status"], "proposed", "{moved}");
-    assert_eq!(moved["gate"], "approval", "{moved}");
+    assert_eq!(moved["status"], "logged", "{moved}");
+    assert_eq!(moved["gate"], Value::Null, "{moved}");
 
     let (status, refused) = env
         .api()
