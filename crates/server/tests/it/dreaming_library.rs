@@ -12,7 +12,8 @@
 //! - an undone mark still shows on the document;
 //! - a mark, applied or waiting, still shows once its document changed, or holds back a mark
 //!   of the new content;
-//! - a waiting proposal of the old content still waits for approval once its document changed;
+//! - a waiting proposal of the old content still waits for approval, or can be approved, once
+//!   its document changed;
 //! - an undone, rejected or expired mark returns before two runs after it support it;
 //! - a link to an existing file the dream does not read (an upload) is repaired;
 //! - an agent searching the Library does not see a mark or repair;
@@ -202,7 +203,10 @@ async fn project_dream_marks_outdated_notes_and_repairs_links() {
         .iter()
         .filter(|change| change["status"] == "proposed")
         .count();
-    assert_eq!(waiting, 2, "the human-edited mark and the README repair: {journal:#}");
+    assert_eq!(
+        waiting, 2,
+        "the human-edited mark and the README repair: {journal:#}"
+    );
     assert_eq!(
         dreamed["approvals"], waiting,
         "the dream notifies only of what waits for approval: {dreamed}"
@@ -552,12 +556,28 @@ async fn a_waiting_mark_of_a_changed_note_does_not_hold_back_a_new_one() {
     env.say_to(&atlas, "Actually, sessions moved to Postgres.", "Noted.")
         .await;
     let first = env.dream_of(&atlas).await;
+    let waiting = sessions_mark(&env, &atlas, &first).await;
     assert_eq!(
-        sessions_mark(&env, &atlas, &first).await["status"],
-        "proposed",
+        waiting["status"], "proposed",
         "a human-edited note's mark waits for approval"
     );
     std::fs::write(&note, "# Sessions\nSessions live in Redis, replicated.\n").unwrap();
+    let (status, refused) = env
+        .api()
+        .call(
+            Method::POST,
+            &format!(
+                "/api/dreams/journal/{}/approve",
+                waiting["id"].as_str().unwrap()
+            ),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(
+        status.as_u16(),
+        409,
+        "a mark of the old content is not approved: {refused}"
+    );
 
     env.say_to(&atlas, "Actually, Postgres keeps the sessions.", "Noted.")
         .await;

@@ -5,7 +5,7 @@
 //! repository, a Spec, has a human edit or changed within `dreaming.recent_document_hours`:
 //! then it waits for approval, until the document changes. A move is only logged, with no
 //! approval to ask: the user or the PM applies it through the Library outline of ADR 0011.
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 
 use chrono::Utc;
 use rushdino_common::{
@@ -472,6 +472,39 @@ fn one_line(text: &str, chars: usize) -> String {
         .chars()
         .take(chars)
         .collect()
+}
+
+/// Refuses an outdated mark whose document's content is no longer the content it was judged
+/// on; the next dream judges the new content.
+pub(super) async fn check_current(
+    pool: &SqlitePool,
+    home: &Path,
+    change: &DreamChange,
+) -> Result<()> {
+    if change.operation != "mark_outdated" {
+        return Ok(());
+    }
+    let Some(hash) = change.detail["hash"].as_str() else {
+        return Ok(());
+    };
+    let text = |name: &str| change.detail[name].as_str().unwrap_or_default();
+    let roots = Library::new(pool.clone(), home.to_owned(), None)
+        .roots(&change.scope)
+        .await?;
+    let current = match roots.iter().find(|root| root.name == text("root")) {
+        Some(root) => tokio::fs::read(root.path.join(text("path")))
+            .await
+            .ok()
+            .map(|bytes| sha256_hex(&bytes)),
+        None => None,
+    };
+    if current.as_deref() == Some(hash) {
+        Ok(())
+    } else {
+        Err(AppError::Conflict(
+            "the document changed since this proposal; the next dream judges it again".to_owned(),
+        ))
+    }
 }
 
 /// Applies housekeeping change `change`: writes its mark and returns what undo needs.

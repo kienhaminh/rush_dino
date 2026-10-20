@@ -2,7 +2,7 @@
 //! that alters what reaches prompts is a proposal the operator approves or rejects; attaching
 //! evidence to a record, which leaves its text alone, applies at once. Approval writes against
 //! the version the change was proposed on, so a record that changed since is never overwritten.
-use std::collections::HashSet;
+use std::{collections::HashSet, path::Path};
 
 use chrono::Utc;
 use serde::Serialize;
@@ -604,14 +604,17 @@ impl DreamChange {
 }
 
 /// Applies proposal `id`, refusing when `expected_version` or the version it was proposed on
-/// is no longer the record's, and an edit of a record that is not yet active.
+/// is no longer the record's, an edit of a record that is not yet active, and an outdated mark
+/// of a document whose content changed since; `home` holds the Projects' Libraries.
 pub async fn approve(
     pool: &SqlitePool,
+    home: &Path,
     id: &str,
     expected_version: Option<i64>,
 ) -> Result<DreamChange> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let change = pending(&mut tx, id).await?;
+    super::library::check_current(pool, home, &change).await?;
     apply_in(&mut tx, &change, expected_version).await?;
     decide(&mut tx, id, "approved", None, "operator").await?;
     let approved = change_in(&mut tx, id).await?;

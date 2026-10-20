@@ -152,7 +152,13 @@ pub async fn approve(
 ) -> std::result::Result<Json<dreaming::records::DreamChange>, PilotApiError> {
     state.orchestration.owner(principal)?;
     Ok(Json(
-        dreaming::records::approve(state.pool().as_ref(), &id, request.expected_version).await?,
+        dreaming::records::approve(
+            state.pool().as_ref(),
+            &state.config().data_dir,
+            &id,
+            request.expected_version,
+        )
+        .await?,
     ))
 }
 
