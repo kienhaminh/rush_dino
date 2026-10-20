@@ -127,6 +127,19 @@ export const settingsApi = {
     ),
   removeProfile: (id: string) =>
     request(`/api/profiles/${segment(id)}`, { method: "DELETE" }),
+  startProfileSignIn: (id: string) =>
+    request<OpenRouterSession>(
+      `/api/providers/${segment(id)}/connect-oauth/start`,
+      { method: "POST" },
+    ),
+  completeProfileSignIn: (id: string, sessionId: string, redirect: string) =>
+    request<{ status: string }>(
+      `/api/providers/${segment(id)}/connect-oauth/complete`,
+      {
+        method: "POST",
+        body: { session_id: sessionId, redirect_url: redirect },
+      },
+    ),
   startOpenRouter: () =>
     request<OpenRouterSession>("/api/web/openrouter/connect/start", {
       method: "POST",
