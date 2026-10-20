@@ -1,21 +1,17 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { useNavigate } from "react-router-dom";
-import { AlertCircleIcon, ArrowUpRightIcon, CheckIcon } from "lucide-react";
+import { AlertCircleIcon, CheckIcon, LayoutDashboardIcon } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { PanelLoading } from "./PanelFeedback";
 import { cn } from "@/lib/utils";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import {
-  Sheet,
-  SheetClose,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
 import { ApiError } from "@/lib/http";
 import { chatApi } from "../chat/api";
 import {
@@ -35,7 +31,6 @@ type Props = {
   panel: PanelDocument;
   conversationId?: string;
   messageId: string;
-  fallbackText?: string;
 };
 
 type WriteQueue = {
@@ -127,6 +122,53 @@ function routeForAction(action: PanelAction): string {
   }
 }
 
+// Separate enter/leave margins keep a panel on the boundary from remounting
+// on every small scroll.
+const MOUNT_MARGIN = "400px 0px";
+const UNMOUNT_MARGIN = "800px 0px";
+
+/** Calls `onEnter` when the element nears its scroll viewport, `onLeave` when it is far. */
+function useNearViewport(
+  target: RefObject<HTMLElement | null>,
+  onEnter: () => void,
+  onLeave: () => void,
+) {
+  const callbacks = useRef({ onEnter, onLeave });
+  useEffect(() => {
+    callbacks.current = { onEnter, onLeave };
+  }, [onEnter, onLeave]);
+  useEffect(() => {
+    const element = target.current;
+    if (!element) return;
+    const root = element.closest('[data-slot="scroll-area-viewport"]');
+    const latest = (entries: IntersectionObserverEntry[]) =>
+      entries[entries.length - 1]?.isIntersecting;
+    let near = false;
+    const enter = new IntersectionObserver(
+      (entries) => {
+        if (near || !latest(entries)) return;
+        near = true;
+        callbacks.current.onEnter();
+      },
+      { root, rootMargin: MOUNT_MARGIN },
+    );
+    const leave = new IntersectionObserver(
+      (entries) => {
+        if (!near || latest(entries) !== false) return;
+        near = false;
+        callbacks.current.onLeave();
+      },
+      { root, rootMargin: UNMOUNT_MARGIN },
+    );
+    enter.observe(element);
+    leave.observe(element);
+    return () => {
+      enter.disconnect();
+      leave.disconnect();
+    };
+  }, [target]);
+}
+
 function panelReadyResponse(value: unknown, panel: PanelDocument) {
   return isPanelStateResponse(value, panel);
 }
@@ -135,22 +177,22 @@ export function PanelHost({
   panel,
   conversationId = "desktop",
   messageId,
-  fallbackText: fallbackTextOverride,
 }: Props) {
   const navigate = useNavigate();
-  const [open, setOpen] = useState(false);
-  const openRef = useRef(false);
+  const section = useRef<HTMLElement>(null);
+  const activeRef = useRef(false);
   const [mount, setMount] = useState<PanelMount | null>(null);
-  const [busy, setBusy] = useState(false);
   const [ready, setReady] = useState(false);
   const [notice, setNotice] = useState("");
   const [failure, setFailure] = useState("");
   const [actionPending, setActionPending] = useState(false);
+  const [reservedHeight, setReservedHeight] = useState<number>();
   const mounted = useRef(false);
   const sequence = useRef(0);
   const mountedGeneration = useRef<string | null>(null);
   const lastEventId = useRef(0);
   const readyRef = useRef(false);
+  const failureRef = useRef("");
   const actionInFlight = useRef(false);
   const frame = useRef<HTMLIFrameElement>(null);
   const queue = useRef<WriteQueue>({
@@ -159,26 +201,29 @@ export function PanelHost({
     runner: null,
   });
   const fallbackText =
-    (typeof fallbackTextOverride === "string" && fallbackTextOverride) ||
     (typeof panel?.fallbackText === "string" && panel.fallbackText) ||
     "An interactive summary is available for this message.";
   const documentValid = isPanelDocument(panel);
 
   useEffect(() => {
+    failureRef.current = failure;
+  }, [failure]);
+
+  useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
-      openRef.current = false;
+      activeRef.current = false;
       sequence.current += 1;
       mountedGeneration.current = null;
     };
   }, []);
 
-  const close = useCallback(() => {
-    openRef.current = false;
+  // Unmounting keeps the write queue: pending saves still flush offscreen.
+  const unmount = useCallback(() => {
+    activeRef.current = false;
     sequence.current += 1;
     mountedGeneration.current = null;
-    setOpen(false);
     setMount(null);
     setReady(false);
     readyRef.current = false;
@@ -186,7 +231,7 @@ export function PanelHost({
 
   const mountPanel = useCallback(
     (state: PanelState) => {
-      if (!mounted.current || !openRef.current) return;
+      if (!mounted.current || !activeRef.current) return;
       const nextMount: PanelMount = {
         protocolVersion: 1,
         panel,
@@ -223,7 +268,7 @@ export function PanelHost({
       setNotice(
         "This panel changed in another window. Loaded its saved state.",
       );
-    if (openRef.current) mountPanel(latest.values);
+    if (activeRef.current) mountPanel(latest.values);
   }, [conversationId, messageId, mountPanel, panel]);
 
   const startWriter = useCallback((): Promise<void> => {
@@ -285,49 +330,40 @@ export function PanelHost({
     [startWriter],
   );
 
-  const openPanel = useCallback(async () => {
+  // Remounting always reads the saved state; the snapshot document never changes.
+  const activate = useCallback(async () => {
     sequence.current += 1;
     const currentSequence = sequence.current;
-    openRef.current = true;
-    setOpen(true);
+    activeRef.current = true;
     mountedGeneration.current = null;
     setMount(null);
     setReady(false);
     readyRef.current = false;
     setFailure("");
-    setNotice("");
-    setBusy(true);
     if (!documentValid) {
       setFailure("This interactive panel uses an unsupported version.");
-      setBusy(false);
       return;
     }
+    const current = () =>
+      mounted.current &&
+      sequence.current === currentSequence &&
+      activeRef.current;
     try {
       const actualHash = await sha256Hex(panel.source);
       if (actualHash !== panel.sourceHash) {
-        if (mounted.current && sequence.current === currentSequence)
+        if (current())
           setFailure("This interactive panel could not be verified.");
         return;
       }
       const pending = queue.current.runner;
       if (pending) await pending;
-      if (
-        !mounted.current ||
-        sequence.current !== currentSequence ||
-        !openRef.current
-      )
-        return;
+      if (!current()) return;
       const saved = await chatApi.panelState(
         conversationId,
         messageId,
         panel.panelId,
       );
-      if (
-        !mounted.current ||
-        sequence.current !== currentSequence ||
-        !openRef.current
-      )
-        return;
+      if (!current()) return;
       if (!panelReadyResponse(saved, panel)) {
         setFailure(
           "Saved panel state is unavailable or does not match this panel.",
@@ -338,19 +374,28 @@ export function PanelHost({
       queue.current.pending = null;
       mountPanel(saved.values);
     } catch {
-      if (
-        mounted.current &&
-        sequence.current === currentSequence &&
-        openRef.current
-      )
+      if (current())
         setFailure(
           "The interactive view could not be loaded. The text summary remains available.",
         );
-    } finally {
-      if (mounted.current && sequence.current === currentSequence)
-        setBusy(false);
     }
   }, [conversationId, documentValid, messageId, mountPanel, panel]);
+
+  // A failed panel keeps its fallback until the operator retries.
+  const enterViewport = useCallback(() => {
+    if (!failureRef.current) void activate();
+  }, [activate]);
+  useNearViewport(section, enterViewport, unmount);
+
+  useEffect(() => {
+    const element = section.current;
+    if (!element || !ready) return;
+    const observer = new ResizeObserver(() =>
+      setReservedHeight(element.offsetHeight),
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [ready]);
 
   const handleEntityAction = useCallback(
     async (actionId: string, generationId: string) => {
@@ -360,7 +405,7 @@ export function PanelHost({
       const actionSequence = sequence.current;
       const isCurrentAction = () =>
         mounted.current &&
-        openRef.current &&
+        activeRef.current &&
         sequence.current === actionSequence &&
         mountedGeneration.current === generationId;
       if (!action || !isCurrentAction() || actionInFlight.current) return;
@@ -385,7 +430,6 @@ export function PanelHost({
           setNotice("The requested item could not be opened.");
           return;
         }
-        close();
         navigate(routeForAction(action));
       } catch {
         if (isCurrentAction())
@@ -395,11 +439,11 @@ export function PanelHost({
         if (mounted.current) setActionPending(false);
       }
     },
-    [close, conversationId, messageId, navigate, panel],
+    [conversationId, messageId, navigate, panel],
   );
 
   useEffect(() => {
-    if (!open || !mount || ready || failure) return;
+    if (!mount || ready || failure) return;
     const timer = window.setTimeout(() => {
       if (!readyRef.current)
         setFailure(
@@ -407,10 +451,10 @@ export function PanelHost({
         );
     }, 10_000);
     return () => window.clearTimeout(timer);
-  }, [failure, mount, open, ready]);
+  }, [failure, mount, ready]);
 
   useEffect(() => {
-    if (!mount || !open) return;
+    if (!mount) return;
     const onMessage = (event: MessageEvent<unknown>) => {
       if (
         event.source !== frame.current?.contentWindow ||
@@ -449,140 +493,113 @@ export function PanelHost({
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [enqueueState, handleEntityAction, mount, open]);
+  }, [enqueueState, handleEntityAction, mount]);
 
   const sendMount = () => {
     if (!mount) return;
     frame.current?.contentWindow?.postMessage(mount, "*");
   };
 
+  const snapshotLabel = Number.isFinite(Date.parse(panel?.snapshotAt))
+    ? `Snapshot ${new Date(panel.snapshotAt).toLocaleString()}`
+    : "Saved snapshot";
+  const status =
+    notice ||
+    (actionPending
+      ? "Opening item…"
+      : ready
+        ? "Panel ready"
+        : mount && !failure
+          ? "Preparing interactive view…"
+          : "Read-only snapshot");
+
   return (
-    <section className="mt-3 grid gap-2" aria-label="Interactive panel">
-      <p className="whitespace-pre-wrap text-sm text-muted-foreground [overflow-wrap:anywhere]">
-        {fallbackText}
-      </p>
-      <div>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={!documentValid}
-          onClick={() => void openPanel()}
-        >
-          Open interactive view
-          <ArrowUpRightIcon data-icon="inline-end" aria-hidden="true" />
-        </Button>
-      </div>
-      <Sheet
-        open={open}
-        onOpenChange={(nextOpen) => {
-          if (!nextOpen) close();
-        }}
-      >
-        <SheetContent
-          side="right"
-          showCloseButton={false}
-          className="flex h-dvh max-h-dvh min-h-0 min-w-0 flex-col gap-0 overflow-hidden p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-[42rem]"
-        >
-          <SheetHeader className="shrink-0 border-b px-4 py-4 sm:px-6">
-            <div className="flex items-start justify-between gap-4">
-              <div className="flex min-w-0 flex-col gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <SheetTitle>Interactive view</SheetTitle>
-                  <Badge variant="secondary">Read-only</Badge>
-                </div>
-                <SheetDescription>
-                  {Number.isFinite(Date.parse(panel.snapshotAt))
-                    ? `Snapshot from ${new Date(panel.snapshotAt).toLocaleString()}`
-                    : "A saved view of your workspace"}
-                </SheetDescription>
-              </div>
-              <SheetClose
-                render={<Button type="button" variant="ghost" size="sm" />}
-                onClick={close}
-              >
-                Close
-              </SheetClose>
-            </div>
-          </SheetHeader>
-          <div className="relative min-h-0 flex-1 overflow-hidden">
-            {busy ? (
-              <PanelLoading />
-            ) : failure ? (
-              <ScrollArea
-                className="h-full"
-                viewportProps={{
-                  tabIndex: 0,
-                  "aria-label": "Interactive panel summary",
-                }}
-              >
-                <div className="flex min-w-0 flex-col items-start gap-4 p-6 [overflow-wrap:anywhere]">
-                  <Alert variant="destructive">
-                    <AlertCircleIcon />
-                    <AlertTitle>Interactive view unavailable</AlertTitle>
-                    <AlertDescription>{failure}</AlertDescription>
-                  </Alert>
-                  <p className="whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground">
-                    {fallbackText}
-                  </p>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => void openPanel()}
-                  >
-                    Try again
-                  </Button>
-                </div>
-              </ScrollArea>
-            ) : mount ? (
-              <>
-                {!ready && <PanelLoading label="Preparing interactive view…" />}
-                <iframe
-                  key={mount.generationId}
-                  ref={frame}
-                  title="Interactive snapshot"
-                  src="/openui/panel.html"
-                  sandbox="allow-scripts"
-                  className={cn(
-                    "absolute inset-0 size-full border-0",
-                    !ready && "invisible",
-                  )}
-                  onLoad={sendMount}
-                  onError={() =>
-                    setFailure(
-                      "The interactive panel asset is unavailable. The text summary remains available.",
-                    )
-                  }
-                />
-              </>
-            ) : (
-              <PanelLoading label="Preparing interactive view…" />
-            )}
-          </div>
-          <SheetFooter className="shrink-0 border-t px-5 py-3">
-            <div className="flex min-h-8 w-full items-center justify-between gap-3">
-              <p
-                className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground"
-                role="status"
-                aria-live="polite"
-              >
-                {ready && !notice && !actionPending && (
-                  <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" />
-                )}
-                {notice ||
-                  (actionPending
-                    ? "Opening item…"
-                    : ready
-                      ? "Panel ready"
-                      : "")}
+    <section
+      ref={section}
+      className="mt-3 flex min-w-0 flex-col overflow-hidden rounded-lg border bg-card"
+      style={{ minHeight: ready ? undefined : reservedHeight }}
+      aria-label="Interactive panel"
+    >
+      <header className="flex min-h-9 min-w-0 items-center gap-2 border-b px-3 py-1.5">
+        <LayoutDashboardIcon
+          className="size-3.5 shrink-0 text-primary"
+          aria-hidden="true"
+        />
+        <span className="text-sm font-medium">Interactive view</span>
+        <Badge variant="secondary">Read-only</Badge>
+        <span className="ml-auto truncate text-xs text-muted-foreground tabular-nums">
+          {snapshotLabel}
+        </span>
+      </header>
+      {failure ? (
+        <div className="flex min-w-0 flex-col items-start gap-3 p-3 [overflow-wrap:anywhere]">
+          <Alert variant="destructive">
+            <AlertCircleIcon />
+            <AlertTitle>Interactive view unavailable</AlertTitle>
+            <AlertDescription>{failure}</AlertDescription>
+          </Alert>
+          <p
+            className="whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground"
+            aria-label="Interactive panel summary"
+          >
+            {fallbackText}
+          </p>
+          {documentValid && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void activate()}
+            >
+              Try again
+            </Button>
+          )}
+        </div>
+      ) : (
+        <div className="relative h-[26rem] shrink-0">
+          {!ready && (
+            <ScrollArea
+              className="absolute inset-0"
+              viewportProps={{
+                tabIndex: 0,
+                "aria-label": "Interactive panel summary",
+              }}
+            >
+              <p className="whitespace-pre-wrap p-3 text-sm leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+                {fallbackText}
               </p>
-              <Button type="button" variant="outline" onClick={close}>
-                Close
-              </Button>
-            </div>
-          </SheetFooter>
-        </SheetContent>
-      </Sheet>
+            </ScrollArea>
+          )}
+          {mount && (
+            <iframe
+              key={mount.generationId}
+              ref={frame}
+              title="Interactive snapshot"
+              src="/openui/panel.html"
+              sandbox="allow-scripts"
+              className={cn(
+                "absolute inset-0 size-full border-0",
+                !ready && "invisible",
+              )}
+              onLoad={sendMount}
+              onError={() =>
+                setFailure(
+                  "The interactive panel asset is unavailable. The text summary remains available.",
+                )
+              }
+            />
+          )}
+        </div>
+      )}
+      <footer
+        className="flex min-h-8 min-w-0 items-center gap-2 border-t px-3 py-1.5 text-xs text-muted-foreground"
+        aria-live={notice || actionPending ? "polite" : "off"}
+      >
+        {ready && !notice && !actionPending && (
+          <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" />
+        )}
+        <span className="min-w-0">{status}</span>
+      </footer>
     </section>
   );
 }

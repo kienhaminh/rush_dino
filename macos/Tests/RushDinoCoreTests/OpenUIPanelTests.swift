@@ -447,3 +447,22 @@ private final class OpenUIURLProtocol: URLProtocol, @unchecked Sendable {
 
     override func stopLoading() {}
 }
+
+final class OpenUIPanelExplanationTests: XCTestCase {
+    private func panel(fallback: String) throws -> PanelDocument {
+        let source = #"root = Panel([Text("Overview")])"#
+        let hash = SHA256.hash(data: Data(source.utf8)).map { String(format: "%02x", $0) }.joined()
+        return try JSONDecoder().decode(PanelDocument.self, from: JSONSerialization.data(withJSONObject: [
+            "version": 1, "libraryId": "rushdino", "libraryVersion": "1", "panelId": "p",
+            "source": source, "sourceHash": hash, "snapshotAt": "2026-10-16T00:00:00Z",
+            "fallbackText": fallback, "scopeProjectId": NSNull(), "dataBindings": [:], "actions": [],
+        ]))
+    }
+
+    func testExplanationDropsTheAppendedServerSnapshot() throws {
+        let panel = try panel(fallback: "Projects: 2\n- Alpha (active)")
+        XCTAssertEqual(panel.explanation(in: "Here is the overview.\n\nProjects: 2\n- Alpha (active)"), "Here is the overview.")
+        XCTAssertEqual(panel.explanation(in: "Projects: 2\n- Alpha (active)"), "")
+        XCTAssertEqual(panel.explanation(in: "An unrelated reply."), "An unrelated reply.")
+    }
+}

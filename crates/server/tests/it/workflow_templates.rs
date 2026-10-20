@@ -1,9 +1,12 @@
-//! Public Workflow tool behavior for immutable template revisions and scope.
+//! Retired Workflow templates: save and run are refused, saved templates stay
+//! readable within their scope.
 //!
-//! Writes `workflow_templates.json` to `$CARGO_TARGET_TMPDIR`.
+//! Writes `workflow_templates_*.json` to `$CARGO_TARGET_TMPDIR`.
 use serde_json::{json, Value};
 
 use crate::support::{server::write_artifact, tool_llm::ToolHarness};
+
+const RETIRED: &str = "Workflow templates ran schemaVersion 3 graphs, which are retired";
 
 fn input_schema() -> Value {
     json!({
@@ -33,21 +36,7 @@ fn graph(instructions: &str) -> Value {
             "timeoutSeconds": 60,
             "maxAttempts": 1
         }],
-        "edges": [{
-            "from": "__input",
-            "to": "write_brief",
-            "mappings": [{"fromPointer": "/topic", "toPointer": "/topic"}]
-        }]
-    })
-}
-
-fn save_args(name: &str, expected_version: u64, graph: Value) -> Value {
-    json!({
-        "action": "template_save",
-        "name": name,
-        "expectedVersion": expected_version,
-        "graph": graph,
-        "inputSchema": input_schema()
+        "edges": []
     })
 }
 
@@ -55,54 +44,181 @@ fn tool_json(text: &str) -> Value {
     serde_json::from_str(text).unwrap_or_else(|_| panic!("expected JSON tool result, got {text}"))
 }
 
+async fn operator_id(h: &ToolHarness) -> String {
+    sqlx::query_scalar("SELECT operator_id FROM operator WHERE singleton = 1")
+        .fetch_one(h.state.pool().as_ref())
+        .await
+        .expect("operator ID")
+}
+
+/// Inserts a template saved before retirement, one row per graph revision.
+async fn insert_template(
+    h: &ToolHarness,
+    template_id: &str,
+    (scope_kind, scope_id): (&str, &str),
+    name: &str,
+    revisions: &[&str],
+) {
+    let pool = h.state.pool();
+    let owner = operator_id(h).await;
+    let now = "2026-10-01T00:00:00Z";
+    sqlx::query(
+        "INSERT INTO workflow_templates (template_id,owner_id,scope_kind,scope_id,name,current_version,created_at,updated_at) \
+         VALUES (?,?,?,?,?,?,?,?)",
+    )
+    .bind(template_id)
+    .bind(&owner)
+    .bind(scope_kind)
+    .bind(scope_id)
+    .bind(name)
+    .bind(revisions.len() as i64)
+    .bind(now)
+    .bind(now)
+    .execute(pool.as_ref())
+    .await
+    .expect("insert template");
+    for (index, instructions) in revisions.iter().enumerate() {
+        sqlx::query(
+            "INSERT INTO workflow_template_versions (template_id,owner_id,version,graph_json,input_schema_json,graph_digest,created_at) \
+             VALUES (?,?,?,?,?,?,?)",
+        )
+        .bind(template_id)
+        .bind(&owner)
+        .bind(index as i64 + 1)
+        .bind(graph(instructions).to_string())
+        .bind(input_schema().to_string())
+        .bind(format!("digest-{index}"))
+        .bind(now)
+        .execute(pool.as_ref())
+        .await
+        .expect("insert template version");
+    }
+}
+
 #[tokio::test]
-async fn template_versions_are_immutable_and_runs_bind_the_selected_input() {
+async fn template_save_and_run_are_refused_as_retired() {
     let home = tempfile::tempdir().expect("temp home");
     let h = ToolHarness::start(home.path(), |_| {}).await;
+    insert_template(
+        &h,
+        "tmpl_retired",
+        ("operator", &operator_id(&h).await),
+        "Research brief",
+        &["Write the first brief."],
+    )
+    .await;
 
-    let first = tool_json(
-        &h.tool(
-            "desktop",
-            "workflow",
-            save_args("Research brief", 0, graph("Write the first brief.")),
-        )
-        .await,
-    );
-    assert_eq!(first["version"], 1, "{first}");
-    let template_id = first["templateId"].as_str().expect("template ID");
-
-    let second = tool_json(
-        &h.tool(
-            "desktop",
-            "workflow",
-            save_args("Research brief", 1, graph("Write the revised brief.")),
-        )
-        .await,
-    );
-    assert_eq!(second["templateId"], template_id);
-    assert_eq!(second["version"], 2);
-
-    let stale = h
+    let save = h
         .tool(
             "desktop",
             "workflow",
-            save_args(
-                "Research brief",
-                1,
-                graph("This stale edit must not be saved."),
-            ),
+            json!({
+                "action": "template_save",
+                "name": "New brief",
+                "expectedVersion": 0,
+                "graph": graph("Write a brief."),
+                "inputSchema": input_schema()
+            }),
         )
         .await;
+    assert!(save.contains(RETIRED), "{save}");
+    let run = h
+        .tool(
+            "desktop",
+            "workflow",
+            json!({
+                "action": "template_run",
+                "templateId": "tmpl_retired",
+                "version": 1,
+                "input": {"topic": "battery recycling"}
+            }),
+        )
+        .await;
+    assert!(run.contains(RETIRED), "{run}");
+
+    let (save_status, http_save) = h
+        .api
+        .call(
+            reqwest::Method::POST,
+            "/api/workflow-templates/commands",
+            Some(json!({
+                "commandId": "save-http-template",
+                "action": "template_save",
+                "name": "HTTP brief",
+                "expectedVersion": 0,
+                "graph": graph("Write the HTTP brief."),
+                "inputSchema": input_schema()
+            })),
+        )
+        .await;
+    assert_eq!(save_status, reqwest::StatusCode::BAD_REQUEST, "{http_save}");
+    assert!(http_save.to_string().contains(RETIRED), "{http_save}");
+    let (run_status, http_run) = h
+        .api
+        .call(
+            reqwest::Method::POST,
+            "/api/workflow-templates/commands",
+            Some(json!({
+                "commandId": "run-http-template",
+                "action": "template_run",
+                "templateId": "tmpl_retired",
+                "version": 1,
+                "input": {"topic": "satellite internet"}
+            })),
+        )
+        .await;
+    assert_eq!(run_status, reqwest::StatusCode::BAD_REQUEST, "{http_run}");
+    assert!(http_run.to_string().contains(RETIRED), "{http_run}");
+
     assert!(
-        stale.contains("workflow template version conflict"),
-        "expected optimistic version conflict, got {stale}"
+        h.api.get("/api/workflows").await["items"]
+            .as_array()
+            .unwrap()
+            .is_empty(),
+        "a refused template run must not admit a Workflow"
     );
+    let saved: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM workflow_templates")
+        .fetch_one(h.state.pool().as_ref())
+        .await
+        .expect("count templates");
+    assert_eq!(saved, 1, "a refused save must not store a template");
+
+    write_artifact(
+        "workflow_templates_retired.json",
+        &json!({"toolSave": save, "toolRun": run, "httpSave": http_save, "httpRun": http_run}),
+    );
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn saved_templates_stay_readable_within_their_scope() {
+    let home = tempfile::tempdir().expect("temp home");
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let operator = operator_id(&h).await;
+    let (alpha, alpha_pm) = h.create_project("Template Alpha").await;
+    let (_, beta_pm) = h.create_project("Template Beta").await;
+    insert_template(
+        &h,
+        "tmpl_operator",
+        ("operator", &operator),
+        "Research brief",
+        &["Write the first brief.", "Write the revised brief."],
+    )
+    .await;
+    insert_template(
+        &h,
+        "tmpl_project",
+        ("project", &alpha),
+        "Project brief",
+        &["Write the Project brief."],
+    )
+    .await;
 
     let old = tool_json(
         &h.tool(
             "desktop",
             "workflow",
-            json!({"action": "template_get", "templateId": template_id, "version": 1}),
+            json!({"action": "template_get", "templateId": "tmpl_operator", "version": 1}),
         )
         .await,
     );
@@ -110,159 +226,67 @@ async fn template_versions_are_immutable_and_runs_bind_the_selected_input() {
         old["graph"]["nodes"][0]["instructions"],
         "Write the first brief."
     );
+    assert_eq!(old["version"], 1);
     assert_eq!(old["currentVersion"], 2);
-
     let listed = tool_json(
         &h.tool("desktop", "workflow", json!({"action": "template_list"}))
             .await,
     );
-    assert!(listed["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|item| { item["templateId"] == template_id && item["version"] == 2 }));
-
-    let invalid_input = h
-        .tool(
-            "desktop",
-            "workflow",
-            json!({
-                "action": "template_run",
-                "templateId": template_id,
-                "version": 1,
-                "input": {"topic": 42}
-            }),
-        )
-        .await;
+    let items = listed["items"].as_array().expect("template items");
     assert!(
-        invalid_input.contains("invalid_workflow_input"),
-        "the input schema should reject a mismatched value: {invalid_input}"
+        items
+            .iter()
+            .any(|item| item["templateId"] == "tmpl_operator" && item["version"] == 2),
+        "{listed}"
     );
     assert!(
-        h.api.get("/api/workflows").await["items"]
-            .as_array()
-            .unwrap()
-            .is_empty(),
-        "invalid runtime input must not admit a Workflow"
+        !items
+            .iter()
+            .any(|item| item["templateId"] == "tmpl_project"),
+        "the operator list must not include Project templates: {listed}"
     );
 
-    let run = tool_json(
-        &h.tool(
-            "desktop",
-            "workflow",
-            json!({
-                "action": "template_run",
-                "templateId": template_id,
-                "version": 1,
-                "input": {"topic": "battery recycling"}
-            }),
-        )
-        .await,
-    );
-    assert_eq!(run["templateId"], template_id);
-    assert_eq!(run["templateVersion"], 1);
-    let workflow_id = run["workflowId"].as_str().expect("Workflow run ID");
-    assert_ne!(workflow_id, template_id, "a Run is an independent Workflow");
-
-    let detail = h.api.get(&format!("/api/workflows/{workflow_id}")).await;
-    assert_eq!(
-        detail["graph"]["nodes"][0]["instructions"],
-        "Write the first brief."
-    );
-    assert_eq!(
-        detail["graph"]["input"],
-        json!({"topic": "battery recycling"})
-    );
-
-    write_artifact(
-        "workflow_templates.json",
-        &json!({"templateId": template_id, "revisions": [old, second], "run": detail}),
-    );
-    h.stop().await;
-}
-
-#[tokio::test]
-async fn project_templates_are_visible_only_to_their_project_authority() {
-    let home = tempfile::tempdir().expect("temp home");
-    let h = ToolHarness::start(home.path(), |_| {}).await;
-    let (alpha, alpha_pm) = h.create_project("Template Alpha").await;
-    let (_, beta_pm) = h.create_project("Template Beta").await;
-
-    let saved = tool_json(
-        &h.tool(
-            &alpha_pm,
-            "workflow",
-            save_args("Project brief", 0, graph("Write the Project brief.")),
-        )
-        .await,
-    );
-    let template_id = saved["templateId"].as_str().expect("template ID");
     let same_project = tool_json(
         &h.tool(
             &alpha_pm,
             "workflow",
-            json!({"action": "template_get", "templateId": template_id}),
+            json!({"action": "template_get", "templateId": "tmpl_project"}),
         )
         .await,
     );
-    assert_eq!(same_project["templateId"], template_id);
-
+    assert_eq!(same_project["templateId"], "tmpl_project");
     let other_project = h
         .tool(
             &beta_pm,
             "workflow",
-            json!({"action": "template_get", "templateId": template_id}),
+            json!({"action": "template_get", "templateId": "tmpl_project"}),
         )
         .await;
     assert!(
         other_project.contains("workflow template not found"),
         "{other_project}"
     );
-    let operator = h
+    let operator_view = h
         .tool(
             "desktop",
             "workflow",
-            json!({"action": "template_get", "templateId": template_id}),
+            json!({"action": "template_get", "templateId": "tmpl_project"}),
         )
         .await;
     assert!(
-        operator.contains("workflow template not found"),
-        "{operator}"
+        operator_view.contains("workflow template not found"),
+        "{operator_view}"
     );
 
-    write_artifact(
-        "workflow_templates_project_scope.json",
-        &json!({"projectId": alpha, "templateId": template_id, "otherProject": other_project, "operator": operator}),
+    let http_list = h.api.get("/api/workflow-templates").await;
+    assert!(
+        http_list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["templateId"] == "tmpl_operator"),
+        "{http_list}"
     );
-    h.stop().await;
-}
-
-#[tokio::test]
-async fn authenticated_command_id_replays_the_same_template_run() {
-    let home = tempfile::tempdir().expect("temp home");
-    let h = ToolHarness::start(home.path(), |_| {}).await;
-    let save_command = json!({
-        "commandId": "save-http-template",
-        "action": "template_save",
-        "name": "HTTP brief",
-        "expectedVersion": 0,
-        "graph": graph("Write the HTTP brief."),
-        "inputSchema": input_schema()
-    });
-    let saved = h
-        .api
-        .post("/api/workflow-templates/commands", save_command.clone())
-        .await;
-    let save_replay = h
-        .api
-        .post("/api/workflow-templates/commands", save_command.clone())
-        .await;
-    assert_eq!(
-        saved, save_replay,
-        "a retried save returns its original receipt"
-    );
-    let template_id = saved["templateId"].as_str().expect("template ID");
-
     let (status, error) = h
         .api
         .call(
@@ -271,13 +295,12 @@ async fn authenticated_command_id_replays_the_same_template_run() {
             Some(json!({
                 "commandId": "invalid-template-version",
                 "action": "template_get",
-                "templateId": template_id,
+                "templateId": "tmpl_operator",
                 "version": "latest"
             })),
         )
         .await;
     assert_eq!(status, reqwest::StatusCode::BAD_REQUEST, "{error}");
-
     let (status, error) = h
         .api
         .call(
@@ -292,77 +315,15 @@ async fn authenticated_command_id_replays_the_same_template_run() {
         .await;
     assert_eq!(status, reqwest::StatusCode::UNPROCESSABLE_ENTITY, "{error}");
 
-    let mut changed_save = save_command;
-    changed_save["graph"] = graph("A reused save command cannot change its graph.");
-    let (status, error) = h
-        .api
-        .call(
-            reqwest::Method::POST,
-            "/api/workflow-templates/commands",
-            Some(changed_save),
-        )
-        .await;
-    assert_eq!(status, reqwest::StatusCode::CONFLICT, "{error}");
-    let command = json!({
-        "commandId": "run-http-template",
-        "action": "template_run",
-        "templateId": template_id,
-        "version": 1,
-        "input": {"topic": "satellite internet"}
-    });
-    let first = h
-        .api
-        .post("/api/workflow-templates/commands", command.clone())
-        .await;
-    let replay = h
-        .api
-        .post("/api/workflow-templates/commands", command.clone())
-        .await;
-    assert_eq!(first["workflowId"], replay["workflowId"]);
-    assert_eq!(first["templateVersion"], 1);
-
-    let mut changed_run = command;
-    changed_run["input"] = json!({"topic": "a different topic"});
-    let (status, error) = h
-        .api
-        .call(
-            reqwest::Method::POST,
-            "/api/workflow-templates/commands",
-            Some(changed_run),
-        )
-        .await;
-    assert_eq!(status, reqwest::StatusCode::CONFLICT, "{error}");
-
-    let (status, error) = h
-        .api
-        .call(
-            reqwest::Method::POST,
-            "/api/workflow-templates/commands",
-            Some(json!({
-                "commandId": "run-budgeted-template",
-                "action": "template_run",
-                "templateId": template_id,
-                "version": 1,
-                "input": {"topic": "budgeted topic"},
-                "budgetUsd": 1.25
-            })),
-        )
-        .await;
-    assert_eq!(
-        status,
-        reqwest::StatusCode::BAD_REQUEST,
-        "Workflow USD budgets are gone: {error}"
-    );
-
-    let list = h.api.get("/api/workflow-templates").await;
-    assert!(list["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|item| item["templateId"] == template_id));
     write_artifact(
-        "workflow_templates_http_replay.json",
-        &json!({"templateId": template_id, "first": first, "replay": replay}),
+        "workflow_templates_scope.json",
+        &json!({
+            "projectId": alpha,
+            "operatorRevision": old,
+            "sameProject": same_project,
+            "otherProject": other_project,
+            "operator": operator_view
+        }),
     );
     h.stop().await;
 }

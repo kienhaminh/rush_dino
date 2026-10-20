@@ -244,7 +244,7 @@ fn successful_task_updates_emit_only_explicit_reported_dependency_metadata() {
         &session,
         cwd.path(),
         "PostToolUse",
-        &json!({
+        json!({
             "hook_event_name": "PostToolUse",
             "session_id": "sess-5",
             "tool_use_id": "call-6",

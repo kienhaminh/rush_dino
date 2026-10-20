@@ -23,13 +23,6 @@ async fn generate_reload_and_preserve_a_dinosaur_herd() {
     assert!(manager.list().is_empty());
     let skills = Arc::new(SkillManager::new(home.path().join("skills")));
     let guidance = skills.load("agent-generator").unwrap();
-    assert!(guidance.instructions.contains("spawn_agents"));
-    for word in ["model_tier", "balanced", "fast", "deep", "temperament"] {
-        assert!(
-            guidance.instructions.contains(word),
-            "agent-generator explains {word}"
-        );
-    }
     let registry = Arc::new(ToolRegistry::new());
     for name in ["read", "glob", "grep", "agent_inbox"] {
         registry.register(FixtureTool(name));

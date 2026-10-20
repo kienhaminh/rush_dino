@@ -382,6 +382,10 @@ operation state does not imply that every external process can be resumed.
 3. Add `project`, `workflow`, and `playbook` authoring and control as the PM role policy
    and Workflow patch semantics become available. Preserve versions, Gates, receipts,
    and approvals.
+   Delivered for `project`: `list`, `get`, `folder.list`, `folder.link` and
+   `folder.unlink`. Folder changes need `project.folder.link` or
+   `project.folder.unlink`, which no task grant carries; a run bound to a Project
+   reads only that Project. `update` and `bind-playbook` are not delivered.
 4. Expand the command catalog to remaining capabilities based on demonstrated
    benefit. Deliver background lifecycle ownership and
    restart reconciliation separately before enabling unattended operation.

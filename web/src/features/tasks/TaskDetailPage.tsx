@@ -27,6 +27,7 @@ import {
   type TaskWorkflowBatch,
 } from "./api";
 import { TaskEditor } from "./TaskEditor";
+import { TaskPrototypes } from "../environments/PrototypeCard";
 import { readableError } from "../../lib/http";
 
 function taskStateLabel(state: TaskState) {
@@ -351,6 +352,7 @@ export function TaskDetailPage() {
                   </section>
                 ) : null}
               </section>
+              <TaskPrototypes taskId={detail.id} />
               <section className="space-y-3">
                 <div className="flex flex-wrap items-end justify-between gap-2">
                   <div>

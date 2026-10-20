@@ -32,6 +32,9 @@ pub struct WorkflowSessionRequest<'a> {
     pub model: String,
     pub effort: Option<String>,
     pub project_id: Option<&'a str>,
+    /// The worktree of the Project environment the session works in, instead of the Project
+    /// workspace; the shell can write only there.
+    pub environment_workspace: Option<&'a std::path::Path>,
     pub trace: Option<&'a Arc<TraceContext>>,
 }
 
@@ -57,6 +60,8 @@ const BLOCKED_TOOLS: &[&str] = &[
     "session_send",
     "spec",
     "spawn_agents",
+    "studio",
+    "studio_action",
     "task",
     "workflow",
 ];
@@ -249,7 +254,10 @@ impl crate::AgentEngine {
             conversation_id: Some(conversation_id.clone()),
             run_id: Some(request.attempt_id.to_owned()),
             delegation_depth: 1,
-            workspace_override: project_scope.1,
+            workspace_override: request
+                .environment_workspace
+                .map(std::path::Path::to_path_buf)
+                .or(project_scope.1),
             root_run_id: None,
             root_chat: None,
             parent_context: Some(format!(
@@ -284,6 +292,14 @@ impl crate::AgentEngine {
                 Some(request.attempt_id),
                 request.trace,
             ));
+            let confined = request.environment_workspace.is_some();
+            let react = async move {
+                if confined {
+                    crate::tools::bash::workspace_only(react).await
+                } else {
+                    react.await
+                }
+            };
             let execute =
                 crate::project_checkpoint::without_checkpoint(with_tool_execution_context(
                     agent_context,

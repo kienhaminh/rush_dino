@@ -2,6 +2,9 @@
 # Remove every build of the workspace crates from target/; third-party artifacts stay.
 #
 #   scripts/prune-target.sh              prune this checkout's target/ now
+#   scripts/prune-target.sh stale        remove target/debug/deps artifacts older than
+#                                        PRUNE_STALE_DAYS (default 3, 0 = off) that the
+#                                        workspace build no longer uses
 #   scripts/prune-target.sh install      prune after each merge, checkout or rebase that changes Cargo.lock
 #   scripts/prune-target.sh hook <name>  entry point for the installed git hooks
 set -euo pipefail
@@ -51,6 +54,48 @@ prune() {
   echo "prune-target: target/ $before -> $(du -sh target | cut -f1)"
 }
 
+# A unit's artifacts share its `-<16 hex>` suffix; the build's own list names one file per
+# unit it uses, so siblings (.o, .d, .dSYM) of a used unit stay too.
+prune_stale() {
+  local days="${PRUNE_STALE_DAYS:-3}" deps=target/debug/deps keep
+  [[ "$days" == 0 || ! -d "$deps" ]] && return 0
+  if build_running target/debug; then
+    echo "prune-target: a build is using target/debug; skipping stale pruning" >&2
+    return 0
+  fi
+  if ! keep="$(cargo build --workspace --quiet --message-format=json 2>/dev/null)"; then
+    echo "prune-target: could not list the build's artifacts; keeping target/debug/deps" >&2
+    return 1
+  fi
+  ARTIFACTS="$keep" python3 - "$deps" "$days" <<'PY'
+import json, os, re, shutil, sys, time
+
+deps, days = sys.argv[1], float(sys.argv[2])
+suffix = re.compile(r"-([0-9a-f]{16})(?:\.|$)")
+used = set()
+for line in os.environ["ARTIFACTS"].splitlines():
+    message = json.loads(line) if line.startswith("{") else {}
+    if message.get("reason") == "compiler-artifact":
+        used.update(m.group(1) for f in message["filenames"] if (m := suffix.search(os.path.basename(f))))
+if not used:
+    sys.exit("prune-target: the build listed no artifacts; keeping target/debug/deps")
+
+cutoff, freed = time.time() - days * 86400, 0
+for entry in os.scandir(deps):
+    m = suffix.search(entry.name)
+    if not m or m.group(1) in used or entry.stat(follow_symlinks=False).st_mtime > cutoff:
+        continue
+    if entry.is_dir(follow_symlinks=False):
+        freed += sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(entry.path) for f in fs)
+        shutil.rmtree(entry.path)
+    else:
+        freed += entry.stat(follow_symlinks=False).st_size
+        os.unlink(entry.path)
+if freed:
+    print(f"prune-target: removed {freed / 2**30:.1f} GiB of stale artifacts from {deps}")
+PY
+}
+
 install_hooks() {
   local dir name file
   dir="$(git rev-parse --git-path hooks)"
@@ -86,7 +131,8 @@ run_hook() {
 
 case "${1:-}" in
   "") prune ;;
+  stale) prune_stale ;;
   install) install_hooks ;;
   hook) shift; run_hook "$@" ;;
-  *) echo "usage: $0 [install | hook <name> <args>...]" >&2; exit 2 ;;
+  *) echo "usage: $0 [stale | install | hook <name> <args>...]" >&2; exit 2 ;;
 esac

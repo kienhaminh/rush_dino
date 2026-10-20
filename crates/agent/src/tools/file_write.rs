@@ -51,6 +51,8 @@ fn resolve_write_target(workspace: &Path, path_str: &str) -> Result<PathBuf> {
         }
     }
 
+    let target = canonicalize_existing_prefix(&target)?;
+
     if !target.starts_with(&canonical_workspace) {
         return Err(AppError::Validation(format!(
             "invalid path: path is not under an allowed root: {}",
@@ -59,6 +61,35 @@ fn resolve_write_target(workspace: &Path, path_str: &str) -> Result<PathBuf> {
     }
 
     Ok(target)
+}
+
+/// Resolves symlinks in the deepest existing ancestor of a lexically normalized
+/// path, so the result is comparable with the canonical workspace.
+fn canonicalize_existing_prefix(path: &Path) -> Result<PathBuf> {
+    let mut existing = path;
+    let mut missing = Vec::new();
+    loop {
+        match existing.canonicalize() {
+            Ok(mut resolved) => {
+                resolved.extend(missing.iter().rev());
+                return Ok(resolved);
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                if existing.symlink_metadata().is_ok() {
+                    return Err(AppError::Validation(format!(
+                        "invalid path: dangling symlink: {}",
+                        existing.display()
+                    )));
+                }
+                let (Some(name), Some(parent)) = (existing.file_name(), existing.parent()) else {
+                    return Err(AppError::Io(err));
+                };
+                missing.push(name);
+                existing = parent;
+            }
+            Err(err) => return Err(AppError::Io(err)),
+        }
+    }
 }
 
 #[async_trait]
@@ -116,16 +147,5 @@ impl Tool for FileWriteTool {
 }
 
 #[cfg(test)]
-mod tests {
-
-    use tempfile::tempdir;
-
-    use super::*;
-
-    #[test]
-    fn rejects_relative_traversal_outside_workspace() {
-        let workspace = tempdir().unwrap();
-        let err = resolve_write_target(workspace.path(), "../escape.txt").unwrap_err();
-        assert!(format!("{err}").contains("path traversal attempt detected"));
-    }
-}
+#[path = "file_write_tests.rs"]
+mod tests;

@@ -221,6 +221,7 @@ impl InboxDispatcher {
                     let (model, effort) = if auto_model {
                         match background.route(input).await {
                             Some((tier, effort)) => {
+                                let tier = choice.provider.cap_tier(tier, &choice.model);
                                 (choice.provider.resolve_tier(tier).model, Some(effort))
                             }
                             None => (choice.model.clone(), None),
@@ -291,6 +292,7 @@ impl InboxDispatcher {
         let epoch = if !started
             && old.as_ref().is_some_and(|binding| {
                 crate::system_prompt::needs_main_response_upgrade(&binding.epoch.snapshot.layers)
+                    || crate::system_prompt::needs_safety_upgrade(&binding.epoch.snapshot.layers)
                     || crate::project_context::needs_instruction_upgrade(
                         &binding.epoch.snapshot.layers.project_context,
                     )
@@ -373,6 +375,10 @@ impl InboxDispatcher {
                 (
                     "Task history",
                     self.task_memory.load_task_log(&binding.session_id),
+                ),
+                (
+                    "Studio",
+                    studio_origin(requests, binding, &self.home_dir).await?,
                 ),
             ],
         );
@@ -953,4 +959,58 @@ impl InboxDispatcher {
         trace.finish_ok(Some(&response.content));
         Ok(response)
     }
+}
+
+/// Tells Main that a request came from a Studio session, whose app it and the
+/// teammates it delegates to reach with `studio_action` (ADR 0035), and gives
+/// it the session's recent turns, which its own lane does not hold.
+async fn studio_origin(
+    requests: &ProjectRequests,
+    binding: &ProjectRun,
+    home: &Path,
+) -> Result<Option<String>> {
+    const RECENT_TURNS: usize = 10;
+    const TURN_CHARS: usize = 2_000;
+    let origin = &binding.origin_conversation_id;
+    let Some(session) = crate::studios::StudioStore::new((*requests.pool).clone(), home.to_owned())
+        .session_by_conversation(origin)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let current = format!("project-user-{}", binding.run_id);
+    let turns = requests
+        .conversation
+        .get_messages(origin)
+        .await?
+        .into_iter()
+        .filter(|message| {
+            matches!(message.role, Role::User | Role::Assistant)
+                && message.id != current
+                && !message.content.trim().is_empty()
+        })
+        .collect::<Vec<_>>();
+    let recent = turns[turns.len().saturating_sub(RECENT_TURNS)..]
+        .iter()
+        .map(|message| {
+            let who = if message.role == Role::User {
+                "Operator"
+            } else {
+                "Main"
+            };
+            let text: String = message.content.chars().take(TURN_CHARS).collect();
+            format!("{who}: {text}")
+        })
+        .collect::<Vec<_>>();
+    let mut cue = format!(
+        "This request comes from the session of Studio `{}`, an app the operator works in. \
+         Read its state and call its actions with `studio_action`; teammates you delegate \
+         to can do the same.",
+        session.studio_id
+    );
+    if !recent.is_empty() {
+        cue.push_str("\n\nRecent turns of the Studio session, oldest first:\n");
+        cue.push_str(&recent.join("\n"));
+    }
+    Ok(Some(cue))
 }

@@ -1,0 +1,16 @@
+# This checkout as a runnable environment: a nested RushDino server with its own home and
+# ports, for UI smoke tests only. It has no provider credentials. See
+# scripts/environment-run.sh and docs/design/workflow-environments.md.
+version = 1
+
+[setup]
+run = ["cd web && bun install --frozen-lockfile"]
+timeout_s = 600
+
+[[services]]
+name = "app"
+# Builds inside `run`, so a restart after a commit serves the new candidate; `start` does not
+# repeat [setup].
+run = "exec scripts/environment-run.sh"
+ready = { http = "/", timeout_s = 1800 }
+primary = true

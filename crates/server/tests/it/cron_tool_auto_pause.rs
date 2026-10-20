@@ -24,7 +24,7 @@ use serde_json::{json, Value};
 
 use crate::support::{
     server::{start_server_with_env, write_artifact},
-    signed::{OwnedServer, Signed},
+    signed::OwnedServer,
 };
 use crate::trace_autonomous::{get, post_json, sse, start_app_with, text, text_of, turn, SECRET};
 
@@ -80,77 +80,12 @@ async fn mock_completions(State(mock): State<Arc<Mock>>, Json(body): Json<Value>
     text("ok")
 }
 
+/// Engages the kill switch, then runs one cron job over HTTP and through a
+/// chat turn's `cron_manage run_now`. Both runs must be blocked before they
+/// allocate a conversation, call the provider, or ask Jev to route a model;
+/// after release the same job runs and routes normally.
 #[tokio::test]
-async fn killed_tool_and_http_runs_are_blocked_before_allocating_conversation() {
-    let home = tempfile::tempdir().expect("temp home");
-    let mock = Arc::new(Mock::default());
-    let base = start_app_with(
-        home.path(),
-        Router::new()
-            .route("/v1/chat/completions", post(mock_completions))
-            .with_state(mock.clone()),
-    )
-    .await;
-    let api = Signed::new(base, SECRET);
-    let created = api
-        .post(
-            "/api/cron",
-            json!({
-                "name": "Denied digest",
-                "schedule": {"kind": "every", "interval_seconds": 3600},
-                "target": {
-                    "kind": "agent_turn", "message": TARGET,
-                    "conversation_id": "denied-cron-conversation", "title": "Denied digest"
-                },
-                "enabled": false
-            }),
-        )
-        .await;
-    let id = created["id"].as_str().expect("cron id");
-    api.post("/api/system/kill-switch", json!({"engaged": true}))
-        .await;
-
-    let http = api.post(&format!("/api/cron/{id}/run"), json!({})).await;
-    api.turn("desktop", &format!("run cron {id} now")).await;
-    let detail = api.get(&format!("/api/cron/{id}")).await;
-    let runs = detail["runs"].as_array().expect("cron receipts");
-    let pool = sqlx::SqlitePool::connect(&format!(
-        "sqlite://{}",
-        home.path().join("data.db").display()
-    ))
-    .await
-    .expect("open disposable database");
-    let allocated: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM conversations WHERE id = 'denied-cron-conversation'",
-    )
-    .fetch_one(&pool)
-    .await
-    .expect("count cron conversations");
-    write_artifact(
-        "cron_tool_kill_denial.json",
-        &json!({"http": http, "cron": detail, "allocatedConversations": allocated}),
-    );
-
-    assert_eq!(runs.len(), 2, "{detail}");
-    for run in runs {
-        assert_eq!(run["status"], "blocked", "{run}");
-        assert!(run["completedAt"].is_string(), "{run}");
-        assert!(run["sessionId"].is_null(), "{run}");
-        assert!(
-            run["error"]
-                .as_str()
-                .is_some_and(|error| error.contains("halted")),
-            "{run}"
-        );
-    }
-    assert_eq!(detail["job"]["consecutiveFailures"], 0, "{detail}");
-    assert!(http["sessionId"].is_null(), "{http}");
-    assert_eq!(mock.target_calls.load(Ordering::Relaxed), 0);
-    assert_eq!(allocated, 0, "denied run allocated a conversation");
-}
-
-#[tokio::test]
-async fn a_killed_cron_run_does_not_route_its_model() {
+async fn a_killed_cron_run_is_blocked_before_conversation_provider_or_model_routing() {
     let home = tempfile::tempdir().expect("temp home");
     let routing = Arc::new(AtomicUsize::new(0));
     let jev = OwnedServer::start(
@@ -159,7 +94,12 @@ async fn a_killed_cron_run_does_not_route_its_model() {
                 "/jev",
                 post(
                     |State(calls): State<Arc<AtomicUsize>>, Json(body): Json<Value>| async move {
-                        if body["questions"].get("model_tier").is_some() {
+                        // Count only routing for the cron target, not the chat turn.
+                        if body["questions"].get("model_tier").is_some()
+                            && body["state"]["query"]
+                                .as_str()
+                                .is_some_and(|query| query.contains(TARGET))
+                        {
                             calls.fetch_add(1, Ordering::Relaxed);
                         }
                         Json(json!({"answers": {
@@ -233,7 +173,10 @@ async fn a_killed_cron_run_does_not_route_its_model() {
             json!({
                 "name": "Guarded digest",
                 "schedule": {"kind": "every", "interval_seconds": 3600},
-                "target": {"kind": "agent_turn", "message": TARGET},
+                "target": {
+                    "kind": "agent_turn", "message": TARGET,
+                    "conversation_id": "denied-cron-conversation", "title": "Guarded digest"
+                },
                 "enabled": false
             }),
         )
@@ -243,12 +186,32 @@ async fn a_killed_cron_run_does_not_route_its_model() {
         .api
         .post("/api/system/kill-switch", json!({"engaged": true}))
         .await;
-    let killed = server
+
+    let http = server
         .api
         .post(&format!("/api/cron/{id}/run"), json!({}))
         .await;
+    server
+        .api
+        .turn("desktop", &format!("run cron {id} now"))
+        .await;
+    let killed = server.api.get(&format!("/api/cron/{id}")).await;
     let routing_while_killed = routing.load(Ordering::Relaxed);
     let calls_while_killed = mock.target_calls.load(Ordering::Relaxed);
+    let pool = sqlx::SqlitePool::connect(&format!(
+        "sqlite://{}",
+        home.path().join("data.db").display()
+    ))
+    .await
+    .expect("open disposable database");
+    let allocated: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM conversations WHERE id = 'denied-cron-conversation'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("count cron conversations");
+    pool.close().await;
+
     server
         .api
         .post("/api/system/kill-switch", json!({"engaged": false}))
@@ -259,9 +222,10 @@ async fn a_killed_cron_run_does_not_route_its_model() {
         .await;
     let receipts = server.api.get(&format!("/api/cron/{id}/runs")).await;
     write_artifact(
-        "cron_killed_model_routing.json",
+        "cron_killed_run.json",
         &json!({
-            "killed": killed, "released": released, "receipts": receipts,
+            "http": http, "killed": killed, "released": released, "receipts": receipts,
+            "allocatedConversationsWhileKilled": allocated,
             "routingWhileKilled": routing_while_killed,
             "routingAfterRelease": routing.load(Ordering::Relaxed),
             "targetCallsWhileKilled": calls_while_killed,
@@ -270,18 +234,36 @@ async fn a_killed_cron_run_does_not_route_its_model() {
     );
     server.kill().await;
 
+    let blocked = killed["runs"].as_array().expect("cron receipts");
+    assert_eq!(blocked.len(), 2, "HTTP and tool runs: {killed}");
+    for run in blocked {
+        assert_eq!(run["status"], "blocked", "{run}");
+        assert!(run["completedAt"].is_string(), "{run}");
+        assert!(run["sessionId"].is_null(), "{run}");
+        assert!(
+            run["error"]
+                .as_str()
+                .is_some_and(|error| error.contains("halted")),
+            "{run}"
+        );
+    }
+    assert_eq!(killed["job"]["consecutiveFailures"], 0, "{killed}");
+    assert!(http["sessionId"].is_null(), "{http}");
+    assert_eq!(allocated, 0, "denied run allocated a conversation");
+    assert_eq!(calls_while_killed, 0, "killed cron called the provider");
     assert_eq!(routing_while_killed, 0, "killed cron reached Jev");
+
     assert_eq!(
         routing.load(Ordering::Relaxed),
         1,
         "released cron routes its model"
     );
-    assert_eq!(calls_while_killed, 0);
     assert_eq!(mock.target_calls.load(Ordering::Relaxed), 1);
     let runs = receipts["items"].as_array().expect("cron receipts");
-    assert_eq!(runs.len(), 2, "{receipts}");
-    assert!(
-        runs.iter().any(|run| run["status"] == "blocked"),
+    assert_eq!(runs.len(), 3, "{receipts}");
+    assert_eq!(
+        runs.iter().filter(|run| run["status"] == "blocked").count(),
+        2,
         "{receipts}"
     );
     assert!(runs.iter().any(|run| run["status"] == "ok"), "{receipts}");

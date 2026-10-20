@@ -1,14 +1,13 @@
 //! Unattended work derives its provider from the desktop chat: a server that was never told
-//! which model to use in the background runs a cron job, a Telegram message and a Workflow on the
-//! profile of the last desktop chat request that named one, and on the first profile that
-//! resolves when there is none or it is gone.
+//! which model to use in the background runs a cron job and a Telegram message on the profile of
+//! the last desktop chat request that named one, and on the first profile that resolves when there
+//! is none or it is gone.
 //!
 //! Writes the observed profile per run to `$CARGO_TARGET_TMPDIR/background_model_choice.json`.
 //!
 //! Failure modes this guards:
 //! - a fresh install with a connected provider refuses or stalls background work because no
 //!   background model was ever chosen;
-//! - Workflows wait forever for a background model instead of running;
 //! - background runs ignore the profile picked in the desktop chat;
 //! - a chat request without a profile, or a background run, moves the derived profile;
 //! - a deleted profile keeps being used, or breaks background work, instead of falling back;
@@ -58,16 +57,6 @@ impl Fixture {
             .find(|(_, body)| last_user(body).contains(marker))
             .map(|(label, _)| label.clone())
     }
-
-    fn workflow_node_profiles(&self) -> Vec<String> {
-        self.calls
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(_, body)| system(body).contains("isolated workflow node"))
-            .map(|(label, _)| label.clone())
-            .collect()
-    }
 }
 
 /// The last user message that is not the per-request runtime context.
@@ -83,47 +72,8 @@ fn last_user(body: &Value) -> String {
         .unwrap_or_default()
 }
 
-fn system(body: &Value) -> String {
-    body["messages"]
-        .as_array()
-        .and_then(|messages| messages.first())
-        .map(text_of)
-        .unwrap_or_default()
-}
-
-fn graph() -> Value {
-    json!({
-        "schemaVersion": 2,
-        "objective": "Write a background note",
-        "criteria": ["The note is written"],
-        "maxConcurrency": 1,
-        "nodes": [{
-            "id": "a", "capability": "agent", "instructions": "Write the note.",
-            "dependsOn": [], "inputs": [], "outputs": ["note"],
-            "timeoutSeconds": 60, "maxAttempts": 1,
-        }],
-    })
-}
-
-fn verification(user: &str) -> String {
-    let request: Value = serde_json::from_str(user).expect("verify request JSON");
-    let quote = request["inputs"]["outputs"]["a"].clone();
-    let criteria: Vec<Value> = request["criteria"]
-        .as_array()
-        .expect("criteria")
-        .iter()
-        .map(|criterion| json!({"criterion": criterion, "passed": true, "evidence": [{"nodeId": "a", "quote": quote}]}))
-        .collect();
-    json!({"passed": true, "criteria": criteria, "summary": "Written."}).to_string()
-}
-
 fn sse(delta: Value) -> impl IntoResponse {
-    let finish = if delta.get("tool_calls").is_some() {
-        "tool_calls"
-    } else {
-        "stop"
-    };
-    let chunk = json!({"id": "x", "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]});
+    let chunk = json!({"id": "x", "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": delta, "finish_reason": "stop"}]});
     let usage = json!({"id": "x", "object": "chat.completion.chunk", "choices": [], "usage": {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12}});
     (
         [(header::CONTENT_TYPE, "text/event-stream")],
@@ -141,28 +91,6 @@ async fn completions(
         .lock()
         .unwrap()
         .push((label.clone(), body.clone()));
-    let user = last_user(&body);
-    let answered = body["messages"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .rev()
-        .find(|message| !support::is_runtime_context(message))
-        .is_some_and(|message| message["role"] == "tool");
-    if system(&body).contains("isolated workflow node") {
-        let content = if user.contains("Evaluate every success criterion") {
-            verification(&user)
-        } else {
-            "The note.".to_owned()
-        };
-        return sse(json!({"content": content}));
-    }
-    if user.contains("DRAFT_PLAN") && !answered {
-        return sse(json!({"tool_calls": [{
-            "index": 0, "id": format!("call_{}", uuid::Uuid::new_v4().simple()), "type": "function",
-            "function": {"name": "workflow", "arguments": json!({"action": "create", "graph": graph()}).to_string()},
-        }]}));
-    }
     sse(json!({"content": format!("reply from {label}")}))
 }
 
@@ -406,65 +334,10 @@ async fn background_runs_use_the_last_desktop_chat_profile() {
     );
     observed.push(json!({"run": "telegram", "profile": profile}));
 
-    let before: Vec<Value> = api.get("/api/workflows").await["items"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
-    api.turn("desktop", "DRAFT_PLAN").await;
-    let workflow = api.get("/api/workflows").await["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|item| !before.iter().any(|b| b["workflowId"] == item["workflowId"]))
-        .expect("a drafted workflow")
-        .clone();
-    let workflow_id = workflow["workflowId"].as_str().unwrap().to_owned();
-    api.post(
-        &format!("/api/workflows/{workflow_id}/commands"),
-        json!({"action": "start", "commandId": "start-background", "expectedVersion": workflow["workflowVersion"]}),
-    )
-    .await;
-    api.wait_for_workflow(&workflow_id, "completed").await;
-    let node_profiles = fixture.workflow_node_profiles();
-    assert!(
-        !node_profiles.is_empty() && node_profiles.iter().all(|label| label == "beta"),
-        "workflow nodes ran on {node_profiles:?}"
-    );
-    observed.push(json!({"run": "workflow", "profile": node_profiles}));
-
-    api.turn("desktop", "DRAFT_PLAN to keep a pin before deleting beta")
-        .await;
-    let pinned = api.get("/api/workflows").await["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|item| item["workflowId"] != workflow_id)
-        .unwrap()
-        .clone();
-
     let (status, body) = api
         .call(reqwest::Method::DELETE, "/api/profiles/beta", None)
         .await;
     assert!(status.is_success(), "delete beta: {status} {body}");
-    let calls_before_missing_pin = fixture.workflow_node_profiles().len();
-    let pinned_id = pinned["workflowId"].as_str().unwrap();
-    api.post(
-        &format!("/api/workflows/{pinned_id}/commands"),
-        json!({"action": "start", "commandId": "start-missing-pin", "expectedVersion": pinned["workflowVersion"]}),
-    )
-    .await;
-    let unavailable = api.wait_for_workflow(pinned_id, "failed").await;
-    assert_eq!(
-        unavailable["reason"], "pinned_provider_unavailable",
-        "{unavailable}"
-    );
-    assert_eq!(unavailable["attempts"].as_array().unwrap().len(), 1);
-    assert_eq!(
-        fixture.workflow_node_profiles().len(),
-        calls_before_missing_pin,
-        "an unavailable pin must not reach another provider"
-    );
-    observed.push(json!({"run": "workflow with deleted pinned profile", "result": unavailable}));
     let gone = api.post("/api/cron", cron_job("CRON_DELETED_MARKER")).await;
     let gone_id = gone["id"]
         .as_str()

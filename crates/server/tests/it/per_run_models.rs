@@ -92,6 +92,7 @@ async fn disconnected_server_is_healthy_and_does_not_offer_a_fake_model() {
     assert_eq!(health["status"], "ok");
     assert_eq!(health["chat_ready"], false);
     assert_eq!(health["connection_required"], true);
+    assert_eq!(health["provider"], "unavailable");
     let profiles: Value = client
         .get(format!("{base}/api/profiles"))
         .send()
@@ -110,6 +111,7 @@ async fn disconnected_server_is_healthy_and_does_not_offer_a_fake_model() {
         .await
         .unwrap();
     assert!(config.get("default_profile_id").is_none());
+    assert_eq!(config["profiles"], json!([]));
 }
 
 #[tokio::test]
@@ -281,13 +283,15 @@ async fn selected_models_route_each_run_without_global_or_background_mutation() 
 async fn chat_model_choice_is_durable_shared_and_does_not_change_profile_defaults() {
     use crate::support::signed::OwnedServer;
     let home = tempfile::tempdir().unwrap();
-    let mut config = AppConfig::default();
-    config.profiles = vec![profile(
-        "local",
-        Provider::Ollama,
-        "default-model",
-        "http://127.0.0.1:9/v1".into(),
-    )];
+    let config = AppConfig {
+        profiles: vec![profile(
+            "local",
+            Provider::Ollama,
+            "default-model",
+            "http://127.0.0.1:9/v1".into(),
+        )],
+        ..AppConfig::default()
+    };
     let app = Box::pin(support::build_test_app(
         home.path(),
         config,

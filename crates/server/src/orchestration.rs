@@ -3,11 +3,14 @@
 #[path = "orchestration/activation.rs"]
 mod activation;
 pub(crate) mod process;
+mod script_lint;
 pub(crate) mod task;
 mod task_dispatch;
 mod task_scripts;
 mod workflow_dispatch;
+pub(crate) mod workflow_environment_functions;
 mod workflow_functions;
+mod workflow_reports;
 mod workflow_service;
 mod workflow_specs;
 mod workflow_store;
@@ -41,6 +44,7 @@ pub struct OrchestrationService {
     runtime: std::sync::OnceLock<std::sync::Weak<crate::runtime_state::RuntimeState>>,
     home: std::path::PathBuf,
     commands: std::sync::OnceLock<Arc<crate::commands::CommandService>>,
+    environments: std::sync::OnceLock<Arc<crate::environments::EnvironmentService>>,
 }
 
 impl OrchestrationService {
@@ -75,7 +79,7 @@ impl OrchestrationService {
             )
             .await?,
         );
-        let service = Self {
+        Ok(Self {
             store: workflow_store::WorkflowStore::new(pool.clone()),
             safety,
             operator_id,
@@ -84,13 +88,21 @@ impl OrchestrationService {
             runtime: std::sync::OnceLock::new(),
             home: config.data_dir.clone(),
             commands: std::sync::OnceLock::new(),
-        };
-        service.seed_processes().await?;
-        Ok(service)
+            environments: std::sync::OnceLock::new(),
+        })
     }
 
     pub(crate) fn set_commands(&self, commands: Arc<crate::commands::CommandService>) {
         let _ = self.commands.set(commands);
+    }
+
+    /// The environments Workflow `environment.*` functions and sessions use; set before
+    /// graph dispatch starts.
+    pub(crate) fn set_environments(
+        &self,
+        environments: Arc<crate::environments::EnvironmentService>,
+    ) {
+        let _ = self.environments.set(environments);
     }
 
     pub(crate) fn principal(&self) -> Option<AuthenticatedOperator> {

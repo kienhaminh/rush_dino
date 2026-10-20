@@ -37,6 +37,68 @@ impl PendingAssistantRuns {
     pub(crate) async fn take(&self, run_id: &str) -> Option<AssistantRunJob> {
         self.0.lock().await.remove(run_id)
     }
+
+    /// Holds `job` before its run enters the lane, so whoever moves the lane
+    /// to it, or a reset that takes it out of the queue, finds the job; the
+    /// job is taken back if the run is not admitted.
+    pub(crate) async fn admit(
+        &self,
+        runtime: &AgentRuntime,
+        job: AssistantRunJob,
+    ) -> Result<(RunSnapshot, bool)> {
+        let run_id = job.run_id.clone();
+        let conversation_id = job.conversation_id.clone();
+        let source = job.source.clone();
+        self.hold(job).await;
+        let admitted = runtime
+            .start_admitted_run(&run_id, &conversation_id, source.as_deref())
+            .await;
+        if admitted.is_err() {
+            self.take(&run_id).await;
+        }
+        admitted
+    }
+
+    /// Drops the jobs of runs a session reset took out of the queue and tells
+    /// their waiters.
+    pub(crate) async fn clear(&self, run_ids: &[String]) {
+        for run_id in run_ids {
+            if let Some(job) = self.take(run_id).await {
+                if let Some(tx) = job.completion_tx {
+                    let _ = tx.send(Err("run cleared by a session reset".to_owned()));
+                }
+            }
+        }
+    }
+
+    /// The job of the run the lane moved to. A run without a held job has no
+    /// worker to end it, so it is failed and the lane moves past it.
+    pub(crate) async fn next_job(
+        &self,
+        runtime: &AgentRuntime,
+        mut next_run_id: Option<String>,
+    ) -> Option<AssistantRunJob> {
+        while let Some(run_id) = next_run_id {
+            if let Some(job) = self.take(&run_id).await {
+                return Some(job);
+            }
+            tracing::error!(run_id = %run_id, "lane moved to a run with no held job");
+            if let Err(error) = runtime
+                .mark_failed(&run_id, "The run lost its worker before it started.")
+                .await
+            {
+                tracing::warn!(run_id = %run_id, %error, "failed to fail a run with no held job");
+            }
+            next_run_id = match runtime.finish_assistant_run(&run_id).await {
+                Ok(next) => next,
+                Err(error) => {
+                    tracing::error!(run_id = %run_id, %error, "failed to advance session lane");
+                    None
+                }
+            };
+        }
+        None
+    }
 }
 
 enum RunReply {
@@ -120,6 +182,27 @@ impl crate::engine::AgentEngine {
         Ok((snapshot, result_rx))
     }
 
+    /// Admits a message in a Studio session: a Project request to the
+    /// Project's Main when the session is bound (ADR 0026), else a Run in
+    /// the session's own lane.
+    pub async fn submit_studio_message(
+        self: &Arc<Self>,
+        session: &crate::studios::StudioSession,
+        message: &str,
+        overrides: AssistantRunOverrides,
+    ) -> Result<RunSnapshot> {
+        if session.project_id.is_some() {
+            return self
+                .project_requests
+                .enqueue_studio(session, message, overrides)
+                .await;
+        }
+        let conversation = &session.conversation_id;
+        self.submit_http_run_with_overrides(conversation, conversation, message, overrides)
+            .await
+            .map(|(run, _)| run)
+    }
+
     pub async fn submit_ws_run(
         self: &Arc<Self>,
         session_id: &str,
@@ -154,13 +237,14 @@ impl crate::engine::AgentEngine {
             .conversation
             .get_owned_conversation("local", conversation_id)
             .await?;
-        if conversation.project_id.is_some()
-            || (conversation.source == "background" && !background)
-            || (background
-                && (conversation.source != "background" || conversation.id != session_id))
-            || (conversation.source == "desktop"
-                && conversation.id != rushdino_common::models::DESKTOP_CONVERSATION_ID)
-        {
+        // A Project-bound Studio session works through `submit_studio_message`.
+        if !accepts_new_work(
+            &conversation.source,
+            conversation.project_id.is_some(),
+            &conversation.id,
+            session_id,
+            background,
+        ) {
             return Err(rushdino_common::AppError::Validation(
                 "Historical chats are read-only; send work through Main".into(),
             ));
@@ -186,36 +270,40 @@ impl crate::engine::AgentEngine {
         } else {
             (selected_model, overrides.thinking_level)
         };
-        let (snapshot, start_now) = self
-            .runtime
-            .submit_assistant_run_with_origin(AssistantRunParams {
-                session_id,
-                conversation_id,
-                title: if background {
-                    &conversation.title
-                } else {
-                    title_from(user_input)
+        let run_id = Uuid::new_v4().to_string();
+        let source: Option<String> = background.then(|| "ui_action".into());
+        self.runtime
+            .insert_assistant_run(
+                &run_id,
+                AssistantRunParams {
+                    session_id,
+                    conversation_id,
+                    title: if background {
+                        &conversation.title
+                    } else {
+                        title_from(user_input)
+                    },
+                    input_text: user_input,
+                    provider: &provider_name,
+                    model: &model,
+                    fallback_profile_id: overrides.profile_id.as_deref(),
+                    origin: RunOriginMetadata {
+                        source: source.clone(),
+                    },
+                    parent_session_id: conversation.parent_id.as_deref(),
+                    parent_run_id: None,
+                    selected_skills: &overrides.selected_skills,
                 },
-                input_text: user_input,
-                provider: &provider_name,
-                model: &model,
-                fallback_profile_id: overrides.profile_id.as_deref(),
-                origin: RunOriginMetadata {
-                    source: background.then(|| "ui_action".into()),
-                },
-                parent_session_id: conversation.parent_id.as_deref(),
-                parent_run_id: None,
-                selected_skills: &overrides.selected_skills,
-            })
+            )
             .await?;
 
         let (ws_event_tx, completion_tx) = match reply {
             RunReply::Completion(tx) => (None, Some(tx)),
             RunReply::Stream(tx) => (Some(tx), None),
         };
-        self.pending_assistant_runs
-            .hold(AssistantRunJob {
-                run_id: snapshot.id.clone(),
+        let (snapshot, _) = self
+            .admit_held_run(AssistantRunJob {
+                run_id,
                 session_id: session_id.to_owned(),
                 conversation_id: conversation_id.to_owned(),
                 user_input: user_input.to_owned(),
@@ -226,12 +314,27 @@ impl crate::engine::AgentEngine {
                 ws_event_tx,
                 completion_tx,
                 task_id: None,
+                source,
             })
-            .await;
-        if start_now {
-            self.launch_held_run(&snapshot.id).await;
-        }
+            .await?;
         Ok(snapshot)
+    }
+
+    /// Admits `job`'s run (see `PendingAssistantRuns::admit`) and spawns it
+    /// if it starts now.
+    pub(crate) async fn admit_held_run(
+        self: &Arc<Self>,
+        job: AssistantRunJob,
+    ) -> Result<(RunSnapshot, bool)> {
+        let run_id = job.run_id.clone();
+        let (snapshot, start_now) = self
+            .pending_assistant_runs
+            .admit(&self.runtime, job)
+            .await?;
+        if start_now {
+            self.launch_held_run(&run_id).await;
+        }
+        Ok((snapshot, start_now))
     }
 
     /// Spawns a held run; a run its lane has already taken is left alone.
@@ -311,7 +414,7 @@ impl crate::engine::AgentEngine {
                 .get_run(&run_id)
                 .await
                 .ok()
-                .is_some_and(|run| run.source.as_deref() == Some("project_synthesis"));
+                .is_some_and(|run| run.is_project_synthesis());
             let autonomous = job.task_id.is_some()
                 || internal
                 || conversation
@@ -359,107 +462,101 @@ impl crate::engine::AgentEngine {
 
             match result {
                 Ok((response, reply_id)) => {
-                    let snapshot = match self
+                    match self
                         .runtime
                         .mark_completed(&run_id, &response.content)
                         .await
                     {
-                        Ok(snapshot) => snapshot,
+                        // A failed finalization (a reset may have deleted the
+                        // run) still releases the lane below.
                         Err(err) => {
                             tracing::error!(run_id = %run_id, error = %err, "failed to finalize completed run");
-                            if internal {
-                                self.project_requests.notify.notify_one();
-                                if let Ok(Some(next)) =
-                                    self.runtime.finish_assistant_run(&run_id).await
-                                {
-                                    if let Some(next_job) =
-                                        self.pending_assistant_runs.take(&next).await
-                                    {
-                                        job = next_job;
-                                        continue;
-                                    }
+                            if let Some(tx) = completion_tx {
+                                let _ = tx.send(Err(err.to_string()));
+                            }
+                        }
+                        Ok(snapshot) => {
+                            if snapshot.state == crate::runtime::RunState::Completed {
+                                if let Some(ws_event_tx) = ws_event_tx.as_ref() {
+                                    let _ = ws_event_tx
+                                        .send(WsStreamEvent::AssistantMessage {
+                                            run_id: run_id.clone(),
+                                            conversation_id: conversation_id.clone(),
+                                            message_id: reply_id,
+                                            content: response.content.clone(),
+                                            rich_content: response.rich_content.clone(),
+                                        })
+                                        .await;
                                 }
                             }
-                            return;
+                            if let Some(tx) = completion_tx {
+                                let _ = tx.send(
+                                    if snapshot.state == crate::runtime::RunState::Completed {
+                                        Ok(crate::engine::AssistantRunOutput { response })
+                                    } else {
+                                        Err(snapshot
+                                            .policy
+                                            .reason
+                                            .clone()
+                                            .unwrap_or_else(|| "run aborted".to_owned()))
+                                    },
+                                );
+                            }
                         }
-                    };
-                    if snapshot.state == crate::runtime::RunState::Completed {
-                        if let Some(ws_event_tx) = ws_event_tx.as_ref() {
-                            let _ = ws_event_tx
-                                .send(WsStreamEvent::AssistantMessage {
-                                    run_id: run_id.clone(),
-                                    conversation_id: conversation_id.clone(),
-                                    message_id: reply_id,
-                                    content: response.content.clone(),
-                                    rich_content: response.rich_content.clone(),
-                                })
-                                .await;
-                        }
-                    }
-                    if let Some(tx) = completion_tx {
-                        let _ = tx.send(if snapshot.state == crate::runtime::RunState::Completed {
-                            Ok(crate::engine::AssistantRunOutput { response })
-                        } else {
-                            Err(snapshot
-                                .policy
-                                .reason
-                                .clone()
-                                .unwrap_or_else(|| "run aborted".to_owned()))
-                        });
                     }
                 }
-                Err(err) => {
-                    let snapshot = match self.runtime.mark_failed(&run_id, &err.to_string()).await {
-                        Ok(snapshot) => snapshot,
-                        Err(persist_err) => {
-                            tracing::error!(
-                                run_id = %run_id,
-                                error = %persist_err,
-                                "failed to persist failed run state"
-                            );
-                            return;
-                        }
-                    };
-
-                    if snapshot.state != crate::runtime::RunState::Aborted {
-                        if let Some(ws_event_tx) = ws_event_tx.as_ref() {
-                            let _ = ws_event_tx
-                                .send(WsStreamEvent::Error {
-                                    run_id: run_id.clone(),
-                                    conversation_id: conversation_id.clone(),
-                                    message: err.to_string(),
-                                })
-                                .await;
+                Err(err) => match self.runtime.mark_failed(&run_id, &err.to_string()).await {
+                    Err(persist_err) => {
+                        tracing::error!(
+                            run_id = %run_id,
+                            error = %persist_err,
+                            "failed to persist failed run state"
+                        );
+                        if let Some(tx) = completion_tx {
+                            let _ = tx.send(Err(err.to_string()));
                         }
                     }
+                    Ok(snapshot) => {
+                        if snapshot.state != crate::runtime::RunState::Aborted {
+                            if let Some(ws_event_tx) = ws_event_tx.as_ref() {
+                                let _ = ws_event_tx
+                                    .send(WsStreamEvent::Error {
+                                        run_id: run_id.clone(),
+                                        conversation_id: conversation_id.clone(),
+                                        message: err.to_string(),
+                                    })
+                                    .await;
+                            }
+                        }
 
-                    if let Some(tx) = completion_tx {
-                        let message = if snapshot.state == crate::runtime::RunState::Aborted {
-                            snapshot
-                                .policy
-                                .reason
-                                .clone()
-                                .unwrap_or_else(|| "run aborted".to_owned())
-                        } else {
-                            snapshot.error.clone().unwrap_or_else(|| err.to_string())
-                        };
-                        let _ = tx.send(Err(message));
+                        if let Some(tx) = completion_tx {
+                            let message = if snapshot.state == crate::runtime::RunState::Aborted {
+                                snapshot
+                                    .policy
+                                    .reason
+                                    .clone()
+                                    .unwrap_or_else(|| "run aborted".to_owned())
+                            } else {
+                                snapshot.error.clone().unwrap_or_else(|| err.to_string())
+                            };
+                            let _ = tx.send(Err(message));
+                        }
                     }
-                }
+                },
             }
 
             if internal {
                 self.project_requests.notify.notify_one();
             }
             match self.runtime.finish_assistant_run(&run_id).await {
-                Ok(Some(next_run_id)) => {
-                    let Some(next_job) = self.pending_assistant_runs.take(&next_run_id).await
-                    else {
-                        return;
-                    };
-                    job = next_job;
-                }
-                Ok(None) => return,
+                Ok(next_run_id) => match self
+                    .pending_assistant_runs
+                    .next_job(&self.runtime, next_run_id)
+                    .await
+                {
+                    Some(next_job) => job = next_job,
+                    None => return,
+                },
                 Err(err) => {
                     tracing::error!(run_id = %run_id, error = %err, "failed to advance session lane");
                     return;
@@ -597,6 +694,21 @@ impl crate::engine::AgentEngine {
         } else {
             (self.tool_registry.clone(), self.session_ctx.clone())
         };
+        let ack = (synthesis.is_none() && !is_telegram_group && background.is_none()).then(|| {
+            let writer =
+                effective_config
+                    .acknowledge_tool_work
+                    .then(|| crate::turn_ack::AckWriter {
+                        provider: provider.clone(),
+                        model: Some(model.to_owned()),
+                        trace: Some(trace.clone()),
+                    });
+            Arc::new(crate::turn_ack::TurnAck::new(
+                self.conversation.clone(),
+                conversation_id.clone(),
+                writer,
+            ))
+        });
         let model_call = crate::model_choice::with_provider(
             Some(provider.clone()),
             crate::model_choice::with_thinking_level(
@@ -638,12 +750,18 @@ impl crate::engine::AgentEngine {
         );
         let result = if synthesis.is_some() {
             self.safety.kill_switch.guard(model_call).await
+        } else if let Some(ack) = &ack {
+            crate::turn_ack::within(ack.clone(), model_call).await
         } else {
             model_call.await
         };
 
+        if let Some(ack) = &ack {
+            ack.finish().await;
+        }
         if let Err(error) = &result {
             trace.finish_error(Some(&error.to_string()));
+            retract_ack(ack.as_deref()).await;
         }
         if synthesis.is_none() {
             self.tracer
@@ -679,6 +797,7 @@ impl crate::engine::AgentEngine {
             Ok(stored) => stored,
             Err(error) => {
                 trace.finish_error(Some(&error.to_string()));
+                retract_ack(ack.as_deref()).await;
                 return Err(error);
             }
         };
@@ -880,6 +999,14 @@ impl crate::engine::AgentEngine {
     }
 }
 
+async fn retract_ack(ack: Option<&crate::turn_ack::TurnAck>) {
+    if let Some(ack) = ack {
+        if let Err(error) = ack.retract().await {
+            tracing::warn!(error = %error, "turn acknowledgement was not removed");
+        }
+    }
+}
+
 pub(crate) fn selected_skills_prompt(
     skills: &[crate::skill_manager::LoadedSkill],
 ) -> Option<String> {
@@ -991,3 +1118,25 @@ pub(crate) async fn forward_runtime_events(
         }
     }
 }
+
+/// Whether a conversation takes a new Run. A Studio session bound to a
+/// Project runs in that Project's scope, but never as background work.
+fn accepts_new_work(
+    source: &str,
+    project_bound: bool,
+    conversation_id: &str,
+    session_id: &str,
+    background: bool,
+) -> bool {
+    let studio = source == crate::studios::STUDIO_SESSION_SOURCE;
+    !(project_bound
+        || (studio && background)
+        || (source == "background" && !background)
+        || (background && (source != "background" || conversation_id != session_id))
+        || (source == "desktop"
+            && conversation_id != rushdino_common::models::DESKTOP_CONVERSATION_ID))
+}
+
+#[cfg(test)]
+#[path = "engine_assistant_runs_tests.rs"]
+mod tests;

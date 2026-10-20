@@ -721,46 +721,46 @@ mod tests {
     }
 
     #[test]
-    fn create_profile_requires_api_key_for_api_key_auth() {
-        let err = validate_create_profile_request(&CreateProfileRequest {
-            name: "OpenAI".to_owned(),
-            provider_kind: Provider::OpenAI,
-            auth_method: AuthMethod::ApiKey,
-            default_model: "gpt-5.4".to_owned(),
-            base_url: None,
-            api_key: None,
-        })
-        .expect_err("missing API key should be rejected");
-
-        assert!(matches!(err, AppError::Validation(_)));
-    }
-
-    #[test]
-    fn create_profile_allows_oauth_without_api_key() {
-        validate_create_profile_request(&CreateProfileRequest {
-            name: "OpenAI OAuth".to_owned(),
-            provider_kind: Provider::OpenAI,
-            auth_method: AuthMethod::OAuth,
-            default_model: "gpt-5.4".to_owned(),
-            base_url: None,
-            api_key: None,
-        })
-        .expect("OAuth profiles should not require an API key");
-    }
-
-    #[test]
-    fn create_profile_rejects_oauth_for_ollama() {
-        let err = validate_create_profile_request(&CreateProfileRequest {
-            name: "Ollama".to_owned(),
-            provider_kind: Provider::Ollama,
-            auth_method: AuthMethod::OAuth,
-            default_model: "llama3.2".to_owned(),
-            base_url: Some("http://localhost:11434".to_owned()),
-            api_key: None,
-        })
-        .expect_err("Ollama should not accept OAuth");
-
-        assert!(matches!(err, AppError::Validation(_)));
+    fn create_profile_requires_an_api_key_only_for_api_key_auth() {
+        for (case, provider_kind, auth_method, base_url, valid) in [
+            (
+                "API-key auth without a key",
+                Provider::OpenAI,
+                AuthMethod::ApiKey,
+                None,
+                false,
+            ),
+            (
+                "OAuth without a key",
+                Provider::OpenAI,
+                AuthMethod::OAuth,
+                None,
+                true,
+            ),
+            (
+                "OAuth for Ollama",
+                Provider::Ollama,
+                AuthMethod::OAuth,
+                Some("http://localhost:11434".to_owned()),
+                false,
+            ),
+        ] {
+            let result = validate_create_profile_request(&CreateProfileRequest {
+                name: case.to_owned(),
+                provider_kind,
+                auth_method,
+                default_model: "model".to_owned(),
+                base_url,
+                api_key: None,
+            });
+            match result {
+                Ok(()) => assert!(valid, "{case}: accepted"),
+                Err(err) => {
+                    assert!(!valid, "{case}: rejected with {err}");
+                    assert!(matches!(err, AppError::Validation(_)), "{case}: {err}");
+                }
+            }
+        }
     }
 
     #[tokio::test]

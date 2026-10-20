@@ -206,7 +206,7 @@ impl Guard {
         };
         let message = match decision.as_deref() {
             Some("allow") => return Ok(()),
-            Some("deny") | None => "The user did not allow this command.".to_owned(),
+            Some("deny") | None => "The user did not allow this command. It did not run. Tell the user they declined it; do not retry it another way.".to_owned(),
             Some(instead) => format!("The user did not allow this command and answered: {instead}"),
         };
         // A refusal, not a tool failure: the trace records the user's rejection.

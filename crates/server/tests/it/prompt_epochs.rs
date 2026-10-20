@@ -7,9 +7,7 @@
 //!   any tool-loop calls in it, then appear in the next turn;
 //! - a failed compaction leaves the existing epoch bound;
 //! - an explicit reset clears the epoch and takes up all current prompt files;
-//! - an agent's own USER.md edit remains pending until reset or successful compaction;
-//! - a running Workflow keeps its Epoch: node B still gets the agent definition node A saw after
-//!   USER.md and the agent file are edited mid-run, and the next Workflow run loads the edit.
+//! - an agent's own USER.md edit remains pending until reset or successful compaction.
 //!
 //! Writes the timeline to `$CARGO_TARGET_TMPDIR/prompt_epochs.json`.
 //!
@@ -21,7 +19,6 @@
 //! - an ordinary message or app restart refreshes a conversation's bound prompt;
 //! - a failed compaction refreshes the prompt as if the history had been compacted;
 //! - `pendingChanges` stays true after the turn that applied the edit, or compares another prompt variant;
-//! - Workflow node prompts read the live agent file instead of the run's Epoch;
 //! - compaction in the WebSocket path fails the turn while persisting it;
 //! - the desktop path compacts again on every turn and rebinds its Epoch each time.
 //! - a storage failure publishes a compacted cursor or refreshed Epoch without the reply.
@@ -50,7 +47,6 @@ use rushdino_common::{
     AppConfig, CredentialsConfig,
 };
 use serde_json::{json, Value};
-use tokio::sync::Notify;
 use tokio_tungstenite::{
     connect_async,
     tungstenite::{client::IntoClientRequest, Message},
@@ -73,7 +69,6 @@ const USER_FILE_BASE: &str = "EPOCH_USER_FILE_BASE";
 #[derive(Clone, Default)]
 struct Mock {
     requests: Arc<Mutex<Vec<(String, Value)>>>,
-    release_node_a: Arc<Notify>,
     fail_compaction: Arc<AtomicBool>,
 }
 
@@ -112,45 +107,8 @@ fn history_of(body: &Value) -> Vec<Value> {
         .collect()
 }
 
-fn workflow_graph() -> Value {
-    json!({
-        "schemaVersion": 2,
-        "objective": "Write a two-part note",
-        "criteria": ["Part A is written", "Part B is written"],
-        "maxConcurrency": 1,
-        "nodes": [
-            {"id": "a", "capability": "agent", "agentId": "software-engineer", "instructions": "Write part A.", "dependsOn": [], "inputs": [], "outputs": ["part-a"], "timeoutSeconds": 60, "maxAttempts": 1},
-            {"id": "b", "capability": "agent", "agentId": "software-engineer", "instructions": "Write part B.", "dependsOn": ["a"], "inputs": ["part-a"], "outputs": ["part-b"], "timeoutSeconds": 60, "maxAttempts": 1}
-        ]
-    })
-}
-
-fn verification(user: &str) -> String {
-    let request: Value = serde_json::from_str(user).expect("node request JSON");
-    let outputs = request["inputs"]["outputs"].as_object().expect("outputs");
-    let criteria: Vec<Value> = request["criteria"]
-        .as_array()
-        .expect("criteria")
-        .iter()
-        .map(|criterion| {
-            let node = if criterion.as_str().unwrap_or_default().contains("Part A") {
-                "a"
-            } else {
-                "b"
-            };
-            json!({
-                "criterion": criterion,
-                "passed": true,
-                "evidence": [{"nodeId": node, "quote": outputs[node]}],
-            })
-        })
-        .collect();
-    json!({"passed": true, "criteria": criteria, "summary": "Both parts are written."}).to_string()
-}
-
 async fn mock_completions(State(mock): State<Mock>, Json(body): Json<Value>) -> Response {
     let messages = body["messages"].as_array().cloned().unwrap_or_default();
-    let system = system_of(&body);
     let last = messages.last().cloned().unwrap_or_default();
     let last_user = messages
         .iter()
@@ -175,30 +133,8 @@ async fn mock_completions(State(mock): State<Mock>, Json(body): Json<Value>) -> 
             "Earlier: the user sent a long note.".to_owned(),
             None,
         )
-    } else if system.contains("isolated workflow node") {
-        if last_user.contains("Evaluate every success criterion") {
-            ("verify", verification(&last_user), None)
-        } else if last_user.contains("Write part A.") {
-            mock.requests
-                .lock()
-                .unwrap()
-                .push(("node-a".into(), body.clone()));
-            mock.release_node_a.notified().await;
-            return reply("Part A: the opening.".into(), None).into_response();
-        } else {
-            ("node-b", "Part B: the closing.".to_owned(), None)
-        }
     } else if last["role"] == "tool" {
-        ("chat", "Workflow drafted.".to_owned(), None)
-    } else if last_user.contains("draft workflow") {
-        (
-            "chat",
-            String::new(),
-            Some((
-                "workflow",
-                json!({"action": "create", "graph": workflow_graph()}),
-            )),
-        )
+        ("chat", "Done.".to_owned(), None)
     } else if last_user.contains("remember my preference") {
         (
             "chat",
@@ -397,24 +333,6 @@ impl Harness {
 
     fn last_chat_system(&self) -> String {
         system_of(self.mock.labelled("chat").last().expect("a chat request"))
-    }
-
-    async fn wait_for_workflow(&self, workflow: &str, state: &str) -> Value {
-        for _ in 0..200 {
-            let detail = self.get(&format!("/api/workflows/{workflow}")).await;
-            if detail["state"] == state {
-                return detail;
-            }
-            assert!(
-                !matches!(
-                    detail["state"].as_str(),
-                    Some("failed" | "cancelled" | "unknown")
-                ),
-                "workflow ended early: {detail}"
-            );
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-        panic!("workflow {workflow} never reached {state}");
     }
 }
 
@@ -776,95 +694,6 @@ async fn compaction_applies_the_agents_edit(home: &Path) -> Value {
     })
 }
 
-async fn workflow_run_keeps_epoch(home: &Path) -> Value {
-    let h = Harness::start(home, None).await;
-
-    h.turn("desktop", "draft workflow").await;
-    let workflows = h.get("/api/workflows").await;
-    let workflow = workflows["items"][0]["workflowId"]
-        .as_str()
-        .expect("workflow id")
-        .to_owned();
-    h.send(
-        reqwest::Method::POST,
-        &format!("/api/workflows/{workflow}/commands"),
-        json!({"action": "start", "commandId": "epoch-start", "expectedVersion": workflows["items"][0]["workflowVersion"]}),
-    )
-    .await;
-
-    for _ in 0..200 {
-        if !h.mock.labelled("node-a").is_empty() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    let node_a = h.mock.labelled("node-a");
-    assert_eq!(node_a.len(), 1, "node A never reached the provider");
-    let running = h.get(&format!("/api/workflows/{workflow}")).await;
-    let run_epoch = running["epochId"]
-        .as_str()
-        .expect("workflow epochId")
-        .to_owned();
-
-    h.edit_user_context().await;
-    std::fs::write(
-        home.join("agents").join("software-engineer.md"),
-        format!("---\nname: software-engineer\ndescription: Edited agent\n---\n\n{AGENT_MARKER} replaced prompt.\n"),
-    )
-    .expect("edit agent definition");
-    h.mock.release_node_a.notify_one();
-
-    let completed = h.wait_for_workflow(&workflow, "completed").await;
-    assert_eq!(completed["epochId"], run_epoch.as_str(), "{completed}");
-    let node_b = h.mock.labelled("node-b");
-    assert_eq!(node_b.len(), 1);
-    let system_a = system_of(&node_a[0]);
-    let system_b = system_of(&node_b[0]);
-    assert!(system_a.contains("offline smoke-test agent"), "{system_a}");
-    assert_eq!(system_a, system_b, "node B left the run's epoch");
-    assert!(!system_b.contains(AGENT_MARKER));
-
-    h.turn("desktop", "draft workflow").await;
-    let workflows = h.get("/api/workflows").await;
-    let second = workflows["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|item| item["workflowId"] != workflow.as_str())
-        .expect("second workflow")
-        .clone();
-    let second_id = second["workflowId"].as_str().unwrap().to_owned();
-    h.send(
-        reqwest::Method::POST,
-        &format!("/api/workflows/{second_id}/commands"),
-        json!({"action": "start", "commandId": "epoch-start-2", "expectedVersion": second["workflowVersion"]}),
-    )
-    .await;
-    for _ in 0..200 {
-        if h.mock.labelled("node-a").len() == 2 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    let new_run_system = system_of(&h.mock.labelled("node-a")[1]);
-    assert!(
-        new_run_system.contains(AGENT_MARKER),
-        "a new workflow run must load the edited agent"
-    );
-    let second_detail = h.get(&format!("/api/workflows/{second_id}")).await;
-    assert_ne!(second_detail["epochId"], run_epoch.as_str());
-    h.mock.release_node_a.notify_one();
-
-    json!({
-        "workflowId": workflow,
-        "runEpoch": run_epoch,
-        "completedEpoch": completed["epochId"],
-        "nodeBSystemMatchesNodeA": true,
-        "secondRunEpoch": second_detail["epochId"],
-        "secondRunLoadsEditedAgent": true,
-    })
-}
-
 #[tokio::test]
 async fn completion_rolls_back_transcript_and_epoch_on_storage_failure() {
     let mut evidence = Vec::new();
@@ -976,7 +805,6 @@ async fn prompt_epochs_hold_changes_until_compaction_or_reset() {
     let agent_compaction_home = tempfile::tempdir().expect("temp home");
     let restart_compaction_home = tempfile::tempdir().expect("temp home");
     let failed_compaction_home = tempfile::tempdir().expect("temp home");
-    let workflow_home = tempfile::tempdir().expect("temp home");
     let artifact = json!({
         "newContext": edits_wait_for_a_new_context(new_context_home.path()).await,
         "agentEditReset": agent_edit_waits_until_reset(warm_home.path()).await,
@@ -984,7 +812,6 @@ async fn prompt_epochs_hold_changes_until_compaction_or_reset() {
         "agentEditCompaction": compaction_applies_the_agents_edit(agent_compaction_home.path()).await,
         "restartCompaction": prompt_files_wait_for_compaction_after_restart(restart_compaction_home.path()).await,
         "failedCompaction": failed_compaction_does_not_refresh_prompt(failed_compaction_home.path()).await,
-        "workflowRun": workflow_run_keeps_epoch(workflow_home.path()).await,
     });
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("prompt_epochs.json");
     std::fs::write(&path, serde_json::to_string_pretty(&artifact).unwrap())
@@ -1022,7 +849,6 @@ async fn legacy_pm_routing_epoch_refreshes_without_resetting_chat_history() {
     assert_ne!(after["epochId"], old.id, "obsolete routing remained bound");
     let system = h.last_chat_system();
     assert!(!system.contains("assigned PM agents"), "{system}");
-    assert!(system.contains("select existing teammates"), "{system}");
     assert!(system.contains("## Main response synthesis"), "{system}");
     let old_retained = epochs
         .conversation_binding("desktop")

@@ -260,6 +260,10 @@ impl SystemBroker for LocalSystemBroker {
         self.safety.kill_switch.guard(run).await
     }
 
+    async fn workflow_coding_agents(&self) -> Vec<String> {
+        coding_agents::runnable(&self.coding_agents).await
+    }
+
     async fn codex_image_available(&self) -> Result<bool> {
         match &self.codex_images {
             Some(service) => service.available().await,

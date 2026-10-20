@@ -13,12 +13,14 @@ enum SmokeTest {
             && environment["RUSHDINO_PROMPT_CACHE_ARTIFACT"] == nil
             && environment["RUSHDINO_WINDOW_CHROME_ARTIFACT_DIR"] == nil
             && environment["RUSHDINO_RETENTION_ARTIFACT_DIR"] == nil
-            && environment["RUSHDINO_SCROLLER_ARTIFACT_DIR"] == nil {
+            && environment["RUSHDINO_SCROLLER_ARTIFACT_DIR"] == nil
+            && environment["RUSHDINO_STUDIO_SMOKE_ARTIFACT"] == nil {
             Task.detached { exit(await run()) }
             dispatchMain()
         }
         let app = NSApplication.shared
         let interactive = openUISmoke || environment["RUSHDINO_WINDOW_CHROME_ARTIFACT_DIR"] != nil || environment["RUSHDINO_SCROLLER_ARTIFACT_DIR"] != nil
+            || environment["RUSHDINO_STUDIO_SMOKE_ARTIFACT"] != nil
         if openUISmoke { app.delegate = nil }
         app.setActivationPolicy(interactive ? .regular : .prohibited)
         if interactive { app.finishLaunching() }
@@ -44,6 +46,10 @@ enum SmokeTest {
             }
             if let path = ProcessInfo.processInfo.environment["RUSHDINO_MODEL_CHOICE_ARTIFACT"] {
                 try await renderModelChoiceArtifact(path)
+                return 0
+            }
+            if ProcessInfo.processInfo.environment["RUSHDINO_STUDIO_SMOKE_ARTIFACT"] != nil {
+                try await studioRoundTrip()
                 return 0
             }
             if ProcessInfo.processInfo.environment["RUSHDINO_SCROLLER_ARTIFACT_DIR"] != nil {

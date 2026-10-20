@@ -1,24 +1,30 @@
 use super::*;
 
 #[test]
-fn json_reply_keeps_escapes_and_markdown_characters() {
-    let raw = r#"{"summary":"- *one*\n- _two_","evidence":["\"quoted\" [link](x)"]}"#;
-    let content = RichContent::from_markdown(raw);
-    assert_eq!(content.fallback_text, raw);
-    assert!(serde_json::from_str::<Value>(&content.fallback_text).is_ok());
-}
-
-#[test]
-fn json_array_reply_is_kept_verbatim() {
-    let raw = "[\"a\\\\b\", \"#heading\"]";
-    assert_eq!(
-        RichContent::from_markdown(format!("  {raw}\n")).fallback_text,
-        raw
-    );
-}
-
-#[test]
-fn markdown_reply_is_still_rendered_as_plain_text() {
-    let content = RichContent::from_markdown("**bold** and \\*escaped\\*");
-    assert_eq!(content.fallback_text, "bold and *escaped*");
+fn fallback_text_keeps_json_verbatim_and_renders_markdown_as_plain_text() {
+    let object = r#"{"summary":"- *one*\n- _two_","evidence":["\"quoted\" [link](x)"]}"#;
+    let array = "[\"a\\\\b\", \"#heading\"]";
+    for (case, input, expected) in [
+        (
+            "JSON object keeps escapes and markdown characters",
+            object.to_owned(),
+            object,
+        ),
+        (
+            "JSON array is trimmed but otherwise verbatim",
+            format!("  {array}\n"),
+            array,
+        ),
+        (
+            "markdown is rendered as plain text",
+            "**bold** and \\*escaped\\*".to_owned(),
+            "bold and *escaped*",
+        ),
+    ] {
+        assert_eq!(
+            RichContent::from_markdown(input).fallback_text,
+            expected,
+            "{case}"
+        );
+    }
 }

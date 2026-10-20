@@ -230,6 +230,8 @@ pub struct CodingAgentTask {
     pub permission: Option<Arc<dyn ToolPermission>>,
     /// Observation only; the adapter retains permission and process ownership.
     pub events: Option<Arc<dyn crate::coding_events::CodingAgentEventSink>>,
+    /// Variables added to the agent process, such as an environment's `RUSHDINO_ENV_*`.
+    pub env: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -322,6 +324,10 @@ pub trait SystemBroker: Send + Sync {
         Err(rushdino_common::AppError::Validation(
             "Workflow coding-agent execution is unavailable.".into(),
         ))
+    }
+    /// The coding agents a Workflow script can run here: installed and signed in.
+    async fn workflow_coding_agents(&self) -> Vec<String> {
+        Vec::new()
     }
     async fn codex_image_available(&self) -> Result<bool> {
         Ok(false)

@@ -133,6 +133,9 @@ api_routes! {
     "/api/runs/:id" {
         GET routes::runs::get_run => "Get a run",
     }
+    "/api/runs/:id/summary" {
+        POST routes::runs::summarize_run => "Title a completed run",
+    }
     "/api/runs/:id/abort" {
         POST routes::runs::abort_run => "Abort a run",
     }
@@ -203,6 +206,27 @@ api_routes! {
     }
     "/api/agents/:id/files/:filename" {
         PATCH routes::agents::update_agent_file => "Edit an agent workspace file",
+    }
+    "/api/environments" {
+        GET routes::environments::list_environments => "List runnable environments",
+        POST routes::environments::create_environment => "Create a project environment and start it",
+    }
+    "/api/environments/:id" {
+        GET routes::environments::get_environment => "Get an environment",
+        DELETE routes::environments::remove_environment => "Stop an environment and remove its worktree",
+    }
+    "/api/environments/:id/start" {
+        POST routes::environments::start_environment => "Start an environment's services",
+    }
+    "/api/environments/:id/stop" {
+        POST routes::environments::stop_environment => "Stop an environment's services",
+    }
+    "/api/environments/:id/logs" {
+        GET routes::environments::environment_logs => "Tail an environment service log",
+    }
+    "/api/environments/:id/handoff" {
+        GET routes::environments::handoff_preflight => "What a handoff of an environment would meet",
+        POST routes::environments::hand_off_environment => "Open a draft PR, merge or discard an environment",
     }
     "/api/projects" {
         GET routes::projects::list_projects => "List projects",
@@ -480,6 +504,55 @@ api_routes! {
     "/api/skills" {
         GET routes::skills::list_skills => "List installed skills",
         POST routes::skills::upsert_skill => "Install or update a skill",
+    }
+    "/api/studios" {
+        GET routes::studios::list => "List Studios",
+    }
+    "/api/studios/:id" {
+        GET routes::studios::detail => "Read a Studio and its revisions",
+        DELETE routes::studios::delete => "Delete a Studio and its bundles",
+    }
+    "/api/studios/:id/revisions" {
+        POST routes::studios::publish => "Publish an operator-written Studio revision",
+    }
+    "/api/studios/:id/revisions/:revision/decision" {
+        POST routes::studios::decide => "Approve or reject a revision's permissions",
+    }
+    "/api/studios/:id/revisions/:revision/activate" {
+        POST routes::studios::activate => "Run an earlier or later ready revision",
+    }
+    "/api/studios/:id/revisions/:revision/files/*path" {
+        GET routes::studios::file => "Read a ready revision's file with its policy",
+    }
+    "/api/studios/:id/storage" {
+        GET routes::studios::storage_list => "List a Studio's storage keys for a revision",
+    }
+    "/api/studios/:id/storage/:key" {
+        GET routes::studios::storage_get => "Read a Studio storage value",
+        PUT routes::studios::storage_set => "Write or remove a Studio storage value",
+    }
+    "/api/studios/:id/sessions" {
+        POST routes::studios::open_session => "Open the Studio session for a Project or none",
+    }
+    "/api/studios/:id/sessions/:conversation/state" {
+        PUT routes::studios::publish_state => "Publish the app's state summary",
+    }
+    "/api/studios/:id/sessions/:conversation/messages" {
+        POST routes::studios::send_message => "Admit a Run in the Studio session",
+    }
+    "/api/studios/:id/sessions/:conversation/actions" {
+        GET routes::studios::pending_actions => "Claim Studio action calls for the open page",
+        DELETE routes::studios::close_actions => "Tell waiting action calls the page closed",
+    }
+    "/api/studios/:id/sessions/:conversation/actions/:call" {
+        POST routes::studios::resolve_action => "Return the app's result for an action call",
+    }
+    "/api/studios/:id/sessions/:conversation/files" {
+        GET routes::studios::project_files_list => "List the bound Project's managed files",
+    }
+    "/api/studios/:id/sessions/:conversation/files/*path" {
+        GET routes::studios::project_file_read => "Read a bound Project's managed text file",
+        PUT routes::studios::project_file_write => "Write a bound Project's managed text file",
     }
     "/api/skill-catalog" {
         GET routes::skills::skill_catalog => "Skills available to install",

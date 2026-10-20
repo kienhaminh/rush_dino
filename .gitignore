@@ -54,6 +54,9 @@ yarn-error.log*
 /plans/
 /tasks/
 .claude
+!/.claude/
+/.claude/*
+!/.claude/launch.json
 .opencode
 .gemini
 .agent

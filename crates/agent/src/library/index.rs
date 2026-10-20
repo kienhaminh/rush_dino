@@ -273,6 +273,8 @@ pub(super) async fn search(
                 snippet(library_fts, 2, '[', ']', '…', 24) AS snippet \
          FROM library_fts f JOIN library_files l ON l.project_id = f.project_id AND l.path = f.path \
          WHERE library_fts MATCH ? AND f.project_id IN ({placeholders}) \
+           AND (l.root = 'managed' OR EXISTS (SELECT 1 FROM project_folders pf \
+                WHERE pf.project_id = l.project_id AND pf.id = l.root)) \
          ORDER BY bm25(library_fts) LIMIT ?"
     );
     let mut statement = sqlx::query(&sql).bind(expression);

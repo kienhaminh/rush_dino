@@ -12,12 +12,13 @@ use rushdino_common::{
 };
 use serde_json::{json, Value};
 use std::{
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
 use tokio::io::AsyncReadExt;
+
+use crate::support;
 
 const SECRET: &str = "fixture-antigravity-oauth-never-log";
 struct Broker {
@@ -69,9 +70,7 @@ impl Fixture {
             )
             .replace("__PRIVATE__", private.to_str().unwrap())
             .replace("__JPEG__", &STANDARD.encode(jpg));
-        let binary = bin.join("agy");
-        std::fs::write(&binary, script).unwrap();
-        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let binary = support::fake_cli::install(&bin, "agy", &script);
         let tool = Arc::new(
             ImageTool::new(Some("must-not-fallback".into()), dir.path().join("images"))
                 .with_endpoint("http://127.0.0.1:1/images")

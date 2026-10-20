@@ -118,9 +118,17 @@ pub struct AgentSection {
     /// Maximum number of react-loop iterations per run. Defaults to 10.
     /// Increase this for long-running tasks that require many tool calls.
     pub max_iterations: Option<usize>,
+    /// When Dino starts tool work without saying so, write a one-line reply
+    /// first so the user hears back at once.
+    #[serde(default = "default_acknowledge_tool_work")]
+    pub acknowledge_tool_work: bool,
 }
 
 fn default_tool_evaluation() -> bool {
+    true
+}
+
+fn default_acknowledge_tool_work() -> bool {
     true
 }
 
@@ -133,6 +141,7 @@ impl Default for AgentSection {
             thinking_level: None,
             max_context_tokens: None,
             max_iterations: None,
+            acknowledge_tool_work: true,
         }
     }
 }
@@ -238,6 +247,10 @@ pub struct CodingAgentsConfig {
     /// Searched before `PATH` and the usual install directories.
     #[serde(default)]
     pub bin_dirs: Vec<PathBuf>,
+    /// The user home agents run under: sign-in files, home bin dirs, and
+    /// the folder agents may not work in. Default the user's home.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<PathBuf>,
 }
 
 /// Failure limits and loop guards for autonomous work.
@@ -525,6 +538,8 @@ pub struct AppConfig {
     pub telegram: TelegramConfig,
     #[serde(default)]
     pub web: WebConfig,
+    #[serde(default)]
+    pub environments: EnvironmentsConfig,
 }
 
 fn default_opencode_metadata_url() -> String {
@@ -571,6 +586,7 @@ impl Default for AppConfig {
             compaction: CompactionConfig::default(),
             commands: CommandsConfig::default(),
             web: WebConfig::default(),
+            environments: EnvironmentsConfig::default(),
             telegram: TelegramConfig::default(),
         }
     }
@@ -594,6 +610,24 @@ impl AppConfig {
             .and_then(|choice| choice.model.as_deref())
             .map(str::trim)
             .filter(|model| !model.is_empty())
+    }
+}
+
+/// The loopback proxy that serves runnable environments at `<id>.<project>.localhost`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct EnvironmentsConfig {
+    pub proxy_enabled: bool,
+    /// Port of the proxy on `127.0.0.1`; `0` picks a free port at start.
+    pub proxy_port: u16,
+}
+
+impl Default for EnvironmentsConfig {
+    fn default() -> Self {
+        Self {
+            proxy_enabled: true,
+            proxy_port: 28849,
+        }
     }
 }
 

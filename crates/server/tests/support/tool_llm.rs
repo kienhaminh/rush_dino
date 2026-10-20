@@ -66,6 +66,9 @@ pub struct Llm {
     pub call_id: Arc<Mutex<Option<String>>>,
     /// Requests whose system prompt contains this text get HTTP 429.
     pub rate_limit_system_with: Arc<Mutex<Option<String>>>,
+    /// The next reply to finish is replaced by HTTP 500; set it while a
+    /// paused request waits to make that request fail.
+    pub fail_next_reply: Arc<std::sync::atomic::AtomicBool>,
     pub no_tools_reply: Arc<Mutex<Option<String>>>,
     pub final_replies: Arc<Mutex<std::collections::BTreeMap<String, String>>>,
     /// Consulted first for every request.
@@ -141,7 +144,12 @@ async fn recorded_llm(State(llm): State<Llm>, Json(body): Json<Value>) -> Respon
     }) {
         return (StatusCode::TOO_MANY_REQUESTS, "slow down").into_response();
     }
-    recorded_reply(llm, body).await.into_response()
+    let fail = llm.fail_next_reply.clone();
+    let reply = recorded_reply(llm, body).await;
+    if fail.swap(false, Ordering::AcqRel) {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "provider failed").into_response();
+    }
+    reply.into_response()
 }
 
 async fn recorded_reply(llm: Llm, body: Value) -> String {
@@ -320,13 +328,14 @@ impl ToolHarness {
             base_url: Some(llm_server.base.clone()),
         }];
         config.security.hmac_auth_enabled = true;
+        config.agent.acknowledge_tool_work = false;
         configure(&mut config);
         let mut secrets = CredentialsConfig {
             api_secret: Some(SECRET.to_owned()),
             ..Default::default()
         };
         credentials(&mut secrets);
-        let (app, state) = super::build_test_app_with_state(home, config, secrets).await;
+        let (app, state) = super::build_configured_test_app(home, config, secrets).await;
         let app_server = OwnedServer::start(app).await;
         Self {
             api: Signed::new(app_server.base.clone(), SECRET),
@@ -487,6 +496,26 @@ impl ToolHarness {
             .expect("provider request with the current tool result")
             .clone();
         request
+    }
+
+    /// Waits up to 10 seconds for message `id` in `conversation`, waking the
+    /// dispatcher on each poll so delivery does not wait for its heartbeat.
+    pub async fn message_in(&self, conversation: &str, id: &str) -> Value {
+        let found = super::project_evidence::wait_for_messages(
+            &self.api,
+            conversation,
+            &[id.to_owned()],
+            || {
+                if let Some(engine) = self.state.engine_opt() {
+                    engine.project_requests.notify.notify_one();
+                }
+            },
+        )
+        .await;
+        found["messages"]
+            .as_array()
+            .and_then(|all| all.iter().find(|m| m["id"] == id).cloned())
+            .expect("the awaited message")
     }
 
     /// Returns the Project ID and its isolated Main coordinator session ID.

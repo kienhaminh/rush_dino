@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { AlertCircle, Check, Copy, RotateCw } from "lucide-react";
 import { MessageTraceButton } from "./MessageTrace";
 import { CodeBlock, MarkdownContent } from "./MarkdownContent";
@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
 import { PanelHost } from "../intelligent-ui/PanelHost";
+import { panelExplanation } from "../intelligent-ui/types";
 
 function formatTime(isoString?: string): string {
   if (!isoString) return "";
@@ -158,19 +159,25 @@ export function AgentTurn({
                       {block.alt ?? "Image"}: {block.url}
                     </p>
                   );
-                if (block.type === "openui")
+                if (block.type === "openui") {
+                  const blocks = message.rich_content?.blocks ?? [];
+                  const explanation = blocks.some(
+                    (candidate) => candidate.type === "formatted_text",
+                  )
+                    ? ""
+                    : panelExplanation(
+                        message.rich_content?.fallbackText || message.content,
+                        block.panel,
+                      );
                   return (
-                    <PanelHost
-                      key={index}
-                      panel={block.panel}
-                      messageId={message.id}
-                      fallbackText={
-                        message.rich_content?.fallbackText ||
-                        message.content ||
-                        block.panel.fallbackText
-                      }
-                    />
+                    <Fragment key={index}>
+                      {explanation && (
+                        <p className="whitespace-pre-wrap">{explanation}</p>
+                      )}
+                      <PanelHost panel={block.panel} messageId={message.id} />
+                    </Fragment>
                   );
+                }
                 return null;
               })
             ) : (
@@ -284,34 +291,18 @@ function useClipboardCopy(content: string): [CopyState, () => Promise<void>] {
 
 type CopyState = "idle" | "pending" | "copied" | "failed";
 
-export function WorkingBubble({ since }: { since?: number }) {
-  const [startTime] = useState(() => since ?? Date.now());
-  const [elapsed, setElapsed] = useState("0.0s");
-
-  useEffect(() => {
-    const interval = setInterval(() => {
-      const sec = Math.max((Date.now() - startTime) / 1000, 0);
-      setElapsed(
-        sec < 60
-          ? `${sec.toFixed(1)}s`
-          : `${Math.floor(sec / 60)}m ${Math.floor(sec % 60)}s`,
-      );
-    }, 100);
-    return () => clearInterval(interval);
-  }, [startTime]);
-
+/** Three pulsing dots, like a contact typing, while RushDino works. */
+export function WorkingBubble() {
   return (
     <Message>
       <MessageContent>
         <Bubble variant="muted" className="working-bubble">
-          <BubbleContent
-            role="status"
-            aria-label="RushDino is working"
-            className="flex items-center gap-3"
-          >
-            <Spinner />
-            <span>Thinking…</span>
-            <span>{elapsed}</span>
+          <BubbleContent role="status" aria-label="RushDino is working">
+            <span className="typing-dots" aria-hidden="true">
+              <span />
+              <span />
+              <span />
+            </span>
           </BubbleContent>
         </Bubble>
       </MessageContent>

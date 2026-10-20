@@ -224,6 +224,8 @@ struct RootView: View {
             BrainView(store: store)
         case .workspace(.automations):
             AutomationsView(store: store)
+        case .workspace(.studios):
+            StudiosView(store: store)
         case .workspace(.machine):
             MachineView(store: store)
         case .workspace(let destination) where destination.apiPath != nil:

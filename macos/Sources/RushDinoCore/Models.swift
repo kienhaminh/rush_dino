@@ -313,14 +313,14 @@ public struct InputRequest: Decodable, Identifiable, Hashable, Sendable {
 
 /// Sidebar navigation destinations (workspace sections).
 public enum Destination: String, CaseIterable, Hashable, Sendable {
-    case chat, search, automations, agents, skills, sessions, workflows, brain, learning, experiments, machine
+    case chat, search, automations, agents, skills, studios, sessions, workflows, brain, learning, experiments, machine
 
     /// Sections listed under the chat row, in sidebar order.
     public static let sections: [Destination] = [.workflows] + workspaceSections
 
     /// Sections under the sidebar's Workspace heading.
     public static let workspaceSections: [Destination] = [
-        .automations, .agents, .skills, .brain, .learning, .experiments, .machine,
+        .automations, .agents, .studios, .skills, .brain, .learning, .experiments, .machine,
     ]
 
     public var title: String {
@@ -330,6 +330,7 @@ public enum Destination: String, CaseIterable, Hashable, Sendable {
         case .automations: "Automations"
         case .agents: "Agents"
         case .skills: "Skills"
+        case .studios: "Studios"
         case .sessions: "Agent Sessions"
         case .workflows: "Workflows"
         case .brain: "Brain"
@@ -347,6 +348,7 @@ public enum Destination: String, CaseIterable, Hashable, Sendable {
         case .automations: "clock"
         case .agents: "person.2"
         case .skills: "curlybraces"
+        case .studios: "macwindow"
         case .sessions: "tray"
         case .workflows: "arrow.triangle.branch"
         case .brain: "brain"
@@ -362,7 +364,7 @@ public enum Destination: String, CaseIterable, Hashable, Sendable {
         case .agents: "/api/agents"
         case .sessions: "/api/agent-sessions"
         case .workflows: "/api/workflows"
-        case .skills, .brain, .learning, .experiments, .machine: nil
+        case .skills, .studios, .brain, .learning, .experiments, .machine: nil
         case .automations: "/api/cron"
         case .chat, .search: nil
         }
