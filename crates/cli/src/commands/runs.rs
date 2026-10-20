@@ -2,7 +2,9 @@ use clap::Subcommand;
 use colored::Colorize;
 use serde_json::{json, Value};
 
-use rushdino_common::Result;
+use rushdino_common::{AppError, Result};
+
+use crate::api_client::ApiClient;
 
 use super::{client, print_json};
 
@@ -44,6 +46,7 @@ pub enum RunsAction {
     Start {
         #[arg(long)]
         message: String,
+        /// Project ID or name
         #[arg(long)]
         project: Option<String>,
         #[arg(long)]
@@ -114,6 +117,10 @@ pub async fn run(args: RunsArgs) -> Result<()> {
             model,
             json,
         } => {
+            let project = match project {
+                Some(project) => Some(project_id(&client, &project).await?),
+                None => None,
+            };
             let body = json!({
                 "message": message,
                 "projectId": project,
@@ -155,6 +162,30 @@ pub async fn run(args: RunsArgs) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Resolves `--project` to an ID: an exact ID first, then a unique exact name.
+async fn project_id(client: &ApiClient, project: &str) -> Result<String> {
+    let data = client.get("/api/projects").await?;
+    let items = data["items"].as_array().cloned().unwrap_or_default();
+    if items.iter().any(|item| item["id"] == project) {
+        return Ok(project.to_owned());
+    }
+    let named: Vec<&str> = items
+        .iter()
+        .filter(|item| item["name"] == project)
+        .filter_map(|item| item["id"].as_str())
+        .collect();
+    match named.as_slice() {
+        [id] => Ok((*id).to_owned()),
+        [] => Err(AppError::NotFound(format!(
+            "no project has the ID or name '{project}'"
+        ))),
+        ids => Err(AppError::Validation(format!(
+            "several projects are named '{project}'; pass one ID: {}",
+            ids.join(", ")
+        ))),
+    }
 }
 
 fn print_run(run: &Value) {
