@@ -123,7 +123,9 @@ test("opens a Telegram chat or a session as a log with Dino's traces", async () 
       </MemoryRouter>,
     ),
   );
-  const [desktop, web] = [...host.querySelectorAll("figure")];
+  const [desktop, web, phone] = [...host.querySelectorAll("figure")];
+  const phoneChat = () =>
+    phone!.querySelector(".scenario-tg-title b")?.textContent;
   const open = async (surface: Element, name: string) => {
     const row = [...surface.querySelectorAll("button")].find(
       (button) => button.textContent === name,
@@ -167,11 +169,18 @@ test("opens a Telegram chat or a session as a log with Dino's traces", async () 
   // The web keeps its own place: still on Main.
   expect(web!.querySelector(".scenario-channel")).toBeNull();
 
+  // A session runs from the direct chat, so the phone stays there.
   await open(desktop!, "↳ Tests");
+  expect(phoneChat()).toBe("RushDino");
   expect(desktop!.querySelectorAll(".thinking-trace")).toHaveLength(2);
   expect(labels(desktop!)).toContain("Command failed");
 
+  // Opening a Telegram chat on the web opens it on the phone too.
   await open(web!, "Telegram · Release team");
+  expect(phoneChat()).toBe("Release team");
+  expect(phone!.querySelectorAll(".scenario-tg-message")).toHaveLength(
+    telegramChats.group.messages.length,
+  );
   expect(labels(web!)).toContain("Called GitHub");
   expect(web!.querySelector(".scenario-channel")?.textContent).toContain(
     "Not addressed to RushDino",

@@ -149,7 +149,15 @@ function conversationRows(time: number) {
 }
 
 /** The visible conversations, and the one you picked while it is visible. */
-function useConversation(time: number) {
+/** The Telegram chat a conversation lives in; sessions run from Direct. */
+function telegramChatOf(id: string): TelegramPick {
+  if (id === "main") return null;
+  return id === "group" ? "group" : "direct";
+}
+
+type TelegramPick = "direct" | "group" | null;
+
+function useConversation(time: number, onOpen: (id: string) => void) {
   const rows = conversationRows(time).filter((row) => row.visible);
   const [chosen, setChosen] = useState("main");
   const selected = rows.some((row) => row.id === chosen) ? chosen : "main";
@@ -157,7 +165,11 @@ function useConversation(time: number) {
     selected === "main"
       ? "Main conversation"
       : rows.find((row) => row.id === selected)!.name.replace("↳ ", "");
-  return { rows, selected, name, choose: setChosen };
+  const choose = (id: string) => {
+    setChosen(id);
+    onOpen(id);
+  };
+  return { rows, selected, name, choose };
 }
 
 /**
@@ -214,12 +226,15 @@ function DesktopSurface({
   time,
   replay,
   onStop,
+  onOpen,
 }: {
   time: number;
   replay: string;
   onStop: () => void;
+  /** Opening a Telegram chat here opens it on the phone too. */
+  onOpen: (id: string) => void;
 }) {
-  const { rows, selected, name, choose } = useConversation(time);
+  const { rows, selected, name, choose } = useConversation(time, onOpen);
   return (
     <figure className="scenario-surface">
       <figcaption>
@@ -272,12 +287,15 @@ function WebSurface({
   time,
   replay,
   onStop,
+  onOpen,
 }: {
   time: number;
   replay: string;
   onStop: () => void;
+  /** Opening a Telegram chat here opens it on the phone too. */
+  onOpen: (id: string) => void;
 }) {
-  const { rows, selected, name, choose } = useConversation(time);
+  const { rows, selected, name, choose } = useConversation(time, onOpen);
   return (
     <figure className="scenario-surface">
       <figcaption>
@@ -386,11 +404,18 @@ function TelegramThread({ chat, time }: { chat: TelegramChat; time: number }) {
   );
 }
 
-function PhoneSurface({ time }: { time: number }) {
+function PhoneSurface({ time, pick }: { time: number; pick: TelegramPick }) {
+  // The phone shows the chat you opened on the Mac app or the web; until
+  // then, the one the scenario is in.
+  const visible = conversationRows(time).some(
+    (row) => row.visible && row.id === pick,
+  );
   const chat =
-    time >= group.start && time < orchestrate.start
-      ? telegramChats.group
-      : telegramChats.direct;
+    pick && visible
+      ? telegramChats[pick]
+      : time >= group.start && time < orchestrate.start
+        ? telegramChats.group
+        : telegramChats.direct;
   return (
     <figure className="scenario-surface">
       <figcaption>
@@ -409,6 +434,8 @@ export function ScenarioPage() {
   const { time } = scenario;
   const replay = String(scenario.run);
   const chapter = lastAt(chapters, time);
+  const [pick, setPick] = useState<TelegramPick>(null);
+  const openOnPhone = (id: string) => setPick(telegramChatOf(id));
   return (
     <ScrollArea
       className="min-h-0 flex-1 overflow-hidden"
@@ -444,9 +471,19 @@ export function ScenarioPage() {
         </ScenarioBar>
       </div>
       <div className="scenario-stage">
-        <DesktopSurface time={time} replay={replay} onStop={scenario.pause} />
-        <WebSurface time={time} replay={replay} onStop={scenario.pause} />
-        <PhoneSurface time={time} />
+        <DesktopSurface
+          time={time}
+          replay={replay}
+          onStop={scenario.pause}
+          onOpen={openOnPhone}
+        />
+        <WebSurface
+          time={time}
+          replay={replay}
+          onStop={scenario.pause}
+          onOpen={openOnPhone}
+        />
+        <PhoneSurface time={time} pick={pick} />
       </div>
       <Orchestration time={time} onSeek={scenario.seek} />
     </ScrollArea>
