@@ -242,3 +242,7 @@ adapters currently support Claude Code and Pi; other CLIs require an adapter.
 
 - **Unknown run ids answer 500.** `GET /api/runs/:id` for an id that does not exist returns 500 instead of 404, so `rushdino runs get` reports an internal error. Map the store's missing-row error to `AppError::NotFound`.
 - **Reading a project needs a provider.** `GET /api/projects/:id` resolves the project's PM through the engine and answers 502 when no provider profile exists, though the project itself is in the database. Read the PM state without building the engine.
+
+## Schema
+
+- **`trial_applies` has a writer and no reader.** Trial workspace application records a report there, but no production reader was found. Establish what the persisted report is for, then read it or drop the table.
