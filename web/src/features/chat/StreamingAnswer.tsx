@@ -226,7 +226,9 @@ export function StreamingAnswer({
       style={{ height }}
     >
       <div ref={innerRef} className="answer-inner">
-        {sources.length > 0 && (
+        {/* A wide chat keeps sources in the citation chips: it shows only
+            "Reading N sources" while it reads, and no source cards. */}
+        {sources.length > 0 && (layout === "card" || reading) && (
           <p className={cn("answer-label", reading && "thinking-shimmer")}>
             <QuietIcon name="folder" size={13} />
             {reading
@@ -234,7 +236,7 @@ export function StreamingAnswer({
               : `${sources.length} sources`}
           </p>
         )}
-        {sources.length > 0 && (
+        {sources.length > 0 && layout === "card" && (
           <ol className="answer-sources">
             {sources.slice(0, sourcesShown).map((source, index) => (
               <li

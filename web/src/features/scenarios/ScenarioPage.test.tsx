@@ -52,12 +52,14 @@ test("shows the finished conversation on the Mac app, the web and Telegram", asy
     expect(surface.querySelectorAll(".streaming-answer.open")).toHaveLength(2);
     expect(surface.querySelectorAll(".answer-chart")).toHaveLength(1);
     // Each answer shows what its case needs: the test run has no sources,
-    // the research cites three, and only the newest keeps its follow-ups.
+    // the research cites three in the text, and only the newest keeps its follow-ups.
     const [testRun, research] = [
       ...surface.querySelectorAll(".streaming-answer"),
     ];
     expect(testRun!.querySelector(".answer-sources")).toBeNull();
-    expect(research!.querySelectorAll(".answer-source")).toHaveLength(3);
+    // A wide chat cites in the text and shows no source cards.
+    expect(research!.querySelector(".answer-sources")).toBeNull();
+    expect(research!.querySelectorAll(".answer-cite")).toHaveLength(3);
     expect(surface.querySelectorAll(".answer-follow-ups")).toHaveLength(1);
     expect(
       [...surface.querySelectorAll(".thinking-label")].some((label) =>
