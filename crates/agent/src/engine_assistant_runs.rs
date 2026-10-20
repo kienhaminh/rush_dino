@@ -461,7 +461,7 @@ impl crate::engine::AgentEngine {
             let completion_tx = job.completion_tx.take();
 
             match result {
-                Ok(response) => {
+                Ok((response, reply_id)) => {
                     match self
                         .runtime
                         .mark_completed(&run_id, &response.content)
@@ -482,6 +482,7 @@ impl crate::engine::AgentEngine {
                                         .send(WsStreamEvent::AssistantMessage {
                                             run_id: run_id.clone(),
                                             conversation_id: conversation_id.clone(),
+                                            message_id: reply_id,
                                             content: response.content.clone(),
                                             rich_content: response.rich_content.clone(),
                                         })
@@ -576,7 +577,7 @@ impl crate::engine::AgentEngine {
         model: &str,
         thinking_level_override: Option<rushdino_providers::types::ThinkingLevel>,
         ws_event_tx: Option<mpsc::Sender<WsStreamEvent>>,
-    ) -> Result<ChatResponse> {
+    ) -> Result<(ChatResponse, Option<String>)> {
         let provider = provider_override.unwrap_or_else(|| self.provider.clone());
         let auth_method_db = match provider.kind_and_auth().1 {
             rushdino_common::config::AuthMethod::ApiKey => "apikey",
@@ -819,7 +820,39 @@ impl crate::engine::AgentEngine {
             }));
         }
         trace.finish_ok(Some(&response.content));
-        Ok(response)
+        // The reply the user reads is the turn's last saved assistant message.
+        let reply_id = stored
+            .iter()
+            .rev()
+            .find(|m| m.role == Role::Assistant)
+            .map(|m| m.id.clone());
+        Ok((response, reply_id))
+    }
+
+    /// The body of the conversation's pinned instructions when they differ from those its
+    /// Epoch froze, so a pin reaches the next turn without changing the cached system prompt.
+    async fn changed_pins(&self, conversation_id: &str, frozen: &str) -> Option<String> {
+        let project = self
+            .conversation
+            .get_conversation(conversation_id)
+            .await
+            .ok()
+            .and_then(|conversation| conversation.project_id);
+        let current = self.pinned_section(project.as_deref()).await;
+        let titled = current
+            .as_deref()
+            .map(crate::pinned_instructions::titled)
+            .unwrap_or_default();
+        match current {
+            _ if titled == frozen => None,
+            None => Some(
+                "The user removed the pinned instructions in the system prompt; stop following them."
+                    .to_owned(),
+            ),
+            Some(body) => Some(format!(
+                "{body}\n\nThese are the current pinned instructions; they replace any in the system prompt."
+            )),
+        }
     }
 
     async fn prepare_assistant_turn(
@@ -843,12 +876,13 @@ impl crate::engine::AgentEngine {
             last.cache_breakpoint = Some(true);
         }
 
-        let (epoch_id, mut system_message) = if is_telegram_group {
-            (None, self.telegram_group_system_message())
+        let (epoch_id, mut system_message, frozen_pins) = if is_telegram_group {
+            (None, self.telegram_group_system_message(), None)
         } else {
             let epoch = self.conversation_epoch(conversation_id).await?;
             let system_message = epoch.system_message();
-            (Some(epoch.id), system_message)
+            let frozen_pins = epoch.snapshot.layers.pinned_instructions.clone();
+            (Some(epoch.id), system_message, Some(frozen_pins))
         };
         // The surface hint stays in the cached prefix, ahead of per-run skills.
         let source: Option<String> =
@@ -883,6 +917,11 @@ impl crate::engine::AgentEngine {
             {
                 layer.push_str(instruction);
             }
+            if let Some(frozen) = &frozen_pins {
+                if let Some(body) = self.changed_pins(conversation_id, frozen).await {
+                    messages.push(crate::pinned_instructions::context_message(&body));
+                }
+            }
             let mut completion = user_message(user_input);
             completion.is_ephemeral = Some(true);
             let user_msg_id = completion.id.clone();
@@ -896,19 +935,28 @@ impl crate::engine::AgentEngine {
             });
         }
 
+        let metadata = is_telegram_group
+            .then(|| serde_json::from_str::<serde_json::Value>(user_input).ok())
+            .flatten();
+        // A group message is a JSON envelope; its `text` is what the sender wrote.
+        let spoken = metadata
+            .as_ref()
+            .and_then(|value| value["text"].as_str())
+            .unwrap_or(user_input);
         {
-            let metadata = is_telegram_group
-                .then(|| serde_json::from_str::<serde_json::Value>(user_input).ok())
-                .flatten();
-            let recall_query = metadata
-                .as_ref()
-                .and_then(|value| value["text"].as_str())
-                .unwrap_or(user_input);
+            let recall_query = spoken;
             let (graph_context, memory_context) = tokio::join!(
                 self.build_graph_context_message(recall_query),
                 self.build_memory_context_message(recall_query)
             );
             let mut ephemeral_parts = Vec::new();
+            if let Some(frozen) = &frozen_pins {
+                ephemeral_parts.extend(
+                    self.changed_pins(conversation_id, frozen)
+                        .await
+                        .map(|body| crate::pinned_instructions::titled(&body)),
+                );
+            }
             if let Some(graph_message) = graph_context {
                 if !graph_message.content.trim().is_empty() {
                     ephemeral_parts.push(graph_message.content);
@@ -930,10 +978,19 @@ impl crate::engine::AgentEngine {
             }
         }
 
+        // In a group only the owner speaks for the user.
+        let speaks_for_user = !is_telegram_group
+            || metadata
+                .as_ref()
+                .is_some_and(|value| value["sender"]["owner"] == true);
         let user_msg = user_message(user_input);
-        self.conversation
-            .save_message(conversation_id, &user_msg)
-            .await?;
+        self.save_user_message_with_follow_up(
+            conversation_id,
+            &user_msg,
+            spoken,
+            background.is_none() && speaks_for_user,
+        )
+        .await?;
         self.maybe_ingest_message("conversation_message", &user_msg)
             .await;
         let user_msg_id = user_msg.id.clone();

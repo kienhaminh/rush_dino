@@ -28,7 +28,6 @@ export function AnswerVisual({ chart }: { chart: AnswerChart }) {
         legend={false}
         height={110}
       />
-      <p className="answer-chart-caption">{chart.label}</p>
     </div>
   );
 }

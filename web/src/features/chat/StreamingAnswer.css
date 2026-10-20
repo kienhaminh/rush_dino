@@ -180,40 +180,6 @@
   animation: var(--animate-live);
 }
 
-.answer-follow-ups {
-  display: flex;
-  flex-direction: column;
-  border-top: 1px solid var(--border);
-  animation: answer-fade 200ms ease-out both;
-}
-
-.answer-follow-ups p {
-  padding: 8px 0 2px;
-  color: var(--muted-foreground);
-  font-size: 11.5px;
-}
-
-.answer-follow-ups button {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 0;
-  border-bottom: 1px solid var(--border);
-  color: var(--foreground);
-  font: inherit;
-  text-align: left;
-}
-
-.answer-follow-ups button svg {
-  color: var(--muted-foreground);
-  transition: transform 120ms ease-out;
-}
-
-.answer-follow-ups button:hover svg {
-  transform: translateX(2px);
-}
-
 .answer-actions {
   display: flex;
   align-items: center;
@@ -290,11 +256,6 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-}
-
-.answer-chart-caption {
-  color: var(--muted-foreground);
-  font-size: 11.5px;
 }
 
 .answer-metrics {
@@ -383,7 +344,6 @@
   .answer-word,
   .answer-cite,
   .answer-cursor,
-  .answer-follow-ups,
   .answer-actions,
   .answer-reasons {
     animation: none;
@@ -391,7 +351,6 @@
   .answer-source,
   .answer-visual,
   .answer-cite,
-  .answer-follow-ups button svg,
   .answer-reasons button {
     transition: none;
   }

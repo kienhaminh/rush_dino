@@ -50,6 +50,9 @@ private struct InputResultsCard: View {
     let store: AppStore
     let input: InputResults
     @Binding var expanded: Bool
+    @Environment(\.experimentDetailsOpen) private var detailsOpen
+    @State private var showsDetails: Bool?
+    @State private var showsNote = false
 
     private var model: Experiments { store.experiments }
     private var verdict: VerdictState { model.verdict(for: input) }
@@ -87,15 +90,10 @@ private struct InputResultsCard: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 HStack(spacing: 8) {
                     verdictBadge
-                    Text(projectName)
-                        .font(.system(size: 11))
-                        .foregroundStyle(Theme.textMuted)
-                        .padding(.horizontal, 6)
-                        .frame(height: 18)
-                        .background(Theme.fill, in: RoundedRectangle(cornerRadius: 5))
                     Text(ExperimentTime.label(input.input.createdAt))
                         .font(.system(size: 11.5))
                         .foregroundStyle(Theme.textSubtle)
+                        .help("Ran in \(projectName)")
                 }
                 .fixedSize()
             }
@@ -121,7 +119,7 @@ private struct InputResultsCard: View {
                 LabPill(text: "Verdict recorded")
             }
         } else {
-            LabPill(text: "No verdict yet")
+            EmptyView()
         }
     }
 
@@ -132,7 +130,7 @@ private struct InputResultsCard: View {
     private var columns: some View {
         let layout = HStack(alignment: .top, spacing: 12) {
             ForEach(input.variants) { variant in
-                VariantColumn(store: store, input: input, variant: variant)
+                VariantColumn(store: store, input: input, variant: variant, showsDetails: showsDetails ?? detailsOpen)
                     .frame(minWidth: input.variants.count > 2 ? 250 : 0, maxWidth: .infinity, alignment: .topLeading)
             }
         }
@@ -146,37 +144,53 @@ private struct InputResultsCard: View {
     }
 
     private var verdictControls: some View {
-        HStack(spacing: 8) {
-            Toggle("Tie", isOn: Binding(
-                get: { verdict.tie },
-                set: { _ in model.updateVerdict(input.id) { $0.toggleTie() } }
-            ))
-            .toggleStyle(.tickBox)
-            .font(.system(size: 12.5))
-            .foregroundStyle(Theme.textMuted)
-            .padding(.leading, 8)
-            TextField("Note", text: Binding(
-                get: { verdict.note },
-                set: { note in model.updateVerdict(input.id) { $0.note = note } }
-            ))
-            .textFieldStyle(.plain)
-            .font(.system(size: 12.5))
-            .padding(.horizontal, 10)
-            .frame(height: 28)
-            .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
-            Button(input.verdict == nil ? "Record verdict" : "Update verdict") {
-                Task { if let api = store.api { _ = await model.saveVerdict(input.id, api: api) } }
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 14) {
+                LabDisclosure(title: "Figures and changes", isOpen: Binding(
+                    get: { showsDetails ?? detailsOpen },
+                    set: { showsDetails = $0 }
+                ))
+                Toggle("Tie", isOn: Binding(
+                    get: { verdict.tie },
+                    set: { _ in model.updateVerdict(input.id) { $0.toggleTie() } }
+                ))
+                .toggleStyle(.tickBox)
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.textMuted)
+                if !showsNote && verdict.note.isEmpty {
+                    Button("Add note") { showsNote = true }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.textSubtle)
+                }
+                Spacer(minLength: 8)
+                Button {
+                    Task { if let api = store.api { await model.judge(input.id, api: api) } }
+                } label: {
+                    Label("Blind judge", systemImage: "sparkles")
+                }
+                .buttonStyle(.labLink)
+                .controlSize(.small)
+                .disabled(model.busy.contains("judge:\(input.id)") || input.trials.filter { $0.trial.status == .completed }.count < 2)
+                .hoverHint("Advisory: a model compares the outputs shuffled and unlabelled")
+                Button(input.verdict == nil ? "Record verdict" : "Update verdict") {
+                    Task { if let api = store.api { _ = await model.saveVerdict(input.id, api: api) } }
+                }
+                .buttonStyle(input.verdict == nil ? .primary : .secondary)
+                .disabled(!verdict.canSave || verdict.matches(input.verdict) || model.busy.contains(input.id))
+                .help(verdict.canSave ? "Save the winner, tie or unwanted outputs" : "Pick a winner with the trophy, mark a tie, or thumbs-down an output")
             }
-            .buttonStyle(input.verdict == nil ? .primary : .secondary)
-            .disabled(!verdict.canSave || verdict.matches(input.verdict) || model.busy.contains(input.id))
-            Button {
-                Task { if let api = store.api { await model.judge(input.id, api: api) } }
-            } label: {
-                Label("Blind judge", systemImage: "sparkles")
+            if showsNote || !verdict.note.isEmpty {
+                TextField("Note", text: Binding(
+                    get: { verdict.note },
+                    set: { note in model.updateVerdict(input.id) { $0.note = note } }
+                ))
+                .textFieldStyle(.plain)
+                .font(.system(size: 12.5))
+                .padding(.horizontal, 10)
+                .frame(height: 28)
+                .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
             }
-            .buttonStyle(.labSoft)
-            .disabled(model.busy.contains("judge:\(input.id)") || input.trials.filter { $0.trial.status == .completed }.count < 2)
-            .hoverHint("Advisory: a model compares the outputs shuffled and unlabelled")
         }
         .padding(.top, 14)
     }
@@ -272,6 +286,7 @@ private struct VariantColumn: View {
     let store: AppStore
     let input: InputResults
     let variant: InputVariantResults
+    let showsDetails: Bool
 
     private var completed: [TrialResult] { variant.trials.filter { $0.trial.status == .completed } }
 
@@ -287,7 +302,7 @@ private struct VariantColumn: View {
                 Text(variant.name)
                     .font(.system(size: 12.5, weight: .semibold))
                 if let mean {
-                    Text("\(completed.count) of \(variant.trials.count) completed · mean \(mean)")
+                    Text(showsDetails ? "\(completed.count) of \(variant.trials.count) completed, mean \(mean)" : "mean \(mean)")
                         .font(.system(size: 11.5))
                         .monospacedDigit()
                         .foregroundStyle(Theme.textSubtle)
@@ -295,7 +310,7 @@ private struct VariantColumn: View {
                 }
             }
             .padding(.bottom, -1)
-            ForEach(variant.trials) { TrialColumn(store: store, input: input, result: $0) }
+            ForEach(variant.trials) { TrialColumn(store: store, input: input, result: $0, showsDetails: showsDetails) }
         }
     }
 }
@@ -363,6 +378,7 @@ private struct TrialColumn: View {
     let store: AppStore
     let input: InputResults
     let result: TrialResult
+    let showsDetails: Bool
 
     private var model: Experiments { store.experiments }
     private var verdict: VerdictState { model.verdict(for: input) }
@@ -412,8 +428,12 @@ private struct TrialColumn: View {
             } else if let error = trial.error {
                 Text(error).font(.system(size: 12.5)).foregroundStyle(Theme.danger).padding(.top, 4)
             }
-            figures
-            if let diff = result.diff { DiffList(diff: diff) }
+            if showsDetails {
+                figures
+                if let diff = result.diff { DiffList(diff: diff) }
+            } else {
+                brief
+            }
         }
         .padding(EdgeInsets(top: 9, leading: 11, bottom: 10, trailing: 11))
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -431,6 +451,17 @@ private struct TrialColumn: View {
         case .running: Theme.accentText
         default: Theme.textMuted
         }
+    }
+
+    private var brief: some View {
+        var parts = [MetricsFormat.cost(Double(result.figures.costMicroUsd) / 1_000_000)]
+        if let ms = result.durationMs { parts.append(MetricsFormat.duration(Double(ms))) }
+        if let files = result.diff?.files.count, files > 0 { parts.append("\(files) \(files == 1 ? "file" : "files") changed") }
+        return Text(parts.joined(separator: ", "))
+            .font(.system(size: 11))
+            .monospacedDigit()
+            .foregroundStyle(Theme.textSubtle)
+            .padding(.top, 5)
     }
 
     private var figures: some View {
@@ -480,6 +511,10 @@ private struct DiffList: View {
         .overlay(alignment: .top) { Rectangle().fill(Theme.border).frame(height: 1) }
         .padding(.top, 6)
     }
+}
+
+extension EnvironmentValues {
+    @Entry var experimentDetailsOpen = false
 }
 
 enum ExperimentTime {

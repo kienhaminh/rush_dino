@@ -26,7 +26,7 @@
   outline-offset: -2px;
 }
 
-.thinking-trace:has(.thinking-steps) .thinking-header {
+.thinking-trace:not(.open):has(.thinking-fold.open) .thinking-header {
   border-bottom: 1px solid var(--border);
 }
 
@@ -43,6 +43,7 @@
 .thinking-trace.open .thinking-header {
   width: auto;
   min-height: 28px;
+  gap: 10px;
   padding: 0;
   border-bottom: 0;
   color: var(--muted-foreground);
@@ -53,7 +54,27 @@
 }
 
 .thinking-trace.open .thinking-steps {
-  padding: 4px 0 0;
+  padding: 12px 0 2px;
+}
+
+/* Folding glides the steps' height instead of dropping them at once. */
+.thinking-fold {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 260ms cubic-bezier(0.2, 0, 0, 1),
+    opacity 180ms ease-out;
+}
+
+.thinking-fold.open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.thinking-fold-inner {
+  min-height: 0;
+  overflow: hidden;
 }
 
 .thinking-timer {
@@ -174,18 +195,6 @@
   color: var(--destructive);
 }
 
-.thinking-step.done:not(.failed) .thinking-node {
-  background: var(--primary);
-  color: var(--primary-foreground);
-  animation: thinking-pop 240ms cubic-bezier(0.3, 1.4, 0.6, 1) both;
-}
-
-.thinking-tick path {
-  stroke-dasharray: 24;
-  stroke-dashoffset: 24;
-  animation: thinking-draw 300ms 120ms ease-out forwards;
-}
-
 .thinking-body {
   display: flex;
   min-width: 0;
@@ -231,33 +240,6 @@ code.thinking-detail {
 }
 
 /* Bars grow in one after another; while the step runs they keep breathing. */
-.thinking-chart {
-  display: flex;
-  width: 120px;
-  height: 44px;
-  align-items: flex-end;
-  gap: 4px;
-  padding: 6px 8px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--background);
-}
-
-.thinking-chart i {
-  flex: 1;
-  border-radius: 2px 2px 0 0;
-  background: var(--primary);
-  opacity: 0.85;
-  transform-origin: bottom;
-  animation: thinking-bar-in 360ms cubic-bezier(0.2, 0, 0, 1) both;
-}
-
-.thinking-step.running .thinking-chart i {
-  animation:
-    thinking-bar-in 360ms cubic-bezier(0.2, 0, 0, 1) both,
-    thinking-bar-breathe 1.6s ease-in-out 360ms infinite alternate;
-}
-
 .thinking-sources {
   display: flex;
   flex-wrap: wrap;
@@ -300,6 +282,143 @@ code.thinking-detail {
   color: var(--foreground);
 }
 
+/* A teammate Dino handed work to: name, state, and its own steps. */
+.thinking-team {
+  display: flex;
+  width: 100%;
+  max-width: 420px;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--background);
+  animation: thinking-step-in 200ms ease-out both;
+}
+
+.thinking-team-head {
+  display: flex;
+  min-height: 30px;
+  align-items: center;
+  gap: 7px;
+  padding: 0 9px;
+  color: var(--foreground);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+}
+
+.thinking-team-head:disabled {
+  cursor: default;
+}
+
+.thinking-team-head b {
+  font-weight: 500;
+}
+
+.thinking-team-avatar {
+  display: grid;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.thinking-team.working .thinking-team-avatar,
+.thinking-team.starting .thinking-team-avatar {
+  background: var(--accent);
+  color: var(--primary);
+  animation: var(--animate-live);
+}
+
+.thinking-team.waiting .thinking-team-avatar {
+  background: var(--attention-surface);
+  color: var(--attention);
+}
+
+.thinking-team.failed .thinking-team-avatar {
+  background: color-mix(in srgb, var(--destructive) 12%, transparent);
+  color: var(--destructive);
+}
+
+.thinking-team-status {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted-foreground);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.thinking-team.waiting .thinking-team-status {
+  color: var(--attention);
+}
+
+.thinking-team.failed .thinking-team-status {
+  color: var(--destructive);
+}
+
+.thinking-team-head .thinking-timer {
+  margin-left: auto;
+}
+
+.thinking-team-head .thinking-chevron {
+  margin-left: 0;
+}
+
+.thinking-team-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 9px 8px 34px;
+  border-top: 1px solid var(--border);
+  list-style: none;
+  font-size: 12px;
+}
+
+.thinking-team-steps li {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted-foreground);
+  animation: thinking-step-in 200ms ease-out both;
+}
+
+.thinking-team-steps li.running {
+  color: var(--foreground);
+}
+
+.thinking-team-steps li.running svg {
+  color: var(--primary);
+  animation: var(--animate-live);
+}
+
+.thinking-team-steps li.failed {
+  color: var(--destructive);
+}
+
+.thinking-team-steps svg {
+  flex: none;
+}
+
+.thinking-team-steps code {
+  overflow: hidden;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--muted);
+  color: var(--foreground);
+  font:
+    11px ui-monospace,
+    "SF Mono",
+    Menlo,
+    monospace;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* A soft band of light sweeps across live text. */
 .thinking-shimmer {
   background: linear-gradient(
@@ -323,18 +442,6 @@ code.thinking-detail {
   }
   to {
     background-position: 0% 0;
-  }
-}
-
-@keyframes thinking-bar-in {
-  from {
-    transform: scaleY(0);
-  }
-}
-
-@keyframes thinking-bar-breathe {
-  to {
-    transform: scaleY(0.55);
   }
 }
 
@@ -368,33 +475,25 @@ code.thinking-detail {
   }
 }
 
-@keyframes thinking-draw {
-  to {
-    stroke-dashoffset: 0;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .thinking-pixels i,
   .thinking-step,
   .thinking-step::before,
   .thinking-step.running .thinking-node svg,
-  .thinking-step.done .thinking-node,
   .thinking-source,
-  .thinking-shimmer,
-  .thinking-chart i,
-  .thinking-step.running .thinking-chart i {
+  .thinking-team,
+  .thinking-team-avatar,
+  .thinking-team-steps li,
+  .thinking-team-steps svg,
+  .thinking-shimmer {
     animation: none;
-  }
-  .thinking-tick path {
-    animation: none;
-    stroke-dashoffset: 0;
   }
   .thinking-shimmer {
     background: none;
     color: var(--muted-foreground) !important;
   }
   .thinking-chevron,
+  .thinking-fold,
   .thinking-node {
     transition: none;
   }

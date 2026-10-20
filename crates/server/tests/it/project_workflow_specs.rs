@@ -1,28 +1,24 @@
 //! A Workflow bound to Specs is admitted only when it covers every criterion of
-//! the approved revision, and its Verifier scores those criteria. Production
-//! `build_app_with_state`, real migrations, HMAC, a recorded LLM at the HTTP
-//! seam for the PM, the Workflow nodes and the Verifier. Evidence goes to
-//! `$CARGO_TARGET_TMPDIR/project_workflow_specs/`.
+//! the approved revision. Production `build_app_with_state`, real migrations,
+//! HMAC, a recorded LLM at the HTTP seam for the PM, and schema 4 script
+//! Workflows. Evidence goes to `$CARGO_TARGET_TMPDIR/project_workflow_specs/`.
 //!
 //! Failure modes this guards:
 //! - a Workflow leaves a Spec criterion uncovered and not marked out of scope;
 //! - a Workflow binds a stale or unknown revision, or covers a criterion the
 //!   revision does not have;
 //! - a Workflow created by Project Main loses its Project attribution;
-//! - the Verifier never sees the Spec criteria, or sees out-of-scope ones;
-//! - a failed Spec criterion leaves no Spec drift Issue, or repeats do not count;
+//! - a covering Workflow is refused or does not run to completion;
 //! - a scheduled run keeps binding the revision its template was admitted on,
-//!   is not attributed to the Project, or hangs before its Verifier;
+//!   is not attributed to the Project, or does not finish;
 //! - a scheduled run whose Spec gained an uncovered criterion starts anyway,
 //!   or fails without naming the criterion;
 //! - a scheduled run fails because its Spec dropped a criterion the source
 //!   Workflow covers or marks out of scope.
 use crate::support::{
-    spec_flow::{
-        approve, create_workflow, graph, last_verifier_criteria, start, wait_terminal, Evidence,
-        LOGIN,
-    },
+    spec_flow::{approve, create_workflow, graph, start, wait_terminal, Evidence, LOGIN},
     tool_llm::ToolHarness,
+    two_part_workflow::{enable_scripts, script_graph, script_node},
 };
 
 use reqwest::{Method, StatusCode};
@@ -35,29 +31,18 @@ async fn run_workflow(h: &ToolHarness, conversation: &str, specs: Value) -> Valu
 }
 
 fn unscoped_graph() -> Value {
-    json!({
-        "schemaVersion": 2,
-        "objective": "Prepare a short project note",
-        "criteria": ["The note is written"],
-        "maxConcurrency": 1,
-        "nodes": [{
-            "id": "note",
-            "capability": "agent",
-            "instructions": "Write the note.",
-            "dependsOn": [],
-            "inputs": [],
-            "outputs": ["note"],
-            "timeoutSeconds": 60,
-            "maxAttempts": 1
-        }]
-    })
+    script_graph(
+        "Prepare a short project note",
+        &["The note is written"],
+        vec![script_node("note", &[], "The note.", 60)],
+    )
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn desktop_main_can_bind_a_workflow_to_an_explicit_project() {
     let mut evidence = Evidence(Vec::new());
     let home = tempfile::tempdir().expect("home");
-    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let h = ToolHarness::start(home.path(), enable_scripts).await;
     let (project, conversation) = h.create_project("Bound from Main").await;
     approve(&h, &project, &conversation, LOGIN).await;
     let graph = graph(json!([{
@@ -153,7 +138,7 @@ async fn desktop_main_can_bind_a_workflow_to_an_explicit_project() {
 async fn refused_project_binding_does_not_create_orphan_workflows() {
     let mut evidence = Evidence(Vec::new());
     let home = tempfile::tempdir().expect("home");
-    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let h = ToolHarness::start(home.path(), enable_scripts).await;
     let (project_a, conv_a) = h.create_project("Alpha").await;
     let (project_b, _) = h.create_project("Beta").await;
     let graph = unscoped_graph();
@@ -256,10 +241,10 @@ async fn refused_project_binding_does_not_create_orphan_workflows() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn plans_cover_their_specs_and_verify_them() {
+async fn plans_cover_their_specs_and_run() {
     let mut evidence = Evidence(Vec::new());
     let home = tempfile::tempdir().expect("home");
-    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let h = ToolHarness::start(home.path(), enable_scripts).await;
     let (a, conv_a) = h.create_project("Alpha").await;
 
     approve(&h, &a, &conv_a, LOGIN).await;
@@ -291,7 +276,7 @@ async fn plans_cover_their_specs_and_verify_them() {
             .tool(
                 &conv_a,
                 "workflow",
-                json!({"action": "create", "graph": graph(specs)}),
+                json!({"action": "create", "projectId": a, "graph": graph(specs)}),
             )
             .await;
         evidence.record(&format!("refused.{case}"), json!(refused));
@@ -304,40 +289,18 @@ async fn plans_cover_their_specs_and_verify_them() {
         "{workflows}"
     );
 
-    // A failed Spec criterion raises Spec drift; repeats count.
+    // A Workflow covering every in-scope criterion is admitted and runs.
     let bound = json!([{"slug": "login", "revision": 1, "outOfScope": ["AC-3"]}]);
-    *h.llm.fail_criteria_with.lock().unwrap() = Some("AC-2".into());
-    for run in 1..=2 {
-        let workflow = run_workflow(&h, &conv_a, bound.clone()).await;
-        evidence.record(&format!("drift.run{run}"), workflow.clone());
-        assert_eq!(workflow["state"], "failed", "{workflow}");
-        let detail = h.api.get(&format!("/api/projects/{a}/specs/login")).await;
-        assert_eq!(detail["drift"][0]["criterion"], "AC-2", "{detail}");
-        assert_eq!(detail["drift"][0]["occurrences"], run);
-    }
-    let verifier = last_verifier_criteria(&h);
-    evidence.record("verifier.criteria", verifier.clone());
-    assert_eq!(
-        verifier,
-        json!([
-            "The login change ships",
-            "Spec login r1: AC-1: sessions expire after 30 minutes of inactivity.",
-            "Spec login r1: AC-2: five failed attempts lock the account."
-        ])
-    );
-
-    *h.llm.fail_criteria_with.lock().unwrap() = None;
     let workflow = run_workflow(&h, &conv_a, bound).await;
     evidence.record("verified", workflow.clone());
     assert_eq!(workflow["state"], "completed", "{workflow}");
+    assert_eq!(workflow["graph"]["specs"][0]["revision"], 1, "{workflow}");
     let workflows = h.api.get(&format!("/api/projects/{a}/workflows")).await;
     assert_eq!(
         workflows["items"].as_array().map(Vec::len),
-        Some(3),
+        Some(1),
         "{workflows}"
     );
-    let specs = h.api.get(&format!("/api/projects/{a}/specs")).await;
-    assert_eq!(specs["items"][0]["drift"], 2);
 
     evidence.write(
         "project_workflow_specs",
@@ -349,7 +312,7 @@ async fn plans_cover_their_specs_and_verify_them() {
 async fn scheduled_runs_bind_the_current_revision() {
     let mut evidence = Evidence(Vec::new());
     let home = tempfile::tempdir().expect("home");
-    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let h = ToolHarness::start(home.path(), enable_scripts).await;
     let (a, conv_a) = h.create_project("Alpha").await;
     approve(&h, &a, &conv_a, LOGIN).await;
 
@@ -387,7 +350,7 @@ async fn scheduled_runs_bind_the_current_revision() {
     }
     let (job, later, last) = (&jobs[0], &jobs[1], &jobs[2]);
 
-    // r2 rewords a criterion under the same ids: the copy binds r2 and verifies it.
+    // r2 rewords a criterion under the same ids: the copy binds r2 and runs.
     approve(&h, &a, &conv_a, &LOGIN.replace("30 minutes", "15 minutes")).await;
     let (status, run) = h
         .api
@@ -419,14 +382,6 @@ async fn scheduled_runs_bind_the_current_revision() {
     let finished = wait_terminal(&h, &scheduled).await;
     evidence.record("rebound.finished", finished["state"].clone());
     assert_eq!(finished["state"], "completed", "{finished}");
-    let verifier = last_verifier_criteria(&h);
-    evidence.record("rebound.verifier", verifier.clone());
-    assert!(
-        verifier.as_array().is_some_and(|c| c
-            .iter()
-            .any(|c| c == "Spec login r2: AC-1: sessions expire after 15 minutes of inactivity.")),
-        "{verifier}"
-    );
 
     // r3 adds a criterion the source Workflow does not cover: the run fails naming it.
     approve(

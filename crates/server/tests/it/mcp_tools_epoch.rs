@@ -16,6 +16,7 @@
 //! - MCP tool order varies between requests and breaks the cache;
 //! - MCP tools are advertised but cannot be executed or listed.
 use crate::support;
+use crate::support::text_of;
 use crate::support::{signed, signed::serve};
 
 use std::{
@@ -168,15 +169,7 @@ async fn completions(State(mock): State<ProviderMock>, Json(body): Json<Value>) 
 }
 
 fn system_of(body: &Value) -> String {
-    let first = &body["messages"][0];
-    match &first["content"] {
-        Value::String(text) => text.clone(),
-        Value::Array(parts) => parts
-            .iter()
-            .filter_map(|part| part["text"].as_str())
-            .collect(),
-        _ => String::new(),
-    }
+    text_of(&body["messages"][0])
 }
 
 fn tool_names(body: &Value) -> Vec<String> {

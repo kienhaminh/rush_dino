@@ -13,6 +13,8 @@ const badgeVariants = cva(
         default: "bg-accent text-accent-foreground [a]:hover:bg-sidebar-accent",
         secondary: "bg-muted text-muted-foreground [a]:hover:bg-sidebar-accent",
         attention: "bg-[var(--attention-surface)] text-[var(--attention)]",
+        positive:
+          "bg-[color-mix(in_srgb,var(--success-fill)_12%,transparent)] text-[var(--success)]",
         success: "border-[var(--success-fill)] text-[var(--success)]",
         destructive: "bg-[var(--danger-surface)] text-destructive",
         outline:

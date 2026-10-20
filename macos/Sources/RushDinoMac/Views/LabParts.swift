@@ -140,7 +140,7 @@ struct LabPill: View {
 struct LabSectionHeading: View {
     let title: String
     var detail: String?
-    var trailing: String?
+    var compact = false
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -149,11 +149,8 @@ struct LabSectionHeading: View {
                 Text(detail).font(.system(size: 11.5)).foregroundStyle(Theme.textSubtle)
             }
             Spacer(minLength: 8)
-            if let trailing {
-                Text(trailing).font(.system(size: 11.5)).foregroundStyle(Theme.textSubtle)
-            }
         }
-        .padding(.top, 22)
+        .padding(.top, compact ? 14 : 22)
         .padding(.bottom, 8)
         .accessibilityAddTraits(.isHeader)
     }
@@ -187,5 +184,50 @@ struct LabEmptyState<Action: View>: View {
 extension LabEmptyState where Action == EmptyView {
     init(symbol: String, title: String, message: String) {
         self.init(symbol: symbol, title: title, message: message) { EmptyView() }
+    }
+}
+
+/// Muted chevron toggle that reveals the content below it.
+struct LabDisclosure: View {
+    let title: String
+    @Binding var isOpen: Bool
+
+    var body: some View {
+        Button {
+            withAnimation(.easeOut(duration: 0.12)) { isOpen.toggle() }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .rotationEffect(.degrees(isOpen ? 90 : 0))
+                Text(title)
+            }
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(Theme.textSubtle)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
+    }
+}
+
+/// Icon-only overflow menu for secondary actions.
+struct LabMoreMenu<Content: View>: View {
+    var hint = "More actions"
+    var symbol = "ellipsis"
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        Menu {
+            content
+        } label: {
+            Image(systemName: symbol)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.icon)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .hoverHint(hint)
+        .accessibilityLabel(hint)
     }
 }

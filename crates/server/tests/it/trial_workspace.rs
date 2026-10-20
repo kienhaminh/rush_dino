@@ -6,7 +6,7 @@
 //! - on macOS the fork is an APFS clone and `bash` writes inside the copy but
 //!   is denied in `$HOME` and `/tmp`; elsewhere the fork is a Git worktree
 //!   and `bash` is blocked;
-//!   `memory_write` lands in the Trial home, where `memory_search` finds it;
+//!   `memory_write` records no memory in a Trial, and nothing reaches the live home;
 //! - applying Trial B writes exactly B's changes; a file the operator edited
 //!   during the Trial is a conflict and keeps the operator's content; a second
 //!   apply changes nothing;
@@ -54,7 +54,7 @@ use serde_json::{json, Value};
 use support::{
     server::{open_db, wait_until, write_artifact},
     signed::serve,
-    two_part_workflow::text_of,
+    text_of,
 };
 use walkdir::WalkDir;
 
@@ -381,7 +381,7 @@ async fn trials_fork_capture_apply_and_clean_up() {
     );
     assert_eq!(diff_b["excludedChanged"], json!([".env"]), "{diff_b}");
 
-    // bash: confined to the copy, or blocked without Seatbelt; memory: in the Trial home.
+    // bash: confined to the copy, or blocked without Seatbelt; memory_write: refused.
     let results_a = tool_results(&pool, trial_a["conversationId"].as_str().unwrap()).await;
     if CONFINED {
         let shell = results_a
@@ -406,18 +406,27 @@ async fn trials_fork_capture_apply_and_clean_up() {
     let _ = std::fs::remove_file(&home_probe);
     let _ = std::fs::remove_file(&tmp_probe);
     assert_eq!(escaped, (false, false), "bash wrote outside the copy");
-    let trial_home = home.path().join("trials").join(id_a).join("home");
     assert!(
         results_a
             .iter()
-            .any(|r| r.starts_with("written: ") && r.contains(trial_home.to_str().unwrap())),
+            .any(|r| r.contains("does not record memory")),
         "{results_a:?}"
+    );
+    let live_observations: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM observations WHERE instr(content, ?1) > 0")
+            .bind(&probe)
+            .fetch_one(&support::server::open_db(home.path()).await)
+            .await
+            .expect("live Observations");
+    assert_eq!(
+        live_observations, 0,
+        "the Trial's note reached the live home"
     );
     assert!(
         results_a
             .iter()
-            .any(|r| r.contains("\"results\"") && r.contains(&format!("trial memory {probe}"))),
-        "memory_search did not find the Trial's note: {results_a:?}"
+            .any(|r| r.contains("\"results\"") && !r.contains(&format!("trial memory {probe}"))),
+        "memory_search found a note memory_write refused: {results_a:?}"
     );
     assert_eq!(
         std::fs::read_to_string(home.path().join("MEMORY.md")).unwrap_or_default(),

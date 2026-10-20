@@ -247,6 +247,10 @@ pub struct CodingAgentsConfig {
     /// Searched before `PATH` and the usual install directories.
     #[serde(default)]
     pub bin_dirs: Vec<PathBuf>,
+    /// The user home agents run under: sign-in files, home bin dirs, and
+    /// the folder agents may not work in. Default the user's home.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<PathBuf>,
 }
 
 /// Failure limits and loop guards for autonomous work.
@@ -327,10 +331,41 @@ impl Default for CompactionConfig {
 }
 
 /// Prompt Epoch settings.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PromptConfig {
     #[serde(default, deserialize_with = "deserialize_epoch_retention_days")]
     pub epoch_retention_days: u32,
+    /// Characters of pinned-instruction text one context receives; whole pins, newest first.
+    #[serde(
+        default = "default_pinned_instructions_max_chars",
+        deserialize_with = "deserialize_pinned_instructions_max_chars"
+    )]
+    pub pinned_instructions_max_chars: usize,
+}
+
+impl Default for PromptConfig {
+    fn default() -> Self {
+        Self {
+            epoch_retention_days: 0,
+            pinned_instructions_max_chars: default_pinned_instructions_max_chars(),
+        }
+    }
+}
+
+fn default_pinned_instructions_max_chars() -> usize {
+    2000
+}
+
+fn deserialize_pinned_instructions_max_chars<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<usize, D::Error> {
+    let chars = usize::deserialize(deserializer)?;
+    if !(1..=20_000).contains(&chars) {
+        return Err(serde::de::Error::custom(
+            "pinned_instructions_max_chars must be between 1 and 20000",
+        ));
+    }
+    Ok(chars)
 }
 
 fn deserialize_epoch_retention_days<'de, D: serde::Deserializer<'de>>(
@@ -343,6 +378,75 @@ fn deserialize_epoch_retention_days<'de, D: serde::Deserializer<'de>>(
         ));
     }
     Ok(days)
+}
+
+/// When dreams run and how much one may do (ADR 0035). Dreams run once a day: in the local
+/// overnight window `[window_start_hour, window_end_hour)`, or, when that window was missed,
+/// at the next time the server has been idle for `idle_minutes`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct DreamingConfig {
+    /// Whether dreams start on their own; the operator can always start one.
+    pub scheduled: bool,
+    #[serde(deserialize_with = "deserialize_hour")]
+    pub window_start_hour: u32,
+    #[serde(deserialize_with = "deserialize_hour")]
+    pub window_end_hour: u32,
+    pub idle_minutes: u32,
+    /// Operations one dream may propose; the rest waits for the next dream.
+    pub max_operations: usize,
+    /// Model tokens one dream may spend; what is left resumes from the checkpoint.
+    pub token_budget: u64,
+    /// Hours a proposal waits for the operator before it expires as "not now".
+    pub approval_expiry_hours: u32,
+    /// Opportunities below which a Guidance item's verdict is "insufficient data" and it stays.
+    pub min_opportunities: u32,
+    /// Compliance, in percent of opportunities, below which an item retires once it has the
+    /// minimum opportunities.
+    pub low_compliance_percent: u32,
+    /// Harmed complied opportunities that revert an item.
+    pub harm_to_revert: u32,
+    /// Days after admission during which an item counts as newly admitted, so harm on a turn
+    /// can be attributed to it.
+    pub observation_window_days: u32,
+    /// Characters all active Guidance may use in a prompt; past it the items with the weakest
+    /// evidence retire first.
+    pub guidance_budget_chars: usize,
+    /// Hours after its last change during which a Library document receives only proposals.
+    pub recent_document_hours: u32,
+    /// Hours a question to Main the user declined rests before it may reach the user again.
+    pub declined_question_hours: u32,
+}
+
+impl Default for DreamingConfig {
+    fn default() -> Self {
+        Self {
+            scheduled: true,
+            window_start_hour: 2,
+            window_end_hour: 6,
+            idle_minutes: 30,
+            max_operations: 10,
+            token_budget: 50_000,
+            approval_expiry_hours: 336,
+            min_opportunities: 5,
+            low_compliance_percent: 30,
+            harm_to_revert: 2,
+            observation_window_days: 14,
+            guidance_budget_chars: 2_000,
+            recent_document_hours: 24,
+            declined_question_hours: 168,
+        }
+    }
+}
+
+fn deserialize_hour<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<u32, D::Error> {
+    let hour = u32::deserialize(deserializer)?;
+    if hour > 23 {
+        return Err(serde::de::Error::custom("an hour must be between 0 and 23"));
+    }
+    Ok(hour)
 }
 
 /// Bootstrap file injection limits for the system prompt.
@@ -421,6 +525,8 @@ pub struct AppConfig {
     #[serde(default)]
     pub prompt: PromptConfig,
     #[serde(default)]
+    pub dreaming: DreamingConfig,
+    #[serde(default)]
     pub experiments: ExperimentsConfig,
     #[serde(default)]
     pub capabilities: CapabilitiesConfig,
@@ -474,6 +580,7 @@ impl Default for AppConfig {
             tracing: TracingConfig::default(),
             limits: LimitsConfig::default(),
             prompt: PromptConfig::default(),
+            dreaming: DreamingConfig::default(),
             experiments: ExperimentsConfig::default(),
             capabilities: CapabilitiesConfig::default(),
             compaction: CompactionConfig::default(),

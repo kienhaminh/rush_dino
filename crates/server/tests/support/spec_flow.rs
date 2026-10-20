@@ -5,7 +5,10 @@ use reqwest::{Method, StatusCode};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use super::tool_llm::ToolHarness;
+use super::{
+    tool_llm::ToolHarness,
+    two_part_workflow::{script_graph, script_node},
+};
 
 pub const LOGIN: &str =
     "# Login\n\n## Goal\nOperators sign in.\n\n## Scope\nPassword login only.\n\n\
@@ -59,20 +62,23 @@ impl Evidence {
 }
 
 fn node(id: &str, covers: &[&str], depends_on: &[&str]) -> Value {
-    json!({"id": id, "capability": "agent", "instructions": format!("Implement {id}."),
-           "dependsOn": depends_on, "inputs": [], "outputs": [], "timeoutSeconds": 60,
-           "maxAttempts": 1, "covers": covers})
+    let mut node = script_node(id, depends_on, &format!("Implemented {id}."), 60);
+    node["covers"] = json!(covers);
+    node
 }
 
+/// A schema 4 Workflow bound to `specs`, covering login AC-1 and AC-2.
 pub fn graph(specs: Value) -> Value {
-    json!({
-        "schemaVersion": 2,
-        "objective": "Ship the login change",
-        "criteria": ["The login change ships"],
-        "maxConcurrency": 1,
-        "specs": specs,
-        "nodes": [node("expiry", &["login#AC-1"], &[]), node("lockout", &["login#AC-2"], &["expiry"])]
-    })
+    let mut graph = script_graph(
+        "Ship the login change",
+        &["The login change ships"],
+        vec![
+            node("expiry", &["login#AC-1"], &[]),
+            node("lockout", &["login#AC-2"], &["expiry"]),
+        ],
+    );
+    graph["specs"] = specs;
+    graph
 }
 
 pub async fn approve(h: &ToolHarness, project: &str, conversation: &str, content: &str) {
@@ -103,12 +109,17 @@ pub async fn approve(h: &ToolHarness, project: &str, conversation: &str, content
     assert_eq!(status, StatusCode::OK, "{body}");
 }
 
+/// Creates the Spec-bound Workflow from a Project Main `conversation`, naming
+/// that Project.
 pub async fn create_workflow(h: &ToolHarness, conversation: &str, specs: Value) -> String {
+    let project = conversation
+        .strip_prefix("project-main-")
+        .expect("a Project Main conversation");
     let created = h
         .tool(
             conversation,
             "workflow",
-            json!({"action": "create", "graph": graph(specs)}),
+            json!({"action": "create", "projectId": project, "graph": graph(specs)}),
         )
         .await;
     let created: Value = serde_json::from_str(&created).unwrap_or_else(|_| panic!("{created}"));
@@ -131,28 +142,13 @@ pub async fn start(h: &ToolHarness, id: &str) {
     assert!(status.is_success(), "{body}");
 }
 
-/// The criteria the Verifier was last asked to score.
-pub fn last_verifier_criteria(h: &ToolHarness) -> Value {
-    h.llm
-        .workflow_requests
-        .lock()
-        .unwrap()
-        .iter()
-        .rev()
-        .find(|r| {
-            r["instructions"]
-                .as_str()
-                .unwrap_or_default()
-                .starts_with("Evaluate")
-        })
-        .map(|r| r["criteria"].clone())
-        .expect("verifier request")
-}
-
 pub async fn wait_terminal(h: &ToolHarness, id: &str) -> Value {
     for _ in 0..400 {
         let workflow = h.api.get(&format!("/api/workflows/{id}")).await;
-        if matches!(workflow["state"].as_str(), Some("completed" | "failed")) {
+        if matches!(
+            workflow["state"].as_str(),
+            Some("completed" | "failed" | "unknown")
+        ) {
             return workflow;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;

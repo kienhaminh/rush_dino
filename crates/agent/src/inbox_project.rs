@@ -355,6 +355,12 @@ impl InboxDispatcher {
             selected_skills,
             rushdino_common::skills::WORKFLOW_ORCHESTRATION_SKILL,
         );
+        let pins = crate::pinned_instructions::PinnedInstructions::new(
+            requests.pool.clone(),
+            self.turn.config.pinned_instructions_max_chars,
+        )
+        .brief(Some(&binding.project_id))
+        .await;
         let mut messages = agent_run_messages(
             &main_prompt,
             &workspace,
@@ -365,6 +371,7 @@ impl InboxDispatcher {
                     "Project context",
                     Some(epoch.snapshot.layers.project_context.clone()),
                 ),
+                (crate::pinned_instructions::TITLE, pins),
                 (
                     "Task history",
                     self.task_memory.load_task_log(&binding.session_id),
@@ -548,27 +555,16 @@ impl InboxDispatcher {
         binding: &ProjectRun,
         scoped: &crate::tool_registry::SessionToolContext,
     ) -> Result<crate::epoch::EpochSnapshot> {
-        let mut snapshot = crate::epoch::prompt_snapshot(
+        crate::project_context::main_snapshot(
             &self.turn.config,
             self.turn.memory.as_ref(),
             self.turn.skill_manager.as_ref(),
             scoped,
             self.turn.agent_manager.list(),
-            crate::epoch::PromptVariant::Operator,
+            &requests.pool,
+            &binding.project_id,
         )
-        .await;
-        if let Err(error) = self
-            .turn
-            .epochs
-            .with_learning(&mut snapshot, crate::epoch::PromptVariant::Operator)
-            .await
-        {
-            tracing::warn!(%error, "Project Main learning guidance unavailable");
-        }
-        snapshot.layers.project_context =
-            crate::project_context::snapshot(&requests.pool, &self.home_dir, &binding.project_id)
-                .await?;
-        Ok(snapshot)
+        .await
     }
 
     async fn initialize_project_library(
@@ -695,9 +691,13 @@ impl InboxDispatcher {
             agent.system_prompt = template.system_prompt.clone();
             agent.tools = Some(allowed.clone());
         }
-        fresh.layers.project_context =
-            crate::project_context::snapshot(&requests.pool, &self.home_dir, &binding.project_id)
-                .await?;
+        crate::project_context::fill_layers(
+            &requests.pool,
+            &self.home_dir,
+            &binding.project_id,
+            &mut fresh.layers,
+        )
+        .await?;
         let old = self
             .turn
             .epochs
@@ -753,12 +753,22 @@ impl InboxDispatcher {
             .collect::<Vec<_>>()
             .join("\n");
         let skill_guidance = project_skill_guidance(&tools, &self.home_dir, &skill_index);
-        let agent_prompt = format!(
-            "{}\n\n{}\n\n{}",
+        let agent_prompt = [
             epoch.require_agent_prompt(&binding.agent_id)?,
-            skill_guidance,
+            epoch.snapshot.layers.guidance.as_str(),
+            &skill_guidance,
             rushdino_common::skills::WORKFLOW_ORCHESTRATION_SKILL,
-        );
+        ]
+        .into_iter()
+        .filter(|part| !part.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+        let pins = crate::pinned_instructions::PinnedInstructions::new(
+            requests.pool.clone(),
+            self.turn.config.pinned_instructions_max_chars,
+        )
+        .brief(Some(&binding.project_id))
+        .await;
         let mut messages = agent_run_messages(
             &agent_prompt,
             &workspace,
@@ -769,6 +779,7 @@ impl InboxDispatcher {
                     "Project context",
                     Some(epoch.snapshot.layers.project_context.clone()),
                 ),
+                (crate::pinned_instructions::TITLE, pins),
                 (
                     "Task history",
                     self.task_memory.load_task_log(&binding.session_id),
@@ -933,10 +944,11 @@ impl InboxDispatcher {
                 },
                 async {
                     let mut fresh = agent_turn_snapshot(&self.turn, &scoped).await;
-                    fresh.layers.project_context = crate::project_context::snapshot(
+                    crate::project_context::fill_layers(
                         &requests.pool,
                         &self.home_dir,
                         &binding.project_id,
+                        &mut fresh.layers,
                     )
                     .await?;
                     Ok(Some((crate::epoch::PromptVariant::AgentTurn, fresh)))

@@ -162,7 +162,23 @@ The user and agent environment in which information applies, including its Proje
 The short-term Memory supplied for the current conversation scope, retained until compaction or reset; global Memory is always included and Project Memory follows the active or requested Project (planned).
 
 **Dreaming**:
-Periodic overnight organization and streamlining of Memory and its short-term or long-term classification, preserving evidence and history; its changes are evaluated and traceable to later feedback (planned).
+Periodic overnight or idle background pass, the only writer of derived Memory and Guidance items: it distills Observations, organizes Memory and its short-term or long-term classification, preserves evidence and history, and measures, retires or reverts its own changes (planned). A global dream owns global Memory and Guidance; each Project has its own dream that owns its Project Memory and Guidance and proposes Library changes.
+
+**Pinned instruction**:
+An explicit user instruction or correction that reaches briefs and Main's context verbatim without waiting for Dreaming, scoped to a Project or global; a newer one on the same claim key supersedes it. Only the user edits or removes it; Dreaming never rephrases, merges or retires it.
+
+**Isolated Project**:
+A Project whose dream raises no Observations about the user to the global scope, set with `isolated` on the Project; its own Project Memory and Guidance still learn.
+
+**Observation**:
+An immutable record a dream extracts from a turn in the day's messages or work that carries feedback (a user correction or instruction, a rejected approval, a Verifier failure or failed tool), linked to that turn; foreground work writes none (planned).
+
+**Raised Observation**:
+A global copy of a Project user Observation about the user, restated by the Project's dream without the Project's entities, for the global dream. Raised from one Project, its claim stays in that Project's Memory and the global record waits; once the user states it in Main it applies, and seen under two Projects it is proposed for approval, labeled with them. It never supports global Guidance.
+
+**Guidance item**:
+One learned instruction in the form "when ‹condition›, ‹action›" with a target, evidence and Issue, proposed by a dream once it passes a comprehension test (Main's prompt applies it to a held-out episode and not to a near-miss; it waits for a second episode, and is dropped after two failed rephrases), and approved by the operator in the dream journal; approved global items reach Main's system prompt from its next Epoch. Dreams measure Main's items, revert harmful ones and retire weak ones, and keep each scope's Guidance within `dreaming.guidance_budget_chars`. Replaces Learning lessons, which are removed.
+_Avoid_: Lesson (for the planned model)
 
 ### Quality and improvement
 

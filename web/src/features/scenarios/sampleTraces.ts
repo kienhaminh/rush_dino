@@ -298,9 +298,9 @@ export const thinkingAnswer = `**All 6 recovery tests pass**, and the rollback n
 - **Rollback:** stop the server, then run \`rushdino migrate down\` as the notes say [2].
 - **Gap:** the guide doesn't mention the journal lock, which the module takes first [1,3].
 
-Add one line about the lock to the recovery guide and the notes are complete.`;
-// A research question: memory, web searches and pages, the code, a metrics
-// command and a chart panel before the answer.
+Want me to add a line about the lock to the recovery guide?`;
+// A research question: memory, web searches and pages, the code and a
+// metrics command; the chart shows in the answer, not as a step.
 export const researchSpans = [
   sampleSpan(
     "spn_f51c00",
@@ -388,28 +388,111 @@ export const researchSpans = [
     },
   ),
   sampleSpan(
-    "spn_f51c07",
-    "spn_f51c00",
-    "tool_call",
-    "message",
-    "ok",
-    6400,
-    2000,
-    {
-      inputExcerpt: JSON.stringify({
-        title: "Turn latency p95, last 14 days",
-        blocks: [{ type: "openui" }],
-      }),
-    },
-  ),
-  sampleSpan(
     "spn_f51c08",
     "spn_f51c00",
     "llm_call",
     "tool_loop",
     "ok",
-    8400,
-    1400,
+    6400,
+    3400,
+  ),
+];
+
+// A change: Dino fetches an API, edits a file, creates an image, writes a
+// new file, commits, and opens a pull request through the GitHub connector.
+export const changeSpans = [
+  sampleSpan(
+    "spn_c80a00",
+    null,
+    "request",
+    "Document the journal lock",
+    "ok",
+    0,
+    9200,
+  ),
+  sampleSpan("spn_c80a01", "spn_c80a00", "llm_call", "tool_loop", "ok", 0, 800),
+  sampleSpan(
+    "spn_c80a02",
+    "spn_c80a00",
+    "tool_call",
+    "web_fetch",
+    "ok",
+    800,
+    600,
+    {
+      inputExcerpt: JSON.stringify({
+        url: "https://api.github.com/repos/rushdino/rushdino/issues/412",
+      }),
+    },
+  ),
+  sampleSpan("spn_c80a03", "spn_c80a00", "tool_call", "read", "ok", 1400, 300, {
+    inputExcerpt: JSON.stringify({ path: "docs/recovery-guide.md" }),
+  }),
+  sampleSpan("spn_c80a04", "spn_c80a00", "tool_call", "edit", "ok", 1700, 500, {
+    inputExcerpt: JSON.stringify({
+      path: "docs/recovery-guide.md",
+      oldText: "3. Replay the journal.",
+      newText:
+        "3. Take the journal lock (`recovery::journal_lock`).\n4. Replay the journal.\n5. Release the lock.",
+    }),
+  }),
+  sampleSpan(
+    "spn_c80a05",
+    "spn_c80a00",
+    "tool_call",
+    "image",
+    "ok",
+    2200,
+    2600,
+    {
+      inputExcerpt: JSON.stringify({
+        prompt: "Diagram: restore, take the journal lock, replay, release",
+        filename: "journal-lock",
+      }),
+    },
+  ),
+  sampleSpan(
+    "spn_c80a06",
+    "spn_c80a00",
+    "tool_call",
+    "write",
+    "ok",
+    4800,
+    300,
+    {
+      inputExcerpt: JSON.stringify({
+        path: "docs/changelog.d/journal-lock.md",
+      }),
+    },
+  ),
+  sampleSpan("spn_c80a07", "spn_c80a00", "tool_call", "bash", "ok", 5100, 700, {
+    inputExcerpt: JSON.stringify({
+      command: 'git commit -am "Document the journal lock"',
+    }),
+  }),
+  sampleSpan(
+    "spn_c80a08",
+    "spn_c80a00",
+    "tool_call",
+    "github__create_pull_request",
+    "ok",
+    5800,
+    1600,
+    {
+      inputExcerpt: JSON.stringify({
+        title: "Document the journal lock",
+        head: "docs/journal-lock",
+      }),
+    },
+  ),
+  sampleSpan(
+    "spn_c80a09",
+    "spn_c80a00",
+    "llm_call",
+    "tool_loop",
+    "ok",
+    7400,
+    1800,
   ),
 ];
 
@@ -421,7 +504,6 @@ export type ThinkingStory = {
   traceId: string;
   answer?: string;
   sources?: AnswerSource[];
-  followUps?: string[];
   failure?: string;
   /** A chart the answer draws below its text in a wide chat. */
   chart?: AnswerChart;
@@ -449,10 +531,6 @@ export const thinkingStories = {
     traceId: "tr_c27e5a19b0d4",
     answer: thinkingAnswer,
     sources: thinkingSources,
-    followUps: [
-      "Add the journal lock to the recovery guide",
-      "Run the backup tests too",
-    ],
   },
   researches: {
     label: "Researches",
@@ -471,7 +549,7 @@ export const thinkingStories = {
 - **Not the cause:** memory notes show the same model and provider all week [3].
 - **Fix:** raise \`pool_idle_timeout\` to 90 s in \`http.rs\` and keep HTTP/2 pings on [2,5].
 
-The chart below shows p95 for the last 14 days, with the jump on Tuesday.`,
+The chart below shows p95 for the last 14 days, with the jump on Tuesday. Want me to open a pull request with the fix?`,
     chart: {
       label: "Turn latency p95, last 14 days",
       labels: Array.from({ length: 14 }, (_, index) => `Oct ${7 + index}`),
@@ -516,7 +594,26 @@ The chart below shows p95 for the last 14 days, with the jump on Tuesday.`,
         detail: "rfc-editor.org",
       },
     ],
-    followUps: ["Open a pull request with the fix", "Compare with last month"],
+  },
+  changes: {
+    label: "Changes",
+    question: {
+      id: "ui-kit-user-4",
+      role: "user",
+      content:
+        "Fix issue #412: document the journal lock with a diagram and open a pull request.",
+      created_at: `${chatDay}18:05:00`,
+    },
+    spans: changeSpans,
+    end: 9200,
+    traceId: "tr_4b7e0c92d1f8",
+    answer: `**Opened pull request #418**, Document the journal lock.
+
+- \`docs/recovery-guide.md\`: the recovery steps now take and release the journal lock around the replay.
+- \`journal-lock.png\`: a diagram of the four steps, linked from the guide.
+- \`docs/changelog.d/journal-lock.md\`: a changelog entry.
+
+Want me to ask Linh to review it?`,
   },
   "times out": {
     label: "Times out",

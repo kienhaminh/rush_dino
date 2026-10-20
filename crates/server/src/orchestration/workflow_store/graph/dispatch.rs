@@ -86,7 +86,21 @@ impl WorkflowStore {
                 set_state(&mut tx, &owner, &id, "failed", "deadline_expired").await?;
                 continue;
             }
-            let graph = commands::load_graph(&mut tx, &revision).await?;
+            // One unreadable or retired revision fails its own Workflow; the
+            // pass keeps dispatching every other Workflow.
+            let graph = match commands::load_graph(&mut tx, &revision).await {
+                Ok(graph) if graph.schema_version == 4 => graph,
+                Ok(_) => {
+                    set_state(&mut tx, &owner, &id, "failed", "graph_schema_retired").await?;
+                    continue;
+                }
+                Err(StoreError::Corrupt(what)) => {
+                    tracing::warn!(workflow_id = %id, what, "Workflow graph cannot be loaded");
+                    set_state(&mut tx, &owner, &id, "failed", "graph_unreadable").await?;
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
             if schema_version.is_some_and(|expected| graph.schema_version != expected) {
                 continue;
             }

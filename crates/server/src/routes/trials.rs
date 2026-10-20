@@ -250,7 +250,8 @@ pub(super) async fn model_provider(
         | ProviderConfig::OpenAI { model: slot, .. }
         | ProviderConfig::OpenRouter { model: slot, .. }
         | ProviderConfig::Anthropic { model: slot, .. }
-        | ProviderConfig::OpenCode { model: slot, .. } => {
+        | ProviderConfig::OpenCode { model: slot, .. }
+        | ProviderConfig::Vercel { model: slot, .. } => {
             *slot = model.to_owned();
         }
     }

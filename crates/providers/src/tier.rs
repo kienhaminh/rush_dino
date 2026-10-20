@@ -74,6 +74,7 @@ fn row(kind: &ProviderKind, auth: &AuthMethod) -> Option<[&'static str; 3]> {
         (ProviderKind::Ollama, _) => None,
         (ProviderKind::OpenRouter, _) => None,
         (ProviderKind::OpenCode, _) => None,
+        (ProviderKind::Vercel, _) => None,
     }
 }
 
@@ -135,7 +136,10 @@ pub fn check_pinned_model(
     if model.trim().is_empty() || model.contains(['\n', '\r']) {
         return Err("a model name is one non-empty line".to_owned());
     }
-    if matches!(kind, ProviderKind::Ollama | ProviderKind::OpenRouter) {
+    if matches!(
+        kind,
+        ProviderKind::Ollama | ProviderKind::OpenRouter | ProviderKind::Vercel
+    ) {
         return Ok(());
     }
     let models = get_static_models_for_auth(kind.clone(), auth);
