@@ -576,9 +576,11 @@ widen its own Project's folders. The `agent-cli` skill points agents to
   decides. Other questions use
   `request_user_input` ([ADR 0017](docs/adr/0017-jev-rates-shell-commands.md),
   [ADR 0016](docs/adr/0016-agents-decide-when-to-ask.md)).
-- `bash` and Claude Code use Seatbelt: writes are confined to the Agent workspace,
-  linked Project folders, temp directories and package caches, excluding runtime
-  credentials/database; reads and network stay open. Without a qualified fence,
+- `bash` and the coding agents (Claude Code, OpenCode, Pi) use Seatbelt: writes are
+  confined to the Agent workspace, linked Project folders, temp directories and package
+  caches, excluding runtime credentials/database; reads and network stay open. OpenCode
+  runs over ACP so its shell commands ask RushDino
+  ([ADR 0037](docs/adr/0037-opencode-runs-as-a-coding-agent-over-acp.md)). Without a qualified fence,
   health/Settings report Off and commands beyond plainly read-only wait for
   approval ([ADR 0018](docs/adr/0018-shell-commands-run-in-a-seatbelt-fence.md)).
 - Tool scope excludes Main-only and Project-blocked tools from delegation.

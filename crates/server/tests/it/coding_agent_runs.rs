@@ -94,6 +94,19 @@ echo '{"type":"agent_settled","aborted":false}'
 cat >/dev/null
 "#;
 
+const FAKE_OPENCODE: &str = r#"#!/bin/sh
+read -r initialize
+echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+read -r session
+echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"ses_integration"}}'
+read -r prompt
+echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_integration","update":{"sessionUpdate":"tool_call_update","toolCallId":"oc-tool","name":"read","status":"in_progress","rawInput":{"filePath":"README.md"}}}}'
+echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_integration","update":{"sessionUpdate":"tool_call_update","toolCallId":"oc-tool","status":"completed"}}}'
+echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_integration","update":{"sessionUpdate":"agent_message_chunk","messageId":"m","content":{"type":"text","text":"OpenCode inspected the project"}}}}'
+echo '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
+cat >/dev/null
+"#;
+
 type Requests = Arc<Mutex<Vec<Value>>>;
 
 async fn mock_completions(State(requests): State<Requests>, Json(body): Json<Value>) -> String {
@@ -191,6 +204,7 @@ async fn coding_agent_tool_runs_claude_code_without_asking() {
     let hang_dir = tempfile::tempdir().expect("hang workdir");
     support::fake_cli::install(bin.path(), "claude", FAKE_CLAUDE);
     support::fake_cli::install(bin.path(), "pi", FAKE_PI);
+    support::fake_cli::install(bin.path(), "opencode", FAKE_OPENCODE);
 
     let requests: Requests = Arc::default();
     let mock = serve(
@@ -402,10 +416,35 @@ async fn coding_agent_tool_runs_claude_code_without_asking() {
         home.path().join("coding_agents/pi").is_dir(),
         "Pi state must use the configured disposable runtime home"
     );
-    let all_spans = coding_agent_spans(&base, 7 + fenced_runs).await;
+    let opencode_dir = tempfile::tempdir().unwrap();
+    let opencode_questions = turn(
+        &base,
+        "desktop",
+        json!({"agent":"opencode", "prompt":"inspect with OpenCode", "cwd":opencode_dir.path()}),
+        "allow",
+    )
+    .await;
+    assert!(opencode_questions.is_empty());
+    let opencode_result = last_tool_result(&requests);
+    for expected in [
+        "agent: opencode",
+        "session_id: ses_integration",
+        "status: success",
+        "- read: README.md",
+        "OpenCode inspected the project",
+    ] {
+        assert!(
+            opencode_result.contains(expected),
+            "{expected:?} in {opencode_result}"
+        );
+    }
+    let all_spans = coding_agent_spans(&base, 8 + fenced_runs).await;
     assert!(all_spans
         .iter()
         .any(|span| span["name"] == "pi" && span["status"] == "ok"));
+    assert!(all_spans
+        .iter()
+        .any(|span| span["name"] == "opencode" && span["status"] == "ok"));
 
     let artifact = json!({
         "first": first,
@@ -416,6 +455,7 @@ async fn coding_agent_tool_runs_claude_code_without_asking() {
         "refused": refused,
         "spans": spans,
         "pi": pi_result,
+        "opencode": opencode_result,
         "all_spans": all_spans,
     });
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("coding_agent_runs.json");

@@ -32,7 +32,7 @@ impl Tool for CodingAgentTool {
     }
 
     fn description(&self) -> &str {
-        "Hand a coding task to a local coding agent CLI (Claude Code or Pi) working in a project \
+        "Hand a coding task to a local coding agent CLI (Claude Code, OpenCode or Pi) working in a project \
          directory. The agent reads, edits, and runs commands there on its own and can write only in that directory; \
          a command that looks risky waits for the user's OK. Tools that start their own sandbox, such as \
          SwiftPM, need --disable-sandbox. \
@@ -46,7 +46,7 @@ impl Tool for CodingAgentTool {
             "properties": {
                 "agent": {
                     "type": "string",
-                    "enum": ["claude-code", "pi"],
+                    "enum": ["claude-code", "opencode", "pi"],
                     "description": "Which coding agent to run"
                 },
                 "prompt": {

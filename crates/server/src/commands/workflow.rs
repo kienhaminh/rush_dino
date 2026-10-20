@@ -1563,9 +1563,9 @@ impl CommandHandler for CodingAgentRun {
         arguments: Value,
     ) -> std::result::Result<Value, CommandError> {
         let args: CodingAgentArgs = crate::commands::parse_arguments(arguments)?;
-        if !matches!(args.agent.as_str(), "claude-code" | "pi") {
+        if !matches!(args.agent.as_str(), "claude-code" | "opencode" | "pi") {
             return Err(CommandError::invalid(
-                "agent must be claude-code or pi; Codex and Antigravity sessions are not implemented",
+                "agent must be claude-code, opencode or pi; Codex and Antigravity sessions are not implemented",
             ));
         }
         if args.prompt.trim().is_empty() || args.prompt.len() > 32 * 1024 {
