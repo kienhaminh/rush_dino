@@ -646,9 +646,10 @@ async fn asked_and_answered(
     serde_json::from_str(&scout_result(env)).expect("ask_main JSON")
 }
 
-/// Failure scenarios: a Project's team agent cannot ask Main, its question is answered from
-/// another Project's or the global scope's answer to the same question, or is not logged in
-/// its Project, so Main asks the user again for every Project agent.
+/// Failure scenarios: a Project's team agent cannot ask Main; its question is answered outside
+/// the Project from the Project's answer, or is not logged in its Project, so Main asks the
+/// user again for every Project agent; a question answered globally reaches the user again
+/// from a Project.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_project_agent_asks_main_in_its_project() {
     let home = tempfile::tempdir().expect("temp home");
@@ -680,9 +681,28 @@ async fn a_project_agent_asks_main_in_its_project() {
     assert_eq!(global["askedUser"], true, "{global}");
     assert_eq!(global["answer"], "Vim", "{global}");
 
+    // A question answered globally but never in Atlas is answered in Atlas from the global log.
+    let shell = delegated("ask_main", json!({"question": SHELL_QUESTION}));
+    let shell_global = asked_and_answered(&env, None, &shell, "fish").await;
+    assert_eq!(shell_global["askedUser"], true, "{shell_global}");
+    let run = start_in(&env, Some(&atlas), &shell).await;
+    completed(&env, &run).await;
+    let shell_in_atlas: Value = serde_json::from_str(&scout_result(&env)).expect("ask_main JSON");
+    assert_eq!(shell_in_atlas["askedUser"], false, "{shell_in_atlas}");
+    assert_eq!(shell_in_atlas["answer"], "fish", "{shell_in_atlas}");
+    assert_eq!(
+        shell_in_atlas["sources"][0]["kind"], "question",
+        "{shell_in_atlas}"
+    );
+    assert!(
+        pending(&env).await.is_empty(),
+        "the user was asked in Atlas"
+    );
+
     write_artifact(
         "ask_main_project.json",
-        &json!({"inAtlas": in_atlas, "repeated": repeated, "global": global}),
+        &json!({"inAtlas": in_atlas, "repeated": repeated, "global": global,
+            "shellInAtlas": shell_in_atlas}),
     );
 }
 

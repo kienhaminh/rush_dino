@@ -181,15 +181,17 @@ impl MainQuestions {
             .transpose()
     }
 
-    /// The newest answer to the question with `key` in the scope of `project_id`.
+    /// The newest answer to the question with `key` in the scope of `project_id`, else in the
+    /// global scope.
     pub async fn earlier_answer(
         &self,
         project_id: Option<&str>,
         key: &str,
     ) -> Result<Option<MainQuestion>> {
         sqlx::query(&format!(
-            "SELECT {COLUMNS} FROM main_questions WHERE project_id IS ?1 AND question_key=?2 \
-             AND status='answered' ORDER BY sequence DESC LIMIT 1"
+            "SELECT {COLUMNS} FROM main_questions WHERE (project_id IS ?1 OR project_id IS NULL) \
+             AND question_key=?2 AND status='answered' \
+             ORDER BY project_id IS NULL, sequence DESC LIMIT 1"
         ))
         .bind(project_id)
         .bind(key)
