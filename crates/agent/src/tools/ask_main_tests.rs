@@ -251,3 +251,46 @@ async fn a_workflow_session_does_not_put_its_question_to_the_user() {
     );
     assert_eq!(*broker.asked.lock().unwrap(), 0, "the user was asked");
 }
+
+#[tokio::test]
+async fn without_an_evaluator_main_neither_guesses_nor_asks_the_user() {
+    use crate::tool_registry::Tool;
+
+    let home = tempfile::tempdir().expect("temp home");
+    let pool = rushdino_common::db::init_pool(&home.path().join("data.db"))
+        .await
+        .expect("pool");
+    rushdino_common::db::run_migrations(&pool)
+        .await
+        .expect("migrations");
+    let asker = crate::main_questions::Asker {
+        project_id: None,
+        agent_id: "scout".to_owned(),
+        conversation_id: None,
+        run_id: None,
+    };
+    crate::main_questions::MainQuestions::new(pool.clone())
+        .answered(&asker, "Which editor does the user prefer?", "Helix", &[])
+        .await
+        .expect("an earlier answer");
+    let broker = std::sync::Arc::new(Broker::default());
+    let tool = super::AskMainTool::new(std::sync::Arc::new(pool), None, broker.clone());
+
+    let asked = crate::tools::bash::with_tool_execution_context(
+        scout(),
+        tool.execute(serde_json::json!({"question": "Which editor theme does the user like?"})),
+    )
+    .await
+    .expect("ask_main");
+    let asked: serde_json::Value = serde_json::from_str(&asked).expect("JSON");
+    assert_eq!(asked["askedUser"], false, "{asked}");
+    assert!(asked["answer"].is_null(), "{asked}");
+    assert!(
+        asked["note"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("evaluator is unavailable"),
+        "{asked}"
+    );
+    assert_eq!(*broker.asked.lock().unwrap(), 0, "the user was asked");
+}

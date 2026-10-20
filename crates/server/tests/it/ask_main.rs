@@ -10,6 +10,7 @@
 //! - stopping the run that waits for the user keeps its question from being asked again;
 //! - a question the user declined blocks later askers forever, or reaches the user again before
 //!   its cooldown lapses;
+//! - without Jev, Main fails the agent's call, guesses from shared words, or asks the user;
 //! - a dream does not turn the logged questions into Observations, or gives them provenance
 //!   other than what Main cited;
 //! - a line the user quoted in an answer becomes part of the user's claim;
@@ -19,8 +20,8 @@
 //! - Guidance drawn from a recurring question cannot pass its comprehension test, because the
 //!   question gives it no held-out episode.
 //!
-//! Writes `$CARGO_TARGET_TMPDIR/ask_main.json`, `ask_main_raised.json`, `ask_main_project.json`
-//! and `ask_main_declined.json`.
+//! Writes `$CARGO_TARGET_TMPDIR/ask_main.json`, `ask_main_raised.json`, `ask_main_project.json`,
+//! `ask_main_declined.json` and `ask_main_unavailable.json`.
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
     Arc,
@@ -792,4 +793,53 @@ async fn a_declined_question_rests_until_its_cooldown_lapses() {
         }
     }
     write_artifact("ask_main_declined.json", &Value::Object(evidence));
+}
+
+/// Failure scenarios: without its evaluator Main fails the agent's call, answers from words
+/// shared with Memory, or puts a question Memory may answer to the user.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn main_says_its_evaluator_is_unavailable_instead_of_guessing() {
+    let home = tempfile::tempdir().expect("temp home");
+    let env = DreamEnv::start(home.path(), |_| {}).await;
+    env.api()
+        .post(
+            "/api/agents",
+            json!({"name": "scout", "description": "Looks things up", "systemPrompt": SCOUT,
+                   "tools": "read", "create": true}),
+        )
+        .await;
+    let answered = asked_and_answered(
+        &env,
+        None,
+        &delegated("ask_main", json!({"question": EDITOR_QUESTION})),
+        "Helix",
+    )
+    .await;
+    assert_eq!(answered["askedUser"], true, "{answered}");
+
+    // The logged answer shares words with the next question, so only Jev can tell whether it
+    // answers it.
+    env.jev.down.store(true, Ordering::SeqCst);
+    let unavailable = asked_without_card(
+        &env,
+        &delegated(
+            "ask_main",
+            json!({"question": "Which editor theme does the user prefer?"}),
+        ),
+    )
+    .await
+    .expect("the question reached the user");
+    assert_eq!(unavailable["askedUser"], false, "{unavailable}");
+    assert!(unavailable["answer"].is_null(), "{unavailable}");
+    assert!(
+        unavailable["note"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("evaluator is unavailable"),
+        "{unavailable}"
+    );
+    write_artifact(
+        "ask_main_unavailable.json",
+        &json!({"answered": answered, "unavailable": unavailable}),
+    );
 }

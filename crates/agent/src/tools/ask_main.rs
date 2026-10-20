@@ -34,6 +34,17 @@ const ANSWER_THRESHOLD: f64 = 0.5;
 const QUESTION_CHARS: usize = 1_000;
 /// Fits a question card's title.
 const TITLE_CHARS: usize = 240;
+const UNAVAILABLE: &str = "Main's evaluator is unavailable, so it cannot tell whether Memory \
+     answers this question, and it did not ask the user. Go on with your brief, or ask again \
+     later.";
+
+/// What Main found for a question.
+enum Found {
+    /// The sources Jev finds answer it; none when nothing could.
+    Sources(Vec<Source>),
+    /// Sources may answer it, but no evaluator could judge them.
+    Unavailable,
+}
 
 pub struct AskMainTool {
     pool: Arc<SqlitePool>,
@@ -66,12 +77,8 @@ impl AskMainTool {
         self
     }
 
-    /// The sources under Main's access policy for `project` that Jev finds answer `question`;
-    /// none without an evaluator.
-    async fn search(&self, project: Option<&str>, question: &str) -> Result<Vec<Source>> {
-        let Some(jev) = &self.jev else {
-            return Ok(Vec::new());
-        };
+    /// The sources under Main's access policy for `project` that Jev finds answer `question`.
+    async fn search(&self, project: Option<&str>, question: &str) -> Result<Found> {
         let mut terms = query_terms(question);
         terms.sort();
         terms.dedup();
@@ -140,19 +147,30 @@ impl AskMainTool {
             }
         }
         if candidates.is_empty() {
-            return Ok(Vec::new());
+            return Ok(Found::Sources(Vec::new()));
         }
+        let Some(jev) = &self.jev else {
+            return Ok(Found::Unavailable);
+        };
         let texts: Vec<String> = candidates
             .iter()
             .map(|source| source.text.clone())
             .collect();
-        let scores = jev.rank(question, &texts).await?;
-        Ok(candidates
-            .into_iter()
-            .zip(scores)
-            .filter(|(_, score)| *score >= ANSWER_THRESHOLD)
-            .map(|(source, _)| source)
-            .collect())
+        let scores = match jev.rank(question, &texts).await {
+            Ok(scores) => scores,
+            Err(error) => {
+                tracing::warn!(%error, "ask_main could not judge Memory");
+                return Ok(Found::Unavailable);
+            }
+        };
+        Ok(Found::Sources(
+            candidates
+                .into_iter()
+                .zip(scores)
+                .filter(|(_, score)| *score >= ANSWER_THRESHOLD)
+                .map(|(source, _)| source)
+                .collect(),
+        ))
     }
 
     /// Whether the user stopped run `run_id` or its root run, rather than the question.
@@ -454,16 +472,19 @@ impl Tool for AskMainTool {
         {
             waiting(&question, &open.status)
         } else {
-            let sources = self.search(project.as_deref(), &question).await?;
-            if sources.is_empty() {
-                self.escalate(&asker, &question).await?
-            } else {
-                let result = answered(&question, &sources);
-                let answer = result["answer"].as_str().unwrap_or_default();
-                self.questions
-                    .answered(&asker, &question, answer, &sources)
-                    .await?;
-                result
+            match self.search(project.as_deref(), &question).await? {
+                Found::Unavailable => no_answer(&question, UNAVAILABLE),
+                Found::Sources(sources) if sources.is_empty() => {
+                    self.escalate(&asker, &question).await?
+                }
+                Found::Sources(sources) => {
+                    let result = answered(&question, &sources);
+                    let answer = result["answer"].as_str().unwrap_or_default();
+                    self.questions
+                        .answered(&asker, &question, answer, &sources)
+                        .await?;
+                    result
+                }
             }
         };
         serde_json::to_string_pretty(&result).map_err(|error| AppError::Agent(error.to_string()))
