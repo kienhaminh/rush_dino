@@ -8,8 +8,8 @@
 //!   frozen in it, or the provider request;
 //! - a conversation bound before the upgrade to an Epoch whose agent prompts carry the lesson
 //!   section keeps that Epoch, so a delegated team agent still receives the lesson;
-//! - an unfinished Workflow run bound before the upgrade to such an Epoch keeps it, so resuming
-//!   it over HTTP still sends the lesson to the team agent its next node runs on;
+//! - an unfinished Workflow run bound before the upgrade to such an Epoch keeps it, or its
+//!   schema 2 graph stays resumable (ADR 0036 fails it);
 //! - the upgrade deletes that historical Epoch instead of only unbinding it, or also unbinds a
 //!   conversation or unfinished Workflow run whose Epoch never carried a lesson, or a finished
 //!   Workflow run's record of the Epoch it ran under.
@@ -17,7 +17,7 @@
 //! Writes `$CARGO_TARGET_TMPDIR/learning_removed.json` for repeatable API evidence.
 use crate::support::{
     mock_provider::{project_conversation, setup_with_state, Mock},
-    server::{wait_until, write_artifact},
+    server::write_artifact,
 };
 use reqwest::{Method, StatusCode};
 use serde_json::{json, Value};
@@ -51,16 +51,13 @@ async fn seed_paused_workflow(pool: &sqlx::SqlitePool, now: &str) {
         "maxConcurrency": 1,
         "nodes": [{"id": "check", "capability": "agent", "agentId": AGENT, "instructions": "Check the release.", "dependsOn": [], "inputs": [], "outputs": ["report"], "timeoutSeconds": 60, "maxAttempts": 1}],
     });
-    let graph = rushdino_common::orchestration::parse_workflow_graph(graph.to_string().as_bytes())
-        .expect("valid Workflow graph");
-    let digest = rushdino_common::orchestration::workflow_graph_digest(&graph).expect("digest");
     let admission = json!({"kind": "workflow_graph", "providerProfileId": "mock-provider", "model": "gpt-6-astra", "sourceRunId": null, "capabilities": ["agent"]});
     let limits = json!({"id": "legacy-limits", "max_attempts": 8, "max_wall_time_seconds": 86_400, "max_planning_attempts": 1, "max_workflow_nodes": 32, "max_output_bytes": 65_536, "max_artifact_bytes": 2_097_152});
     let deadline = (chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339();
     sqlx::query(
         "INSERT INTO works (work_id,owner_id,command_id,request,objective,criteria_json,admission_json,budget_limits_json,deadline_at,state,reason,work_version,event_cursor,revision_id,created_at,updated_at) VALUES ('paused-run',?6,'paused-run',?1,?1,'[\"The release is checked\"]',?2,?3,?4,'waiting_for_input','paused',2,2,'paused-revision',?5,?5)",
     )
-    .bind(&graph.objective)
+    .bind(&graph["objective"])
     .bind(admission.to_string())
     .bind(limits.to_string())
     .bind(deadline)
@@ -70,8 +67,8 @@ async fn seed_paused_workflow(pool: &sqlx::SqlitePool, now: &str) {
     .await
     .expect("seed paused Workflow run");
     sqlx::query("INSERT INTO workflow_revisions (revision_id,owner_id,work_id,ordinal,graph_json,graph_digest,created_at) VALUES ('paused-revision',?4,'paused-run',1,?1,?2,?3)")
-        .bind(serde_json::to_string(&graph).expect("graph JSON"))
-        .bind(digest)
+        .bind(graph.to_string())
+        .bind("legacy-digest")
         .bind(now)
         .bind(OPERATOR)
         .execute(pool)
@@ -250,40 +247,15 @@ async fn learning_routes_and_lessons_are_gone_after_upgrade() {
         ],
         "only the unfinished run bound to the lesson-bearing Epoch loses its binding"
     );
-    let paused = api.get("/api/workflows/paused-run").await;
-    assert_eq!(paused["state"], "waiting_for_input", "{paused}");
-    let (status, resumed) = api
-        .call(
-            Method::POST,
-            "/api/workflows/paused-run/commands",
-            Some(
-                json!({"action": "resume", "commandId": "resume-paused-run", "expectedVersion": paused["workflowVersion"]}),
-            ),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{resumed}");
-    let node_request = wait_until("the resumed Workflow node's provider request", || async {
-        mock.requests
-            .lock()
-            .unwrap()
-            .iter()
-            .find(|request| request["messages"][0].to_string().contains(WORKFLOW_NODE))
-            .cloned()
-    })
-    .await;
-    let node_prompt = node_request["messages"][0].to_string();
-    assert!(node_prompt.contains(AGENT_PROMPT), "{node_prompt}");
-    assert!(!node_prompt.contains(LESSON_SECTION), "{node_prompt}");
-    assert!(!node_prompt.contains(LESSON), "{node_prompt}");
-    let resumed_epoch: String = sqlx::query_scalar(
-        "SELECT epoch_id FROM workflow_run_epochs WHERE workflow_id='paused-run'",
-    )
-    .fetch_one(&pool)
-    .await
-    .expect("Epoch the resumed Workflow run rebound to");
-    assert_ne!(
-        resumed_epoch, LEGACY_EPOCH,
-        "the paused run kept the lesson"
+    let paused: (String, String) =
+        sqlx::query_as("SELECT state,reason FROM works WHERE work_id='paused-run'")
+            .fetch_one(&pool)
+            .await
+            .expect("paused Workflow run after upgrade");
+    assert_eq!(
+        paused,
+        ("failed".to_owned(), "graph_schema_retired".to_owned()),
+        "the paused schema 2 run cannot resume onto the lesson (ADR 0036)"
     );
     let (project_id, _) = project_conversation(&api, &pool, "legacy").await;
     let project_reviews = format!("/api/projects/{project_id}/learning-reviews");
@@ -377,8 +349,7 @@ async fn learning_routes_and_lessons_are_gone_after_upgrade() {
             "issuesAfterUpgrade": issues,
             "bindingsAfterUpgrade": bindings,
             "workflowRunBindingsAfterUpgrade": run_bindings,
-            "resumedWorkflowRunEpoch": resumed_epoch,
-            "resumedWorkflowNodeSystemPrompt": node_request["messages"][0],
+            "pausedWorkflowRun": paused,
             "mainEpochLayers": serde_json::from_str::<Value>(&layers).unwrap(),
             "teamAgents": agents.len(),
             "replacedEpoch": LEGACY_EPOCH,
