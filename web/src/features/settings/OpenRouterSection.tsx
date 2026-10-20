@@ -2,15 +2,10 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-} from "@/components/ui/dropdown-menu";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { ErrorNotice } from "../../components/AsyncContent";
-import { Modal } from "../../components/Modal";
 import { settingsApi, settingsKeys } from "./api";
 import type { ProviderProfile } from "./api";
-import { clearProviderConnectionCheck } from "./connection-status";
 import { ProviderLogo, ProviderRow } from "./ProviderRow";
 import { OpenRouterSignIn } from "./OpenRouterSignIn";
 import { useProviderModelChoice } from "./useProviderModelChoice";
@@ -23,7 +18,6 @@ function OpenRouterProfile({
   onEdit: () => void;
 }) {
   const client = useQueryClient();
-  const [removing, setRemoving] = useState(false);
   const models = useQuery({
     queryKey: settingsKeys.models(profile.id),
     queryFn: ({ signal }) => settingsApi.models(profile.id, signal),
@@ -33,18 +27,6 @@ function OpenRouterProfile({
     mutationFn: () => settingsApi.syncCatalog(profile.id),
     onSuccess: () =>
       client.invalidateQueries({ queryKey: settingsKeys.models(profile.id) }),
-  });
-  const remove = useMutation({
-    mutationFn: () => settingsApi.removeProfile(profile.id),
-    onSuccess: async () => {
-      clearProviderConnectionCheck(profile.id);
-      client.removeQueries({ queryKey: settingsKeys.connection(profile.id) });
-      client.removeQueries({ queryKey: settingsKeys.models(profile.id) });
-      await Promise.all([
-        client.invalidateQueries({ queryKey: settingsKeys.profiles }),
-        client.invalidateQueries({ queryKey: settingsKeys.config }),
-      ]);
-    },
   });
   const { selection, selectedModel } = useProviderModelChoice(profile);
   const recentFree =
@@ -68,21 +50,12 @@ function OpenRouterProfile({
         profile={profile}
         onEdit={onEdit}
         menuItems={
-          <>
-            <DropdownMenuItem
-              disabled={sync.isPending}
-              onClick={() => sync.mutate()}
-            >
-              {sync.isPending ? "Syncing catalog…" : "Sync catalog"}
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              variant="destructive"
-              onClick={() => setRemoving(true)}
-            >
-              Remove…
-            </DropdownMenuItem>
-          </>
+          <DropdownMenuItem
+            disabled={sync.isPending}
+            onClick={() => sync.mutate()}
+          >
+            {sync.isPending ? "Syncing catalog…" : "Sync catalog"}
+          </DropdownMenuItem>
         }
       >
         <div className="pb-3">
@@ -149,36 +122,6 @@ function OpenRouterProfile({
           </div>
         </div>
       </ProviderRow>
-      {removing ? (
-        <Modal
-          title={`Remove ${profile.name}?`}
-          busy={remove.isPending}
-          onClose={() => setRemoving(false)}
-          footer={
-            <div className="flex justify-end gap-2">
-              <Button
-                variant="outline"
-                disabled={remove.isPending}
-                onClick={() => setRemoving(false)}
-              >
-                Cancel
-              </Button>
-              <Button
-                variant="destructive"
-                disabled={remove.isPending}
-                onClick={() => remove.mutate()}
-              >
-                {remove.isPending ? "Removing…" : "Remove profile"}
-              </Button>
-            </div>
-          }
-        >
-          <p className="text-sm text-muted-foreground">
-            This removes the provider profile and its saved API key.
-          </p>
-          <ErrorNotice error={remove.error} />
-        </Modal>
-      ) : null}
     </>
   );
 }
