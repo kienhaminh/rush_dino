@@ -586,22 +586,6 @@
   width: fit-content;
   max-width: 75%;
 }
-.chat-transcript [data-slot="bubble-content"] {
-  width: fit-content;
-  max-width: 100%;
-  padding: 8px 15px;
-  font-size: 15px;
-  line-height: 24px;
-  border: 0;
-  border-radius: 12px 12px 12px 4px;
-}
-.chat-transcript
-  [data-slot="bubble"][data-align="end"]
-  > [data-slot="bubble-content"] {
-  background: var(--accent);
-  color: var(--foreground);
-  border-radius: 12px 12px 4px 12px;
-}
 .chat-transcript [data-slot="marker"] {
   margin-bottom: 6px;
 }
