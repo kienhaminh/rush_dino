@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -170,18 +170,6 @@ function ActivityFeed({
   setAgent: (id: string) => void;
 }) {
   const [selected, setSelected] = useState<string | null>(null);
-  const detailPanel = useRef<HTMLElement>(null);
-  useEffect(() => {
-    if (selected && window.matchMedia("(max-width: 1023px)").matches) {
-      detailPanel.current?.scrollIntoView({
-        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
-          ? "auto"
-          : "smooth",
-        block: "start",
-      });
-      detailPanel.current?.focus({ preventScroll: true });
-    }
-  }, [selected]);
   const feed = useInfiniteQuery({
     queryKey: ["team-activity", "list", agent, state],
     queryFn: ({ pageParam, signal }) =>
@@ -276,32 +264,17 @@ function ActivityFeed({
                 <QuietIcon name="refresh" />
               </Button>
             </div>
-            <div className="team-layout">
-              <TeamSequence
-                lanes={lanes}
-                rows={rows}
-                name={name}
-                known={new Set(roster)}
-                selectedAgent={agent}
-                selectAgent={setAgent}
-                selected={selected}
-                select={setSelected}
-                older={
-                  feed.hasNextPage
-                    ? {
-                        loading: feed.isFetchingNextPage,
-                        load: () => void feed.fetchNextPage(),
-                      }
-                    : undefined
-                }
-              />
-              <aside
-                aria-label="Exchange details"
-                ref={detailPanel}
-                tabIndex={-1}
-                className="team-detail"
-              >
-                {selected ? (
+            <TeamSequence
+              lanes={lanes}
+              rows={rows}
+              name={name}
+              known={new Set(roster)}
+              selectedAgent={agent}
+              selectAgent={setAgent}
+              selected={selected}
+              select={(id) => setSelected(selected === id ? null : id)}
+              detail={
+                selected && (
                   <ExchangeDetails
                     id={selected}
                     name={name}
@@ -309,14 +282,17 @@ function ActivityFeed({
                     select={setSelected}
                     close={() => setSelected(null)}
                   />
-                ) : (
-                  <div className="team-detail-empty">
-                    <QuietIcon name="trace" size={18} />
-                    <p>Select an arrow to read the message and its replies.</p>
-                  </div>
-                )}
-              </aside>
-            </div>
+                )
+              }
+              older={
+                feed.hasNextPage
+                  ? {
+                      loading: feed.isFetchingNextPage,
+                      load: () => void feed.fetchNextPage(),
+                    }
+                  : undefined
+              }
+            />
           </>
         )}
       </AsyncContent>

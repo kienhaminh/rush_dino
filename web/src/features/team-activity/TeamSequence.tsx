@@ -1,4 +1,10 @@
-import { useLayoutEffect, useRef, type CSSProperties } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { AgentAvatar, LottieAvatar } from "../agents/AgentAvatar";
 import mascotAnimation from "../../../../docs/brand/mascot/pocket-rex.lottie.json";
 import { Button } from "@/components/ui/button";
@@ -19,6 +25,7 @@ export function TeamSequence({
   selectAgent,
   selected,
   select,
+  detail,
   older,
 }: {
   lanes: string[];
@@ -30,6 +37,8 @@ export function TeamSequence({
   selectAgent: (id: string) => void;
   selected: string | null;
   select: (id: string) => void;
+  /** The selected message, opened under its arrow. */
+  detail?: ReactNode;
   older?: { loading: boolean; load: () => void };
 }) {
   const body = useRef<HTMLDivElement>(null);
@@ -40,6 +49,29 @@ export function TeamSequence({
     const node = body.current;
     if (node && pinned.current) node.scrollTop = node.scrollHeight;
   }, [last]);
+  // Bring an opened message into view, e.g. after following a reply.
+  useEffect(() => {
+    if (!selected) return;
+    const node = body.current?.querySelector<HTMLElement>(
+      `[data-message="${CSS.escape(selected)}"]`,
+    );
+    node?.scrollIntoView({
+      block: "nearest",
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? "auto"
+        : "smooth",
+    });
+  }, [selected]);
+  const listed = rows.some((row) => row.message.id === selected);
+  const opened = detail && (
+    <div
+      className="team-seq-detail"
+      role="region"
+      aria-label="Exchange details"
+    >
+      {detail}
+    </div>
+  );
   const columns = {
     "--lanes": lanes.length,
   } as CSSProperties;
@@ -99,6 +131,7 @@ export function TeamSequence({
               </Button>
             </div>
           )}
+          {!listed && opened}
           {rows.map((row, index) => {
             const m = row.message;
             const time = clockTime(m.created_at);
@@ -114,7 +147,7 @@ export function TeamSequence({
               ? 50 / lanes.length
               : Math.abs(center(row.to) - center(row.from));
             return (
-              <div key={m.id} className="team-seq-group">
+              <div key={m.id} className="team-seq-group" data-message={m.id}>
                 {row.day && (
                   <div className="team-seq-day">
                     <span>{row.day}</span>
@@ -123,6 +156,7 @@ export function TeamSequence({
                 <button
                   className="team-seq-row"
                   aria-pressed={selected === m.id}
+                  aria-expanded={selected === m.id}
                   aria-label={`${name(m.from_agent)} to ${name(m.to_agent)}: ${m.content}`}
                   onClick={() => select(m.id)}
                 >
@@ -158,6 +192,7 @@ export function TeamSequence({
                     </span>
                   </span>
                 </button>
+                {selected === m.id && opened}
               </div>
             );
           })}

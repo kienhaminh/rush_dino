@@ -36,21 +36,6 @@
   gap: 5px;
 }
 
-.team-layout {
-  display: grid;
-  gap: 16px;
-  align-items: start;
-}
-@media (min-width: 1024px) {
-  .team-layout {
-    grid-template-columns: minmax(0, 1fr) 320px;
-  }
-  .team-detail {
-    position: sticky;
-    top: 0;
-  }
-}
-
 /* The sequence: a sticky row of lanes over one scrolling body of arrows. */
 .team-seq {
   --time: 64px;
@@ -112,7 +97,7 @@
   font-weight: 500;
 }
 .team-seq-body {
-  max-height: max(360px, calc(100vh - 260px));
+  max-height: max(420px, calc(100vh - 210px));
   overflow-y: auto;
   padding: 6px 0 12px;
   min-width: max-content;
@@ -317,25 +302,6 @@
   color: color-mix(in srgb, var(--foreground) 78%, transparent);
 }
 
-.team-detail {
-  min-width: 0;
-  padding: 14px 16px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--card);
-}
-.team-detail:focus {
-  outline: none;
-}
-.team-detail-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  padding: 36px 0;
-  font-size: 12.5px;
-  color: var(--muted-foreground);
-}
 .team-detail-head {
   display: flex;
   align-items: center;
@@ -418,4 +384,16 @@
 .team-reply:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
+}
+
+/* The opened message sits under its arrow, across the lanes. */
+.team-seq-detail {
+  position: relative;
+  margin: 2px 16px 10px calc(var(--time) + 4px);
+  max-width: 720px;
+  padding: 12px 16px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--popover, var(--card));
+  box-shadow: 0 6px 20px rgb(15 16 20 / 0.06);
 }
