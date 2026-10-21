@@ -258,6 +258,23 @@
 .team-seq-burst .team-seq-label {
   font-weight: 500;
 }
+/* A burst's arrow stays neutral; its flagged states are counted beside it. */
+.team-seq-burst .team-seq-arrow {
+  --arrow: color-mix(in srgb, var(--foreground) 45%, transparent);
+}
+.team-seq-burst .team-seq-label b.team-seq-flag {
+  margin: 0 0 0 6px;
+  font-weight: 600;
+}
+.team-seq-flag[data-state="failed"] {
+  color: var(--destructive);
+}
+.team-seq-flag[data-state="processing"] {
+  color: var(--success-fill);
+}
+.team-seq-flag[data-state="pending"] {
+  color: var(--attention-fill);
+}
 .team-seq-burst-chev {
   display: inline-block;
   width: 12px;

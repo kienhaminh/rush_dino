@@ -78,6 +78,8 @@ export type SequenceItem =
       from: number;
       to: number;
       state: MessageState;
+      /** How many messages are in each state that needs attention. */
+      flagged: { state: MessageState; count: number }[];
     };
 
 const urgency: MessageState[] = [
@@ -116,6 +118,13 @@ export function bursts(
     if (run.length < min) return run.map((row) => ({ kind: "row", row }));
     const [from, to] = pair(run[0]!) as [number, number];
     const states = new Set(run.map((r) => r.message.state));
+    const flagged = urgency
+      .filter((state) => state !== "processed")
+      .map((state) => ({
+        state,
+        count: run.filter((r) => r.message.state === state).length,
+      }))
+      .filter((f) => f.count > 0);
     return [
       {
         kind: "burst",
@@ -124,6 +133,7 @@ export function bursts(
         from,
         to,
         state: urgency.find((state) => states.has(state)) ?? "processed",
+        flagged,
       },
     ];
   });

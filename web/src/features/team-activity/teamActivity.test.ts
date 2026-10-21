@@ -168,4 +168,9 @@ test("a burst shows its most urgent state", () => {
   ).rows;
   const [burst] = bursts(rows);
   expect(burst?.kind === "burst" && burst.state).toBe("failed");
+  // Counted per state, so one failure doesn't read as the whole run failing.
+  expect(burst?.kind === "burst" && burst.flagged).toEqual([
+    { state: "failed", count: 1 },
+    { state: "processing", count: 1 },
+  ]);
 });

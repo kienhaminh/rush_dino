@@ -226,7 +226,7 @@ export function TeamSequence({
                 <button
                   className="team-seq-row team-seq-burst"
                   aria-expanded={open}
-                  aria-label={`${item.rows.length} messages between ${between} in ${seconds} seconds`}
+                  aria-label={`${item.rows.length} messages between ${between} in ${seconds} seconds${item.flagged.map((f) => `, ${f.count} ${messageStatus[f.state].label.toLowerCase()}`).join("")}`}
                   onClick={() => toggle(item.id)}
                 >
                   <time
@@ -247,10 +247,17 @@ export function TeamSequence({
                       }}
                     >
                       <span className="team-seq-label">
-                        {item.state !== "processed" && (
-                          <b>{messageStatus[item.state].label}</b>
-                        )}
                         {item.rows.length} messages · {seconds}s
+                        {item.flagged.map((f) => (
+                          <b
+                            key={f.state}
+                            className="team-seq-flag"
+                            data-state={f.state}
+                          >
+                            {f.count}{" "}
+                            {messageStatus[f.state].label.toLowerCase()}
+                          </b>
+                        ))}
                         <QuietIcon
                           name="chevD"
                           className="team-seq-burst-chev"
