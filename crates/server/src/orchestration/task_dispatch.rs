@@ -743,6 +743,10 @@ fn attention_message(error: &AppError) -> String {
                 ProviderErrorKind::ConnectFailed => "could not be reached",
                 ProviderErrorKind::StreamError => "interrupted its reply",
                 ProviderErrorKind::Timeout => "timed out",
+                ProviderErrorKind::AccountVerificationRequired => {
+                    "requires a verified account (credit card on file)"
+                }
+                ProviderErrorKind::FreeTierRestricted => "refused a free-tier request",
             };
             let status = failure
                 .http_status
