@@ -301,6 +301,26 @@ impl AgentMessageStore {
         Ok(())
     }
 
+    /// New messages (not dispatcher replies) between `a` and `b`, in either
+    /// direction, since `since` and since anyone else last wrote to or heard
+    /// from either of them.
+    pub async fn pair_streak(&self, a: &str, b: &str, since: &str) -> Result<i64> {
+        let count = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM agent_messages \
+             WHERE reply_to_message_id IS NULL \
+               AND ((from_agent = ?1 AND to_agent = ?2) OR (from_agent = ?2 AND to_agent = ?1)) \
+               AND created_at > ?3 \
+               AND created_at > COALESCE((SELECT MAX(created_at) FROM agent_messages \
+                   WHERE (from_agent IN (?1, ?2)) <> (to_agent IN (?1, ?2))), '')",
+        )
+        .bind(a)
+        .bind(b)
+        .bind(since)
+        .fetch_one(self.pool.as_ref())
+        .await?;
+        Ok(count)
+    }
+
     pub async fn mark_failed(&self, message_id: &str, reason: &str) -> Result<()> {
         sqlx::query(
             "UPDATE agent_messages SET state = 'failed', failure_reason = ?2 WHERE id = ?1",
