@@ -13,6 +13,30 @@ describe("parseMarkdown", () => {
       { type: "list", ordered: false, items: ["one", "two"] },
     ]);
   });
+  test("reads a table right after a paragraph, with alignment", () => {
+    expect(
+      parseMarkdown(
+        "Cleanup:\n| Target | Size |\n|---|---:|\n| `~/.npm` | 796 MB |\n| logs | 4 MB\nAfter.",
+      ),
+    ).toEqual([
+      { type: "paragraph", content: "Cleanup:" },
+      {
+        type: "table",
+        align: [null, "right"],
+        header: ["Target", "Size"],
+        rows: [
+          ["`~/.npm`", "796 MB"],
+          ["logs", "4 MB"],
+        ],
+      },
+      { type: "paragraph", content: "After." },
+    ]);
+  });
+  test("keeps pipes without a delimiter row as text", () => {
+    expect(parseMarkdown("a | b\nc | d")).toEqual([
+      { type: "paragraph", content: "a | b\nc | d" },
+    ]);
+  });
   test("starts a new list when the kind changes", () => {
     expect(
       parseMarkdown("- one\n1. first").map((block) => block.ordered),
