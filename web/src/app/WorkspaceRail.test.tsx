@@ -7,7 +7,7 @@ afterAll(() => GlobalRegistrator.unregister());
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter } = await import("react-router-dom");
-const { WorkspaceRail } = await import("./WorkspaceRail");
+const { SidebarToggle, WorkspaceRail } = await import("./WorkspaceRail");
 type Props = React.ComponentProps<typeof WorkspaceRail>;
 
 (
@@ -18,12 +18,10 @@ async function render(overrides: Partial<Props> = {}) {
   const calls: string[] = [];
   const props: Props = {
     open: false,
-    onToggle: () => calls.push("toggle"),
     onPeek: (show) => calls.push(show ? "peek" : "unpeek"),
     onSearch: () => calls.push("search"),
     homeActive: false,
     projectsActive: false,
-    canToggle: true,
     items: [
       { to: "/inbox", label: "Agent inbox", icon: "list", active: true },
       { to: "/agents", label: "Agents", icon: "agents", active: false },
@@ -58,7 +56,7 @@ test("Projects sits right under Home", async () => {
   const links = [...host.querySelectorAll("nav > a, nav > button")].map((e) =>
     e.getAttribute("aria-label"),
   );
-  expect(links.slice(1, 3)).toEqual(["Home", "Projects"]);
+  expect(links.slice(0, 3)).toEqual(["RushDino home", "Home", "Projects"]);
   expect(byLabel("Projects")?.getAttribute("href")).toBe("/projects");
   expect(byLabel("Projects")?.getAttribute("aria-current")).toBe("page");
 });
@@ -86,17 +84,25 @@ test("hovering Projects does nothing while the sidebar is pinned open", async ()
   expect(calls).toEqual([]);
 });
 
-test("a page without a sidebar disables the toggle", async () => {
-  const { byLabel, calls } = await render({ canToggle: false });
-  const toggle = byLabel("Show sidebar")!;
-  expect(toggle.hasAttribute("disabled")).toBe(true);
-  await act(async () => toggle.click());
-  expect(calls).toEqual([]);
+test("the rail opens on the RushDino logo, with no sidebar toggle", async () => {
+  const { byLabel } = await render();
+  expect(byLabel("RushDino home")?.getAttribute("href")).toBe("/chat");
+  expect(byLabel("RushDino home")?.querySelector("img")).not.toBeNull();
+  expect(byLabel("Show sidebar")).toBeNull();
+  expect(byLabel("Hide sidebar")).toBeNull();
 });
 
-test("the toggle pins the sidebar and reports its state", async () => {
-  const { byLabel, calls } = await render({ open: true });
-  const toggle = byLabel("Hide sidebar")!;
+test("the sidebar toggle pins the sidebar and reports its state", async () => {
+  const calls: string[] = [];
+  const host = document.body.appendChild(document.createElement("div"));
+  await act(async () =>
+    createRoot(host).render(
+      <SidebarToggle open onToggle={() => calls.push("toggle")} />,
+    ),
+  );
+  const toggle = host.querySelector<HTMLElement>(
+    '[aria-label="Hide sidebar"]',
+  )!;
   expect(toggle.getAttribute("aria-expanded")).toBe("true");
   await act(async () => toggle.click());
   expect(calls).toEqual(["toggle"]);

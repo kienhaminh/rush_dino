@@ -39,31 +39,26 @@ function RailButton({
 }
 
 /**
- * The always-visible icon rail on desktop. The sidebar belongs to the pages
- * that have one (Projects, Settings): hovering Projects peeks at it, and the
- * toggle pins it open beside the rail.
+ * The always-visible icon rail on desktop, topped by the RushDino logo. The
+ * sidebar belongs to the pages that have one (Projects, Settings): hovering
+ * Projects peeks at it, and `SidebarToggle` pins it open beside the rail.
  */
 export function WorkspaceRail({
   open,
-  onToggle,
   onPeek,
   onSearch,
   homeActive,
   projectsActive,
-  canToggle,
   items,
   settingsActive,
   connection,
 }: {
   /** Whether the sidebar is pinned open. */
   open: boolean;
-  onToggle: () => void;
   onPeek: (show: boolean) => void;
   onSearch: () => void;
   homeActive: boolean;
   projectsActive: boolean;
-  /** False on pages without a sidebar. */
-  canToggle: boolean;
   items: RailItem[];
   settingsActive: boolean;
   connection: "connecting" | "connected" | "offline";
@@ -73,26 +68,13 @@ export function WorkspaceRail({
   };
   return (
     <nav className="workspace-rail" aria-label="Workspace shortcuts">
-      <RailButton
-        label={open ? "Hide sidebar" : "Show sidebar"}
-        hint={
-          <>
-            {open ? "Hide sidebar" : "Show sidebar"}
-            <kbd data-slot="kbd">⌘B</kbd>
-          </>
-        }
-        render={
-          <button
-            type="button"
-            aria-label={open ? "Hide sidebar" : "Show sidebar"}
-            aria-expanded={open}
-            disabled={!canToggle}
-            onClick={onToggle}
-          />
-        }
+      <Link
+        to="/chat"
+        className="workspace-rail-item workspace-rail-logo"
+        aria-label="RushDino home"
       >
-        <QuietIcon name="side" />
-      </RailButton>
+        <img src="/app-icon.png" alt="" />
+      </Link>
       <Link
         to="/chat"
         className="workspace-rail-item"
@@ -169,5 +151,37 @@ export function WorkspaceRail({
         />
       </RailButton>
     </nav>
+  );
+}
+
+/** Pins the sidebar open or hides it; shown only on pages with a sidebar. */
+export function SidebarToggle({
+  open,
+  onToggle,
+}: {
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const label = open ? "Hide sidebar" : "Show sidebar";
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        className="workspace-rail-item workspace-sidebar-toggle"
+        render={
+          <button
+            type="button"
+            aria-label={label}
+            aria-expanded={open}
+            onClick={onToggle}
+          />
+        }
+      >
+        <QuietIcon name="side" />
+      </TooltipTrigger>
+      <TooltipContent side="bottom" sideOffset={6}>
+        {label}
+        <kbd data-slot="kbd">⌘B</kbd>
+      </TooltipContent>
+    </Tooltip>
   );
 }

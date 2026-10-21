@@ -29,7 +29,7 @@ import { ProjectEditor } from "../features/projects/ProjectEditor";
 import { MascotAvatar } from "../features/chat/MascotAvatar";
 import { workflowKeys, workflowsApi } from "../features/workflows/api";
 import { QuickNavigation } from "./QuickNavigation";
-import { WorkspaceRail } from "./WorkspaceRail";
+import { SidebarToggle, WorkspaceRail } from "./WorkspaceRail";
 import { useSidebarPeek } from "./useSidebarPeek";
 import { AutonomyBanner, WorkspaceControls } from "./WorkspaceControls";
 
@@ -161,12 +161,10 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
       </a>
       <WorkspaceRail
         open={open}
-        onToggle={toggleSidebar}
         onPeek={(show) => hasSidebar && peek(show)}
         onSearch={() => setSearching(true)}
         homeActive={isChat}
         projectsActive={page === "projects"}
-        canToggle={hasSidebar}
         items={[
           {
             to: "/inbox",
@@ -196,12 +194,9 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
         settingsActive={isSettings}
         connection={connection}
       />
-      {/* The brand stays put on the header strip whether the sidebar is
+      {/* The toggle stays put on the header strip whether the sidebar is
           pinned, peeking or hidden; the sidebar header keeps its room. */}
-      <Link className="workspace-brand" to="/chat" aria-label="RushDino home">
-        <img className="size-[18px]" src="/app-icon.png" alt="" />
-        <span className="workspace-wordmark">RushDino</span>
-      </Link>
+      {hasSidebar && <SidebarToggle open={open} onToggle={toggleSidebar} />}
       <Sidebar
         variant="inset"
         className="workspace-sidebar"

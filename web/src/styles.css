@@ -323,7 +323,7 @@
     flex-direction: column;
     align-items: center;
     gap: 4px;
-    /* Centre the toggle on the header strip. */
+    /* Centre the logo on the header strip. */
     padding: calc((var(--header-height) - 32px) / 2) 0 10px;
     background: var(--sidebar);
   }
@@ -355,15 +355,19 @@
     box-shadow: 0 0 0 1px var(--border);
     color: var(--foreground);
   }
-  /* No sidebar on this page: the toggle stays in place, dimmed. */
-  .workspace-rail-item:disabled {
-    opacity: 0.35;
-    background: transparent;
-    cursor: default;
-  }
   .workspace-rail-item:focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 1px;
+  }
+  .workspace-rail-logo {
+    margin-bottom: 4px;
+  }
+  .workspace-rail-logo:hover {
+    background: transparent;
+  }
+  .workspace-rail-logo > img {
+    width: 20px;
+    height: 20px;
   }
   .workspace-rail-item > svg {
     width: 17px;
@@ -492,24 +496,35 @@
     margin-bottom: 6px;
     background: var(--background);
   }
-  /* The brand sits on the header strip, above the sidebar card. */
-  .workspace-brand {
+  /* The sidebar toggle sits on the header strip, above the sidebar card. */
+  .workspace-sidebar-toggle {
     position: fixed;
     z-index: 35;
-    top: 0;
-    left: calc(var(--rail-width) + 14px);
-    display: flex;
-    height: var(--header-height);
-    align-items: center;
-    gap: 8px;
+    top: calc((var(--header-height) - 32px) / 2);
+    left: calc(var(--rail-width) + 8px);
   }
-  /* With the sidebar hidden, the page title starts after the brand. */
+  /* With the sidebar hidden, the page title starts after the toggle, or at
+     the card's edge on pages without a sidebar. */
   .workspace-shell
     [data-slot="sidebar"][data-state="collapsed"]
     ~ [data-slot="sidebar-inset"]
+    .quiet-header::before {
+    display: none;
+  }
+  .workspace-shell
+    .workspace-sidebar-toggle
+    ~ [data-slot="sidebar"][data-state="collapsed"]
+    ~ [data-slot="sidebar-inset"]
     .quiet-header {
-    --header-divider-x: 111px;
-    padding-left: 124px;
+    --header-divider-x: 48px;
+    padding-left: 60px;
+  }
+  .workspace-shell
+    .workspace-sidebar-toggle
+    ~ [data-slot="sidebar"][data-state="collapsed"]
+    ~ [data-slot="sidebar-inset"]
+    .quiet-header::before {
+    display: block;
   }
 }
 @media (min-width: 768px) and (prefers-reduced-motion: reduce) {
@@ -2076,7 +2091,7 @@
 
 /* Shared page rhythm and collection anatomy. */
 @media (max-width: 767px) {
-  .workspace-brand {
+  .workspace-sidebar-toggle {
     display: none;
   }
 }
