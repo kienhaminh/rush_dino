@@ -397,26 +397,40 @@
       left 200ms ease-in,
       visibility 0s 200ms;
   }
-  /* The sidebar is a floating card below the header strip, pinned or
-     peeking, so the brand stays visible above it. */
+  /* Below the header strip, so the brand stays visible above it. Pinned,
+     the sidebar opens the content card: one card, one curved corner, a
+     divider between them. Peeking, it floats over the page. */
   .workspace-shell .workspace-sidebar[data-slot="sidebar-container"] {
     top: var(--header-height) !important;
     height: calc(100svh - var(--header-height)) !important;
-    padding: 0 6px 6px 0;
+    padding: 0;
   }
   .workspace-shell .workspace-sidebar [data-slot="sidebar-header"] {
     display: none;
   }
   .workspace-shell .workspace-sidebar [data-slot="sidebar-inner"] {
     padding-top: 6px;
-    border-radius: 12px;
-    background: var(--background);
-    box-shadow: 0 0 0 1px var(--border);
+    border-top: 1px solid var(--border);
+    border-right: 1px solid var(--border);
+    border-left: 1px solid var(--border);
+    border-radius: 12px 0 0 0;
+    background: color-mix(in srgb, var(--sidebar) 45%, var(--background));
+  }
+  .workspace-shell
+    [data-slot="sidebar"][data-state="expanded"]
+    ~ [data-slot="sidebar-inset"]
+    .workspace-card {
+    border-left: 0;
+    border-top-left-radius: 0;
   }
   .workspace-shell .workspace-sidebar[data-peek] {
     z-index: 30;
+    padding: 0 6px 6px 0;
   }
   .workspace-shell .workspace-sidebar[data-peek] [data-slot="sidebar-inner"] {
+    border: 0;
+    border-radius: 12px;
+    background: var(--background);
     box-shadow:
       0 0 0 1px var(--border),
       0 12px 32px rgba(15, 16, 20, 0.14);
