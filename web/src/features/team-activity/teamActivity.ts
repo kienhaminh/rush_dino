@@ -67,6 +67,68 @@ export function sequenceLayout(
   return { lanes, rows };
 }
 
+export type SequenceItem =
+  | { kind: "row"; row: SequenceRow }
+  | {
+      kind: "burst";
+      /** The first message's id, stable while the burst grows. */
+      id: string;
+      rows: SequenceRow[];
+      /** The two lanes, left to right. */
+      from: number;
+      to: number;
+      state: MessageState;
+    };
+
+const urgency: MessageState[] = [
+  "failed",
+  "processing",
+  "pending",
+  "processed",
+];
+
+/**
+ * Folds runs of back-and-forth between one pair of agents into bursts, so
+ * a minute of acknowledgements reads as one row. A run needs `min`
+ * messages, each within `gap` of the last, on one day.
+ */
+export function bursts(
+  rows: SequenceRow[],
+  gap = 60_000,
+  min = 3,
+): SequenceItem[] {
+  const pair = (r: SequenceRow) => [r.from, r.to].sort((a, b) => a - b);
+  const runs: SequenceRow[][] = [];
+  for (const row of rows) {
+    const run = runs[runs.length - 1];
+    const prev = run?.[run.length - 1];
+    const same =
+      prev &&
+      !row.day &&
+      pair(prev).join() === pair(row).join() &&
+      Date.parse(row.message.created_at) -
+        Date.parse(prev.message.created_at) <=
+        gap;
+    if (same) run.push(row);
+    else runs.push([row]);
+  }
+  return runs.flatMap((run): SequenceItem[] => {
+    if (run.length < min) return run.map((row) => ({ kind: "row", row }));
+    const [from, to] = pair(run[0]!) as [number, number];
+    const states = new Set(run.map((r) => r.message.state));
+    return [
+      {
+        kind: "burst",
+        id: run[0]!.message.id,
+        rows: run,
+        from,
+        to,
+        state: urgency.find((state) => states.has(state)) ?? "processed",
+      },
+    ];
+  });
+}
+
 export function clockTime(value: string) {
   const date = new Date(value);
   return Number.isNaN(date.getTime())

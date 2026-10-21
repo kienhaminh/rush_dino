@@ -2,14 +2,16 @@ import {
   useEffect,
   useLayoutEffect,
   useRef,
+  useState,
   type CSSProperties,
   type ReactNode,
 } from "react";
 import { AgentAvatar, LottieAvatar } from "../agents/AgentAvatar";
 import mascotAnimation from "../../../../docs/brand/mascot/pocket-rex.lottie.json";
 import { Button } from "@/components/ui/button";
+import { QuietIcon } from "@/components/QuietIcon";
 import type { SequenceRow } from "./teamActivity";
-import { clockTime, fullTime, messageStatus } from "./teamActivity";
+import { bursts, clockTime, fullTime, messageStatus } from "./teamActivity";
 import "./team-activity.css";
 
 /**
@@ -42,6 +44,13 @@ export function TeamSequence({
   older?: { loading: boolean; load: () => void };
 }) {
   const body = useRef<HTMLDivElement>(null);
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  const toggle = (id: string) =>
+    setExpanded((now) => {
+      const next = new Set(now);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
   const pinned = useRef(true);
   const last = rows[rows.length - 1]?.message.id;
   // Open on the newest exchange, and follow new ones while the reader is there.
@@ -80,6 +89,67 @@ export function TeamSequence({
     rows.filter((r) => r.message.from_agent === id).length;
   const received = (id: string) =>
     rows.filter((r) => r.message.to_agent === id).length;
+  const lines = lanes.map((id, lane) => (
+    <i
+      key={id}
+      className="team-seq-line"
+      style={{ left: `${center(lane)}%` }}
+    />
+  ));
+  // Repeat the clock only when it moves, so a run of rows reads as one.
+  const stamp = (row: SequenceRow, previous?: SequenceRow) => {
+    const time = clockTime(row.message.created_at);
+    return row.day ||
+      !previous ||
+      clockTime(previous.message.created_at) !== time
+      ? time
+      : "";
+  };
+  const message = (row: SequenceRow, previous?: SequenceRow) => {
+    const m = row.message;
+    const self = row.from === row.to;
+    const left = Math.min(center(row.from), center(row.to));
+    const width = self
+      ? 50 / lanes.length
+      : Math.abs(center(row.to) - center(row.from));
+    return (
+      <div key={m.id} className="team-seq-group" data-message={m.id}>
+        {row.day && <Day day={row.day} />}
+        <button
+          className="team-seq-row"
+          aria-pressed={selected === m.id}
+          aria-expanded={selected === m.id}
+          aria-label={`${name(m.from_agent)} to ${name(m.to_agent)}: ${m.content}`}
+          onClick={() => select(m.id)}
+        >
+          <time dateTime={m.created_at} title={fullTime(m.created_at)}>
+            {stamp(row, previous)}
+          </time>
+          <span className="team-seq-track">
+            {lines}
+            <span
+              className="team-seq-arrow"
+              data-state={m.state}
+              data-reply={row.reply || undefined}
+              data-dir={self ? "self" : row.to > row.from ? "right" : "left"}
+              style={{
+                left: `${self ? center(row.from) : left}%`,
+                width: `${width}%`,
+              }}
+            >
+              <span className="team-seq-label">
+                {m.state !== "processed" && (
+                  <b>{messageStatus[m.state].label}</b>
+                )}
+                {m.content}
+              </span>
+            </span>
+          </span>
+        </button>
+        {selected === m.id && opened}
+      </div>
+    );
+  };
   return (
     <section
       className="team-seq"
@@ -132,72 +202,84 @@ export function TeamSequence({
             </div>
           )}
           {!listed && opened}
-          {rows.map((row, index) => {
-            const m = row.message;
-            const time = clockTime(m.created_at);
-            const previous = rows[index - 1];
-            // Repeat the clock only when it moves, so bursts read as one.
-            const showTime =
-              !!row.day ||
-              !previous ||
-              clockTime(previous.message.created_at) !== time;
-            const self = row.from === row.to;
-            const left = Math.min(center(row.from), center(row.to));
-            const width = self
-              ? 50 / lanes.length
-              : Math.abs(center(row.to) - center(row.from));
+          {bursts(rows).map((item, index, items) => {
+            const before = items[index - 1];
+            const previous =
+              before?.kind === "burst"
+                ? before.rows[before.rows.length - 1]
+                : before?.row;
+            if (item.kind === "row") return message(item.row, previous);
+            const first = item.rows[0]!;
+            const last = item.rows[item.rows.length - 1]!;
+            const open =
+              expanded.has(item.id) ||
+              item.rows.some((r) => r.message.id === selected);
+            const seconds = Math.round(
+              (Date.parse(last.message.created_at) -
+                Date.parse(first.message.created_at)) /
+                1000,
+            );
+            const between = `${name(lanes[item.from]!)} and ${name(lanes[item.to]!)}`;
             return (
-              <div key={m.id} className="team-seq-group" data-message={m.id}>
-                {row.day && (
-                  <div className="team-seq-day">
-                    <span>{row.day}</span>
-                  </div>
-                )}
+              <div key={`burst:${item.id}`} className="team-seq-group">
+                {first.day && <Day day={first.day} />}
                 <button
-                  className="team-seq-row"
-                  aria-pressed={selected === m.id}
-                  aria-expanded={selected === m.id}
-                  aria-label={`${name(m.from_agent)} to ${name(m.to_agent)}: ${m.content}`}
-                  onClick={() => select(m.id)}
+                  className="team-seq-row team-seq-burst"
+                  aria-expanded={open}
+                  aria-label={`${item.rows.length} messages between ${between} in ${seconds} seconds`}
+                  onClick={() => toggle(item.id)}
                 >
-                  <time dateTime={m.created_at} title={fullTime(m.created_at)}>
-                    {showTime ? time : ""}
+                  <time
+                    dateTime={first.message.created_at}
+                    title={fullTime(first.message.created_at)}
+                  >
+                    {stamp(first, previous)}
                   </time>
                   <span className="team-seq-track">
-                    {lanes.map((id, lane) => (
-                      <i
-                        key={id}
-                        className="team-seq-line"
-                        style={{ left: `${center(lane)}%` }}
-                      />
-                    ))}
+                    {lines}
                     <span
                       className="team-seq-arrow"
-                      data-state={m.state}
-                      data-reply={row.reply || undefined}
-                      data-dir={
-                        self ? "self" : row.to > row.from ? "right" : "left"
-                      }
+                      data-state={item.state}
+                      data-dir="both"
                       style={{
-                        left: `${self ? center(row.from) : left}%`,
-                        width: `${width}%`,
+                        left: `${center(item.from)}%`,
+                        width: `${center(item.to) - center(item.from)}%`,
                       }}
                     >
                       <span className="team-seq-label">
-                        {m.state !== "processed" && (
-                          <b>{messageStatus[m.state].label}</b>
+                        {item.state !== "processed" && (
+                          <b>{messageStatus[item.state].label}</b>
                         )}
-                        {m.content}
+                        {item.rows.length} messages · {seconds}s
+                        <QuietIcon
+                          name="chevD"
+                          className="team-seq-burst-chev"
+                          aria-hidden="true"
+                        />
                       </span>
                     </span>
                   </span>
                 </button>
-                {selected === m.id && opened}
+                {open && (
+                  <div className="team-seq-burst-rows">
+                    {item.rows.map((row, index) =>
+                      message({ ...row, day: undefined }, item.rows[index - 1]),
+                    )}
+                  </div>
+                )}
               </div>
             );
           })}
         </div>
       </div>
     </section>
+  );
+}
+
+function Day({ day }: { day: string }) {
+  return (
+    <div className="team-seq-day">
+      <span>{day}</span>
+    </div>
   );
 }

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  bursts,
   exactTime,
   messageStatus,
   relativeTime,
@@ -104,4 +105,67 @@ test("a time range becomes the earliest time to show", () => {
   expect(sinceFor("24h", now)).toBe("2026-10-20T12:00:00.000Z");
   expect(sinceFor("7d", now)).toBe("2026-10-14T12:00:00.000Z");
   expect(sinceFor("unknown", now)).toBeNull();
+});
+
+function at(id: string, from: string, to: string, second: number) {
+  const time = new Date(Date.UTC(2026, 9, 21, 10, 0, second)).toISOString();
+  return message(id, from, to, time);
+}
+
+test("back-and-forth between one pair folds into a burst", () => {
+  const { rows } = sequenceLayout(
+    [
+      at("a1", "rex", "bronto", 0),
+      at("a2", "bronto", "rex", 2),
+      at("a3", "rex", "bronto", 4),
+      at("a4", "bronto", "rex", 6),
+      at("b1", "main", "rex", 8),
+      at("a5", "rex", "bronto", 10),
+    ].reverse(),
+    ["rex", "bronto"],
+  );
+  const items = bursts(rows);
+  expect(
+    items.map((i) =>
+      i.kind === "burst"
+        ? `burst:${i.rows.map((r) => r.message.id).join(",")}`
+        : i.row.message.id,
+    ),
+  ).toEqual(["burst:a1,a2,a3,a4", "b1", "a5"]);
+  const first = items[0]!;
+  expect(first.kind === "burst" && [first.id, first.from, first.to]).toEqual([
+    "a1",
+    1,
+    2,
+  ]);
+});
+
+test("a burst needs three messages, close in time, on one day", () => {
+  const two = sequenceLayout(
+    [at("a1", "rex", "bronto", 0), at("a2", "bronto", "rex", 2)],
+    ["rex", "bronto"],
+  ).rows;
+  expect(bursts(two).every((i) => i.kind === "row")).toBe(true);
+  const spread = sequenceLayout(
+    [
+      at("a1", "rex", "bronto", 0),
+      at("a2", "bronto", "rex", 2),
+      message("a3", "rex", "bronto", "2026-10-21T10:05:00Z"),
+    ],
+    ["rex", "bronto"],
+  ).rows;
+  expect(bursts(spread).every((i) => i.kind === "row")).toBe(true);
+});
+
+test("a burst shows its most urgent state", () => {
+  const rows = sequenceLayout(
+    [
+      { ...at("a1", "rex", "bronto", 0), state: "processing" as const },
+      { ...at("a2", "bronto", "rex", 2), state: "failed" as const },
+      at("a3", "rex", "bronto", 4),
+    ],
+    ["rex", "bronto"],
+  ).rows;
+  const [burst] = bursts(rows);
+  expect(burst?.kind === "burst" && burst.state).toBe("failed");
 });
