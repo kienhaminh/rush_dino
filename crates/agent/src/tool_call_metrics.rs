@@ -84,6 +84,11 @@ impl ToolFailure {
                     (ProviderErrorKind::Rejected, Some(401 | 403)) => "auth_failed",
                     (ProviderErrorKind::Rejected, Some(404)) => "not_found",
                     (ProviderErrorKind::Rejected, _) => "rejected",
+                    (
+                        ProviderErrorKind::AccountVerificationRequired
+                        | ProviderErrorKind::FreeTierRestricted,
+                        _,
+                    ) => "account_refused",
                     (ProviderErrorKind::Timeout, _) => "timeout",
                     (ProviderErrorKind::ConnectFailed, _) => "connect_failed",
                     (ProviderErrorKind::Unavailable | ProviderErrorKind::StreamError, _) => {

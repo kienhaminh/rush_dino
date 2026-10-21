@@ -13,6 +13,10 @@ pub enum ProviderErrorKind {
     /// An error event or dropped connection after the request was sent.
     StreamError,
     Timeout,
+    /// Vercel AI Gateway refuses accounts without a credit card on file.
+    AccountVerificationRequired,
+    /// OpenCode free models refuse requests from outside OpenCode.
+    FreeTierRestricted,
 }
 
 impl ProviderErrorKind {
@@ -24,6 +28,8 @@ impl ProviderErrorKind {
             Self::ConnectFailed => "connect_failed",
             Self::StreamError => "stream_error",
             Self::Timeout => "timeout",
+            Self::AccountVerificationRequired => "account_verification_required",
+            Self::FreeTierRestricted => "free_tier_restricted",
         }
     }
 
@@ -31,7 +37,12 @@ impl ProviderErrorKind {
     pub fn is_definite(self) -> bool {
         matches!(
             self,
-            Self::Rejected | Self::RateLimited | Self::Unavailable | Self::ConnectFailed
+            Self::Rejected
+                | Self::RateLimited
+                | Self::Unavailable
+                | Self::ConnectFailed
+                | Self::AccountVerificationRequired
+                | Self::FreeTierRestricted
         )
     }
 }
@@ -46,9 +57,13 @@ pub struct ProviderFailure {
 
 impl ProviderFailure {
     pub fn http(status: reqwest::StatusCode, body: &str) -> Self {
-        let kind = match status.as_u16() {
-            429 => ProviderErrorKind::RateLimited,
-            500..=599 => ProviderErrorKind::Unavailable,
+        let kind = match (status.as_u16(), refusal_type(body).as_deref()) {
+            (400..=499, Some("customer_verification_required")) => {
+                ProviderErrorKind::AccountVerificationRequired
+            }
+            (400..=499, Some("FreeTierError")) => ProviderErrorKind::FreeTierRestricted,
+            (429, _) => ProviderErrorKind::RateLimited,
+            (500..=599, _) => ProviderErrorKind::Unavailable,
             _ => ProviderErrorKind::Rejected,
         };
         Self {
@@ -106,6 +121,16 @@ impl ProviderFailure {
             message: message.into(),
         }
     }
+}
+
+fn refusal_type(body: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(body).ok()?;
+    value
+        .pointer("/error/type")
+        .or_else(|| value.pointer("/error/code"))
+        .or_else(|| value.get("name"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned)
 }
 
 /// Every distinct `source()` below the error, or its own text when it has none.

@@ -29,6 +29,8 @@ enum FakeProviderReply {
     Oversized,
     ThinkingOnly,
     Truncated,
+    VercelVerificationRequired,
+    OpenCodeFreeTier,
 }
 
 const ANTHROPIC_OK_STREAM: &str = "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":3}}}\n\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"OK\"}}\n\ndata: {\"type\":\"message_stop\"}\n\n";
@@ -75,6 +77,22 @@ async fn fake_chat_completion(
         FakeProviderReply::ThinkingOnly | FakeProviderReply::Truncated => {
             (StatusCode::NOT_IMPLEMENTED, "Anthropic fixture only").into_response()
         }
+        FakeProviderReply::VercelVerificationRequired => (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({"error":{
+                "type":"customer_verification_required",
+                "message":"private-upstream-error-marker AI Gateway requires a valid credit card on file"
+            }})),
+        )
+            .into_response(),
+        FakeProviderReply::OpenCodeFreeTier => (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({"type":"error","error":{
+                "type":"FreeTierError",
+                "message":"private-upstream-error-marker free models are only available in OpenCode"
+            }})),
+        )
+            .into_response(),
         FakeProviderReply::RemoteFailure => (
             StatusCode::UNAUTHORIZED,
             Json(serde_json::json!({"error":{"message":"private-upstream-error-marker"}})),
@@ -127,7 +145,10 @@ async fn fake_anthropic_message(
             ),
         )
             .into_response(),
-        FakeProviderReply::ToolCall | FakeProviderReply::Oversized => {
+        FakeProviderReply::ToolCall
+        | FakeProviderReply::Oversized
+        | FakeProviderReply::VercelVerificationRequired
+        | FakeProviderReply::OpenCodeFreeTier => {
             (StatusCode::NOT_IMPLEMENTED, "Chat Completions fixture only").into_response()
         }
         FakeProviderReply::RemoteFailure => (
@@ -546,6 +567,27 @@ async fn test_connection_makes_bounded_authenticated_inference_and_sanitizes_fai
     assert!(!remote_failure
         .to_string()
         .contains("fixture-api-key-edited"));
+
+    for (reply, expected) in [
+        (
+            FakeProviderReply::VercelVerificationRequired,
+            "Vercel AI Gateway needs a credit card on file before it serves requests. Add one in your Vercel dashboard, then test again.",
+        ),
+        (
+            FakeProviderReply::OpenCodeFreeTier,
+            "OpenCode free models only work inside OpenCode itself. Pick a paid OpenCode Zen model, then test again.",
+        ),
+    ] {
+        *fake.reply.lock().unwrap() = reply;
+        let (status, refused) =
+            post_empty_json(&app, "/api/providers/selected-profile/test-connection").await;
+        assert_eq!(status, StatusCode::OK, "{refused}");
+        assert_eq!(refused["ok"], false);
+        assert_eq!(refused["verification"], "failed");
+        assert_eq!(refused["message"], expected);
+        assert!(!refused.to_string().contains("private-upstream-error-marker"));
+        assert!(!refused.to_string().contains("fixture-api-key-edited"));
+    }
 
     *fake.reply.lock().unwrap() = FakeProviderReply::Malformed;
     let (status, malformed) =
