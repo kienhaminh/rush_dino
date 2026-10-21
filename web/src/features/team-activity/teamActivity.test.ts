@@ -1,12 +1,13 @@
 import { expect, test } from "bun:test";
-import { messageStatus, relativeTime, teamFlows } from "./teamActivity";
+import { messageStatus, relativeTime, sequenceLayout } from "./teamActivity";
 import type { TeamMessage } from "./api";
 
 function message(
   id: string,
   from: string,
   to: string,
-  state: TeamMessage["state"],
+  at: string,
+  reply: string | null = null,
 ): TeamMessage {
   return {
     id,
@@ -14,28 +15,49 @@ function message(
     to_agent: to,
     content: "",
     read: false,
-    created_at: "2026-10-21T10:00:00Z",
-    state,
-    reply_to_message_id: null,
+    created_at: at,
+    state: "processed",
+    reply_to_message_id: reply,
     failure_reason: null,
   };
 }
 
-test("flows count each sender → receiver pair, busiest first", () => {
-  const flows = teamFlows([
-    message("m1", "rex", "bronto", "processed"),
-    message("m2", "rex", "bronto", "failed"),
-    message("m3", "stego", "rex", "processing"),
-  ]);
-  expect(flows.map((f) => [f.from, f.to, f.count])).toEqual([
-    ["stego", "rex", 1],
-    ["rex", "bronto", 2],
-  ]);
-  expect(flows[1]?.failed).toBe(1);
-  expect(flows[1]?.latest).toBe("m1");
+// The feed arrives newest first.
+const feed = [
+  message("m3", "stego", "rex", "2026-10-21T10:05:00Z", "m2"),
+  message("m2", "rex", "stego", "2026-10-21T10:03:00Z"),
+  message("m1", "main", "rex", "2026-10-20T09:00:00Z"),
+];
+
+test("lanes: Dino first, then teammates in roster order, only those who talk", () => {
+  const { lanes } = sequenceLayout(feed, ["bronto", "rex", "stego"]);
+  expect(lanes).toEqual(["main", "rex", "stego"]);
 });
 
-test("the timeline and the map share one status palette", () => {
+test("a filtered agent keeps its lane even when it said nothing", () => {
+  const { lanes } = sequenceLayout(feed, ["bronto", "rex", "stego"], "bronto");
+  expect(lanes).toContain("bronto");
+});
+
+test("someone outside the roster gets a lane after the team", () => {
+  const { lanes } = sequenceLayout(
+    [message("m9", "operator", "rex", "2026-10-21T10:00:00Z")],
+    ["rex"],
+  );
+  expect(lanes).toEqual(["rex", "operator"]);
+});
+
+test("rows read oldest to newest, with lane indexes and a day break", () => {
+  const { rows } = sequenceLayout(feed, ["rex", "stego"]);
+  expect(rows.map((r) => [r.message.id, r.from, r.to, r.reply])).toEqual([
+    ["m1", 0, 1, false],
+    ["m2", 1, 2, false],
+    ["m3", 2, 1, true],
+  ]);
+  expect(rows.map((r) => !!r.day)).toEqual([true, true, false]);
+});
+
+test("the timeline and the lanes share one status palette", () => {
   expect(messageStatus.processing.badge).toBe("positive");
   expect(messageStatus.pending.badge).toBe("attention");
   expect(messageStatus.failed.badge).toBe("destructive");

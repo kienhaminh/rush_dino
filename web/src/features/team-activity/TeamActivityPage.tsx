@@ -16,15 +16,14 @@ import { QuietIcon } from "@/components/QuietIcon";
 import { AsyncContent, EmptyState } from "@/components/AsyncContent";
 import { agentsApi, agentKeys, type Agent } from "../agents/api";
 import { messageOf } from "../../lib/http";
-import { CornerDownRightIcon } from "lucide-react";
-import { teamActivityApi, type MessageState, type TeamMessage } from "./api";
+import { teamActivityApi, type MessageState } from "./api";
 import {
   fullTime,
   messageStatus,
   relativeTime,
-  teamFlows,
+  sequenceLayout,
 } from "./teamActivity";
-import { TeamNetwork } from "./TeamNetwork";
+import { TeamSequence } from "./TeamSequence";
 
 function Status({ state }: { state: MessageState }) {
   const status = messageStatus[state];
@@ -212,7 +211,11 @@ function ActivityFeed({
       : id === "operator"
         ? "You"
         : (agentMap.get(id)?.name ?? id);
-  const flows = useMemo(() => teamFlows(messages), [messages]);
+  const roster = useMemo(() => agents.map((a) => a.id), [agents]);
+  const { lanes, rows } = useMemo(
+    () => sequenceLayout(messages, roster, agent),
+    [messages, roster, agent],
+  );
   return (
     <>
       {feed.isError && feed.data && (
@@ -228,32 +231,6 @@ function ActivityFeed({
         error={!feed.data ? feed.error : null}
         retry={() => feed.refetch()}
       >
-        <TeamNetwork
-          agents={agents}
-          messages={messages}
-          flows={flows}
-          selectedAgent={agent}
-          selectAgent={setAgent}
-          selectExchange={setSelected}
-        />
-        <div className="team-section-heading">
-          <h2>Exchanges</h2>
-          <span>
-            {messages.length} loaded ·{" "}
-            {feed.isError ? "updates unavailable" : "live"}
-          </span>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="ml-auto"
-            aria-label="Refresh team activity"
-            title="Refresh"
-            disabled={feed.isFetching}
-            onClick={() => void feed.refetch()}
-          >
-            <QuietIcon name="refresh" />
-          </Button>
-        </div>
         {messages.length === 0 ? (
           <EmptyState
             title={
@@ -264,91 +241,86 @@ function ActivityFeed({
             description="Messages appear here when agents assign work, hand off tasks or reply to each other."
           />
         ) : (
-          <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-            <section aria-label="Agent messages" className="min-w-0">
-              <div className="team-exchanges">
-                {messages.map((m) => (
-                  <ExchangeRow
-                    key={m.id}
-                    message={m}
+          <>
+            <div className="team-section-heading">
+              <span>
+                {messages.length} messages ·{" "}
+                {feed.isError ? "updates unavailable" : "live"}
+              </span>
+              <span className="team-legend">
+                <span>
+                  <i className="team-key" /> Message
+                </span>
+                <span>
+                  <i className="team-key is-reply" /> Reply
+                </span>
+                <span>
+                  <i className="team-dot team-dot-live" /> Processing
+                </span>
+                <span>
+                  <i className="team-dot team-dot-queued" /> Queued
+                </span>
+                <span>
+                  <i className="team-dot team-dot-failed" /> Failed
+                </span>
+              </span>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="ml-auto"
+                aria-label="Refresh team activity"
+                title="Refresh"
+                disabled={feed.isFetching}
+                onClick={() => void feed.refetch()}
+              >
+                <QuietIcon name="refresh" />
+              </Button>
+            </div>
+            <div className="team-layout">
+              <TeamSequence
+                lanes={lanes}
+                rows={rows}
+                name={name}
+                known={new Set(roster)}
+                selectedAgent={agent}
+                selectAgent={setAgent}
+                selected={selected}
+                select={setSelected}
+                older={
+                  feed.hasNextPage
+                    ? {
+                        loading: feed.isFetchingNextPage,
+                        load: () => void feed.fetchNextPage(),
+                      }
+                    : undefined
+                }
+              />
+              <aside
+                aria-label="Exchange details"
+                ref={detailPanel}
+                tabIndex={-1}
+                className="team-detail"
+              >
+                {selected ? (
+                  <ExchangeDetails
+                    id={selected}
                     name={name}
-                    selected={selected === m.id}
-                    select={() => setSelected(m.id)}
+                    agents={agentMap}
+                    select={setSelected}
+                    close={() => setSelected(null)}
                   />
-                ))}
-              </div>
-              {feed.hasNextPage && (
-                <Button
-                  className="mt-3 w-full"
-                  variant="ghost"
-                  size="sm"
-                  disabled={feed.isFetching}
-                  onClick={() => void feed.fetchNextPage()}
-                >
-                  {feed.isFetchingNextPage ? "Loading…" : "Load older messages"}
-                </Button>
-              )}
-            </section>
-            <aside
-              aria-label="Exchange details"
-              ref={detailPanel}
-              tabIndex={-1}
-              className="team-detail lg:sticky lg:top-0"
-            >
-              {selected ? (
-                <ExchangeDetails
-                  id={selected}
-                  name={name}
-                  agents={agentMap}
-                  select={setSelected}
-                  close={() => setSelected(null)}
-                />
-              ) : (
-                <div className="team-detail-empty">
-                  <QuietIcon name="trace" size={18} />
-                  <p>Select an exchange to read it in full.</p>
-                </div>
-              )}
-            </aside>
-          </div>
+                ) : (
+                  <div className="team-detail-empty">
+                    <QuietIcon name="trace" size={18} />
+                    <p>Select an arrow to read the message and its replies.</p>
+                  </div>
+                )}
+              </aside>
+            </div>
+          </>
         )}
       </AsyncContent>
     </>
-  );
-}
-
-export function ExchangeRow({
-  message: m,
-  name,
-  selected,
-  select,
-}: {
-  message: TeamMessage;
-  name: (id: string) => string;
-  selected: boolean;
-  select: () => void;
-}) {
-  return (
-    <button aria-pressed={selected} onClick={select} className="team-exchange">
-      <span className="team-exchange-head">
-        <span className="team-exchange-parties">
-          {m.reply_to_message_id && (
-            <CornerDownRightIcon aria-label="Reply" className="size-3" />
-          )}
-          {name(m.from_agent)}
-          <span className="text-muted-foreground">→</span>
-          {name(m.to_agent)}
-        </span>
-        {m.state !== "processed" && <Status state={m.state} />}
-        <span className="team-exchange-time">
-          <When value={m.created_at} />
-        </span>
-      </span>
-      <span className="team-exchange-body">{m.content}</span>
-      {m.failure_reason && (
-        <span className="team-exchange-failure">{m.failure_reason}</span>
-      )}
-    </button>
   );
 }
 

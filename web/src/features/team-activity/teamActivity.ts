@@ -1,5 +1,4 @@
 import type { MessageState, TeamMessage } from "./api";
-import type { CommunicationFlow } from "./TeamNetwork";
 
 /** One palette for a message's state, shared by the timeline and the map. */
 export const messageStatus: Record<
@@ -16,29 +15,63 @@ export const messageStatus: Record<
   failed: { label: "Failed", badge: "destructive", dot: "team-dot-failed" },
 };
 
-/** Exchanges grouped by sender → receiver, the busiest pair first. */
-export function teamFlows(messages: TeamMessage[]): CommunicationFlow[] {
-  const pairs = new Map<string, CommunicationFlow>();
-  for (const m of messages) {
-    const key = JSON.stringify([m.from_agent, m.to_agent]);
-    const pair = pairs.get(key) ?? {
-      from: m.from_agent,
-      to: m.to_agent,
-      count: 0,
-      working: 0,
-      processing: 0,
-      failed: 0,
-      latest: m.id,
-    };
-    pair.count++;
-    if (m.state === "pending" || m.state === "processing") pair.working++;
-    if (m.state === "failed") pair.failed++;
-    if (m.state === "processing") pair.processing++;
-    pairs.set(key, pair);
-  }
-  return [...pairs.values()].sort(
-    (a, b) => b.working - a.working || b.count - a.count,
+export type SequenceRow = {
+  message: TeamMessage;
+  /** Lane indexes of the sender and the receiver. */
+  from: number;
+  to: number;
+  reply: boolean;
+  /** Set on the first message of each day. */
+  day?: string;
+};
+
+/**
+ * Lays the exchanges out as a sequence diagram: one lane per agent that
+ * talks (Dino first, then the roster order, then anyone else), and one row
+ * per message, oldest at the top.
+ */
+export function sequenceLayout(
+  messages: TeamMessage[],
+  roster: string[],
+  keep = "",
+): { lanes: string[]; rows: SequenceRow[] } {
+  const talking = new Set(messages.flatMap((m) => [m.from_agent, m.to_agent]));
+  if (keep) talking.add(keep);
+  const lanes = ["main", ...roster].filter(
+    (id, i, all) => talking.has(id) && all.indexOf(id) === i,
   );
+  for (const id of talking) if (!lanes.includes(id)) lanes.push(id);
+  const ordered = [...messages].sort(
+    (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
+  );
+  let lastDay = "";
+  const rows = ordered.map((message) => {
+    const date = new Date(message.created_at);
+    const day = Number.isNaN(date.getTime())
+      ? ""
+      : date.toLocaleDateString("en-US", {
+          weekday: "short",
+          month: "short",
+          day: "numeric",
+        });
+    const row: SequenceRow = {
+      message,
+      from: lanes.indexOf(message.from_agent),
+      to: lanes.indexOf(message.to_agent),
+      reply: !!message.reply_to_message_id,
+    };
+    if (day && day !== lastDay) row.day = day;
+    lastDay = day || lastDay;
+    return row;
+  });
+  return { lanes, rows };
+}
+
+export function clockTime(value: string) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? ""
+    : date.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 }
 
 /** "5m ago", "yesterday", or a short date once it is older than a week. */
