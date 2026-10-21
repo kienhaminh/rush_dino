@@ -18,7 +18,7 @@ import { agentsApi, agentKeys, type Agent } from "../agents/api";
 import { messageOf } from "../../lib/http";
 import { teamActivityApi, type MessageState } from "./api";
 import {
-  fullTime,
+  exactTime,
   messageStatus,
   relativeTime,
   sequenceLayout,
@@ -42,8 +42,8 @@ function Status({ state }: { state: MessageState }) {
 }
 function When({ value }: { value: string }) {
   return (
-    <time dateTime={value} title={fullTime(value)}>
-      {relativeTime(value)}
+    <time dateTime={value} title={relativeTime(value)}>
+      {exactTime(value)}
     </time>
   );
 }

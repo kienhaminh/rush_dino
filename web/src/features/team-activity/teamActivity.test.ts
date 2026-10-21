@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
-import { messageStatus, relativeTime, sequenceLayout } from "./teamActivity";
+import {
+  exactTime,
+  messageStatus,
+  relativeTime,
+  sequenceLayout,
+} from "./teamActivity";
 import type { TeamMessage } from "./api";
 
 function message(
@@ -75,4 +80,10 @@ test("times read relative to now", () => {
   expect(ago(4 * 86_400_000)).toBe("4d ago");
   expect(relativeTime("2026-09-01T10:00:00Z", now)).toMatch(/Sep/);
   expect(relativeTime("not a date", now)).toBe("not a date");
+});
+
+test("a message's exact time reads to the second", () => {
+  const at = new Date(2026, 9, 9, 14, 40, 23).toISOString();
+  expect(exactTime(at)).toBe("Fri, Oct 9 · 14:40:23");
+  expect(exactTime("not a date")).toBe("not a date");
 });
