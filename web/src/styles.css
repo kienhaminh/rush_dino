@@ -402,7 +402,7 @@
      divider between them. Peeking, it floats over the page. */
   .workspace-shell .workspace-sidebar[data-slot="sidebar-container"] {
     top: var(--header-height) !important;
-    height: calc(100svh - var(--header-height)) !important;
+    height: calc(100svh - var(--header-height) - 6px) !important;
     padding: 0;
   }
   .workspace-shell .workspace-sidebar [data-slot="sidebar-header"] {
@@ -412,8 +412,9 @@
     padding-top: 6px;
     border-top: 1px solid var(--border);
     border-right: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
     border-left: 1px solid var(--border);
-    border-radius: 12px 0 0 0;
+    border-radius: 12px 0 0 12px;
     background: color-mix(in srgb, var(--sidebar) 45%, var(--background));
   }
   .workspace-shell
@@ -422,10 +423,11 @@
     .workspace-card {
     border-left: 0;
     border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
   }
   .workspace-shell .workspace-sidebar[data-peek] {
     z-index: 30;
-    padding: 0 6px 6px 0;
+    padding: 0 6px 0 0;
   }
   .workspace-shell .workspace-sidebar[data-peek] [data-slot="sidebar-inner"] {
     border: 0;
@@ -454,7 +456,10 @@
     overflow: hidden;
     border-top: 1px solid var(--border);
     border-left: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
     border-top-left-radius: 12px;
+    border-bottom-left-radius: 12px;
+    margin-bottom: 6px;
     background: var(--background);
   }
   /* The brand sits on the header strip, above the sidebar card. */
