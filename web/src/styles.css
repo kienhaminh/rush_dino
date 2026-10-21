@@ -2277,3 +2277,73 @@
     border-left: 0;
   }
 }
+
+/* Model picker: a compact command menu, sized like the mock's `.mm`. */
+#model-picker [data-slot="command-input-wrapper"] {
+  padding: 2px 2px 4px;
+}
+#model-picker [data-slot="command-input-wrapper"] [data-slot="input-group"] {
+  height: 28px !important;
+}
+#model-picker [data-slot="command-input"] {
+  font-size: 12.5px;
+}
+#model-picker [data-slot="command-list"] {
+  max-height: 320px;
+}
+#model-picker [data-slot="command-group"] {
+  padding: 0;
+}
+#model-picker [cmdk-group-heading] {
+  padding: 6px 10px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-subtle);
+}
+#model-picker [data-slot="command-item"] {
+  height: 28px;
+  padding: 0 10px;
+  gap: 8px;
+  border-radius: 7px;
+  font-size: 12.5px;
+}
+#model-picker [data-slot="command-item"] svg {
+  width: 13px;
+  height: 13px;
+}
+#model-picker [data-slot="command-separator"] {
+  margin: 5px 4px;
+}
+#model-picker [data-slot="command-empty"] {
+  padding: 14px 10px;
+  font-size: 12.5px;
+  color: var(--text-subtle);
+}
+#model-picker .model-picker-hint {
+  min-width: 0;
+  color: var(--text-subtle);
+}
+#model-picker .model-picker-tag {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: 10.5px;
+  line-height: 16px;
+}
+#model-picker .model-picker-manage {
+  color: var(--muted-foreground);
+}
+#model-picker .model-picker-status {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--text-subtle);
+}
+#model-picker [role="status"].model-picker-status {
+  flex-direction: row;
+  align-items: center;
+}

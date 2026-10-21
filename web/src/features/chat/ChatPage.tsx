@@ -8,20 +8,9 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { useQuery } from "@tanstack/react-query";
 import { settingsApi, settingsKeys } from "../settings/api";
 import {
-  NativeSelect,
-  NativeSelectOption,
-} from "@/components/ui/native-select";
-import {
-  Field,
-  FieldGroup,
-  FieldLabel,
-  FieldDescription,
-} from "@/components/ui/field";
-import {
   Popover,
   PopoverContent,
   PopoverTrigger,
-  PopoverTitle,
 } from "@/components/ui/popover";
 import {
   InputGroup,
@@ -57,6 +46,7 @@ import { useTurnTrace } from "./useTurnTrace";
 import { QuestionForm } from "./QuestionForm";
 import { ChatInspector } from "./ChatInspector";
 import { maxSelectedSkills, SkillPicker } from "./SkillPicker";
+import { type ChatModelChoice, ModelPicker } from "./ModelPicker";
 import type { ChatSkill, Message } from "./api";
 
 const draftKey = "rushdino-web-draft-v2";
@@ -66,7 +56,6 @@ type ComposerDraft = {
   text: string;
   selectedSkills: string[];
 };
-type ChatModelChoice = { profileId: string; model: string | null };
 
 function readComposerDraft(): ComposerDraft {
   try {
@@ -291,6 +280,10 @@ export function ChatPage() {
   const changeModelPickerOpen = (open: boolean) => {
     setModelPickerOpen(open);
     if (open && !saveModelChoice.isPending) saveModelChoice.reset();
+  };
+  const manageProviders = () => {
+    changeModelPickerOpen(false);
+    navigate("/settings?section=providers");
   };
   const handleSendAgain = () => {
     const last = [...messages].reverse().find((m) => m.role === "user");
@@ -612,132 +605,50 @@ export function ChatPage() {
                       <PopoverContent
                         side="top"
                         align="end"
-                        className="w-80"
+                        className="w-72 gap-0 p-1"
                         id="model-picker"
+                        aria-label="Model for this chat"
                       >
-                        <PopoverTitle>Model for this chat</PopoverTitle>
                         {profiles.isPending ? (
-                          <p role="status">Loading provider profiles…</p>
+                          <p role="status" className="model-picker-status">
+                            <Spinner /> Loading provider profiles…
+                          </p>
                         ) : profiles.isError ? (
-                          <>
+                          <div className="model-picker-status">
                             <ErrorNotice error={profiles.error} />
                             <Button
                               variant="outline"
+                              size="sm"
                               onClick={() => void profiles.refetch()}
                             >
-                              Retry loading profiles
+                              Retry
                             </Button>
-                          </>
+                          </div>
                         ) : activeProfile ? (
-                          <FieldGroup>
-                            <Field>
-                              <FieldLabel htmlFor="chat-profile">
-                                Provider profile
-                              </FieldLabel>
-                              <NativeSelect
-                                id="chat-profile"
-                                disabled={
-                                  saveModelChoice.isPending ||
-                                  config.isPending ||
-                                  config.isError
-                                }
-                                className="w-full"
-                                value={activeProfile.id}
-                                onChange={(e) => {
-                                  selectModelChoice({
-                                    profileId: e.target.value,
-                                    model: null,
-                                  });
-                                }}
-                              >
-                                {profiles.data?.map((p) => (
-                                  <NativeSelectOption key={p.id} value={p.id}>
-                                    {p.name}
-                                  </NativeSelectOption>
-                                ))}
-                              </NativeSelect>
-                            </Field>
-                            <Field>
-                              <FieldLabel htmlFor="chat-model">
-                                Model
-                              </FieldLabel>
-                              <NativeSelect
-                                id="chat-model"
-                                className="w-full"
-                                disabled={
-                                  saveModelChoice.isPending ||
-                                  config.isPending ||
-                                  config.isError
-                                }
-                                value={activeModelName}
-                                onChange={(e) =>
-                                  selectModelChoice({
-                                    profileId: activeProfile.id,
-                                    model: e.target.value,
-                                  })
-                                }
-                              >
-                                {modelOptions.map((option) => (
-                                  <NativeSelectOption
-                                    key={option.id}
-                                    value={option.id}
-                                  >
-                                    {option.name || option.id}
-                                    {option.is_free ? " · Free" : ""}
-                                  </NativeSelectOption>
-                                ))}
-                              </NativeSelect>
-                              <FieldDescription>
-                                {models.isFetching
-                                  ? "Loading models…"
-                                  : saveModelChoice.isPending
-                                    ? "Saving to server…"
-                                    : model === null
-                                      ? `Using profile default: ${activeProfile.default_model || "not set"}`
-                                      : "Saved on the server."}
-                              </FieldDescription>
-                              {models.isError && (
-                                <>
-                                  <ErrorNotice error={models.error} />
-                                  <Button
-                                    variant="outline"
-                                    onClick={() => void models.refetch()}
-                                  >
-                                    Retry loading models
-                                  </Button>
-                                </>
-                              )}
-                            </Field>
-                            <Button
-                              variant="outline"
-                              disabled={
-                                model === null ||
-                                saveModelChoice.isPending ||
-                                config.isPending ||
-                                config.isError
-                              }
-                              onClick={() => {
-                                selectModelChoice({
-                                  profileId: activeProfile.id,
-                                  model: null,
-                                });
-                              }}
-                            >
-                              Use profile default
-                            </Button>
-                          </FieldGroup>
+                          <ModelPicker
+                            profiles={profiles.data ?? []}
+                            activeProfile={activeProfile}
+                            models={modelOptions}
+                            model={model === null ? null : activeModelName}
+                            loading={models.isFetching}
+                            error={models.isError ? models.error : undefined}
+                            onRetry={() => void models.refetch()}
+                            disabled={
+                              saveModelChoice.isPending ||
+                              config.isPending ||
+                              config.isError
+                            }
+                            onSelect={selectModelChoice}
+                            onManage={manageProviders}
+                          />
                         ) : (
-                          <p>No provider profiles are configured.</p>
+                          <div className="model-picker-status">
+                            <p>No provider profiles are configured.</p>
+                            <Button size="sm" onClick={manageProviders}>
+                              Connect a provider
+                            </Button>
+                          </div>
                         )}
-                        <Button
-                          variant="ghost"
-                          onClick={() => {
-                            changeModelPickerOpen(false);
-                            navigate("/settings?section=providers");
-                          }}
-                        >
-                          Manage providers…
-                        </Button>
                       </PopoverContent>
                     </Popover>
                     <InputGroupButton
