@@ -452,6 +452,16 @@
     border-bottom: 0;
     background: transparent;
   }
+  /* A short divider sets the page title apart from the sidebar side. */
+  .workspace-shell .quiet-header::before {
+    position: absolute;
+    top: calc(50% - 8px);
+    left: var(--header-divider-x, 0px);
+    width: 1px;
+    height: 16px;
+    background: var(--border);
+    content: "";
+  }
   .workspace-card {
     overflow: hidden;
     border-top: 1px solid var(--border);
@@ -478,6 +488,7 @@
     [data-slot="sidebar"][data-state="collapsed"]
     ~ [data-slot="sidebar-inset"]
     .quiet-header {
+    --header-divider-x: 111px;
     padding-left: 124px;
   }
 }
