@@ -4,6 +4,8 @@ import {
   messageStatus,
   relativeTime,
   sequenceLayout,
+  sinceFor,
+  timeRanges,
 } from "./teamActivity";
 import type { TeamMessage } from "./api";
 
@@ -86,4 +88,20 @@ test("a message's exact time reads to the second", () => {
   const at = new Date(2026, 9, 9, 14, 40, 23).toISOString();
   expect(exactTime(at)).toBe("Fri, Oct 9 · 14:40:23");
   expect(exactTime("not a date")).toBe("not a date");
+});
+
+test("a time range becomes the earliest time to show", () => {
+  const now = Date.parse("2026-10-21T12:00:00.000Z");
+  expect(timeRanges.map((r) => r.value)).toEqual([
+    "",
+    "1h",
+    "24h",
+    "7d",
+    "30d",
+  ]);
+  expect(sinceFor("", now)).toBeNull();
+  expect(sinceFor("1h", now)).toBe("2026-10-21T11:00:00.000Z");
+  expect(sinceFor("24h", now)).toBe("2026-10-20T12:00:00.000Z");
+  expect(sinceFor("7d", now)).toBe("2026-10-14T12:00:00.000Z");
+  expect(sinceFor("unknown", now)).toBeNull();
 });

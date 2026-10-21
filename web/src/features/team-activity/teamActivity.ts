@@ -113,3 +113,19 @@ export function exactTime(value: string) {
   });
   return `${day} · ${clock}`;
 }
+
+const hour = 3_600_000;
+/** How far back the feed reaches; "" shows all history. */
+export const timeRanges = [
+  { value: "", label: "Any time", span: 0 },
+  { value: "1h", label: "Last hour", span: hour },
+  { value: "24h", label: "Last 24 hours", span: 24 * hour },
+  { value: "7d", label: "Last 7 days", span: 7 * 24 * hour },
+  { value: "30d", label: "Last 30 days", span: 30 * 24 * hour },
+] as const;
+
+/** The earliest message time for a range, measured back from `now`. */
+export function sinceFor(range: string, now = Date.now()) {
+  const span = timeRanges.find((r) => r.value === range)?.span;
+  return span ? new Date(now - span).toISOString() : null;
+}

@@ -22,6 +22,8 @@ import {
   messageStatus,
   relativeTime,
   sequenceLayout,
+  sinceFor,
+  timeRanges,
 } from "./teamActivity";
 import { TeamSequence } from "./TeamSequence";
 
@@ -51,6 +53,7 @@ function When({ value }: { value: string }) {
 export function TeamActivityPage() {
   const [agent, setAgent] = useState("");
   const [state, setState] = useState("");
+  const [range, setRange] = useState("");
   const agents = useQuery({
     queryKey: agentKeys.all,
     queryFn: ({ signal }) => agentsApi.list(signal),
@@ -96,9 +99,10 @@ export function TeamActivityPage() {
         </p>
       )}
       <ActivityFeed
-        key={`${agent}:${state}`}
+        key={`${agent}:${state}:${range}`}
         agent={agent}
         state={state}
+        range={range}
         agents={agents.data?.items ?? []}
         setAgent={setAgent}
         filters={
@@ -118,6 +122,28 @@ export function TeamActivityPage() {
               <SelectContent align="end" alignItemWithTrigger={false}>
                 <SelectGroup>
                   {agentOptions.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+            <Select
+              items={timeRanges}
+              value={range}
+              onValueChange={(value) => setRange(value ?? "")}
+            >
+              <SelectTrigger
+                size="sm"
+                aria-label="Filter by time"
+                className="w-32 max-w-full text-xs"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="end" alignItemWithTrigger={false}>
+                <SelectGroup>
+                  {timeRanges.map((option) => (
                     <SelectItem key={option.value} value={option.value}>
                       {option.label}
                     </SelectItem>
@@ -157,12 +183,15 @@ export function TeamActivityPage() {
 function ActivityFeed({
   agent,
   state,
+  range,
   agents,
   setAgent,
   filters,
 }: {
   agent: string;
   state: string;
+  /** A `timeRanges` value; the window slides forward on each refresh. */
+  range: string;
   agents: Agent[];
   setAgent: (id: string) => void;
   /** The agent and status filters, at the end of the summary row. */
@@ -170,9 +199,9 @@ function ActivityFeed({
 }) {
   const [selected, setSelected] = useState<string | null>(null);
   const feed = useInfiniteQuery({
-    queryKey: ["team-activity", "list", agent, state],
+    queryKey: ["team-activity", "list", agent, state, range],
     queryFn: ({ pageParam, signal }) =>
-      teamActivityApi.list(agent, state, pageParam, signal),
+      teamActivityApi.list(agent, state, pageParam, sinceFor(range), signal),
     initialPageParam: null as string | null,
     getNextPageParam: (page) => page.nextCursor ?? undefined,
     refetchInterval: 5000,
@@ -261,7 +290,7 @@ function ActivityFeed({
         {messages.length === 0 ? (
           <EmptyState
             title={
-              agent || state
+              agent || state || range
                 ? "No matching exchanges"
                 : "No agent exchanges yet"
             }

@@ -17,6 +17,7 @@ pub(crate) struct TeamActivityQuery {
     before: Option<String>,
     agent: Option<String>,
     state: Option<String>,
+    since: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -58,6 +59,20 @@ fn parse_state(value: Option<&str>) -> Result<Option<AgentMessageState>> {
     }
 }
 
+/// Stored times are UTC RFC 3339 text, so `since` is normalized to compare as text.
+fn parse_since(value: Option<&str>) -> Result<Option<String>> {
+    value
+        .map(|value| {
+            chrono::DateTime::parse_from_rfc3339(value)
+                .map(|at| {
+                    at.with_timezone(&chrono::Utc)
+                        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+                })
+                .map_err(|_| invalid_query("since must be an RFC 3339 time"))
+        })
+        .transpose()
+}
+
 fn decode_cursor(value: &str) -> Result<TeamActivityCursor> {
     if value.is_empty() || value.len() > 1024 {
         return Err(invalid_query("before cursor is malformed"));
@@ -87,7 +102,7 @@ fn encode_cursor(message: &AgentMessage) -> String {
         .encode(serde_json::to_vec(&cursor).expect("team activity cursor is JSON serializable"))
 }
 
-/// GET /api/team-activity?limit=50&before=<cursor>&agent=<id>&state=<state>
+/// GET /api/team-activity?limit=50&before=<cursor>&agent=<id>&state=<state>&since=<rfc3339>
 pub(crate) async fn list_team_activity(
     State(state): State<AppState>,
     Query(query): Query<TeamActivityQuery>,
@@ -104,6 +119,7 @@ pub(crate) async fn list_team_activity(
         return Err(invalid_query("agent must not be empty"));
     }
     let state_filter = parse_state(query.state.as_deref())?;
+    let since = parse_since(query.since.as_deref())?;
     let cursor = query.before.as_deref().map(decode_cursor).transpose()?;
     let engine = state.engine()?;
     let mut items = engine
@@ -114,6 +130,7 @@ pub(crate) async fn list_team_activity(
                 .map(|cursor| (cursor.created_at.as_str(), cursor.id.as_str())),
             query.agent.as_deref(),
             state_filter,
+            since.as_deref(),
         )
         .await?;
 

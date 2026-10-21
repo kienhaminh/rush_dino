@@ -12,9 +12,10 @@ impl crate::engine::AgentEngine {
         before: Option<(&str, &str)>,
         agent: Option<&str>,
         state: Option<crate::agent_message_store::AgentMessageState>,
+        since: Option<&str>,
     ) -> Result<Vec<crate::agent_message_store::AgentMessage>> {
         self.message_store
-            .list_page(limit, before, agent, state)
+            .list_page(limit, before, agent, state, since)
             .await
     }
 

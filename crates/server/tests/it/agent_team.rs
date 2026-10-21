@@ -480,7 +480,27 @@ async fn team_activity_lists_pages_filters_and_reads_messages_without_mutating_t
     assert_eq!(bounded_detail["replies"][99]["id"], "many-reply-099");
     assert_eq!(bounded_detail["repliesTruncated"], true);
 
+    // `since` keeps messages at or after an instant, in any RFC 3339 offset.
+    let (_, recent) = send_json(
+        &app,
+        Method::GET,
+        "/api/team-activity?since=2026-01-01T07:00:02%2B07:00",
+        json!({}),
+    )
+    .await;
+    assert_eq!(
+        recent["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["reply-newer", "reply-older", "detail-parent"]
+    );
+    assert!(recent["nextCursor"].is_null());
+
     for uri in [
+        "/api/team-activity?since=yesterday",
         "/api/team-activity?limit=0",
         "/api/team-activity?limit=101",
         "/api/team-activity?state=unknown",

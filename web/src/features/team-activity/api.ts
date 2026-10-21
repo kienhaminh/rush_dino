@@ -17,12 +17,14 @@ export const teamActivityApi = {
     agent: string,
     state: string,
     before: string | null,
+    since: string | null,
     signal?: AbortSignal,
   ) => {
     const query = new URLSearchParams({ limit: "50" });
     if (agent) query.set("agent", agent);
     if (state) query.set("state", state);
     if (before) query.set("before", before);
+    if (since) query.set("since", since);
     return request<{ items: TeamMessage[]; nextCursor: string | null }>(
       `/api/team-activity?${query}`,
       { signal },
