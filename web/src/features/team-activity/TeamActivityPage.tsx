@@ -16,33 +16,37 @@ import { QuietIcon } from "@/components/QuietIcon";
 import { AsyncContent, EmptyState } from "@/components/AsyncContent";
 import { agentsApi, agentKeys, type Agent } from "../agents/api";
 import { messageOf } from "../../lib/http";
-import { teamActivityApi, type MessageState } from "./api";
-import { TeamNetwork, type CommunicationFlow } from "./TeamNetwork";
+import { CornerDownRightIcon } from "lucide-react";
+import { teamActivityApi, type MessageState, type TeamMessage } from "./api";
+import {
+  fullTime,
+  messageStatus,
+  relativeTime,
+  teamFlows,
+} from "./teamActivity";
+import { TeamNetwork } from "./TeamNetwork";
 
-const states: Record<MessageState, string> = {
-  pending: "Queued",
-  processing: "Processing",
-  processed: "Processed",
-  failed: "Failed",
-};
 function Status({ state }: { state: MessageState }) {
+  const status = messageStatus[state];
   return (
     <Badge
-      variant={
-        state === "failed"
-          ? "destructive"
-          : state === "processing"
-            ? "default"
-            : "secondary"
+      variant={status.badge}
+      title={
+        state === "processed"
+          ? "The receiving agent finished handling this message."
+          : undefined
       }
     >
-      {states[state]}
+      {status.label}
     </Badge>
   );
 }
-function timestamp(value: string) {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+function When({ value }: { value: string }) {
+  return (
+    <time dateTime={value} title={fullTime(value)}>
+      {relativeTime(value)}
+    </time>
+  );
 }
 
 export function TeamActivityPage() {
@@ -66,7 +70,10 @@ export function TeamActivityPage() {
   ];
   const statusOptions = [
     { value: "", label: "All statuses" },
-    ...Object.entries(states).map(([value, label]) => ({ value, label })),
+    ...Object.entries(messageStatus).map(([value, { label }]) => ({
+      value,
+      label,
+    })),
   ];
   return (
     <ScrollArea
@@ -77,12 +84,10 @@ export function TeamActivityPage() {
         role: "region",
       }}
     >
-      <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
+      <div className="page-heading">
         <div>
-          <h1 className="text-xl font-semibold">Team Activity</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Follow messages, handoffs and replies between your agents.
-          </p>
+          <h1>Team Activity</h1>
+          <p>Follow messages, handoffs and replies between your agents.</p>
         </div>
         <div className="flex flex-wrap gap-2">
           <Select
@@ -91,8 +96,9 @@ export function TeamActivityPage() {
             onValueChange={(value) => setAgent(value ?? "")}
           >
             <SelectTrigger
+              size="sm"
               aria-label="Filter by agent"
-              className="w-40 max-w-full"
+              className="w-36 max-w-full text-xs"
             >
               <SelectValue />
             </SelectTrigger>
@@ -112,8 +118,9 @@ export function TeamActivityPage() {
             onValueChange={(value) => setState(value ?? "")}
           >
             <SelectTrigger
+              size="sm"
               aria-label="Filter by message status"
-              className="w-36 max-w-full"
+              className="w-32 max-w-full text-xs"
             >
               <SelectValue />
             </SelectTrigger>
@@ -205,50 +212,9 @@ function ActivityFeed({
       : id === "operator"
         ? "You"
         : (agentMap.get(id)?.name ?? id);
-  const flows = useMemo(() => {
-    const pairs = new Map<string, CommunicationFlow>();
-    for (const m of messages) {
-      const key = JSON.stringify([m.from_agent, m.to_agent]);
-      const pair = pairs.get(key) ?? {
-        from: m.from_agent,
-        to: m.to_agent,
-        count: 0,
-        working: 0,
-        processing: 0,
-        failed: 0,
-        latest: m.id,
-      };
-      pair.count++;
-      if (m.state === "pending" || m.state === "processing") pair.working++;
-      if (m.state === "failed") pair.failed++;
-      if (m.state === "processing") pair.processing++;
-      pairs.set(key, pair);
-    }
-    return [...pairs.values()].sort(
-      (a, b) => b.working - a.working || b.count - a.count,
-    );
-  }, [messages]);
+  const flows = useMemo(() => teamFlows(messages), [messages]);
   return (
     <>
-      <div className="mb-4 flex items-center justify-between gap-2 text-xs text-muted-foreground">
-        <span>
-          {messages.length} loaded exchanges ·{" "}
-          {feed.isError
-            ? "Updates unavailable"
-            : feed.data
-              ? "Updates every 5s"
-              : "Loading…"}
-        </span>
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-label="Refresh team activity"
-          disabled={feed.isFetching}
-          onClick={() => void feed.refetch()}
-        >
-          <QuietIcon name="refresh" /> Refresh
-        </Button>
-      </div>
       {feed.isError && feed.data && (
         <div role="alert" className="mb-4 rounded-lg border p-3 text-sm">
           Showing saved results. {messageOf(feed.error)}{" "}
@@ -270,6 +236,24 @@ function ActivityFeed({
           selectAgent={setAgent}
           selectExchange={setSelected}
         />
+        <div className="team-section-heading">
+          <h2>Exchanges</h2>
+          <span>
+            {messages.length} loaded ·{" "}
+            {feed.isError ? "updates unavailable" : "live"}
+          </span>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="ml-auto"
+            aria-label="Refresh team activity"
+            title="Refresh"
+            disabled={feed.isFetching}
+            onClick={() => void feed.refetch()}
+          >
+            <QuietIcon name="refresh" />
+          </Button>
+        </div>
         {messages.length === 0 ? (
           <EmptyState
             title={
@@ -280,94 +264,91 @@ function ActivityFeed({
             description="Messages appear here when agents assign work, hand off tasks or reply to each other."
           />
         ) : (
-          <>
-            <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-              <section aria-label="Agent messages" className="min-w-0">
-                <h2 className="mb-2 text-sm font-medium">
-                  Exchange timeline{" "}
-                  <span className="font-normal text-muted-foreground">
-                    · newest first
-                  </span>
-                </h2>
-                <div className="flex flex-col gap-2">
-                  {messages.map((m) => (
-                    <button
-                      key={m.id}
-                      aria-pressed={selected === m.id}
-                      onClick={() => setSelected(m.id)}
-                      className={`min-w-0 rounded-lg border p-4 text-left transition-colors hover:bg-muted/50 focus-visible:outline-ring ${selected === m.id ? "border-primary bg-primary/5" : "bg-card"}`}
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="min-w-0 break-words text-sm font-medium">
-                          {name(m.from_agent)}{" "}
-                          <span className="text-muted-foreground">→</span>{" "}
-                          {name(m.to_agent)}
-                        </span>
-                        <Status state={m.state} />
-                      </div>
-                      <p className="mt-2 line-clamp-3 whitespace-pre-wrap break-words text-sm">
-                        {m.content}
-                      </p>
-                      <div className="mt-3 flex flex-wrap gap-2 text-xs text-muted-foreground">
-                        <time dateTime={m.created_at}>
-                          {timestamp(m.created_at)}
-                        </time>
-                        {m.reply_to_message_id && <span>↳ Reply</span>}
-                      </div>
-                      {m.failure_reason && (
-                        <p className="mt-2 line-clamp-2 break-words text-xs text-destructive">
-                          {m.failure_reason}
-                        </p>
-                      )}
-                    </button>
-                  ))}
-                </div>
-                {feed.hasNextPage && (
-                  <Button
-                    className="mt-3 w-full"
-                    variant="outline"
-                    disabled={feed.isFetching}
-                    onClick={() => void feed.fetchNextPage()}
-                  >
-                    {feed.isFetchingNextPage
-                      ? "Loading…"
-                      : "Load older messages"}
-                  </Button>
-                )}
-              </section>
-              <aside
-                aria-label="Exchange details"
-                ref={detailPanel}
-                tabIndex={-1}
-                className="min-w-0 rounded-lg border bg-card p-4 lg:sticky lg:top-0"
-              >
-                {selected ? (
-                  <ExchangeDetails
-                    id={selected}
+          <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+            <section aria-label="Agent messages" className="min-w-0">
+              <div className="team-exchanges">
+                {messages.map((m) => (
+                  <ExchangeRow
+                    key={m.id}
+                    message={m}
                     name={name}
-                    agents={agentMap}
-                    select={setSelected}
-                    close={() => setSelected(null)}
+                    selected={selected === m.id}
+                    select={() => setSelected(m.id)}
                   />
-                ) : (
-                  <div className="py-12 text-center">
-                    <QuietIcon
-                      name="trace"
-                      className="mx-auto mb-3 text-muted-foreground"
-                      size={24}
-                    />
-                    <h2 className="text-sm font-medium">Select an exchange</h2>
-                    <p className="mt-2 text-sm text-muted-foreground">
-                      Read its full message, processing status and replies.
-                    </p>
-                  </div>
-                )}
-              </aside>
-            </div>
-          </>
+                ))}
+              </div>
+              {feed.hasNextPage && (
+                <Button
+                  className="mt-3 w-full"
+                  variant="ghost"
+                  size="sm"
+                  disabled={feed.isFetching}
+                  onClick={() => void feed.fetchNextPage()}
+                >
+                  {feed.isFetchingNextPage ? "Loading…" : "Load older messages"}
+                </Button>
+              )}
+            </section>
+            <aside
+              aria-label="Exchange details"
+              ref={detailPanel}
+              tabIndex={-1}
+              className="team-detail lg:sticky lg:top-0"
+            >
+              {selected ? (
+                <ExchangeDetails
+                  id={selected}
+                  name={name}
+                  agents={agentMap}
+                  select={setSelected}
+                  close={() => setSelected(null)}
+                />
+              ) : (
+                <div className="team-detail-empty">
+                  <QuietIcon name="trace" size={18} />
+                  <p>Select an exchange to read it in full.</p>
+                </div>
+              )}
+            </aside>
+          </div>
         )}
       </AsyncContent>
     </>
+  );
+}
+
+export function ExchangeRow({
+  message: m,
+  name,
+  selected,
+  select,
+}: {
+  message: TeamMessage;
+  name: (id: string) => string;
+  selected: boolean;
+  select: () => void;
+}) {
+  return (
+    <button aria-pressed={selected} onClick={select} className="team-exchange">
+      <span className="team-exchange-head">
+        <span className="team-exchange-parties">
+          {m.reply_to_message_id && (
+            <CornerDownRightIcon aria-label="Reply" className="size-3" />
+          )}
+          {name(m.from_agent)}
+          <span className="text-muted-foreground">→</span>
+          {name(m.to_agent)}
+        </span>
+        {m.state !== "processed" && <Status state={m.state} />}
+        <span className="team-exchange-time">
+          <When value={m.created_at} />
+        </span>
+      </span>
+      <span className="team-exchange-body">{m.content}</span>
+      {m.failure_reason && (
+        <span className="team-exchange-failure">{m.failure_reason}</span>
+      )}
+    </button>
   );
 }
 
@@ -409,29 +390,6 @@ function ExchangeDetails({
     );
   return (
     <>
-      <div className="mb-4 flex items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold">Exchange details</h2>
-        <Button
-          aria-label="Close exchange details"
-          variant="ghost"
-          size="icon-sm"
-          onClick={close}
-        >
-          <QuietIcon name="close" />
-        </Button>
-      </div>
-      {detail.isError && message && (
-        <p role="alert" className="mb-3 text-xs text-destructive">
-          Updates unavailable.{" "}
-          <Button
-            size="xs"
-            variant="ghost"
-            onClick={() => void detail.refetch()}
-          >
-            Retry
-          </Button>
-        </p>
-      )}
       <AsyncContent
         pending={detail.isPending}
         error={!message ? detail.error : null}
@@ -439,74 +397,86 @@ function ExchangeDetails({
       >
         {message && (
           <>
-            <div className="flex flex-wrap items-center gap-2 text-sm">
-              {party(message.from_agent)}
-              <span className="text-muted-foreground">→</span>
-              {party(message.to_agent)}
+            <div className="team-detail-head">
+              <h2>
+                {party(message.from_agent)}
+                <span className="text-muted-foreground">→</span>
+                {party(message.to_agent)}
+              </h2>
               <Status state={message.state} />
-            </div>
-            <p className="mt-2 text-xs text-muted-foreground">
-              <time dateTime={message.created_at}>
-                {timestamp(message.created_at)}
-              </time>
-            </p>
-            {message.reply_to_message_id && (
               <Button
-                className="mt-3"
-                variant="outline"
-                size="sm"
-                onClick={() => select(message.reply_to_message_id!)}
+                aria-label="Close exchange details"
+                variant="ghost"
+                size="icon-sm"
+                className="ml-auto"
+                onClick={close}
               >
-                View original message
+                <QuietIcon name="close" />
               </Button>
-            )}
-            <p className="my-4 whitespace-pre-wrap break-words text-sm">
-              {message.content}
+            </div>
+            <p className="team-detail-meta">
+              <When value={message.created_at} />
+              {message.reply_to_message_id && (
+                <>
+                  {" · "}
+                  <button
+                    className="team-detail-link"
+                    onClick={() => select(message.reply_to_message_id!)}
+                  >
+                    Reply to an earlier message
+                  </button>
+                </>
+              )}
+              {detail.isError && (
+                <>
+                  {" · "}
+                  <span role="alert">Updates unavailable</span>{" "}
+                  <button
+                    className="team-detail-link"
+                    onClick={() => void detail.refetch()}
+                  >
+                    Retry
+                  </button>
+                </>
+              )}
             </p>
+            <p className="team-detail-body">{message.content}</p>
             {message.failure_reason && (
-              <div
-                role="alert"
-                className="mb-4 rounded-lg bg-destructive/10 p-3 text-sm text-destructive"
-              >
+              <div role="alert" className="team-detail-failure">
                 {message.failure_reason}
               </div>
             )}
-            <p className="mb-4 text-xs text-muted-foreground">
-              Processed means the receiving agent finished handling this
-              message.
-            </p>
-            <h3 className="border-t pt-4 text-sm font-medium">Replies</h3>
-            {!detail.data?.replies.length && (
-              <p className="mt-2 text-sm text-muted-foreground">
-                No replies yet.
-              </p>
-            )}
-            <div className="mt-3 flex flex-col gap-3">
-              {detail.data?.replies.map((reply) => (
-                <div key={reply.id} className="rounded-lg bg-muted/50 p-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-                    <span>
-                      {name(reply.from_agent)} → {name(reply.to_agent)}
-                    </span>
-                    <Status state={reply.state} />
-                  </div>
-                  <p className="mt-2 whitespace-pre-wrap break-words text-sm">
-                    {reply.content}
-                  </p>
-                  <p className="mt-2 text-xs text-muted-foreground">
-                    {timestamp(reply.created_at)}
-                  </p>
-                  <Button
-                    variant="ghost"
-                    size="xs"
-                    className="mt-2"
+            <h3 className="team-detail-replies-title">
+              Replies
+              <span>{detail.data?.replies.length ?? 0}</span>
+            </h3>
+            {!detail.data?.replies.length ? (
+              <p className="text-xs text-muted-foreground">No replies yet.</p>
+            ) : (
+              <div className="team-replies">
+                {detail.data.replies.map((reply) => (
+                  <button
+                    key={reply.id}
+                    className="team-reply"
+                    aria-label={`Open reply from ${name(reply.from_agent)}`}
                     onClick={() => select(reply.id)}
                   >
-                    Open exchange
-                  </Button>
-                </div>
-              ))}
-            </div>
+                    <span className="team-exchange-head">
+                      <span className="team-exchange-parties">
+                        {name(reply.from_agent)}
+                      </span>
+                      {reply.state !== "processed" && (
+                        <Status state={reply.state} />
+                      )}
+                      <span className="team-exchange-time">
+                        <When value={reply.created_at} />
+                      </span>
+                    </span>
+                    <span className="team-reply-body">{reply.content}</span>
+                  </button>
+                ))}
+              </div>
+            )}
             {detail.data?.repliesTruncated && (
               <p className="mt-3 text-xs text-muted-foreground">
                 Showing the first 100 direct replies. Additional replies remain

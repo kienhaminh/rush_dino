@@ -52,8 +52,9 @@ export function TeamNetwork({
       ((i - 1) * Math.PI * 2) / Math.max(participants.length - 1, 1);
     return {
       ...p,
-      x: i ? 450 + Math.sin(angle) * 300 : 450,
-      y: i ? 230 - Math.cos(angle) * 165 : 230,
+      // Dino sits at the centre; everyone else rings around it.
+      x: p.id === "main" ? 450 : 450 + Math.sin(angle) * 310,
+      y: p.id === "main" ? 230 : 230 - Math.cos(angle) * 160,
     };
   });
   const points = new Map(nodes.map((n) => [n.id, n]));
@@ -61,14 +62,8 @@ export function TeamNetwork({
   const queued = messages.filter((m) => m.state === "pending").length;
   return (
     <section className="team-network" aria-label="Team communication map">
-      <div className="team-network-heading">
-        <div>
-          <h2 className="text-sm font-semibold">The team, connected</h2>
-          <p className="mt-1 text-xs text-muted-foreground">
-            Select a teammate to follow their exchanges.
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
+      <div className="team-network-canvas">
+        <div className="team-network-legend">
           <span>
             <i className="team-dot team-dot-live" />
             {working} processing
@@ -78,8 +73,6 @@ export function TeamNetwork({
             {queued} queued
           </span>
         </div>
-      </div>
-      <div className="team-network-canvas">
         <svg
           className="team-network-lines"
           viewBox="0 0 900 460"
@@ -111,9 +104,9 @@ export function TeamNetwork({
               dy = b.y - a.y,
               distance = Math.hypot(dx, dy);
             const x1 = a.x + (dx / distance) * 78,
-              y1 = a.y + (dy / distance) * 52;
+              y1 = a.y + (dy / distance) * 44;
             const x2 = b.x - (dx / distance) * 78,
-              y2 = b.y - (dy / distance) * 52;
+              y2 = b.y - (dy / distance) * 44;
             const d = `M${x1},${y1} Q${(x1 + x2) / 2 - dy * 0.08},${(y1 + y2) / 2 + dx * 0.08} ${x2},${y2}`;
             return (
               <g
@@ -144,14 +137,15 @@ export function TeamNetwork({
                 selectAgent(selectedAgent === node.id ? "" : node.id)
               }
               aria-pressed={selectedAgent === node.id}
+              title={`${node.name} · ${node.role}`}
             >
               <span className="team-network-avatar">
                 {node.id === "main" ? (
-                  <LottieAvatar data={mascotAnimation} size={40} />
+                  <LottieAvatar data={mascotAnimation} size={28} />
                 ) : agents.some((a) => a.id === node.id) ? (
-                  <AgentAvatar id={node.id} size={40} />
+                  <AgentAvatar id={node.id} size={28} />
                 ) : (
-                  <span className="text-lg">
+                  <span className="text-xs">
                     {node.id === "operator" ? "You" : "?"}
                   </span>
                 )}
@@ -160,13 +154,10 @@ export function TeamNetwork({
                 />
               </span>
               <span className="min-w-0 text-left">
-                <strong className="block truncate text-sm font-semibold">
+                <strong className="block truncate text-[12.5px] font-medium">
                   {node.name}
                 </strong>
                 <span className="block truncate text-[11px] text-muted-foreground">
-                  {node.role}
-                </span>
-                <span className="mt-1 block text-[10px] text-muted-foreground">
                   {active
                     ? "Processing"
                     : pending
@@ -175,22 +166,12 @@ export function TeamNetwork({
                         ? "Failed"
                         : relevant.length
                           ? `${relevant.length} ${relevant.length === 1 ? "exchange" : "exchanges"}`
-                          : "No exchanges"}
+                          : node.role}
                 </span>
               </span>
             </button>
           );
         })}
-      </div>
-      <div className="team-network-footer">
-        <span className="text-xs text-muted-foreground">
-          {messages.length
-            ? "Connections reflect loaded inbox exchanges. Arrows show who sent the message."
-            : "No exchanges yet. The team is ready for its next handoff."}
-        </span>
-        <span className="text-[11px] text-muted-foreground">
-          Inbox activity · live
-        </span>
       </div>
       {flows.length > 0 && (
         <div className="team-flow-strip" aria-label="Directed exchanges">
