@@ -397,19 +397,26 @@
       left 200ms ease-in,
       visibility 0s 200ms;
   }
-  /* Peeking floats below the header strip, so the brand stays visible. */
-  .workspace-shell .workspace-sidebar[data-peek] {
-    z-index: 30;
+  /* The sidebar is a floating card below the header strip, pinned or
+     peeking, so the brand stays visible above it. */
+  .workspace-shell .workspace-sidebar[data-slot="sidebar-container"] {
     top: var(--header-height) !important;
     height: calc(100svh - var(--header-height)) !important;
     padding: 0 6px 6px 0;
   }
-  .workspace-shell .workspace-sidebar[data-peek] [data-slot="sidebar-header"] {
+  .workspace-shell .workspace-sidebar [data-slot="sidebar-header"] {
     display: none;
   }
-  .workspace-shell .workspace-sidebar[data-peek] [data-slot="sidebar-inner"] {
-    background: var(--background);
+  .workspace-shell .workspace-sidebar [data-slot="sidebar-inner"] {
+    padding-top: 6px;
     border-radius: 12px;
+    background: var(--background);
+    box-shadow: 0 0 0 1px var(--border);
+  }
+  .workspace-shell .workspace-sidebar[data-peek] {
+    z-index: 30;
+  }
+  .workspace-shell .workspace-sidebar[data-peek] [data-slot="sidebar-inner"] {
     box-shadow:
       0 0 0 1px var(--border),
       0 12px 32px rgba(15, 16, 20, 0.14);
@@ -436,11 +443,7 @@
     border-top-left-radius: 12px;
     background: var(--background);
   }
-  /* The fixed brand covers the sidebar header, which keeps its room. */
-  .workspace-shell .workspace-sidebar [data-slot="sidebar-header"] {
-    height: var(--header-height);
-    visibility: hidden;
-  }
+  /* The brand sits on the header strip, above the sidebar card. */
   .workspace-brand {
     position: fixed;
     z-index: 35;
