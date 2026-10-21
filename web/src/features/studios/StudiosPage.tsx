@@ -9,7 +9,6 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { PageHeading } from "@/components/PageHeading";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { AsyncContent, EmptyState } from "../../components/AsyncContent";
@@ -62,11 +61,14 @@ export function StudiosPage() {
         role: "region",
       }}
     >
-      <PageHeading
-        title="Studios"
-        subtitle="Apps Dino builds for your work, running in a sandbox."
-      >
+      <div className="collection-toolbar">
+        <span aria-live="polite" className="text-xs text-muted-foreground">
+          {query.data
+            ? `${studios.length} ${studios.length === 1 ? "studio" : "studios"}`
+            : ""}
+        </span>
         <Button
+          className="ml-auto"
           aria-label="Refresh studios"
           disabled={query.isFetching}
           onClick={() =>
@@ -87,7 +89,7 @@ export function StudiosPage() {
             }
           />
         </Button>
-      </PageHeading>
+      </div>
       <AsyncContent
         pending={query.isPending}
         error={query.error}

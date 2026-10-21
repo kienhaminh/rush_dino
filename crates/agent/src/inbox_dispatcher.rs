@@ -404,8 +404,11 @@ impl InboxDispatcher {
              Message ID: {}\n\
              Received At: {}\n\n\
              Message:\n{}\n\n\
-             Reply directly to the sender. Be concise unless the message asks for detail.",
-            message.from_agent, message.id, message.created_at, message.content
+             Your final answer is delivered to {} as your reply automatically. \
+             Do not use agent_inbox to send them thanks, an acknowledgement or a status update; \
+             message an agent only with a deliverable, a blocking question or new work. \
+             Be concise unless the message asks for detail.",
+            message.from_agent, message.id, message.created_at, message.content, message.from_agent
         );
         messages.push(Message::new(
             Uuid::new_v4().to_string(),

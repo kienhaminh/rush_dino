@@ -14,8 +14,9 @@ import {
   RotateCwIcon,
   SearchIcon,
 } from "lucide-react";
+import { BoardListSwitch, type BoardListView } from "../../app/BoardListSwitch";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Empty,
   EmptyContent,
@@ -46,7 +47,7 @@ import { isActiveTask, reasonText, stateLabel } from "../tasks/taskState";
 import "./inbox.css";
 
 type LaneKey = "needs" | "running" | "done";
-type View = "board" | "list";
+type View = BoardListView;
 type Action = "start" | "cancel" | "resume";
 type Status = "waiting" | "draft" | "running" | "done" | "cancelled";
 
@@ -264,39 +265,7 @@ export function AgentInboxPage() {
   return (
     <section className="inbox-page" aria-label="Agent inbox">
       <div className="aic" data-view={view}>
-        <div className="aic__bar">
-          <span className="aic__heading">
-            <Link className="aic__crumb" to="/agents">
-              Agents
-            </Link>
-            <span className="aic__slash" aria-hidden="true">
-              /
-            </span>
-            <h1>Agent inbox</h1>
-          </span>
-          <div className="aic__views" role="radiogroup" aria-label="Layout">
-            <button
-              type="button"
-              role="radio"
-              aria-checked={view === "board"}
-              className="aic__view"
-              onClick={() => chooseView("board")}
-            >
-              <BoardIcon />
-              Board
-            </button>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={view === "list"}
-              className="aic__view"
-              onClick={() => chooseView("list")}
-            >
-              <ListIcon />
-              List
-            </button>
-          </div>
-        </div>
+        <BoardListSwitch value={view} onChange={chooseView} />
         <div className="aic__tools">
           <InputGroup className="aic__search">
             <InputGroupAddon>
@@ -572,48 +541,32 @@ function InboxCard({
             <div className="aic__actions">
               {task.state === "draft" ? (
                 <>
-                  <button
-                    type="button"
-                    className="aic__btn"
-                    disabled={busy}
-                    onClick={onEdit}
-                  >
+                  <Button variant="outline" disabled={busy} onClick={onEdit}>
                     Edit draft
-                  </button>
-                  <button
-                    type="button"
-                    className="aic__btn aic__btn--primary"
-                    disabled={busy}
-                    onClick={() => onCommand("start")}
-                  >
+                  </Button>
+                  <Button disabled={busy} onClick={() => onCommand("start")}>
                     {pendingAction === "start" ? "Starting…" : "Start"}
-                  </button>
+                  </Button>
                 </>
               ) : null}
               {["planning", "running", "needs_attention"].includes(
                 task.state,
               ) ? (
-                <button
-                  type="button"
-                  className="aic__btn"
+                <Button
+                  variant="outline"
                   disabled={busy}
                   onClick={() => onCommand("cancel")}
                 >
                   {pendingAction === "cancel" ? "Cancelling…" : "Cancel"}
-                </button>
+                </Button>
               ) : null}
               {task.state === "needs_attention" ? (
-                <button
-                  type="button"
-                  className="aic__btn aic__btn--primary"
-                  disabled={busy}
-                  onClick={() => onCommand("resume")}
-                >
+                <Button disabled={busy} onClick={() => onCommand("resume")}>
                   {pendingAction === "resume" ? "Resuming…" : "Resume"}
-                </button>
+                </Button>
               ) : null}
               <Link
-                className="aic__btn"
+                className={buttonVariants({ variant: "outline" })}
                 to={`/tasks/${encodeURIComponent(task.id)}`}
               >
                 Open
@@ -649,13 +602,13 @@ function CardSteps({ task, now }: { task: TaskSummary; now: number }) {
     return (
       <p className="aic__note">
         Unable to load steps.{" "}
-        <button
-          type="button"
-          className="aic__link"
+        <Button
+          variant="link"
+          className="h-auto p-0"
           onClick={() => void detail.refetch()}
         >
           Retry
-        </button>
+        </Button>
       </p>
     );
   const phases = [...detail.data.phases]
@@ -696,23 +649,6 @@ const line = {
   strokeLinecap: "round",
   strokeLinejoin: "round",
 } as const;
-
-function BoardIcon() {
-  return (
-    <svg width="13" height="13" viewBox="0 0 14 14" aria-hidden="true">
-      <rect x="1.8" y="2.2" width="3.2" height="9.6" rx="1" {...line} />
-      <rect x="8.9" y="2.2" width="3.2" height="6.4" rx="1" {...line} />
-    </svg>
-  );
-}
-
-function ListIcon() {
-  return (
-    <svg width="13" height="13" viewBox="0 0 14 14" aria-hidden="true">
-      <path d="M2.2 3.6h9.6M2.2 7h9.6M2.2 10.4h9.6" {...line} />
-    </svg>
-  );
-}
 
 function PhasesIcon() {
   return (

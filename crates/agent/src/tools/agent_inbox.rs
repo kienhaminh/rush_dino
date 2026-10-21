@@ -14,6 +14,12 @@ use crate::{
     tools::bash::current_tool_execution_context,
 };
 
+/// New messages two agents may trade alone within `LOOP_WINDOW_MINUTES`
+/// before further ones are held. Their replies don't count; Dino, the
+/// operator or another agent joining in starts a new streak.
+const LOOP_LIMIT: i64 = 4;
+const LOOP_WINDOW_MINUTES: i64 = 10;
+
 pub struct AgentInboxTool {
     store: Arc<AgentMessageStore>,
     agent_manager: Arc<AgentManager>,
@@ -37,6 +43,8 @@ impl Tool for AgentInboxTool {
     fn description(&self) -> &str {
         "Send messages to other agents or check your inbox. \
          Use action 'send' to message another agent by name. \
+         Your answer to an inbox message already goes back to its sender; \
+         send only a deliverable, a blocking question or new work, never an acknowledgement. \
          Use action 'check' to see unread messages in your inbox."
     }
 
@@ -111,6 +119,37 @@ impl Tool for AgentInboxTool {
                     AgentMessageState::Processed
                 };
 
+                let looping = initial_state == AgentMessageState::Pending
+                    && from != to
+                    && from != "main"
+                    && to != "main"
+                    && {
+                        let since = (chrono::Utc::now()
+                            - chrono::Duration::minutes(LOOP_WINDOW_MINUTES))
+                        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+                        self.store.pair_streak(from, to, &since).await? >= LOOP_LIMIT
+                    };
+                if looping {
+                    let held = self
+                        .store
+                        .send(from, to, content, AgentMessageState::Failed, None)
+                        .await?;
+                    self.store
+                        .mark_failed(
+                            &held.id,
+                            &format!(
+                                "Held to stop a loop: {from} and {to} traded {LOOP_LIMIT} messages \
+                                 with no one else involved."
+                            ),
+                        )
+                        .await?;
+                    return Ok(format!(
+                        "Not delivered: you and {to} have traded {LOOP_LIMIT} messages with no one \
+                         else involved. Your answer to an inbox message goes back to its sender \
+                         automatically. Message {to} again only with a deliverable or a question \
+                         that blocks you."
+                    ));
+                }
                 let msg = self
                     .store
                     .send(from, to, content, initial_state, None)

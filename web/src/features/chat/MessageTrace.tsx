@@ -3,6 +3,10 @@ import { useQuery } from "@tanstack/react-query";
 import { QuietIcon } from "@/components/QuietIcon";
 import { AsyncContent } from "@/components/AsyncContent";
 import { Button } from "@/components/ui/button";
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from "@/components/ui/native-select";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Dialog,
@@ -203,7 +207,8 @@ function MessageTrace({
               <label className="sr-only" htmlFor="trace-scope">
                 Trace scope
               </label>
-              <select
+              <NativeSelect
+                size="sm"
                 id="trace-scope"
                 value={scope}
                 onChange={(event) => {
@@ -211,13 +216,14 @@ function MessageTrace({
                   setOffset(0);
                 }}
               >
-                <option value="conversation">
+                <NativeSelectOption value="conversation">
                   This conversation (desktop)
-                </option>
-                <option value="all">All traces</option>
-              </select>
+                </NativeSelectOption>
+                <NativeSelectOption value="all">All traces</NativeSelectOption>
+              </NativeSelect>
               <div className="trace-filter-pair">
-                <select
+                <NativeSelect
+                  size="sm"
                   aria-label="Trace status"
                   value={status}
                   onChange={(event) => {
@@ -225,12 +231,15 @@ function MessageTrace({
                     setOffset(0);
                   }}
                 >
-                  <option value="">Any status</option>
-                  <option value="error">Errors</option>
-                  <option value="running">Running</option>
-                  <option value="ok">OK</option>
-                </select>
-                <select
+                  <NativeSelectOption value="">Any status</NativeSelectOption>
+                  <NativeSelectOption value="error">Errors</NativeSelectOption>
+                  <NativeSelectOption value="running">
+                    Running
+                  </NativeSelectOption>
+                  <NativeSelectOption value="ok">OK</NativeSelectOption>
+                </NativeSelect>
+                <NativeSelect
+                  size="sm"
                   aria-label="Trace time"
                   value={time}
                   onChange={(event) => {
@@ -238,10 +247,10 @@ function MessageTrace({
                     setOffset(0);
                   }}
                 >
-                  <option value="">Any time</option>
-                  <option value="1">24 hours</option>
-                  <option value="7">7 days</option>
-                </select>
+                  <NativeSelectOption value="">Any time</NativeSelectOption>
+                  <NativeSelectOption value="1">24 hours</NativeSelectOption>
+                  <NativeSelectOption value="7">7 days</NativeSelectOption>
+                </NativeSelect>
               </div>
             </div>
             <ScrollArea

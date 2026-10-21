@@ -304,6 +304,236 @@
   border-radius: 0;
   box-shadow: none;
 }
+/* Desktop icon rail: always visible; the sidebar pins open beside it or
+   peeks over the content while Home is hovered. */
+.workspace-rail {
+  display: none;
+}
+@media (min-width: 768px) {
+  .workspace-shell {
+    --rail-width: 48px;
+    --header-height: 40px;
+  }
+  .workspace-rail {
+    position: relative;
+    z-index: 40;
+    display: flex;
+    width: var(--rail-width);
+    flex: none;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    /* Centre the logo on the header strip. */
+    padding: calc((var(--header-height) - 32px) / 2) 0 10px;
+    background: var(--sidebar);
+  }
+  .workspace-rail-item {
+    position: relative;
+    display: inline-flex;
+    width: 32px;
+    height: 32px;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    border-radius: 8px;
+    color: var(--icon);
+    transition:
+      background-color 150ms,
+      color 150ms;
+  }
+  .workspace-rail-item:hover,
+  .workspace-rail-item[aria-expanded="true"] {
+    background: rgba(15, 16, 20, 0.05);
+    color: var(--foreground);
+  }
+  .dark .workspace-rail-item:hover,
+  .dark .workspace-rail-item[aria-expanded="true"] {
+    background: rgba(255, 255, 255, 0.06);
+  }
+  .workspace-rail-item[aria-current="page"] {
+    background: var(--background);
+    box-shadow: 0 0 0 1px var(--border);
+    color: var(--foreground);
+  }
+  .workspace-rail-item:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 1px;
+  }
+  .workspace-rail-logo {
+    margin-bottom: 4px;
+  }
+  .workspace-rail-logo:hover {
+    background: transparent;
+  }
+  .workspace-rail-logo > img {
+    width: 20px;
+    height: 20px;
+  }
+  .workspace-rail-item > svg {
+    width: 17px;
+    height: 17px;
+  }
+  .workspace-rail-sep {
+    width: 20px;
+    height: 1px;
+    margin: 6px 0;
+    background: var(--border);
+  }
+  .workspace-rail-status {
+    position: absolute;
+    right: 6px;
+    bottom: 6px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    box-shadow: 0 0 0 1.5px var(--sidebar);
+    background: var(--icon);
+  }
+  .workspace-rail-status[data-connection="connected"] {
+    background: var(--success-fill);
+  }
+  .workspace-rail-status[data-connection="offline"] {
+    background: var(--destructive);
+  }
+  .workspace-shell .workspace-sidebar[data-slot="sidebar-container"] {
+    left: var(--rail-width) !important;
+  }
+  .workspace-shell
+    [data-collapsible="offcanvas"]
+    .workspace-sidebar[data-slot="sidebar-container"]:not([data-peek]) {
+    left: calc(var(--rail-width) - var(--sidebar-width)) !important;
+    visibility: hidden;
+    transition:
+      left 200ms ease-in,
+      visibility 0s 200ms;
+  }
+  /* The toggle slides the sidebar; a peek shows and hides it at once. */
+  .workspace-shell .workspace-sidebar[data-peek],
+  .workspace-shell .workspace-sidebar[data-hide-now] {
+    transition: none !important;
+  }
+  /* Below the header strip, so the brand stays visible above it. Pinned,
+     the sidebar opens the content card: one card, one curved corner, a
+     divider between them. Peeking, it floats over the page. */
+  .workspace-shell .workspace-sidebar[data-slot="sidebar-container"] {
+    top: var(--header-height) !important;
+    height: calc(100svh - var(--header-height) - 6px) !important;
+    padding: 0;
+  }
+  .workspace-shell .workspace-sidebar [data-slot="sidebar-header"] {
+    display: none;
+  }
+  .workspace-shell .workspace-sidebar [data-slot="sidebar-inner"] {
+    padding-top: 6px;
+    border-top: 1px solid var(--border);
+    border-right: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+    border-left: 1px solid var(--border);
+    border-radius: 18px 0 0 18px;
+    background: color-mix(in srgb, var(--sidebar) 45%, var(--background));
+  }
+  .workspace-shell
+    [data-slot="sidebar"][data-state="expanded"]
+    ~ [data-slot="sidebar-inset"]
+    .workspace-card {
+    border-left: 0;
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
+  }
+  /* Peeking stands apart from the rail and the header strip. */
+  .workspace-shell .workspace-sidebar[data-peek] {
+    z-index: 30;
+    padding: 6px 0 6px 6px;
+  }
+  /* 12px sits concentric inside the card's 18px corner, 6px in. */
+  .workspace-shell .workspace-sidebar[data-peek] [data-slot="sidebar-inner"] {
+    border: 0;
+    border-radius: 12px;
+    background: var(--background);
+    box-shadow:
+      0 0 0 1px var(--border),
+      0 4px 12px rgba(15, 16, 20, 0.08);
+  }
+  /* The content sits in a card whose top-left corner curves away from the
+     rail and sidebar chrome. */
+  .workspace-shell {
+    background: var(--sidebar);
+  }
+  .workspace-shell [data-slot="sidebar-inset"] {
+    background: transparent;
+  }
+  /* Projects opens the desktop sidebar, so it needs no gap above it. */
+  .workspace-shell .workspace-projects-group [data-slot="sidebar-group-label"] {
+    margin-top: 10px;
+  }
+  /* A low header strip on the chrome, above the content card. */
+  .workspace-shell .quiet-header {
+    height: var(--header-height);
+    padding-left: 16px;
+    border-bottom: 0;
+    background: transparent;
+    /* Moves with the sidebar gap, so the title glides instead of jumping. */
+    transition: padding-left 200ms linear;
+  }
+  /* A short divider sets the page title apart from the sidebar side. */
+  .workspace-shell .quiet-header::before {
+    transition: left 200ms linear;
+    position: absolute;
+    top: calc(50% - 8px);
+    left: var(--header-divider-x, 0px);
+    width: 1px;
+    height: 16px;
+    background: var(--border);
+    content: "";
+  }
+  .workspace-card {
+    overflow: hidden;
+    border-top: 1px solid var(--border);
+    border-left: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+    border-top-left-radius: 18px;
+    border-bottom-left-radius: 18px;
+    margin-bottom: 6px;
+    background: var(--background);
+  }
+  /* The sidebar toggle sits on the header strip, above the sidebar card. */
+  .workspace-sidebar-toggle {
+    position: fixed;
+    z-index: 35;
+    top: calc((var(--header-height) - 32px) / 2);
+    left: calc(var(--rail-width) + 8px);
+  }
+  /* With the sidebar hidden, the page title starts after the toggle, or at
+     the card's edge on pages without a sidebar. */
+  .workspace-shell
+    [data-slot="sidebar"][data-state="collapsed"]
+    ~ [data-slot="sidebar-inset"]
+    .quiet-header::before {
+    display: none;
+  }
+  .workspace-shell
+    .workspace-sidebar-toggle
+    ~ [data-slot="sidebar"][data-state="collapsed"]
+    ~ [data-slot="sidebar-inset"]
+    .quiet-header {
+    --header-divider-x: 48px;
+    padding-left: 60px;
+  }
+  .workspace-shell
+    .workspace-sidebar-toggle
+    ~ [data-slot="sidebar"][data-state="collapsed"]
+    ~ [data-slot="sidebar-inset"]
+    .quiet-header::before {
+    display: block;
+  }
+}
+@media (min-width: 768px) and (prefers-reduced-motion: reduce) {
+  .workspace-shell .workspace-sidebar[data-slot="sidebar-container"],
+  .workspace-shell .quiet-header,
+  .workspace-shell .quiet-header::before {
+    transition: none !important;
+  }
+}
 /* Shared by the desktop sidebar and its mobile Sheet. */
 .workspace-sidebar {
   --sidebar-icon: var(--icon);
@@ -325,14 +555,14 @@
   width: 18px;
   height: 18px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 5px;
   background: var(--muted);
   color: var(--sidebar-foreground);
   font-size: 10px;
   font-weight: 600;
 }
 .workspace-sidebar [data-slot="sidebar-menu-button"] {
-  height: 34px;
+  height: 30px;
   padding: 0 10px;
   gap: 10px;
   border-radius: 8px;
@@ -363,7 +593,7 @@
 .workspace-sidebar [data-slot="sidebar-group-label"] {
   height: auto;
   min-height: 14px;
-  margin: 20px 2px 4px 10px;
+  margin: 20px 2px 8px 10px;
   padding: 0;
   color: var(--muted-foreground);
   font-size: 11.5px;
@@ -409,7 +639,7 @@
 }
 .workspace-sidebar .workspace-search {
   width: 100%;
-  height: 34px;
+  height: 30px;
   justify-content: flex-start;
   padding: 0 10px;
   gap: 8px;
@@ -417,7 +647,7 @@
   border-radius: 8px;
   background: color-mix(in srgb, var(--card) 60%, transparent);
   box-shadow: none;
-  color: var(--muted-foreground);
+  color: var(--text-subtle);
   font-size: 13px;
   font-weight: 400;
 }
@@ -468,69 +698,104 @@
   font-size: 13px;
 }
 .workspace-toolbar-actions {
-  gap: 4px;
-}
-.quiet-header .workspace-toolbar-actions button {
-  margin: 0 4px;
-}
-.chat-toolbar {
-  --toolbar-icon: var(--icon);
-  --toolbar-hover: rgba(15, 16, 20, 0.045);
-  height: 44px;
-  padding-right: 8px;
-  background: transparent;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
-.dark .chat-toolbar {
-  --toolbar-icon: var(--icon);
-  --toolbar-hover: rgba(255, 255, 255, 0.045);
-}
-.chat-toolbar-actions {
   gap: 2px;
 }
-.quiet-header.chat-toolbar .chat-toolbar-actions button {
+/* A page's own actions sit left of the workspace controls, like the mock. */
+.quiet-header .page-actions {
+  gap: 6px;
+}
+.quiet-header .page-actions:not(:empty) {
+  margin-right: 8px;
+}
+/* One look for every title-bar view switch (HeaderViewSwitch). */
+.header-view-switch {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--sidebar);
+}
+.header-view-switch [role="radio"] {
+  display: inline-flex;
+  height: 26px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border-radius: 6px;
+  color: var(--text-subtle);
+  font-size: 12.5px;
+  font-weight: 500;
+  transition:
+    background-color 180ms,
+    color 180ms,
+    box-shadow 180ms;
+}
+.header-view-switch [role="radio"]:hover {
+  color: var(--foreground);
+}
+.header-view-switch [role="radio"][aria-checked="true"] {
+  background: var(--card);
+  box-shadow: 0 0 0 1px var(--border);
+  color: var(--foreground);
+}
+@media (pointer: coarse) {
+  .header-view-switch [role="radio"] {
+    height: 32px;
+  }
+}
+/* Narrow title bars keep the switch, as icons named for screen readers. */
+@media (max-width: 767px) {
+  .quiet-header .header-view-switch [role="radio"] {
+    padding: 0 9px;
+  }
+  .quiet-header .header-view-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+/* One look for every title-bar control (HeaderIconButton). */
+.workspace-toolbar-actions {
+  --toolbar-hover: rgba(15, 16, 20, 0.045);
+}
+.dark .workspace-toolbar-actions {
+  --toolbar-hover: rgba(255, 255, 255, 0.045);
+}
+.quiet-header [data-header-control] {
   width: 28px;
   height: 28px;
-  margin: 0;
   border-radius: 8px;
+  color: var(--icon);
 }
-.chat-toolbar .chat-toolbar-actions button[aria-expanded="true"] {
-  background: transparent;
-  color: var(--toolbar-icon);
-}
-.chat-toolbar .chat-toolbar-actions button:hover {
+.quiet-header [data-header-control]:hover {
   background: var(--toolbar-hover);
   color: var(--foreground);
 }
-.chat-toolbar .chat-toolbar-actions button {
-  color: var(--toolbar-icon);
-}
-.chat-toolbar
-  .chat-toolbar-actions
-  button[aria-controls="chat-runtime-status"][aria-expanded="true"] {
-  color: var(--primary);
+.quiet-header [data-header-control][aria-expanded="true"] {
   background: var(--muted);
+  color: var(--primary);
 }
+/* A soft fade where the transcript slides under the header. It stops at the
+   runtime panel and blurs nothing, so neither edge reads as clipped. */
 .chat-header-blur {
   z-index: 4;
   position: absolute;
   top: 0;
   left: 0;
-  right: 0;
-  height: 16px;
+  right: var(--runtime-space, 0px);
+  height: 20px;
   pointer-events: none;
   background: linear-gradient(
-    color-mix(in srgb, var(--background) 75%, transparent),
-    color-mix(in srgb, var(--background) 20%, transparent),
+    var(--background),
+    color-mix(in srgb, var(--background) 60%, transparent) 40%,
     transparent
   );
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
-  -webkit-mask-image: linear-gradient(#000, transparent);
-  mask-image: linear-gradient(#000, transparent);
 }
-.quiet-header button {
+.quiet-header button:not(.page-actions *) {
   color: var(--muted-foreground);
 }
 .workspace-sidebar [data-slot="sidebar-header"] [data-slot="sidebar-trigger"],
@@ -538,7 +803,7 @@
   width: 32px;
   height: 32px;
 }
-.quiet-header button {
+.quiet-header button:not(.page-actions *) {
   width: 28px;
   height: 28px;
   border-radius: 8px;
@@ -547,7 +812,7 @@
   [data-slot="sidebar-header"]
   [data-slot="sidebar-trigger"]
   svg,
-.quiet-header button svg {
+.quiet-header button:not(.page-actions *) svg {
   width: 16px;
   height: 16px;
 }
@@ -586,21 +851,26 @@
   width: fit-content;
   max-width: 75%;
 }
-.chat-transcript [data-slot="bubble-content"] {
-  width: fit-content;
+/* Dino answers in open text under its steps, as on the Scenarios page. */
+.chat-transcript .agent-answer {
+  min-width: 0;
   max-width: 100%;
-  padding: 8px 15px;
-  font-size: 15px;
-  line-height: 24px;
-  border: 0;
-  border-radius: 12px 12px 12px 4px;
+  font-size: 14px;
+  line-height: 21px;
+  overflow-wrap: anywhere;
 }
-.chat-transcript
-  [data-slot="bubble"][data-align="end"]
-  > [data-slot="bubble-content"] {
-  background: var(--accent);
-  color: var(--foreground);
-  border-radius: 12px 12px 4px 12px;
+/* Space the answer from the steps above it, folded or open. */
+.chat-transcript .thinking-trace + .agent-answer {
+  margin-top: 6px;
+}
+.chat-transcript .thinking-trace.open:has(.thinking-fold.open) + .agent-answer {
+  margin-top: 14px;
+}
+/* A hairline across the answer's width sits under the header, open or folded. */
+.chat-transcript .thinking-trace.open .thinking-header {
+  width: 100%;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
 }
 .chat-transcript [data-slot="marker"] {
   margin-bottom: 6px;
@@ -1001,10 +1271,6 @@
   height: 20px;
   margin: 0 -2px;
 }
-.quiet-header.chat-toolbar > button:not(#master-switch) {
-  width: 28px;
-  height: 28px;
-}
 
 /* Trace browser follows the three-column native mock. */
 .message-trace-dialog {
@@ -1094,16 +1360,6 @@
 .trace-list-filters h3 span {
   margin-left: 6px;
   font-weight: 400;
-}
-.trace-list-filters select {
-  min-width: 0;
-  width: 100%;
-  height: 26px;
-  border: 0;
-  border-radius: 8px;
-  padding: 0 6px;
-  background: var(--muted);
-  font-size: 12px;
 }
 .trace-filter-pair {
   display: flex;
@@ -1542,9 +1798,6 @@
 .chat-main {
   margin-right: var(--runtime-space);
 }
-.chat-toolbar {
-  margin-right: calc(-1 * var(--runtime-space));
-}
 .chat-scroll-region {
   width: calc(100% + var(--runtime-space));
 }
@@ -1561,7 +1814,7 @@
 }
 .runtime-status {
   position: absolute;
-  top: 52px;
+  top: 12px;
   right: 12px;
   bottom: 12px;
   width: 280px;
@@ -1837,6 +2090,11 @@
 }
 
 /* Shared page rhythm and collection anatomy. */
+@media (max-width: 767px) {
+  .workspace-sidebar-toggle {
+    display: none;
+  }
+}
 .workspace-wordmark {
   color: var(--foreground);
   font-size: 13px;
@@ -2281,4 +2539,74 @@
     border-top: 1px solid var(--border);
     border-left: 0;
   }
+}
+
+/* Model picker: a compact command menu, sized like the mock's `.mm`. */
+#model-picker [data-slot="command-input-wrapper"] {
+  padding: 2px 2px 4px;
+}
+#model-picker [data-slot="command-input-wrapper"] [data-slot="input-group"] {
+  height: 28px !important;
+}
+#model-picker [data-slot="command-input"] {
+  font-size: 12.5px;
+}
+#model-picker [data-slot="command-list"] {
+  max-height: 320px;
+}
+#model-picker [data-slot="command-group"] {
+  padding: 0;
+}
+#model-picker [cmdk-group-heading] {
+  padding: 6px 10px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-subtle);
+}
+#model-picker [data-slot="command-item"] {
+  height: 28px;
+  padding: 0 10px;
+  gap: 8px;
+  border-radius: 7px;
+  font-size: 12.5px;
+}
+#model-picker [data-slot="command-item"] svg {
+  width: 13px;
+  height: 13px;
+}
+#model-picker [data-slot="command-separator"] {
+  margin: 5px 4px;
+}
+#model-picker [data-slot="command-empty"] {
+  padding: 14px 10px;
+  font-size: 12.5px;
+  color: var(--text-subtle);
+}
+#model-picker .model-picker-hint {
+  min-width: 0;
+  color: var(--text-subtle);
+}
+#model-picker .model-picker-tag {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: 10.5px;
+  line-height: 16px;
+}
+#model-picker .model-picker-manage {
+  color: var(--muted-foreground);
+}
+#model-picker .model-picker-status {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--text-subtle);
+}
+#model-picker [role="status"].model-picker-status {
+  flex-direction: row;
+  align-items: center;
 }

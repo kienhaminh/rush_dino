@@ -4,7 +4,56 @@ export type BlockPart =
   | { type: "heading"; level: number; content: string }
   | { type: "paragraph"; content: string }
   | { type: "codeblock"; language?: string; content: string }
-  | { type: "list"; ordered: boolean; items: string[] };
+  | { type: "list"; ordered: boolean; items: string[] }
+  | {
+      type: "table";
+      align: TableAlign[];
+      header: string[];
+      rows: string[][];
+    };
+
+export type TableAlign = "left" | "center" | "right" | null;
+
+/** A row's cells; a pipe inside backticks or escaped as `\|` stays in its cell. */
+function tableCells(line: string): string[] {
+  const cells: string[] = [];
+  let cell = "";
+  let inCode = false;
+  const body = line
+    .trim()
+    .replace(/^\|/, "")
+    .replace(/(?<!\\)\|$/, "");
+  for (let i = 0; i < body.length; i++) {
+    const char = body[i]!;
+    if (char === "\\" && body[i + 1] === "|") {
+      cell += "|";
+      i++;
+    } else if (char === "`") {
+      inCode = !inCode;
+      cell += char;
+    } else if (char === "|" && !inCode) {
+      cells.push(cell.trim());
+      cell = "";
+    } else cell += char;
+  }
+  cells.push(cell.trim());
+  return cells;
+}
+
+function delimiterAlign(line: string): TableAlign[] | null {
+  if (!line.includes("-")) return null;
+  const cells = tableCells(line);
+  if (!cells.every((cell) => /^:?-+:?$/.test(cell))) return null;
+  return cells.map((cell) =>
+    cell.startsWith(":") && cell.endsWith(":")
+      ? "center"
+      : cell.endsWith(":")
+        ? "right"
+        : cell.startsWith(":")
+          ? "left"
+          : null,
+  );
+}
 
 export function parseMarkdown(text: string): BlockPart[] {
   const blocks: BlockPart[] = [];
@@ -37,7 +86,8 @@ export function parseMarkdown(text: string): BlockPart[] {
     }
   };
 
-  for (const line of lines) {
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index]!;
     if (line.startsWith("```")) {
       if (inCode) {
         blocks.push({
@@ -66,6 +116,23 @@ export function parseMarkdown(text: string): BlockPart[] {
     if (!trimmed) {
       flushParagraph();
       flushList();
+      continue;
+    }
+
+    const header = trimmed.includes("|") ? tableCells(trimmed) : null;
+    const align = header ? delimiterAlign(lines[index + 1] ?? "") : null;
+    if (header && align && align.length === header.length) {
+      flushParagraph();
+      flushList();
+      const rows: string[][] = [];
+      index += 2;
+      while (index < lines.length && lines[index]!.includes("|")) {
+        const cells = tableCells(lines[index]!);
+        rows.push(header.map((_, column) => cells[column] ?? ""));
+        index++;
+      }
+      index--;
+      blocks.push({ type: "table", align, header, rows });
       continue;
     }
 

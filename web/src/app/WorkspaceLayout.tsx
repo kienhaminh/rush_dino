@@ -3,7 +3,8 @@ import { ContentLoading } from "@/components/AsyncContent";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useQuery } from "@tanstack/react-query";
 import { Link, Outlet, useLocation } from "react-router-dom";
-import { QuietIcon } from "@/components/QuietIcon";
+import { QuietIcon, type QuietIconName } from "@/components/QuietIcon";
+import { PageActionsSlot } from "@/components/pageActionsSlot";
 import { Button } from "@/components/ui/button";
 import {
   Sidebar,
@@ -28,7 +29,18 @@ import { ProjectEditor } from "../features/projects/ProjectEditor";
 import { MascotAvatar } from "../features/chat/MascotAvatar";
 import { workflowKeys, workflowsApi } from "../features/workflows/api";
 import { QuickNavigation } from "./QuickNavigation";
+import { SidebarToggle, WorkspaceRail } from "./WorkspaceRail";
+import { useSidebarPeek } from "./useSidebarPeek";
 import { AutonomyBanner, WorkspaceControls } from "./WorkspaceControls";
+
+/** The title bar names each page with its sidebar icon, as in the mock. */
+const pageIcon: Record<string, QuietIconName> = {
+  agents: "agents",
+  workflows: "workflows",
+  studios: "studio",
+  projects: "folder",
+  settings: "settings",
+};
 
 export type WorkspaceContext = {
   sidebarOpen: boolean;
@@ -37,17 +49,27 @@ export type WorkspaceContext = {
   setSidebarOpen: (open: boolean) => void;
 };
 
+/** Pages whose sidebar lists their own items; the others use the full width. */
+const sidebarPages = new Set(["projects", "settings"]);
+
 export function WorkspaceLayout() {
+  const location = useLocation();
+  const page = (location.pathname.split("/")[1] || "chat").toLowerCase();
+  const hasSidebar = sidebarPages.has(page);
+  // Whether the reader keeps the sidebar pinned where there is one.
+  const [pinned, setPinned] = useState(true);
   return (
     <SidebarProvider
+      open={hasSidebar && pinned}
+      onOpenChange={(open) => hasSidebar && setPinned(open)}
       style={{ "--sidebar-width": "240px" } as React.CSSProperties}
       className="workspace-shell h-dvh min-h-0 overflow-hidden"
     >
-      <WorkspaceShell />
+      <WorkspaceShell hasSidebar={hasSidebar} />
     </SidebarProvider>
   );
 }
-function WorkspaceShell() {
+function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
   const { open, openMobile, setOpenMobile, toggleSidebar } = useSidebar();
   const [searching, setSearching] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -66,6 +88,15 @@ function WorkspaceShell() {
     retry: false,
   });
   const page = (location.pathname.split("/")[1] || "chat").toLowerCase();
+  const [actionsSlot, setActionsSlot] = useState<HTMLDivElement | null>(null);
+  const [controlsSlot, setControlsSlot] = useState<HTMLDivElement | null>(null);
+  const here = location.pathname + location.search;
+  const { peeking, hideNow, peek } = useSidebarPeek(open, here);
+  const connection = health.isPending
+    ? "connecting"
+    : health.isSuccess
+      ? "connected"
+      : "offline";
   const activeProject = projects.data?.items.find(
     (project) =>
       location.pathname === `/projects/${encodeURIComponent(project.id)}`,
@@ -128,10 +159,52 @@ function WorkspaceShell() {
       >
         Skip to content
       </a>
+      <WorkspaceRail
+        open={open}
+        onPeek={(show) => hasSidebar && peek(show)}
+        onSearch={() => setSearching(true)}
+        homeActive={isChat}
+        projectsActive={page === "projects"}
+        items={[
+          {
+            to: "/inbox",
+            label: "Agent inbox",
+            icon: "list",
+            active: ["inbox", "tasks", "processes"].includes(page),
+          },
+          {
+            to: "/workflows",
+            label: "Workflows",
+            icon: "workflows",
+            active: page === "workflows",
+          },
+          {
+            to: "/agents",
+            label: "Agents",
+            icon: "agents",
+            active: page === "agents",
+          },
+          {
+            to: "/studios",
+            label: "Studios",
+            icon: "studio",
+            active: page === "studios",
+          },
+        ]}
+        settingsActive={isSettings}
+        connection={connection}
+      />
+      {/* The toggle stays put on the header strip whether the sidebar is
+          pinned, peeking or hidden; the sidebar header keeps its room. */}
+      {hasSidebar && <SidebarToggle open={open} onToggle={toggleSidebar} />}
       <Sidebar
         variant="inset"
         className="workspace-sidebar"
         aria-label="Workspace navigation"
+        data-peek={peeking ? "" : undefined}
+        data-hide-now={hideNow ? "" : undefined}
+        onMouseEnter={() => hasSidebar && !open && peek(true)}
+        onMouseLeave={() => hasSidebar && !open && peek(false)}
       >
         <SidebarHeader>
           <div className="flex items-center justify-between gap-2">
@@ -143,7 +216,6 @@ function WorkspaceShell() {
               <img className="size-[18px]" src="/app-icon.png" alt="" />
               <span className="workspace-wordmark">RushDino</span>
             </Link>
-            <SidebarTrigger aria-label="Toggle sidebar" />
           </div>
         </SidebarHeader>
         <SidebarContent>
@@ -200,7 +272,8 @@ function WorkspaceShell() {
             </>
           ) : (
             <>
-              <SidebarGroup className="workspace-search-group">
+              {/* The rail carries these on desktop; the mobile sheet has no rail. */}
+              <SidebarGroup className="workspace-search-group md:hidden">
                 <Button
                   variant="outline"
                   className="workspace-search"
@@ -212,7 +285,7 @@ function WorkspaceShell() {
                   <kbd className="ml-auto">⌘K</kbd>
                 </Button>
               </SidebarGroup>
-              <SidebarGroup>
+              <SidebarGroup className="md:hidden">
                 <SidebarMenu>
                   {nav("/chat", "Dino", <MascotAvatar size={20} />)}
                   {nav(
@@ -233,11 +306,6 @@ function WorkspaceShell() {
                   <SidebarMenu>
                     {nav("/agents", "Agents", <QuietIcon name="agents" />)}
                     {nav(
-                      "/team-activity",
-                      "Team Activity",
-                      <QuietIcon name="trace" />,
-                    )}
-                    {nav(
                       "/studios",
                       "Studios",
                       <QuietIcon name="studio" />,
@@ -246,7 +314,7 @@ function WorkspaceShell() {
                   </SidebarMenu>
                 </SidebarGroupContent>
               </SidebarGroup>
-              <SidebarGroup>
+              <SidebarGroup className="workspace-projects-group">
                 <SidebarGroupLabel>
                   Projects
                   <SidebarGroupAction
@@ -306,7 +374,7 @@ function WorkspaceShell() {
           )}
         </SidebarContent>
         {!isSettings && (
-          <SidebarFooter>
+          <SidebarFooter className="md:hidden">
             <SidebarMenu>
               <SidebarMenuItem>
                 <SidebarMenuButton
@@ -320,13 +388,7 @@ function WorkspaceShell() {
                   <span
                     className="workspace-connection ml-auto flex shrink-0 items-center whitespace-nowrap font-normal text-muted-foreground"
                     role="status"
-                    data-connection={
-                      health.isPending
-                        ? "connecting"
-                        : health.isSuccess
-                          ? "connected"
-                          : "offline"
-                    }
+                    data-connection={connection}
                   >
                     <span className="size-1.5 rounded-full" />
                     {health.isPending
@@ -344,37 +406,31 @@ function WorkspaceShell() {
       <SidebarInset
         id="workspace-content"
         tabIndex={-1}
-        className="min-w-0 overflow-hidden border-border md:border-l md:peer-data-[state=collapsed]:border-l-0"
+        className="min-w-0 overflow-hidden"
       >
-        {!isChat && (
-          <header className="quiet-header flex shrink-0 items-center">
-            <SidebarTrigger
-              aria-label="Toggle sidebar"
-              className={open ? "md:hidden" : ""}
+        {/* The header sits on the chrome; the page below it is a card. */}
+        <header className="quiet-header flex shrink-0 items-center">
+          <SidebarTrigger aria-label="Toggle sidebar" className="md:hidden" />
+          {page === "inbox" || page === "tasks" || page === "processes" ? (
+            <>
+              <Link
+                to={page === "processes" ? "/inbox" : "/agents"}
+                className="shrink-0 text-sm text-muted-foreground hover:text-foreground"
+              >
+                {page === "processes" ? "Agent inbox" : "Agents"}
+              </Link>
+              <span className="shrink-0 text-muted-foreground">/</span>
+            </>
+          ) : isChat ? null : pageIcon[page] ? (
+            <QuietIcon
+              name={pageIcon[page]}
+              className="size-4 text-muted-foreground"
             />
-            {page === "agents" ? (
-              <QuietIcon
-                name="agents"
-                className="size-4 text-muted-foreground"
-              />
-            ) : page === "workflows" ? (
-              <QuietIcon
-                name="workflows"
-                className="size-4 text-muted-foreground"
-              />
-            ) : page === "studios" ? (
-              <QuietIcon
-                name="studio"
-                className="size-4 text-muted-foreground"
-              />
-            ) : page === "projects" ? (
-              <QuietIcon
-                name="folder"
-                className="size-4 text-muted-foreground"
-              />
-            ) : null}
-            <span className="shrink-0 text-sm font-semibold">
-              {activeProject
+          ) : null}
+          <span className="shrink-0 text-sm font-semibold">
+            {isChat
+              ? ""
+              : activeProject
                 ? "Projects"
                 : ((
                     {
@@ -384,70 +440,82 @@ function WorkspaceShell() {
                       tasks: "Agent inbox",
                       processes: "Phase guides",
                       agents: "Agents",
-                      "team-activity": "Team Activity",
                       studios: "Studios",
                       settings: "Settings",
                       "ui-kit": "UI kit",
                       scenarios: "Scenarios",
                     } as Record<string, string>
                   )[page] ?? "RushDino")}
-            </span>
-            {activeProject ? (
-              <>
-                <span className="shrink-0 text-muted-foreground">/</span>
-                <span className="min-w-0 truncate text-sm font-semibold">
-                  {activeProject.name}
-                </span>
-              </>
-            ) : null}
-            {workflow.data && workflowId ? (
-              <>
-                <span className="shrink-0 text-muted-foreground">/</span>
-                <span
-                  className="min-w-0 truncate text-sm font-semibold"
-                  title={workflow.data.objective}
-                >
-                  {workflow.data.objective}
-                </span>
-              </>
-            ) : null}
-            {isSettings && (
-              <>
-                <span
-                  className="shrink-0 text-muted-foreground"
-                  aria-hidden="true"
-                >
-                  /
-                </span>
-                <span className="shrink-0 text-sm font-semibold">
-                  {settingsSection === "providers"
-                    ? "Providers"
-                    : settingsSection === "metrics"
-                      ? "Metrics"
-                      : settingsSection === "agents"
-                        ? "Coding Agents"
-                        : "General"}
-                </span>
-              </>
-            )}
-            <div className="workspace-toolbar-actions ml-auto flex items-center">
-              {!isSettings && <WorkspaceControls />}
-            </div>
-          </header>
-        )}
-        {!isChat && <AutonomyBanner />}
-        <Suspense fallback={<ContentLoading />}>
-          <Outlet
-            context={
-              {
-                sidebarOpen: openMobile,
-                sidebarCollapsed: !open,
-                toggleSidebar,
-                setSidebarOpen: setOpenMobile,
-              } satisfies WorkspaceContext
-            }
+          </span>
+          {activeProject ? (
+            <>
+              <span className="shrink-0 text-muted-foreground">/</span>
+              <span className="min-w-0 truncate text-sm font-semibold">
+                {activeProject.name}
+              </span>
+            </>
+          ) : null}
+          {workflow.data && workflowId ? (
+            <>
+              <span className="shrink-0 text-muted-foreground">/</span>
+              <span
+                className="min-w-0 truncate text-sm font-semibold"
+                title={workflow.data.objective}
+              >
+                {workflow.data.objective}
+              </span>
+            </>
+          ) : null}
+          {isSettings && (
+            <>
+              <span
+                className="shrink-0 text-muted-foreground"
+                aria-hidden="true"
+              >
+                /
+              </span>
+              <span className="shrink-0 text-sm font-semibold">
+                {settingsSection === "providers"
+                  ? "Providers"
+                  : settingsSection === "metrics"
+                    ? "Metrics"
+                    : settingsSection === "agents"
+                      ? "Coding Agents"
+                      : "General"}
+              </span>
+            </>
+          )}
+          <div
+            ref={setActionsSlot}
+            className="page-actions ml-auto flex min-w-0 items-center"
           />
-        </Suspense>
+          {/* Every page shares these controls; a page may add its own after. */}
+          <div className="workspace-toolbar-actions flex items-center">
+            {!isSettings && <WorkspaceControls showBackground={!isChat} />}
+            <div ref={setControlsSlot} className="contents" />
+          </div>
+        </header>
+        <div className="workspace-card flex min-h-0 min-w-0 flex-1 flex-col">
+          <AutonomyBanner />
+          {/* Keyed by page: a suspended page stays mounted while hidden, and its
+            portalled title-bar actions would linger over the next one. */}
+          <Suspense key={page} fallback={<ContentLoading />}>
+            <PageActionsSlot.Provider
+              value={{ actions: actionsSlot, controls: controlsSlot }}
+            >
+              <Outlet
+                context={
+                  {
+                    sidebarOpen: openMobile,
+                    sidebarCollapsed: !open,
+                    toggleSidebar,
+                    setSidebarOpen: setOpenMobile,
+                  } satisfies WorkspaceContext
+                }
+              />
+            </PageActionsSlot.Provider>
+          </Suspense>
+        </div>
       </SidebarInset>
       {creating && <ProjectEditor onClose={() => setCreating(false)} />}
       {searching && (

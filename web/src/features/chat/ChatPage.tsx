@@ -1,6 +1,6 @@
 import { useIsMobile } from "@/hooks/use-mobile";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useOutletContext } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { QuietIcon } from "@/components/QuietIcon";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -8,20 +8,9 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { useQuery } from "@tanstack/react-query";
 import { settingsApi, settingsKeys } from "../settings/api";
 import {
-  NativeSelect,
-  NativeSelectOption,
-} from "@/components/ui/native-select";
-import {
-  Field,
-  FieldGroup,
-  FieldLabel,
-  FieldDescription,
-} from "@/components/ui/field";
-import {
   Popover,
   PopoverContent,
   PopoverTrigger,
-  PopoverTitle,
 } from "@/components/ui/popover";
 import {
   InputGroup,
@@ -42,14 +31,22 @@ import { Marker, MarkerContent } from "@/components/ui/marker";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Spinner } from "@/components/ui/spinner";
 import { AsyncContent, ErrorNotice } from "../../components/AsyncContent";
-import { AutonomyBanner, WorkspaceControls } from "../../app/WorkspaceControls";
-import type { WorkspaceContext } from "../../app/WorkspaceLayout";
+import { HeaderIconButton } from "../../app/HeaderIconButton";
+import { PageActions } from "@/components/PageActions";
 import { useChat } from "./useChat";
 import { EmptyChatState } from "./EmptyChatState";
-import { AgentTurn, FailureBubble, UserTurn, WorkingBubble } from "./TurnView";
+import {
+  ActiveTurn,
+  FailureBubble,
+  TracedAgentTurn,
+  UserTurn,
+} from "./TurnView";
+import { turnLayout } from "./turnLayout";
+import { useTurnTrace } from "./useTurnTrace";
 import { QuestionForm } from "./QuestionForm";
 import { ChatInspector } from "./ChatInspector";
 import { maxSelectedSkills, SkillPicker } from "./SkillPicker";
+import { type ChatModelChoice, ModelPicker } from "./ModelPicker";
 import type { ChatSkill, Message } from "./api";
 
 const draftKey = "rushdino-web-draft-v2";
@@ -59,7 +56,6 @@ type ComposerDraft = {
   text: string;
   selectedSkills: string[];
 };
-type ChatModelChoice = { profileId: string; model: string | null };
 
 function readComposerDraft(): ComposerDraft {
   try {
@@ -108,7 +104,6 @@ function saveComposerDraft(text: string, selectedSkills: string[]) {
 
 export function ChatPage() {
   const navigate = useNavigate();
-  const workspace = useOutletContext<WorkspaceContext | null>();
   const {
     conversation,
     profiles,
@@ -186,6 +181,7 @@ export function ChatPage() {
   const modelTriggerRef = useRef<HTMLButtonElement>(null);
   const data = conversation.data;
   const activeRun = data?.activeRun;
+  const activeTrace = useTurnTrace(activeRun?.traceId, { live: true });
   useEffect(() => {
     saveComposerDraft(draft, selectedSkills);
   }, [draft, selectedSkills]);
@@ -197,6 +193,10 @@ export function ChatPage() {
     [data?.messages],
   );
   const lastUserIndex = messages.map((m) => m.role).lastIndexOf("user");
+  const layout = useMemo(
+    () => turnLayout(messages, activeRun?.traceId),
+    [messages, activeRun?.traceId],
+  );
   const savedChoice = config.data?.chat_model_choice;
   const choice = modelChoice ?? {
     profileId: savedChoice?.profile_id ?? "",
@@ -280,6 +280,10 @@ export function ChatPage() {
     setModelPickerOpen(open);
     if (open && !saveModelChoice.isPending) saveModelChoice.reset();
   };
+  const manageProviders = () => {
+    changeModelPickerOpen(false);
+    navigate("/settings?section=providers");
+  };
   const handleSendAgain = () => {
     const last = [...messages].reverse().find((m) => m.role === "user");
     if (last) {
@@ -309,50 +313,31 @@ export function ChatPage() {
     <div className="chat-workspace flex min-h-0 flex-1">
       <div className="chat-main relative flex min-w-0 min-h-0 flex-1 flex-col">
         <h1 className="sr-only">Dino conversation</h1>
-        <header className="quiet-header chat-toolbar flex shrink-0 items-center">
-          {workspace && (
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className={workspace.sidebarCollapsed ? "" : "md:hidden"}
-              aria-label="Toggle sidebar"
-              onClick={workspace.toggleSidebar}
-            >
-              <QuietIcon name="side" />
-            </Button>
-          )}
-
-          <div className="chat-toolbar-actions ml-auto flex items-center">
-            <Badge variant="secondary" role="status" className="sr-only">
-              {abort.isPending
-                ? "Stopping…"
-                : submit.isPending
-                  ? "Submitting…"
-                  : activeRun
-                    ? activeRun.state.replaceAll("_", " ")
-                    : "Ready"}
-            </Badge>
-            <WorkspaceControls showBackground={false} />
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={
-                inspectorVisible ? "Hide runtime status" : "Show runtime status"
-              }
-              title="Runtime status (⌥⌘0)"
-              aria-controls="chat-runtime-status"
-              aria-expanded={inspectorVisible}
-              onClick={() =>
-                isMobile
-                  ? setMobileInspectorOpen((v) => !v)
-                  : setInspectorOpen((v) => !v)
-              }
-            >
-              <QuietIcon name="panelR" />
-            </Button>
-          </div>
-        </header>
-        <AutonomyBanner />
+        <Badge variant="secondary" role="status" className="sr-only">
+          {abort.isPending
+            ? "Stopping…"
+            : submit.isPending
+              ? "Submitting…"
+              : activeRun
+                ? activeRun.state.replaceAll("_", " ")
+                : "Ready"}
+        </Badge>
+        <PageActions at="controls">
+          <HeaderIconButton
+            label={
+              inspectorVisible ? "Hide runtime status" : "Show runtime status"
+            }
+            hint="Runtime status (⌥⌘0)"
+            icon="panelR"
+            aria-controls="chat-runtime-status"
+            aria-expanded={inspectorVisible}
+            onClick={() =>
+              isMobile
+                ? setMobileInspectorOpen((v) => !v)
+                : setInspectorOpen((v) => !v)
+            }
+          />
+        </PageActions>
         <AsyncContent
           pending={conversation.isPending}
           error={!data ? conversation.error : null}
@@ -400,10 +385,14 @@ export function ChatPage() {
                             failed={latest?.state === "failed"}
                             onCopyToComposer={pickDraft}
                             onSendAgain={handleSendAgain}
+                            layout={layout}
                           />
                           {activeRun && (
                             <MessageScrollerItem messageId="working">
-                              <WorkingBubble />
+                              <ActiveTurn
+                                trace={activeTrace}
+                                notes={layout.activeNotes}
+                              />
                             </MessageScrollerItem>
                           )}
                           {!activeRun && latest?.state === "failed" && (
@@ -596,132 +585,50 @@ export function ChatPage() {
                       <PopoverContent
                         side="top"
                         align="end"
-                        className="w-80"
+                        className="w-72 gap-0 p-1"
                         id="model-picker"
+                        aria-label="Model for this chat"
                       >
-                        <PopoverTitle>Model for this chat</PopoverTitle>
                         {profiles.isPending ? (
-                          <p role="status">Loading provider profiles…</p>
+                          <p role="status" className="model-picker-status">
+                            <Spinner /> Loading provider profiles…
+                          </p>
                         ) : profiles.isError ? (
-                          <>
+                          <div className="model-picker-status">
                             <ErrorNotice error={profiles.error} />
                             <Button
                               variant="outline"
+                              size="sm"
                               onClick={() => void profiles.refetch()}
                             >
-                              Retry loading profiles
+                              Retry
                             </Button>
-                          </>
+                          </div>
                         ) : activeProfile ? (
-                          <FieldGroup>
-                            <Field>
-                              <FieldLabel htmlFor="chat-profile">
-                                Provider profile
-                              </FieldLabel>
-                              <NativeSelect
-                                id="chat-profile"
-                                disabled={
-                                  saveModelChoice.isPending ||
-                                  config.isPending ||
-                                  config.isError
-                                }
-                                className="w-full"
-                                value={activeProfile.id}
-                                onChange={(e) => {
-                                  selectModelChoice({
-                                    profileId: e.target.value,
-                                    model: null,
-                                  });
-                                }}
-                              >
-                                {profiles.data?.map((p) => (
-                                  <NativeSelectOption key={p.id} value={p.id}>
-                                    {p.name}
-                                  </NativeSelectOption>
-                                ))}
-                              </NativeSelect>
-                            </Field>
-                            <Field>
-                              <FieldLabel htmlFor="chat-model">
-                                Model
-                              </FieldLabel>
-                              <NativeSelect
-                                id="chat-model"
-                                className="w-full"
-                                disabled={
-                                  saveModelChoice.isPending ||
-                                  config.isPending ||
-                                  config.isError
-                                }
-                                value={activeModelName}
-                                onChange={(e) =>
-                                  selectModelChoice({
-                                    profileId: activeProfile.id,
-                                    model: e.target.value,
-                                  })
-                                }
-                              >
-                                {modelOptions.map((option) => (
-                                  <NativeSelectOption
-                                    key={option.id}
-                                    value={option.id}
-                                  >
-                                    {option.name || option.id}
-                                    {option.is_free ? " · Free" : ""}
-                                  </NativeSelectOption>
-                                ))}
-                              </NativeSelect>
-                              <FieldDescription>
-                                {models.isFetching
-                                  ? "Loading models…"
-                                  : saveModelChoice.isPending
-                                    ? "Saving to server…"
-                                    : model === null
-                                      ? `Using profile default: ${activeProfile.default_model || "not set"}`
-                                      : "Saved on the server."}
-                              </FieldDescription>
-                              {models.isError && (
-                                <>
-                                  <ErrorNotice error={models.error} />
-                                  <Button
-                                    variant="outline"
-                                    onClick={() => void models.refetch()}
-                                  >
-                                    Retry loading models
-                                  </Button>
-                                </>
-                              )}
-                            </Field>
-                            <Button
-                              variant="outline"
-                              disabled={
-                                model === null ||
-                                saveModelChoice.isPending ||
-                                config.isPending ||
-                                config.isError
-                              }
-                              onClick={() => {
-                                selectModelChoice({
-                                  profileId: activeProfile.id,
-                                  model: null,
-                                });
-                              }}
-                            >
-                              Use profile default
-                            </Button>
-                          </FieldGroup>
+                          <ModelPicker
+                            profiles={profiles.data ?? []}
+                            activeProfile={activeProfile}
+                            models={modelOptions}
+                            model={model === null ? null : activeModelName}
+                            loading={models.isFetching}
+                            error={models.isError ? models.error : undefined}
+                            onRetry={() => void models.refetch()}
+                            disabled={
+                              saveModelChoice.isPending ||
+                              config.isPending ||
+                              config.isError
+                            }
+                            onSelect={selectModelChoice}
+                            onManage={manageProviders}
+                          />
                         ) : (
-                          <p>No provider profiles are configured.</p>
+                          <div className="model-picker-status">
+                            <p>No provider profiles are configured.</p>
+                            <Button size="sm" onClick={manageProviders}>
+                              Connect a provider
+                            </Button>
+                          </div>
                         )}
-                        <Button
-                          variant="ghost"
-                          onClick={() => {
-                            changeModelPickerOpen(false);
-                            navigate("/settings?section=providers");
-                          }}
-                        >
-                          Manage providers…
-                        </Button>
                       </PopoverContent>
                     </Popover>
                     <InputGroupButton
@@ -820,6 +727,7 @@ function MessageList({
   failed,
   onCopyToComposer,
   onSendAgain,
+  layout,
 }: {
   messages: Message[];
   lastUserIndex: number;
@@ -827,10 +735,13 @@ function MessageList({
   failed: boolean;
   onCopyToComposer: (content: string) => void;
   onSendAgain: () => void;
+  layout: ReturnType<typeof turnLayout>;
 }) {
   const today = new Date();
   let previous: string | null = null;
   return messages.map((message, index) => {
+    if (layout.hidden.has(index)) return null;
+    const traceId = layout.headers.get(index) ?? null;
     const date = new Date(message.created_at);
     const key = Number.isNaN(date.getTime()) ? null : localDateKey(date);
     const separator =
@@ -856,8 +767,10 @@ function MessageList({
               }
             />
           ) : (
-            <AgentTurn
+            <TracedAgentTurn
               message={message}
+              traceId={traceId}
+              notes={layout.notes.get(index)}
               onSendAgain={
                 !busy && !failed && index === messages.length - 1
                   ? onSendAgain

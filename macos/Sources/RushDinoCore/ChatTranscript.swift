@@ -152,6 +152,24 @@ public enum ChatTranscript {
         return result
     }
 
+    /// How long each agent turn worked, keyed by turn id: from the operator's message to the
+    /// turn's last reply. Turns without both timestamps have none.
+    public static func workDurations(_ turns: [TranscriptTurn]) -> [String: TimeInterval] {
+        var worked: [String: TimeInterval] = [:]
+        for (index, turn) in turns.enumerated() where index > 0 {
+            guard case .agent(let agent) = turn, case .user(let question) = turns[index - 1],
+                  let start = ServerDate.parse(question.createdAt),
+                  let end = ServerDate.parse(agent.repliedAt) else { continue }
+            worked[agent.id] = max(end.timeIntervalSince(start), 0)
+        }
+        return worked
+    }
+
+    /// Whole seconds, as the web's "Worked for 8s".
+    public static func workedLabel(_ seconds: TimeInterval) -> String {
+        "\(Int(max(seconds, 0)))s"
+    }
+
     /// Trace ids of operator turns that got no reply, keyed by message id.
     public static func unansweredTraces(_ turns: [TranscriptTurn]) -> [String: String] {
         var traces: [String: String] = [:]

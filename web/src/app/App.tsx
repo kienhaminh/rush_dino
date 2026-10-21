@@ -1,10 +1,16 @@
 import { Navigate, Route, Routes } from "react-router-dom";
 import { WorkspaceLayout } from "./WorkspaceLayout";
+import { AgentsTeamPage } from "../features/agents/AgentsTeamPage";
 import { lazy } from "react";
 
 const ChatPage = lazy(() =>
   import("../features/chat/ChatPage").then((module) => ({
     default: module.ChatPage,
+  })),
+);
+const ProjectsIndex = lazy(() =>
+  import("../features/projects/ProjectsIndex").then((module) => ({
+    default: module.ProjectsIndex,
   })),
 );
 const ProjectPage = lazy(() =>
@@ -81,6 +87,7 @@ export function App() {
       <Route element={<WorkspaceLayout />}>
         <Route index element={<Navigate to="/chat" replace />} />
         <Route path="chat" element={<ChatPage />} />
+        <Route path="projects" element={<ProjectsIndex />} />
         <Route path="projects/:id" element={<ProjectPage />} />
         <Route path="inbox" element={<AgentInboxPage />} />
         <Route path="tasks" element={<Navigate to="/inbox" replace />} />
@@ -92,8 +99,19 @@ export function App() {
           element={<Navigate to="/workflows" replace />}
         />
         <Route path="workflows/:id" element={<WorkflowsPage />} />
-        <Route path="agents" element={<AgentsPage />} />
-        <Route path="team-activity" element={<TeamActivityPage />} />
+        <Route
+          path="agents"
+          element={
+            <AgentsTeamPage
+              agents={<AgentsPage />}
+              activity={<TeamActivityPage />}
+            />
+          }
+        />
+        <Route
+          path="team-activity"
+          element={<Navigate to="/agents?view=activity" replace />}
+        />
         <Route path="agents/:id" element={<AgentPage />} />
         <Route path="studios" element={<StudiosPage />} />
         <Route path="studios/:id" element={<StudioPage />} />

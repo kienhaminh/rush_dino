@@ -81,8 +81,8 @@ struct UserTurn: View {
     }
 }
 
-/// Agent reply to one operator message, with its actions below on hover.
-/// While the run is live the turn is a single status bubble.
+/// Agent reply to one operator message, as on the Scenarios page: a "Working" header with its
+/// steps while the run is live, folded to "Worked for Ns" once done, above the reply as open text.
 struct AgentTurnView: View {
     let turn: AgentTurn
     var store: AppStore?
@@ -90,17 +90,27 @@ struct AgentTurnView: View {
     /// Non-nil while this turn is the live run.
     let streamingSince: Date?
     var stopped = false
+    /// How long the finished turn worked, from the question to its last reply.
+    var worked: TimeInterval?
     /// Set on the latest finished turn: sends the prompt that produced it again.
     var askAgain: (() -> Void)?
     var openTrace: (() -> Void)?
 
     @State private var hover = TurnHover()
+    /// How long the run took when it finished here; live replies have no timestamps until reload.
+    @State private var ranFor: TimeInterval?
 
     var body: some View {
-        if let streamingSince {
-            WorkingBubble(steps: turn.steps, since: streamingSince)
-        } else {
-            reply
+        let took = worked ?? ranFor
+        VStack(alignment: .leading, spacing: 0) {
+            if streamingSince != nil || took != nil || stepCount > 0 {
+                TurnTrace(steps: turn.steps, since: streamingSince, worked: took, stopped: stopped)
+                    .padding(.top, 4)
+            }
+            if streamingSince == nil || !turn.text.isEmpty { reply }
+        }
+        .onChange(of: streamingSince) { since, _ in
+            if let since { ranFor = Date().timeIntervalSince(since) }
         }
     }
 
@@ -185,58 +195,68 @@ private struct TurnOutcome: View {
     }
 }
 
-/// The one bubble a live run shows: the current step, how far it got, how long it has run, and
-/// the steps so far behind a disclosure.
-struct WorkingBubble: View {
+/// The steps behind a turn: open with a running clock while it works, folded to
+/// "Worked for Ns" once done. Click the header to open or fold them.
+struct TurnTrace: View {
     let steps: [ToolStep]
-    let since: Date
-    @State private var expanded = false
+    /// Set while the run is live.
+    var since: Date?
+    var worked: TimeInterval?
+    var stopped = false
+    @State private var toggled: Bool?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var current: String {
-        if let running = steps.last(where: { $0.state == .running }) { return "Running \(running.name)…" }
-        return steps.isEmpty ? "Thinking…" : "Writing the reply…"
+    private var live: Bool { since != nil }
+    private var open: Bool { toggled ?? live }
+
+    private var title: String {
+        if live { return "Working" }
+        let took = worked.map(ChatTranscript.workedLabel)
+        if stopped { return took.map { "Stopped after \($0)" } ?? "Stopped" }
+        if let took { return "Worked for \(took)" }
+        return steps.count == 1 ? "1 step" : "\(steps.count) steps"
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 12) {
             Button {
-                withAnimation(controlMotion(reduceMotion, 0.2)) { expanded.toggle() }
+                withAnimation(controlMotion(reduceMotion, 0.2)) { toggled = !open }
             } label: {
-                HStack(spacing: 10) {
-                    ProgressView().controlSize(.small)
-                    Text(current)
-                        .font(.system(size: 13.5))
-                        .foregroundStyle(Theme.textMuted)
-                    if !steps.isEmpty {
-                        Text("Step \(steps.count)")
-                            .font(.system(size: 13.5))
-                            .foregroundStyle(Theme.textMuted)
+                HStack(spacing: 6) {
+                    if live {
+                        ProgressView().controlSize(.mini).frame(width: 13)
+                    } else {
+                        Image(systemName: stopped ? "stop.circle" : "checkmark")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Theme.icon)
+                            .frame(width: 13)
                     }
-                    Elapsed(since: since)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(Theme.icon)
-                        .rotationEffect(.degrees(expanded ? 180 : 0))
+                    Text(title)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Theme.textMuted)
+                    if let since { Elapsed(since: since) }
+                    if !steps.isEmpty {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(Theme.icon)
+                            .rotationEffect(.degrees(open ? 90 : 0))
+                    }
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Show steps")
-            .accessibilityValue(expanded ? "Expanded" : "Collapsed")
-            if expanded {
-                VStack(alignment: .leading, spacing: 5) {
+            .disabled(steps.isEmpty)
+            .accessibilityLabel(title)
+            .accessibilityValue(steps.isEmpty ? "" : open ? "Expanded" : "Collapsed")
+            if open && !steps.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
                     ForEach(steps) { StepLine(step: $0) }
                 }
-                .padding(.leading, 25)
+                .padding(.leading, 19)
             }
         }
-        .padding(.horizontal, 15)
-        .padding(.vertical, 10)
-        .background(Theme.fill, in: bubbleShape(tail: .leading))
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("RushDino is working")
     }
 }
 

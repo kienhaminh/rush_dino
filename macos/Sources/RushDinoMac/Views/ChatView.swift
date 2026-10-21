@@ -127,6 +127,7 @@ struct ChatTranscriptView: View {
     private var transcript: some View {
         let turns = ChatTranscript.turns(store.messages)
         let unanswered = ChatTranscript.unansweredTraces(turns)
+        let worked = ChatTranscript.workDurations(turns)
         let lastUser = store.messages.last { $0.role == .user }
         let live = store.isSending || store.chatBusy
         let streamingID = store.streamingMessageId
@@ -174,6 +175,7 @@ struct ChatTranscriptView: View {
                             streamingSince: streamingID.map(agent.messageIDs.contains) == true
                                 ? store.streamingStartedAt ?? Date() : nil,
                             stopped: agent.messageIDs.contains(where: store.stoppedMessageIDs.contains),
+                            worked: worked[agent.id],
                             askAgain: !live && turn.id == turns.last?.id
                                 ? lastUser.map { user in { store.sendMessage(user.content, projectID: user.projectId) } } : nil,
                             openTrace: agent.traceId == nil ? nil : { store.openTrace(for: agent) }
@@ -184,7 +186,7 @@ struct ChatTranscriptView: View {
                     }) { AnsweredQuestionLine(question: $0) }
                 }
                 if live && !hasLiveTurn {
-                    WorkingBubble(steps: [], since: store.streamingStartedAt ?? Date())
+                    TurnTrace(steps: [], since: store.streamingStartedAt ?? Date())
                 }
                 ForEach(answered.filter { question in
                     question.afterMessageID.map { !anchored.contains($0) } ?? true

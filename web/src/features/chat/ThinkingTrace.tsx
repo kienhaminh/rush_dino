@@ -3,6 +3,7 @@ import { AlertCircle } from "lucide-react";
 import { QuietIcon, type QuietIconName } from "@/components/QuietIcon";
 import { cn } from "@/lib/utils";
 import type { Span, Trace } from "./MessageTrace";
+import type { TurnNote } from "./turnLayout";
 import "./ThinkingTrace.css";
 
 type Icon = QuietIconName;
@@ -10,6 +11,8 @@ type Icon = QuietIconName;
 type Step = {
   id: string;
   tool: string;
+  /** When the step began; notes slot in by it. */
+  startedAt: string;
   icon: Icon;
   chipIcon: Icon;
   label: string;
@@ -384,6 +387,7 @@ function stepsOf(
     steps.push({
       id: span.spanId,
       tool: span.kind === "llm_call" ? "llm_call" : span.name,
+      startedAt: span.startedAt,
       icon: kind.icon,
       chipIcon: kind.chipIcon ?? kind.icon,
       label: "",
@@ -410,6 +414,27 @@ function stepsOf(
           : kind.done(count, span),
     };
   });
+}
+
+/** Steps in order, each note just before the first step that began after it. */
+function interleave(
+  steps: Step[],
+  notes: TurnNote[],
+): ({ step: Step } | { note: TurnNote })[] {
+  const pending = [...notes].sort(
+    (a, b) => Date.parse(a.at) - Date.parse(b.at),
+  );
+  const timeline: ({ step: Step } | { note: TurnNote })[] = [];
+  for (const step of steps) {
+    let next = pending[0];
+    while (next && Date.parse(next.at) <= Date.parse(step.startedAt)) {
+      timeline.push({ note: next });
+      pending.shift();
+      next = pending[0];
+    }
+    timeline.push({ step });
+  }
+  return timeline.concat(pending.map((note) => ({ note })));
 }
 
 function useNow(live: boolean, now: number | undefined): number {
@@ -509,12 +534,15 @@ export function ThinkingTrace({
   now,
   className,
   thoughts = true,
+  notes = [],
 }: {
   trace: Trace;
   now?: number;
   className?: string;
   /** false drops finished "Thought for …" steps and keeps the actions. */
   thoughts?: boolean;
+  /** What Dino said before its tool calls, placed among the steps by time. */
+  notes?: TurnNote[];
 }) {
   // Open while it works, folded once done, unless you toggled it.
   const [toggled, setToggled] = useState<boolean | null>(null);
@@ -531,6 +559,7 @@ export function ThinkingTrace({
   const steps = stepsOf(trace).filter(
     (step) => thoughts || step.tool !== "llm_call" || step.status === "running",
   );
+  const timeline = interleave(steps, notes);
   const title = live
     ? "Working"
     : failed
@@ -576,7 +605,14 @@ export function ThinkingTrace({
       >
         <div className="thinking-fold-inner">
           <ol className="thinking-steps" aria-live="polite">
-            {steps.map((step) => {
+            {timeline.map((item) => {
+              if ("note" in item)
+                return (
+                  <li key={item.note.id} className="thinking-step note">
+                    <p className="thinking-note">{item.note.text}</p>
+                  </li>
+                );
+              const { step } = item;
               const running = step.status === "running";
               const expanded = allSources.has(step.id);
               const shown = expanded

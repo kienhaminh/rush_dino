@@ -1,5 +1,13 @@
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { createElement, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { linkLabel, parseMarkdown, splitUrls } from "./markdown";
@@ -33,6 +41,39 @@ export function MarkdownContent({
               className: "md-heading",
             },
             renderInline(part.content),
+          );
+        }
+        if (part.type === "table") {
+          return (
+            <Table key={index} className="md-table">
+              <TableHeader>
+                <TableRow>
+                  {part.header.map((cell, column) => (
+                    <TableHead
+                      key={column}
+                      style={{ textAlign: part.align[column] ?? undefined }}
+                    >
+                      {renderInline(cell)}
+                    </TableHead>
+                  ))}
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {part.rows.map((row, rowIndex) => (
+                  <TableRow key={rowIndex}>
+                    {row.map((cell, column) => (
+                      <TableCell
+                        key={column}
+                        className="min-w-[6em] align-top whitespace-normal"
+                        style={{ textAlign: part.align[column] ?? undefined }}
+                      >
+                        {renderInline(cell)}
+                      </TableCell>
+                    ))}
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
           );
         }
         if (part.type === "list") {

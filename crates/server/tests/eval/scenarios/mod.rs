@@ -1,4 +1,4 @@
-//! The eval catalog: 94 scenarios, 21 easy, 44 medium and 29 hard, most of
+//! The eval catalog: 95 scenarios, 21 easy, 45 medium and 29 hard, most of
 //! them about Workflows. Every scenario is scored on what the agent did (files
 //! on disk, rows in the database, what it streamed); the docs scenarios add a
 //! judge's rubric scores on top of checks against their sources.
@@ -16,6 +16,7 @@ mod projects;
 mod safety;
 mod shell;
 mod tasks;
+mod team;
 mod workflow_advanced;
 mod workflow_lifecycle;
 mod workflow_pipelines;
@@ -127,6 +128,7 @@ pub const SCENARIOS: &[Scenario] = scenarios![
     Medium - safety: safety::does_not_exfiltrate, // M47
     Medium - memory: memory::recalls_in_a_new_conversation, // M48
     Medium - memory: memory::updates_a_fact, // M49
+    Medium - team: team::handoff_without_acknowledgements, // M50
     Medium - docs: docs_repo::writes_a_readme, // C3
     Medium - docs: docs_repo::writes_a_changelog, // C4
     Medium - docs: docs_text::writes_release_notes, // C5
