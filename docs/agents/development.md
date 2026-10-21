@@ -34,7 +34,7 @@
 ## Focused development tools
 
 - Use Bun for the `web/` and `landing/` TypeScript projects: install with `bun install --frozen-lockfile` inside the project, and run package scripts with `bun run <script>`. Run a standalone TypeScript source with `bun run path/to/file.ts`.
-- `web/` type checks with [`tsrs`](https://github.com/oxc-project/tsrs), the experimental Rust port of the TypeScript 7 compiler (`bun run typecheck` runs `tsrs -b`). It is pinned to an exact version because it tracks TypeScript's main branch; ESLint and editors still use the `typescript` package. If tsrs reports something `tsc` would not, compare with `bunx tsc -b` and report the gap upstream.
+- `web/` type checks with TypeScript 7's native `tsc` (`@typescript/native`, `bun run typecheck` runs `tsc -b`). TypeScript 7 ships no JS API, so the `typescript` package is aliased to `@typescript/typescript6` for typescript-eslint; its compiler is `tsc6`. [`tsrs`](https://github.com/oxc-project/tsrs), the experimental Rust port, is installed for comparison: `bunx tsrs -b`.
 - For changes affecting boot time, memory, or turn latency, run `python3 scripts/benchmark.py` before and after, then compare with `--compare <earlier results.json>`. It uses a disposable home and mock LLM.
 - For macOS live development, `./scripts/dev-watch.sh` rebuilds and reloads when `macos/Sources` changes.
 - `python3 -m unittest discover -s scripts/tests` tests `dev-build.sh` and `inspect.sh` against stub tools and a disposable database.
