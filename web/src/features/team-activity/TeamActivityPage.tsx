@@ -115,7 +115,7 @@ export function TeamActivityPage() {
               <SelectTrigger
                 size="sm"
                 aria-label="Filter by agent"
-                className="w-36 max-w-full text-xs"
+                className="w-36 text-xs"
               >
                 <SelectValue />
               </SelectTrigger>
@@ -137,7 +137,7 @@ export function TeamActivityPage() {
               <SelectTrigger
                 size="sm"
                 aria-label="Filter by time"
-                className="w-32 max-w-full text-xs"
+                className="w-32 text-xs"
               >
                 <SelectValue />
               </SelectTrigger>
@@ -159,7 +159,7 @@ export function TeamActivityPage() {
               <SelectTrigger
                 size="sm"
                 aria-label="Filter by message status"
-                className="w-32 max-w-full text-xs"
+                className="w-32 text-xs"
               >
                 <SelectValue />
               </SelectTrigger>
@@ -242,45 +242,33 @@ function ActivityFeed({
           </Button>
         </div>
       )}
-      <div className="team-section-heading">
-        {feed.data && (
-          <span>
-            {messages.length} messages ·{" "}
-            {feed.isError ? "updates unavailable" : "live"}
+      <div className="team-toolbar">
+        <div className="team-toolbar-row">
+          <span className="team-count" aria-live="polite">
+            {feed.data && (
+              <>
+                <i
+                  className={`team-dot ${feed.isError ? "team-dot-failed" : "team-dot-live"}`}
+                  title={feed.isError ? "Updates unavailable" : "Live"}
+                />
+                {messages.length} messages
+                {feed.isError && <span> · updates unavailable</span>}
+              </>
+            )}
           </span>
-        )}
-        {messages.length > 0 && (
-          <span className="team-legend">
-            <span>
-              <i className="team-key" /> Message
-            </span>
-            <span>
-              <i className="team-key is-reply" /> Reply
-            </span>
-            <span>
-              <i className="team-dot team-dot-live" /> Processing
-            </span>
-            <span>
-              <i className="team-dot team-dot-queued" /> Queued
-            </span>
-            <span>
-              <i className="team-dot team-dot-failed" /> Failed
-            </span>
-          </span>
-        )}
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          {filters}
+          <div className="team-filters">{filters}</div>
+          <Button
+            className="team-refresh"
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Refresh team activity"
+            title="Refresh"
+            disabled={feed.isFetching}
+            onClick={() => void feed.refetch()}
+          >
+            <QuietIcon name="refresh" />
+          </Button>
         </div>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Refresh team activity"
-          title="Refresh"
-          disabled={feed.isFetching}
-          onClick={() => void feed.refetch()}
-        >
-          <QuietIcon name="refresh" />
-        </Button>
       </div>
       <AsyncContent
         pending={feed.isPending}
@@ -327,6 +315,23 @@ function ActivityFeed({
                   : undefined
               }
             />
+            <p className="team-legend" aria-label="Legend">
+              <span>
+                <i className="team-key" /> Message
+              </span>
+              <span>
+                <i className="team-key is-reply" /> Reply
+              </span>
+              <span>
+                <i className="team-dot team-dot-live" /> Processing
+              </span>
+              <span>
+                <i className="team-dot team-dot-queued" /> Queued
+              </span>
+              <span>
+                <i className="team-dot team-dot-failed" /> Failed
+              </span>
+            </p>
           </>
         )}
       </AsyncContent>

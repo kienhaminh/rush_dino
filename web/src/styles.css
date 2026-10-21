@@ -723,9 +723,18 @@
     height: 32px;
   }
 }
+/* Narrow title bars keep the switch, as icons named for screen readers. */
 @media (max-width: 767px) {
-  .quiet-header .header-view-switch {
-    display: none;
+  .quiet-header .header-view-switch [role="radio"] {
+    padding: 0 9px;
+  }
+  .quiet-header .header-view-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 }
 /* One look for every title-bar control (HeaderIconButton). */

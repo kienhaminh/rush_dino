@@ -48,7 +48,7 @@ export function HeaderViewSwitch<T extends string>({
           onKeyDown={(event) => move(event, index)}
         >
           {option.icon}
-          {option.label}
+          <span className="header-view-label">{option.label}</span>
         </button>
       ))}
     </div>
