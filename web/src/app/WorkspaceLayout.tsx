@@ -335,7 +335,7 @@ function WorkspaceShell() {
                   </SidebarMenu>
                 </SidebarGroupContent>
               </SidebarGroup>
-              <SidebarGroup>
+              <SidebarGroup className="workspace-projects-group">
                 <SidebarGroupLabel>
                   Projects
                   <SidebarGroupAction

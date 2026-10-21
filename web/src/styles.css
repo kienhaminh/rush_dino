@@ -445,6 +445,10 @@
   .workspace-shell [data-slot="sidebar-inset"] {
     background: transparent;
   }
+  /* Projects opens the desktop sidebar, so it needs no gap above it. */
+  .workspace-shell .workspace-projects-group [data-slot="sidebar-group-label"] {
+    margin-top: 10px;
+  }
   /* A low header strip on the chrome, above the content card. */
   .workspace-shell .quiet-header {
     height: var(--header-height);
@@ -1743,7 +1747,7 @@
 }
 .runtime-status {
   position: absolute;
-  top: 52px;
+  top: 12px;
   right: 12px;
   bottom: 12px;
   width: 280px;
