@@ -1,5 +1,6 @@
 import { Navigate, Route, Routes } from "react-router-dom";
 import { WorkspaceLayout } from "./WorkspaceLayout";
+import { AgentsTeamPage } from "../features/agents/AgentsTeamPage";
 import { lazy } from "react";
 
 const ChatPage = lazy(() =>
@@ -92,8 +93,19 @@ export function App() {
           element={<Navigate to="/workflows" replace />}
         />
         <Route path="workflows/:id" element={<WorkflowsPage />} />
-        <Route path="agents" element={<AgentsPage />} />
-        <Route path="team-activity" element={<TeamActivityPage />} />
+        <Route
+          path="agents"
+          element={
+            <AgentsTeamPage
+              agents={<AgentsPage />}
+              activity={<TeamActivityPage />}
+            />
+          }
+        />
+        <Route
+          path="team-activity"
+          element={<Navigate to="/agents?view=activity" replace />}
+        />
         <Route path="agents/:id" element={<AgentPage />} />
         <Route path="studios" element={<StudiosPage />} />
         <Route path="studios/:id" element={<StudioPage />} />

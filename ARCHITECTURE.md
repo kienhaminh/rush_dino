@@ -98,7 +98,7 @@ and read-only reader. Creation and folder changes refresh the existing Library
 search index; Library refresh rescans originals in place. See
 [project documents](docs/project-documents.md).
 
-Team Activity reads the durable agent inbox through authenticated, read-only `/api/team-activity` endpoints. It displays directed communication flows, paginated messages, processing states and direct replies. Polling runs only while the screen is visible; it neither acknowledges messages nor changes dispatcher state. Workflow session execution remains available through traces and Background work.
+Team Activity, the Activity view of the Agents page (`/agents?view=activity`), reads the durable agent inbox through authenticated, read-only `/api/team-activity` endpoints. It displays directed communication flows, paginated messages, processing states and direct replies. Polling runs only while the screen is visible; it neither acknowledges messages nor changes dispatcher state. Workflow session execution remains available through traces and Background work.
 
 The web chat inspector polls authenticated host CPU, memory, swap and uptime metrics while visible. A server-owned collector refreshes OS counters on demand in a blocking worker and keeps the CPU baseline between requests; it does not start an idle sampling loop.
 

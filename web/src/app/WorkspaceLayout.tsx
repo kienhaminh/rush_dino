@@ -37,7 +37,6 @@ import { AutonomyBanner, WorkspaceControls } from "./WorkspaceControls";
 const pageIcon: Record<string, QuietIconName> = {
   agents: "agents",
   workflows: "workflows",
-  "team-activity": "trace",
   studios: "studio",
   projects: "folder",
   settings: "settings",
@@ -176,12 +175,6 @@ function WorkspaceShell() {
             active: page === "agents",
           },
           {
-            to: "/team-activity",
-            label: "Team Activity",
-            icon: "trace",
-            active: page === "team-activity",
-          },
-          {
             to: "/studios",
             label: "Studios",
             icon: "studio",
@@ -305,11 +298,6 @@ function WorkspaceShell() {
                 <SidebarGroupContent>
                   <SidebarMenu>
                     {nav("/agents", "Agents", <QuietIcon name="agents" />)}
-                    {nav(
-                      "/team-activity",
-                      "Team Activity",
-                      <QuietIcon name="trace" />,
-                    )}
                     {nav(
                       "/studios",
                       "Studios",
@@ -445,7 +433,6 @@ function WorkspaceShell() {
                       tasks: "Agent inbox",
                       processes: "Phase guides",
                       agents: "Agents",
-                      "team-activity": "Team Activity",
                       studios: "Studios",
                       settings: "Settings",
                       "ui-kit": "UI kit",

@@ -26,7 +26,7 @@ export function QuickNavigation({
     {
       label: "Team Activity",
       detail: "Agent communication",
-      to: "/team-activity",
+      to: "/agents?view=activity",
     },
     { label: "Studios", detail: "Agent-built apps", to: "/studios" },
     { label: "UI kit", detail: "Component reference", to: "/ui-kit" },
