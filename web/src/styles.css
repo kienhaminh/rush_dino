@@ -594,6 +594,13 @@
   line-height: 21px;
   overflow-wrap: anywhere;
 }
+/* Space the answer from the steps above it, folded or open. */
+.chat-transcript .thinking-trace + .agent-answer {
+  margin-top: 6px;
+}
+.chat-transcript .thinking-trace.open:has(.thinking-fold.open) + .agent-answer {
+  margin-top: 14px;
+}
 .chat-transcript [data-slot="marker"] {
   margin-bottom: 6px;
 }
