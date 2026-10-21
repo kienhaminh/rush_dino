@@ -49,17 +49,27 @@ export type WorkspaceContext = {
   setSidebarOpen: (open: boolean) => void;
 };
 
+/** Pages whose sidebar lists their own items; the others use the full width. */
+const sidebarPages = new Set(["projects", "settings"]);
+
 export function WorkspaceLayout() {
+  const location = useLocation();
+  const page = (location.pathname.split("/")[1] || "chat").toLowerCase();
+  const hasSidebar = sidebarPages.has(page);
+  // Whether the reader keeps the sidebar pinned where there is one.
+  const [pinned, setPinned] = useState(true);
   return (
     <SidebarProvider
+      open={hasSidebar && pinned}
+      onOpenChange={(open) => hasSidebar && setPinned(open)}
       style={{ "--sidebar-width": "240px" } as React.CSSProperties}
       className="workspace-shell h-dvh min-h-0 overflow-hidden"
     >
-      <WorkspaceShell />
+      <WorkspaceShell hasSidebar={hasSidebar} />
     </SidebarProvider>
   );
 }
-function WorkspaceShell() {
+function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
   const { open, openMobile, setOpenMobile, toggleSidebar } = useSidebar();
   const [searching, setSearching] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -152,9 +162,11 @@ function WorkspaceShell() {
       <WorkspaceRail
         open={open}
         onToggle={toggleSidebar}
-        onPeek={peek}
+        onPeek={(show) => hasSidebar && peek(show)}
         onSearch={() => setSearching(true)}
         homeActive={isChat}
+        projectsActive={page === "projects"}
+        canToggle={hasSidebar}
         items={[
           {
             to: "/inbox",
@@ -196,8 +208,8 @@ function WorkspaceShell() {
         aria-label="Workspace navigation"
         data-peek={peeking ? "" : undefined}
         data-hide-now={hideNow ? "" : undefined}
-        onMouseEnter={() => !open && peek(true)}
-        onMouseLeave={() => !open && peek(false)}
+        onMouseEnter={() => hasSidebar && !open && peek(true)}
+        onMouseLeave={() => hasSidebar && !open && peek(false)}
       >
         <SidebarHeader>
           <div className="flex items-center justify-between gap-2">

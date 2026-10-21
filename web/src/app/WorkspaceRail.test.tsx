@@ -22,6 +22,8 @@ async function render(overrides: Partial<Props> = {}) {
     onPeek: (show) => calls.push(show ? "peek" : "unpeek"),
     onSearch: () => calls.push("search"),
     homeActive: false,
+    projectsActive: false,
+    canToggle: true,
     items: [
       { to: "/inbox", label: "Agent inbox", icon: "list", active: true },
       { to: "/agents", label: "Agents", icon: "agents", active: false },
@@ -51,23 +53,44 @@ test("every destination is an icon link named for screen readers", async () => {
   expect(byLabel("Settings")?.getAttribute("href")).toBe("/settings");
 });
 
-test("hovering Home peeks at the sidebar while it is closed", async () => {
-  const { byLabel, calls } = await render();
-  const home = byLabel("Home")!;
-  await act(async () => {
-    home.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
-    home.dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
-  });
-  expect(calls).toEqual(["peek", "unpeek"]);
+test("Projects sits right under Home", async () => {
+  const { host, byLabel } = await render({ projectsActive: true });
+  const links = [...host.querySelectorAll("nav > a, nav > button")].map((e) =>
+    e.getAttribute("aria-label"),
+  );
+  expect(links.slice(1, 3)).toEqual(["Home", "Projects"]);
+  expect(byLabel("Projects")?.getAttribute("href")).toBe("/projects");
+  expect(byLabel("Projects")?.getAttribute("aria-current")).toBe("page");
 });
 
-test("hovering Home does nothing while the sidebar is pinned open", async () => {
-  const { byLabel, calls } = await render({ open: true });
+test("hovering Projects peeks at the sidebar while it is closed", async () => {
+  const { byLabel, calls } = await render();
+  const projects = byLabel("Projects")!;
   await act(async () => {
     byLabel("Home")!.dispatchEvent(
       new MouseEvent("mouseover", { bubbles: true }),
     );
+    projects.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    projects.dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
   });
+  expect(calls).toEqual(["peek", "unpeek"]);
+});
+
+test("hovering Projects does nothing while the sidebar is pinned open", async () => {
+  const { byLabel, calls } = await render({ open: true });
+  await act(async () => {
+    byLabel("Projects")!.dispatchEvent(
+      new MouseEvent("mouseover", { bubbles: true }),
+    );
+  });
+  expect(calls).toEqual([]);
+});
+
+test("a page without a sidebar disables the toggle", async () => {
+  const { byLabel, calls } = await render({ canToggle: false });
+  const toggle = byLabel("Show sidebar")!;
+  expect(toggle.hasAttribute("disabled")).toBe(true);
+  await act(async () => toggle.click());
   expect(calls).toEqual([]);
 });
 

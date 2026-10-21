@@ -39,8 +39,9 @@ function RailButton({
 }
 
 /**
- * The always-visible icon rail on desktop. Hovering Home peeks at the
- * sidebar; the toggle pins it open beside the rail.
+ * The always-visible icon rail on desktop. The sidebar belongs to the pages
+ * that have one (Projects, Settings): hovering Projects peeks at it, and the
+ * toggle pins it open beside the rail.
  */
 export function WorkspaceRail({
   open,
@@ -48,6 +49,8 @@ export function WorkspaceRail({
   onPeek,
   onSearch,
   homeActive,
+  projectsActive,
+  canToggle,
   items,
   settingsActive,
   connection,
@@ -58,6 +61,9 @@ export function WorkspaceRail({
   onPeek: (show: boolean) => void;
   onSearch: () => void;
   homeActive: boolean;
+  projectsActive: boolean;
+  /** False on pages without a sidebar. */
+  canToggle: boolean;
   items: RailItem[];
   settingsActive: boolean;
   connection: "connecting" | "connected" | "offline";
@@ -80,6 +86,7 @@ export function WorkspaceRail({
             type="button"
             aria-label={open ? "Hide sidebar" : "Show sidebar"}
             aria-expanded={open}
+            disabled={!canToggle}
             onClick={onToggle}
           />
         }
@@ -91,11 +98,23 @@ export function WorkspaceRail({
         className="workspace-rail-item"
         aria-label="Home"
         aria-current={homeActive ? "page" : undefined}
-        onMouseOver={() => peek(true)}
-        onMouseOut={() => peek(false)}
       >
         <QuietIcon name="home" />
       </Link>
+      <RailButton
+        label="Projects"
+        render={
+          <Link
+            to="/projects"
+            aria-label="Projects"
+            aria-current={projectsActive ? "page" : undefined}
+            onMouseOver={() => peek(true)}
+            onMouseOut={() => peek(false)}
+          />
+        }
+      >
+        <QuietIcon name="folder" />
+      </RailButton>
       <RailButton
         label="Search workspace"
         hint={
