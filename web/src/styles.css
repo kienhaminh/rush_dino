@@ -322,7 +322,7 @@
     flex-direction: column;
     align-items: center;
     gap: 4px;
-    padding: 6px 0 10px;
+    padding: 14px 0 10px;
     background: var(--sidebar);
   }
   .workspace-rail-item {
@@ -405,8 +405,20 @@
       0 0 0 1px var(--border),
       0 12px 32px rgba(15, 16, 20, 0.14);
   }
+  /* The content sits in a card whose top-left corner curves away from the
+     rail and sidebar chrome. */
+  .workspace-shell {
+    background: var(--sidebar);
+  }
   .workspace-shell [data-slot="sidebar-inset"] {
+    margin-top: 8px;
+    border-top: 1px solid var(--border);
     border-left: 1px solid var(--border);
+    border-top-left-radius: 12px;
+  }
+  /* Line the wordmark up with the rail toggle and the page title. */
+  .workspace-shell .workspace-sidebar [data-slot="sidebar-header"] {
+    height: 60px;
   }
 }
 @media (min-width: 768px) and (prefers-reduced-motion: reduce) {
