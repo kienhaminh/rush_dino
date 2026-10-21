@@ -282,7 +282,8 @@ function WorkspaceShell() {
             </>
           ) : (
             <>
-              <SidebarGroup className="workspace-search-group">
+              {/* The rail carries these on desktop; the mobile sheet has no rail. */}
+              <SidebarGroup className="workspace-search-group md:hidden">
                 <Button
                   variant="outline"
                   className="workspace-search"
@@ -294,7 +295,7 @@ function WorkspaceShell() {
                   <kbd className="ml-auto">⌘K</kbd>
                 </Button>
               </SidebarGroup>
-              <SidebarGroup>
+              <SidebarGroup className="md:hidden">
                 <SidebarMenu>
                   {nav("/chat", "Dino", <MascotAvatar size={20} />)}
                   {nav(
