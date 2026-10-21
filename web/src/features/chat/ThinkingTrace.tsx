@@ -609,12 +609,7 @@ export function ThinkingTrace({
               if ("note" in item)
                 return (
                   <li key={item.note.id} className="thinking-step note">
-                    <span className="thinking-node" aria-hidden="true">
-                      <QuietIcon name="chat" size={13} />
-                    </span>
-                    <div className="thinking-body">
-                      <p className="thinking-note">{item.note.text}</p>
-                    </div>
+                    <p className="thinking-note">{item.note.text}</p>
                   </li>
                 );
               const { step } = item;

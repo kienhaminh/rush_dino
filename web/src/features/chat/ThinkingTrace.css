@@ -208,6 +208,13 @@
   line-height: 18px;
 }
 
+/* A line Dino said on its way to a tool call: plain text, off the timeline,
+   which breaks around it. */
+.thinking-step.note::before,
+.thinking-step:has(+ .thinking-step.note)::before {
+  display: none;
+}
+
 /* A line Dino said on its way to a tool call. */
 .thinking-note {
   margin: 0;
