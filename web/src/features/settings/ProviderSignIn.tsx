@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
@@ -28,16 +28,25 @@ export function ProviderSignIn({
   const client = useQueryClient();
   const [redirect, setRedirect] = useState("");
   const start = useMutation({
-    mutationFn: async () => {
-      const started = await settingsApi.startProfileSignIn(profile.id);
-      const url = signInUrl(profile.provider_kind, started.auth_url);
-      if (!url)
-        throw new Error("The provider returned an unsupported sign-in URL.");
-      return {
-        sessionId: started.session_id,
-        url,
-        listening: started.callback_listening,
-      };
+    mutationFn: async (popup: Window | null) => {
+      if (!popup)
+        throw new Error(
+          "Allow pop-ups for RushDino, then click Sign in again.",
+        );
+      try {
+        const started = await settingsApi.startProfileSignIn(profile.id);
+        const url = signInUrl(profile.provider_kind, started.auth_url);
+        if (!url)
+          throw new Error("The provider returned an unsupported sign-in URL.");
+        popup.location.replace(url);
+        return {
+          sessionId: started.session_id,
+          listening: started.callback_listening,
+        };
+      } catch (error) {
+        popup.close();
+        throw error;
+      }
     },
     onSuccess: () => setRedirect(""),
   });
@@ -53,6 +62,13 @@ export function ProviderSignIn({
       await client.invalidateQueries({ queryKey: settingsKeys.profiles });
     },
   });
+  function signIn() {
+    // Reserve the tab during the click, before awaiting the OAuth session.
+    const popup = window.open("about:blank", "_blank");
+    if (popup) popup.opener = null;
+    complete.reset();
+    start.mutate(popup);
+  }
   // RushDino takes the redirect itself where it can; the paste field stays as a fallback.
   const callback = useQuery({
     queryKey: ["profile-sign-in", profile.id, start.data?.sessionId],
@@ -112,20 +128,12 @@ export function ProviderSignIn({
             : "Sign in with your subscription account to replace this profile's saved sign-in."}
         </p>
         {connected ? null : !start.data ? (
-          <Button disabled={busy} onClick={() => start.mutate()}>
+          <Button disabled={busy} onClick={signIn}>
             {start.isPending ? <Spinner data-icon="inline-start" /> : null}
-            {start.isPending ? "Preparing…" : "Prepare sign-in"}
+            {start.isPending ? "Preparing…" : "Sign in"}
           </Button>
         ) : (
           <>
-            <a
-              className={buttonVariants({ variant: "secondary" })}
-              href={start.data.url}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Open sign-in page
-            </a>
             {start.data.listening && !callbackFailed ? (
               <p
                 className="flex items-center gap-2 text-sm text-muted-foreground"
@@ -154,17 +162,9 @@ export function ProviderSignIn({
           </>
         )}
         <ErrorNotice error={start.error ?? complete.error ?? callbackFailed} />
-        {complete.error || callbackFailed ? (
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={busy}
-            onClick={() => {
-              complete.reset();
-              start.mutate();
-            }}
-          >
-            Start again
+        {start.data && (complete.error || callbackFailed) ? (
+          <Button variant="ghost" size="sm" disabled={busy} onClick={signIn}>
+            Sign in
           </Button>
         ) : null}
       </div>
