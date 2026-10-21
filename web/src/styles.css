@@ -435,9 +435,10 @@
     z-index: 30;
     padding: 6px 0 6px 6px;
   }
+  /* Concentric with the content card's corner it sits 6px inside. */
   .workspace-shell .workspace-sidebar[data-peek] [data-slot="sidebar-inner"] {
     border: 0;
-    border-radius: 12px;
+    border-radius: 6px;
     background: var(--background);
     box-shadow:
       0 0 0 1px var(--border),
