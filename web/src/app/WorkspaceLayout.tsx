@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { ContentLoading } from "@/components/AsyncContent";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useQuery } from "@tanstack/react-query";
@@ -29,6 +29,7 @@ import { ProjectEditor } from "../features/projects/ProjectEditor";
 import { MascotAvatar } from "../features/chat/MascotAvatar";
 import { workflowKeys, workflowsApi } from "../features/workflows/api";
 import { QuickNavigation } from "./QuickNavigation";
+import { WorkspaceRail } from "./WorkspaceRail";
 import { AutonomyBanner, WorkspaceControls } from "./WorkspaceControls";
 
 /** The title bar names each page with its sidebar icon, as in the mock. */
@@ -78,6 +79,32 @@ function WorkspaceShell() {
   });
   const page = (location.pathname.split("/")[1] || "chat").toLowerCase();
   const [actionsSlot, setActionsSlot] = useState<HTMLDivElement | null>(null);
+  // Hovering Home peeks at the closed sidebar; a short grace period lets the
+  // pointer cross from the rail onto it.
+  // Held per address, so following a link closes the peek.
+  const here = location.pathname + location.search;
+  const [peekAt, setPeekAt] = useState<string | null>(null);
+  const peeking = peekAt === here && !open;
+  const setPeeking = (show: boolean) => setPeekAt(show ? here : null);
+  const peekTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const peek = (show: boolean) => {
+    clearTimeout(peekTimer.current);
+    if (show) setPeeking(true);
+    else peekTimer.current = setTimeout(() => setPeekAt(null), 200);
+  };
+  useEffect(() => {
+    if (!peeking) return;
+    const close = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setPeekAt(null);
+    };
+    document.addEventListener("keydown", close);
+    return () => document.removeEventListener("keydown", close);
+  }, [peeking]);
+  const connection = health.isPending
+    ? "connecting"
+    : health.isSuccess
+      ? "connected"
+      : "offline";
   const activeProject = projects.data?.items.find(
     (project) =>
       location.pathname === `/projects/${encodeURIComponent(project.id)}`,
@@ -140,10 +167,54 @@ function WorkspaceShell() {
       >
         Skip to content
       </a>
+      <WorkspaceRail
+        open={open}
+        onToggle={toggleSidebar}
+        onPeek={peek}
+        onSearch={() => setSearching(true)}
+        homeActive={isChat}
+        items={[
+          {
+            to: "/inbox",
+            label: "Agent inbox",
+            icon: "list",
+            active: ["inbox", "tasks", "processes"].includes(page),
+          },
+          {
+            to: "/workflows",
+            label: "Workflows",
+            icon: "workflows",
+            active: page === "workflows",
+          },
+          {
+            to: "/agents",
+            label: "Agents",
+            icon: "agents",
+            active: page === "agents",
+          },
+          {
+            to: "/team-activity",
+            label: "Team Activity",
+            icon: "trace",
+            active: page === "team-activity",
+          },
+          {
+            to: "/studios",
+            label: "Studios",
+            icon: "studio",
+            active: page === "studios",
+          },
+        ]}
+        settingsActive={isSettings}
+        connection={connection}
+      />
       <Sidebar
         variant="inset"
         className="workspace-sidebar"
         aria-label="Workspace navigation"
+        data-peek={peeking ? "" : undefined}
+        onMouseEnter={() => !open && peek(true)}
+        onMouseLeave={() => !open && peek(false)}
       >
         <SidebarHeader>
           <div className="flex items-center justify-between gap-2">
@@ -155,7 +226,6 @@ function WorkspaceShell() {
               <img className="size-[18px]" src="/app-icon.png" alt="" />
               <span className="workspace-wordmark">RushDino</span>
             </Link>
-            <SidebarTrigger aria-label="Toggle sidebar" />
           </div>
         </SidebarHeader>
         <SidebarContent>
@@ -318,7 +388,7 @@ function WorkspaceShell() {
           )}
         </SidebarContent>
         {!isSettings && (
-          <SidebarFooter>
+          <SidebarFooter className="md:hidden">
             <SidebarMenu>
               <SidebarMenuItem>
                 <SidebarMenuButton
@@ -332,13 +402,7 @@ function WorkspaceShell() {
                   <span
                     className="workspace-connection ml-auto flex shrink-0 items-center whitespace-nowrap font-normal text-muted-foreground"
                     role="status"
-                    data-connection={
-                      health.isPending
-                        ? "connecting"
-                        : health.isSuccess
-                          ? "connected"
-                          : "offline"
-                    }
+                    data-connection={connection}
                   >
                     <span className="size-1.5 rounded-full" />
                     {health.isPending
@@ -356,14 +420,11 @@ function WorkspaceShell() {
       <SidebarInset
         id="workspace-content"
         tabIndex={-1}
-        className="min-w-0 overflow-hidden border-border md:border-l md:peer-data-[state=collapsed]:border-l-0"
+        className="min-w-0 overflow-hidden"
       >
         {!isChat && (
           <header className="quiet-header flex shrink-0 items-center">
-            <SidebarTrigger
-              aria-label="Toggle sidebar"
-              className={open ? "md:hidden" : ""}
-            />
+            <SidebarTrigger aria-label="Toggle sidebar" className="md:hidden" />
             {page === "inbox" || page === "tasks" || page === "processes" ? (
               <>
                 <Link

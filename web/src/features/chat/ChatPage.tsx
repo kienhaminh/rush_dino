@@ -319,7 +319,7 @@ export function ChatPage() {
             <Button
               variant="ghost"
               size="icon-sm"
-              className={workspace.sidebarCollapsed ? "" : "md:hidden"}
+              className="md:hidden"
               aria-label="Toggle sidebar"
               onClick={workspace.toggleSidebar}
             >
