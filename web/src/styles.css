@@ -461,9 +461,12 @@
     padding-left: 16px;
     border-bottom: 0;
     background: transparent;
+    /* Moves with the sidebar gap, so the title glides instead of jumping. */
+    transition: padding-left 200ms linear;
   }
   /* A short divider sets the page title apart from the sidebar side. */
   .workspace-shell .quiet-header::before {
+    transition: left 200ms linear;
     position: absolute;
     top: calc(50% - 8px);
     left: var(--header-divider-x, 0px);
@@ -503,7 +506,9 @@
   }
 }
 @media (min-width: 768px) and (prefers-reduced-motion: reduce) {
-  .workspace-shell .workspace-sidebar[data-slot="sidebar-container"] {
+  .workspace-shell .workspace-sidebar[data-slot="sidebar-container"],
+  .workspace-shell .quiet-header,
+  .workspace-shell .quiet-header::before {
     transition: none !important;
   }
 }
