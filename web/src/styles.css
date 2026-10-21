@@ -764,23 +764,21 @@
   background: var(--muted);
   color: var(--primary);
 }
+/* A soft fade where the transcript slides under the header. It stops at the
+   runtime panel and blurs nothing, so neither edge reads as clipped. */
 .chat-header-blur {
   z-index: 4;
   position: absolute;
   top: 0;
   left: 0;
-  right: 0;
-  height: 16px;
+  right: var(--runtime-space, 0px);
+  height: 20px;
   pointer-events: none;
   background: linear-gradient(
-    color-mix(in srgb, var(--background) 75%, transparent),
-    color-mix(in srgb, var(--background) 20%, transparent),
+    var(--background),
+    color-mix(in srgb, var(--background) 60%, transparent) 40%,
     transparent
   );
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
-  -webkit-mask-image: linear-gradient(#000, transparent);
-  mask-image: linear-gradient(#000, transparent);
 }
 .quiet-header button:not(.page-actions *) {
   color: var(--muted-foreground);
