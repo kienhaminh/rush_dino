@@ -14,7 +14,7 @@ import {
   RotateCwIcon,
   SearchIcon,
 } from "lucide-react";
-import { PageActions } from "@/components/PageActions";
+import { BoardListSwitch, type BoardListView } from "../../app/BoardListSwitch";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
@@ -47,7 +47,7 @@ import { isActiveTask, reasonText, stateLabel } from "../tasks/taskState";
 import "./inbox.css";
 
 type LaneKey = "needs" | "running" | "done";
-type View = "board" | "list";
+type View = BoardListView;
 type Action = "start" | "cancel" | "resume";
 type Status = "waiting" | "draft" | "running" | "done" | "cancelled";
 
@@ -265,30 +265,7 @@ export function AgentInboxPage() {
   return (
     <section className="inbox-page" aria-label="Agent inbox">
       <div className="aic" data-view={view}>
-        <PageActions>
-          <div className="aic__views" role="radiogroup" aria-label="Layout">
-            <button
-              type="button"
-              role="radio"
-              aria-checked={view === "board"}
-              className="aic__view"
-              onClick={() => chooseView("board")}
-            >
-              <BoardIcon />
-              Board
-            </button>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={view === "list"}
-              className="aic__view"
-              onClick={() => chooseView("list")}
-            >
-              <ListIcon />
-              List
-            </button>
-          </div>
-        </PageActions>
+        <BoardListSwitch value={view} onChange={chooseView} />
         <div className="aic__tools">
           <InputGroup className="aic__search">
             <InputGroupAddon>
@@ -672,23 +649,6 @@ const line = {
   strokeLinecap: "round",
   strokeLinejoin: "round",
 } as const;
-
-function BoardIcon() {
-  return (
-    <svg width="13" height="13" viewBox="0 0 14 14" aria-hidden="true">
-      <rect x="1.8" y="2.2" width="3.2" height="9.6" rx="1" {...line} />
-      <rect x="8.9" y="2.2" width="3.2" height="6.4" rx="1" {...line} />
-    </svg>
-  );
-}
-
-function ListIcon() {
-  return (
-    <svg width="13" height="13" viewBox="0 0 14 14" aria-hidden="true">
-      <path d="M2.2 3.6h9.6M2.2 7h9.6M2.2 10.4h9.6" {...line} />
-    </svg>
-  );
-}
 
 function PhasesIcon() {
   return (

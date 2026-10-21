@@ -674,6 +674,48 @@
 .quiet-header .page-actions:not(:empty) {
   margin-right: 8px;
 }
+/* One look for every title-bar view switch (HeaderViewSwitch). */
+.header-view-switch {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--sidebar);
+}
+.header-view-switch [role="radio"] {
+  display: inline-flex;
+  height: 26px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border-radius: 6px;
+  color: var(--text-subtle);
+  font-size: 12.5px;
+  font-weight: 500;
+  transition:
+    background-color 180ms,
+    color 180ms,
+    box-shadow 180ms;
+}
+.header-view-switch [role="radio"]:hover {
+  color: var(--foreground);
+}
+.header-view-switch [role="radio"][aria-checked="true"] {
+  background: var(--card);
+  box-shadow: 0 0 0 1px var(--border);
+  color: var(--foreground);
+}
+@media (pointer: coarse) {
+  .header-view-switch [role="radio"] {
+    height: 32px;
+  }
+}
+@media (max-width: 767px) {
+  .quiet-header .header-view-switch {
+    display: none;
+  }
+}
 /* One look for every title-bar control (HeaderIconButton). */
 .workspace-toolbar-actions {
   --toolbar-hover: rgba(15, 16, 20, 0.045);
