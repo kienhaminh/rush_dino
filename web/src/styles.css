@@ -419,7 +419,7 @@
     border-right: 1px solid var(--border);
     border-bottom: 1px solid var(--border);
     border-left: 1px solid var(--border);
-    border-radius: 12px 0 0 12px;
+    border-radius: 18px 0 0 18px;
     background: color-mix(in srgb, var(--sidebar) 45%, var(--background));
   }
   .workspace-shell
@@ -435,10 +435,10 @@
     z-index: 30;
     padding: 6px 0 6px 6px;
   }
-  /* Concentric with the content card's corner it sits 6px inside. */
+  /* 12px sits concentric inside the card's 18px corner, 6px in. */
   .workspace-shell .workspace-sidebar[data-peek] [data-slot="sidebar-inner"] {
     border: 0;
-    border-radius: 6px;
+    border-radius: 12px;
     background: var(--background);
     box-shadow:
       0 0 0 1px var(--border),
@@ -481,8 +481,8 @@
     border-top: 1px solid var(--border);
     border-left: 1px solid var(--border);
     border-bottom: 1px solid var(--border);
-    border-top-left-radius: 12px;
-    border-bottom-left-radius: 12px;
+    border-top-left-radius: 18px;
+    border-bottom-left-radius: 18px;
     margin-bottom: 6px;
     background: var(--background);
   }
