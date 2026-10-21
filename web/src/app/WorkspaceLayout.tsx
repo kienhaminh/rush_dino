@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { ContentLoading } from "@/components/AsyncContent";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useQuery } from "@tanstack/react-query";
@@ -30,6 +30,7 @@ import { MascotAvatar } from "../features/chat/MascotAvatar";
 import { workflowKeys, workflowsApi } from "../features/workflows/api";
 import { QuickNavigation } from "./QuickNavigation";
 import { WorkspaceRail } from "./WorkspaceRail";
+import { useSidebarPeek } from "./useSidebarPeek";
 import { AutonomyBanner, WorkspaceControls } from "./WorkspaceControls";
 
 /** The title bar names each page with its sidebar icon, as in the mock. */
@@ -80,27 +81,8 @@ function WorkspaceShell() {
   const page = (location.pathname.split("/")[1] || "chat").toLowerCase();
   const [actionsSlot, setActionsSlot] = useState<HTMLDivElement | null>(null);
   const [controlsSlot, setControlsSlot] = useState<HTMLDivElement | null>(null);
-  // Hovering Home peeks at the closed sidebar; a short grace period lets the
-  // pointer cross from the rail onto it.
-  // Held per address, so following a link closes the peek.
   const here = location.pathname + location.search;
-  const [peekAt, setPeekAt] = useState<string | null>(null);
-  const peeking = peekAt === here && !open;
-  const setPeeking = (show: boolean) => setPeekAt(show ? here : null);
-  const peekTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const peek = (show: boolean) => {
-    clearTimeout(peekTimer.current);
-    if (show) setPeeking(true);
-    else peekTimer.current = setTimeout(() => setPeekAt(null), 200);
-  };
-  useEffect(() => {
-    if (!peeking) return;
-    const close = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setPeekAt(null);
-    };
-    document.addEventListener("keydown", close);
-    return () => document.removeEventListener("keydown", close);
-  }, [peeking]);
+  const { peeking, hideNow, peek } = useSidebarPeek(open, here);
   const connection = health.isPending
     ? "connecting"
     : health.isSuccess
@@ -220,6 +202,7 @@ function WorkspaceShell() {
         className="workspace-sidebar"
         aria-label="Workspace navigation"
         data-peek={peeking ? "" : undefined}
+        data-hide-now={hideNow ? "" : undefined}
         onMouseEnter={() => !open && peek(true)}
         onMouseLeave={() => !open && peek(false)}
       >

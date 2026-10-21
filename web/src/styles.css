@@ -393,10 +393,13 @@
     .workspace-sidebar[data-slot="sidebar-container"]:not([data-peek]) {
     left: calc(var(--rail-width) - var(--sidebar-width)) !important;
     visibility: hidden;
+    transition:
+      left 200ms ease-in,
+      visibility 0s 200ms;
   }
-  /* The sidebar shows and hides at once, without sliding. */
-  .workspace-shell .workspace-sidebar[data-slot="sidebar-container"],
-  .workspace-shell [data-slot="sidebar-gap"] {
+  /* The toggle slides the sidebar; a peek shows and hides it at once. */
+  .workspace-shell .workspace-sidebar[data-peek],
+  .workspace-shell .workspace-sidebar[data-hide-now] {
     transition: none !important;
   }
   /* Below the header strip, so the brand stays visible above it. Pinned,
@@ -497,6 +500,11 @@
     .quiet-header {
     --header-divider-x: 111px;
     padding-left: 124px;
+  }
+}
+@media (min-width: 768px) and (prefers-reduced-motion: reduce) {
+  .workspace-shell .workspace-sidebar[data-slot="sidebar-container"] {
+    transition: none !important;
   }
 }
 /* Shared by the desktop sidebar and its mobile Sheet. */
