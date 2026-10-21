@@ -1,9 +1,9 @@
 use std::time::{Duration, Instant};
 
 use crate::state::AppState;
-use crate::state::{PendingOAuthSession, PendingOAuthStore};
+use crate::state::{OAuthOutcome, PendingOAuthSession, PendingOAuthStore};
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{header::HeaderName, HeaderValue},
     response::{IntoResponse, Response},
     Json,
@@ -57,6 +57,21 @@ pub struct UpdateProfileRequest {
 pub struct StartOAuthResponse {
     pub session_id: String,
     pub auth_url: String,
+    /// Whether RushDino receives the provider's redirect itself, so nothing needs pasting.
+    pub callback_listening: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct OAuthStatusQuery {
+    pub session_id: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct OAuthStatusResponse {
+    /// `waiting`, `connected`, `failed` or `expired`.
+    pub status: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -325,9 +340,20 @@ pub async fn connect_profile_oauth_start(
         )
         .await;
 
+    let callback_listening = match rushdino_auth::local_callback(&profile.provider_kind) {
+        Some((port, path)) => {
+            state
+                .oauth_callback
+                .ensure_listening(&state, port, path, OAUTH_PENDING_TTL)
+                .await
+        }
+        None => false,
+    };
+
     Ok(Json(StartOAuthResponse {
         session_id,
         auth_url,
+        callback_listening,
     }))
 }
 
@@ -336,39 +362,92 @@ pub async fn connect_profile_oauth_complete(
     Path(profile_id): Path<String>,
     Json(payload): Json<CompleteOAuthRequest>,
 ) -> Result<Json<serde_json::Value>> {
-    let config = AppConfig::load_from_path(&state.config_path)?;
-    let profile = get_oauth_profile(&config, &profile_id)?;
-    let pending = consume_pending_oauth_session(
-        &state.pending_oauth,
-        &payload.session_id,
-        OAUTH_PENDING_TTL,
-        Instant::now(),
-    )
-    .await?;
-
-    if pending.profile_id != profile.id {
+    let pending = state
+        .pending_oauth
+        .get(&payload.session_id)
+        .await
+        .ok_or_else(|| {
+            AppError::Validation("OAuth session expired or was not found. Start again.".into())
+        })?;
+    if pending.profile_id != profile_id {
         return Err(AppError::Validation(
             "OAuth session does not match the selected profile. Start again.".into(),
         ));
     }
-
-    let login = rushdino_auth::oauth_pkce::PendingOAuthLogin {
-        verifier: pending.verifier,
-        state: pending.state,
-        auth_url: pending.auth_url,
-    };
-    rushdino_auth::complete(
-        &profile,
-        &login,
-        &payload.redirect_url,
-        &state.credentials_path,
-    )
-    .await?;
-    crate::provider_connections::clear(&config.data_dir, &profile.id).await;
-
-    let _ = crate::refresh_engine_provider(&state).await;
-
+    finish_oauth_sign_in(&state, &payload.session_id, &payload.redirect_url).await?;
     Ok(Json(serde_json::json!({ "status": "connected" })))
+}
+
+/// Exchanges the redirect of pending sign-in `session_id`, pasted or received at the local
+/// callback, and records how it ended for the web to read.
+pub(crate) async fn finish_oauth_sign_in(
+    state: &AppState,
+    session_id: &str,
+    redirect: &str,
+) -> Result<()> {
+    let result = async {
+        let config = AppConfig::load_from_path(&state.config_path)?;
+        let pending = consume_pending_oauth_session(
+            &state.pending_oauth,
+            session_id,
+            OAUTH_PENDING_TTL,
+            Instant::now(),
+        )
+        .await?;
+        let profile = get_oauth_profile(&config, &pending.profile_id)?;
+        let login = rushdino_auth::oauth_pkce::PendingOAuthLogin {
+            verifier: pending.verifier,
+            state: pending.state,
+            auth_url: pending.auth_url,
+        };
+        rushdino_auth::complete(&profile, &login, redirect, &state.credentials_path).await?;
+        crate::provider_connections::clear(&config.data_dir, &profile.id).await;
+        let _ = crate::refresh_engine_provider(state).await;
+        Ok(())
+    }
+    .await;
+    let outcome = match &result {
+        Ok(()) => OAuthOutcome::Connected,
+        Err(AppError::Validation(message)) => OAuthOutcome::Failed(message.clone()),
+        Err(_) => OAuthOutcome::Failed("Sign-in didn't finish. Start again.".into()),
+    };
+    state
+        .pending_oauth
+        .record_outcome(session_id.to_owned(), outcome)
+        .await;
+    result
+}
+
+pub async fn connect_profile_oauth_status(
+    State(state): State<AppState>,
+    Path(profile_id): Path<String>,
+    Query(query): Query<OAuthStatusQuery>,
+) -> Result<Json<OAuthStatusResponse>> {
+    if let Some(pending) = state.pending_oauth.get(&query.session_id).await {
+        if pending.profile_id != profile_id {
+            return Err(AppError::NotFound("OAuth session not found".into()));
+        }
+        return Ok(Json(OAuthStatusResponse {
+            status: "waiting",
+            message: None,
+        }));
+    }
+    Ok(Json(
+        match state.pending_oauth.outcome(&query.session_id).await {
+            Some(OAuthOutcome::Connected) => OAuthStatusResponse {
+                status: "connected",
+                message: None,
+            },
+            Some(OAuthOutcome::Failed(message)) => OAuthStatusResponse {
+                status: "failed",
+                message: Some(message),
+            },
+            None => OAuthStatusResponse {
+                status: "expired",
+                message: None,
+            },
+        },
+    ))
 }
 
 pub async fn delete_profile(
