@@ -31,7 +31,7 @@ import { Marker, MarkerContent } from "@/components/ui/marker";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Spinner } from "@/components/ui/spinner";
 import { AsyncContent, ErrorNotice } from "../../components/AsyncContent";
-import { WorkspaceControls } from "../../app/WorkspaceControls";
+import { HeaderIconButton } from "../../app/HeaderIconButton";
 import { PageActions } from "@/components/PageActions";
 import { useChat } from "./useChat";
 import { EmptyChatState } from "./EmptyChatState";
@@ -313,36 +313,30 @@ export function ChatPage() {
     <div className="chat-workspace flex min-h-0 flex-1">
       <div className="chat-main relative flex min-w-0 min-h-0 flex-1 flex-col">
         <h1 className="sr-only">Dino conversation</h1>
-        <PageActions>
-          <div className="chat-toolbar-actions flex items-center">
-            <Badge variant="secondary" role="status" className="sr-only">
-              {abort.isPending
-                ? "Stopping…"
-                : submit.isPending
-                  ? "Submitting…"
-                  : activeRun
-                    ? activeRun.state.replaceAll("_", " ")
-                    : "Ready"}
-            </Badge>
-            <WorkspaceControls showBackground={false} />
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={
-                inspectorVisible ? "Hide runtime status" : "Show runtime status"
-              }
-              title="Runtime status (⌥⌘0)"
-              aria-controls="chat-runtime-status"
-              aria-expanded={inspectorVisible}
-              onClick={() =>
-                isMobile
-                  ? setMobileInspectorOpen((v) => !v)
-                  : setInspectorOpen((v) => !v)
-              }
-            >
-              <QuietIcon name="panelR" />
-            </Button>
-          </div>
+        <Badge variant="secondary" role="status" className="sr-only">
+          {abort.isPending
+            ? "Stopping…"
+            : submit.isPending
+              ? "Submitting…"
+              : activeRun
+                ? activeRun.state.replaceAll("_", " ")
+                : "Ready"}
+        </Badge>
+        <PageActions at="controls">
+          <HeaderIconButton
+            label={
+              inspectorVisible ? "Hide runtime status" : "Show runtime status"
+            }
+            hint="Runtime status (⌥⌘0)"
+            icon="panelR"
+            aria-controls="chat-runtime-status"
+            aria-expanded={inspectorVisible}
+            onClick={() =>
+              isMobile
+                ? setMobileInspectorOpen((v) => !v)
+                : setInspectorOpen((v) => !v)
+            }
+          />
         </PageActions>
         <AsyncContent
           pending={conversation.isPending}

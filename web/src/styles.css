@@ -665,7 +665,7 @@
   font-size: 13px;
 }
 .workspace-toolbar-actions {
-  gap: 4px;
+  gap: 2px;
 }
 /* A page's own actions sit left of the workspace controls, like the mock. */
 .quiet-header .page-actions {
@@ -674,41 +674,26 @@
 .quiet-header .page-actions:not(:empty) {
   margin-right: 8px;
 }
-.quiet-header .workspace-toolbar-actions button {
-  margin: 0 4px;
-}
-.chat-toolbar-actions {
-  --toolbar-icon: var(--icon);
+/* One look for every title-bar control (HeaderIconButton). */
+.workspace-toolbar-actions {
   --toolbar-hover: rgba(15, 16, 20, 0.045);
 }
-.dark .chat-toolbar-actions {
-  --toolbar-icon: var(--icon);
+.dark .workspace-toolbar-actions {
   --toolbar-hover: rgba(255, 255, 255, 0.045);
 }
-.chat-toolbar-actions {
-  gap: 2px;
-}
-.quiet-header .chat-toolbar-actions button {
+.quiet-header [data-header-control] {
   width: 28px;
   height: 28px;
-  margin: 0;
   border-radius: 8px;
+  color: var(--icon);
 }
-.chat-toolbar-actions button[aria-expanded="true"] {
-  background: transparent;
-  color: var(--toolbar-icon);
-}
-.chat-toolbar-actions button:hover {
+.quiet-header [data-header-control]:hover {
   background: var(--toolbar-hover);
   color: var(--foreground);
 }
-.chat-toolbar-actions button {
-  color: var(--toolbar-icon);
-}
-.chat-toolbar-actions
-  button[aria-controls="chat-runtime-status"][aria-expanded="true"] {
-  color: var(--primary);
+.quiet-header [data-header-control][aria-expanded="true"] {
   background: var(--muted);
+  color: var(--primary);
 }
 .chat-header-blur {
   z-index: 4;

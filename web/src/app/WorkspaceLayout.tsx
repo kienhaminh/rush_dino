@@ -79,6 +79,7 @@ function WorkspaceShell() {
   });
   const page = (location.pathname.split("/")[1] || "chat").toLowerCase();
   const [actionsSlot, setActionsSlot] = useState<HTMLDivElement | null>(null);
+  const [controlsSlot, setControlsSlot] = useState<HTMLDivElement | null>(null);
   // Hovering Home peeks at the closed sidebar; a short grace period lets the
   // pointer cross from the rail onto it.
   // Held per address, so following a link closes the peek.
@@ -511,8 +512,10 @@ function WorkspaceShell() {
             ref={setActionsSlot}
             className="page-actions ml-auto flex min-w-0 items-center"
           />
+          {/* Every page shares these controls; a page may add its own after. */}
           <div className="workspace-toolbar-actions flex items-center">
-            {!isSettings && !isChat && <WorkspaceControls />}
+            {!isSettings && <WorkspaceControls showBackground={!isChat} />}
+            <div ref={setControlsSlot} className="contents" />
           </div>
         </header>
         <div className="workspace-card flex min-h-0 min-w-0 flex-1 flex-col">
@@ -520,7 +523,9 @@ function WorkspaceShell() {
           {/* Keyed by page: a suspended page stays mounted while hidden, and its
             portalled title-bar actions would linger over the next one. */}
           <Suspense key={page} fallback={<ContentLoading />}>
-            <PageActionsSlot.Provider value={actionsSlot}>
+            <PageActionsSlot.Provider
+              value={{ actions: actionsSlot, controls: controlsSlot }}
+            >
               <Outlet
                 context={
                   {

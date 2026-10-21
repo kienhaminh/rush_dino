@@ -1,9 +1,4 @@
-import { QuietIcon } from "@/components/QuietIcon";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { HeaderIconButton } from "./HeaderIconButton";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { useState } from "react";
@@ -72,31 +67,12 @@ export function WorkspaceControls({
   const off = state.data?.engaged;
   return (
     <>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <Button
-              id="master-switch"
-              variant="ghost"
-              size="icon-sm"
-              role="switch"
-              aria-label="Master switch"
-              aria-checked={state.data ? !off : false}
-              aria-busy={change.isPending}
-              disabled={!state.data || change.isPending}
-              onClick={() => change.mutate(!off)}
-            />
-          }
-        >
-          <QuietIcon
-            name={change.isPending ? "refresh" : "power"}
-            className={
-              change.isPending ? "motion-safe:animate-spin" : undefined
-            }
-          />
-        </TooltipTrigger>
-        <TooltipContent side="bottom">
-          {change.isPending
+      <HeaderIconButton
+        id="master-switch"
+        role="switch"
+        label="Master switch"
+        hint={
+          change.isPending
             ? "Updating master switch…"
             : state.isError
               ? "Master switch unavailable"
@@ -104,19 +80,23 @@ export function WorkspaceControls({
                 ? "Loading master switch…"
                 : off
                   ? "Autonomous work is off · Click to turn on"
-                  : "Autonomous work is on · Click to turn off"}
-        </TooltipContent>
-      </Tooltip>
+                  : "Autonomous work is on · Click to turn off"
+        }
+        icon={change.isPending ? "refresh" : "power"}
+        iconClassName={
+          change.isPending ? "motion-safe:animate-spin" : undefined
+        }
+        aria-checked={state.data ? !off : false}
+        aria-busy={change.isPending}
+        disabled={!state.data || change.isPending}
+        onClick={() => change.mutate(!off)}
+      />
       {showBackground && (
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Background work"
-          title="Background work"
+        <HeaderIconButton
+          label="Background work"
+          icon="list"
           onClick={() => setBackgroundOpen(true)}
-        >
-          <QuietIcon name="list" />
-        </Button>
+        />
       )}
       {change.isError && (
         <Modal

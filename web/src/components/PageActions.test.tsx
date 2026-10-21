@@ -18,7 +18,7 @@ test("a page's actions render in the title bar slot", async () => {
   const host = document.body.appendChild(document.createElement("div"));
   await act(async () =>
     createRoot(host).render(
-      <PageActionsSlot.Provider value={slot}>
+      <PageActionsSlot.Provider value={{ actions: slot, controls: null }}>
         <main>
           <PageActions>
             <button>New agent</button>
@@ -41,4 +41,25 @@ test("without a title bar the actions stay in the page", async () => {
     ),
   );
   expect(host.textContent).toBe("New agent");
+});
+
+test("a page's own controls join the workspace controls", async () => {
+  const actions = document.body.appendChild(document.createElement("div"));
+  const controls = document.body.appendChild(document.createElement("div"));
+  const host = document.body.appendChild(document.createElement("div"));
+  await act(async () =>
+    createRoot(host).render(
+      <PageActionsSlot.Provider value={{ actions, controls }}>
+        <PageActions>
+          <button>Board</button>
+        </PageActions>
+        <PageActions at="controls">
+          <button>Runtime status</button>
+        </PageActions>
+      </PageActionsSlot.Provider>,
+    ),
+  );
+  expect(actions.textContent).toBe("Board");
+  expect(controls.textContent).toBe("Runtime status");
+  expect(host.textContent).toBe("");
 });
