@@ -208,6 +208,12 @@ function WorkspaceShell() {
         settingsActive={isSettings}
         connection={connection}
       />
+      {/* The brand stays put on the header strip whether the sidebar is
+          pinned, peeking or hidden; the sidebar header keeps its room. */}
+      <Link className="workspace-brand" to="/chat" aria-label="RushDino home">
+        <img className="size-[18px]" src="/app-icon.png" alt="" />
+        <span className="workspace-wordmark">RushDino</span>
+      </Link>
       <Sidebar
         variant="inset"
         className="workspace-sidebar"
