@@ -312,6 +312,7 @@
 @media (min-width: 768px) {
   .workspace-shell {
     --rail-width: 48px;
+    --header-height: 40px;
   }
   .workspace-rail {
     position: relative;
@@ -322,7 +323,8 @@
     flex-direction: column;
     align-items: center;
     gap: 4px;
-    padding: 8px 0 10px;
+    /* Centre the toggle on the header strip. */
+    padding: calc((var(--header-height) - 32px) / 2) 0 10px;
     background: var(--sidebar);
   }
   .workspace-rail-item {
@@ -413,9 +415,9 @@
   .workspace-shell [data-slot="sidebar-inset"] {
     background: transparent;
   }
-  /* The header strip is as tall as the rail is wide, on the chrome. */
+  /* A low header strip on the chrome, above the content card. */
   .workspace-shell .quiet-header {
-    height: var(--rail-width);
+    height: var(--header-height);
     padding-left: 16px;
     border-bottom: 0;
     background: transparent;
@@ -429,7 +431,7 @@
   }
   /* Line the wordmark up with the rail toggle and the page title. */
   .workspace-shell .workspace-sidebar [data-slot="sidebar-header"] {
-    height: var(--rail-width);
+    height: var(--header-height);
   }
 }
 @media (min-width: 768px) and (prefers-reduced-motion: reduce) {
