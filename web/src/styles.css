@@ -433,7 +433,7 @@
   /* Peeking stands apart from the rail and the header strip. */
   .workspace-shell .workspace-sidebar[data-peek] {
     z-index: 30;
-    padding: 6px 0 0 6px;
+    padding: 6px 0 6px 6px;
   }
   .workspace-shell .workspace-sidebar[data-peek] [data-slot="sidebar-inner"] {
     border: 0;
@@ -441,7 +441,7 @@
     background: var(--background);
     box-shadow:
       0 0 0 1px var(--border),
-      0 12px 32px rgba(15, 16, 20, 0.14);
+      0 4px 12px rgba(15, 16, 20, 0.08);
   }
   /* The content sits in a card whose top-left corner curves away from the
      rail and sidebar chrome. */
