@@ -8,22 +8,51 @@ RushDino is a local AI workspace. A persistent agent team with one outward ident
 
 ## How it runs
 
-- **macOS app** (`macos/`): the native SwiftUI app is where you work with RushDino. It launches the local Rust server, shows the agent's questions and manages Telegram connections.
+- **Web app** (`web/`): the primary development interface, served by the local Rust backend.
+- **macOS app** (`macos/`): the optional native SwiftUI client. It launches its own local Rust server and manages Telegram connections.
 - **Local server** (`rushdino-server`): serves the API and chat WebSocket. The app starts it on a free loopback port with a secret made for that launch; `rushdino start` runs it headless on port `28847`.
 - **Telegram**: an optional chat with your main assistant, in a private chat or in allowed groups. See [docs/telegram.md](./docs/telegram.md).
 - **CLI** (`rushdino`): bootstrap, service control and recovery, with Workflow, agent and cron commands for when the app is unavailable.
 
 Runtime data lives in `~/.rushdino` (`config.toml`, `credentials.toml` and the SQLite database). Set `RUSHDINO_HOME` to use another directory.
 
-## Run on macOS
+## Run web and backend locally
 
-Requires Rust stable and Xcode.
+Requires Rust stable, Python 3 and Bun. Install web dependencies once, then run:
 
 ```bash
-./scripts/build-and-run.sh
+(cd web && bun install --frozen-lockfile)
+./scripts/build-and-run.sh         # Bun/Vite HMR + backend with Rust-only rebuilds
+./scripts/dev-watch.sh             # alias for the same development session
+./scripts/build-and-run.sh build   # build only
 ```
 
-Or open `macos/RushDino.xcodeproj` in Xcode and run it; the build bundles `rushdino-server` and `rushdino-supervisor` into the app.
+Open `http://127.0.0.1:5173`. The backend API uses port `28847`; the internal
+development gateway uses a free loopback port. Override these with
+`RUSHDINO_WEB_VITE_PORT`, `RUSHDINO_PORT` and `RUSHDINO_WEB_PORT`, respectively.
+Web changes use Vite HMR. Only Rust build inputs (under `crates/`, the script
+worker and Cargo/toolchain configuration) trigger a backend rebuild/restart.
+A failed rebuild keeps the previous backend running; Bun/Vite stays running
+through backend restarts. The backend's built-in static web listener is disabled
+in development. `build` still produces the production web bundle and Rust binaries.
+Each invocation creates and prints a temporary runtime home; the watcher reuses
+that home across restarts. To reuse a development home, set `RUSHDINO_HOME`
+explicitly. A fresh home has no provider credentials; add a provider in Settings.
+Use one server per home. Ctrl+C stops both services and any active build.
+For Vite against a separately running backend, see [web development](web/README.md).
+
+## Optional macOS client
+
+Requires Xcode in addition to Rust and Bun:
+
+```bash
+./scripts/build-and-run.sh --macos
+./scripts/dev-watch.sh --macos
+```
+
+Native modes remain available through `--macos`, for example
+`./scripts/build-and-run.sh --macos smoke`. The native implementation lives in
+`scripts/build-macos.sh`. Or open `macos/RushDino.xcodeproj` in Xcode.
 
 ## Run the server headless
 

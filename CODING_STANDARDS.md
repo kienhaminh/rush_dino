@@ -41,7 +41,7 @@
   ```
 
 - Run focused checks while iterating. Format touched Rust files with `cargo fmt -p <crate>` or `rustfmt <file>`.
-- For macOS, use `./scripts/build-and-run.sh [smoke|release]` and `cd macos && swift test`. For TypeScript workspaces, use Bun and the committed `bun.lock` with `bun install --frozen-lockfile`. For landing, use `landing/package.json`; capture screenshots with `bun scripts/landing-shots.mjs`.
+- For macOS, use `./scripts/build-and-run.sh --macos [smoke|release]` and `cd macos && swift test`. For TypeScript workspaces, use Bun and the committed `bun.lock` with `bun install --frozen-lockfile`. For landing, use `landing/package.json`; capture screenshots with `bun scripts/landing-shots.mjs`.
 
 ## Git
 

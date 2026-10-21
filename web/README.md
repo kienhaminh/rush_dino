@@ -1,5 +1,14 @@
 # Local web workspace
 
+From the repository root, `./scripts/build-and-run.sh` (or `./scripts/dev-watch.sh`)
+starts the Rust backend plus `bun run dev` in a disposable home. Open
+`http://127.0.0.1:5173` for Vite HMR. The managed gateway selects a free loopback
+port unless `RUSHDINO_WEB_PORT` is set. Only Rust build inputs trigger backend
+rebuilds/restarts; the gateway and Vite stay running, and a failed Rust build
+keeps the previous backend available. Ctrl+C stops the session. Use
+`./scripts/build-and-run.sh build` for a production build.
+The separate gateway/Vite setup below is available for an already-running backend.
+
 On a headless server you do not need this gateway: `rushdino init --web` makes the server serve the bundle it embeds (see the root README and [ADR 0031](../docs/adr/0031-server-hosts-the-browser-workspace.md)). The gateway below is for frontend development and for a backend the desktop app launched.
 
 The web app uses Bun 1.4.2 or newer. Install its dependencies, build the React app, then start the local gateway:
