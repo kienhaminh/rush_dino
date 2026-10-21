@@ -11,6 +11,8 @@ export type Run = {
   error: string | null;
   model: string;
   summary?: string | null;
+  /** The run's trace, written span by span while it works. */
+  traceId?: string | null;
   selectedSkills?: { name: string; path: string; hash: string }[];
 };
 export type ChatSkill = {

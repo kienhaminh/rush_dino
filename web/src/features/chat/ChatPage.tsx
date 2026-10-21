@@ -46,7 +46,14 @@ import { AutonomyBanner, WorkspaceControls } from "../../app/WorkspaceControls";
 import type { WorkspaceContext } from "../../app/WorkspaceLayout";
 import { useChat } from "./useChat";
 import { EmptyChatState } from "./EmptyChatState";
-import { AgentTurn, FailureBubble, UserTurn, WorkingBubble } from "./TurnView";
+import {
+  ActiveTurn,
+  FailureBubble,
+  TracedAgentTurn,
+  UserTurn,
+} from "./TurnView";
+import { turnHeaders } from "./turnHeaders";
+import { useTurnTrace } from "./useTurnTrace";
 import { QuestionForm } from "./QuestionForm";
 import { ChatInspector } from "./ChatInspector";
 import { maxSelectedSkills, SkillPicker } from "./SkillPicker";
@@ -186,6 +193,7 @@ export function ChatPage() {
   const modelTriggerRef = useRef<HTMLButtonElement>(null);
   const data = conversation.data;
   const activeRun = data?.activeRun;
+  const activeTrace = useTurnTrace(activeRun?.traceId, { live: true });
   useEffect(() => {
     saveComposerDraft(draft, selectedSkills);
   }, [draft, selectedSkills]);
@@ -400,10 +408,11 @@ export function ChatPage() {
                             failed={latest?.state === "failed"}
                             onCopyToComposer={pickDraft}
                             onSendAgain={handleSendAgain}
+                            activeTraceId={activeRun?.traceId}
                           />
                           {activeRun && (
                             <MessageScrollerItem messageId="working">
-                              <WorkingBubble />
+                              <ActiveTurn trace={activeTrace} />
                             </MessageScrollerItem>
                           )}
                           {!activeRun && latest?.state === "failed" && (
@@ -820,6 +829,7 @@ function MessageList({
   failed,
   onCopyToComposer,
   onSendAgain,
+  activeTraceId,
 }: {
   messages: Message[];
   lastUserIndex: number;
@@ -827,10 +837,14 @@ function MessageList({
   failed: boolean;
   onCopyToComposer: (content: string) => void;
   onSendAgain: () => void;
+  /** The run in flight shows its steps at the end of the chat instead. */
+  activeTraceId?: string | null;
 }) {
   const today = new Date();
   let previous: string | null = null;
+  const headers = turnHeaders(messages, activeTraceId);
   return messages.map((message, index) => {
+    const traceId = headers.get(index) ?? null;
     const date = new Date(message.created_at);
     const key = Number.isNaN(date.getTime()) ? null : localDateKey(date);
     const separator =
@@ -856,8 +870,9 @@ function MessageList({
               }
             />
           ) : (
-            <AgentTurn
+            <TracedAgentTurn
               message={message}
+              traceId={traceId}
               onSendAgain={
                 !busy && !failed && index === messages.length - 1
                   ? onSendAgain

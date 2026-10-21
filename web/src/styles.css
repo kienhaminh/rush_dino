@@ -586,6 +586,14 @@
   width: fit-content;
   max-width: 75%;
 }
+/* Dino answers in open text under its steps, as on the Scenarios page. */
+.chat-transcript .agent-answer {
+  min-width: 0;
+  max-width: 100%;
+  font-size: 14px;
+  line-height: 21px;
+  overflow-wrap: anywhere;
+}
 .chat-transcript [data-slot="marker"] {
   margin-bottom: 6px;
 }

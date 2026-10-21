@@ -1,6 +1,8 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { AlertCircle, Check, Copy, RotateCw } from "lucide-react";
-import { MessageTraceButton } from "./MessageTrace";
+import { MessageTraceButton, type Trace } from "./MessageTrace";
+import { ThinkingTrace } from "./ThinkingTrace";
+import { useTurnTrace } from "./useTurnTrace";
 import { CodeBlock, MarkdownContent } from "./MarkdownContent";
 import type { Message as ChatMessage } from "./api";
 import {
@@ -105,9 +107,12 @@ function readableWorkflowNotice(message: ChatMessage): string | null {
 export function AgentTurn({
   message,
   onSendAgain,
+  trace,
 }: {
   message: ChatMessage;
   onSendAgain?: () => void;
+  /** The turn's trace; its steps fold into a "Worked for" header above the answer. */
+  trace?: Trace;
 }) {
   const time = formatTime(message.created_at);
   const workflowNotice = readableWorkflowNotice(message);
@@ -115,75 +120,77 @@ export function AgentTurn({
   return (
     <Message>
       <MessageContent>
-        <Bubble variant="muted">
-          <BubbleContent
-            role="article"
-            aria-label={`RushDino: ${workflowNotice ?? message.content}`}
-          >
-            {workflowNotice ? (
-              <MarkdownContent content={workflowNotice} />
-            ) : message.rich_content?.blocks?.length ? (
-              message.rich_content.blocks.map((block, index) => {
-                if (block.type === "formatted_text")
-                  return block.format === "markdown" ? (
-                    <MarkdownContent key={index} content={block.text} />
-                  ) : (
-                    <p key={index} className="whitespace-pre-wrap">
-                      {block.text}
-                    </p>
-                  );
-                if (block.type === "code_block")
-                  return (
-                    <CodeBlock
-                      key={index}
-                      code={block.code}
-                      language={block.language ?? undefined}
-                    />
-                  );
-                if (block.type === "link_list" || block.type === "link_buttons")
-                  return (
-                    <MarkdownContent
-                      key={index}
-                      content={block.items
-                        .map(
-                          (item) =>
-                            `[${item.label.replaceAll("[", "").replaceAll("]", "")}](${item.url})`,
-                        )
-                        .join("\n\n")}
-                    />
-                  );
-                if (block.type === "image")
-                  return (
-                    <p key={index}>
-                      {block.alt ?? "Image"}: {block.url}
-                    </p>
-                  );
-                if (block.type === "openui") {
-                  const blocks = message.rich_content?.blocks ?? [];
-                  const explanation = blocks.some(
-                    (candidate) => candidate.type === "formatted_text",
-                  )
-                    ? ""
-                    : panelExplanation(
-                        message.rich_content?.fallbackText || message.content,
-                        block.panel,
-                      );
-                  return (
-                    <Fragment key={index}>
-                      {explanation && (
-                        <p className="whitespace-pre-wrap">{explanation}</p>
-                      )}
-                      <PanelHost panel={block.panel} messageId={message.id} />
-                    </Fragment>
-                  );
-                }
-                return null;
-              })
-            ) : (
-              <MarkdownContent content={message.content} />
-            )}
-          </BubbleContent>
-        </Bubble>
+        {trace?.root && (
+          <ThinkingTrace trace={trace} className="open" thoughts={false} />
+        )}
+        <div
+          className="agent-answer"
+          role="article"
+          aria-label={`RushDino: ${workflowNotice ?? message.content}`}
+        >
+          {workflowNotice ? (
+            <MarkdownContent content={workflowNotice} />
+          ) : message.rich_content?.blocks?.length ? (
+            message.rich_content.blocks.map((block, index) => {
+              if (block.type === "formatted_text")
+                return block.format === "markdown" ? (
+                  <MarkdownContent key={index} content={block.text} />
+                ) : (
+                  <p key={index} className="whitespace-pre-wrap">
+                    {block.text}
+                  </p>
+                );
+              if (block.type === "code_block")
+                return (
+                  <CodeBlock
+                    key={index}
+                    code={block.code}
+                    language={block.language ?? undefined}
+                  />
+                );
+              if (block.type === "link_list" || block.type === "link_buttons")
+                return (
+                  <MarkdownContent
+                    key={index}
+                    content={block.items
+                      .map(
+                        (item) =>
+                          `[${item.label.replaceAll("[", "").replaceAll("]", "")}](${item.url})`,
+                      )
+                      .join("\n\n")}
+                  />
+                );
+              if (block.type === "image")
+                return (
+                  <p key={index}>
+                    {block.alt ?? "Image"}: {block.url}
+                  </p>
+                );
+              if (block.type === "openui") {
+                const blocks = message.rich_content?.blocks ?? [];
+                const explanation = blocks.some(
+                  (candidate) => candidate.type === "formatted_text",
+                )
+                  ? ""
+                  : panelExplanation(
+                      message.rich_content?.fallbackText || message.content,
+                      block.panel,
+                    );
+                return (
+                  <Fragment key={index}>
+                    {explanation && (
+                      <p className="whitespace-pre-wrap">{explanation}</p>
+                    )}
+                    <PanelHost panel={block.panel} messageId={message.id} />
+                  </Fragment>
+                );
+              }
+              return null;
+            })
+          ) : (
+            <MarkdownContent content={message.content} />
+          )}
+        </div>
         <MessageFooter>
           <CopyButton content={workflowNotice ?? message.content} />
           <MessageTraceButton traceId={message.traceId} />
@@ -289,6 +296,60 @@ function useClipboardCopy(content: string): [CopyState, () => Promise<void>] {
 }
 
 type CopyState = "idle" | "pending" | "copied" | "failed";
+
+/** True once the element has scrolled into view, so older turns load lazily. */
+function useSeen<T extends Element>() {
+  const [node, setNode] = useState<T | null>(null);
+  const [seen, setSeen] = useState(typeof IntersectionObserver === "undefined");
+  useEffect(() => {
+    if (seen || !node) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) setSeen(true);
+      },
+      // The chat scrolls inside its own viewport, which clips turns the page margin would miss.
+      {
+        root: node.closest('[data-slot="scroll-area-viewport"]'),
+        rootMargin: "400px 0px",
+      },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [node, seen]);
+  return [setNode, seen] as const;
+}
+
+/** An answer in the chat with its trace, loaded once the turn is near view. */
+export function TracedAgentTurn({
+  message,
+  traceId,
+  onSendAgain,
+}: {
+  message: ChatMessage;
+  /** The trace whose steps head this answer; null when another answer shows them. */
+  traceId: string | null;
+  onSendAgain?: () => void;
+}) {
+  const [ref, seen] = useSeen<HTMLDivElement>();
+  const trace = useTurnTrace(traceId, { enabled: seen });
+  return (
+    <div ref={ref}>
+      <AgentTurn message={message} onSendAgain={onSendAgain} trace={trace} />
+    </div>
+  );
+}
+
+/** The run in flight: its live steps, or typing dots until the trace starts. */
+export function ActiveTurn({ trace }: { trace: Trace | undefined }) {
+  if (!trace?.root) return <WorkingBubble />;
+  return (
+    <Message>
+      <MessageContent>
+        <ThinkingTrace trace={trace} className="open" thoughts={false} />
+      </MessageContent>
+    </Message>
+  );
+}
 
 /** Three pulsing dots, like a contact typing, while RushDino works. */
 export function WorkingBubble() {
