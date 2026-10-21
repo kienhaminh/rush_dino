@@ -12,7 +12,6 @@ import {
   CardContent,
   CardFooter,
 } from "@/components/ui/card";
-import { PageHeading } from "@/components/PageHeading";
 import { CheckCircle2, PauseCircle, ArrowUpRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -210,15 +209,6 @@ export function AgentsPage() {
         role: "region",
       }}
     >
-      <PageHeading
-        title="Agents"
-        subtitle="A team of specialists, ready to work with Dino."
-      >
-        <Button type="button" onClick={() => setCreating(true)}>
-          <QuietIcon name="plus" data-icon="inline-start" />
-          New agent
-        </Button>
-      </PageHeading>
       <div className="collection-toolbar">
         <FieldGroup className="min-w-0 flex-1">
           <Field>
@@ -263,6 +253,10 @@ export function AgentsPage() {
             }
             data-icon="inline-start"
           />
+        </Button>
+        <Button type="button" onClick={() => setCreating(true)}>
+          <QuietIcon name="plus" data-icon="inline-start" />
+          New agent
         </Button>
       </div>
 

@@ -19,7 +19,6 @@ import {
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { PageHeading } from "@/components/PageHeading";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Empty,
@@ -1229,10 +1228,6 @@ export function WorkflowsPage() {
     }
     return (
       <section className="workflow-empty-page" aria-label="Workflows">
-        <PageHeading
-          title="Workflows"
-          subtitle="Follow the steps, handoffs and results of your executions."
-        />
         {list.isPending ? (
           <div className="workflow-list-state" role="status">
             <Spinner /> Loading Workflow…

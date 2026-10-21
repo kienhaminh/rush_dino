@@ -57,46 +57,13 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
-.aic__bar {
-  display: flex;
-  flex: none;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 16px 24px 10px;
-}
-.aic__heading {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 10px;
-  color: var(--aic-ink);
-  font-size: 14px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-.aic__heading h1 {
-  margin: 0;
-  font: inherit;
-}
-.aic__crumb {
-  color: var(--aic-muted);
-  font-weight: 400;
-  text-decoration: none;
-}
-.aic__crumb:hover {
-  color: var(--aic-ink);
-}
-.aic__slash {
-  color: var(--aic-faint);
-}
 .aic__views {
   display: flex;
   flex: 0 0 auto;
   gap: 2px;
   padding: 3px;
   border-radius: 8px;
-  background: var(--aic-lane);
+  background: var(--sidebar);
 }
 .aic__view {
   display: inline-flex;
@@ -104,8 +71,8 @@
   align-items: center;
   gap: 6px;
   padding: 0 10px;
-  border-radius: 8px;
-  color: var(--aic-muted);
+  border-radius: 6px;
+  color: var(--text-subtle);
   font-size: 12.5px;
   font-weight: 500;
   transition:
@@ -114,12 +81,12 @@
     box-shadow 180ms;
 }
 .aic__view:hover {
-  color: var(--aic-ink);
+  color: var(--foreground);
 }
 .aic__view[aria-checked="true"] {
-  background: var(--aic-card);
-  box-shadow: 0 0 0 1px var(--aic-line);
-  color: var(--aic-ink);
+  background: var(--card);
+  box-shadow: 0 0 0 1px var(--border);
+  color: var(--foreground);
 }
 .aic__tools {
   display: flex;
@@ -127,7 +94,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding: 0 24px 12px;
+  padding: 12px 24px;
 }
 .aic__search {
   width: 200px;
@@ -472,9 +439,6 @@
   }
 }
 @container (max-width: 620px) {
-  .aic__views {
-    display: none;
-  }
   .aic__lanes {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -490,11 +454,11 @@
   }
 }
 @media (max-width: 767px) {
-  .aic__bar {
-    padding: 12px 16px 8px;
+  .aic__views {
+    display: none;
   }
   .aic__tools {
-    padding: 0 16px 12px;
+    padding: 12px 16px;
   }
   .aic__search {
     width: auto;

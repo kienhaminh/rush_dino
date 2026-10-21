@@ -3,7 +3,8 @@ import { ContentLoading } from "@/components/AsyncContent";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useQuery } from "@tanstack/react-query";
 import { Link, Outlet, useLocation } from "react-router-dom";
-import { QuietIcon } from "@/components/QuietIcon";
+import { QuietIcon, type QuietIconName } from "@/components/QuietIcon";
+import { PageActionsSlot } from "@/components/pageActionsSlot";
 import { Button } from "@/components/ui/button";
 import {
   Sidebar,
@@ -29,6 +30,16 @@ import { MascotAvatar } from "../features/chat/MascotAvatar";
 import { workflowKeys, workflowsApi } from "../features/workflows/api";
 import { QuickNavigation } from "./QuickNavigation";
 import { AutonomyBanner, WorkspaceControls } from "./WorkspaceControls";
+
+/** The title bar names each page with its sidebar icon, as in the mock. */
+const pageIcon: Record<string, QuietIconName> = {
+  agents: "agents",
+  workflows: "workflows",
+  "team-activity": "trace",
+  studios: "studio",
+  projects: "folder",
+  settings: "settings",
+};
 
 export type WorkspaceContext = {
   sidebarOpen: boolean;
@@ -66,6 +77,7 @@ function WorkspaceShell() {
     retry: false,
   });
   const page = (location.pathname.split("/")[1] || "chat").toLowerCase();
+  const [actionsSlot, setActionsSlot] = useState<HTMLDivElement | null>(null);
   const activeProject = projects.data?.items.find(
     (project) =>
       location.pathname === `/projects/${encodeURIComponent(project.id)}`,
@@ -352,24 +364,19 @@ function WorkspaceShell() {
               aria-label="Toggle sidebar"
               className={open ? "md:hidden" : ""}
             />
-            {page === "agents" ? (
+            {page === "inbox" || page === "tasks" || page === "processes" ? (
+              <>
+                <Link
+                  to={page === "processes" ? "/inbox" : "/agents"}
+                  className="shrink-0 text-sm text-muted-foreground hover:text-foreground"
+                >
+                  {page === "processes" ? "Agent inbox" : "Agents"}
+                </Link>
+                <span className="shrink-0 text-muted-foreground">/</span>
+              </>
+            ) : pageIcon[page] ? (
               <QuietIcon
-                name="agents"
-                className="size-4 text-muted-foreground"
-              />
-            ) : page === "workflows" ? (
-              <QuietIcon
-                name="workflows"
-                className="size-4 text-muted-foreground"
-              />
-            ) : page === "studios" ? (
-              <QuietIcon
-                name="studio"
-                className="size-4 text-muted-foreground"
-              />
-            ) : page === "projects" ? (
-              <QuietIcon
-                name="folder"
+                name={pageIcon[page]}
                 className="size-4 text-muted-foreground"
               />
             ) : null}
@@ -430,23 +437,31 @@ function WorkspaceShell() {
                 </span>
               </>
             )}
-            <div className="workspace-toolbar-actions ml-auto flex items-center">
+            <div
+              ref={setActionsSlot}
+              className="page-actions ml-auto flex min-w-0 items-center"
+            />
+            <div className="workspace-toolbar-actions flex items-center">
               {!isSettings && <WorkspaceControls />}
             </div>
           </header>
         )}
         {!isChat && <AutonomyBanner />}
-        <Suspense fallback={<ContentLoading />}>
-          <Outlet
-            context={
-              {
-                sidebarOpen: openMobile,
-                sidebarCollapsed: !open,
-                toggleSidebar,
-                setSidebarOpen: setOpenMobile,
-              } satisfies WorkspaceContext
-            }
-          />
+        {/* Keyed by page: a suspended page stays mounted while hidden, and its
+            portalled title-bar actions would linger over the next one. */}
+        <Suspense key={page} fallback={<ContentLoading />}>
+          <PageActionsSlot.Provider value={isChat ? null : actionsSlot}>
+            <Outlet
+              context={
+                {
+                  sidebarOpen: openMobile,
+                  sidebarCollapsed: !open,
+                  toggleSidebar,
+                  setSidebarOpen: setOpenMobile,
+                } satisfies WorkspaceContext
+              }
+            />
+          </PageActionsSlot.Provider>
         </Suspense>
       </SidebarInset>
       {creating && <ProjectEditor onClose={() => setCreating(false)} />}

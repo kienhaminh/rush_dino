@@ -470,6 +470,13 @@
 .workspace-toolbar-actions {
   gap: 4px;
 }
+/* A page's own actions sit left of the workspace controls, like the mock. */
+.quiet-header .page-actions {
+  gap: 6px;
+}
+.quiet-header .page-actions:not(:empty) {
+  margin-right: 8px;
+}
 .quiet-header .workspace-toolbar-actions button {
   margin: 0 4px;
 }
@@ -530,7 +537,7 @@
   -webkit-mask-image: linear-gradient(#000, transparent);
   mask-image: linear-gradient(#000, transparent);
 }
-.quiet-header button {
+.quiet-header button:not(.page-actions *) {
   color: var(--muted-foreground);
 }
 .workspace-sidebar [data-slot="sidebar-header"] [data-slot="sidebar-trigger"],
@@ -538,7 +545,7 @@
   width: 32px;
   height: 32px;
 }
-.quiet-header button {
+.quiet-header button:not(.page-actions *) {
   width: 28px;
   height: 28px;
   border-radius: 8px;
@@ -547,7 +554,7 @@
   [data-slot="sidebar-header"]
   [data-slot="sidebar-trigger"]
   svg,
-.quiet-header button svg {
+.quiet-header button:not(.page-actions *) svg {
   width: 16px;
   height: 16px;
 }

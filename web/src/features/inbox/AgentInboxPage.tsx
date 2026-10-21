@@ -14,6 +14,7 @@ import {
   RotateCwIcon,
   SearchIcon,
 } from "lucide-react";
+import { PageActions } from "@/components/PageActions";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
@@ -264,16 +265,7 @@ export function AgentInboxPage() {
   return (
     <section className="inbox-page" aria-label="Agent inbox">
       <div className="aic" data-view={view}>
-        <div className="aic__bar">
-          <span className="aic__heading">
-            <Link className="aic__crumb" to="/agents">
-              Agents
-            </Link>
-            <span className="aic__slash" aria-hidden="true">
-              /
-            </span>
-            <h1>Agent inbox</h1>
-          </span>
+        <PageActions>
           <div className="aic__views" role="radiogroup" aria-label="Layout">
             <button
               type="button"
@@ -296,7 +288,7 @@ export function AgentInboxPage() {
               List
             </button>
           </div>
-        </div>
+        </PageActions>
         <div className="aic__tools">
           <InputGroup className="aic__search">
             <InputGroupAddon>

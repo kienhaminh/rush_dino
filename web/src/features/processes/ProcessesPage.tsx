@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
 import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -417,26 +416,21 @@ export function ProcessesPage() {
       className="flex min-h-0 min-w-0 flex-1 flex-col"
       aria-label="Phase guide catalog"
     >
-      <div className="feature-page-header">
-        <div className="mr-auto min-w-0">
-          <h1 className="text-lg font-semibold">Phase guides</h1>
-          <p className="text-sm text-muted-foreground">
-            Reusable Workflows that guide one phase of a Task.
-          </p>
-        </div>
-        <Link
-          className="rounded-md px-2 py-1 text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          to="/inbox"
-        >
-          Back to Agent inbox
-        </Link>
-        <Button onClick={() => setEditing("new")}>New Workflow</Button>
-      </div>
       <ScrollArea
         className="min-h-0 flex-1"
         viewportProps={{ tabIndex: 0, "aria-label": "Phase guide catalog" }}
       >
         <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 p-4 md:p-6">
+          <div className="flex items-center gap-3">
+            <span aria-live="polite" className="text-xs text-muted-foreground">
+              {processes.data
+                ? `${processes.data.items.length} phase ${processes.data.items.length === 1 ? "guide" : "guides"}`
+                : ""}
+            </span>
+            <Button className="ml-auto" onClick={() => setEditing("new")}>
+              New Workflow
+            </Button>
+          </div>
           {processes.isPending ? (
             <div
               className="flex items-center gap-2 py-6 text-sm text-muted-foreground"

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -83,58 +83,6 @@ export function TeamActivityPage() {
         role: "region",
       }}
     >
-      <div className="page-heading">
-        <div>
-          <h1>Team Activity</h1>
-          <p>Follow messages, handoffs and replies between your agents.</p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Select
-            items={agentOptions}
-            value={agent}
-            onValueChange={(value) => setAgent(value ?? "")}
-          >
-            <SelectTrigger
-              size="sm"
-              aria-label="Filter by agent"
-              className="w-36 max-w-full text-xs"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent align="end" alignItemWithTrigger={false}>
-              <SelectGroup>
-                {agentOptions.map((option) => (
-                  <SelectItem key={option.value} value={option.value}>
-                    {option.label}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-          <Select
-            items={statusOptions}
-            value={state}
-            onValueChange={(value) => setState(value ?? "")}
-          >
-            <SelectTrigger
-              size="sm"
-              aria-label="Filter by message status"
-              className="w-32 max-w-full text-xs"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent align="end" alignItemWithTrigger={false}>
-              <SelectGroup>
-                {statusOptions.map((option) => (
-                  <SelectItem key={option.value} value={option.value}>
-                    {option.label}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-        </div>
-      </div>
       {agents.isError && (
         <p role="alert" className="mb-3 text-xs text-muted-foreground">
           Agent names unavailable; saved agent IDs are shown.{" "}
@@ -153,6 +101,54 @@ export function TeamActivityPage() {
         state={state}
         agents={agents.data?.items ?? []}
         setAgent={setAgent}
+        filters={
+          <>
+            <Select
+              items={agentOptions}
+              value={agent}
+              onValueChange={(value) => setAgent(value ?? "")}
+            >
+              <SelectTrigger
+                size="sm"
+                aria-label="Filter by agent"
+                className="w-36 max-w-full text-xs"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="end" alignItemWithTrigger={false}>
+                <SelectGroup>
+                  {agentOptions.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+            <Select
+              items={statusOptions}
+              value={state}
+              onValueChange={(value) => setState(value ?? "")}
+            >
+              <SelectTrigger
+                size="sm"
+                aria-label="Filter by message status"
+                className="w-32 max-w-full text-xs"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="end" alignItemWithTrigger={false}>
+                <SelectGroup>
+                  {statusOptions.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </>
+        }
       />
     </ScrollArea>
   );
@@ -163,11 +159,14 @@ function ActivityFeed({
   state,
   agents,
   setAgent,
+  filters,
 }: {
   agent: string;
   state: string;
   agents: Agent[];
   setAgent: (id: string) => void;
+  /** The agent and status filters, at the end of the summary row. */
+  filters: ReactNode;
 }) {
   const [selected, setSelected] = useState<string | null>(null);
   const feed = useInfiniteQuery({
@@ -214,6 +213,46 @@ function ActivityFeed({
           </Button>
         </div>
       )}
+      <div className="team-section-heading">
+        {feed.data && (
+          <span>
+            {messages.length} messages ·{" "}
+            {feed.isError ? "updates unavailable" : "live"}
+          </span>
+        )}
+        {messages.length > 0 && (
+          <span className="team-legend">
+            <span>
+              <i className="team-key" /> Message
+            </span>
+            <span>
+              <i className="team-key is-reply" /> Reply
+            </span>
+            <span>
+              <i className="team-dot team-dot-live" /> Processing
+            </span>
+            <span>
+              <i className="team-dot team-dot-queued" /> Queued
+            </span>
+            <span>
+              <i className="team-dot team-dot-failed" /> Failed
+            </span>
+          </span>
+        )}
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          {filters}
+        </div>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Refresh team activity"
+          title="Refresh"
+          disabled={feed.isFetching}
+          onClick={() => void feed.refetch()}
+        >
+          <QuietIcon name="refresh" />
+        </Button>
+      </div>
       <AsyncContent
         pending={feed.isPending}
         error={!feed.data ? feed.error : null}
@@ -230,40 +269,6 @@ function ActivityFeed({
           />
         ) : (
           <>
-            <div className="team-section-heading">
-              <span>
-                {messages.length} messages ·{" "}
-                {feed.isError ? "updates unavailable" : "live"}
-              </span>
-              <span className="team-legend">
-                <span>
-                  <i className="team-key" /> Message
-                </span>
-                <span>
-                  <i className="team-key is-reply" /> Reply
-                </span>
-                <span>
-                  <i className="team-dot team-dot-live" /> Processing
-                </span>
-                <span>
-                  <i className="team-dot team-dot-queued" /> Queued
-                </span>
-                <span>
-                  <i className="team-dot team-dot-failed" /> Failed
-                </span>
-              </span>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className="ml-auto"
-                aria-label="Refresh team activity"
-                title="Refresh"
-                disabled={feed.isFetching}
-                onClick={() => void feed.refetch()}
-              >
-                <QuietIcon name="refresh" />
-              </Button>
-            </div>
             <TeamSequence
               lanes={lanes}
               rows={rows}
