@@ -322,7 +322,7 @@
     flex-direction: column;
     align-items: center;
     gap: 4px;
-    padding: 14px 0 10px;
+    padding: 8px 0 10px;
     background: var(--sidebar);
   }
   .workspace-rail-item {
@@ -411,14 +411,25 @@
     background: var(--sidebar);
   }
   .workspace-shell [data-slot="sidebar-inset"] {
-    margin-top: 8px;
+    background: transparent;
+  }
+  /* The header strip is as tall as the rail is wide, on the chrome. */
+  .workspace-shell .quiet-header {
+    height: var(--rail-width);
+    padding-left: 16px;
+    border-bottom: 0;
+    background: transparent;
+  }
+  .workspace-card {
+    overflow: hidden;
     border-top: 1px solid var(--border);
     border-left: 1px solid var(--border);
     border-top-left-radius: 12px;
+    background: var(--background);
   }
   /* Line the wordmark up with the rail toggle and the page title. */
   .workspace-shell .workspace-sidebar [data-slot="sidebar-header"] {
-    height: 60px;
+    height: var(--rail-width);
   }
 }
 @media (min-width: 768px) and (prefers-reduced-motion: reduce) {
@@ -602,41 +613,35 @@
 .quiet-header .workspace-toolbar-actions button {
   margin: 0 4px;
 }
-.chat-toolbar {
+.chat-toolbar-actions {
   --toolbar-icon: var(--icon);
   --toolbar-hover: rgba(15, 16, 20, 0.045);
-  height: 44px;
-  padding-right: 8px;
-  background: transparent;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
 }
-.dark .chat-toolbar {
+.dark .chat-toolbar-actions {
   --toolbar-icon: var(--icon);
   --toolbar-hover: rgba(255, 255, 255, 0.045);
 }
 .chat-toolbar-actions {
   gap: 2px;
 }
-.quiet-header.chat-toolbar .chat-toolbar-actions button {
+.quiet-header .chat-toolbar-actions button {
   width: 28px;
   height: 28px;
   margin: 0;
   border-radius: 8px;
 }
-.chat-toolbar .chat-toolbar-actions button[aria-expanded="true"] {
+.chat-toolbar-actions button[aria-expanded="true"] {
   background: transparent;
   color: var(--toolbar-icon);
 }
-.chat-toolbar .chat-toolbar-actions button:hover {
+.chat-toolbar-actions button:hover {
   background: var(--toolbar-hover);
   color: var(--foreground);
 }
-.chat-toolbar .chat-toolbar-actions button {
+.chat-toolbar-actions button {
   color: var(--toolbar-icon);
 }
-.chat-toolbar
-  .chat-toolbar-actions
+.chat-toolbar-actions
   button[aria-controls="chat-runtime-status"][aria-expanded="true"] {
   color: var(--primary);
   background: var(--muted);
@@ -1134,10 +1139,6 @@
   width: 20px;
   height: 20px;
   margin: 0 -2px;
-}
-.quiet-header.chat-toolbar > button:not(#master-switch) {
-  width: 28px;
-  height: 28px;
 }
 
 /* Trace browser follows the three-column native mock. */
@@ -1665,9 +1666,6 @@
 }
 .chat-main {
   margin-right: var(--runtime-space);
-}
-.chat-toolbar {
-  margin-right: calc(-1 * var(--runtime-space));
 }
 .chat-scroll-region {
   width: calc(100% + var(--runtime-space));

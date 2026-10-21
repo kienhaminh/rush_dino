@@ -422,27 +422,29 @@ function WorkspaceShell() {
         tabIndex={-1}
         className="min-w-0 overflow-hidden"
       >
-        {!isChat && (
-          <header className="quiet-header flex shrink-0 items-center">
-            <SidebarTrigger aria-label="Toggle sidebar" className="md:hidden" />
-            {page === "inbox" || page === "tasks" || page === "processes" ? (
-              <>
-                <Link
-                  to={page === "processes" ? "/inbox" : "/agents"}
-                  className="shrink-0 text-sm text-muted-foreground hover:text-foreground"
-                >
-                  {page === "processes" ? "Agent inbox" : "Agents"}
-                </Link>
-                <span className="shrink-0 text-muted-foreground">/</span>
-              </>
-            ) : pageIcon[page] ? (
-              <QuietIcon
-                name={pageIcon[page]}
-                className="size-4 text-muted-foreground"
-              />
-            ) : null}
-            <span className="shrink-0 text-sm font-semibold">
-              {activeProject
+        {/* The header sits on the chrome; the page below it is a card. */}
+        <header className="quiet-header flex shrink-0 items-center">
+          <SidebarTrigger aria-label="Toggle sidebar" className="md:hidden" />
+          {page === "inbox" || page === "tasks" || page === "processes" ? (
+            <>
+              <Link
+                to={page === "processes" ? "/inbox" : "/agents"}
+                className="shrink-0 text-sm text-muted-foreground hover:text-foreground"
+              >
+                {page === "processes" ? "Agent inbox" : "Agents"}
+              </Link>
+              <span className="shrink-0 text-muted-foreground">/</span>
+            </>
+          ) : isChat ? null : pageIcon[page] ? (
+            <QuietIcon
+              name={pageIcon[page]}
+              className="size-4 text-muted-foreground"
+            />
+          ) : null}
+          <span className="shrink-0 text-sm font-semibold">
+            {isChat
+              ? ""
+              : activeProject
                 ? "Projects"
                 : ((
                     {
@@ -459,71 +461,72 @@ function WorkspaceShell() {
                       scenarios: "Scenarios",
                     } as Record<string, string>
                   )[page] ?? "RushDino")}
-            </span>
-            {activeProject ? (
-              <>
-                <span className="shrink-0 text-muted-foreground">/</span>
-                <span className="min-w-0 truncate text-sm font-semibold">
-                  {activeProject.name}
-                </span>
-              </>
-            ) : null}
-            {workflow.data && workflowId ? (
-              <>
-                <span className="shrink-0 text-muted-foreground">/</span>
-                <span
-                  className="min-w-0 truncate text-sm font-semibold"
-                  title={workflow.data.objective}
-                >
-                  {workflow.data.objective}
-                </span>
-              </>
-            ) : null}
-            {isSettings && (
-              <>
-                <span
-                  className="shrink-0 text-muted-foreground"
-                  aria-hidden="true"
-                >
-                  /
-                </span>
-                <span className="shrink-0 text-sm font-semibold">
-                  {settingsSection === "providers"
-                    ? "Providers"
-                    : settingsSection === "metrics"
-                      ? "Metrics"
-                      : settingsSection === "agents"
-                        ? "Coding Agents"
-                        : "General"}
-                </span>
-              </>
-            )}
-            <div
-              ref={setActionsSlot}
-              className="page-actions ml-auto flex min-w-0 items-center"
-            />
-            <div className="workspace-toolbar-actions flex items-center">
-              {!isSettings && <WorkspaceControls />}
-            </div>
-          </header>
-        )}
-        {!isChat && <AutonomyBanner />}
-        {/* Keyed by page: a suspended page stays mounted while hidden, and its
+          </span>
+          {activeProject ? (
+            <>
+              <span className="shrink-0 text-muted-foreground">/</span>
+              <span className="min-w-0 truncate text-sm font-semibold">
+                {activeProject.name}
+              </span>
+            </>
+          ) : null}
+          {workflow.data && workflowId ? (
+            <>
+              <span className="shrink-0 text-muted-foreground">/</span>
+              <span
+                className="min-w-0 truncate text-sm font-semibold"
+                title={workflow.data.objective}
+              >
+                {workflow.data.objective}
+              </span>
+            </>
+          ) : null}
+          {isSettings && (
+            <>
+              <span
+                className="shrink-0 text-muted-foreground"
+                aria-hidden="true"
+              >
+                /
+              </span>
+              <span className="shrink-0 text-sm font-semibold">
+                {settingsSection === "providers"
+                  ? "Providers"
+                  : settingsSection === "metrics"
+                    ? "Metrics"
+                    : settingsSection === "agents"
+                      ? "Coding Agents"
+                      : "General"}
+              </span>
+            </>
+          )}
+          <div
+            ref={setActionsSlot}
+            className="page-actions ml-auto flex min-w-0 items-center"
+          />
+          <div className="workspace-toolbar-actions flex items-center">
+            {!isSettings && !isChat && <WorkspaceControls />}
+          </div>
+        </header>
+        <div className="workspace-card flex min-h-0 min-w-0 flex-1 flex-col">
+          <AutonomyBanner />
+          {/* Keyed by page: a suspended page stays mounted while hidden, and its
             portalled title-bar actions would linger over the next one. */}
-        <Suspense key={page} fallback={<ContentLoading />}>
-          <PageActionsSlot.Provider value={isChat ? null : actionsSlot}>
-            <Outlet
-              context={
-                {
-                  sidebarOpen: openMobile,
-                  sidebarCollapsed: !open,
-                  toggleSidebar,
-                  setSidebarOpen: setOpenMobile,
-                } satisfies WorkspaceContext
-              }
-            />
-          </PageActionsSlot.Provider>
-        </Suspense>
+          <Suspense key={page} fallback={<ContentLoading />}>
+            <PageActionsSlot.Provider value={actionsSlot}>
+              <Outlet
+                context={
+                  {
+                    sidebarOpen: openMobile,
+                    sidebarCollapsed: !open,
+                    toggleSidebar,
+                    setSidebarOpen: setOpenMobile,
+                  } satisfies WorkspaceContext
+                }
+              />
+            </PageActionsSlot.Provider>
+          </Suspense>
+        </div>
       </SidebarInset>
       {creating && <ProjectEditor onClose={() => setCreating(false)} />}
       {searching && (

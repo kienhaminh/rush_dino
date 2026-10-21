@@ -1,6 +1,6 @@
 import { useIsMobile } from "@/hooks/use-mobile";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useOutletContext } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { QuietIcon } from "@/components/QuietIcon";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -31,8 +31,8 @@ import { Marker, MarkerContent } from "@/components/ui/marker";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Spinner } from "@/components/ui/spinner";
 import { AsyncContent, ErrorNotice } from "../../components/AsyncContent";
-import { AutonomyBanner, WorkspaceControls } from "../../app/WorkspaceControls";
-import type { WorkspaceContext } from "../../app/WorkspaceLayout";
+import { WorkspaceControls } from "../../app/WorkspaceControls";
+import { PageActions } from "@/components/PageActions";
 import { useChat } from "./useChat";
 import { EmptyChatState } from "./EmptyChatState";
 import {
@@ -104,7 +104,6 @@ function saveComposerDraft(text: string, selectedSkills: string[]) {
 
 export function ChatPage() {
   const navigate = useNavigate();
-  const workspace = useOutletContext<WorkspaceContext | null>();
   const {
     conversation,
     profiles,
@@ -314,20 +313,8 @@ export function ChatPage() {
     <div className="chat-workspace flex min-h-0 flex-1">
       <div className="chat-main relative flex min-w-0 min-h-0 flex-1 flex-col">
         <h1 className="sr-only">Dino conversation</h1>
-        <header className="quiet-header chat-toolbar flex shrink-0 items-center">
-          {workspace && (
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="md:hidden"
-              aria-label="Toggle sidebar"
-              onClick={workspace.toggleSidebar}
-            >
-              <QuietIcon name="side" />
-            </Button>
-          )}
-
-          <div className="chat-toolbar-actions ml-auto flex items-center">
+        <PageActions>
+          <div className="chat-toolbar-actions flex items-center">
             <Badge variant="secondary" role="status" className="sr-only">
               {abort.isPending
                 ? "Stopping…"
@@ -356,8 +343,7 @@ export function ChatPage() {
               <QuietIcon name="panelR" />
             </Button>
           </div>
-        </header>
-        <AutonomyBanner />
+        </PageActions>
         <AsyncContent
           pending={conversation.isPending}
           error={!data ? conversation.error : null}
