@@ -2,6 +2,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { AlertCircle, Check, Copy, RotateCw } from "lucide-react";
 import { MessageTraceButton, type Trace } from "./MessageTrace";
 import { ThinkingTrace } from "./ThinkingTrace";
+import type { TurnNote } from "./turnLayout";
 import { useTurnTrace } from "./useTurnTrace";
 import { CodeBlock, MarkdownContent } from "./MarkdownContent";
 import type { Message as ChatMessage } from "./api";
@@ -108,11 +109,14 @@ export function AgentTurn({
   message,
   onSendAgain,
   trace,
+  notes,
 }: {
   message: ChatMessage;
   onSendAgain?: () => void;
   /** The turn's trace; its steps fold into a "Worked for" header above the answer. */
   trace?: Trace;
+  /** What Dino said before its tool calls; it reads among the steps. */
+  notes?: TurnNote[];
 }) {
   const time = formatTime(message.created_at);
   const workflowNotice = readableWorkflowNotice(message);
@@ -121,7 +125,12 @@ export function AgentTurn({
     <Message>
       <MessageContent>
         {trace?.root && (
-          <ThinkingTrace trace={trace} className="open" thoughts={false} />
+          <ThinkingTrace
+            trace={trace}
+            className="open"
+            thoughts={false}
+            notes={notes}
+          />
         )}
         <div
           className="agent-answer"
@@ -323,29 +332,47 @@ function useSeen<T extends Element>() {
 export function TracedAgentTurn({
   message,
   traceId,
+  notes,
   onSendAgain,
 }: {
   message: ChatMessage;
   /** The trace whose steps head this answer; null when another answer shows them. */
   traceId: string | null;
+  notes?: TurnNote[];
   onSendAgain?: () => void;
 }) {
   const [ref, seen] = useSeen<HTMLDivElement>();
   const trace = useTurnTrace(traceId, { enabled: seen });
   return (
     <div ref={ref}>
-      <AgentTurn message={message} onSendAgain={onSendAgain} trace={trace} />
+      <AgentTurn
+        message={message}
+        onSendAgain={onSendAgain}
+        trace={trace}
+        notes={notes}
+      />
     </div>
   );
 }
 
 /** The run in flight: its live steps, or typing dots until the trace starts. */
-export function ActiveTurn({ trace }: { trace: Trace | undefined }) {
+export function ActiveTurn({
+  trace,
+  notes,
+}: {
+  trace: Trace | undefined;
+  notes?: TurnNote[];
+}) {
   if (!trace?.root) return <WorkingBubble />;
   return (
     <Message>
       <MessageContent>
-        <ThinkingTrace trace={trace} className="open" thoughts={false} />
+        <ThinkingTrace
+          trace={trace}
+          className="open"
+          thoughts={false}
+          notes={notes}
+        />
       </MessageContent>
     </Message>
   );

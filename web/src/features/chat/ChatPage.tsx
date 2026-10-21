@@ -52,7 +52,7 @@ import {
   TracedAgentTurn,
   UserTurn,
 } from "./TurnView";
-import { turnHeaders } from "./turnHeaders";
+import { turnLayout } from "./turnLayout";
 import { useTurnTrace } from "./useTurnTrace";
 import { QuestionForm } from "./QuestionForm";
 import { ChatInspector } from "./ChatInspector";
@@ -205,6 +205,10 @@ export function ChatPage() {
     [data?.messages],
   );
   const lastUserIndex = messages.map((m) => m.role).lastIndexOf("user");
+  const layout = useMemo(
+    () => turnLayout(messages, activeRun?.traceId),
+    [messages, activeRun?.traceId],
+  );
   const savedChoice = config.data?.chat_model_choice;
   const choice = modelChoice ?? {
     profileId: savedChoice?.profile_id ?? "",
@@ -408,11 +412,14 @@ export function ChatPage() {
                             failed={latest?.state === "failed"}
                             onCopyToComposer={pickDraft}
                             onSendAgain={handleSendAgain}
-                            activeTraceId={activeRun?.traceId}
+                            layout={layout}
                           />
                           {activeRun && (
                             <MessageScrollerItem messageId="working">
-                              <ActiveTurn trace={activeTrace} />
+                              <ActiveTurn
+                                trace={activeTrace}
+                                notes={layout.activeNotes}
+                              />
                             </MessageScrollerItem>
                           )}
                           {!activeRun && latest?.state === "failed" && (
@@ -829,7 +836,7 @@ function MessageList({
   failed,
   onCopyToComposer,
   onSendAgain,
-  activeTraceId,
+  layout,
 }: {
   messages: Message[];
   lastUserIndex: number;
@@ -837,14 +844,13 @@ function MessageList({
   failed: boolean;
   onCopyToComposer: (content: string) => void;
   onSendAgain: () => void;
-  /** The run in flight shows its steps at the end of the chat instead. */
-  activeTraceId?: string | null;
+  layout: ReturnType<typeof turnLayout>;
 }) {
   const today = new Date();
   let previous: string | null = null;
-  const headers = turnHeaders(messages, activeTraceId);
   return messages.map((message, index) => {
-    const traceId = headers.get(index) ?? null;
+    if (layout.hidden.has(index)) return null;
+    const traceId = layout.headers.get(index) ?? null;
     const date = new Date(message.created_at);
     const key = Number.isNaN(date.getTime()) ? null : localDateKey(date);
     const separator =
@@ -873,6 +879,7 @@ function MessageList({
             <TracedAgentTurn
               message={message}
               traceId={traceId}
+              notes={layout.notes.get(index)}
               onSendAgain={
                 !busy && !failed && index === messages.length - 1
                   ? onSendAgain

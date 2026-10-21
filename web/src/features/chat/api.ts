@@ -26,6 +26,8 @@ export type Message = {
   content: string;
   created_at: string;
   traceId?: string | null;
+  /** Tools this reply called; its text then leads into them. */
+  tool_calls?: { name: string }[] | null;
   rich_content?: {
     fallbackText: string;
     blocks: (

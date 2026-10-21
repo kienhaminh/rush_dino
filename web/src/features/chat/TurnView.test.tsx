@@ -108,3 +108,27 @@ test("a finished answer sits open under a folded 'Worked for' header", async () 
   expect(answer?.textContent).toContain("All 6 recovery tests pass.");
   expect(answer?.closest('[data-slot="bubble"]')).toBeNull();
 });
+
+test("what Dino said before a tool call reads among the steps, before that call", async () => {
+  const host = await render(
+    <AgentTurn
+      message={{
+        id: "m2",
+        role: "assistant",
+        content: "You have 1 project.",
+        created_at: "2026-10-20T15:00:08Z",
+        traceId: "tr_1",
+      }}
+      trace={trace("ok", 8000)}
+      notes={[
+        { id: "n1", text: "Let me count them.", at: "2026-10-20T14:59:59Z" },
+      ]}
+    />,
+  );
+  const items = [...host.querySelectorAll(".thinking-step")];
+  expect(items[0]?.textContent).toBe("Let me count them.");
+  expect(items[1]?.classList.contains("note")).toBe(false);
+  expect(host.querySelector(".agent-answer")?.textContent).not.toContain(
+    "Let me count",
+  );
+});
