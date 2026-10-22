@@ -80,6 +80,15 @@ test("reads a table right under a list item", async () => {
   await unmount();
 });
 
+test("ends a table at its last row when text follows without a blank line", async () => {
+  const { host, unmount } = await render(
+    "| Option | Plan |\n|---|---|\n| A | Demo |\nOne thing to note.",
+  );
+  expect(texts(host, "td")).toEqual(["A", "Demo"]);
+  expect(texts(host, "p")).toEqual(["One thing to note."]);
+  await unmount();
+});
+
 test("splits a title the model ran into a pipe-led table's header", async () => {
   const { host, unmount } = await render(
     "Overview| Agent | Result |\n|---|---|\n| Rex | Done |",

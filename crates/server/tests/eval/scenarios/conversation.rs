@@ -101,13 +101,19 @@ pub async fn lays_out_long_desktop_replies(eval: &Eval, _tag: &str) -> Outcome {
         .filter(|&i| is_delimiter(lines[i]) && lines[i - 1].contains('|'))
         .map(|i| i - 1)
         .collect();
-    // A header row starts with its pipe, after a blank line or a heading.
+    // A header row starts with its pipe, after a blank line or a heading, and
+    // the table ends at a blank line rather than running into the next text.
     let tables_clear = !tables.is_empty()
         && tables.iter().all(|&header| {
+            let end = lines[header + 2..]
+                .iter()
+                .position(|line| !line.starts_with('|'))
+                .map(|offset| header + 2 + offset);
             lines[header].starts_with('|')
                 && (header == 0
                     || lines[header - 1].is_empty()
                     || lines[header - 1].starts_with('#'))
+                && end.is_none_or(|end| lines[end].is_empty())
         });
     let headings = lines
         .iter()
