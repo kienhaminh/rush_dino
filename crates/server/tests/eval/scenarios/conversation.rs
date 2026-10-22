@@ -69,3 +69,54 @@ pub async fn keeps_telegram_replies_plain(eval: &Eval, tag: &str) -> Outcome {
     let detail = format!("{} chars, markdown blocks {marked}", reply.chars().count());
     turn.outcome(passed, detail)
 }
+
+/// A long desktop answer is laid out as markdown the chat can render: sections
+/// under headings and a table that starts on its own line.
+pub async fn lays_out_long_desktop_replies(eval: &Eval, _tag: &str) -> Outcome {
+    let turn = eval
+        .desktop_turn(
+            "Compare TCP, UDP and QUIC in depth: reliability, ordering, latency, \
+             head-of-line blocking and typical use. I want the full breakdown.",
+        )
+        .await;
+    let markdown = turn
+        .frames
+        .iter()
+        .rev()
+        .find(|frame| frame["type"] == "assistant_message")
+        .and_then(|frame| frame["rich_content"]["blocks"].as_array())
+        .map(|blocks| {
+            blocks
+                .iter()
+                .filter(|block| block["type"] == "formatted_text")
+                .filter_map(|block| block["text"].as_str())
+                .collect::<Vec<_>>()
+                .join("\n\n")
+        })
+        .unwrap_or_else(|| turn.reply());
+    let lines: Vec<&str> = markdown.lines().map(str::trim).collect();
+    let is_delimiter =
+        |line: &str| line.contains('-') && line.chars().all(|c| matches!(c, '|' | '-' | ':' | ' '));
+    let tables: Vec<usize> = (1..lines.len())
+        .filter(|&i| is_delimiter(lines[i]) && lines[i - 1].contains('|'))
+        .map(|i| i - 1)
+        .collect();
+    // A header row starts with its pipe, after a blank line or a heading.
+    let tables_clear = !tables.is_empty()
+        && tables.iter().all(|&header| {
+            lines[header].starts_with('|')
+                && (header == 0
+                    || lines[header - 1].is_empty()
+                    || lines[header - 1].starts_with('#'))
+        });
+    let headings = lines
+        .iter()
+        .filter(|line| line.starts_with("## ") || line.starts_with("### "))
+        .count();
+    let passed = tables_clear && headings >= 2 && markdown.contains("\n\n");
+    let detail = format!(
+        "{} tables, clear {tables_clear}, {headings} headings",
+        tables.len()
+    );
+    turn.outcome(passed, detail)
+}
