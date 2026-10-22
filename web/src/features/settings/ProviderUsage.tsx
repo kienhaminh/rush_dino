@@ -22,18 +22,15 @@ export function ProviderUsage({
   refreshing: boolean;
   onRefresh: () => void;
 }) {
-  const status =
-    error || !subscription
-      ? "Unavailable"
-      : subscription.status === "stale"
-        ? "Out of date"
-        : subscription.status === "disconnected"
-          ? "Sign in to view usage"
-          : subscription.status !== "available"
-            ? "Unavailable"
-            : null;
+  // Usage shows once the provider has answered; a provider that is signed
+  // out or cannot be read shows nothing rather than an empty "Unavailable".
+  const known =
+    !error &&
+    (subscription?.status === "available" || subscription?.status === "stale");
+  if (!pending && !known) return null;
+  const status = subscription?.status === "stale" ? "Out of date" : null;
   const windows = subscription?.windows ?? [];
-  // One window needs no label of its own: its share left sits beside Usage.
+  // One window needs no label of its own: its share left sits beside Plan.
   const single = windows.length === 1;
   return (
     <section
@@ -42,7 +39,7 @@ export function ProviderUsage({
     >
       <div className="settings-provider-usage-heading">
         <span>
-          Usage
+          Plan
           {subscription?.planType && (
             <span className="ml-2 text-muted-foreground">
               {subscription.planType}
