@@ -4,7 +4,8 @@ import { MessageTraceButton, type Trace } from "./MessageTrace";
 import { ThinkingTrace } from "./ThinkingTrace";
 import type { TurnNote } from "./turnLayout";
 import { useTurnTrace } from "./useTurnTrace";
-import { CodeBlock, MarkdownContent } from "./MarkdownContent";
+import { CodeBlock } from "./CodeBlock";
+import { MarkdownContent } from "./MarkdownContent";
 import type { Message as ChatMessage } from "./api";
 import {
   Message,
