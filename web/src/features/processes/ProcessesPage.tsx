@@ -5,7 +5,14 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
-import { NativeSelect } from "@/components/ui/native-select";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
@@ -39,6 +46,12 @@ function byteLength(value: string) {
 }
 
 type WorkflowModeForm = ProcessMode | "guided";
+
+const workflowModeOptions: { value: WorkflowModeForm; label: string }[] = [
+  { value: "fixed", label: "Fixed script workflow" },
+  { value: "adaptive", label: "Adaptive script workflow" },
+  { value: "guided", label: "Guided workflow (legacy)" },
+];
 
 type ScriptStepForm = {
   name: string;
@@ -853,23 +866,38 @@ function ProcessEditor({
               </p>
               <label className="block space-y-1 text-sm font-medium">
                 Workflow mode
-                <NativeSelect
-                  className="w-full"
-                  aria-label="Workflow mode"
+                <Select
+                  items={workflowModeOptions}
                   value={mode}
-                  onChange={(event) => {
-                    const next = event.target.value as WorkflowModeForm;
-                    setMode(next);
-                    if (next === "adaptive" && !process?.graph) {
-                      setIncludeInitialScripts(false);
+                  onValueChange={(value) => {
+                    const next = workflowModeOptions.find(
+                      (option) => option.value === value,
+                    )?.value;
+                    if (next) {
+                      setMode(next);
+                      if (next === "adaptive" && !process?.graph) {
+                        setIncludeInitialScripts(false);
+                      }
                     }
                   }}
                   disabled={busy}
                 >
-                  <option value="fixed">Fixed script workflow</option>
-                  <option value="adaptive">Adaptive script workflow</option>
-                  <option value="guided">Guided workflow (legacy)</option>
-                </NativeSelect>
+                  <SelectTrigger
+                    className="w-full max-w-full"
+                    aria-label="Workflow mode"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent align="start" alignItemWithTrigger={false}>
+                    <SelectGroup>
+                      {workflowModeOptions.map((option) => (
+                        <SelectItem key={option.value} value={option.value}>
+                          {option.label}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
                 <span className="block text-xs font-normal text-muted-foreground">
                   Fixed keeps this exact plan. Adaptive can add validated
                   batches. Guided keeps the earlier agent planning behavior.

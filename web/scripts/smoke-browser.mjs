@@ -4,10 +4,15 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createServer } from "node:net";
+import { smokeToolActivity } from "./smoke-tool-activity.mjs";
+import { smokeSettingsLayout } from "./smoke-settings-layout.mjs";
+import { smokeContext } from "./smoke-context.mjs";
+import { smokeRuntimeLayout } from "./smoke-runtime-layout.mjs";
 import { smokeQuestions } from "./smoke-questions.mjs";
 import { smokeMetrics } from "./smoke-metrics.mjs";
 import { smokeSkills } from "./smoke-skills.mjs";
 import { smokeStudios } from "./smoke-studios.mjs";
+import { createSelectHelpers } from "./select-helpers.mjs";
 import { smokeProjectFiles } from "./smoke-project-files.mjs";
 
 const base = process.argv[2];
@@ -250,6 +255,7 @@ try {
       `Field exists: ${selector}`,
     );
   };
+  const select = createSelectHelpers({ send, evaluate, wait });
   const route = async (path, selector) => {
     await evaluate(`location.hash = ${JSON.stringify(path)}`);
     await wait(`!!document.querySelector(${JSON.stringify(selector)})`, path);
@@ -426,7 +432,49 @@ try {
     deviceScaleFactor: 1,
     mobile: false,
   });
-  if (process.argv.includes("--questions")) {
+  if (process.argv.includes("--tool-activity")) {
+    await smokeToolActivity({
+      base,
+      send,
+      evaluate,
+      wait,
+      click,
+      screenshot,
+      pass,
+    });
+  } else if (process.argv.includes("--settings-layout")) {
+    await smokeSettingsLayout({
+      base,
+      send,
+      evaluate,
+      wait,
+      click,
+      input,
+      screenshot,
+      pass,
+    });
+  } else if (process.argv.includes("--context")) {
+    await smokeContext({
+      base,
+      send,
+      evaluate,
+      wait,
+      click,
+      input,
+      screenshot,
+      pass,
+    });
+  } else if (process.argv.includes("--runtime-layout")) {
+    await smokeRuntimeLayout({
+      base,
+      send,
+      evaluate,
+      wait,
+      click,
+      screenshot,
+      pass,
+    });
+  } else if (process.argv.includes("--questions")) {
     await smokeQuestions({
       base,
       send,
@@ -1360,9 +1408,9 @@ try {
     );
     assert.ok(
       await evaluate(
-        `(()=>{const viewport=document.querySelector('#cscroll'),bar=viewport.closest('[data-slot="scroll-area"]').querySelector('[data-slot="scroll-area-scrollbar"]'),panel=document.querySelector('[data-slot="sidebar-inset"]');return Math.abs(bar.getBoundingClientRect().right-panel.getBoundingClientRect().right)<2})()`,
+        `(()=>{const viewport=document.querySelector('#cscroll'),bar=viewport.closest('[data-slot="scroll-area"]').querySelector('[data-slot="scroll-area-scrollbar"]'),panel=document.querySelector('.chat-main');return Math.abs(bar.getBoundingClientRect().right-panel.getBoundingClientRect().right)<2})()`,
       ),
-      "Conversation scrollbar reaches the outer right edge of the chat panel",
+      "Conversation scrollbar reaches the right edge of its chat column",
     );
     await pause(800);
     await input(
@@ -1650,13 +1698,9 @@ try {
       "Header actions stay anchored when stacks open",
     );
     assert.ok(
-      Math.abs(closedLayout.width - openedLayout.width) < 1 &&
-        Math.abs(closedLayout.left - openedLayout.left) < 1 &&
-        Math.abs(closedLayout.transcriptLeft - openedLayout.transcriptLeft) <
-          1 &&
-        Math.abs(closedLayout.transcriptWidth - openedLayout.transcriptWidth) <
-          1,
-      "Conversation and composer stay in place when status stacks open",
+      closedLayout.transcriptWidth >= openedLayout.transcriptWidth + 280 &&
+        Math.abs(closedLayout.transcriptLeft - openedLayout.transcriptLeft) < 1,
+      "Closing runtime status returns its column width to the conversation",
     );
     assert.ok(
       closedLayout.width > 0 &&
@@ -2113,10 +2157,19 @@ try {
       '[role="dialog"] textarea[name="systemPrompt"]',
       "Answer local test requests briefly.",
     );
+    await select.chooseOption("#agent-model-tier", "Deep");
     await click("Create agent");
     await wait(
       `document.body.textContent.includes('Browser verification agent') && [...document.querySelectorAll('button')].some(node => node.textContent.includes('SOUL.md'))`,
       "agent runtime",
+    );
+    const createdAgent = await evaluate(
+      `(async()=>{const response=await fetch('/api/agents');if(!response.ok)throw new Error(await response.text());return (await response.json()).items.find(agent=>agent.id==='web-smoke-agent')})()`,
+    );
+    assert.equal(
+      createdAgent?.modelTier,
+      "deep",
+      "Selected Agent model tier is submitted and persisted",
     );
     await evaluate(
       `(()=>{const button=[...document.querySelectorAll('button')].find(node=>node.textContent.includes('SOUL.md'));if(!button)throw new Error('SOUL.md accordion not found');button.click()})()`,
@@ -2141,11 +2194,69 @@ try {
       `!!document.querySelector('input[name="failureLimit"]')`,
       "general settings form",
     );
+    const initialConfig = await evaluate(
+      `(async()=>{const response=await fetch('/api/config');if(!response.ok)throw new Error(await response.text());return response.json()})()`,
+    );
+    const logLevelLabels = {
+      error: "Error",
+      warn: "Warning",
+      info: "Info",
+      debug: "Debug",
+      trace: "Trace",
+    };
+    assert.ok(
+      Object.hasOwn(logLevelLabels, initialConfig.log_level),
+      `Smoke config has a supported log level: ${initialConfig.log_level}`,
+    );
+    await wait(
+      `!!document.querySelector('#settings-model-selection')`,
+      "model selection control",
+    );
+    assert.equal(
+      initialConfig.agent?.typesafe_key_set,
+      false,
+      "Isolated smoke settings start without a TypeSafe key",
+    );
+    assert.ok(
+      await evaluate(`!!document.querySelector('#settings-typesafe-key')`),
+      "Missing TypeSafe key keeps the credential field available",
+    );
+    const modelSelectionOptions = await select.optionDetails(
+      "#settings-model-selection",
+    );
+    assert.deepEqual(
+      modelSelectionOptions,
+      [
+        { label: "Manual", disabled: false },
+        { label: "Auto (Jev)", disabled: true },
+      ],
+      "Auto stays disabled when no TypeSafe key is configured",
+    );
+
     await input('input[name="failureLimit"]', "4");
+    const changedLogLevel =
+      initialConfig.log_level === "debug" ? "info" : "debug";
+    await select.chooseOption(
+      "#settings-log-level",
+      logLevelLabels[changedLogLevel],
+    );
     await click("Save settings");
     await wait(
-      `document.body.textContent.includes('Settings saved.')`,
-      "settings saved",
+      `(async()=>{const response=await fetch('/api/config');const config=await response.json();return document.body.textContent.includes('Settings saved.')&&config.log_level===${JSON.stringify(changedLogLevel)}})()`,
+      "selected log level is saved through the runtime settings form",
+    );
+    await select.chooseOption(
+      "#settings-log-level",
+      logLevelLabels[initialConfig.log_level],
+    );
+    await wait(
+      `!document.querySelector('[role="status"]')?.textContent.includes('Settings saved.')`,
+      "editing a saved log level clears the saved indicator",
+    );
+    await click("Save settings");
+    await wait(
+      `(async()=>{const response=await fetch('/api/config');const config=await response.json();return document.body.textContent.includes('Settings saved.')&&config.log_level===${JSON.stringify(initialConfig.log_level)}})()`,
+      "original log level is restored through the runtime settings form",
     );
     await input('input[name="failureLimit"]', "5");
     await wait(
@@ -2215,10 +2326,15 @@ try {
       fixtureBaseUrl.replace(/\/v1\/?$/, "").replace(/\/$/, "") + "/v1";
     await click("Add provider");
     await input('[role="dialog"] input[name="name"]', "Web smoke API");
-    await input('[role="dialog"] select#provider-kind', "openai");
+    await select.chooseOption("#provider-kind", "Vercel AI Gateway");
     await wait(
-      `!!document.querySelector('[role="dialog"] input[name="api_key"]')`,
-      "API profile key field",
+      `document.querySelector('[role="dialog"] input[name="default_model"]')?.value === 'anthropic/claude-sonnet-5.5' && document.querySelector('[role="dialog"] input[name="default_model"]')?.placeholder === 'vendor/model'`,
+      "changing the provider kind applies its model defaults",
+    );
+    await select.chooseOption("#provider-kind", "OpenAI");
+    await wait(
+      `!!document.querySelector('[role="dialog"] input[name="api_key"]') && document.querySelector('[role="dialog"] input[name="default_model"]')?.value === '' && document.querySelector('[role="dialog"] input[name="default_model"]')?.placeholder === 'Model ID'`,
+      "changing to OpenAI resets kind-specific defaults and shows its key field",
     );
     await input('[role="dialog"] input[name="api_key"]', "sk-web-smoke");
     await input('[role="dialog"] input[name="default_model"]', "smoke-model");
@@ -2248,6 +2364,21 @@ try {
       })()`),
       );
     };
+    await providerAction("Edit…");
+    await wait(
+      `!!document.querySelector('[role="dialog"] #provider-kind')`,
+      "existing provider editor",
+    );
+    assert.equal(
+      await evaluate(`document.querySelector('#provider-kind')?.disabled`),
+      true,
+      "An existing profile keeps its provider kind disabled",
+    );
+    await click("Cancel");
+    await wait(
+      `!document.querySelector('[role="dialog"]')`,
+      "existing provider editor closes",
+    );
     await providerAction("View models");
     await wait(
       `!!document.querySelector('[role="dialog"] ul[aria-label="Models"] li')`,
@@ -2407,9 +2538,7 @@ try {
       ),
       "OpenRouter is discoverable before it is configured",
     );
-    await evaluate(
-      `document.querySelector('section[aria-label="OpenRouter"] button:last-child').click()`,
-    );
+    await menuAction("OpenRouter", "Add profile");
     await wait(
       `document.querySelector('[role="dialog"] input[name="default_model"]')?.value === 'openrouter/auto'`,
       "OpenRouter form defaults",
@@ -2421,6 +2550,11 @@ try {
     );
     await input('[role="dialog"] input[name="base_url"]', fixtureApiUrl);
     await click("Save provider");
+    await wait(
+      `!!document.querySelector('[aria-label="Free models for Web smoke OpenRouter"]') && !document.querySelector('[role="dialog"]')`,
+      "OpenRouter catalog is closed initially",
+    );
+    await click("Free models for Web smoke OpenRouter");
     await wait(
       `document.querySelector('[aria-label="New free models · Web smoke OpenRouter"]')?.textContent.includes('Smoke Free')`,
       "live OpenRouter discovery metadata",
@@ -2440,9 +2574,15 @@ try {
     );
     await send("Page.reload");
     await wait(
+      `!!document.querySelector('[aria-label="Free models for Web smoke OpenRouter"]') && !document.querySelector('[role="dialog"]')`,
+      "OpenRouter catalog dialog is closed after reload",
+    );
+    await click("Free models for Web smoke OpenRouter");
+    await wait(
       `document.querySelector('[aria-label="New free models · Web smoke OpenRouter"] button')?.textContent === 'Selected'`,
       "OpenRouter chat selection survives reload",
     );
+    await click("Close dialog");
     const routerAction = (label) => menuAction("Web smoke OpenRouter", label);
     await routerAction("View models");
     await click("Use default");
@@ -2450,20 +2590,23 @@ try {
       `![...document.querySelectorAll('[role="dialog"] button')].some(button=>button.textContent.trim()==='Use default')`,
       "profile default choice saved",
     );
-    await click("Close");
+    await click("Close dialog");
     await routerAction("Edit…");
     await input(
       '[role="dialog"] input[name="default_model"]',
       "vendor/smoke-paid",
     );
     await click("Save provider");
+    await click("Free models for Web smoke OpenRouter");
     await wait(
-      `document.querySelector('[role="group"][aria-label="Web smoke OpenRouter"]')?.textContent.includes('Chat: vendor/smoke-paid')`,
+      `document.querySelector('[role="dialog"]')?.textContent.includes('Chat: vendor/smoke-paid')`,
       "Use default follows later profile default changes",
     );
+    await click("Close dialog");
     await routerAction("Sync catalog");
+    await click("Free models for Web smoke OpenRouter");
     await wait(
-      `document.querySelector('[role="group"][aria-label="Web smoke OpenRouter"]')?.textContent.includes('2 models')`,
+      `document.querySelector('[role="dialog"]')?.textContent.includes('2 models')`,
       "OpenRouter catalog sync remains separate from connection testing",
     );
     assert.equal(
@@ -2474,7 +2617,8 @@ try {
       "Catalog synchronization never marks an untested provider Connected",
     );
     await screenshot("settings-openrouter");
-    await click("Sign in with OpenRouter");
+    await click("Close dialog");
+    await routerAction("Sign in with OpenRouter");
     await click("Prepare sign-in");
     await wait(
       `document.querySelector('[role="dialog"] a')?.textContent === 'Open sign-in page'`,
@@ -2563,11 +2707,22 @@ try {
         results,
         exceptions,
         consoleIssues,
-        viewport:
-          process.argv.includes("--model-choice") ||
-          process.argv.includes("--scroll")
-            ? { desktop: [1440, 900] }
-            : { desktop: [1440, 900], mobile: [390, 844] },
+        viewport: process.argv.includes("--runtime-layout")
+          ? {
+              desktop: [
+                [1259, 954],
+                [1024, 954],
+              ],
+              mobile: [390, 480],
+            }
+          : process.argv.includes("--context") ||
+              process.argv.includes("--settings-layout") ||
+              process.argv.includes("--tool-activity")
+            ? { desktop: [1440, 900], mobile: [390, 480] }
+            : process.argv.includes("--model-choice") ||
+                process.argv.includes("--scroll")
+              ? { desktop: [1440, 900] }
+              : { desktop: [1440, 900], mobile: [390, 844] },
       },
       null,
       2,

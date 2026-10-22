@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createSelectHelpers } from "./select-helpers.mjs";
 
 // Exercises the public dashboard against recorded runtime usage, not UI fixtures.
 export async function smokeMetrics({
@@ -10,6 +11,7 @@ export async function smokeMetrics({
   screenshot,
   pass,
 }) {
+  const select = createSelectHelpers({ send, evaluate, wait });
   await send("Page.navigate", { url: `${base}/#/chat` });
   await wait(
     `!!document.querySelector('textarea[aria-label="Message RushDino"]')`,
@@ -45,7 +47,7 @@ export async function smokeMetrics({
     "LLM calls match runtime totals",
   );
   const overviewChart = await evaluate(
-    `(()=>{const e=document.querySelector('svg[aria-label="Token usage by time"]');return e?{height:e.getBoundingClientRect().height}:null})()`,
+    `(()=>{const e=document.querySelector('[aria-label="Token usage by time"]');return e?{height:e.getBoundingClientRect().height}:null})()`,
   );
   assert.ok(
     overviewChart && Math.abs(overviewChart.height - 240) < 1,
@@ -58,7 +60,7 @@ export async function smokeMetrics({
   );
   await click("Breakdown");
   await wait(
-    `document.querySelector('[aria-label="Metrics content"]').textContent.includes('Prompt breakdown')`,
+    `document.querySelector('[role="tab"][aria-selected="true"]')?.textContent.trim()==='Breakdown' && document.querySelector('[aria-label="Metrics content"]').textContent.includes('Prompt breakdown')`,
     "breakdown view",
   );
   await click("Model");
@@ -67,20 +69,89 @@ export async function smokeMetrics({
     "group prompt breakdown by model",
   );
   await wait(
-    `!!document.querySelector('svg[aria-label="Prompt token breakdown by model"]')`,
+    `!!document.querySelector('[aria-label="Prompt token breakdown by model"] svg[role="application"]')`,
     "model breakdown chart",
   );
   const breakdownChart = await evaluate(
-    `(()=>{const e=document.querySelector('svg[aria-label="Prompt token breakdown by model"]');return {height:e.getBoundingClientRect().height,bordered:[...document.querySelectorAll('[role="tabpanel"] section')].filter(e=>e.getBoundingClientRect().height>0).some(e=>parseFloat(getComputedStyle(e).borderTopWidth)>0)}})()`,
+    `(()=>{const e=document.querySelector('[aria-label="Prompt token breakdown by model"]');return {height:e.getBoundingClientRect().height,bordered:[...document.querySelectorAll('[role="tabpanel"] section')].filter(e=>e.getBoundingClientRect().height>0).some(e=>parseFloat(getComputedStyle(e).borderTopWidth)>0)}})()`,
   );
   assert.ok(
     Math.abs(breakdownChart.height - 330) < 1,
     "Breakdown chart matches the mock's 330px height",
   );
   assert.equal(breakdownChart.bordered, false, "Breakdown uses flat sections");
+  const breakdownTarget = await evaluate(
+    `(()=>{const e=document.querySelector('[aria-label="Prompt token breakdown by model"] svg[role="application"]');const r=e.getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+r.height/2}})()`,
+  );
+  await send("Input.dispatchMouseEvent", {
+    type: "mouseMoved",
+    x: breakdownTarget.x,
+    y: breakdownTarget.y,
+  });
+  await wait(
+    `document.querySelector('[aria-label="Prompt token breakdown by model"] [data-slot="chart-tooltip"]')?.checkVisibility()`,
+    "pointer hover opens the prompt breakdown tooltip",
+  );
+  const breakdownTooltip = await evaluate(
+    `document.querySelector('[aria-label="Prompt token breakdown by model"] [data-slot="chart-tooltip"]').innerText`,
+  );
+  for (const category of [
+    "L1 static",
+    "L2 slow",
+    "L3 fast",
+    "Tool definitions",
+    "History",
+    "Ephemeral context",
+    "Tool results",
+    "Unattributed",
+  ]) {
+    assert.ok(
+      breakdownTooltip.includes(category),
+      `Breakdown tooltip includes ${category}`,
+    );
+  }
+  const breakdownFixture = await evaluate(`(async()=>{
+    const params=new URLSearchParams({range:'24h',tzOffsetMinutes:String(-new Date().getTimezoneOffset())});
+    const overview=await(await fetch('/api/metrics?'+params)).json();
+    const groupsQuery=new URLSearchParams({from:overview.since,groupBy:'model'});
+    const groups=await(await fetch('/api/metrics/compare?'+groupsQuery)).json();
+    const first=groups.groups[0];
+    return {calls:first.figures.calls,parts:first.figures.meanPromptBreakdown};
+  })()`);
+  const breakdownSvg =
+    '[aria-label="Prompt token breakdown by model"] svg[role="application"]';
+  await evaluate(
+    `document.querySelector(${JSON.stringify(breakdownSvg)})?.focus()`,
+  );
+  await wait(
+    `document.querySelector('[aria-label="Prompt token breakdown by model"] [data-slot="chart-tooltip"]')?.checkVisibility()`,
+    "keyboard navigation opens the first breakdown bucket tooltip",
+  );
+  const breakdownRows = await evaluate(
+    `(()=>{const tooltip=document.querySelector('[aria-label="Prompt token breakdown by model"] [data-slot="chart-tooltip"]');return [...tooltip.querySelector(':scope > div:last-child').children].map(row=>row.innerText)})()`,
+  );
+  for (const [category, key] of [
+    ["L1 static", "l1Static"],
+    ["L2 slow", "l2Slow"],
+    ["L3 fast", "l3Fast"],
+    ["Tool definitions", "toolDefinitions"],
+    ["History", "history"],
+    ["Ephemeral context", "ephemeralContext"],
+    ["Tool results", "toolResults"],
+    ["Unattributed", "unattributed"],
+  ]) {
+    const expectedValue = new Intl.NumberFormat(undefined, {
+      maximumFractionDigits: 1,
+    }).format((breakdownFixture.parts[key] ?? 0) * breakdownFixture.calls);
+    const row = breakdownRows.find((value) => value.includes(category));
+    assert.ok(
+      row?.includes(expectedValue),
+      `Breakdown tooltip formats ${category} as ${expectedValue}`,
+    );
+  }
   await click("Compare");
   await wait(
-    `document.querySelector('[aria-label="Metrics content"]').textContent.includes('Choose at least one filter')`,
+    `document.querySelector('[role="tab"][aria-selected="true"]')?.textContent.trim()==='Compare' && document.querySelector('[aria-label="Metrics content"]').textContent.includes('Choose at least one filter')`,
     "empty cohort comparison needs a filter",
   );
   assert.equal(
@@ -94,15 +165,14 @@ export async function smokeMetrics({
     `!document.querySelector('[aria-label="Cohort A Model"]').disabled`,
     "recorded model option is available",
   );
-  await evaluate(
-    `document.querySelector('[aria-label="Cohort A Model"]').click()`,
+  const cohortChoices = await select.optionLabels(
+    '[aria-label="Cohort A Model"]',
   );
-  await wait(
-    `!![...document.querySelectorAll('[role="option"]')].find(e=>e.textContent.trim()!=='Any')`,
-    "cohort model menu",
-  );
-  const selectedModel = await evaluate(
-    `(()=>{const e=[...document.querySelectorAll('[role="option"]')].find(e=>e.textContent.trim()!=='Any');const name=e.textContent.trim();e.click();return name})()`,
+  const selectedModel = cohortChoices.find((choice) => choice !== "Any");
+  assert.ok(selectedModel, "Cohort A offers a recorded model");
+  await select.chooseOptionByKeyboard(
+    '[aria-label="Cohort A Model"]',
+    selectedModel,
   );
   await wait(
     `!!document.querySelector('.metrics-table tbody')`,
@@ -123,7 +193,7 @@ export async function smokeMetrics({
   );
   await click("Bottlenecks");
   await wait(
-    `document.querySelector('[aria-label="Metrics content"]').textContent.includes('Cache breaks')`,
+    `document.querySelector('[role="tab"][aria-selected="true"]')?.textContent.trim()==='Bottlenecks' && document.querySelector('[aria-label="Metrics content"]').textContent.includes('Cache breaks')`,
     "bottleneck rankings loaded",
   );
   assert.equal(
@@ -135,7 +205,7 @@ export async function smokeMetrics({
   );
   await click("Epochs");
   await wait(
-    `document.querySelector('[aria-label="Metrics content"]').textContent.includes('Epoch history') && document.querySelector('[aria-label="Metrics content"]').textContent.includes('Desktop')`,
+    `document.querySelector('[role="tab"][aria-selected="true"]')?.textContent.trim()==='Epochs' && document.querySelector('[aria-label="Metrics content"]').textContent.includes('Epoch history') && document.querySelector('[aria-label="Metrics content"]').textContent.includes('Desktop')`,
     "epoch history loaded",
   );
   const epochControls = await evaluate(
@@ -148,15 +218,24 @@ export async function smokeMetrics({
         1,
     "Epoch pickers are compact and inline on desktop",
   );
+  const conversations = await select.optionLabels(
+    '[aria-label="Conversation"]',
+  );
+  assert.ok(
+    conversations.includes("Desktop"),
+    "Epoch history includes Desktop",
+  );
+  await select.chooseOptionByKeyboard('[aria-label="Conversation"]', "Desktop");
   await evaluate(`performance.clearResourceTimings()`);
   await click("Refresh metrics");
   await wait(
     `document.querySelector('[aria-label="Refresh metrics"]').getAttribute('aria-busy')==='false' && performance.getEntriesByType('resource').some(entry=>/^\\/api\\/(metrics|epochs|conversations)/.test(new URL(entry.name).pathname))`,
     "active metrics refresh refetches and settles",
   );
+  await evaluate(`window.__metricsReloadPending = true`);
   await send("Page.reload", {});
   await wait(
-    `document.querySelector('[role="tab"][aria-selected="true"]')?.textContent==='Epochs' && location.hash.includes('range=24h')`,
+    `!window.__metricsReloadPending && document.querySelector('[aria-label="Metrics content"]') && document.querySelector('[role="tab"][aria-selected="true"]')?.textContent==='Epochs' && location.hash.includes('range=24h')`,
     "tab and range survive reload",
   );
   const geometry = await evaluate(

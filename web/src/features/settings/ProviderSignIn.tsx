@@ -59,7 +59,10 @@ export function ProviderSignIn({
       ),
     onSuccess: async () => {
       client.removeQueries({ queryKey: settingsKeys.connection(profile.id) });
-      await client.invalidateQueries({ queryKey: settingsKeys.profiles });
+      await Promise.all([
+        client.invalidateQueries({ queryKey: settingsKeys.profiles }),
+        client.invalidateQueries({ queryKey: settingsKeys.usage }),
+      ]);
     },
   });
   function signIn() {
@@ -92,6 +95,7 @@ export function ProviderSignIn({
     if (callbackStatus !== "connected") return;
     client.removeQueries({ queryKey: settingsKeys.connection(profile.id) });
     void client.invalidateQueries({ queryKey: settingsKeys.profiles });
+    void client.invalidateQueries({ queryKey: settingsKeys.usage });
   }, [callbackStatus, client, profile.id]);
   const connected = complete.isSuccess || callbackStatus === "connected";
   const callbackFailed =

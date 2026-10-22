@@ -1,4 +1,20 @@
 import { request, segment } from "../../lib/http";
+export type Subscription = {
+  profileId: string;
+  profileName: string;
+  provider: string;
+  planType: string | null;
+  status: string;
+  observedAt: string | null;
+  error: string | null;
+  windows: {
+    id: string;
+    label: string;
+    usedPercent: number;
+    windowDurationMins: number | null;
+    resetsAt: string | null;
+  }[];
+};
 export type ProviderProfile = {
   id: string;
   name: string;
@@ -79,6 +95,7 @@ export type ProviderConnectionCheck = {
   checkedAt: number;
 };
 export const settingsKeys = {
+  usage: ["provider-usage"] as const,
   codingAgents: ["coding-agents"] as const,
   config: ["config"] as const,
   profiles: ["profiles"] as const,
@@ -87,6 +104,8 @@ export const settingsKeys = {
     ["provider-connection", profileId] as const,
 };
 export const settingsApi = {
+  usage: (signal?: AbortSignal) =>
+    request<Subscription[]>("/api/providers/usage", { signal }),
   codingAgents: (signal?: AbortSignal) =>
     request<CodingAgentStatus[]>("/api/coding-agents", { signal }),
   config: (signal?: AbortSignal) => request<Config>("/api/config", { signal }),

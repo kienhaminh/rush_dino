@@ -68,12 +68,8 @@
 .aic__search {
   width: 200px;
 }
-.aic__tools [data-slot="native-select-wrapper"] {
+.aic__tools [data-slot="select-trigger"] {
   max-width: 180px;
-}
-.aic__tools [data-slot="native-select"] {
-  width: 100%;
-  text-overflow: ellipsis;
 }
 .aic__tools-end {
   display: flex;

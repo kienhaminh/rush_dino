@@ -1,0 +1,202 @@
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { afterAll, expect, test } from "bun:test";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { Conversation } from "./api";
+
+GlobalRegistrator.register();
+afterAll(() => GlobalRegistrator.unregister());
+const { act } = await import("react");
+const { createRoot } = await import("react-dom/client");
+const { ContextWindow } = await import("./ContextWindow");
+(
+  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
+
+const conversation: Conversation = {
+  id: "desktop",
+  activeRun: null,
+  pendingInputRequests: [],
+  messages: [
+    {
+      id: "answer",
+      role: "assistant",
+      content: "Done",
+      created_at: "2026-10-22T00:00:05Z",
+      traceId: "trace",
+    },
+  ],
+  latestMetrics: {
+    provider: "openrouter",
+    model: "fixture",
+    promptTokens: 1800,
+    completionTokens: 75,
+    totalTokens: 1875,
+    contextTokens: 1075,
+    measuredAt: "2026-10-22T00:00:05Z",
+  },
+};
+const root = {
+  spanId: "root",
+  parentSpanId: null,
+  kind: "request",
+  agentId: "main",
+  conversationId: "desktop",
+};
+const parts = {
+  l1Static: 100,
+  l2Slow: 200,
+  l3Fast: 50,
+  history: 400,
+  ephemeralContext: 70,
+  toolResults: 60,
+  unattributed: 20,
+};
+const call = (overrides = {}) => ({
+  spanId: "last",
+  parentSpanId: "root",
+  kind: "llm_call",
+  status: "ok",
+  agentId: "main",
+  conversationId: "desktop",
+  provider: "openrouter",
+  model: "fixture",
+  promptTokens: 1000,
+  completionTokens: 75,
+  startedAt: "2026-10-22T00:00:04Z",
+  endedAt: "2026-10-22T00:00:05Z",
+  attributes: {
+    purpose: "tool_loop",
+    breakdownScaled: false,
+    promptBreakdown: {
+      ...parts,
+      toolDefinitions: {
+        total: 300,
+        loaded: [
+          { name: "bash", tokens: 180 },
+          { name: "mcp_docs_search", tokens: 120 },
+        ],
+      },
+    },
+  },
+  ...overrides,
+});
+async function render(spans: unknown[], data = conversation) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  client.setQueryData(
+    ["context-trace", "trace", data.latestMetrics?.measuredAt],
+    { spans },
+  );
+  const host = document.body.appendChild(document.createElement("div"));
+  const view = createRoot(host);
+  await act(async () =>
+    view.render(
+      <QueryClientProvider client={client}>
+        <ContextWindow conversation={data} enabled />
+      </QueryClientProvider>,
+    ),
+  );
+  return {
+    host,
+    text: host.textContent!,
+    close: async () => {
+      await act(async () => view.unmount());
+      client.clear();
+      host.remove();
+    },
+  };
+}
+
+test("last primary call shows unscaled estimates despite aggregate turn usage and later side calls", async () => {
+  const view = await render([
+    root,
+    call({
+      spanId: "first",
+      startedAt: "2026-10-22T00:00:01Z",
+      promptTokens: 800,
+    }),
+    call(),
+    call({
+      spanId: "side",
+      startedAt: "2026-10-22T00:00:06Z",
+      attributes: { purpose: "kg_extraction" },
+    }),
+    call({
+      spanId: "delegate",
+      parentSpanId: "delegation",
+      agentId: "writer",
+      startedAt: "2026-10-22T00:00:07Z",
+      attributes: { purpose: "chat" },
+    }),
+  ]);
+  try {
+    expect(view.text).toContain("Estimated context");
+    expect(view.text).toContain("System prompt");
+    expect(view.text).toContain("Tool definitions");
+    expect(view.text).toContain("≈300");
+    expect(view.text).not.toContain("Detailed allocation unavailable");
+    expect(view.text).not.toContain("Measured usage");
+  } finally {
+    await view.close();
+  }
+});
+
+test("provider-reported latest input is matched per call, with estimated allocations", async () => {
+  const view = await render(
+    [
+      root,
+      call({
+        promptTokens: 1200,
+        attributes: {
+          purpose: "tool_loop",
+          breakdownScaled: true,
+          promptBreakdown: {
+            ...parts,
+            toolDefinitions: {
+              total: 300,
+              top: [{ name: "legacy_tool", tokens: 300 }],
+            },
+          },
+        },
+      }),
+    ],
+    {
+      ...conversation,
+      latestMetrics: {
+        ...conversation.latestMetrics!,
+        contextTokens: 1275,
+        limitTokens: 4000,
+      },
+    },
+  );
+  try {
+    expect(view.text).toContain("Estimate");
+    expect(
+      view.host.querySelector('[role="meter"]')?.getAttribute("aria-valuenow"),
+    ).toBe("1275");
+  } finally {
+    await view.close();
+  }
+});
+
+test("missing latest-call breakdown does not borrow an older call's tools or treat turn totals as context", async () => {
+  const view = await render(
+    [
+      root,
+      call({ spanId: "earlier", startedAt: "2026-10-22T00:00:01Z" }),
+      call({ attributes: { purpose: "tool_loop" }, promptTokens: null }),
+    ],
+    {
+      ...conversation,
+      latestMetrics: { ...conversation.latestMetrics!, contextTokens: null },
+    },
+  );
+  try {
+    expect(view.text).not.toContain("bash");
+    expect(view.text).not.toContain("1.8K");
+    expect(view.text).toContain("unavailable");
+  } finally {
+    await view.close();
+  }
+});

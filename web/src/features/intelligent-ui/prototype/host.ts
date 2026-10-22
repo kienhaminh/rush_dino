@@ -4,6 +4,9 @@ import {
   type PanelEvent,
   type Fixture,
 } from "./fixtures";
+import { createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { HostControls } from "./HostControls";
 import "./prototype.css";
 
 const frames = document.getElementById("frames")!;
@@ -17,6 +20,7 @@ const samples: Record<string, unknown>[] = [];
 let count = 1;
 let fixture: Fixture = "dashboard";
 let dark = false;
+const controls = createRoot(document.getElementById("controls")!);
 function mountPanels() {
   mounts.clear();
   frames.replaceChildren();
@@ -44,6 +48,24 @@ function mountPanels() {
     frame.onload = () => frame.contentWindow?.postMessage(mount, "*");
   }
   status.textContent = count ? "Preparing panels…" : "No panel mounted";
+}
+function renderControls() {
+  controls.render(
+    createElement(HostControls, {
+      count,
+      fixture,
+      onCountChange: (nextCount) => {
+        count = nextCount;
+        mountPanels();
+        renderControls();
+      },
+      onFixtureChange: (nextFixture) => {
+        fixture = nextFixture;
+        mountPanels();
+        renderControls();
+      },
+    }),
+  );
 }
 window.addEventListener("message", (event) => {
   const entry = mounts.get(event.source as Window);
@@ -81,14 +103,6 @@ window.addEventListener("message", (event) => {
     Object.fromEntries(state),
   );
 });
-document.getElementById("count")!.addEventListener("change", (e) => {
-  count = Number((e.target as HTMLSelectElement).value);
-  mountPanels();
-});
-document.getElementById("fixture")!.addEventListener("change", (e) => {
-  fixture = (e.target as HTMLSelectElement).value as Fixture;
-  mountPanels();
-});
 document.getElementById("remount")!.addEventListener("click", mountPanels);
 document.getElementById("theme")!.addEventListener("click", () => {
   dark = !dark;
@@ -107,4 +121,5 @@ document.getElementById("export")!.addEventListener("click", () => {
   a.click();
   URL.revokeObjectURL(url);
 });
+renderControls();
 mountPanels();

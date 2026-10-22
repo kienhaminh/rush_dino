@@ -278,14 +278,6 @@
   .chrex {
     @apply shrink-0;
   }
-  [data-slot="native-select"][multiple] {
-    min-height: 7rem;
-    padding-right: 0.625rem;
-  }
-  [data-slot="native-select-wrapper"]:has([multiple])
-    [data-slot="native-select-icon"] {
-    display: none;
-  }
 }
 
 /* Quiet shell proportions from the design mockup. */
@@ -786,7 +778,7 @@
   position: absolute;
   top: 0;
   left: 0;
-  right: var(--runtime-space, 0px);
+  right: 0;
   height: 20px;
   pointer-events: none;
   background: linear-gradient(
@@ -1056,8 +1048,7 @@
 [data-slot="button"]:not(.chat-send) {
   border-radius: 8px;
 }
-[data-slot="input"],
-[data-slot="native-select"] {
+[data-slot="input"] {
   border-radius: 8px;
 }
 [data-slot="dialog-content"] {
@@ -1790,36 +1781,17 @@
   }
 }
 
-/* Reserve the runtime space so toggling stacks keeps the chat in place. */
+/* Chat and runtime status share a row; hiding the panel returns its width. */
 .chat-workspace {
-  --runtime-space: 0px;
   position: relative;
-}
-.chat-main {
-  margin-right: var(--runtime-space);
-}
-.chat-scroll-region {
-  width: calc(100% + var(--runtime-space));
-}
-.chat-scroll-viewport {
-  padding-right: var(--runtime-space);
-}
-.chat-scroll-region [data-slot="message-scroller-button"] {
-  inset-inline-start: calc((100% - var(--runtime-space)) / 2);
-}
-@media (min-width: 1280px) {
-  .chat-workspace {
-    --runtime-space: 304px;
-  }
+  min-width: 0;
 }
 .runtime-status {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  bottom: 12px;
-  width: 280px;
+  flex: 0 0 304px;
+  width: 304px;
   min-height: 0;
   display: flex;
+  padding: 12px;
 }
 .runtime-status-sheet {
   width: min(300px, calc(100vw - 16px));
@@ -1903,11 +1875,15 @@
 }
 .context-meter {
   display: flex;
-  height: 4px;
-  border-radius: 2px;
+  height: 8px;
+  border-radius: 4px;
   background: var(--border);
   overflow: hidden;
   margin-bottom: 8px;
+}
+.context-progress-label {
+  display: flex;
+  justify-content: space-between;
 }
 .context-meter > i {
   flex: none;
@@ -1915,7 +1891,7 @@
 }
 .context-part {
   display: grid;
-  grid-template-columns: 8px minmax(0, 1fr) 34px 36px;
+  grid-template-columns: 8px minmax(0, 1fr) 42px 42px;
   align-items: center;
   gap: 5px;
   font-size: 11px;

@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createServer } from "node:net";
+import { createSelectHelpers } from "./select-helpers.mjs";
 
 const base = process.argv[2];
 const output = resolve(process.argv[3] ?? "../dist/web-smoke/script-workflows");
@@ -172,6 +173,7 @@ try {
       `Field updates: ${selector}`,
     );
   };
+  const select = createSelectHelpers({ send, evaluate, wait });
   const screenshot = async (name) => {
     const result = await send("Page.captureScreenshot", {
       format: "png",
@@ -491,14 +493,27 @@ return {
     "pinned Task editor",
   );
   await input('[aria-label="Task title"]', "Browser fixed script task");
-  await input('[aria-label="Task Project"]', project.id);
+  await select.chooseOption('[aria-label="Task Project"]', project.name);
   await input(
     '[aria-label="Task request"]',
     "Produce the fixed-script-output value.",
   );
   await input('[aria-label="Acceptance criteria"]', criteria);
-  await input('[aria-label="Workflow selection"]', "pinned");
-  await input('[aria-label="Preferred Workflow"]', approved.id);
+  await select.chooseOption(
+    '[aria-label="Workflow selection"]',
+    "Pin a Workflow",
+  );
+  const approvedChoices = await select.optionLabels(
+    '[aria-label="Preferred Workflow"]',
+  );
+  const approvedChoice = approvedChoices.find((choice) =>
+    choice.startsWith(approved.name),
+  );
+  assert.ok(approvedChoice, "Approved Workflow is available to pin");
+  await select.chooseOption(
+    '[aria-label="Preferred Workflow"]',
+    approvedChoice,
+  );
   await click("Save draft");
   await wait(
     `!document.querySelector('[role="dialog"]')&&document.body.innerText.includes('Browser fixed script task')`,
@@ -640,7 +655,7 @@ return {
   const adaptiveResultSummary =
     "Adaptive PM script batch passed every Task criterion.";
   await input('[aria-label="Task title"]', "Browser adaptive PM script task");
-  await input('[aria-label="Task Project"]', project.id);
+  await select.chooseOption('[aria-label="Task Project"]', project.name);
   await input(
     '[aria-label="Task request"]',
     "Create a deterministic result and validate every acceptance criterion.",
@@ -649,7 +664,10 @@ return {
     '[aria-label="Acceptance criteria"]',
     adaptiveCriteria.join("\n"),
   );
-  await input('[aria-label="Workflow selection"]', "adaptive");
+  await select.chooseOption(
+    '[aria-label="Workflow selection"]',
+    "Adaptive planning",
+  );
   assert.equal(
     await evaluate(
       `!!document.querySelector('[aria-label="Preferred Workflow"]')`,

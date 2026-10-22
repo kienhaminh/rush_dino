@@ -60,8 +60,10 @@ export function WorkspaceLayout() {
   const [pinned, setPinned] = useState(true);
   return (
     <SidebarProvider
-      open={hasSidebar && pinned}
-      onOpenChange={(open) => hasSidebar && setPinned(open)}
+      open={hasSidebar && (page === "settings" || pinned)}
+      onOpenChange={(open) =>
+        hasSidebar && page !== "settings" && setPinned(open)
+      }
       style={{ "--sidebar-width": "240px" } as React.CSSProperties}
       className="workspace-shell h-dvh min-h-0 overflow-hidden"
     >
@@ -196,7 +198,9 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
       />
       {/* The toggle stays put on the header strip whether the sidebar is
           pinned, peeking or hidden; the sidebar header keeps its room. */}
-      {hasSidebar && <SidebarToggle open={open} onToggle={toggleSidebar} />}
+      {hasSidebar && !isSettings && (
+        <SidebarToggle open={open} onToggle={toggleSidebar} />
+      )}
       <Sidebar
         variant="inset"
         className="workspace-sidebar"
@@ -221,15 +225,10 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
         <SidebarContent>
           {isSettings ? (
             <>
-              <SidebarGroup>
-                <SidebarMenu>
-                  {nav(
-                    "/chat",
-                    "Back to workspace",
-                    <QuietIcon name="back" />,
-                    false,
-                  )}
-                </SidebarMenu>
+              <SidebarGroup className="settings-sidebar-heading">
+                <h2 className="flex h-10 items-center px-2 text-xl font-bold text-foreground dark:text-white">
+                  Settings
+                </h2>
               </SidebarGroup>
               <SidebarGroup>
                 <SidebarGroupLabel>Workspace</SidebarGroupLabel>
@@ -409,7 +408,10 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
         className="min-w-0 overflow-hidden"
       >
         {/* The header sits on the chrome; the page below it is a card. */}
-        <header className="quiet-header flex shrink-0 items-center">
+        <header
+          className="quiet-header flex shrink-0 items-center"
+          data-settings={isSettings ? "" : undefined}
+        >
           <SidebarTrigger aria-label="Toggle sidebar" className="md:hidden" />
           {page === "inbox" || page === "tasks" || page === "processes" ? (
             <>
@@ -421,14 +423,14 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
               </Link>
               <span className="shrink-0 text-muted-foreground">/</span>
             </>
-          ) : isChat ? null : pageIcon[page] ? (
+          ) : isChat || isSettings ? null : pageIcon[page] ? (
             <QuietIcon
               name={pageIcon[page]}
               className="size-4 text-muted-foreground"
             />
           ) : null}
           <span className="shrink-0 text-sm font-semibold">
-            {isChat
+            {isChat || isSettings
               ? ""
               : activeProject
                 ? "Projects"
@@ -466,25 +468,6 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
               </span>
             </>
           ) : null}
-          {isSettings && (
-            <>
-              <span
-                className="shrink-0 text-muted-foreground"
-                aria-hidden="true"
-              >
-                /
-              </span>
-              <span className="shrink-0 text-sm font-semibold">
-                {settingsSection === "providers"
-                  ? "Providers"
-                  : settingsSection === "metrics"
-                    ? "Metrics"
-                    : settingsSection === "agents"
-                      ? "Coding Agents"
-                      : "General"}
-              </span>
-            </>
-          )}
           <div
             ref={setActionsSlot}
             className="page-actions ml-auto flex min-w-0 items-center"

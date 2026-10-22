@@ -87,6 +87,15 @@ async fn report(base: &str) -> Value {
         .unwrap()
 }
 
+async fn provider_usage(base: &str) -> Value {
+    reqwest::get(format!("{base}/api/providers/usage"))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap()
+}
+
 #[tokio::test]
 async fn subscriptions_report_remote_quota_cache_failures_and_account_changes() {
     let mock = Mock::default();
@@ -146,6 +155,12 @@ async fn subscriptions_report_remote_quota_cache_failures_and_account_changes() 
     );
     wait_for_background_snapshot(&state, &mock, 1).await;
     let initial = report(&base).await;
+    let usage = provider_usage(&base).await;
+    let usage_profiles = usage.as_array().expect("provider usage is a JSON array");
+    assert_eq!(usage_profiles.len(), 3, "{usage}");
+    assert!(usage_profiles
+        .iter()
+        .any(|p| { p["profileId"] == "not-connected" && p["status"] == "disconnected" }));
     let plans = initial["subscriptions"]
         .as_array()
         .expect("subscription profiles");
@@ -229,6 +244,20 @@ async fn subscriptions_report_remote_quota_cache_failures_and_account_changes() 
         output,
     )
     .unwrap();
+}
+
+#[tokio::test]
+async fn provider_usage_is_empty_without_oauth_profiles() {
+    let home = tempfile::tempdir().unwrap();
+    let mut config = AppConfig::default();
+    config.profiles.clear();
+    let (app, _) =
+        support::build_test_app_with_state(home.path(), config, CredentialsConfig::default()).await;
+    let base = support::signed::serve(app).await;
+
+    let usage = provider_usage(&base).await;
+
+    assert_eq!(usage, json!([]));
 }
 
 async fn wait_for_background_snapshot(

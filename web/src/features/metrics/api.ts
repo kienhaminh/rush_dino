@@ -1,3 +1,4 @@
+import type { Subscription } from "../settings/api";
 import { request } from "@/lib/http";
 export type MetricsRange = "24h" | "7d" | "30d";
 export type LabelCount = { label: string; count: number };
@@ -80,22 +81,36 @@ export type ToolQuality = {
     createdAt: string;
   }[];
 };
-export type Subscription = {
-  profileId: string;
-  profileName: string;
-  provider: string;
-  planType: string | null;
-  status: string;
-  observedAt: string | null;
-  error: string | null;
-  windows: {
-    id: string;
-    label: string;
-    usedPercent: number;
-    windowDurationMins: number | null;
-    resetsAt: string | null;
+export type ToolOutcomeCounts = {
+  succeeded: number;
+  failed: number;
+  blocked: number;
+  running: number;
+};
+export type ToolActivity = {
+  timeline: (ToolOutcomeCounts & { bucket: string })[];
+  hours: (ToolOutcomeCounts & { date: string; hour: number })[];
+  firstRecordedAt: string | null;
+  until: string;
+  source: "tool_invocations";
+  tools: string[];
+};
+export type ToolOptimizationTool = ToolOutcomeCounts & {
+  name: string;
+  calls: number;
+  timedCalls: number;
+  p95DurationMs: number | null;
+  totalDurationMs: number | null;
+  quality: {
+    bucket: string;
+    calls: number;
+    judged: number;
+    irrelevant: number;
+    argumentMismatch: number;
+    unhelpful: number;
   }[];
 };
+export type ToolOptimization = { tools: ToolOptimizationTool[] };
 export type MetricsResponse = {
   range: string;
   bucketUnit: string;
@@ -118,6 +133,8 @@ export type MetricsResponse = {
     avgDurationMs: number | null;
   }[];
   toolQuality: ToolQuality;
+  toolActivity?: ToolActivity;
+  toolOptimization?: ToolOptimization;
   services: {
     service: string;
     operation: string;
@@ -170,10 +187,11 @@ export function metricsParams(range: MetricsRange) {
   });
 }
 export const metricsApi = {
-  overview: (range: MetricsRange, signal?: AbortSignal) =>
-    request<MetricsResponse>(`/api/metrics?${metricsParams(range)}`, {
-      signal,
-    }),
+  overview: (range: MetricsRange, signal?: AbortSignal, toolName?: string) => {
+    const params = metricsParams(range);
+    if (toolName) params.set("toolName", toolName);
+    return request<MetricsResponse>(`/api/metrics?${params}`, { signal });
+  },
   cache: (
     range: MetricsRange,
     conversationId: string,

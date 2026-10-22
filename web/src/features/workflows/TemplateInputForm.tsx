@@ -11,9 +11,13 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
-  NativeSelect,
-  NativeSelectOption,
-} from "@/components/ui/native-select";
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 
 import {
   addButtonId,
@@ -509,6 +513,118 @@ function renderNode(
   const displayValue =
     value === undefined || value === null ? "" : String(value);
 
+  if (node.kind === "boolean" || node.choices.length > 0) {
+    const notProvidedValue = "template:not-provided";
+    const noValueValue = "template:no-value";
+    const booleanTrueValue = "template:boolean:true";
+    const booleanFalseValue = "template:boolean:false";
+    const choiceValue = (index: number) => `template:choice:${index}`;
+    const choiceItems = node.choices.map((choice, index) => ({
+      value: choiceValue(index),
+      label:
+        node.kind === "boolean"
+          ? String(choice)
+          : choice === null
+            ? "No value"
+            : String(choice),
+    }));
+    const selectItems = [
+      ...(!node.required
+        ? [{ value: notProvidedValue, label: "Not provided" }]
+        : []),
+      ...(nullableControl ? [{ value: noValueValue, label: "No value" }] : []),
+      ...choiceItems,
+      ...(node.kind === "boolean" && !node.choices.length
+        ? [
+            { value: booleanTrueValue, label: "Yes" },
+            { value: booleanFalseValue, label: "No" },
+          ]
+        : []),
+    ];
+    const choiceIndex = node.choices.findIndex((choice) =>
+      Object.is(choice, value),
+    );
+    const selectValue = node.choices.length
+      ? choiceIndex >= 0
+        ? choiceValue(choiceIndex)
+        : node.required
+          ? null
+          : notProvidedValue
+      : value === true
+        ? booleanTrueValue
+        : value === false
+          ? booleanFalseValue
+          : nullableValue
+            ? noValueValue
+            : node.required
+              ? null
+              : notProvidedValue;
+
+    return (
+      <Field key={id} data-invalid={invalidControlId === id}>
+        <FieldLabel htmlFor={id} className={itemRow ? "sr-only" : undefined}>
+          {fieldLabel}
+          {node.required ? (
+            <span className="workflow-template-required"> · required</span>
+          ) : null}
+        </FieldLabel>
+        <Select
+          items={selectItems}
+          value={selectValue}
+          onValueChange={(selected) => {
+            if (selected === null) return;
+            if (selected === notProvidedValue) {
+              onChange(dataPath, undefined);
+              return;
+            }
+            if (selected === noValueValue) {
+              onChange(dataPath, null);
+              return;
+            }
+            if (selected.startsWith("template:choice:")) {
+              const index = Number(selected.slice("template:choice:".length));
+              if (
+                Number.isInteger(index) &&
+                index >= 0 &&
+                index < node.choices.length
+              ) {
+                onChange(dataPath, node.choices[index]);
+              }
+              return;
+            }
+            if (selected === booleanTrueValue) onChange(dataPath, true);
+            else if (selected === booleanFalseValue) onChange(dataPath, false);
+          }}
+          required={node.required}
+        >
+          <SelectTrigger
+            id={id}
+            className="w-full max-w-full"
+            aria-label={fullLabel}
+            aria-invalid={invalidControlId === id || undefined}
+            aria-describedby={errorDescriptionId}
+          >
+            <SelectValue
+              placeholder={node.required ? "Select an option" : "Not provided"}
+            />
+          </SelectTrigger>
+          <SelectContent align="start" alignItemWithTrigger={false}>
+            <SelectGroup>
+              {selectItems.map((item) => (
+                <SelectItem key={item.value} value={item.value}>
+                  {item.label}
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+        {node.description ? (
+          <FieldDescription>{node.description}</FieldDescription>
+        ) : null}
+      </Field>
+    );
+  }
+
   return (
     <Field key={id} data-invalid={invalidControlId === id}>
       <FieldLabel htmlFor={id} className={itemRow ? "sr-only" : undefined}>
@@ -517,154 +633,59 @@ function renderNode(
           <span className="workflow-template-required"> · required</span>
         ) : null}
       </FieldLabel>
-      {node.kind === "boolean" ? (
-        <NativeSelect
+      <>
+        {nullableControl ? (
+          <Field
+            orientation="horizontal"
+            className="workflow-template-include-field"
+          >
+            <Checkbox
+              id={`${id}-null`}
+              aria-label={`Set ${fullLabel} to no value`}
+              aria-describedby={errorDescriptionId}
+              checked={nullableValue}
+              onCheckedChange={(checked) =>
+                onChange(dataPath, checked ? null : undefined)
+              }
+            />
+            <FieldLabel htmlFor={`${id}-null`}>Set to no value</FieldLabel>
+          </Field>
+        ) : null}
+        <Input
           id={id}
           aria-label={fullLabel}
           aria-invalid={invalidControlId === id || undefined}
           aria-describedby={errorDescriptionId}
-          value={
-            node.choices.length
-              ? node.choices.findIndex((choice) => Object.is(choice, value)) >=
-                0
-                ? String(
-                    node.choices.findIndex((choice) =>
-                      Object.is(choice, value),
-                    ),
-                  )
-                : ""
-              : value === true
-                ? "yes"
-                : value === false
-                  ? "no"
-                  : nullableValue
-                    ? "null"
-                    : ""
+          type={node.kind === "string" ? "text" : "number"}
+          step={node.kind === "integer" ? "1" : "any"}
+          min={
+            typeof node.schema.minimum === "number"
+              ? node.schema.minimum
+              : undefined
           }
+          max={
+            typeof node.schema.maximum === "number"
+              ? node.schema.maximum
+              : undefined
+          }
+          minLength={
+            typeof node.schema.minLength === "number"
+              ? node.schema.minLength
+              : undefined
+          }
+          maxLength={
+            typeof node.schema.maxLength === "number"
+              ? node.schema.maxLength
+              : undefined
+          }
+          required={node.required && !node.allowsNull}
+          value={displayValue}
           onChange={(event) => {
             const next = event.currentTarget.value;
-            const choiceIndex = Number(next);
-            onChange(
-              dataPath,
-              node.choices.length && next !== ""
-                ? node.choices[choiceIndex]
-                : next === "yes"
-                  ? true
-                  : next === "no"
-                    ? false
-                    : next === "null"
-                      ? null
-                      : undefined,
-            );
+            onChange(dataPath, next);
           }}
-          required={node.required}
-        >
-          {!node.required ? (
-            <NativeSelectOption value="">Not provided</NativeSelectOption>
-          ) : null}
-          {nullableControl ? (
-            <NativeSelectOption value="null">No value</NativeSelectOption>
-          ) : null}
-          {node.choices.length ? (
-            node.choices.map((choice, index) => (
-              <NativeSelectOption key={index} value={String(index)}>
-                {String(choice)}
-              </NativeSelectOption>
-            ))
-          ) : (
-            <>
-              <NativeSelectOption value="yes">Yes</NativeSelectOption>
-              <NativeSelectOption value="no">No</NativeSelectOption>
-            </>
-          )}
-        </NativeSelect>
-      ) : node.choices.length ? (
-        <NativeSelect
-          id={id}
-          aria-label={fullLabel}
-          aria-invalid={invalidControlId === id || undefined}
-          aria-describedby={errorDescriptionId}
-          value={
-            node.choices.findIndex((choice) => Object.is(choice, value)) >= 0
-              ? String(
-                  node.choices.findIndex((choice) => Object.is(choice, value)),
-                )
-              : ""
-          }
-          onChange={(event) => {
-            const selected = event.currentTarget.value;
-            const index = Number(selected);
-            onChange(
-              dataPath,
-              selected === "" ? undefined : node.choices[index],
-            );
-          }}
-          required={node.required}
-        >
-          {!node.required ? (
-            <NativeSelectOption value="">Not provided</NativeSelectOption>
-          ) : null}
-          {node.choices.map((choice, index) => (
-            <NativeSelectOption key={index} value={String(index)}>
-              {choice === null ? "No value" : String(choice)}
-            </NativeSelectOption>
-          ))}
-        </NativeSelect>
-      ) : (
-        <>
-          {nullableControl ? (
-            <Field
-              orientation="horizontal"
-              className="workflow-template-include-field"
-            >
-              <Checkbox
-                id={`${id}-null`}
-                aria-label={`Set ${fullLabel} to no value`}
-                aria-describedby={errorDescriptionId}
-                checked={nullableValue}
-                onCheckedChange={(checked) =>
-                  onChange(dataPath, checked ? null : undefined)
-                }
-              />
-              <FieldLabel htmlFor={`${id}-null`}>Set to no value</FieldLabel>
-            </Field>
-          ) : null}
-          <Input
-            id={id}
-            aria-label={fullLabel}
-            aria-invalid={invalidControlId === id || undefined}
-            aria-describedby={errorDescriptionId}
-            type={node.kind === "string" ? "text" : "number"}
-            step={node.kind === "integer" ? "1" : "any"}
-            min={
-              typeof node.schema.minimum === "number"
-                ? node.schema.minimum
-                : undefined
-            }
-            max={
-              typeof node.schema.maximum === "number"
-                ? node.schema.maximum
-                : undefined
-            }
-            minLength={
-              typeof node.schema.minLength === "number"
-                ? node.schema.minLength
-                : undefined
-            }
-            maxLength={
-              typeof node.schema.maxLength === "number"
-                ? node.schema.maxLength
-                : undefined
-            }
-            required={node.required && !node.allowsNull}
-            value={displayValue}
-            onChange={(event) => {
-              const next = event.currentTarget.value;
-              onChange(dataPath, next);
-            }}
-          />
-        </>
-      )}
+        />
+      </>
       {node.description ? (
         <FieldDescription>{node.description}</FieldDescription>
       ) : null}

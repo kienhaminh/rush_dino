@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { LoaderCircle } from "lucide-react";
+import { MetricsSkeleton } from "./MetricsSkeleton";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -66,18 +66,14 @@ function QueryStatus({
   pending,
   error,
   retry,
+  view,
 }: {
+  view: string;
   pending: boolean;
   error: unknown;
   retry: () => unknown;
 }) {
-  if (pending)
-    return (
-      <div className="metrics-muted flex items-center gap-2 py-6" role="status">
-        <LoaderCircle className="size-4 animate-spin" />
-        Loading metrics…
-      </div>
-    );
+  if (pending) return <MetricsSkeleton view={view} />;
   if (error)
     return (
       <div
@@ -174,6 +170,7 @@ export function BreakdownPanel({
       </div>
 
       <QueryStatus
+        view="breakdown"
         pending={query.isPending}
         error={query.error}
         retry={query.refetch}
@@ -638,6 +635,8 @@ export function ComparePanel({
   const setBFilter = (next: (current: CohortFilter) => CohortFilter) =>
     setB(next);
 
+  if (catalog.isPending) return <MetricsSkeleton view="compare" />;
+
   return (
     <div className="metrics-comparison min-w-0">
       {catalog.isError ? (
@@ -684,6 +683,7 @@ export function ComparePanel({
       ) : (
         <>
           <QueryStatus
+            view="compare"
             pending={comparison.isPending}
             error={comparison.error}
             retry={comparison.refetch}
@@ -832,6 +832,7 @@ export function BottlenecksPanel({
   return (
     <div className="metrics-bottlenecks-panel min-w-0">
       <QueryStatus
+        view="bottlenecks"
         pending={query.isPending}
         error={query.error}
         retry={query.refetch}

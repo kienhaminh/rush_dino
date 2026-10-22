@@ -18,6 +18,7 @@ const TOP_TOOLS: usize = 10;
 pub struct MetricsQuery {
     pub range: Option<String>,
     pub tz_offset_minutes: Option<i32>,
+    pub tool_name: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -100,6 +101,8 @@ pub struct MetricsResponse {
     pub timeline: Vec<MetricsBucket>,
     pub models: Vec<ModelMetrics>,
     pub tools: Vec<ToolMetrics>,
+    pub tool_activity: super::metrics_tool_activity::ToolActivityMetrics,
+    pub tool_optimization: super::metrics_tool_optimization::ToolOptimizationMetrics,
     pub tool_quality: super::metrics_tool_quality::ToolQualityMetrics,
     pub services: Vec<super::metrics_services::ServiceMetrics>,
     pub subscriptions: Vec<super::metrics_subscriptions::SubscriptionMetrics>,
@@ -204,7 +207,9 @@ pub async fn get_metrics(
         .tz_offset_minutes
         .unwrap_or(0)
         .clamp(-14 * 60, 14 * 60);
-    let (window, unit) = Window::new(&range, offset, Utc::now())?;
+    let now = Utc::now();
+    let until = now.to_rfc3339_opts(SecondsFormat::Millis, true);
+    let (window, unit) = Window::new(&range, offset, now)?;
     let pool = state.pool();
     let pool = pool.as_ref();
 
@@ -253,6 +258,24 @@ pub async fn get_metrics(
         .sum();
 
     let tools = top_tools(pool, &window).await?;
+    let tool_activity = super::metrics_tool_activity::collect(
+        pool,
+        &window.since,
+        window.format,
+        &window.modifier,
+        &window.keys,
+        &until,
+        query.tool_name.as_deref(),
+    )
+    .await?;
+    let tool_optimization = super::metrics_tool_optimization::collect(
+        pool,
+        &window.since,
+        &until,
+        window.format,
+        &window.modifier,
+    )
+    .await?;
     let cache = super::metrics_cache::collect(pool, &window.since).await?;
 
     let timeline = buckets
@@ -272,6 +295,8 @@ pub async fn get_metrics(
         timeline,
         models,
         tools,
+        tool_activity,
+        tool_optimization,
         tool_quality: super::metrics_tool_quality::collect(pool, &window.since).await?,
         services,
         subscriptions: super::metrics_subscriptions::collect(&state).await?,

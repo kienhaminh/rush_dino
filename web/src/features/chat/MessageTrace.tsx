@@ -4,9 +4,13 @@ import { QuietIcon } from "@/components/QuietIcon";
 import { AsyncContent } from "@/components/AsyncContent";
 import { Button } from "@/components/ui/button";
 import {
-  NativeSelect,
-  NativeSelectOption,
-} from "@/components/ui/native-select";
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Dialog,
@@ -207,50 +211,110 @@ function MessageTrace({
               <label className="sr-only" htmlFor="trace-scope">
                 Trace scope
               </label>
-              <NativeSelect
-                size="sm"
-                id="trace-scope"
+              <Select
+                items={[
+                  {
+                    value: "conversation",
+                    label: "This conversation (desktop)",
+                  },
+                  { value: "all", label: "All traces" },
+                ]}
                 value={scope}
-                onChange={(event) => {
-                  setScope(event.target.value);
-                  setOffset(0);
+                onValueChange={(value) => {
+                  if (value != null) {
+                    setScope(value);
+                    setOffset(0);
+                  }
                 }}
               >
-                <NativeSelectOption value="conversation">
-                  This conversation (desktop)
-                </NativeSelectOption>
-                <NativeSelectOption value="all">All traces</NativeSelectOption>
-              </NativeSelect>
+                <SelectTrigger size="sm" id="trace-scope" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent align="start" alignItemWithTrigger={false}>
+                  <SelectGroup>
+                    {[
+                      {
+                        value: "conversation",
+                        label: "This conversation (desktop)",
+                      },
+                      { value: "all", label: "All traces" },
+                    ].map((option) => (
+                      <SelectItem key={option.value} value={option.value}>
+                        {option.label}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
               <div className="trace-filter-pair">
-                <NativeSelect
-                  size="sm"
-                  aria-label="Trace status"
+                <Select
+                  items={[
+                    { value: "", label: "Any status" },
+                    { value: "error", label: "Errors" },
+                    { value: "running", label: "Running" },
+                    { value: "ok", label: "OK" },
+                  ]}
                   value={status}
-                  onChange={(event) => {
-                    setStatus(event.target.value);
+                  onValueChange={(value) => {
+                    setStatus(value ?? "");
                     setOffset(0);
                   }}
                 >
-                  <NativeSelectOption value="">Any status</NativeSelectOption>
-                  <NativeSelectOption value="error">Errors</NativeSelectOption>
-                  <NativeSelectOption value="running">
-                    Running
-                  </NativeSelectOption>
-                  <NativeSelectOption value="ok">OK</NativeSelectOption>
-                </NativeSelect>
-                <NativeSelect
-                  size="sm"
-                  aria-label="Trace time"
+                  <SelectTrigger
+                    size="sm"
+                    aria-label="Trace status"
+                    className="min-w-0 flex-1"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent align="start" alignItemWithTrigger={false}>
+                    <SelectGroup>
+                      {[
+                        { value: "", label: "Any status" },
+                        { value: "error", label: "Errors" },
+                        { value: "running", label: "Running" },
+                        { value: "ok", label: "OK" },
+                      ].map((option) => (
+                        <SelectItem key={option.value} value={option.value}>
+                          {option.label}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+                <Select
+                  items={[
+                    { value: "", label: "Any time" },
+                    { value: "1", label: "24 hours" },
+                    { value: "7", label: "7 days" },
+                  ]}
                   value={time}
-                  onChange={(event) => {
-                    setTime(event.target.value);
+                  onValueChange={(value) => {
+                    setTime(value ?? "");
                     setOffset(0);
                   }}
                 >
-                  <NativeSelectOption value="">Any time</NativeSelectOption>
-                  <NativeSelectOption value="1">24 hours</NativeSelectOption>
-                  <NativeSelectOption value="7">7 days</NativeSelectOption>
-                </NativeSelect>
+                  <SelectTrigger
+                    size="sm"
+                    aria-label="Trace time"
+                    className="min-w-0 flex-1"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent align="start" alignItemWithTrigger={false}>
+                    <SelectGroup>
+                      {[
+                        { value: "", label: "Any time" },
+                        { value: "1", label: "24 hours" },
+                        { value: "7", label: "7 days" },
+                      ].map((option) => (
+                        <SelectItem key={option.value} value={option.value}>
+                          {option.label}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
               </div>
             </div>
             <ScrollArea

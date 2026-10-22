@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { CommandIcon } from "lucide-react";
 import { Link } from "react-router-dom";
 import { QuietIcon, type QuietIconName } from "@/components/QuietIcon";
 import {
@@ -102,7 +103,18 @@ export function WorkspaceRail({
         hint={
           <>
             Search
-            <kbd data-slot="kbd">⌘K</kbd>
+            <kbd
+              data-slot="kbd"
+              className="inline-flex items-center gap-0.5 font-sans text-[11px] leading-none"
+              aria-label="Command K"
+            >
+              <CommandIcon
+                className="size-3"
+                strokeWidth={1.5}
+                aria-hidden="true"
+              />
+              <span>K</span>
+            </kbd>
           </>
         }
         render={
@@ -180,7 +192,18 @@ export function SidebarToggle({
       </TooltipTrigger>
       <TooltipContent side="bottom" sideOffset={6}>
         {label}
-        <kbd data-slot="kbd">⌘B</kbd>
+        <kbd
+          data-slot="kbd"
+          className="inline-flex items-center gap-0.5 font-sans text-[11px] leading-none"
+          aria-label="Command B"
+        >
+          <CommandIcon
+            className="size-3"
+            strokeWidth={1.5}
+            aria-hidden="true"
+          />
+          <span>B</span>
+        </kbd>
       </TooltipContent>
     </Tooltip>
   );

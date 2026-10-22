@@ -9,13 +9,26 @@ import {
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import {
-  NativeSelect,
-  NativeSelectOption,
-} from "@/components/ui/native-select";
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Modal } from "../../components/Modal";
 import { ErrorNotice } from "../../components/AsyncContent";
 import { settingsApi, settingsKeys } from "./api";
 import type { ProviderProfile } from "./api";
+
+const providerKinds = [
+  { value: "ollama", label: "Ollama" },
+  { value: "openai", label: "OpenAI" },
+  { value: "openrouter", label: "OpenRouter" },
+  { value: "anthropic", label: "Anthropic" },
+  { value: "opencode", label: "OpenCode" },
+  { value: "vercel", label: "Vercel AI Gateway" },
+];
 
 export function ProviderEditor({
   profile,
@@ -58,6 +71,7 @@ export function ProviderEditor({
       }
       await Promise.all([
         client.invalidateQueries({ queryKey: settingsKeys.profiles }),
+        client.invalidateQueries({ queryKey: settingsKeys.usage }),
         profile
           ? client.invalidateQueries({
               queryKey: settingsKeys.models(profile.id),
@@ -118,25 +132,27 @@ export function ProviderEditor({
           </Field>
           <Field data-disabled={!!profile || undefined}>
             <FieldLabel htmlFor="provider-kind">Provider</FieldLabel>
-            <NativeSelect
-              id="provider-kind"
+            <Select
+              items={providerKinds}
               value={kind}
-              onChange={(event) => setKind(event.target.value)}
+              onValueChange={(value) => {
+                if (typeof value === "string") setKind(value);
+              }}
               disabled={!!profile}
             >
-              <NativeSelectOption value="ollama">Ollama</NativeSelectOption>
-              <NativeSelectOption value="openai">OpenAI</NativeSelectOption>
-              <NativeSelectOption value="openrouter">
-                OpenRouter
-              </NativeSelectOption>
-              <NativeSelectOption value="anthropic">
-                Anthropic
-              </NativeSelectOption>
-              <NativeSelectOption value="opencode">OpenCode</NativeSelectOption>
-              <NativeSelectOption value="vercel">
-                Vercel AI Gateway
-              </NativeSelectOption>
-            </NativeSelect>
+              <SelectTrigger id="provider-kind">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="start" alignItemWithTrigger={false}>
+                <SelectGroup>
+                  {providerKinds.map(({ value, label }) => (
+                    <SelectItem key={value} value={value}>
+                      {label}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
           </Field>
           <Field>
             <FieldLabel htmlFor="provider-default-model">

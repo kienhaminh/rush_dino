@@ -10,9 +10,13 @@ import {
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import {
-  NativeSelect,
-  NativeSelectOption,
-} from "@/components/ui/native-select";
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { ErrorNotice } from "../../components/AsyncContent";
 import { settingsApi, settingsKeys } from "./api";
 import type { Config, ModelSelection } from "./api";
@@ -23,6 +27,10 @@ export function ModelSelectionControl({ config }: { config: Config }) {
   const [key, setKey] = useState("");
   const keySet = !!config.agent?.typesafe_key_set;
   const selection = config.agent?.effective_model_selection ?? "manual";
+  const selections = [
+    { value: "manual", label: "Manual" },
+    { value: "auto", label: "Auto (Jev)", disabled: !keySet },
+  ];
   const saveSelection = useMutation({
     mutationFn: (next: ModelSelection) => settingsApi.saveModelSelection(next),
     onSuccess: (updated) => client.setQueryData(settingsKeys.config, updated),
@@ -51,20 +59,29 @@ export function ModelSelectionControl({ config }: { config: Config }) {
                 : "Runs use the model picked in Main chat."}
             </FieldDescription>
           </FieldContent>
-          <NativeSelect
-            className="w-36"
-            id="settings-model-selection"
+          <Select
+            items={selections}
             value={selection}
             disabled={saveSelection.isPending}
-            onChange={(event) =>
-              saveSelection.mutate(event.target.value as ModelSelection)
-            }
+            onValueChange={(value) => {
+              if (value === "manual" || value === "auto") {
+                saveSelection.mutate(value as ModelSelection);
+              }
+            }}
           >
-            <NativeSelectOption value="manual">Manual</NativeSelectOption>
-            <NativeSelectOption value="auto" disabled={!keySet}>
-              Auto (Jev)
-            </NativeSelectOption>
-          </NativeSelect>
+            <SelectTrigger className="w-36" id="settings-model-selection">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent align="start" alignItemWithTrigger={false}>
+              <SelectGroup>
+                {selections.map(({ value, label, disabled }) => (
+                  <SelectItem key={value} value={value} disabled={disabled}>
+                    {label}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
         </Field>
         {!keySet && (
           <Field className="min-h-14 py-2.5" orientation="horizontal">

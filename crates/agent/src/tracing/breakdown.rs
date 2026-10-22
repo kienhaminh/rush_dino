@@ -154,19 +154,19 @@ impl PromptEstimate {
             None => (parts, 1.0, false),
         };
         let scale = |value: u64| (value as f64 * factor).round() as u64;
-        let top: Vec<Value> = self
+        let loaded: Vec<Value> = self
             .tools
             .iter()
-            .take(TOP_TOOLS)
             .map(|(name, size)| json!({"name": name, "tokens": scale(*size)}))
             .collect();
+        let top: Vec<Value> = loaded.iter().take(TOP_TOOLS).cloned().collect();
         let breakdown = json!({
             "l1Static": parts[0],
             "l2Slow": parts[1],
             "l3Fast": parts[2],
             "skillIndex": scale(self.skill_index).min(parts[1]),
             "agentIndex": scale(self.agent_index).min(parts[1]),
-            "toolDefinitions": {"total": parts[3], "top": top},
+            "toolDefinitions": {"total": parts[3], "top": top, "loaded": loaded},
             "history": parts[4],
             "ephemeralContext": parts[5],
             "toolResults": parts[6],

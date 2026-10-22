@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createServer } from "node:net";
+import { createSelectHelpers } from "./select-helpers.mjs";
 
 const base = process.argv[2];
 const output = resolve(process.argv[3] ?? "../dist/web-smoke/tasks");
@@ -159,6 +160,7 @@ try {
       `Field exists: ${selector}`,
     );
   };
+  const select = createSelectHelpers({ send, evaluate, wait });
   const screenshot = async (name) => {
     const result = await send("Page.captureScreenshot", {
       format: "png",
@@ -256,8 +258,11 @@ try {
     `!!document.querySelector('[aria-label="Task form"]')`,
     "new Task editor",
   );
-  await wait(
-    `[...document.querySelector('[aria-label="Task Project"]')?.options??[]].some(option=>option.value===${JSON.stringify(project.id)})`,
+  const projectChoices = await select.optionLabels(
+    '[aria-label="Task Project"]',
+  );
+  assert.ok(
+    projectChoices.includes(project.name),
     "fixture Project is selectable in the Task editor",
   );
   assert.equal(
@@ -266,13 +271,27 @@ try {
     "Task editor does not require choosing a fixed Agent",
   );
   await input('[aria-label="Task title"]', "Browser task draft");
-  await input('[aria-label="Task Project"]', project.id);
+  await select.chooseOption('[aria-label="Task Project"]', project.name);
   await input(
     '[aria-label="Task request"]',
     "Create a result that demonstrates dynamic Task planning.",
   );
   await input('[aria-label="Acceptance criteria"]', "The Task draft is saved.");
-  await input('[aria-label="Preferred Workflow"]', "");
+  const preferredWorkflowChoices = await select.optionLabels(
+    '[aria-label="Preferred Workflow"]',
+  );
+  const analysisChoice = preferredWorkflowChoices.find((choice) =>
+    choice.startsWith(analysis.name),
+  );
+  assert.ok(analysisChoice, "Analysis Workflow is available as a preference");
+  await select.chooseOption(
+    '[aria-label="Preferred Workflow"]',
+    analysisChoice,
+  );
+  await select.chooseOption(
+    '[aria-label="Preferred Workflow"]',
+    "No preference",
+  );
   await click("Save draft");
   await wait(
     `!document.querySelector('[role="dialog"]')&&document.body.innerText.includes('Browser task draft')`,
@@ -369,7 +388,10 @@ try {
     '[aria-label="Acceptance criteria"]',
     "The completed Task result includes generated evidence.",
   );
-  await input('[aria-label="Preferred Workflow"]', analysis.id);
+  await select.chooseOption(
+    '[aria-label="Preferred Workflow"]',
+    analysisChoice,
+  );
   assert.equal(
     await evaluate(`!!document.querySelector('[aria-label="Task Agent"]')`),
     false,
@@ -464,7 +486,7 @@ try {
     "cancellation Task editor",
   );
   await input('[aria-label="Task title"]', "Browser task cancellation");
-  await input('[aria-label="Task Project"]', project.id);
+  await select.chooseOption('[aria-label="Task Project"]', project.name);
   await input(
     '[aria-label="Task request"]',
     "Cancel while the provider is holding the planning request.",
@@ -473,7 +495,10 @@ try {
     '[aria-label="Acceptance criteria"]',
     "No child execution starts after cancellation.",
   );
-  await input('[aria-label="Preferred Workflow"]', analysis.id);
+  await select.chooseOption(
+    '[aria-label="Preferred Workflow"]',
+    analysisChoice,
+  );
   await click("Save draft");
   await wait(
     `!document.querySelector('[role="dialog"]')&&document.body.innerText.includes('Browser task cancellation')`,

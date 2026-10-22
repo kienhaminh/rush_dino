@@ -2,7 +2,14 @@ import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { NativeSelect } from "@/components/ui/native-select";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Dialog,
@@ -29,6 +36,8 @@ function parseLines(value: string) {
 function byteLength(value: string) {
   return new TextEncoder().encode(value).length;
 }
+
+type SelectOption = { value: string; label: string; disabled?: boolean };
 
 export function TaskEditor({
   detail,
@@ -67,6 +76,49 @@ export function TaskEditor({
       process.id === preferredProcessId &&
       !availableProcesses.some((candidate) => candidate.id === process.id),
   );
+  const projectOptions: SelectOption[] = [
+    { value: "", label: "Select Project" },
+    ...projects.map((project) => ({
+      value: project.id,
+      label: `${project.name}${!project.path ? " · workspace required" : ""}`,
+      disabled: !project.path,
+    })),
+  ];
+  const workflowSelectionOptions = [
+    { value: "auto", label: "Auto choose" },
+    { value: "pinned", label: "Pin a Workflow" },
+    { value: "adaptive", label: "Adaptive planning" },
+  ];
+  const preferredProcessOptions: SelectOption[] = [
+    {
+      value: "",
+      label:
+        workflowSelection === "pinned" ? "Select a Workflow" : "No preference",
+    },
+    ...(selectedUnavailableProcess
+      ? [
+          {
+            value: selectedUnavailableProcess.id,
+            label: `${selectedUnavailableProcess.name} · unavailable`,
+            disabled: true,
+          },
+        ]
+      : []),
+    ...availableProcesses.map((process) => ({
+      value: process.id,
+      label: `${process.name}${process.mode === "fixed" ? " · fixed" : process.mode === "adaptive" ? " · adaptive" : " · guided"}`,
+    })),
+  ];
+  const selectedProjectId = projectOptions.some(
+    (option) => option.value === projectId,
+  )
+    ? projectId
+    : "";
+  const selectedPreferredProcessId = preferredProcessOptions.some(
+    (option) => option.value === preferredProcessId,
+  )
+    ? preferredProcessId
+    : "";
 
   async function save() {
     const bodyWithoutIdentity = {
@@ -160,26 +212,35 @@ export function TaskEditor({
               </label>
               <label className="block space-y-1 text-sm font-medium">
                 Project
-                <NativeSelect
-                  className="w-full"
-                  aria-label="Task Project"
-                  required
-                  value={projectId}
-                  onChange={(event) => setProjectId(event.target.value)}
+                <Select
+                  items={projectOptions}
+                  value={selectedProjectId}
+                  onValueChange={(value) => {
+                    if (value !== null) setProjectId(value);
+                  }}
                   disabled={busy}
+                  required
                 >
-                  <option value="">Select Project</option>
-                  {projects.map((project) => (
-                    <option
-                      key={project.id}
-                      value={project.id}
-                      disabled={!project.path}
-                    >
-                      {project.name}
-                      {!project.path ? " · workspace required" : ""}
-                    </option>
-                  ))}
-                </NativeSelect>
+                  <SelectTrigger
+                    className="w-full max-w-full"
+                    aria-label="Task Project"
+                  >
+                    <SelectValue placeholder="Select Project" />
+                  </SelectTrigger>
+                  <SelectContent align="start" alignItemWithTrigger={false}>
+                    <SelectGroup>
+                      {projectOptions.map((option) => (
+                        <SelectItem
+                          key={`project-option:${option.value}`}
+                          value={option.value}
+                          disabled={option.disabled}
+                        >
+                          {option.label}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
               </label>
               <label className="block space-y-1 text-sm font-medium">
                 Request
@@ -229,21 +290,37 @@ export function TaskEditor({
               </label>
               <label className="block space-y-1 text-sm font-medium">
                 Workflow selection
-                <NativeSelect
-                  className="w-full"
-                  aria-label="Workflow selection"
+                <Select
+                  items={workflowSelectionOptions}
                   value={workflowSelection}
-                  onChange={(event) => {
-                    const next = event.target.value as WorkflowSelection;
-                    setWorkflowSelection(next);
-                    if (next === "adaptive") setPreferredProcessId("");
+                  onValueChange={(value) => {
+                    if (
+                      value === "auto" ||
+                      value === "pinned" ||
+                      value === "adaptive"
+                    ) {
+                      setWorkflowSelection(value);
+                      if (value === "adaptive") setPreferredProcessId("");
+                    }
                   }}
                   disabled={busy}
                 >
-                  <option value="auto">Auto choose</option>
-                  <option value="pinned">Pin a Workflow</option>
-                  <option value="adaptive">Adaptive planning</option>
-                </NativeSelect>
+                  <SelectTrigger
+                    className="w-full max-w-full"
+                    aria-label="Workflow selection"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent align="start" alignItemWithTrigger={false}>
+                    <SelectGroup>
+                      {workflowSelectionOptions.map((option) => (
+                        <SelectItem key={option.value} value={option.value}>
+                          {option.label}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
                 <span className="block text-xs font-normal text-muted-foreground">
                   {workflowSelection === "auto"
                     ? "The planner chooses an enabled, approved Workflow. You can set a preference below."
@@ -262,37 +339,41 @@ export function TaskEditor({
                       (optional)
                     </span>
                   ) : null}
-                  <NativeSelect
-                    className="w-full"
-                    aria-label="Preferred Workflow"
-                    required={workflowSelection === "pinned"}
-                    value={preferredProcessId}
-                    onChange={(event) =>
-                      setPreferredProcessId(event.target.value)
-                    }
+                  <Select
+                    items={preferredProcessOptions}
+                    value={selectedPreferredProcessId}
+                    onValueChange={(value) => {
+                      if (value !== null) setPreferredProcessId(value);
+                    }}
                     disabled={busy}
+                    required={workflowSelection === "pinned"}
                   >
-                    <option value="">
-                      {workflowSelection === "pinned"
-                        ? "Select a Workflow"
-                        : "No preference"}
-                    </option>
-                    {selectedUnavailableProcess ? (
-                      <option value={selectedUnavailableProcess.id} disabled>
-                        {selectedUnavailableProcess.name} · unavailable
-                      </option>
-                    ) : null}
-                    {availableProcesses.map((process) => (
-                      <option key={process.id} value={process.id}>
-                        {process.name}
-                        {process.mode === "fixed"
-                          ? " · fixed"
-                          : process.mode === "adaptive"
-                            ? " · adaptive"
-                            : " · guided"}
-                      </option>
-                    ))}
-                  </NativeSelect>
+                    <SelectTrigger
+                      className="w-full max-w-full"
+                      aria-label="Preferred Workflow"
+                    >
+                      <SelectValue
+                        placeholder={
+                          workflowSelection === "pinned"
+                            ? "Select a Workflow"
+                            : "No preference"
+                        }
+                      />
+                    </SelectTrigger>
+                    <SelectContent align="start" alignItemWithTrigger={false}>
+                      <SelectGroup>
+                        {preferredProcessOptions.map((option) => (
+                          <SelectItem
+                            key={`workflow-option:${option.value}`}
+                            value={option.value}
+                            disabled={option.disabled}
+                          >
+                            {option.label}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
                   <span className="block text-xs font-normal text-muted-foreground">
                     Disabled and unapproved script Workflows cannot be selected
                     for a new Task.
