@@ -117,6 +117,7 @@ pub fn catalog(base_url: Option<&str>) -> Vec<ModelInfo> {
             is_reasoning: Some(model.reasoning),
             openrouter: None,
             is_free: None,
+            released_at: None,
         })
         .collect()
 }

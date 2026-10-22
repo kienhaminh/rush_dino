@@ -12,6 +12,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             is_reasoning: Some(true),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         ModelInfo {
             id: "gpt-6-sol".into(),
@@ -21,6 +22,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             is_reasoning: Some(true),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         ModelInfo {
             id: "gpt-6-luna".into(),
@@ -30,6 +32,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             is_reasoning: Some(true),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         // --- GPT-5.6 family ---
         ModelInfo {
@@ -40,6 +43,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             is_reasoning: Some(true),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         ModelInfo {
             id: "gpt-5.6-terra".into(),
@@ -49,6 +53,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             is_reasoning: Some(true),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         ModelInfo {
             id: "gpt-5.6-luna".into(),
@@ -58,6 +63,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             is_reasoning: Some(true),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         ModelInfo {
             id: "gpt-5.6-cyber".into(),
@@ -69,6 +75,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             is_reasoning: Some(true),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         // --- GPT-5.5 family ---
         ModelInfo {
@@ -79,6 +86,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             is_reasoning: Some(true),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         ModelInfo {
             id: "gpt-5.5-pro".into(),
@@ -88,6 +96,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             is_reasoning: Some(true),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         // --- GPT-5.4 family ---
         ModelInfo {
@@ -98,6 +107,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             is_reasoning: Some(true),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         ModelInfo {
             id: "gpt-5.4".into(),
@@ -107,6 +117,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             is_reasoning: Some(true),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         ModelInfo {
             id: "gpt-5.4-mini".into(),
@@ -116,6 +127,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             is_reasoning: Some(true),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         ModelInfo {
             id: "gpt-5.4-nano".into(),
@@ -125,6 +137,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             is_reasoning: Some(true),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         // --- GPT-5.x family ---
         ModelInfo {
@@ -135,6 +148,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             is_reasoning: Some(true),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         ModelInfo {
             id: "gpt-5.2-pro".into(),
@@ -144,6 +158,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             is_reasoning: Some(true),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         ModelInfo {
             id: "gpt-5.1".into(),
@@ -153,6 +168,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             is_reasoning: Some(true),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         // --- GPT-5 family ---
         ModelInfo {
@@ -163,6 +179,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             is_reasoning: Some(true),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         ModelInfo {
             id: "gpt-5-pro".into(),
@@ -172,6 +189,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             is_reasoning: Some(true),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         ModelInfo {
             id: "gpt-5-mini".into(),
@@ -181,6 +199,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             is_reasoning: Some(true),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         ModelInfo {
             id: "gpt-5-nano".into(),
@@ -190,6 +209,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             is_reasoning: Some(true),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         // --- GPT-4.1 family ---
         ModelInfo {
@@ -200,6 +220,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             is_reasoning: Some(false),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         ModelInfo {
             id: "gpt-4.1-mini".into(),
@@ -209,6 +230,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             is_reasoning: Some(false),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         ModelInfo {
             id: "gpt-4.1-nano".into(),
@@ -218,6 +240,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             is_reasoning: Some(false),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         // --- o-series reasoning ---
         ModelInfo {
@@ -228,6 +251,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             is_reasoning: Some(true),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         ModelInfo {
             id: "o3".into(),
@@ -237,6 +261,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             is_reasoning: Some(true),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         ModelInfo {
             id: "o3-pro".into(),
@@ -246,6 +271,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             is_reasoning: Some(true),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         ModelInfo {
             id: "o3-mini".into(),
@@ -255,6 +281,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             is_reasoning: Some(true),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         // --- Legacy ---
         ModelInfo {
@@ -265,6 +292,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             is_reasoning: Some(false),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         ModelInfo {
             id: "gpt-4o-mini".into(),
@@ -274,6 +302,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             is_reasoning: Some(false),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         ModelInfo {
             id: "o1".into(),
@@ -283,6 +312,7 @@ fn openai_api_key_models() -> Vec<ModelInfo> {
             is_reasoning: Some(true),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
     ]
 }
@@ -298,6 +328,7 @@ fn openai_codex_only_models() -> Vec<ModelInfo> {
             is_reasoning: Some(true),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         ModelInfo {
             id: "gpt-5.3-codex".into(),
@@ -307,6 +338,7 @@ fn openai_codex_only_models() -> Vec<ModelInfo> {
             is_reasoning: Some(true),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         ModelInfo {
             id: "gpt-5.3-codex-spark".into(),
@@ -318,6 +350,7 @@ fn openai_codex_only_models() -> Vec<ModelInfo> {
             is_reasoning: Some(true),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         ModelInfo {
             id: "gpt-5.2-codex".into(),
@@ -327,6 +360,7 @@ fn openai_codex_only_models() -> Vec<ModelInfo> {
             is_reasoning: Some(true),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         ModelInfo {
             id: "gpt-5.1-codex".into(),
@@ -336,6 +370,7 @@ fn openai_codex_only_models() -> Vec<ModelInfo> {
             is_reasoning: Some(true),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         ModelInfo {
             id: "gpt-5.1-codex-max".into(),
@@ -347,6 +382,7 @@ fn openai_codex_only_models() -> Vec<ModelInfo> {
             is_reasoning: Some(true),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         ModelInfo {
             id: "gpt-5.1-codex-mini".into(),
@@ -356,6 +392,7 @@ fn openai_codex_only_models() -> Vec<ModelInfo> {
             is_reasoning: Some(true),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         ModelInfo {
             id: "gpt-5-codex".into(),
@@ -365,6 +402,7 @@ fn openai_codex_only_models() -> Vec<ModelInfo> {
             is_reasoning: Some(true),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
     ]
 }
@@ -380,6 +418,7 @@ fn anthropic_models() -> Vec<ModelInfo> {
             is_reasoning: Some(true),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         ModelInfo {
             id: "claude-opus-5-5".into(),
@@ -389,6 +428,7 @@ fn anthropic_models() -> Vec<ModelInfo> {
             is_reasoning: Some(true),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         ModelInfo {
             id: "claude-sonnet-5".into(),
@@ -398,6 +438,7 @@ fn anthropic_models() -> Vec<ModelInfo> {
             is_reasoning: Some(true),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         // --- Claude 4.6 family ---
         ModelInfo {
@@ -408,6 +449,7 @@ fn anthropic_models() -> Vec<ModelInfo> {
             is_reasoning: Some(true),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         ModelInfo {
             id: "claude-sonnet-4-6".into(),
@@ -417,6 +459,7 @@ fn anthropic_models() -> Vec<ModelInfo> {
             is_reasoning: Some(true),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         // --- Claude 4.5 family ---
         ModelInfo {
@@ -427,6 +470,7 @@ fn anthropic_models() -> Vec<ModelInfo> {
             is_reasoning: Some(true),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         ModelInfo {
             id: "claude-sonnet-4-5-20250514".into(),
@@ -436,6 +480,7 @@ fn anthropic_models() -> Vec<ModelInfo> {
             is_reasoning: Some(true),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         ModelInfo {
             id: "claude-haiku-4-5-20251001".into(),
@@ -445,6 +490,7 @@ fn anthropic_models() -> Vec<ModelInfo> {
             is_reasoning: Some(true),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         // --- Legacy ---
         ModelInfo {
@@ -455,6 +501,7 @@ fn anthropic_models() -> Vec<ModelInfo> {
             is_reasoning: Some(true),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         ModelInfo {
             id: "claude-3-5-sonnet-20241022".into(),
@@ -464,6 +511,7 @@ fn anthropic_models() -> Vec<ModelInfo> {
             is_reasoning: Some(false),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         ModelInfo {
             id: "claude-3-5-haiku-20241022".into(),
@@ -473,6 +521,7 @@ fn anthropic_models() -> Vec<ModelInfo> {
             is_reasoning: Some(false),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
         ModelInfo {
             id: "claude-3-opus-20240229".into(),
@@ -482,6 +531,7 @@ fn anthropic_models() -> Vec<ModelInfo> {
             is_reasoning: Some(false),
             openrouter: None,
             is_free: None,
+            released_at: None,
         },
     ]
 }

@@ -18,6 +18,7 @@ import { ModelSelectionControl } from "./ModelSelectionControl";
 import { AppearanceControl } from "./AppearanceControl";
 import { IdentitySettings } from "./IdentitySettings";
 import { OpenRouterSection } from "./OpenRouterSection";
+import { VercelFreeModels } from "./FreeModels";
 import "./settings.css";
 import { MetricsPage } from "../metrics/MetricsPage";
 import { CodingAgentsSettings } from "./CodingAgentsSettings";
@@ -160,6 +161,11 @@ export function SettingsPage() {
                         key={profile.id}
                         profile={profile}
                         onEdit={() => setEditing(profile)}
+                        nameSuffix={
+                          profile.provider_kind === "vercel" ? (
+                            <VercelFreeModels profile={profile} />
+                          ) : undefined
+                        }
                       >
                         {profile.auth_method === "oauth" &&
                           ["openai", "anthropic"].includes(

@@ -7,7 +7,7 @@ export function useProviderModelChoice(profile: ProviderProfile) {
   const config = useQuery({
     queryKey: settingsKeys.config,
     queryFn: ({ signal }) => settingsApi.config(signal),
-    enabled: profile.provider_kind === "openrouter",
+    enabled: ["openrouter", "vercel"].includes(profile.provider_kind),
   });
   const selection = useMutation({
     mutationFn: (model: string | null) =>

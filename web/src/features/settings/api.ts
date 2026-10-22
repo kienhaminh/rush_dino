@@ -35,6 +35,8 @@ export type AvailableModel = {
   name?: string | null;
   /** Set when the catalog knows the model costs nothing per token. */
   is_free?: boolean;
+  /** Release date in Unix seconds, when the catalog says. */
+  released_at?: number | null;
   openrouter?: {
     is_free: boolean;
     is_stealth: boolean;

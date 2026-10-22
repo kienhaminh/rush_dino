@@ -353,13 +353,9 @@
 .settings-provider-nested {
   padding: 0 0 15px 32px;
 }
-.settings-free-models {
-  border: 1px solid var(--border);
-  border-radius: 10px;
-}
 .settings-free-models > .settings-row {
   min-height: 56px;
-  padding: 10px 12px;
+  padding: 10px 0;
 }
 .settings-free-models > .settings-row + .settings-row {
   border-top: 1px solid var(--border);
