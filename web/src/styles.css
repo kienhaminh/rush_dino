@@ -1907,6 +1907,7 @@
   background: var(--border);
   overflow: hidden;
   margin-bottom: 8px;
+  gap: 1px;
 }
 .context-progress-label {
   display: flex;
