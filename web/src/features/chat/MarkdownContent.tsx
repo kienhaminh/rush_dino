@@ -1,3 +1,4 @@
+import { memo } from "react";
 import Markdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Link } from "react-router-dom";
@@ -65,7 +66,13 @@ const components: Components = {
 const urlTransform = (url: string) =>
   workspacePathFromHref(url) ? url : defaultUrlTransform(url);
 
-export function MarkdownContent({
+const remarkPlugins = [remarkGfm];
+
+/**
+ * Parsing is the costly part of a chat render, so an answer re-renders only
+ * when its text changes, not on every keystroke in the composer.
+ */
+export const MarkdownContent = memo(function MarkdownContent({
   content,
   className = "",
 }: {
@@ -75,7 +82,7 @@ export function MarkdownContent({
   return (
     <div className={cn("rich-text", className)}>
       <Markdown
-        remarkPlugins={[remarkGfm]}
+        remarkPlugins={remarkPlugins}
         components={components}
         urlTransform={urlTransform}
         skipHtml
@@ -84,7 +91,7 @@ export function MarkdownContent({
       </Markdown>
     </div>
   );
-}
+});
 
 function workspacePathFromHref(href: string): string | null {
   try {
