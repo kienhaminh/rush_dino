@@ -292,6 +292,16 @@ function stepKind(span: Span): StepKind {
       live: () => "Thinking",
       done: () => `Thought for ${((span.durationMs ?? 0) / 1000).toFixed(1)}s`,
     };
+  if (span.kind === "delegation")
+    return {
+      icon: "agents",
+      detail: (run) => run.inputExcerpt,
+      live: () => `Asking ${span.name}`,
+      done: (_, run) =>
+        run.status === "error"
+          ? `${span.name} couldn't finish`
+          : `${span.name} finished`,
+    };
   const known = stepKinds[span.name];
   if (known) return known;
   // A connector tool is registered as `{server}__{tool}`.
@@ -318,14 +328,22 @@ function stepKind(span: Span): StepKind {
 }
 
 /**
- * What a teammate is doing, from the delegation span `delegate` opens: the
- * teammate's own model and tool calls hang under it.
+ * What a teammate is doing, from its delegation span: the teammate's own model
+ * and tool calls hang under it. `call` is that span or the `delegate` call it
+ * runs under.
  */
 function teammateOf(trace: Trace, call: Span): Teammate | null {
-  const run = trace.spans.find(
-    (span) => span.parentSpanId === call.spanId && span.kind === "delegation",
-  );
-  const agent = inputField(call, "agent_name") ?? run?.name ?? null;
+  const run =
+    call.kind === "delegation"
+      ? call
+      : trace.spans.find(
+          (span) =>
+            span.parentSpanId === call.spanId && span.kind === "delegation",
+        );
+  const agent =
+    call.kind === "delegation"
+      ? call.name
+      : (inputField(call, "agent_name") ?? run?.name ?? null);
   if (!agent) return null;
   const live = call.status === "running";
   const steps = run
@@ -371,10 +389,22 @@ function stepsOf(
   const children = trace.spans
     .filter((span) => span.parentSpanId === parentId)
     .sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));
+  // The server records a finished `delegate` call beside its delegation span,
+  // which is already the teammate's step.
+  const delegated = children
+    .filter((span) => span.kind === "delegation")
+    .map((span) => span.name);
   const steps: (Step & { last: Span; kind: StepKind })[] = [];
   for (const span of children) {
     // A reply's panels and formatted blocks show in the answer, not here.
     if (span.name === "message") continue;
+    if (span.name === "delegate") {
+      const sibling = delegated.indexOf(agentOf(span));
+      if (sibling >= 0) {
+        delegated.splice(sibling, 1);
+        continue;
+      }
+    }
     const kind = stepKind(span);
     const chip = kind.chip?.(span) ?? null;
     const previous = steps.at(-1);
@@ -395,7 +425,10 @@ function stepsOf(
       sources: chip ? [chip] : [],
       status: span.status,
       code: kind.code ?? false,
-      team: span.name === "delegate" ? teammateOf(trace, span) : null,
+      team:
+        span.name === "delegate" || span.kind === "delegation"
+          ? teammateOf(trace, span)
+          : null,
       last: span,
       kind,
     });

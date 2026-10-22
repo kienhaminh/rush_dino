@@ -220,3 +220,57 @@ test("shows each teammate Dino asks, what it is doing and how it ended", async (
 
   await act(async () => view.unmount());
 });
+
+test("shows a teammate from its delegation span, which the server records beside the delegate call", async () => {
+  const root = span("root", "request", "Review and plan", "running");
+  const asked = (id: string, agent: string, status: string, task: string) => ({
+    ...span(id, "delegation", agent, status),
+    inputExcerpt: task,
+  });
+  const spans = [
+    root,
+    asked("s1", "triceratops", "ok", "Review workflow.rs."),
+    {
+      ...span("s11", "tool_call", "read", "ok", { path: "workflow.rs" }),
+      parentSpanId: "s1",
+    },
+    asked("s2", "bronto", "running", "Rank the tech debt."),
+    {
+      ...span("s21", "tool_call", "grep", "running", { pattern: "Risk" }),
+      parentSpanId: "s2",
+    },
+    // The finished call is written after its delegation, with no duration of its own.
+    span("s3", "tool_call", "delegate", "ok", {
+      agent_name: "triceratops",
+      task: "Review workflow.rs.",
+    }),
+  ];
+  const host = document.body.appendChild(document.createElement("div"));
+  const view = createRoot(host);
+  await act(async () =>
+    view.render(
+      <ThinkingTrace
+        trace={{ traceId: "tr_3", root: { span: root, children: [] }, spans }}
+        now={start + 5000}
+      />,
+    ),
+  );
+
+  const steps = [...host.querySelectorAll(".thinking-step")];
+  expect(
+    steps.map((step) => step.querySelector(".thinking-label")?.textContent),
+  ).toEqual(["triceratops finished", "Asking bronto"]);
+  expect(steps[1]!.querySelector(".thinking-detail")?.textContent).toBe(
+    "Rank the tech debt.",
+  );
+  const teams = [...host.querySelectorAll(".thinking-team")];
+  expect(teams.map((team) => team.className.split(" ")[1])).toEqual([
+    "done",
+    "working",
+  ]);
+  expect(teams[1]!.querySelector(".thinking-team-status")?.textContent).toBe(
+    "Working · Searching the code",
+  );
+
+  await act(async () => view.unmount());
+});
