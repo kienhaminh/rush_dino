@@ -32,6 +32,9 @@ export function ProviderUsage({
           : subscription.status !== "available"
             ? "Unavailable"
             : null;
+  const windows = subscription?.windows ?? [];
+  // One window needs no label of its own: its share left sits beside Usage.
+  const single = windows.length === 1;
   return (
     <section
       className="settings-provider-usage"
@@ -47,6 +50,7 @@ export function ProviderUsage({
           )}
         </span>
         <div className="flex items-center gap-2">
+          {!pending && single && <Remaining window={windows[0]!} />}
           {!pending && status && (
             <span className="text-muted-foreground">{status}</span>
           )}
@@ -78,24 +82,20 @@ export function ProviderUsage({
         </div>
       ) : (
         <div className="settings-provider-usage-windows">
-          {subscription?.windows.map((window) => {
-            const remaining = Math.max(
-              0,
-              Math.min(100, 100 - window.usedPercent),
-            );
+          {windows.map((window) => {
+            const remaining = remainingPercent(window);
             return (
               <div
                 className="settings-provider-usage-window"
                 key={window.id}
                 data-low={remaining <= 10 || undefined}
               >
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <span>{window.label}</span>
-                  <span>
-                    <strong>{percent(remaining)}%</strong>{" "}
-                    <span className="text-muted-foreground">remaining</span>
-                  </span>
-                </div>
+                {!single && (
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <span>{window.label}</span>
+                    <Remaining window={window} />
+                  </div>
+                )}
                 <Progress
                   value={remaining}
                   aria-label={`${profileName} ${window.label} remaining`}
@@ -111,5 +111,20 @@ export function ProviderUsage({
         </div>
       )}
     </section>
+  );
+}
+
+type UsageWindow = Subscription["windows"][number];
+
+function remainingPercent(window: UsageWindow): number {
+  return Math.max(0, Math.min(100, 100 - window.usedPercent));
+}
+
+function Remaining({ window }: { window: UsageWindow }) {
+  return (
+    <span className="font-normal">
+      <strong>{percent(remainingPercent(window))}%</strong>{" "}
+      <span className="text-muted-foreground">remaining</span>
+    </span>
   );
 }
