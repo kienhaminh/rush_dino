@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { ReactNode } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Navigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -8,8 +8,10 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { AsyncContent } from "../../components/AsyncContent";
 import { PageHeading } from "../../components/PageHeading";
 import { settingsApi, settingsKeys } from "./api";
+import { request } from "@/lib/http";
 import type { ProviderProfile } from "./api";
 import { ProviderEditor } from "./ProviderEditor";
+import { ProviderUsage } from "./ProviderUsage";
 import { ProviderRow } from "./ProviderRow";
 import { SettingsForm } from "./SettingsForm";
 import { ModelSelectionControl } from "./ModelSelectionControl";
@@ -52,8 +54,25 @@ export function SettingsPage() {
     queryFn: ({ signal }) => settingsApi.profiles(signal),
     enabled: providersView,
   });
+  const usage = useQuery({
+    queryKey: settingsKeys.usage,
+    queryFn: ({ signal }) => settingsApi.usage(signal),
+    enabled:
+      providersView &&
+      !!profiles.data?.some(
+        (p) =>
+          p.auth_method === "oauth" &&
+          ["openai", "anthropic"].includes(p.provider_kind),
+      ),
+    staleTime: 60_000,
+    refetchInterval: providersView ? 60_000 : false,
+  });
   // The workspace owns health polling; observe its shared result here.
-  const health = useQuery({ queryKey: ["health"], enabled: false });
+  const health = useQuery({
+    queryKey: ["health"],
+    queryFn: ({ signal }) => request("/healthz", { signal }),
+    enabled: false,
+  });
   const [editing, setEditing] = useState<ProviderProfile | "new" | null>(null);
   const [addingKind, setAddingKind] = useState("ollama");
   const connection = health.isSuccess
@@ -82,6 +101,9 @@ export function SettingsPage() {
     },
   ];
 
+  if (metricsView && ["quota", "usage"].includes(params.get("tab") || "")) {
+    return <Navigate to="/settings?section=providers" replace />;
+  }
   if (metricsView) return <MetricsPage />;
   if (codingAgentsView) return <CodingAgentsSettings />;
 
@@ -126,7 +148,11 @@ export function SettingsPage() {
           {providersView ? (
             <div role="region" aria-label="Provider settings">
               {providerGroups
-                .filter((group) => group.items.length)
+                .filter(
+                  (group) =>
+                    group.items.length ||
+                    group.label === "API keys and local models",
+                )
                 .map((group) => (
                   <SettingsGroup title={group.label} key={group.label}>
                     {group.items.map((profile) => (
@@ -134,22 +160,40 @@ export function SettingsPage() {
                         key={profile.id}
                         profile={profile}
                         onEdit={() => setEditing(profile)}
-                      />
+                      >
+                        {profile.auth_method === "oauth" &&
+                          ["openai", "anthropic"].includes(
+                            profile.provider_kind,
+                          ) && (
+                            <ProviderUsage
+                              profileName={profile.name}
+                              subscription={usage.data?.find(
+                                (s) => s.profileId === profile.id,
+                              )}
+                              pending={usage.isPending}
+                              error={usage.isError}
+                              refreshing={usage.isFetching}
+                              onRefresh={() => void usage.refetch()}
+                            />
+                          )}
+                      </ProviderRow>
                     ))}
+                    {group.label === "API keys and local models" && (
+                      <OpenRouterSection
+                        profiles={
+                          profiles.data?.filter(
+                            (profile) => profile.provider_kind === "openrouter",
+                          ) ?? []
+                        }
+                        onAdd={() => {
+                          setAddingKind("openrouter");
+                          setEditing("new");
+                        }}
+                        onEdit={setEditing}
+                      />
+                    )}
                   </SettingsGroup>
                 ))}
-              <OpenRouterSection
-                profiles={
-                  profiles.data?.filter(
-                    (profile) => profile.provider_kind === "openrouter",
-                  ) ?? []
-                }
-                onAdd={() => {
-                  setAddingKind("openrouter");
-                  setEditing("new");
-                }}
-                onEdit={setEditing}
-              />
               {profiles.data?.length ? (
                 <p className="settings-footnote">
                   Choose a provider and model in the chat composer for each
@@ -160,7 +204,7 @@ export function SettingsPage() {
             </div>
           ) : config.data ? (
             <div role="region" aria-label="General settings">
-              <SettingsGroup label="Local server">
+              <SettingsGroup title="Local server">
                 <div className="settings-row">
                   <div className="settings-row-content">
                     <h2 className="settings-row-name">Server</h2>
@@ -197,7 +241,7 @@ export function SettingsPage() {
               <SettingsGroup title="Identity">
                 <IdentitySettings />
               </SettingsGroup>
-              <SettingsGroup label="Appearance">
+              <SettingsGroup title="Appearance">
                 <div className="settings-row settings-appearance-row">
                   <div className="settings-row-content">
                     <h2 className="settings-row-name">Appearance</h2>

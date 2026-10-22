@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { smokeWorkflowPopup } from "./smoke-workflow-popup.mjs";
 import { smokeNestedTemplateInputs } from "./smoke-workflow-template-inputs.mjs";
+import { createSelectHelpers } from "./select-helpers.mjs";
 import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -120,6 +121,7 @@ try {
       `Field exists: ${selector}`,
     );
   };
+  const select = createSelectHelpers({ send, evaluate, wait });
   const screenshot = async (name) => {
     const result = await send("Page.captureScreenshot", {
       format: "png",
@@ -852,8 +854,8 @@ try {
     "Mobile workflow template input smoke",
   );
   await input("#workflow-template-input-resultCount", "4");
-  await input("#workflow-template-input-includeSources", "no");
-  await input("#workflow-template-input-style", "1");
+  await select.chooseOption("#workflow-template-input-includeSources", "No");
+  await select.chooseOption("#workflow-template-input-style", "detailed");
   await wait(
     `!document.querySelector('.workflow-template-footer [role="alert"]')`,
     "template validation feedback clears when the user edits an input",
@@ -890,6 +892,7 @@ try {
   await smokeNestedTemplateInputs({
     evaluate,
     input,
+    selectOption: select.chooseOption,
     click,
     wait,
     screenshot,

@@ -5,6 +5,8 @@ import json
 import os
 from pathlib import Path
 import socket
+import sqlite3
+from datetime import datetime, timedelta, timezone
 import subprocess
 import sys
 import tempfile
@@ -414,7 +416,15 @@ class BrowserLlm(fixture.MockUpstreamHandler):
             delta = {'content': ('Smoke answer received. ' + json.dumps([m.get('content') for m in messages[last_user + 1:] if m.get('role') == 'tool'], ensure_ascii=False)) if answered else 'Local web smoke reply.'}
             finish = 'stop'
         chunk = {'choices': [{'index': 0, 'delta': delta, 'finish_reason': finish}], 'usage': {'prompt_tokens': 40, 'completion_tokens': 5, 'total_tokens': 45}}
-        body = ('data: %s\n\ndata: [DONE]\n\n' % json.dumps(chunk)).encode()
+        if 'web-smoke-context-unscaled' in content:
+            chunk.pop('usage', None)
+        if 'web-smoke-context-reported' in content:
+            usage = chunk.pop('usage')
+            body = ('data: %s\n\ndata: %s\n\ndata: [DONE]\n\n' % (
+                json.dumps(chunk), json.dumps({'choices': [], 'usage': usage})
+            )).encode()
+        else:
+            body = ('data: %s\n\ndata: [DONE]\n\n' % json.dumps(chunk)).encode()
         try:
             self._reply(200, body, 'text/event-stream')
         except (BrokenPipeError, ConnectionResetError):
@@ -473,7 +483,7 @@ def main():
                     'enabled = true\n'
                     f'supervisor_path = {json.dumps(str(supervisor))}\n'
                 )
-        if '--model-choice' in sys.argv:
+        if '--model-choice' in sys.argv or '--context' in sys.argv:
             config_path = home / 'config.toml'
             config_path.write_text(config_path.read_text().replace('provider_kind = "ollama"', 'provider_kind = "openai"').replace('auth_method = "none"', 'auth_method = "apikey"').replace(f'base_url = "{upstream.base_url}"', f'base_url = "{upstream.base_url}/v1"'))
             with (home / 'credentials.toml').open('a') as credentials:
@@ -485,6 +495,29 @@ def main():
                 backend = subprocess.Popen([str(binary)], env=env, cwd=ROOT, stdout=backend_log, stderr=subprocess.STDOUT)
                 processes.append(backend)
                 ready(f'http://127.0.0.1:{backend_port}/healthz', backend)
+                if '--tool-activity' in sys.argv:
+                    now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+                    rows = []
+                    for days, hours, tool, statuses in [
+                        (0, 2, 'command', ['succeeded'] * 24 + ['failed'] * 2 + ['blocked', 'running']),
+                        (1, 0, 'mcp_docs_search', ['succeeded'] * 4),
+                        (6, 0, 'mcp_docs_search', ['succeeded'] + ['failed'] * 2),
+                        (12, 0, 'archived_tool', ['succeeded']),
+                    ]:
+                        at = (now - timedelta(days=days, hours=hours)).isoformat()
+                        for index, status in enumerate(statuses):
+                            ident = f'activity-{len(rows)}'
+                            duration_ms = None
+                            if tool == 'command' and status in ('succeeded', 'failed'):
+                                duration_ms = 0 if index == 0 else 12_000
+                            elif tool == 'archived_tool':
+                                duration_ms = 0
+                            rows.append((ident, ident, 'main', 'fixture', 'fixture', 'core', tool, status, duration_ms, '', '', 'unavailable', at))
+                    with sqlite3.connect(home / 'data.db') as db:
+                        db.executemany('INSERT INTO tool_invocations (id, tool_call_id, agent_id, provider, model, selection_source, tool_name, status, duration_ms, task_excerpt, arguments_excerpt, judge_status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', rows)
+                        for index in range(18):
+                            db.execute("UPDATE tool_invocations SET judge_status='evaluated', relevance=?, arguments_alignment=?, usefulness=? WHERE id=?", (0.2 if index < 2 else 0.9, 0.2 if index < 1 else 0.9, 0.2 if index < 6 else 0.9, f'activity-{index}'))
+
                 env.update(RUSHDINO_SERVER_URL=f'http://127.0.0.1:{backend_port}', RUSHDINO_WEB_PORT=str(web_port))
                 if '--tasks' in sys.argv or '--script-workflows' in sys.argv:
                     env['RUSHDINO_WEB_SMOKE_UPSTREAM'] = upstream.base_url
@@ -513,6 +546,14 @@ def main():
                     browser_args.append('--project-documents')
                 if '--scroll' in sys.argv:
                     browser_args.append('--scroll')
+                if '--tool-activity' in sys.argv:
+                    browser_args.append('--tool-activity')
+                if '--settings-layout' in sys.argv:
+                    browser_args.append('--settings-layout')
+                if '--context' in sys.argv:
+                    browser_args.append('--context')
+                if '--runtime-layout' in sys.argv:
+                    browser_args.append('--runtime-layout')
                 if '--questions' in sys.argv:
                     browser_args.append('--questions')
                 if '--metrics' in sys.argv:

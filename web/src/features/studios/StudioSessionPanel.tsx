@@ -1,7 +1,14 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
-import { NativeSelect } from "@/components/ui/native-select";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Textarea } from "@/components/ui/textarea";
 import { ErrorNotice } from "../../components/AsyncContent";
@@ -73,20 +80,36 @@ export function StudioSessionPanel({
         >
           Project
         </label>
-        <NativeSelect
-          className="w-full"
-          id="studio-project"
-          onChange={(event) => onProjectChange(event.target.value || null)}
-          size="sm"
+        <Select
+          items={[
+            { value: "", label: "No project" },
+            ...(projects.data?.items ?? []).map((p) => ({
+              value: p.id,
+              label: p.name,
+            })),
+          ]}
           value={projectId ?? ""}
+          onValueChange={(value) => onProjectChange(value || null)}
         >
-          <option value="">No project</option>
-          {(projects.data?.items ?? []).map((project) => (
-            <option key={project.id} value={project.id}>
-              {project.name}
-            </option>
-          ))}
-        </NativeSelect>
+          <SelectTrigger size="sm" id="studio-project" className="w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent align="start" alignItemWithTrigger={false}>
+            <SelectGroup>
+              {[
+                { value: "", label: "No project" },
+                ...(projects.data?.items ?? []).map((p) => ({
+                  value: p.id,
+                  label: p.name,
+                })),
+              ].map((option) => (
+                <SelectItem key={option.value} value={option.value}>
+                  {option.label}
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
         <p className="text-xs text-muted-foreground" aria-live="polite">
           {open
             ? `Agents can see this studio's state${

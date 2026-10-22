@@ -4,7 +4,21 @@ import {
   useStateField,
   useTriggerAction,
 } from "@openuidev/react-lang";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "../../../components/ui/select";
 import { z } from "zod/v4";
+
+const taskFilterOptions = [
+  { label: "All", value: "All" },
+  { label: "Pending", value: "Pending" },
+  { label: "Complete", value: "Complete" },
+];
 
 const Summary = defineComponent({
   name: "Summary",
@@ -31,16 +45,27 @@ const TaskTable = defineComponent({
     return (
       <section>
         <label>
-          Task filter{" "}
-          <select
-            aria-label="Task filter"
+          Task filter
+          <Select
+            items={taskFilterOptions}
             value={filter.value}
-            onChange={(e) => filter.setValue(e.target.value)}
+            onValueChange={(value) => {
+              if (typeof value === "string") filter.setValue(value);
+            }}
           >
-            <option>All</option>
-            <option>Pending</option>
-            <option>Complete</option>
-          </select>
+            <SelectTrigger aria-label="Task filter" className="w-32">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent align="start" alignItemWithTrigger={false}>
+              <SelectGroup>
+                {taskFilterOptions.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
         </label>
         <table>
           <caption>Project tasks</caption>

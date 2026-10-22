@@ -10,12 +10,24 @@ import {
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import {
-  NativeSelect,
-  NativeSelectOption,
-} from "@/components/ui/native-select";
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { ErrorNotice } from "../../components/AsyncContent";
 import { settingsApi, settingsKeys } from "./api";
 import type { Config } from "./api";
+
+const logLevels = [
+  { value: "error", label: "Error" },
+  { value: "warn", label: "Warning" },
+  { value: "info", label: "Info" },
+  { value: "debug", label: "Debug" },
+  { value: "trace", label: "Trace" },
+];
 
 export function SettingsForm({ config }: { config: Config }) {
   const client = useQueryClient();
@@ -48,6 +60,12 @@ export function SettingsForm({ config }: { config: Config }) {
       }
     },
   });
+  const markEdited = () => {
+    const nextRevision = editRevisionRef.current + 1;
+    editRevisionRef.current = nextRevision;
+    setEditRevision(nextRevision);
+    setSavedRevision(null);
+  };
   return (
     <form
       className="settings-form flex flex-col gap-0"
@@ -61,12 +79,7 @@ export function SettingsForm({ config }: { config: Config }) {
           submission: ++submissionRef.current,
         });
       }}
-      onChange={() => {
-        const nextRevision = editRevisionRef.current + 1;
-        editRevisionRef.current = nextRevision;
-        setEditRevision(nextRevision);
-        setSavedRevision(null);
-      }}
+      onChange={markEdited}
     >
       <FieldGroup className="gap-0 divide-y divide-border">
         <Field className="settings-field" orientation="horizontal">
@@ -89,18 +102,28 @@ export function SettingsForm({ config }: { config: Config }) {
           <FieldContent>
             <FieldLabel htmlFor="settings-log-level">Log level</FieldLabel>
           </FieldContent>
-          <NativeSelect
-            className="settings-value-input"
-            id="settings-log-level"
+          <Select
+            items={logLevels}
             name="log_level"
             defaultValue={config.log_level}
+            onValueChange={markEdited}
           >
-            <NativeSelectOption value="error">Error</NativeSelectOption>
-            <NativeSelectOption value="warn">Warning</NativeSelectOption>
-            <NativeSelectOption value="info">Info</NativeSelectOption>
-            <NativeSelectOption value="debug">Debug</NativeSelectOption>
-            <NativeSelectOption value="trace">Trace</NativeSelectOption>
-          </NativeSelect>
+            <SelectTrigger
+              className="settings-value-input"
+              id="settings-log-level"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent align="start" alignItemWithTrigger={false}>
+              <SelectGroup>
+                {logLevels.map(({ value, label }) => (
+                  <SelectItem key={value} value={value}>
+                    {label}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
         </Field>
       </FieldGroup>
       <ErrorNotice error={mutation.error} />

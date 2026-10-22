@@ -121,7 +121,7 @@ export function ChatPage() {
     savedDraft.selectedSkills,
   );
   const [skillSearch, setSkillSearch] = useState("");
-  const isMobile = useIsMobile(1280);
+  const isMobile = useIsMobile(1024);
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
   const inspectorVisible = isMobile ? mobileInspectorOpen : inspectorOpen;
@@ -352,7 +352,6 @@ export function ChatPage() {
                     className="size-full"
                     viewportProps={{
                       "aria-label": "Conversation start",
-                      className: "chat-scroll-viewport",
                     }}
                   >
                     {data.pendingInputRequests.length === 0 ? (
@@ -375,7 +374,6 @@ export function ChatPage() {
                       <MessageScrollerViewport
                         id="cscroll"
                         aria-label="Main conversation"
-                        className="chat-scroll-viewport"
                       >
                         <MessageScrollerContent className="chat-transcript mx-auto">
                           <MessageList

@@ -10,13 +10,23 @@ import {
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import {
-  NativeSelect,
-  NativeSelectOption,
-} from "@/components/ui/native-select";
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { Modal } from "../../components/Modal";
 import { ErrorNotice } from "../../components/AsyncContent";
 import { agentsApi, agentKeys } from "./api";
+
+const modelTiers = [
+  { value: "fast", label: "Fast" },
+  { value: "balanced", label: "Balanced" },
+  { value: "deep", label: "Deep" },
+];
 
 const agentIdPattern = /^[a-z0-9][a-z0-9_-]*$/;
 const agentIdError =
@@ -129,15 +139,20 @@ export function AgentEditor({ onClose }: { onClose: () => void }) {
           </Field>
           <Field>
             <FieldLabel htmlFor="agent-model-tier">Model tier</FieldLabel>
-            <NativeSelect
-              id="agent-model-tier"
-              name="modelTier"
-              defaultValue="balanced"
-            >
-              <NativeSelectOption value="fast">Fast</NativeSelectOption>
-              <NativeSelectOption value="balanced">Balanced</NativeSelectOption>
-              <NativeSelectOption value="deep">Deep</NativeSelectOption>
-            </NativeSelect>
+            <Select items={modelTiers} name="modelTier" defaultValue="balanced">
+              <SelectTrigger id="agent-model-tier">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="start" alignItemWithTrigger={false}>
+                <SelectGroup>
+                  {modelTiers.map(({ value, label }) => (
+                    <SelectItem key={value} value={value}>
+                      {label}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
           </Field>
         </FieldGroup>
         <ErrorNotice error={mutation.error} />

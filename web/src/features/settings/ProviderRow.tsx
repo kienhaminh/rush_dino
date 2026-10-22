@@ -59,11 +59,13 @@ export function ProviderRow({
   profile,
   onEdit,
   menuItems,
+  nameSuffix,
   children,
 }: {
   profile: ProviderProfile;
   onEdit: () => void;
   menuItems?: ReactNode;
+  nameSuffix?: ReactNode;
   children?: ReactNode;
 }) {
   const [viewModels, setViewModels] = useState(false);
@@ -77,6 +79,7 @@ export function ProviderRow({
       client.removeQueries({ queryKey: settingsKeys.models(profile.id) });
       await Promise.all([
         client.invalidateQueries({ queryKey: settingsKeys.profiles }),
+        client.invalidateQueries({ queryKey: settingsKeys.usage }),
         client.invalidateQueries({ queryKey: settingsKeys.config }),
       ]);
     },
@@ -140,7 +143,10 @@ export function ProviderRow({
       <div className="settings-row">
         <ProviderLogo kind={profile.provider_kind} />
         <div className="settings-row-content">
-          <strong className="settings-row-name">{profile.name}</strong>
+          <div className="flex flex-wrap items-center gap-2">
+            <strong className="settings-row-name">{profile.name}</strong>
+            {nameSuffix}
+          </div>
           <p className="settings-provider-detail">
             <span className="sr-only">Default model: </span>
             {profile.default_model}

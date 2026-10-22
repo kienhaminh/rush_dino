@@ -147,7 +147,7 @@ body {
   min-width: 0;
 }
 
-.panel-controls [data-slot="native-select-wrapper"] {
+.panel-controls [data-slot="select-trigger"] {
   width: 100%;
 }
 

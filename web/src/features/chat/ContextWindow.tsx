@@ -4,13 +4,18 @@ import { Button } from "@/components/ui/button";
 import type { Conversation } from "./api";
 
 type Span = {
+  spanId: string;
+  parentSpanId: string | null;
   kind: string;
+  status: string;
   model: string | null;
   provider: string | null;
   conversationId: string | null;
   promptTokens: number | null;
+  completionTokens: number | null;
   startedAt: string;
   attributes: {
+    purpose?: string;
     promptBreakdown?: Record<string, unknown>;
     breakdownScaled?: boolean;
   } | null;
@@ -20,6 +25,10 @@ const compact = (n: number) =>
     notation: "compact",
     maximumFractionDigits: 1,
   }).format(n);
+const tokens = (value: unknown): number | null =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? value
+    : null;
 const keys = [
   "l1Static",
   "l2Slow",
@@ -40,6 +49,7 @@ const labels = [
   "Tool results",
   "Other input",
 ];
+const mainCalls = new Set(["chat", "tool_loop", "wrap_up"]);
 
 export function ContextWindow({
   conversation,
@@ -49,13 +59,6 @@ export function ContextWindow({
   enabled: boolean;
 }) {
   const metrics = conversation?.latestMetrics;
-  const used = metrics
-    ? Math.max(0, metrics.contextTokens ?? metrics.promptTokens)
-    : null;
-  const limit =
-    metrics?.limitTokens && metrics.limitTokens > 0
-      ? metrics.limitTokens
-      : null;
   const traceId = conversation?.messages
     .slice()
     .reverse()
@@ -71,111 +74,134 @@ export function ContextWindow({
     enabled: enabled && !!traceId && !!metrics,
     staleTime: 5000,
   });
+  const root = trace.data?.spans.find(
+    (item) => !item.parentSpanId && item.conversationId === conversation?.id,
+  );
   const span = trace.data?.spans
     .filter(
       (item) =>
         item.kind === "llm_call" &&
+        item.status === "ok" &&
         item.conversationId === conversation?.id &&
         item.model === metrics?.model &&
         item.provider === metrics?.provider &&
-        item.promptTokens === metrics?.promptTokens,
+        (!root || item.parentSpanId === root.spanId) &&
+        mainCalls.has(item.attributes?.purpose ?? ""),
     )
     .sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
+  const scaled = span?.attributes?.breakdownScaled;
+  const input = tokens(span?.promptTokens);
+  // Turn promptTokens sums every call; it is never a context-window measurement.
+  const used =
+    tokens(metrics?.contextTokens) ??
+    (input === null ? null : input + (tokens(span?.completionTokens) ?? 0));
+  const limit =
+    metrics?.limitTokens && metrics.limitTokens > 0
+      ? metrics.limitTokens
+      : null;
+  const estimated = scaled === false;
+  const amount = (value: number, estimate = estimated) =>
+    `${estimate ? "≈" : ""}${compact(value)}`;
   const breakdown = span?.attributes?.promptBreakdown;
-  const parts = keys.map((key, index) => {
-    const raw =
-      key === "toolDefinitions"
-        ? (breakdown?.[key] as { total?: unknown } | undefined)?.total
-        : breakdown?.[key];
-    return {
-      label: labels[index],
-      tokens:
-        typeof raw === "number" && Number.isFinite(raw) && raw >= 0
-          ? raw
-          : null,
-      color: `var(--context-series-${index + 1})`,
-    };
-  });
+  const definition = breakdown?.toolDefinitions as
+    | {
+        total?: unknown;
+      }
+    | undefined;
+  const parts = keys.map((key, index) => ({
+    label: labels[index],
+    tokens: tokens(
+      key === "toolDefinitions" ? definition?.total : breakdown?.[key],
+    ),
+    color: `var(--context-series-${index + 1})`,
+  }));
   const sum = parts.reduce((total, part) => total + (part.tokens ?? 0), 0);
   const hasParts =
-    span?.attributes?.breakdownScaled === true &&
     parts.every((part) => part.tokens !== null) &&
-    sum === metrics?.promptTokens &&
-    used !== null &&
-    sum <= used;
+    (scaled !== true ||
+      (input !== null && Math.abs(sum - input) <= parts.length));
   const rows = hasParts
-    ? [
-        ...parts.map((part) => ({ ...part, tokens: part.tokens! })),
-        ...(used! > sum
-          ? [
-              {
-                label: "Other context",
-                tokens: used! - sum,
-                color: "var(--context-series-8)",
-              },
-            ]
-          : []),
-      ]
-    : used !== null
-      ? [
+    ? parts.map((part) => ({ ...part, tokens: part.tokens! }))
+    : used === null
+      ? []
+      : [
           {
             label: "Used context",
             tokens: used,
             color: "var(--context-series-1)",
           },
-        ]
-      : [];
-  if (used === null)
+        ];
+  const free = limit && used !== null ? Math.max(0, limit - used) : null;
+  if (!metrics)
     return (
       <p className="runtime-note">
         Context not measured yet. Send a message to collect usage.
       </p>
     );
-  const free = limit ? Math.max(0, limit - used) : null;
   return (
     <div className="context-window">
       <div
         className="context-total"
-        aria-label={`Context usage: ${used} tokens${limit ? ` of ${limit}` : ""}`}
+        aria-label={
+          used === null
+            ? "Context usage unavailable"
+            : `Context usage: ${used} tokens${limit ? ` of ${limit}` : ""}`
+        }
       >
         <span>
-          {limit
-            ? `${((used / limit) * 100).toFixed(1)}% used`
-            : "Measured usage"}
+          {used === null
+            ? "Context unavailable"
+            : estimated
+              ? "Estimated context"
+              : scaled === true
+                ? "Context used"
+                : "Recorded context"}
         </span>
         <span>
-          {compact(used)}
-          {limit ? ` / ${compact(limit)}` : " tokens"}
+          {used === null
+            ? "—"
+            : `${amount(used)}${limit ? ` / ${compact(limit)}` : " tokens"}`}
         </span>
       </div>
-      {limit && (
+      {limit && used !== null && (
         <div
           className="context-meter"
           role="meter"
-          aria-label="Context window used"
+          aria-label={
+            estimated ? "Estimated context window used" : "Context window used"
+          }
           aria-valuemin={0}
           aria-valuemax={limit}
           aria-valuenow={Math.min(used, limit)}
-          aria-valuetext={`${used.toLocaleString()} of ${limit.toLocaleString()} tokens used`}
+          aria-valuetext={`${estimated ? "Approximately " : ""}${used.toLocaleString()} of ${limit.toLocaleString()} tokens used`}
         >
-          {rows.map((part) => (
-            <i
-              key={part.label}
-              style={{
-                width: `${Math.min(100, (part.tokens / Math.max(limit, used)) * 100)}%`,
-                background: part.color,
-              }}
-            />
-          ))}
+          <i
+            style={{
+              width: `${Math.min(100, (used / limit) * 100)}%`,
+              background: "var(--context-series-1)",
+            }}
+          />
         </div>
+      )}
+      {used !== null && (
+        <p className="runtime-note context-progress-label">
+          <span>Estimate</span>
+          <span>
+            {limit
+              ? `${((used / limit) * 100).toFixed(1)}% used`
+              : "Window limit unavailable"}
+          </span>
+        </p>
       )}
       {rows.map((part) => (
         <div className="context-part" key={part.label}>
           <i style={{ background: part.color }} aria-hidden="true" />
           <span>{part.label}</span>
-          <span>{compact(part.tokens)}</span>
+          <span>{amount(part.tokens, hasParts || estimated)}</span>
           <span>
-            {limit ? `${((part.tokens / limit) * 100).toFixed(1)}%` : "—"}
+            {limit
+              ? `${hasParts || estimated ? "≈" : ""}${((part.tokens / limit) * 100).toFixed(1)}%`
+              : "—"}
           </span>
         </div>
       ))}
@@ -183,17 +209,25 @@ export function ContextWindow({
         <div className="context-part context-free">
           <i aria-hidden="true" />
           <span>Free space</span>
-          <span>{compact(free)}</span>
-          <span>{((free / limit!) * 100).toFixed(1)}%</span>
+          <span>{amount(free)}</span>
+          <span>
+            {estimated ? "≈" : ""}
+            {((free / limit!) * 100).toFixed(1)}%
+          </span>
         </div>
       )}
-      <p className="runtime-note">
-        {hasParts
-          ? "Estimated allocation · scaled to reported input."
-          : trace.isFetching
+      {!hasParts && (
+        <p className="runtime-note">
+          {trace.isFetching
             ? "Loading usage breakdown…"
             : "Detailed allocation unavailable for this request."}
-      </p>
+        </p>
+      )}
+      {scaled === undefined && used !== null && (
+        <p className="runtime-note">
+          Usage provenance unavailable in this trace.
+        </p>
+      )}
       {trace.isError && (
         <Button variant="ghost" size="xs" onClick={() => void trace.refetch()}>
           Retry breakdown
@@ -201,7 +235,8 @@ export function ContextWindow({
       )}
       {metrics?.cacheReadTokens != null && (
         <p className="runtime-note">
-          {compact(metrics.cacheReadTokens)} cached tokens included in usage.
+          Turn cache reads (all calls): {compact(metrics.cacheReadTokens)}{" "}
+          tokens.
         </p>
       )}
     </div>

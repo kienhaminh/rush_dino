@@ -1,3 +1,4 @@
+use axum::{extract::State, Json};
 use chrono::Utc;
 use futures::{stream, StreamExt};
 use rushdino_common::{
@@ -25,6 +26,10 @@ pub struct SubscriptionMetrics {
     observed_at: Option<String>,
     error: Option<String>,
     windows: Vec<QuotaWindow>,
+}
+
+pub async fn get_usage(State(state): State<AppState>) -> Result<Json<Vec<SubscriptionMetrics>>> {
+    Ok(Json(collect(&state).await?))
 }
 
 /// How often the server refreshes subscription quota with no Metrics screen open.

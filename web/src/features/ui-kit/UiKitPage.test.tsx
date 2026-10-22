@@ -68,9 +68,15 @@ test("lists every component group with a jump link and live samples", async () =
   expect(
     host.querySelectorAll("#ui-kit-icons [data-icon-name]").length,
   ).toBeGreaterThan(20);
-  expect(host.querySelectorAll("#ui-kit-charts svg[role='img']")).toHaveLength(
-    3,
-  );
+  for (const label of [
+    "Sample token usage by day",
+    "Sample latency by day",
+    "Sample cache hit rate range",
+  ]) {
+    expect(
+      host.querySelector(`#ui-kit-charts [aria-label="${label}"]`),
+    ).not.toBeNull();
+  }
   expect(
     host.querySelectorAll("#ui-kit-workflows .workflow-node"),
   ).toHaveLength(5);

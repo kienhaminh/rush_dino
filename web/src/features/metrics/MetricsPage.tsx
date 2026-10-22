@@ -1,13 +1,17 @@
+import { useEffect, useRef } from "react";
 import { useIsFetching, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { ChartVisibility } from "@/components/ui/chart";
 import { Button } from "@/components/ui/button";
 import { QuietIcon } from "@/components/QuietIcon";
 import { metricsApi } from "./api";
 import type { MetricsRange } from "./api";
+import { MetricsSkeleton } from "./MetricsSkeleton";
 import { MetricsOverview } from "./MetricsOverview";
+import { MetricsTools, MetricsCache } from "./MetricsDetails";
 import {
   BreakdownPanel,
   ComparePanel,
@@ -18,6 +22,8 @@ import { messageOf } from "@/lib/http";
 import "./metrics.css";
 const tabs = [
   "Overview",
+  "Tools",
+  "Cache",
   "Breakdown",
   "Compare",
   "Bottlenecks",
@@ -34,6 +40,10 @@ export function MetricsPage() {
       : params.get("range") === "30d"
         ? "30d"
         : "7d";
+  const content = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    content.current?.scrollTo({ top: 0 });
+  }, [tab]);
   const client = useQueryClient();
   const fetching = useIsFetching({ queryKey: ["metrics"] }) > 0;
   const q = useQuery({
@@ -107,15 +117,14 @@ export function MetricsPage() {
       <ScrollArea
         className="min-h-0 flex-1 overflow-hidden"
         viewportProps={{
+          ref: content,
           role: "region",
           "aria-label": "Metrics content",
           tabIndex: 0,
         }}
       >
         <div className="metrics-body">
-          {tab !== "epochs" && q.isPending && (
-            <p role="status">Loading metrics…</p>
-          )}
+          {tab !== "epochs" && q.isPending && <MetricsSkeleton view={tab} />}
           {tab !== "epochs" && q.isError && (
             <div role="alert">
               <h2>Unable to load metrics</h2>
@@ -137,18 +146,35 @@ export function MetricsPage() {
                 )}
               </p>
               <TabsContent value="overview" keepMounted>
-                <MetricsOverview
-                  data={q.data}
-                  range={range}
-                  active={tab === "overview" && !q.isPlaceholderData}
-                />
+                <ChartVisibility visible={tab === "overview"}>
+                  <MetricsOverview data={q.data} />
+                </ChartVisibility>
+              </TabsContent>
+              <TabsContent value="tools" keepMounted>
+                <ChartVisibility visible={tab === "tools"}>
+                  <MetricsTools
+                    data={q.data}
+                    range={range}
+                    active={tab === "tools" && !q.isPlaceholderData}
+                  />
+                </ChartVisibility>
+              </TabsContent>
+              <TabsContent value="cache" keepMounted>
+                <ChartVisibility visible={tab === "cache"}>
+                  <MetricsCache
+                    range={range}
+                    active={tab === "cache" && !q.isPlaceholderData}
+                  />
+                </ChartVisibility>
               </TabsContent>
               <TabsContent value="breakdown" keepMounted>
-                <BreakdownPanel
-                  from={q.data.since}
-                  range={range}
-                  active={tab === "breakdown" && !q.isPlaceholderData}
-                />
+                <ChartVisibility visible={tab === "breakdown"}>
+                  <BreakdownPanel
+                    from={q.data.since}
+                    range={range}
+                    active={tab === "breakdown" && !q.isPlaceholderData}
+                  />
+                </ChartVisibility>
               </TabsContent>
               <TabsContent value="compare" keepMounted>
                 <ComparePanel

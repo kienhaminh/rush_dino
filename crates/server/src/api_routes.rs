@@ -584,6 +584,9 @@ api_routes! {
     "/api/providers/:profile_id/models" {
         GET routes::providers::list_provider_models => "List a provider's models",
     }
+    "/api/providers/usage" {
+        GET routes::metrics_subscriptions::get_usage => "Read provider subscription usage",
+    }
     "/api/providers/:profile_id/verify" {
         GET routes::providers::verify_provider_connection => "Check a provider connection",
     }

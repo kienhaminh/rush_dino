@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 export async function smokeNestedTemplateInputs({
   evaluate,
   input,
+  selectOption,
   click,
   wait,
   screenshot,
@@ -114,11 +115,11 @@ export async function smokeNestedTemplateInputs({
     `(()=>{const row=[...document.querySelectorAll('.workflow-template-row')].find(e=>e.textContent.includes('Nested delivery template'));row.querySelector('button').click()})()`,
   );
   const selector = (label) =>
-    `:is(input,select,textarea)[aria-label=${JSON.stringify(label)}]`;
+    `:is(input,select,textarea,[role="combobox"])[aria-label=${JSON.stringify(label)}]`;
   const field = async (label, value) => input(selector(label), value);
   const value = async (label) =>
     evaluate(
-      `document.querySelector(${JSON.stringify(selector(label))})?.value`,
+      `(()=>{const field=document.querySelector(${JSON.stringify(selector(label))});return field?.getAttribute('role')==='combobox'?field.textContent.trim():field?.value})()`,
     );
   const p = "Delivery / Recipients";
   await wait(
@@ -196,7 +197,7 @@ export async function smokeNestedTemplateInputs({
   );
   await field(`${p} / Item 2 / Name`, "Cyd");
   await click(`Add item to ${p} / Item 1 / Channels`);
-  await field(`${p} / Item 1 / Channels / Item 2`, "1");
+  await selectOption(selector(`${p} / Item 1 / Channels / Item 2`), "SMS");
   assert.ok(
     await evaluate(
       `document.querySelector('button[aria-label=${JSON.stringify(`Add item to ${p} / Item 1 / Channels`)}]')?.disabled`,

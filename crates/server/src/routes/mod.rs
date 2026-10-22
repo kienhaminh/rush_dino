@@ -29,6 +29,8 @@ pub mod metrics_compare;
 pub mod metrics_prompt_cache;
 pub mod metrics_services;
 pub mod metrics_subscriptions;
+pub mod metrics_tool_activity;
+pub mod metrics_tool_optimization;
 pub mod metrics_tool_quality;
 pub mod openrouter_oauth;
 pub mod panels;

@@ -29,7 +29,14 @@ import {
   InputGroupAddon,
   InputGroupInput,
 } from "@/components/ui/input-group";
-import { NativeSelect } from "@/components/ui/native-select";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
 import { processesApi, processKeys } from "../processes/api";
@@ -279,18 +286,40 @@ export function AgentInboxPage() {
               onChange={(event) => setSearch(event.target.value)}
             />
           </InputGroup>
-          <NativeSelect
-            aria-label="Filter Project"
+          <Select
+            items={[
+              { value: "", label: "All projects" },
+              ...(projects.data?.items ?? []).map((p) => ({
+                value: p.id,
+                label: p.name,
+              })),
+            ]}
             value={projectId}
-            onChange={(event) => setProjectId(event.target.value)}
+            onValueChange={(value) => setProjectId(value ?? "")}
           >
-            <option value="">All projects</option>
-            {projects.data?.items.map((project) => (
-              <option key={project.id} value={project.id}>
-                {project.name}
-              </option>
-            ))}
-          </NativeSelect>
+            <SelectTrigger
+              size="sm"
+              aria-label="Filter Project"
+              className="max-w-[180px]"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent align="start" alignItemWithTrigger={false}>
+              <SelectGroup>
+                {[
+                  { value: "", label: "All projects" },
+                  ...(projects.data?.items ?? []).map((p) => ({
+                    value: p.id,
+                    label: p.name,
+                  })),
+                ].map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
           <Button
             variant="ghost"
             size="icon-sm"

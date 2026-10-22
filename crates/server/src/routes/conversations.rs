@@ -158,8 +158,11 @@ async fn build_latest_metrics(
     let Some(usage) = engine.latest_usage_metric(conversation_id).await? else {
         return Ok(None);
     };
-    let limit_tokens = context_window_for_model(&usage.model)
-        .map(|window| (window as usize).min(engine.config().max_context_tokens) as i64);
+    let budget = engine.config().max_context_tokens;
+    let limit_tokens = Some(
+        context_window_for_model(&usage.model)
+            .map_or(budget, |window| (window as usize).min(budget)) as i64,
+    );
     let (input_cost, output_cost) = compute_usage_costs(
         &usage.provider,
         &usage.model,

@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
-import { Spinner } from "@/components/ui/spinner";
+import { Skeleton } from "@/components/ui/skeleton";
+import { MetricsSkeleton } from "./MetricsSkeleton";
 import {
   Select,
   SelectContent,
@@ -75,15 +76,6 @@ function conversationTitle(id: string, title?: string | null, source?: string) {
   if (readableTitle) return readableTitle;
   if (source === "desktop") return "Desktop conversation";
   return `Conversation ${id.slice(-8)}`;
-}
-
-function LoadingMessage({ label }: { label: string }) {
-  return (
-    <p className="metrics-muted flex items-center gap-2" role="status">
-      <Spinner />
-      {label}
-    </p>
-  );
 }
 
 function RetryMessage({
@@ -259,9 +251,11 @@ export function MetricsEpochs({ active = true }: { active?: boolean }) {
           </Select>
         </label>
         {conversationsQuery.isPending && (
-          <span className="metrics-muted text-sm">
-            Loading conversation names…
-          </span>
+          <Skeleton
+            className="h-4 w-32"
+            role="status"
+            aria-label="Loading conversation names…"
+          />
         )}
         {conversationsQuery.isError && (
           <RetryMessage
@@ -274,7 +268,7 @@ export function MetricsEpochs({ active = true }: { active?: boolean }) {
       <section className="metrics-epoch-history mt-5 min-w-0">
         <h2 className="mb-1 text-[13px] font-semibold">Epoch history</h2>
         {historyQuery.isPending ? (
-          <LoadingMessage label="Loading epoch history…" />
+          <MetricsSkeleton view="epochs" label="Loading epoch history…" />
         ) : historyQuery.isError ? (
           <RetryMessage
             label="Epoch history could not be loaded."
@@ -304,7 +298,10 @@ export function MetricsEpochs({ active = true }: { active?: boolean }) {
                 onRetry={() => diffQuery.refetch()}
               />
             ) : diffQuery.isPending || !currentDiff ? (
-              <LoadingMessage label="Loading epoch comparison…" />
+              <MetricsSkeleton
+                view="compare"
+                label="Loading epoch comparison…"
+              />
             ) : (
               <EpochDiff diff={currentDiff} />
             )}

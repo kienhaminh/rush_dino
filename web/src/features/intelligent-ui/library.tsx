@@ -26,9 +26,13 @@ import {
   FieldLabel,
 } from "@/components/ui/field";
 import {
-  NativeSelect,
-  NativeSelectOption,
-} from "@/components/ui/native-select";
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   Table,
   TableBody,
@@ -202,33 +206,72 @@ const DataTable = defineComponent({
             <FieldLabel htmlFor={`${controlId}-filter`}>
               Filter status
             </FieldLabel>
-            <NativeSelect
-              id={`${controlId}-filter`}
-              aria-label={`Filter ${binding.title} by status`}
+            <Select
+              items={[
+                { value: "all", label: "All statuses" },
+                ...statuses.map((status) => ({ value: status, label: status })),
+              ]}
               value={filter.value ?? "all"}
-              onChange={(event) => filter.setValue(event.currentTarget.value)}
+              onValueChange={(value) => filter.setValue(value ?? "all")}
             >
-              <NativeSelectOption value="all">All statuses</NativeSelectOption>
-              {statuses.map((status) => (
-                <NativeSelectOption key={status} value={status}>
-                  {status}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
+              <SelectTrigger
+                size="sm"
+                id={`${controlId}-filter`}
+                aria-label={`Filter ${binding.title} by status`}
+                className="w-full"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="start" alignItemWithTrigger={false}>
+                <SelectGroup>
+                  {[
+                    { value: "all", label: "All statuses" },
+                    ...statuses.map((status) => ({
+                      value: status,
+                      label: status,
+                    })),
+                  ].map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
           </Field>
           <Field>
             <FieldLabel htmlFor={`${controlId}-sort`}>Sort by</FieldLabel>
-            <NativeSelect
-              id={`${controlId}-sort`}
-              aria-label={`Sort ${binding.title}`}
+            <Select
+              items={[
+                { value: "name", label: "Name" },
+                { value: "status", label: "Status" },
+              ]}
               value={sort.value ?? "name"}
-              onChange={(event) =>
-                sort.setValue(event.currentTarget.value as "name" | "status")
-              }
+              onValueChange={(value) => {
+                if (value != null) sort.setValue(value as "name" | "status");
+              }}
             >
-              <NativeSelectOption value="name">Name</NativeSelectOption>
-              <NativeSelectOption value="status">Status</NativeSelectOption>
-            </NativeSelect>
+              <SelectTrigger
+                size="sm"
+                id={`${controlId}-sort`}
+                aria-label={`Sort ${binding.title}`}
+                className="w-full"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="start" alignItemWithTrigger={false}>
+                <SelectGroup>
+                  {[
+                    { value: "name", label: "Name" },
+                    { value: "status", label: "Status" },
+                  ].map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
           </Field>
         </FieldGroup>
         {visibleRows.length ? (

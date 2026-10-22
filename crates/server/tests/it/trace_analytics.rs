@@ -431,8 +431,27 @@ async fn prompt_breakdown_sums_to_reported_tokens_and_tracks_changes() {
     let (chat_one, loop_one) = (&turn_one[0], &turn_one[1]);
     assert_eq!(chat_one.attributes["purpose"], "chat");
     assert_eq!(loop_one.attributes["purpose"], "tool_loop");
-    for span in [chat_one, loop_one] {
+    for (span, request) in [chat_one, loop_one].into_iter().zip(mock.labelled("main")) {
         assert_sums_to_prompt_tokens(span);
+        let mut sent: Vec<&str> = request["tools"]
+            .as_array()
+            .expect("sent tools")
+            .iter()
+            .map(|tool| tool["function"]["name"].as_str().expect("tool name"))
+            .collect();
+        let mut recorded: Vec<&str> = span.attributes["promptBreakdown"]["toolDefinitions"]
+            ["loaded"]
+            .as_array()
+            .expect("complete sent-tool inventory")
+            .iter()
+            .map(|tool| tool["name"].as_str().expect("recorded tool name"))
+            .collect();
+        sent.sort_unstable();
+        recorded.sort_unstable();
+        assert_eq!(
+            recorded, sent,
+            "trace must record every tool sent to the provider"
+        );
     }
     assert_eq!(
         part(chat_one, "toolResults"),
