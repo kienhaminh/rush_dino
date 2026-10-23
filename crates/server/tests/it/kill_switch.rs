@@ -238,9 +238,12 @@ fn mock_config(home: &Path, kind: Provider, base_url: String) -> (AppConfig, Cre
         name: "mock".to_owned(),
         provider_kind: kind,
         auth_method: AuthMethod::ApiKey,
-        default_model: MODEL.to_owned(),
         base_url: Some(base_url),
     }];
+    config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
+        profile_id: "mock".to_owned(),
+        model: MODEL.to_owned(),
+    });
     config.security.hmac_auth_enabled = true;
     config.knowledge_graph.enabled = false;
     config.data_dir = home.to_path_buf();

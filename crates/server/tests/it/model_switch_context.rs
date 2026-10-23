@@ -29,13 +29,12 @@ async fn mock_completions(State(captured): State<Captured>, Json(body): Json<Val
     format!("data: {chunk}\n\ndata: [DONE]\n\n")
 }
 
-fn profile(id: &str, model: &str, base_url: &str) -> ProviderProfile {
+fn profile(id: &str, base_url: &str) -> ProviderProfile {
     ProviderProfile {
         id: id.to_owned(),
         name: id.to_owned(),
         provider_kind: Provider::Ollama,
         auth_method: AuthMethod::None,
-        default_model: model.to_owned(),
         base_url: Some(base_url.to_owned()),
     }
 }
@@ -93,10 +92,8 @@ async fn run(home: &Path) -> Value {
     .await;
     let app = support::create_test_app(
         home,
-        vec![
-            profile("model-a", "model-a", &mock),
-            profile("model-b", "model-b", &mock),
-        ],
+        vec![profile("model-a", &mock), profile("model-b", &mock)],
+        "model-a",
     )
     .await;
     let base = serve(app).await;

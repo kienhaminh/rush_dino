@@ -44,7 +44,7 @@ async fn coding_agents_reports_install_and_sign_in_state() {
         search_dirs: vec![user_home.path().join("missing"), bin.path().to_path_buf()],
         keychain: false,
     };
-    let app = support::create_test_app(rushdino_home.path(), Vec::new())
+    let app = support::create_test_app(rushdino_home.path(), Vec::new(), "")
         .await
         .layer(Extension(Arc::new(probe)));
 

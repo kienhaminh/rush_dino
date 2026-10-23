@@ -3,7 +3,7 @@
 //! model is `gpt-6-sol`. Evidence goes to `$CARGO_TARGET_TMPDIR/model_tiers.json`.
 //!
 //! Failure modes this guards:
-//! - a tier is stored but the turn still runs on the profile's default model;
+//! - a tier is stored but the turn still runs on the chat model;
 //! - the pinned model loses to the tier, or the tier loses to the default;
 //! - only one of the two paths (delegation, inbox) honours it;
 //! - an agent with no tier stops inheriting the profile's default;
@@ -130,9 +130,12 @@ async fn an_agents_tier_decides_the_model_of_its_turns() {
         name: "tiers-mock".to_owned(),
         provider_kind: Provider::OpenAI,
         auth_method: AuthMethod::ApiKey,
-        default_model: DEFAULT_MODEL.to_owned(),
         base_url: Some(format!("{mock_base}/v1")),
     }];
+    config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
+        profile_id: "tiers-mock".to_owned(),
+        model: DEFAULT_MODEL.to_owned(),
+    });
     config.security.hmac_auth_enabled = true;
     let mut credentials = CredentialsConfig {
         api_secret: Some(SECRET.to_owned()),

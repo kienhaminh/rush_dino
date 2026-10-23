@@ -191,6 +191,7 @@ async fn create_experiment(app: &Router, name: &str, profile: &str) -> String {
         &format!("/api/experiments/{id}/variants"),
         json!({"name": profile, "spec": {
             "profileId": profile,
+            "model": crate::experiment_trials::variant_model(profile),
             "tools": ["write", "read", "bash", "memory_write", "memory_search"],
         }}),
     )
@@ -288,10 +289,8 @@ async fn trials_fork_capture_apply_and_clean_up() {
     rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("init home");
     let mut config =
         AppConfig::load_from_path(&home.path().join("config.toml")).expect("default config");
-    config.profiles = vec![
-        profile("mock-a", MODEL_A, &base),
-        profile("mock-b", MODEL_B, &base),
-    ];
+    config.profiles = vec![profile("mock-a", &base), profile("mock-b", &base)];
+    config.chat_model_choice = Some(crate::support::chat_on("mock-a", MODEL_A));
     config.knowledge_graph.enabled = false;
     let mut credentials = CredentialsConfig::default();
     credentials.profiles.insert("mock-a".to_owned(), secret());
@@ -325,6 +324,7 @@ async fn trials_fork_capture_apply_and_clean_up() {
             &format!("/api/experiments/{exp}/variants"),
             json!({"name": name, "spec": {
                 "profileId": profile,
+                "model": crate::experiment_trials::variant_model(profile),
                 "tools": ["write", "read", "bash", "memory_write", "memory_search"],
             }}),
         )

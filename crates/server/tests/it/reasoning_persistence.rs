@@ -165,9 +165,9 @@ async fn blocking_and_streamed_turns_persist_the_same_reasoning() {
             name: "anthropic-chat".into(),
             provider_kind: Provider::Anthropic,
             auth_method: AuthMethod::ApiKey,
-            default_model: "claude-sonnet-5".into(),
             base_url: Some(anthropic_base),
         }],
+        chat_model_choice: Some(crate::support::chat_on("anthropic-chat", "claude-sonnet-5")),
         ..Default::default()
     };
     let mut credentials = CredentialsConfig::default();

@@ -83,7 +83,8 @@ async fn stop_ends_running_and_queued_trials() {
     rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("init home");
     let mut config =
         AppConfig::load_from_path(&home.path().join("config.toml")).expect("default config");
-    config.profiles = vec![profile("fast", FAST, &base), profile("slow", SLOW, &base)];
+    config.profiles = vec![profile("fast", &base), profile("slow", &base)];
+    config.chat_model_choice = Some(crate::support::chat_on("fast", FAST));
     config.knowledge_graph.enabled = false;
     config.experiments.max_parallel = 1;
     let mut credentials = CredentialsConfig::default();
@@ -111,11 +112,11 @@ async fn stop_ends_running_and_queued_trials() {
     let exp = experiment["id"].as_str().unwrap().to_owned();
     let mut variants = Vec::new();
     for (name, spec) in [
-        ("Fast", json!({"profileId": "fast"})),
-        ("Slow", json!({"profileId": "slow"})),
+        ("Fast", json!({"profileId": "fast", "model": FAST})),
+        ("Slow", json!({"profileId": "slow", "model": SLOW})),
         (
             "Slow, tight",
-            json!({"profileId": "slow", "compaction": {"threshold": 0.6}}),
+            json!({"profileId": "slow", "model": SLOW, "compaction": {"threshold": 0.6}}),
         ),
     ] {
         let (status, saved) = send(

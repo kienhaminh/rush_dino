@@ -226,7 +226,7 @@ impl Tool for AgentTeamTool {
             "skills":{"type":"string","description":"Comma-separated names from list.available_skills; empty string clears skills"},
             "icon":{"type":["string","null"],"description":"Single-line emoji; null clears"},
             "model":{"type":["string","null"],"description":"Pin an exact model of the active provider; it is checked against the provider's catalog and wins over model_tier, but is lowered to the caller's tier when it ranks above the caller's model. Prefer model_tier; null removes the pin"},
-            "model_tier":{"type":["string","null"],"enum":["fast","balanced","deep",null],"description":format!("{}. null inherits the profile's default model", rushdino_providers::tier::TIER_GUIDE)},
+            "model_tier":{"type":["string","null"],"enum":["fast","balanced","deep",null],"description":format!("{}. null inherits the chat model", rushdino_providers::tier::TIER_GUIDE)},
             "color":{"type":["string","null"],"description":"Single-line color; null clears"},
             "claim_tags":{"type":["string","null"],"description":"Single-line claim tags; null clears"},
             "temperament":{"type":"string","description":"Assign a personality only to a member that has none (an older member): one primary trait, optionally followed by a secondary trait after a comma. It never changes afterwards; to give the work a different personality, remove the member with agent_delete and create a new one with spawn_agents"},

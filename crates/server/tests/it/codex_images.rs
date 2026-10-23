@@ -48,7 +48,6 @@ async fn fixture(mode: &str, expired: bool) -> (tempfile::TempDir, rushdino_serv
             name: "Offline".into(),
             provider_kind: Provider::Ollama,
             auth_method: AuthMethod::None,
-            default_model: "fixture".into(),
             base_url: Some("http://127.0.0.1:1".into()),
         },
         ProviderProfile {
@@ -56,10 +55,13 @@ async fn fixture(mode: &str, expired: bool) -> (tempfile::TempDir, rushdino_serv
             name: "Image OAuth".into(),
             provider_kind: Provider::OpenAI,
             auth_method: AuthMethod::OAuth,
-            default_model: "fixture".into(),
             base_url: None,
         },
     ];
+    config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
+        profile_id: "offline".into(),
+        model: "fixture".into(),
+    });
     let mut credentials = CredentialsConfig::default();
     credentials.profiles.insert(
         "image-oauth".into(),
@@ -342,11 +344,14 @@ async fn live_rushdino_image_tool_generates_using_openai_oauth() {
             name: "Offline".into(),
             provider_kind: Provider::Ollama,
             auth_method: AuthMethod::None,
-            default_model: "fixture".into(),
             base_url: Some("http://127.0.0.1:1".into()),
         },
         profile.clone(),
     ];
+    config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
+        profile_id: "offline".into(),
+        model: "fixture".into(),
+    });
     let mut credentials = CredentialsConfig::default();
     credentials
         .profiles

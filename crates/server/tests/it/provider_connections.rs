@@ -62,13 +62,20 @@ async fn send(app: &Router, method: Method, uri: &str, body: Option<Value>) -> (
     (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
 }
 
+/// Points Main chat at `fixture-model` on `profile_id`, as the server reads its config file.
+fn pick(home: &std::path::Path, profile_id: &str) {
+    let path = home.join("config.toml");
+    let mut config = AppConfig::load_from_path(&path).expect("load config");
+    config.chat_model_choice = Some(support::chat_on(profile_id, "fixture-model"));
+    config.save_to_path(&path).expect("save config");
+}
+
 fn api_key_profile(id: &str, base_url: &str) -> ProviderProfile {
     ProviderProfile {
         id: id.to_owned(),
         name: id.to_owned(),
         provider_kind: Provider::OpenAI,
         auth_method: AuthMethod::ApiKey,
-        default_model: "fixture-model".to_owned(),
         base_url: Some(base_url.to_owned()),
     }
 }
@@ -101,6 +108,7 @@ async fn connection_checks_persist_per_profile_until_the_profile_changes() {
             api_key_profile("first", &base_url),
             api_key_profile("second", &base_url),
         ],
+        chat_model_choice: Some(support::chat_on("first", "fixture-model")),
         ..AppConfig::default()
     };
     let credentials = CredentialsConfig {
@@ -114,6 +122,22 @@ async fn connection_checks_persist_per_profile_until_the_profile_changes() {
     assert_eq!(status, StatusCode::OK, "{unchecked}");
     assert!(unchecked.is_null(), "an untested profile has no status");
 
+    // A test runs the model Main chat picked, so a profile with none is not tested yet.
+    let (_, unpicked) = send(
+        &app,
+        Method::POST,
+        "/api/providers/second/test-connection",
+        None,
+    )
+    .await;
+    assert_eq!(unpicked["ok"], false, "{unpicked}");
+    assert_eq!(
+        unpicked["message"],
+        "Choose a model for second in chat first, then test again."
+    );
+    let (_, second) = send(&app, Method::GET, "/api/providers/second/connection", None).await;
+    assert!(second.is_null(), "a refused test records nothing: {second}");
+
     let (_, tested) = send(
         &app,
         Method::POST,
@@ -122,6 +146,7 @@ async fn connection_checks_persist_per_profile_until_the_profile_changes() {
     )
     .await;
     assert_eq!(tested["ok"], true, "{tested}");
+    pick(home.path(), "second");
     fail.store(true, Ordering::SeqCst);
     let (_, failed) = send(
         &app,
@@ -151,7 +176,7 @@ async fn connection_checks_persist_per_profile_until_the_profile_changes() {
     // Editing the profile outside the server changes what was tested.
     let config_path = home.path().join("config.toml");
     let mut edited = AppConfig::load_from_path(&config_path).expect("load config");
-    edited.profiles[1].default_model = "fixture-model-edited".to_owned();
+    edited.profiles[1].base_url = Some(format!("{base_url}/edited"));
     edited.save_to_path(&config_path).expect("save config");
     let (_, second) = send(&app, Method::GET, "/api/providers/second/connection", None).await;
     assert!(second.is_null(), "{second}");
@@ -164,7 +189,6 @@ async fn connection_checks_persist_per_profile_until_the_profile_changes() {
         Some(json!({
             "name": "first",
             "auth_method": "apikey",
-            "default_model": "fixture-model",
             "base_url": base_url,
             "api_key": "fixture-api-key-new",
         })),

@@ -55,12 +55,38 @@ pub fn is_runtime_context(message: &serde_json::Value) -> bool {
         && text.is_some_and(|text| text.starts_with("[runtime context — ephemeral]"))
 }
 
-pub async fn create_test_app(home: &Path, profiles: Vec<ProviderProfile>) -> axum::Router {
+/// An app over `profiles`, with Main chat running `model` on the first of them.
+pub async fn create_test_app(
+    home: &Path,
+    profiles: Vec<ProviderProfile>,
+    model: &str,
+) -> axum::Router {
     init::ensure_rushdino_dir_at(home).expect("create rushdino home");
     let mut config =
         AppConfig::load_from_path(&home.join("config.toml")).expect("load default config");
+    config.chat_model_choice = profiles.first().map(|profile| chat_on(&profile.id, model));
     config.profiles = profiles;
     build_test_app(home, config, CredentialsConfig::default()).await
+}
+
+/// Picks `model` on `profile_id` for Main chat through the API; the first pick starts the engine.
+pub async fn pick_chat_model(client: &reqwest::Client, base: &str, profile_id: &str, model: &str) {
+    client
+        .patch(format!("{base}/api/config"))
+        .json(&serde_json::json!({"chat_model_choice": {"profile_id": profile_id, "model": model}}))
+        .send()
+        .await
+        .expect("pick chat model")
+        .error_for_status()
+        .expect("chat model picked");
+}
+
+/// Main chat's choice of `model` on the profile `profile_id`.
+pub fn chat_on(profile_id: &str, model: &str) -> rushdino_common::config::ChatModelChoice {
+    rushdino_common::config::ChatModelChoice {
+        profile_id: profile_id.to_owned(),
+        model: model.to_owned(),
+    }
 }
 
 /// Caller supplies only fixture credentials. This helper never loads user auth.

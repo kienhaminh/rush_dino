@@ -153,9 +153,9 @@ async fn prompt_cache_history_uses_reported_per_call_usage_and_caps_points() {
             name: "cache-history-mock".to_owned(),
             provider_kind: Provider::Ollama,
             auth_method: AuthMethod::None,
-            default_model: "fixture-model".to_owned(),
             base_url: Some(mock_base),
         }],
+        "fixture-model",
     )
     .await;
     let base = support::signed::serve(app).await;

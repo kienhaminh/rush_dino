@@ -87,11 +87,14 @@ pub async fn collect(state: &AppState) -> Result<Vec<SubscriptionMetrics>> {
             output.push(entry);
             continue;
         }
+        // A quota request runs no model, so any id fills the provider config's slot.
+        let model = config.chat_model_for(&profile.id).unwrap_or("quota");
         match provider_config_from_profile(
             &config,
             &mut credentials,
             &state.credentials_path,
             profile,
+            model,
         )
         .await
         {

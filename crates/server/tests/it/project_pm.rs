@@ -124,10 +124,7 @@ async fn new_projects_use_isolated_main_coordinator_sessions_without_pms() {
 async fn project_lifecycle_and_request_delivery_are_durable() {
     let mut evidence = Evidence::new("lifecycle", "project_pm::");
     let home = tempfile::tempdir().expect("disposable home");
-    let h = ToolHarness::start(home.path(), |config| {
-        config.profiles[0].default_model = "recorded".into();
-    })
-    .await;
+    let h = ToolHarness::start(home.path(), |_| {}).await;
 
     let (status, created) = h
         .api
@@ -1279,11 +1276,9 @@ async fn main_project_dispatch_inherits_the_parent_run_model_choice() {
     let mut evidence = Evidence::new("dispatch_model_choice", "project_pm::");
     let home = tempfile::tempdir().expect("disposable home");
     let h = ToolHarness::start(home.path(), |config| {
-        config.profiles[0].default_model = "recorded".into();
         let mut selected_profile = config.profiles[0].clone();
         selected_profile.id = "selected".into();
         selected_profile.name = "selected".into();
-        selected_profile.default_model = "parent-selected-model".into();
         config.profiles.push(selected_profile);
     })
     .await;

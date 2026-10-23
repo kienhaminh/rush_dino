@@ -49,7 +49,6 @@ fn profile(base_url: &str) -> ProviderProfile {
         name: "tool-quality-mock".to_owned(),
         provider_kind: Provider::Ollama,
         auth_method: AuthMethod::None,
-        default_model: "tool-quality-model".to_owned(),
         base_url: Some(base_url.to_owned()),
     }
 }
@@ -111,7 +110,8 @@ async fn tool_quality_metrics_cover_nonstream_and_websocket_calls_once() {
     )
     .await;
     let home = tempfile::tempdir().expect("temp home");
-    let app = support::create_test_app(home.path(), vec![profile(&provider)]).await;
+    let app =
+        support::create_test_app(home.path(), vec![profile(&provider)], "tool-quality-model").await;
     let base = serve(app).await;
 
     let http = reqwest::Client::new()

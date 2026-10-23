@@ -33,7 +33,6 @@ async function render() {
             name: "ChatGPT",
             provider_kind: "openai",
             auth_method: "oauth",
-            default_model: "test",
           }}
           onClose={() => {}}
         />

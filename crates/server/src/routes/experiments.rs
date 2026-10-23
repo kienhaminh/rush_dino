@@ -128,7 +128,7 @@ pub async fn archive_variant(
     ))
 }
 
-/// The profile must exist; the model must be its default or in its catalog.
+/// The profile must exist; the model must be the one chosen for chat on it or in its catalog.
 pub(super) fn resolve_model(state: &AppState, spec: &VariantRequest) -> Result<VariantModel> {
     let config = AppConfig::load_from_path(&state.config_path)?;
     let profile_id = spec
@@ -146,9 +146,13 @@ pub(super) fn resolve_model(state: &AppState, spec: &VariantRequest) -> Result<V
         .as_deref()
         .map(str::trim)
         .filter(|model| !model.is_empty())
-        .unwrap_or(&profile.default_model)
+        .or_else(|| config.chat_model_for(&profile.id))
+        .ok_or_else(|| AppError::Validation("variant model is required".to_owned()))?
         .to_owned();
-    if model != profile.default_model && !catalog.iter().any(|info| info.id == model) {
+    if config.chat_model_for(&profile.id) != Some(model.as_str())
+        && !crate::provider_runtime::accepts_unlisted_models(&profile)
+        && !catalog.iter().any(|info| info.id == model)
+    {
         return Err(unknown_reference("model", &[model]));
     }
     Ok(VariantModel {

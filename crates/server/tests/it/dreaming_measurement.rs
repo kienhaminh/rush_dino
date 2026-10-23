@@ -579,7 +579,11 @@ async fn changing_the_runtime_model_reruns_the_regression_suite() {
 
     let path = home.path().join("config.toml");
     let mut config = rushdino_common::AppConfig::load_from_path(&path).expect("config");
-    config.profiles[0].default_model = "recorded-next".to_owned();
+    let profile_id = config.profiles[0].id.clone();
+    config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
+        profile_id,
+        model: "recorded-next".to_owned(),
+    });
     config.save_to_path(&path).expect("save config");
     env.restart(home.path()).await;
     // Nothing new was said: the model change alone starts the dream's work.
@@ -631,7 +635,11 @@ async fn an_item_that_failed_the_regression_suite_does_not_return_untested() {
     two_items_in_a_new_epoch(&env).await;
     let path = home.path().join("config.toml");
     let mut config = rushdino_common::AppConfig::load_from_path(&path).expect("config");
-    config.profiles[0].default_model = "recorded-next".to_owned();
+    let profile_id = config.profiles[0].id.clone();
+    config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
+        profile_id,
+        model: "recorded-next".to_owned(),
+    });
     config.save_to_path(&path).expect("save config");
     env.restart(home.path()).await;
     let dreamed = env.dream().await;

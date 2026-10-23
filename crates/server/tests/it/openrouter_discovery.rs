@@ -89,7 +89,7 @@ async fn discovers_new_free_and_stealth_models_across_sync_and_restart() {
     )
     .await;
     let client = reqwest::Client::new();
-    let profile: Value = client.post(format!("{base}/api/profiles")).json(&json!({"name":"Discovery","provider_kind":"openrouter","auth_method":"apikey","default_model":"openrouter/auto","base_url":format!("{upstream}/api/v1"),"api_key":"sk-or-v1-discovery-fixture"})).send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+    let profile: Value = client.post(format!("{base}/api/profiles")).json(&json!({"name":"Discovery","provider_kind":"openrouter","auth_method":"apikey","base_url":format!("{upstream}/api/v1"),"api_key":"sk-or-v1-discovery-fixture"})).send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
     let id = profile["id"].as_str().unwrap();
     let first = list(&client, &base, id).await;
     assert_eq!(metadata(&first, "vendor/old:free")["is_free"], true);

@@ -315,9 +315,12 @@ async fn mcp_tool_changes_cross_an_epoch_boundary() {
         name: "mcp-mock".to_owned(),
         provider_kind: Provider::OpenAI,
         auth_method: AuthMethod::ApiKey,
-        default_model: "gpt-6-astra".to_owned(),
         base_url: Some(format!("{provider_base}/v1")),
     }];
+    config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
+        profile_id: "mcp-mock".to_owned(),
+        model: "gpt-6-astra".to_owned(),
+    });
     config.security.hmac_auth_enabled = true;
     config.mcp_servers = vec![McpServerConfig {
         name: "probe".to_owned(),

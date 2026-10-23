@@ -79,7 +79,7 @@ async fn metrics(base: &str, query: &str) -> Value {
 #[tokio::test]
 async fn tool_activity_aggregates_persisted_outcomes_by_range_and_local_hour() {
     let home = tempfile::tempdir().expect("temp home");
-    let app = support::create_test_app(home.path(), vec![]).await;
+    let app = support::create_test_app(home.path(), vec![], "").await;
     let base = serve(app).await;
 
     let empty = metrics(&base, "range=7d").await;

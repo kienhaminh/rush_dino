@@ -48,7 +48,7 @@ async fn create(
     upstream: &str,
     auth: &str,
 ) -> reqwest::Response {
-    client.post(format!("{base}/api/profiles")).json(&json!({"name": "OpenRouter fixture", "provider_kind": "openrouter", "auth_method": auth, "default_model": "openrouter/auto", "base_url": format!("{upstream}/api/v1"), "api_key": "sk-or-v1-fixture-openrouter-key"})).send().await.unwrap()
+    client.post(format!("{base}/api/profiles")).json(&json!({"name": "OpenRouter fixture", "provider_kind": "openrouter", "auth_method": auth, "base_url": format!("{upstream}/api/v1"), "api_key": "sk-or-v1-fixture-openrouter-key"})).send().await.unwrap()
 }
 
 // Failure cases: unsupported auth, stale/partial catalogs, loss after restart,
@@ -125,6 +125,7 @@ async fn sync_catalog_select_model_and_keep_last_good_snapshot() {
         .error_for_status()
         .unwrap();
     assert_eq!(catalog.lock().unwrap().2, 1);
+    support::pick_chat_model(&client, &base, id, "vendor/model-a").await;
     let reply: Value = client.post(format!("{base}/api/chat")).json(&json!({"profile_id": id, "model": "vendor/model-a", "message": "Reply with the model name"})).send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
     assert_eq!(reply["content"], "vendor/model-a");
     let invalid = client
@@ -134,7 +135,7 @@ async fn sync_catalog_select_model_and_keep_last_good_snapshot() {
         .await
         .unwrap();
     assert!(!invalid.status().is_success());
-    let bad_auth = client.put(format!("{base}/api/profiles/{id}")).json(&json!({"name": "OpenRouter", "auth_method": "oauth", "default_model": "openrouter/auto", "base_url": format!("{upstream}/api/v1")})).send().await.unwrap();
+    let bad_auth = client.put(format!("{base}/api/profiles/{id}")).json(&json!({"name": "OpenRouter", "auth_method": "oauth", "base_url": format!("{upstream}/api/v1")})).send().await.unwrap();
     assert!(!bad_auth.status().is_success());
     let verify_url = format!("{base}/api/providers/{id}/verify");
     catalog.lock().unwrap().1 = fixture("vendor/model-b");
@@ -230,7 +231,7 @@ async fn startup_syncs_configured_profiles_without_a_model_list_request() {
             .with_state(catalog.clone()),
     )
     .await;
-    let profile = serde_json::from_value(json!({"id":"startup-router", "name":"OpenRouter", "provider_kind":"openrouter", "auth_method":"apikey", "default_model":"openrouter/auto", "base_url":format!("{upstream}/api/v1")})).unwrap();
+    let profile = serde_json::from_value(json!({"id":"startup-router", "name":"OpenRouter", "provider_kind":"openrouter", "auth_method":"apikey", "base_url":format!("{upstream}/api/v1")})).unwrap();
     let config = AppConfig {
         profiles: vec![profile],
         ..AppConfig::default()

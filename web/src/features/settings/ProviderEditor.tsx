@@ -54,7 +54,6 @@ export function ProviderEditor({
             : kind === "ollama"
               ? "none"
               : "apikey",
-        default_model: String(form.get("default_model")).trim(),
         ...(baseUrl ? { base_url: baseUrl } : {}),
         ...(apiKey ? { api_key: apiKey } : {}),
       };
@@ -153,32 +152,6 @@ export function ProviderEditor({
                 </SelectGroup>
               </SelectContent>
             </Select>
-          </Field>
-          <Field>
-            <FieldLabel htmlFor="provider-default-model">
-              Default model
-            </FieldLabel>
-            <Input
-              id="provider-default-model"
-              name="default_model"
-              key={kind}
-              defaultValue={
-                profile?.default_model ??
-                (kind === "openrouter"
-                  ? "openrouter/auto"
-                  : kind === "vercel"
-                    ? "anthropic/claude-sonnet-5.5"
-                    : "")
-              }
-              required
-              placeholder={
-                kind === "ollama"
-                  ? "llama3.2"
-                  : kind === "vercel"
-                    ? "vendor/model"
-                    : "Model ID"
-              }
-            />
           </Field>
           <Field>
             <FieldLabel htmlFor="provider-base-url">Base URL</FieldLabel>

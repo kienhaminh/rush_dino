@@ -793,9 +793,18 @@ fn write_home(
         .clone();
     // Only the chosen profile stays, so no other profile's secrets are copied.
     config.profiles.retain(|p| p.id == profile.id);
+    let model = std::env::var("RUSHDINO_EVAL_MODEL")
+        .ok()
+        .or_else(|| config.chat_model_for(&profile.id).map(str::to_owned))
+        .unwrap_or_else(|| {
+            panic!(
+                "set RUSHDINO_EVAL_MODEL or choose a chat model on {:?}",
+                profile.name
+            )
+        });
     config.chat_model_choice = Some(ChatModelChoice {
         profile_id: profile.id.clone(),
-        model: None,
+        model,
     });
     config.fallback_profile_ids.clear();
     let mut value = serde_json::to_value(config).expect("serialize config");
@@ -849,7 +858,11 @@ fn write_home(
     .collect();
     let oauth = matches!(profile.auth_method, AuthMethod::OAuth).then(|| profile.id.clone());
     (
-        format!("{} ({})", profile.name, profile.default_model),
+        format!(
+            "{} ({})",
+            profile.name,
+            config.chat_model_for(&profile.id).unwrap_or_default()
+        ),
         secrets,
         oauth,
     )

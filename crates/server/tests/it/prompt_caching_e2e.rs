@@ -148,7 +148,6 @@ async fn prompt_caching_e2e_full_verification() {
         name: "Mock Anthropic".to_owned(),
         provider_kind: Provider::Anthropic,
         auth_method: AuthMethod::ApiKey,
-        default_model: "claude-3-7-sonnet".to_owned(),
         base_url: Some(mock_anthropic_base),
     };
 
@@ -156,6 +155,7 @@ async fn prompt_caching_e2e_full_verification() {
     let mut config =
         AppConfig::load_from_path(&home.path().join("config.toml")).expect("load config");
     config.profiles = vec![profile];
+    config.chat_model_choice = Some(crate::support::chat_on(&profile_id, "claude-3-7-sonnet"));
 
     let (app, state) = support::build_test_app_with_state(home.path(), config, credentials).await;
     let base = serve(app).await;
@@ -455,7 +455,6 @@ async fn openai_prompt_cache_key_e2e() {
         name: "Mock OpenAI".to_owned(),
         provider_kind: Provider::Ollama,
         auth_method: AuthMethod::None,
-        default_model: "gpt-4o".to_owned(),
         base_url: Some(mock_openai_base),
     };
 
@@ -463,6 +462,7 @@ async fn openai_prompt_cache_key_e2e() {
     let mut config =
         AppConfig::load_from_path(&home.path().join("config.toml")).expect("load config");
     config.profiles = vec![profile];
+    config.chat_model_choice = Some(crate::support::chat_on(&profile_id, "gpt-4o"));
 
     let app = support::build_test_app(home.path(), config, CredentialsConfig::default()).await;
     let base = serve(app).await;

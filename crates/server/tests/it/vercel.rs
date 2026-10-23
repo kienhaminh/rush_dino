@@ -44,7 +44,7 @@ async fn create(client: &reqwest::Client, base: &str, payload: Value) -> reqwest
 }
 
 fn profile(auth: &str, base_url: String) -> Value {
-    json!({"name": "Vercel", "provider_kind": "vercel", "auth_method": auth, "default_model": "anthropic/claude-sonnet-5", "base_url": base_url, "api_key": KEY})
+    json!({"name": "Vercel", "provider_kind": "vercel", "auth_method": auth, "base_url": base_url, "api_key": KEY})
 }
 
 async fn listed(client: &reqwest::Client, url: &str) -> (String, Vec<Value>) {
@@ -118,6 +118,7 @@ async fn gateway_profile_lists_language_models_and_chats_through_completions() {
     assert_eq!(live[0]["is_free"], false);
     assert_eq!(live[1]["is_free"], true);
 
+    support::pick_chat_model(&client, &base, id, "alibaba/qwen-free").await;
     let reply: Value = client
         .post(format!("{base}/api/chat"))
         .json(&json!({"profile_id": id, "model": "alibaba/qwen-free", "message": "Reply with the model name"}))
@@ -145,7 +146,7 @@ async fn gateway_profile_lists_language_models_and_chats_through_completions() {
 
     let bad_auth = client
         .put(format!("{base}/api/profiles/{id}"))
-        .json(&json!({"name": "Vercel", "auth_method": "oauth", "default_model": "anthropic/claude-sonnet-5", "base_url": format!("{upstream}/v1")}))
+        .json(&json!({"name": "Vercel", "auth_method": "oauth", "base_url": format!("{upstream}/v1")}))
         .send()
         .await
         .unwrap();

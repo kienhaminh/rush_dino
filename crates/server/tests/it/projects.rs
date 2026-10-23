@@ -16,10 +16,9 @@ async fn create_test_app(home: &Path) -> axum::Router {
         name: "Offline Ollama".to_owned(),
         provider_kind: Provider::Ollama,
         auth_method: AuthMethod::None,
-        default_model: "llama3.2".to_owned(),
         base_url: Some("http://127.0.0.1:11434".to_owned()),
     };
-    support::create_test_app(home, vec![profile]).await
+    support::create_test_app(home, vec![profile], "llama3.2").await
 }
 
 async fn send_json(

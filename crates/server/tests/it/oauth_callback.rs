@@ -42,7 +42,6 @@ fn oauth_profile(id: &str, provider_kind: Provider) -> ProviderProfile {
         name: id.to_owned(),
         provider_kind,
         auth_method: AuthMethod::OAuth,
-        default_model: "fixture-model".to_owned(),
         base_url: None,
     }
 }

@@ -154,16 +154,19 @@ export function ChatComposer({
     saveComposerDraft(draft, selectedSkills);
   }, [draft, selectedSkills]);
   const savedChoice = config.data?.chat_model_choice;
-  const choice = modelChoice ?? {
-    profileId: savedChoice?.profile_id ?? "",
-    model: savedChoice?.model ?? null,
-  };
-  const chosenProfile = profiles.data?.find((p) => p.id === choice.profileId);
-  const activeProfile = chosenProfile ?? profiles.data?.[0];
-  const model = chosenProfile ? choice.model : null;
-  const modelOverride = model?.trim() ?? "";
-  const activeModelName =
-    model === null ? activeProfile?.default_model || "" : modelOverride;
+  const choice =
+    modelChoice ??
+    (savedChoice
+      ? { profileId: savedChoice.profile_id, model: savedChoice.model }
+      : null);
+  // A profile has no model of its own: chat runs only on a chosen model.
+  const activeProfile = profiles.data?.find((p) => p.id === choice?.profileId);
+  const activeModelName = (activeProfile && choice?.model.trim()) || "";
+  const [browsedProfileId, setBrowsedProfileId] = useState<string | null>(null);
+  const browsedProfile =
+    profiles.data?.find((p) => p.id === browsedProfileId) ??
+    activeProfile ??
+    profiles.data?.[0];
   // In auto, sending no model lets Jev pick; the picked model is its fallback.
   const autoModel = config.data?.agent?.effective_model_selection === "auto";
   const busy = submit.isPending || !!activeRun;
@@ -214,16 +217,19 @@ export function ChatComposer({
     }
   }
   const models = useQuery({
-    queryKey: settingsKeys.models(activeProfile?.id ?? ""),
-    queryFn: ({ signal }) => settingsApi.models(activeProfile!.id, signal),
-    enabled: modelPickerOpen && !!activeProfile,
+    queryKey: settingsKeys.models(browsedProfile?.id ?? ""),
+    queryFn: ({ signal }) => settingsApi.models(browsedProfile!.id, signal),
+    enabled: modelPickerOpen && !!browsedProfile,
     staleTime: 60_000,
   });
+  const browsingChosen = !!activeProfile && browsedProfile === activeProfile;
   const modelOptions = [...(models.data ?? [])];
-  for (const id of [activeProfile?.default_model, activeModelName]) {
-    if (id && !modelOptions.some((option) => option.id === id))
-      modelOptions.push({ id, name: id });
-  }
+  if (
+    browsingChosen &&
+    activeModelName &&
+    !modelOptions.some((option) => option.id === activeModelName)
+  )
+    modelOptions.push({ id: activeModelName, name: activeModelName });
   const selectModelChoice = (next: ChatModelChoice) => {
     setModelChoice(next);
     saveModelChoice.mutate(
@@ -233,6 +239,7 @@ export function ChatComposer({
   };
   const changeModelPickerOpen = (open: boolean) => {
     setModelPickerOpen(open);
+    if (open) setBrowsedProfileId(null);
     if (open && !saveModelChoice.isPending) saveModelChoice.reset();
   };
   const manageProviders = () => {
@@ -400,7 +407,9 @@ export function ChatComposer({
                   aria-label={
                     activeModelName
                       ? `Model: ${activeModelName}`
-                      : "Choose a model or connect a provider"
+                      : profiles.data?.length
+                        ? "Choose a model"
+                        : "Connect a provider"
                   }
                 />
               }
@@ -412,7 +421,9 @@ export function ChatComposer({
                   : activeModelName) ||
                   (profiles.isPending || config.isPending
                     ? "Loading model…"
-                    : "Connect a provider")}
+                    : profiles.data?.length
+                      ? "Choose a model"
+                      : "Connect a provider")}
               </span>
               <QuietIcon name="chevD" data-icon="inline-end" />
             </PopoverTrigger>
@@ -438,12 +449,14 @@ export function ChatComposer({
                     Retry
                   </Button>
                 </div>
-              ) : activeProfile ? (
+              ) : browsedProfile ? (
                 <ModelPicker
+                  key={browsedProfile.id}
                   profiles={profiles.data ?? []}
-                  activeProfile={activeProfile}
+                  activeProfile={browsedProfile}
+                  onBrowse={setBrowsedProfileId}
                   models={modelOptions}
-                  model={model === null ? null : activeModelName}
+                  model={browsingChosen ? activeModelName : null}
                   loading={models.isFetching}
                   error={models.isError ? models.error : undefined}
                   onRetry={() => void models.refetch()}

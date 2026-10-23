@@ -98,7 +98,7 @@ pub struct PersistTeammateInput {
     /// update, the existing one is kept. An agent that has one can never be given another.
     pub temperament: Option<String>,
     /// The capability tier to use: fast, balanced or deep. Omitted, the existing tier is kept, and
-    /// a new agent inherits the profile's default model.
+    /// a new agent inherits the chat model.
     pub model_tier: Option<String>,
     /// Create only: fail instead of overwriting an agent with the same id.
     pub create: bool,

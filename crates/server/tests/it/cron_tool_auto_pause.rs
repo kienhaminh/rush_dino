@@ -130,9 +130,12 @@ async fn a_killed_cron_run_is_blocked_before_conversation_provider_or_model_rout
         name: "cron-guard".into(),
         provider_kind: rushdino_common::config::Provider::OpenAI,
         auth_method: rushdino_common::config::AuthMethod::ApiKey,
-        default_model: "gpt-6-astra".into(),
         base_url: Some(format!("{}/v1", provider.base)),
     }];
+    config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
+        profile_id: "cron-guard".into(),
+        model: "gpt-6-astra".into(),
+    });
     config.security.hmac_auth_enabled = true;
     config.knowledge_graph.enabled = false;
     config.port = std::net::TcpListener::bind("127.0.0.1:0")

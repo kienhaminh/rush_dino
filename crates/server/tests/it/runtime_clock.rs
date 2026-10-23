@@ -262,11 +262,6 @@ async fn run_provider(provider: Provider, id: &str) -> Value {
         name: format!("Clock {id}"),
         provider_kind: provider.clone(),
         auth_method: AuthMethod::ApiKey,
-        default_model: if provider == Provider::Anthropic {
-            "claude-3-7-sonnet".to_owned()
-        } else {
-            "gpt-4o".to_owned()
-        },
         base_url: Some(if provider == Provider::OpenAI {
             format!("{mock}/v1")
         } else {
@@ -284,6 +279,12 @@ async fn run_provider(provider: Provider, id: &str) -> Value {
     let mut config =
         AppConfig::load_from_path(&home.path().join("config.toml")).unwrap_or_default();
     config.profiles = vec![profile];
+    let model = if provider == Provider::Anthropic {
+        "claude-3-7-sonnet"
+    } else {
+        "gpt-4o"
+    };
+    config.chat_model_choice = Some(support::chat_on(&profile_id, model));
     let (app, state) = support::build_test_app_with_state(home.path(), config, credentials).await;
     let base = serve(app).await;
 

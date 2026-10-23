@@ -44,7 +44,7 @@ pub struct AgentModel {
     pub reason: String,
 }
 
-/// The caller is the profile's default model: an agent's model never ranks above it.
+/// The caller is the chat model: an agent's model never ranks above it.
 pub fn resolve_agent_model(template: &AgentTemplate, provider: &Provider) -> AgentModel {
     let ceiling = provider.model();
     if let Some(pinned) = template.model.as_deref().filter(|m| !m.trim().is_empty()) {
@@ -85,7 +85,7 @@ pub fn resolve_agent_model(template: &AgentTemplate, provider: &Provider) -> Age
     AgentModel {
         model: provider.model().to_owned(),
         source: "default",
-        reason: "no tier or pinned model, so the profile's default model".to_owned(),
+        reason: "no tier or pinned model, so the chat model".to_owned(),
     }
 }
 

@@ -246,10 +246,9 @@ async fn typesafe_credential_is_persisted_and_redacted() {
         name: "Offline Ollama".to_owned(),
         provider_kind: Provider::Ollama,
         auth_method: AuthMethod::None,
-        default_model: "llama3.2".to_owned(),
         base_url: Some("http://127.0.0.1:11434".to_owned()),
     };
-    let app = support::create_test_app(home.path(), vec![profile]).await;
+    let app = support::create_test_app(home.path(), vec![profile], "llama3.2").await;
 
     let response = app
         .clone()
@@ -324,11 +323,11 @@ async fn selected_memory_reaches_openai_compatible_provider_system_prompt() {
         name: "Offline Ollama".to_owned(),
         provider_kind: Provider::Ollama,
         auth_method: AuthMethod::None,
-        default_model: "llama3.2".to_owned(),
         base_url: Some(provider_url),
     };
     let config = AppConfig {
         profiles: vec![profile],
+        chat_model_choice: Some(support::chat_on("offline-ollama", "llama3.2")),
         ..AppConfig::default()
     };
     let credentials = CredentialsConfig {

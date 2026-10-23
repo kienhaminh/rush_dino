@@ -83,4 +83,4 @@ fn an_assigned_temperament_never_changes_and_bad_lines_are_rejected() {
 
 // Ways a model tier can go wrong: an unknown tier is stored; an update that names none drops it;
 // a refused change still writes; a new agent gets a tier nobody chose, which would silently move it
-// off the profile's default model.
+// off the chat model.

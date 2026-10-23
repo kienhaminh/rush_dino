@@ -80,7 +80,6 @@ fn profile(mock: &str) -> ProviderProfile {
         name: "trace-mock".to_owned(),
         provider_kind: Provider::Ollama,
         auth_method: AuthMethod::None,
-        default_model: "gpt-5.4".to_owned(),
         base_url: Some(mock.to_owned()),
     }
 }
@@ -93,7 +92,12 @@ async fn post_chat(base: &str, message: &str) -> Value {
         .send()
         .await
         .expect("post chat");
-    assert!(response.status().is_success(), "chat status");
+    let status = response.status();
+    assert!(
+        status.is_success(),
+        "chat status {status}: {}",
+        response.text().await.unwrap_or_default()
+    );
     response.json().await.expect("chat json")
 }
 
@@ -142,7 +146,7 @@ async fn chat_turn_records_parent_child_tree_with_tokens_and_cost() {
             .with_state(Arc::new(Mutex::new(0usize))),
     )
     .await;
-    let app = support::create_test_app(home.path(), vec![profile(&mock)]).await;
+    let app = support::create_test_app(home.path(), vec![profile(&mock)], "gpt-5.4").await;
     let base = serve(app).await;
 
     let chat = post_chat(&base, "please greet me").await;
@@ -252,6 +256,7 @@ async fn credential_values_never_appear_in_excerpts() {
     rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("home");
     let mut config = AppConfig::load_from_path(&home.path().join("config.toml")).expect("config");
     config.profiles = vec![profile(&mock)];
+    config.chat_model_choice = Some(support::chat_on("trace-mock", "gpt-5.4"));
     let app = support::build_test_app(
         home.path(),
         config,
@@ -296,6 +301,7 @@ async fn saturated_span_buffer_never_fails_the_turn() {
     rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("home");
     let mut config = AppConfig::load_from_path(&home.path().join("config.toml")).expect("config");
     config.profiles = vec![profile(&mock)];
+    config.chat_model_choice = Some(support::chat_on("trace-mock", "gpt-5.4"));
     config.tracing.channel_capacity = 1;
     let app = support::build_test_app(home.path(), config, CredentialsConfig::default()).await;
     let base = serve(app).await;

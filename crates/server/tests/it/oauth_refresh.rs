@@ -59,13 +59,12 @@ async fn token(State(seen): State<Seen>, body: Bytes) -> (StatusCode, Json<Value
     )
 }
 
-fn oauth_profile(id: &str, kind: Provider, model: &str) -> ProviderProfile {
+fn oauth_profile(id: &str, kind: Provider) -> ProviderProfile {
     ProviderProfile {
         id: id.into(),
         name: id.into(),
         provider_kind: kind,
         auth_method: AuthMethod::OAuth,
-        default_model: model.into(),
         base_url: None,
     }
 }
@@ -84,6 +83,14 @@ async fn start(
     profiles: Vec<(ProviderProfile, ProfileSecrets)>,
     token_base: &str,
 ) -> ServerProcess {
+    // Main chat runs the first profile's model.
+    let picked = profiles.first().map(|(profile, _)| {
+        let model = match profile.provider_kind {
+            Provider::Anthropic => "claude-sonnet-5",
+            _ => "gpt-5.3-codex",
+        };
+        crate::support::chat_on(&profile.id, model)
+    });
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("home");
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
     let port = std::net::TcpListener::bind("127.0.0.1:0")
@@ -95,6 +102,7 @@ async fn start(
     config.port = port;
     config.security.hmac_auth_enabled = true;
     config.knowledge_graph.enabled = false;
+    config.chat_model_choice = picked;
     let mut credentials = CredentialsConfig {
         api_secret: Some(SECRET.into()),
         ..Default::default()
@@ -147,11 +155,11 @@ async fn refused_refresh_asks_to_sign_in_again_and_a_good_one_is_stored() {
         revoked_home.path(),
         vec![
             (
-                oauth_profile("openai-oauth", Provider::OpenAI, "gpt-5.3-codex"),
+                oauth_profile("openai-oauth", Provider::OpenAI),
                 expired("revoked-openai"),
             ),
             (
-                oauth_profile("anthropic-oauth", Provider::Anthropic, "claude-sonnet-5"),
+                oauth_profile("anthropic-oauth", Provider::Anthropic),
                 expired("revoked-anthropic"),
             ),
         ],
@@ -203,7 +211,7 @@ async fn refused_refresh_asks_to_sign_in_again_and_a_good_one_is_stored() {
     let good = start(
         good_home.path(),
         vec![(
-            oauth_profile("anthropic-oauth", Provider::Anthropic, "claude-sonnet-5"),
+            oauth_profile("anthropic-oauth", Provider::Anthropic),
             expired("good-anthropic"),
         )],
         &tokens.base,

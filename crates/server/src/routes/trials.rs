@@ -13,9 +13,9 @@ use rushdino_agent::{
     AgentEngine, TrialRun,
 };
 use rushdino_common::{AppConfig, AppError, CredentialsConfig, RefusalKind, Result};
-use rushdino_providers::{types::ProviderConfig, Provider};
+use rushdino_providers::Provider;
 
-use crate::{provider_runtime::resolve_profile_provider, state::AppState};
+use crate::{provider_runtime::resolve_profile_model, state::AppState};
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -237,23 +237,14 @@ pub(super) async fn model_provider(
     model: &str,
 ) -> Result<Arc<Provider>> {
     let mut credentials = CredentialsConfig::load_from_path(&state.credentials_path)?;
-    let resolved = resolve_profile_provider(
+    let resolved = resolve_profile_model(
         config,
         &mut credentials,
         &state.credentials_path,
         profile_id,
+        model,
     )
     .await?;
-    let mut provider_config = resolved.provider_config;
-    match &mut provider_config {
-        ProviderConfig::Ollama { model: slot, .. }
-        | ProviderConfig::OpenAI { model: slot, .. }
-        | ProviderConfig::OpenRouter { model: slot, .. }
-        | ProviderConfig::Anthropic { model: slot, .. }
-        | ProviderConfig::OpenCode { model: slot, .. }
-        | ProviderConfig::Vercel { model: slot, .. } => {
-            *slot = model.to_owned();
-        }
-    }
+    let provider_config = resolved.provider_config;
     Ok(Arc::new(Provider::from_config(&provider_config)?))
 }

@@ -63,7 +63,6 @@ fn profile(base_url: &str) -> ProviderProfile {
         name: "tool-discovery-mock".to_owned(),
         provider_kind: Provider::Ollama,
         auth_method: AuthMethod::None,
-        default_model: "tool-discovery-model".to_owned(),
         base_url: Some(base_url.to_owned()),
     }
 }
@@ -132,7 +131,8 @@ async fn http_and_websocket_turns_load_deferred_schemas_then_reset() {
     )
     .await;
     let home = tempfile::tempdir().expect("temp home");
-    let app = support::create_test_app(home.path(), vec![profile(&mock)]).await;
+    let app =
+        support::create_test_app(home.path(), vec![profile(&mock)], "tool-discovery-model").await;
     let base = serve(app).await;
 
     let http = reqwest::Client::new()

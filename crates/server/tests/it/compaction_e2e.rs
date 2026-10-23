@@ -126,7 +126,6 @@ async fn create_live_app(home: &Path, provider: &LiveProvider) -> (axum::Router,
                 name: "Test OpenAI".to_owned(),
                 provider_kind: Provider::OpenAI,
                 auth_method: AuthMethod::ApiKey,
-                default_model: "gpt-4o-mini".to_owned(),
                 base_url: None,
             }
         }
@@ -144,7 +143,6 @@ async fn create_live_app(home: &Path, provider: &LiveProvider) -> (axum::Router,
                 name: "Test Anthropic".to_owned(),
                 provider_kind: Provider::Anthropic,
                 auth_method: AuthMethod::ApiKey,
-                default_model: "claude-haiku-4-5-20251001".to_owned(),
                 base_url: None,
             }
         }

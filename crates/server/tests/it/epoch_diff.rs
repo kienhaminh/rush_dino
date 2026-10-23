@@ -61,9 +61,12 @@ async fn start(home: &Path) -> Signed {
         name: "mock".to_owned(),
         provider_kind: Provider::OpenAI,
         auth_method: AuthMethod::ApiKey,
-        default_model: "gpt-4.1-mini".to_owned(),
         base_url: Some(format!("{mock}/v1")),
     }];
+    config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
+        profile_id: "mock".to_owned(),
+        model: "gpt-4.1-mini".to_owned(),
+    });
     let mut credentials = CredentialsConfig::default();
     credentials.profiles.insert(
         "mock".to_owned(),

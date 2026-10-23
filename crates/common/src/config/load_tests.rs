@@ -21,3 +21,64 @@ fn legacy_disabled_workflow_capabilities_keep_their_settings() {
         ["workflow-orchestration", "planning-notes"]
     );
 }
+
+const PROFILE: &str = "[[profiles]]\nid = \"router\"\nname = \"Router\"\nprovider_kind = \"openrouter\"\nauth_method = \"apikey\"\ndefault_model = \"openrouter/auto\"\n";
+
+fn load(toml: &str) -> AppConfig {
+    let home = tempfile::tempdir().expect("home");
+    let path = home.path().join("config.toml");
+    fs::write(&path, toml).expect("write config");
+    AppConfig::load_from_path(&path).expect("load config")
+}
+
+fn choice(config: &AppConfig) -> Option<(&str, &str)> {
+    config
+        .chat_model_choice
+        .as_ref()
+        .map(|choice| (choice.profile_id.as_str(), choice.model.as_str()))
+}
+
+#[test]
+fn a_chat_choice_that_followed_the_profile_default_keeps_that_model() {
+    let config = load(&format!(
+        "{PROFILE}\n[chat_model_choice]\nprofile_id = \"router\"\n"
+    ));
+    assert_eq!(choice(&config), Some(("router", "openrouter/auto")));
+}
+
+#[test]
+fn a_chat_choice_with_its_own_model_keeps_it() {
+    let config = load(&format!(
+        "{PROFILE}\n[chat_model_choice]\nprofile_id = \"router\"\nmodel = \"x/y:free\"\n"
+    ));
+    assert_eq!(choice(&config), Some(("router", "x/y:free")));
+}
+
+#[test]
+fn a_chat_choice_with_no_model_to_follow_is_dropped() {
+    let config = load("[chat_model_choice]\nprofile_id = \"gone\"\n");
+    assert_eq!(choice(&config), None);
+}
+
+#[test]
+fn a_config_that_never_chose_keeps_chatting_with_the_first_profile_default() {
+    let config = load(PROFILE);
+    assert_eq!(choice(&config), Some(("router", "openrouter/auto")));
+}
+
+#[test]
+fn a_saved_config_has_no_profile_default_model() {
+    let home = tempfile::tempdir().expect("home");
+    let path = home.path().join("config.toml");
+    fs::write(&path, PROFILE).expect("write config");
+    AppConfig::load_from_path(&path)
+        .expect("load config")
+        .save_to_path(&path)
+        .expect("save config");
+    let saved = fs::read_to_string(&path).expect("read config");
+    assert!(!saved.contains("default_model"), "{saved}");
+    assert_eq!(
+        choice(&AppConfig::load_from_path(&path).expect("reload")),
+        Some(("router", "openrouter/auto"))
+    );
+}

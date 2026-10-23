@@ -34,7 +34,7 @@ pub struct AgentConfig {
     pub max_context_tokens: usize,
     pub tool_timeout_secs: u64,
     pub system_prompt: String,
-    /// Optional model override. When set, overrides the provider's default model for this agent's requests.
+    /// Optional model override. When set, overrides the chat model choice for this agent's requests.
     pub model_override: Option<String>,
     pub thinking_level: ThinkingLevel,
     /// Max characters per bootstrap file injected into the system prompt.

@@ -324,9 +324,12 @@ async fn write_process_config(home: &Path, port: u16, api_base: &str) {
         name: "Telegram Pairing E2E Provider".to_owned(),
         provider_kind: Provider::OpenAI,
         auth_method: AuthMethod::ApiKey,
-        default_model: "fixture-model".to_owned(),
         base_url: Some(format!("{api_base}/v1")),
     }];
+    config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
+        profile_id: "telegram-pairing-e2e-provider".to_owned(),
+        model: "fixture-model".to_owned(),
+    });
     config.security.hmac_auth_enabled = true;
     let mut value = serde_json::to_value(config).expect("serialize config");
     value["telegram"] = json!({

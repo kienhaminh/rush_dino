@@ -1,4 +1,3 @@
-import { QuietIcon } from "@/components/QuietIcon";
 import {
   Command,
   CommandEmpty,
@@ -8,16 +7,28 @@ import {
   CommandList,
   CommandSeparator,
 } from "@/components/ui/command";
+import { useState } from "react";
+import { QuietIcon } from "@/components/QuietIcon";
 import { Spinner } from "@/components/ui/spinner";
 import { ErrorNotice } from "../../components/AsyncContent";
 import type { AvailableModel, ProviderProfile } from "../settings/api";
 
-export type ChatModelChoice = { profileId: string; model: string | null };
+export type ChatModelChoice = { profileId: string; model: string };
 
-/** The composer's model menu: profiles, then the active profile's models. */
+/** Whether a profile runs model ids its catalog cannot list, so one can be typed. */
+const takesTypedModels = (profile: ProviderProfile) =>
+  profile.provider_kind === "ollama" ||
+  (["openai", "anthropic"].includes(profile.provider_kind) &&
+    !!profile.base_url);
+
+/**
+ * The composer's model menu: profiles, then the shown profile's models. A
+ * profile has no model of its own, so only picking a model saves a choice.
+ */
 export function ModelPicker({
   profiles,
   activeProfile,
+  onBrowse,
   models,
   model,
   loading,
@@ -28,9 +39,12 @@ export function ModelPicker({
   onManage,
 }: {
   profiles: ProviderProfile[];
+  /** The profile whose models the menu shows. */
   activeProfile: ProviderProfile;
+  /** Shows another profile's models without choosing one yet. */
+  onBrowse: (profileId: string) => void;
   models: AvailableModel[];
-  /** The picked model, or null while the profile default is used. */
+  /** The chat's model when it is on the shown profile. */
   model: string | null;
   loading: boolean;
   error?: unknown;
@@ -39,14 +53,28 @@ export function ModelPicker({
   onSelect: (choice: ChatModelChoice) => void;
   onManage: () => void;
 }) {
-  const pick = (profileId: string, next: string | null) =>
-    onSelect({ profileId, model: next });
+  const [search, setSearch] = useState("");
+  const pick = (next: string) =>
+    onSelect({ profileId: activeProfile.id, model: next });
+  const typed = search.trim();
+  const offerTyped =
+    takesTypedModels(activeProfile) &&
+    !!typed &&
+    !models.some((option) => option.id === typed);
   return (
     <Command
       className="model-picker rounded-none! bg-transparent p-0"
-      defaultValue={model === null ? "profile default" : `model ${model}`}
+      defaultValue={model === null ? undefined : `model ${model}`}
     >
-      <CommandInput placeholder="Search models…" />
+      <CommandInput
+        placeholder={
+          takesTypedModels(activeProfile)
+            ? "Search or type a model ID…"
+            : "Search models…"
+        }
+        value={search}
+        onValueChange={setSearch}
+      />
       <CommandList>
         <CommandEmpty>No matching model.</CommandEmpty>
         {profiles.length > 1 && (
@@ -59,9 +87,7 @@ export function ModelPicker({
                   keywords={[profile.name]}
                   data-checked={profile.id === activeProfile.id}
                   disabled={disabled}
-                  onSelect={() => {
-                    if (profile.id !== activeProfile.id) pick(profile.id, null);
-                  }}
+                  onSelect={() => onBrowse(profile.id)}
                 >
                   <span className="truncate">{profile.name}</span>
                 </CommandItem>
@@ -73,26 +99,24 @@ export function ModelPicker({
         <CommandGroup
           heading={profiles.length > 1 ? "Model" : activeProfile.name}
         >
-          <CommandItem
-            value="profile default"
-            keywords={[activeProfile.default_model]}
-            data-checked={model === null}
-            disabled={disabled || !activeProfile.default_model}
-            onSelect={() => pick(activeProfile.id, null)}
-          >
-            <span>Profile default</span>
-            <span className="model-picker-hint truncate">
-              {activeProfile.default_model || "not set"}
-            </span>
-          </CommandItem>
+          {offerTyped && (
+            <CommandItem
+              value={`typed ${typed}`}
+              keywords={[typed]}
+              disabled={disabled}
+              onSelect={() => pick(typed)}
+            >
+              <span className="truncate">Use “{typed}”</span>
+            </CommandItem>
+          )}
           {models.map((option) => (
             <CommandItem
               key={option.id}
               value={`model ${option.id}`}
               keywords={[option.name || option.id]}
-              data-checked={model !== null && option.id === model}
+              data-checked={option.id === model}
               disabled={disabled}
-              onSelect={() => pick(activeProfile.id, option.id)}
+              onSelect={() => pick(option.id)}
             >
               <span className="truncate" title={option.id}>
                 {option.name || option.id}

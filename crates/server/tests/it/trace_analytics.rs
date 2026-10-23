@@ -206,9 +206,12 @@ async fn start(home: &Path, mock: Mock, configure: impl FnOnce(&mut AppConfig)) 
         name: "analytics-mock".to_owned(),
         provider_kind: Provider::Ollama,
         auth_method: AuthMethod::None,
-        default_model: "gpt-5.4".to_owned(),
         base_url: Some(mock_base),
     }];
+    config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
+        profile_id: "analytics-mock".to_owned(),
+        model: "gpt-5.4".to_owned(),
+    });
     configure(&mut config);
     let app = support::build_test_app(home, config, CredentialsConfig::default()).await;
     serve(app).await

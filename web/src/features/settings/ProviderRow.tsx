@@ -156,10 +156,7 @@ export function ProviderRow({
             {nameSuffix}
           </div>
           <p className="settings-provider-detail">
-            <span className="sr-only">Default model: </span>
-            {profile.default_model}
-            {catalog.data && ` · ${catalog.data.length} models`}
-            {" · "}
+            {catalog.data && `${catalog.data.length} models · `}
             <span
               className="settings-provider-status"
               data-state={state}

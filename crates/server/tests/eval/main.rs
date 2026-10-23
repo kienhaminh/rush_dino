@@ -14,7 +14,8 @@
 //! `RUSHDINO_EVAL_HOME` holds the `config.toml` and `credentials.toml` to copy
 //! into disposable homes; the source home is never written. The chat profile
 //! is `RUSHDINO_EVAL_PROFILE` (id or name), else the "OpenAI Codex" profile,
-//! else the home's chat choice. The judge uses the "Claude API Key" profile
+//! else the home's chat choice; it runs `RUSHDINO_EVAL_MODEL`, else the model
+//! the home chose for it in chat. The judge uses the "Claude API Key" profile
 //! (`RUSHDINO_EVAL_JUDGE_PROFILE`, model `RUSHDINO_EVAL_JUDGE_MODEL`). An OAuth
 //! profile's copies get its access token but never its refresh token: only
 //! the source home's server refreshes it, and each trial starts with the

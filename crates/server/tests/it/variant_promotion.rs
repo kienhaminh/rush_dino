@@ -166,7 +166,8 @@ async fn variant_promotion_through_risk_tiers() {
     rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("init home");
     let config_path = home.path().join("config.toml");
     let mut config = AppConfig::load_from_path(&config_path).expect("default config");
-    config.profiles = vec![profile("mock-a", MODEL, &base)];
+    config.profiles = vec![profile("mock-a", &base)];
+    config.chat_model_choice = Some(support::chat_on("mock-a", MODEL));
     config.knowledge_graph.enabled = false;
     let mut credentials = CredentialsConfig::default();
     credentials.profiles.insert("mock-a".to_owned(), secret());

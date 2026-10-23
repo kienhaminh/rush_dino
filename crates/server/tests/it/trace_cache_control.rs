@@ -89,9 +89,12 @@ async fn start(home: &Path) -> Signed {
         name: "cache-mock".to_owned(),
         provider_kind: Provider::OpenAI,
         auth_method: AuthMethod::ApiKey,
-        default_model: MODEL.to_owned(),
         base_url: Some(format!("{mock}/v1")),
     }];
+    config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
+        profile_id: "cache-mock".to_owned(),
+        model: MODEL.to_owned(),
+    });
     config.security.hmac_auth_enabled = true;
     config.limits = LimitsConfig::default();
     let mut credentials = CredentialsConfig {

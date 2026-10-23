@@ -49,6 +49,19 @@ pub async fn patch_config(
         ));
     }
     let changes_chat_choice = patch.get("chat_model_choice").is_some();
+    // A profile has no model of its own, so a chat choice always names one.
+    if let Some(choice) = patch
+        .get("chat_model_choice")
+        .filter(|choice| !choice.is_null())
+    {
+        // A blank model would read back as no choice at all, clearing it.
+        if choice["model"]
+            .as_str()
+            .is_none_or(|model| model.trim().is_empty())
+        {
+            return Err(AppError::Validation("Choose a chat model".into()));
+        }
+    }
     let chooses_auto = patch["agent"]["model_selection"] == "auto";
     // Load the current config from disk, then merge the patch on top.
     let current = AppConfig::load_from_path(&state.config_path)?;
@@ -69,13 +82,11 @@ pub async fn patch_config(
             {
                 return Err(AppError::Validation("Chat profile no longer exists".into()));
             }
-            if let Some(model) = choice.model.as_mut() {
-                *model = model.trim().to_owned();
-                if model.is_empty() || model.len() > 512 {
-                    return Err(AppError::Validation(
-                        "Chat model must contain 1 to 512 bytes".into(),
-                    ));
-                }
+            choice.model = choice.model.trim().to_owned();
+            if choice.model.is_empty() || choice.model.len() > 512 {
+                return Err(AppError::Validation(
+                    "Chat model must contain 1 to 512 bytes".into(),
+                ));
             }
         }
     }
@@ -93,7 +104,10 @@ pub async fn patch_config(
         .safety
         .auto_pause
         .set_threshold(updated.limits.consecutive_failures_before_pause);
-    if execution_runtime_reload_required_from_config(&current, &updated) {
+    // With no model chosen nothing could start the engine, so a first choice starts it.
+    if execution_runtime_reload_required_from_config(&current, &updated)
+        || (changes_chat_choice && state.engine_opt().is_none())
+    {
         crate::refresh_engine_provider(&state).await?;
     } else if changes_chat_choice {
         state.runtime.update_config(Arc::new(updated.clone()));
