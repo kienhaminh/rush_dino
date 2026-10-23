@@ -9,7 +9,8 @@ const { createRoot } = await import("react-dom/client");
 const { QueryClient, QueryClientProvider } =
   await import("@tanstack/react-query");
 const { MemoryRouter } = await import("react-router-dom");
-const { ActiveTurn, AgentTurn } = await import("./TurnView");
+const { ActiveTurn, AgentTurn, UserTurn } = await import("./TurnView");
+const { shortRunError } = await import("./runError");
 type Span = import("./MessageTrace").Span;
 type Trace = import("./MessageTrace").Trace;
 
@@ -131,4 +132,46 @@ test("what Dino said before a tool call reads among the steps, before that call"
   expect(host.querySelector(".agent-answer")?.textContent).not.toContain(
     "Let me count",
   );
+});
+
+test("a run error keeps only the provider's message", () => {
+  const raw =
+    'provider error (rate_limited): HTTP 429 Too Many Requests: {"error":{"message":"Rate limit exceeded. Retry after 4s.","type":"rate_limit_exceeded"}}';
+  expect(shortRunError(raw)).toBe("Rate limit exceeded. Retry after 4s.");
+  expect(shortRunError("HTTP 502: <html>")).toBe("HTTP 502: <html>");
+  expect(shortRunError("provider error: [1,2]")).toBe("provider error");
+  expect(shortRunError("timed out")).toBe("timed out");
+});
+
+const outgoing = {
+  id: "outgoing",
+  role: "user",
+  content: "hello",
+  created_at: new Date(start).toISOString(),
+};
+
+test("a message being sent shows at once, marked Sending", async () => {
+  const host = await render(<UserTurn message={outgoing} sending />);
+  expect(host.querySelector('[aria-label="You: hello"]')).not.toBeNull();
+  expect(host.querySelector('[role="status"]')?.textContent).toBe("Sending…");
+  expect(host.querySelector("[data-pinned]")).not.toBeNull();
+});
+
+test("a message that was not sent offers Retry", async () => {
+  let retried = 0;
+  const host = await render(
+    <UserTurn
+      message={outgoing}
+      error='HTTP 429: {"error":{"message":"Slow down."}}'
+      onRetry={() => retried++}
+    />,
+  );
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe(
+    "Not sent · Slow down.",
+  );
+  const retry = [...host.querySelectorAll("button")].find(
+    (button) => button.textContent === "Retry",
+  );
+  await act(async () => retry?.click());
+  expect(retried).toBe(1);
 });

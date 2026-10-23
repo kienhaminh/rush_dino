@@ -60,9 +60,14 @@ impl Tool for SpecTool {
 
     async fn execute(&self, args: Value) -> Result<String> {
         let Some(ProjectScope::Project(project)) = project_scope::current() else {
-            return Err(AppError::Validation(
-                "spec requires a scoped Project run".into(),
-            ));
+            // Main cannot fix this by changing arguments; it has to dispatch.
+            return Err(AppError::Refused {
+                kind: rushdino_common::RefusalKind::Invalid,
+                code: "project_run_only",
+                message: "spec requires a scoped Project run; from Main, use project action \
+                          dispatch with the Project's id"
+                    .into(),
+            });
         };
         let result = match text(&args, "action")? {
             "list" => json!({"specs": self.specs.list(&project).await?}),

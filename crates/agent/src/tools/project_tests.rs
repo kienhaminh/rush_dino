@@ -23,3 +23,27 @@ async fn listed_projects_carry_their_folders_for_remove_folder() {
     assert_eq!(listed[0]["folders"][0]["id"], "f1");
     assert_eq!(listed[0]["folders"][0]["path"], "/tmp/demo");
 }
+
+#[tokio::test]
+async fn a_created_project_can_be_renamed() {
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
+    rushdino_common::db::run_migrations(&pool).await.unwrap();
+
+    let created = create_project(&pool, "eval-sandbox", "").await.unwrap();
+    let id = created["projectId"].as_str().unwrap();
+    assert!(id.starts_with("proj_"), "{created}");
+    let renamed = update_project(&pool, id, Some("eval-sandbox-2"), None)
+        .await
+        .unwrap();
+
+    assert_eq!(renamed["name"], "eval-sandbox-2");
+    let listed = project_summaries(&pool, Some("eval-sandbox-2")).await.unwrap();
+    assert_eq!(listed[0]["id"], id);
+    assert!(update_project(&pool, "proj_missing", Some("x"), None)
+        .await
+        .is_err());
+}

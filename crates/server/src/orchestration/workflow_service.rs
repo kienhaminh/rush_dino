@@ -3,7 +3,7 @@ use super::{
     OrchestrationService,
 };
 use rushdino_agent::WorkflowToolContext;
-use rushdino_common::{AppError, Result};
+use rushdino_common::{AppError, RefusalKind, Result};
 use serde_json::{json, Value};
 use sqlx::Row;
 use std::sync::{Arc, Weak};
@@ -457,9 +457,14 @@ impl OrchestrationService {
                         ));
                     }
                 } else if !local {
-                    return Err(AppError::Validation(
-                        "only unbound desktop Main may select a Workflow Project".into(),
-                    ));
+                    // Not an argument the model can fix: only Main may do this.
+                    return Err(AppError::Refused {
+                        kind: RefusalKind::Invalid,
+                        code: "main_only",
+                        message: "only unbound desktop Main may select a Workflow Project; \
+                                  ask the user to create this Workflow from Main"
+                            .into(),
+                    });
                 }
                 Some(requested.to_owned())
             } else {

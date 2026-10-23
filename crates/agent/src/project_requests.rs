@@ -212,9 +212,7 @@ impl ProjectRequests {
             .get_owned_conversation("local", origin)
             .await
             .map_err(|error| match error {
-                AppError::NotFound(_) => AppError::Validation(
-                    "Project requests require Main or a matching background conversation".into(),
-                ),
+                AppError::NotFound(_) => main_only(),
                 error => error,
             })?;
         let is_main = origin == DESKTOP_CONVERSATION_ID
@@ -224,9 +222,7 @@ impl ProjectRequests {
             && conversation.project_id.as_deref() == Some(project)
             && session == origin;
         if !is_main && !is_background {
-            return Err(AppError::Validation(
-                "Project requests require Main or a matching background conversation".into(),
-            ));
+            return Err(main_only());
         }
         let overrides = self
             .inherit_parent_model_choice(root_run, overrides)
@@ -776,4 +772,16 @@ fn validate_nonempty_request(project: &str, task: &str) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+/// A Project request from anywhere but Main or its own background run; the
+/// model cannot fix this by changing arguments, so it is a refusal.
+fn main_only() -> AppError {
+    AppError::Refused {
+        kind: rushdino_common::RefusalKind::Invalid,
+        code: "main_only",
+        message: "Project requests require Main or a matching background conversation; \
+                  ask the user to send this from Main"
+            .into(),
+    }
 }

@@ -817,14 +817,35 @@ impl GraphDispatcher {
     }
 }
 
+/// Why a script failed, from its command error: the child's reason, or the
+/// command's own `code: message` when it never ran (such as an unavailable
+/// sandbox), so the node error names the cause instead of pointing at an audit.
+fn script_failure_cause(error: &Value) -> Option<String> {
+    match error {
+        Value::String(error) => error
+            .strip_prefix("script or a required child did not succeed: ")
+            .map(str::to_owned),
+        Value::Object(error) => {
+            let message = error.get("message").and_then(Value::as_str)?;
+            let reason = error
+                .get("details")
+                .and_then(|details| details.get("reason"))
+                .and_then(Value::as_str);
+            let code = error.get("code").and_then(Value::as_str).unwrap_or("failed");
+            Some(match reason {
+                Some(reason) => format!("{code}: {message} ({reason})"),
+                None => format!("{code}: {message}"),
+            })
+        }
+        _ => None,
+    }
+}
+
 fn script_outcome(outcome: &Value) -> Result<()> {
     match outcome["status"].as_str() {
         Some("succeeded") => Ok(()),
         Some("failed" | "cancelled") => {
-            let cause = outcome["error"].as_str().and_then(|error| {
-                error.strip_prefix("script or a required child did not succeed: ")
-            });
-            Err(AppError::Validation(match cause {
+            Err(AppError::Validation(match script_failure_cause(&outcome["error"]) {
                 Some(cause) => format!("Script or a required child failed: {cause}"),
                 None => "Script or a required child failed. Inspect the execution audit.".into(),
             }))
@@ -853,3 +874,7 @@ fn effectful(launch: &GraphLaunch) -> bool {
         WorkflowGraphCapability::AgentSession | WorkflowGraphCapability::Script
     ) || environment_function(launch)
 }
+
+#[cfg(test)]
+#[path = "workflow_dispatch_tests.rs"]
+mod tests;

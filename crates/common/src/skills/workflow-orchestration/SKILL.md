@@ -1,16 +1,16 @@
 ---
 name: workflow-orchestration
-description: Author PM-managed fixed or adaptive script Workflows and create durable Tasks with node and whole-workflow validators.
+description: Author fixed or adaptive script Workflows and create durable Tasks with node and whole-workflow validators. Use when a request needs a durable multi-step Task or Workflow, or when inspecting, revising, recovering or deleting one.
 metadata:
   category: system
   tags: workflow, orchestration, planning
-allowed-tools: task workflow project read conversation_history
+allowed-tools: task workflow project read conversation_history library_search spec
 ---
 
 # Task processing and Workflow orchestration
 
 A Task owns the user's request, Project, completion criteria and durable progress.
-A Workflow is a PM-managed script process. Choose `fixed` for an approved,
+A Workflow is a script process Main runs for a Project. Choose `fixed` for an approved,
 reusable graph or `adaptive` for discovery that extends batches in the same phase.
 Each node runs JavaScript and must pass its validator. The whole Workflow's
 validator must also pass all Workflow and Task criteria before completion.
@@ -19,13 +19,13 @@ validator must also pass all Workflow and Task criteria before completion.
 
 1. Resolve the existing Project with `project` list/search. Preserve the request
    and observable completion criteria.
-2. Inspect `task` action `process_list`. PM can create or revise definitions with
+2. Inspect `task` action `process_list`. Create or revise definitions with
    `process_create`/`process_update`, supplying `definition` and, for updates,
-   `processId`. A definition includes mode, instructions, completionCriteria,
-   enabled, maxNodes, validator and a schemaVersion 4 script graph (required for
+   `processId`. A definition includes expectedVersion, name, purpose, mode,
+   instructions, completionCriteria, enabled, maxNodes, validator and a schemaVersion 4 script graph (required for
    fixed). Changes create a draft version; operator approval is separate.
 3. Create a Task with expectedVersion 0, projectId, title, request, criteria and
-   workflowSelection: `auto` lets PM choose, `pinned` requires preferredProcessId,
+   workflowSelection: `auto` lets Main choose the process, `pinned` requires preferredProcessId,
    and `adaptive` excludes fixed processes. A preferred process pins its approved
    version at start. Start the returned draft with its current version.
 4. Scripts use `input`, `rd.call(command, arguments)`, `rd.emit` and `return` JSON.

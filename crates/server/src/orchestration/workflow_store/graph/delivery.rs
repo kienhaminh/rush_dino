@@ -124,7 +124,14 @@ impl WorkflowStore {
                             }
                             content
                         }
-                        None => GENERIC_FAILURE.to_owned(),
+                        None => match failed_step(&mut tx, &work, &revision, &event_created_at)
+                            .await?
+                        {
+                            Some(step) => format!(
+                                "The workflow did not complete successfully: its step {step} failed. Open the workflow to review what happened."
+                            ),
+                            None => GENERIC_FAILURE.to_owned(),
+                        },
                     };
                     (WorkflowOutcome::Failed, format!("{link}\n\n{body}"), body)
                 }
@@ -275,6 +282,27 @@ async fn failed_verification_report(
         summary: safe_bounded_text(summary, VERIFIER_SUMMARY_LIMIT),
         unmet_criteria,
     }))
+}
+
+/// The step whose failure stopped the Workflow, by node ID; its error stays
+/// in the Workflow audit, since it may carry provider detail.
+async fn failed_step(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    work: &str,
+    revision: &str,
+    event_created_at: &str,
+) -> Result<Option<String>, StoreError> {
+    let node: Option<String> = sqlx::query_scalar(
+        "SELECT node_id FROM workflow_attempts WHERE work_id=? AND revision_id=? AND status='failed' AND node_id<>'__verify' AND completed_at<=? ORDER BY completed_at DESC, ordinal DESC LIMIT 1",
+    )
+    .bind(work)
+    .bind(revision)
+    .bind(event_created_at)
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(node
+        .map(|node| safe_bounded_text(&node, WORKFLOW_LABEL_LIMIT))
+        .filter(|node| !node.is_empty()))
 }
 
 /// What the Workflow produced: the latest successful output of each node no

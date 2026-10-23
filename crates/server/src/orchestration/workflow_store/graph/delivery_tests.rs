@@ -539,6 +539,7 @@ async fn failed_workflows_are_reported_by_dino_without_provider_detail() {
     assert_eq!(request.objective, "So sánh Bun và Node");
     assert_eq!(request.user_text.as_deref(), Some("Làm giúp tôi nhé"));
     assert!(request.draft.contains("did not complete successfully"));
+    assert!(request.draft.contains("its step collect failed"));
     assert!(!request.draft.contains("PRIVATE_"));
     assert!(!request.draft.contains("rushdino://"));
 }

@@ -1655,6 +1655,10 @@ export function UiKitPage() {
         </p>
         <div className="ui-kit-chat">
           <FailureBubble onSendAgain={noop} />
+          <FailureBubble
+            error='provider error (rate_limited): HTTP 429 Too Many Requests: {"error":{"message":"Rate limit exceeded for minimax/minimax-m3.1-flash. Retry after 4s.","type":"rate_limit_exceeded"}}'
+            onSendAgain={noop}
+          />
         </div>
       </KitSection>
 

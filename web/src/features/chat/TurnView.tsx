@@ -4,6 +4,7 @@ import { MessageTraceButton, type Trace } from "./MessageTrace";
 import { ThinkingTrace } from "./ThinkingTrace";
 import type { TurnNote } from "./turnLayout";
 import { useTurnTrace } from "./useTurnTrace";
+import { shortRunError } from "./runError";
 import { CodeBlock } from "./CodeBlock";
 import { MarkdownContent } from "./MarkdownContent";
 import type { Message as ChatMessage } from "./api";
@@ -32,11 +33,20 @@ function formatTime(isoString?: string): string {
 export function UserTurn({
   message,
   onCopyToComposer,
+  sending,
+  error,
+  onRetry,
 }: {
   message: ChatMessage;
   onCopyToComposer?: (content: string) => void;
+  /** Shown before the server has the message. */
+  sending?: boolean;
+  /** Why the message was not sent; it then offers Retry. */
+  error?: string;
+  onRetry?: () => void;
 }) {
   const time = formatTime(message.created_at);
+  const failed = error !== undefined;
 
   return (
     <Message align="end">
@@ -50,8 +60,28 @@ export function UserTurn({
             {message.content}
           </BubbleContent>
         </Bubble>
-        <MessageFooter>
-          {time && <span>{time}</span>}
+        {/* A message still sending, or not sent, keeps its footer in view. */}
+        <MessageFooter data-pinned={sending || failed || undefined}>
+          {sending && <span role="status">Sending…</span>}
+          {failed && (
+            <span
+              role="alert"
+              className="flex min-w-0 items-center gap-1 text-destructive"
+              title={error}
+            >
+              <AlertCircle className="size-3 shrink-0" aria-hidden="true" />
+              <span className="truncate">
+                Not sent · {shortRunError(error)}
+              </span>
+            </span>
+          )}
+          {failed && onRetry && (
+            <Button variant="ghost" size="xs" onClick={onRetry}>
+              <RotateCw data-icon="inline-start" />
+              Retry
+            </Button>
+          )}
+          {!sending && !failed && time && <span>{time}</span>}
           <CopyButton content={message.content} />
           <MessageTraceButton traceId={message.traceId} />
           {onCopyToComposer && (
@@ -405,38 +435,55 @@ export function FailureBubble({
   error?: string;
   onSendAgain?: () => void;
 }) {
+  const [open, setOpen] = useState(false);
+  const reason = error
+    ? shortRunError(error)
+    : "Nothing came back for this message.";
+  const details = !!error && reason !== error;
   return (
     <Message>
       <MessageContent>
-        <Bubble variant="muted">
-          <BubbleContent role="alert" className="flex items-start gap-2.5">
+        <div
+          role="alert"
+          className="flex max-w-full min-w-0 flex-col gap-1 rounded-md border border-border/60 px-2.5 py-1.5 text-[12.5px]"
+        >
+          <div className="flex min-w-0 items-center gap-2">
             <AlertCircle
-              className="mt-px size-[14px] shrink-0 text-destructive"
+              className="size-[13px] shrink-0 text-destructive"
               aria-hidden="true"
             />
-            <div className="flex min-w-0 flex-col gap-[3px]">
-              <p className="font-semibold">The reply stopped</p>
-              <p className="text-[12.5px] text-muted-foreground">
-                {error ||
-                  "Nothing came back for this message, and RushDino will not retry on its own."}
-              </p>
-              {onSendAgain && (
-                <div className="mt-[5px] flex">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={onSendAgain}
-                    aria-label="Send again"
-                    title="Send again (adds a new turn)"
-                  >
-                    <RotateCw data-icon="inline-start" />
-                    Send again
-                  </Button>
-                </div>
-              )}
-            </div>
-          </BubbleContent>
-        </Bubble>
+            <p className="min-w-0 flex-1 truncate" title={reason}>
+              <span className="font-medium">Reply stopped</span>
+              <span className="text-muted-foreground"> · {reason}</span>
+            </p>
+            {details && (
+              <Button
+                variant="ghost"
+                size="xs"
+                aria-expanded={open}
+                onClick={() => setOpen((value) => !value)}
+              >
+                {open ? "Hide" : "Details"}
+              </Button>
+            )}
+            {onSendAgain && (
+              <Button
+                variant="ghost"
+                size="xs"
+                onClick={onSendAgain}
+                title="Send again (adds a new turn)"
+              >
+                <RotateCw data-icon="inline-start" />
+                Send again
+              </Button>
+            )}
+          </div>
+          {open && (
+            <p className="max-h-40 overflow-auto font-mono text-[11px] break-all whitespace-pre-wrap text-muted-foreground">
+              {error}
+            </p>
+          )}
+        </div>
       </MessageContent>
     </Message>
   );

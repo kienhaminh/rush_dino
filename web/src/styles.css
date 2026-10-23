@@ -860,6 +860,7 @@
   font-weight: 400;
   transition: opacity 0.12s;
 }
+.chat-transcript [data-slot="message-footer"][data-pinned],
 .chat-transcript [data-slot="message"]:hover [data-slot="message-footer"],
 .chat-transcript
   [data-slot="message"]:focus-within

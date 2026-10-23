@@ -185,7 +185,7 @@ export function ChatComposer({
   const stopRun = () => {
     if (activeRun && !abort.isPending) abort.mutate(activeRun.id);
   };
-  async function send(text?: string, skillNames?: string[]) {
+  function send(text?: string, skillNames?: string[]) {
     const message = (text ?? draft).trim();
     if (
       !message ||
@@ -200,21 +200,24 @@ export function ChatComposer({
       skillPickerOpen
     )
       return;
-    try {
-      onSend();
-      await submit.mutateAsync({
+    // The message shows in the conversation at once, so the draft clears now;
+    // a send that fails stays there as a failed message with Retry.
+    const skills = skillNames ?? selectedSkills;
+    if (text === undefined) {
+      setDraft("");
+      setSelectedSkills([]);
+    }
+    onSend();
+    submit
+      .mutateAsync({
         message,
-        skillNames: skillNames ?? selectedSkills,
+        skillNames: skills,
         profileId: activeProfile.id,
         model: autoModel ? undefined : activeModelName,
+      })
+      .catch(() => {
+        /* The failed message in the conversation shows the error. */
       });
-      if (text === undefined) {
-        setDraft("");
-        setSelectedSkills([]);
-      }
-    } catch {
-      /* Keep the draft; the mutation error is shown below. */
-    }
   }
   const models = useQuery({
     queryKey: settingsKeys.models(browsedProfile?.id ?? ""),
@@ -264,7 +267,7 @@ export function ChatComposer({
   };
   useImperativeHandle(ref, () => ({
     pickDraft,
-    send: (text, skillNames) => void send(text, skillNames),
+    send: (text, skillNames) => send(text, skillNames),
   }));
   return (
     <div className="chat-composer mx-auto flex w-full shrink-0 flex-col">
@@ -277,7 +280,6 @@ export function ChatComposer({
       )}
       <ErrorNotice
         error={
-          submit.error ??
           abort.error ??
           profiles.error ??
           config.error ??
@@ -375,7 +377,7 @@ export function ChatComposer({
               !e.nativeEvent.isComposing
             ) {
               e.preventDefault();
-              void send();
+              send();
             }
           }}
         />
@@ -504,7 +506,7 @@ export function ChatComposer({
               variant="default"
               size="icon-sm"
               disabled={!canSend}
-              onClick={() => void send()}
+              onClick={() => send()}
               aria-label={submit.isPending ? "Sending message" : "Send message"}
             >
               {submit.isPending ? <Spinner /> : <QuietIcon name="up" />}

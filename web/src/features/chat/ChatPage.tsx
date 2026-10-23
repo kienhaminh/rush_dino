@@ -88,10 +88,15 @@ export function ChatPage() {
   );
   const latest = runs.data?.items[0];
   const busy = submit.isPending || !!activeRun;
-  const onSend = useCallback(
-    () => setSendScrollRequest((request) => request + 1),
-    [],
-  );
+  // The message being sent shows at once, before the server has it, and stays
+  // as a failed message with Retry when the send fails.
+  const outgoing =
+    submit.isPending || submit.isError ? submit.variables : undefined;
+  const [outgoingAt, setOutgoingAt] = useState("");
+  const onSend = useCallback(() => {
+    setOutgoingAt(new Date().toISOString());
+    setSendScrollRequest((request) => request + 1);
+  }, []);
   const pickDraft = useCallback(
     (text: string) => composerRef.current?.pickDraft(text),
     [],
@@ -143,7 +148,7 @@ export function ChatPage() {
             <>
               <div className="chat-scroll-region relative min-h-0 flex-1 overflow-hidden">
                 <div className="chat-header-blur" aria-hidden="true" />
-                {messages.length === 0 ? (
+                {messages.length === 0 && !outgoing ? (
                   <ScrollArea
                     className="size-full"
                     viewportProps={{
@@ -181,6 +186,33 @@ export function ChatPage() {
                             onSendAgain={handleSendAgain}
                             layout={layout}
                           />
+                          {outgoing && (
+                            <MessageScrollerItem messageId="outgoing">
+                              <UserTurn
+                                message={{
+                                  id: "outgoing",
+                                  role: "user",
+                                  content: outgoing.message,
+                                  created_at: outgoingAt,
+                                }}
+                                sending={submit.isPending}
+                                error={
+                                  submit.isError
+                                    ? submit.error.message
+                                    : undefined
+                                }
+                                onRetry={() =>
+                                  composerRef.current?.send(
+                                    outgoing.message,
+                                    outgoing.skillNames ?? [],
+                                  )
+                                }
+                                onCopyToComposer={
+                                  submit.isError ? pickDraft : undefined
+                                }
+                              />
+                            </MessageScrollerItem>
+                          )}
                           {activeRun && (
                             <MessageScrollerItem messageId="working">
                               <ActiveTurn
