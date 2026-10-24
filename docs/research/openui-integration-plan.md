@@ -352,7 +352,7 @@ Lang parity; phạm vi đó cần nghiên cứu riêng. Ngày công không phả
 | 4 — Nghiệm thu, 4–6 ngày | E2E, malformed/hang/crash tests, benchmark, feature flag, docs và rollback drill | Đạt gate trên cả hai nền tảng; build dev/release đều chứa assets offline |
 
 MVP chỉ kết thúc sau giai đoạn 4. Trước khi sửa UI cập nhật
-`docs/design/mock.html` với cùng luồng trên web/native, gồm loading, ready, parse
+[RushDino Mock](https://claude.ai/artifact/F5Nvbv3AnkCTgNvWC4iAB5) với cùng luồng trên web/native, gồm loading, ready, parse
 error, unsupported version, form pending/submitted/cancelled và renderer crash.
 Sau khi thực thi thay đổi mới rebuild/restart dịch vụ bị ảnh hưởng và kiểm tra
 health theo repository instructions; bản nghiên cứu này không đổi dịch vụ.

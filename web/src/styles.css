@@ -4,8 +4,7 @@
 
 @custom-variant dark (&:is(.dark *));
 :root {
-  /* Neutrals use tokens.json nativeSemantic (as the mock does); the rest
-     is semantic. chrome = sidebar, canvas = background, surface = card. */
+  /* DESIGN.md §2.2 app layers. chrome = sidebar, canvas = background, surface = card. */
   --accent: #e6eaff;
   --accent-foreground: #3a3b99;
   --background: #fcfcfc;
@@ -54,7 +53,7 @@
   --icon: #7e8085;
 }
 @theme inline {
-  /* BRAND.md 5.3: a live state pulses opacity 1 → 0.45 over 3 s. */
+  /* DESIGN.md 5.3: a live state pulses opacity 1 → 0.45 over 3 s. */
   --animate-live: live 3s ease-in-out infinite;
   --font-heading: var(--font-sans);
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
@@ -93,7 +92,7 @@
   --color-card: var(--card);
   --color-foreground: var(--foreground);
   --color-background: var(--background);
-  /* BRAND.md §5 radius (docs/brand/tokens.json). Tailwind names sit one step
+  /* DESIGN.md §5.1 radius. Tailwind names sit one step
      below the brand names: rounded-sm = xs 4 (tags), rounded-md = sm 6 (rows,
      chips), rounded-lg = md 8 (cards, inputs, buttons), rounded-xl = lg 12
      (sheets, popovers, dialogs, composer). Larger names cap at lg. */
@@ -1635,7 +1634,7 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-/* Motion (BRAND.md 5.3): spans slide in as they start, bars ease to their
+/* Motion (DESIGN.md 5.3): spans slide in as they start, bars ease to their
    new extent, running spans pulse, and the root cause pops in when found. */
 .trace-span-row {
   transition:

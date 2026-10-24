@@ -7,7 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import { AgentAvatar, LottieAvatar } from "../agents/AgentAvatar";
-import mascotAnimation from "../../../../docs/brand/mascot/pocket-rex.lottie.json";
+import mascotAnimation from "../../../../assets/mascot/head.lottie.json";
 import { Button } from "@/components/ui/button";
 import { QuietIcon } from "@/components/QuietIcon";
 import type { SequenceRow } from "./teamActivity";

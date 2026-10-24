@@ -1,7 +1,7 @@
 import { useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { LottieAvatar } from "../agents/AgentAvatar";
-import mascotAnimation from "../../../../docs/brand/mascot/pocket-rex.lottie.json";
+import mascotAnimation from "../../../../assets/mascot/head.lottie.json";
 import { dinoStatus } from "./dinoStatus";
 import { chatApi, chatKeys, type Conversation } from "./api";
 

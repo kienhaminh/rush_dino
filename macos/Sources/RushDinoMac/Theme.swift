@@ -1,8 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// RushDino semantic tokens; values mirror docs/brand/tokens.json
-/// (`semantic` with the `nativeSemantic` overrides).
+/// RushDino semantic tokens (DESIGN.md §2.2).
 enum Theme {
     /// The window frame: title-bar band and sidebar. The content panel floats on it.
     static let chrome = Color(dark: 0x141516, light: 0xF5F5F5)

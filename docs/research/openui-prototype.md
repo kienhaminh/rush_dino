@@ -52,7 +52,7 @@ Web có nút Export metrics để lưu số đo của phiên tương tác thủ 
   thật, không tạo Run, không gọi LLM hay thay đổi Task. Không truyền HMAC vào renderer.
 - Mỗi panel dùng shared ScrollArea; toolbar/footer nằm ngoài vùng cuộn. Có chọn
   0/1/2 panel, đổi theme, remount và text fallback. Mock đã được cập nhật trong
-  [mock.html](../design/mock.html#openui-prototype-reference).
+  [RushDino Mock](https://claude.ai/artifact/F5Nvbv3AnkCTgNvWC4iAB5).
 
 Implementation: [shared renderer](../../web/src/features/intelligent-ui/prototype/panel.tsx),
 [registry](../../web/src/features/intelligent-ui/prototype/library.tsx),

@@ -305,8 +305,8 @@ Environment nên bấm hai lần trả lại kết quả cũ:
 Task detail có thẻ **Prototype**: trạng thái, URL (mở trong trình duyệt/app),
 commit đang chạy, log từng service, ảnh validator, nút Start/Stop/Restart,
 "Mở trong terminal/IDE", và hành động bàn giao "Tạo PR / Merge / Bỏ". Khi triển
-khai UI phải cập nhật [mock.html](mock.html). Đã triển khai ở đợt 4 (trừ ảnh validator và "Mở trong
-terminal/IDE"); [mock.html](mock.html) có thẻ và hộp thoại bàn giao.
+khai UI phải cập nhật [RushDino Mock](https://claude.ai/artifact/F5Nvbv3AnkCTgNvWC4iAB5). Đã triển khai ở đợt 4 (trừ ảnh validator và "Mở trong
+terminal/IDE"); [RushDino Mock](https://claude.ai/artifact/F5Nvbv3AnkCTgNvWC4iAB5) có thẻ và hộp thoại bàn giao.
 
 ## Schema dự kiến (planned)
 

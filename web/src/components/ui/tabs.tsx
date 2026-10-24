@@ -25,7 +25,7 @@ const tabsListVariants = cva(
   {
     variants: {
       variant: {
-        // BRAND.md §5: tabs are text buttons; the active one sits on the
+        // DESIGN.md §5: tabs are text buttons; the active one sits on the
         // selection tint.
         default: "bg-transparent",
         line: "gap-1 bg-transparent",

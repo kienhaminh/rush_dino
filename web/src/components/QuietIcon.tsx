@@ -1,6 +1,6 @@
 import type { SVGProps } from "react";
 
-// The shared 16px icon vocabulary from docs/design/mock.html.
+// The shared 16px icon vocabulary from the RushDino Mock design (Claude Design).
 const icons = {
   workflows: (
     <g>

@@ -419,7 +419,7 @@
   }
 }
 
-/* Motion (BRAND.md 5.3): 120 ms ease-out for hover and selection, 200 ms
+/* Motion (DESIGN.md 5.3): 120 ms ease-out for hover and selection, 200 ms
    for nodes entering, a 3 s opacity pulse for live state. */
 .workflow-node {
   transition:
