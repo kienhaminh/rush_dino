@@ -1,6 +1,5 @@
 import { useId, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { QuietIcon } from "@/components/QuietIcon";
 import { Button } from "@/components/ui/button";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/textarea";
@@ -116,33 +115,26 @@ export function IdentitySettings() {
         error={identity.error}
         retry={identity.refetch}
       >
-        <div className="settings-identity-grid">
-          {identityFiles.map((item) => {
-            const file = files.find((entry) => entry.name === item.file);
-            const available = !!file;
-            return (
+        {identityFiles.map((item) => {
+          const file = files.find((entry) => entry.name === item.file);
+          return (
+            <div key={item.file} className="settings-row settings-identity-row">
+              <p className="settings-row-name">{item.label}</p>
               <Button
-                key={item.file}
                 type="button"
-                variant="outline"
-                className="h-11 min-w-0 justify-between gap-2 bg-muted px-3 text-xs"
+                variant="ghost"
+                size="sm"
                 aria-label={`Edit ${item.label}`}
-                title={`Edit ${item.label}`}
-                disabled={!available}
+                disabled={!file}
                 onClick={() => {
-                  if (available && file) setEditing(file);
+                  if (file) setEditing(file);
                 }}
               >
-                <span>{item.label}</span>
-                <QuietIcon
-                  name="pen"
-                  size={14}
-                  className="size-3.5 text-muted-foreground"
-                />
+                Edit
               </Button>
-            );
-          })}
-        </div>
+            </div>
+          );
+        })}
       </AsyncContent>
       {editing ? (
         <IdentityEditor file={editing} onClose={() => setEditing(null)} />
