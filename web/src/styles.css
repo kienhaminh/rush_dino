@@ -1792,6 +1792,32 @@
   display: flex;
   padding: 12px;
 }
+/* With the panel open, the conversation still spans the row so its scrollbar
+   sits on the window edge; the panel floats left of it and the transcript,
+   composer and scroll button centre in the remaining width. */
+.chat-workspace:has(> .runtime-status) {
+  --runtime-reserve: calc(304px + 10px);
+}
+.chat-workspace:has(> .runtime-status) > .runtime-status {
+  position: absolute;
+  z-index: 5;
+  top: 0;
+  right: 10px;
+  bottom: 0;
+}
+.chat-workspace:has(> .runtime-status) .chat-header-blur {
+  right: var(--runtime-reserve);
+}
+.chat-workspace:has(> .runtime-status) .chat-transcript,
+.chat-workspace:has(> .runtime-status) .chat-composer {
+  --chat-side: max(0px, calc((100% - var(--runtime-reserve) - 816px) / 2));
+  width: auto;
+  margin-left: var(--chat-side);
+  margin-right: calc(var(--chat-side) + var(--runtime-reserve));
+}
+.chat-workspace:has(> .runtime-status) [data-slot="message-scroller-button"] {
+  inset-inline-start: calc((100% - var(--runtime-reserve)) / 2);
+}
 .runtime-status-sheet {
   width: min(300px, calc(100vw - 16px));
   max-width: 100%;
