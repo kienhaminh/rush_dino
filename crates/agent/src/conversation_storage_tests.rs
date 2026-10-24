@@ -107,3 +107,44 @@ fn unsupported_openui_sidecars_keep_legacy_fallback_readable() {
         ));
     }
 }
+
+#[test]
+fn inline_ui_round_trips_beside_an_openui_panel() {
+    let mut expected = rich_with_panel();
+    let compiled = RichContent::from_markdown("<Metric label=\"Seats\" value={8} />");
+    let ui = compiled.blocks[0].clone();
+    assert!(matches!(ui, RichContentBlock::Ui { .. }));
+    expected.blocks.push(ui);
+    expected.fallback_text.push_str("\n\nSeats: 8");
+
+    let (payload, encoding) =
+        encode_rich_content(&expected.fallback_text, Some(&expected)).unwrap();
+    assert_eq!(encoding, "json");
+    let payload = payload.unwrap();
+    let stored: Value = serde_json::from_str(&payload).unwrap();
+    assert_eq!(stored["openuiPanels"][0]["blockIndex"], 1);
+    assert_eq!(stored["uiBlocks"][0]["blockIndex"], 2);
+    assert_eq!(stored["blocks"][2]["type"], "formatted_text");
+    assert_eq!(stored["blocks"][2]["text"], "Seats: 8");
+
+    let old_binary_view: RichContent = serde_json::from_value(stored.clone()).unwrap();
+    assert_eq!(old_binary_view.blocks.len(), 3);
+    let decoded = decode_rich_content(&expected.fallback_text, Some(&payload), "json")
+        .unwrap()
+        .unwrap();
+    assert_eq!(decoded, expected);
+
+    let mut future = stored;
+    future["uiBlocks"][0]["ui"]["version"] = json!(99);
+    let decoded = decode_rich_content(
+        &expected.fallback_text,
+        Some(&serde_json::to_string(&future).unwrap()),
+        "json",
+    )
+    .unwrap()
+    .unwrap();
+    assert!(matches!(
+        &decoded.blocks[2],
+        RichContentBlock::FormattedText { text, .. } if text == "Seats: 8"
+    ));
+}

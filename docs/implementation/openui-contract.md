@@ -64,6 +64,30 @@ Host validates sender, generation, monotonic eventId, payload shape/size.
 Native entry is `window.receivePanel(mount)`; web uses parent postMessage.
 `ready` means mounted DOM; it does not imply a physical paint.
 
+## Inline UI blocks (ADR 0038)
+
+A reply without a `message` tool call may write catalog components inline in
+its Markdown. `RichContent::from_markdown` compiles them into
+`{type:"ui", ui:UiBlock}` blocks between the Markdown blocks. `UiBlock` is
+`{version:1, nodes:UiNode[], fallbackText:string}`; a node is
+`{kind:"element", component, props?, children?}` or `{kind:"text", parts}`,
+and every prop or text part is a `UiExpr` tagged by `op` (`lit`, `array`,
+`object`, `name`, `member`, `index`, `unary`, `binary`, `cond`, `call`). The
+catalog lives in `crates/common/src/inline_ui/catalog.rs`; the model's guide in
+`docs/implementation/inline-ui-prompt.txt`, which the system prompt loads when
+the `message` tool is present.
+
+Storage writes the block as plain text (its fallback, or "Interactive view"
+when that is empty) and a `uiBlocks` sidecar of `{blockIndex, ui}`, beside
+`openuiPanels`. Both sidecars index the same `blocks` array. An unsupported
+version or mismatched fallback keeps the text.
+
+The web renders `ui` blocks in the page with `web/src/features/inline-ui`.
+`State` and `Let` share one scope per message, evaluated in document order;
+inputs change `State` locally and are not saved. `SendButton` submits its
+message through the chat like the composer and is disabled while a run is
+active.
+
 ## Backend APIs
 
 Base path: `/api/conversations/:conversationId/messages/:messageId/panels/:panelId`.

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, Check, Copy, RotateCw } from "lucide-react";
 import { MessageTraceButton, type Trace } from "./MessageTrace";
 import { ThinkingTrace } from "./ThinkingTrace";
@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { PanelHost } from "../intelligent-ui/PanelHost";
 import { panelExplanation } from "../intelligent-ui/types";
+import { InlineUi, InlineUiMessage } from "../inline-ui/InlineUi";
 
 function formatTime(isoString?: string): string {
   if (!isoString) return "";
@@ -120,6 +121,13 @@ export function AgentTurn({
 }) {
   const time = formatTime(message.created_at);
   const workflowNotice = readableWorkflowNotice(message);
+  const uiBlocks = useMemo(
+    () =>
+      (message.rich_content?.blocks ?? []).flatMap((block) =>
+        block.type === "ui" ? [block.ui] : [],
+      ),
+    [message.rich_content],
+  );
 
   return (
     <Message>
@@ -140,62 +148,66 @@ export function AgentTurn({
           {workflowNotice ? (
             <MarkdownContent content={workflowNotice} />
           ) : message.rich_content?.blocks?.length ? (
-            message.rich_content.blocks.map((block, index) => {
-              if (block.type === "formatted_text")
-                return block.format === "markdown" ? (
-                  <MarkdownContent key={index} content={block.text} />
-                ) : (
-                  <p key={index} className="whitespace-pre-wrap">
-                    {block.text}
-                  </p>
-                );
-              if (block.type === "code_block")
-                return (
-                  <CodeBlock
-                    key={index}
-                    code={block.code}
-                    language={block.language ?? undefined}
-                  />
-                );
-              if (block.type === "link_list" || block.type === "link_buttons")
-                return (
-                  <MarkdownContent
-                    key={index}
-                    content={block.items
-                      .map(
-                        (item) =>
-                          `[${item.label.replaceAll("[", "").replaceAll("]", "")}](${item.url})`,
-                      )
-                      .join("\n\n")}
-                  />
-                );
-              if (block.type === "image")
-                return (
-                  <p key={index}>
-                    {block.alt ?? "Image"}: {block.url}
-                  </p>
-                );
-              if (block.type === "openui") {
-                const blocks = message.rich_content?.blocks ?? [];
-                const explanation = blocks.some(
-                  (candidate) => candidate.type === "formatted_text",
-                )
-                  ? ""
-                  : panelExplanation(
-                      message.rich_content?.fallbackText || message.content,
-                      block.panel,
-                    );
-                return (
-                  <Fragment key={index}>
-                    {explanation && (
-                      <p className="whitespace-pre-wrap">{explanation}</p>
-                    )}
-                    <PanelHost panel={block.panel} messageId={message.id} />
-                  </Fragment>
-                );
-              }
-              return null;
-            })
+            <InlineUiMessage blocks={uiBlocks}>
+              {message.rich_content.blocks.map((block, index) => {
+                if (block.type === "ui")
+                  return <InlineUi key={index} block={block.ui} />;
+                if (block.type === "formatted_text")
+                  return block.format === "markdown" ? (
+                    <MarkdownContent key={index} content={block.text} />
+                  ) : (
+                    <p key={index} className="whitespace-pre-wrap">
+                      {block.text}
+                    </p>
+                  );
+                if (block.type === "code_block")
+                  return (
+                    <CodeBlock
+                      key={index}
+                      code={block.code}
+                      language={block.language ?? undefined}
+                    />
+                  );
+                if (block.type === "link_list" || block.type === "link_buttons")
+                  return (
+                    <MarkdownContent
+                      key={index}
+                      content={block.items
+                        .map(
+                          (item) =>
+                            `[${item.label.replaceAll("[", "").replaceAll("]", "")}](${item.url})`,
+                        )
+                        .join("\n\n")}
+                    />
+                  );
+                if (block.type === "image")
+                  return (
+                    <p key={index}>
+                      {block.alt ?? "Image"}: {block.url}
+                    </p>
+                  );
+                if (block.type === "openui") {
+                  const blocks = message.rich_content?.blocks ?? [];
+                  const explanation = blocks.some(
+                    (candidate) => candidate.type === "formatted_text",
+                  )
+                    ? ""
+                    : panelExplanation(
+                        message.rich_content?.fallbackText || message.content,
+                        block.panel,
+                      );
+                  return (
+                    <Fragment key={index}>
+                      {explanation && (
+                        <p className="whitespace-pre-wrap">{explanation}</p>
+                      )}
+                      <PanelHost panel={block.panel} messageId={message.id} />
+                    </Fragment>
+                  );
+                }
+                return null;
+              })}
+            </InlineUiMessage>
           ) : (
             <MarkdownContent content={message.content} />
           )}

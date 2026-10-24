@@ -12,6 +12,14 @@ Gaps we shipped with on purpose. Each entry says what is missing, why it matters
 - The first integration covers bounded Project/Task/Workflow snapshots, saved display controls and backend-admitted navigation. It does not yet establish real-model layout reliability across providers. Templates narrow what the model chooses but do not prove it chooses well; collect representative successful and rejected generations, including how often models pick a template, before expanding the grammar. See the [contract](implementation/openui-contract.md).
 - VoiceOver, physical copy/full focus traversal, statistically meaningful cold-start/paint timings, and private memory footprint remain release gates; raw RSS and DOM-commit smoke timings do not establish those properties. The smokes check that a long transcript holds a bounded number of renderers (web: 50 real messages; native: 25 inline panels) and that a remounted panel restores its saved controls, but not scroll smoothness or memory while panels mount and unmount.
 
+## Inline UI (ADR 0038)
+
+- **Input values reset on reload.** A reader's slider or choice lives in the page; reopening the conversation starts from each `State`'s declared value. Persist edited state per message the way panel controls are saved when users need it.
+- **macOS shows the fallback text.** The native app maps the `ui` block to its plain-text fallback. Add a native renderer for the catalog when the macOS app resumes.
+- **No streaming compile.** Replies compile once when recorded. The web shows a reply only when it lands, so this is invisible today; a streaming client must hide component lines until then, or compile partial replies.
+- **Inline components carry no entity data or actions.** A reply that needs live Projects, Tasks or Workflows still goes through the `message` tool's OpenUI panel. Bind server snapshots into inline components to retire the separate panel path.
+- **Real-model use is unmeasured.** The eval `conversation::builds_an_inline_calculator` checks one pricing prompt; collect how often models choose components, and how often the compiler repairs them, before widening the catalog.
+
 ## Shell safety (ADR 0017, 0018)
 
 - **The Jev risk bars rest on a small sample.** `JEV_RISK` (0.5) and `JEV_RISK_FLAGGED` (0.3) in `crates/agent/src/danger.rs` were measured with the real Jev on 33 commands: everyday ones scored 0.11 or less, dangerous ones 0.95 or more, and ten borderline ones spread from 0.05 to 0.96. Re-run `TYPESAFE_API_KEY=... cargo test -p rushdino-agent --test it jev_calibration::` when the question, the bars or Jev's model change, read `target/tmp/jev_calibration.json`, and add cases from real traffic (scores are logged at `info` with the redacted command).

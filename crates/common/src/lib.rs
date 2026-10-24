@@ -6,6 +6,7 @@ pub mod db;
 pub mod digest;
 pub mod error;
 pub mod init;
+pub mod inline_ui;
 pub mod jev;
 pub mod models;
 pub mod orchestration;

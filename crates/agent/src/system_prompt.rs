@@ -160,6 +160,12 @@ pub(crate) fn needs_safety_upgrade(layers: &PromptLayers) -> bool {
         && !layers.l1_static.contains(DESTRUCTIVE_DATA_CONFIRMATION)
 }
 
+/// Inline components the reply compiler accepts (ADR 0038).
+const INLINE_UI_GUIDE: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../docs/implementation/inline-ui-prompt.txt"
+));
+
 pub(crate) const MAIN_RESPONSE_SYNTHESIS: &str = "## Main response synthesis\nMain owns the user-facing answer. Treat delegate results, inbox replies and Workflow outputs as internal evidence, not text to forward. Read the relevant teammates' answers, reconcile overlaps and disagreements, and write one concise synthesis in the user's language that answers their original request. State the conclusion, supporting evidence, uncertainties or blockers, and the next decision or action when needed. Do not concatenate reports, quote entire teammate replies, or expose internal task logs. Attribute a finding when it helps assess evidence; do not narrate every agent's work. Keep complete reports in their task sessions, traces and inbox history, and offer an artifact or focused detail when useful. Include a full report or verbatim material only when the user explicitly requests it. Pending work and unsupported claims are not completed results.";
 
 pub(crate) fn needs_main_response_upgrade(layers: &PromptLayers) -> bool {
@@ -274,6 +280,10 @@ pub fn build_prompt_layers(params: SystemPromptParams) -> PromptLayers {
         l1_lines.push("## Built-in workflow guidance (already loaded)".to_owned());
         l1_lines.push("The workflow-orchestration skill below is already loaded. You do not need a file-read tool call to use it.".to_owned());
         l1_lines.push(rushdino_common::skills::WORKFLOW_ORCHESTRATION_SKILL.to_owned());
+        l1_lines.push(String::new());
+    }
+    if sorted_tools.iter().any(|tool| tool.name == "message") {
+        l1_lines.push(INLINE_UI_GUIDE.trim_end().to_owned());
         l1_lines.push(String::new());
     }
     if sorted_tools.iter().any(|tool| tool.name == "agent_team") {
@@ -397,6 +407,22 @@ mod tests {
         }];
         let prompt = build_system_prompt(params);
         assert!(prompt.contains(RUSHDINO_COMMANDS));
+    }
+
+    #[test]
+    fn message_tool_teaches_every_inline_component() {
+        let mut params = make_params();
+        assert!(!build_system_prompt(params.clone()).contains("## Interactive replies"));
+        params.tool_defs = vec![ToolDefinition {
+            name: "message".into(),
+            description: "Attach formatted blocks".into(),
+            parameters: serde_json::Value::Null,
+        }];
+        let prompt = build_system_prompt(params);
+        assert!(prompt.contains("## Interactive replies"));
+        for name in rushdino_common::inline_ui::component_names() {
+            assert!(prompt.contains(&format!("<{name}")), "{name} is not taught");
+        }
     }
 
     #[test]
