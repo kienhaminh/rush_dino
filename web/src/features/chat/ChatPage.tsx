@@ -34,6 +34,7 @@ import { AsyncContent, ErrorNotice } from "../../components/AsyncContent";
 import { HeaderIconButton } from "../../app/HeaderIconButton";
 import { PageActions } from "@/components/PageActions";
 import { useChat } from "./useChat";
+import { InlineUiSend } from "../inline-ui/send";
 import { EmptyChatState } from "./EmptyChatState";
 import {
   ActiveTurn,
@@ -376,15 +377,23 @@ export function ChatPage() {
                         aria-label="Main conversation"
                       >
                         <MessageScrollerContent className="chat-transcript mx-auto">
-                          <MessageList
-                            messages={messages}
-                            lastUserIndex={lastUserIndex}
-                            busy={busy}
-                            failed={latest?.state === "failed"}
-                            onCopyToComposer={pickDraft}
-                            onSendAgain={handleSendAgain}
-                            layout={layout}
-                          />
+                          <InlineUiSend.Provider
+                            value={
+                              busy || !activeProfile
+                                ? null
+                                : (message) => void handleSend(message, [])
+                            }
+                          >
+                            <MessageList
+                              messages={messages}
+                              lastUserIndex={lastUserIndex}
+                              busy={busy}
+                              failed={latest?.state === "failed"}
+                              onCopyToComposer={pickDraft}
+                              onSendAgain={handleSendAgain}
+                              layout={layout}
+                            />
+                          </InlineUiSend.Provider>
                           {activeRun && (
                             <MessageScrollerItem messageId="working">
                               <ActiveTurn

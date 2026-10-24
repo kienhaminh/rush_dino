@@ -5,10 +5,20 @@ Gaps we shipped with on purpose. Each entry says what is missing, why it matters
 ## Shared interactive panels
 
 - **Panel appearance is sent at mount.** Web and native pass `dark` only in the mount message, so an inline panel that stays mounted while the app or system appearance changes keeps its old palette until it scrolls away and remounts. The bridge has no appearance-only message, and re-sending the mount would start a new generation. Add an appearance-only update to the bridge protocol without resetting saved controls or generation, and verify it in both smokes.
+- **The native panel still draws a box.** Web renders panels without chrome and sizes the frame from the bridge `resize` event; `macos/Sources/RushDinoMac/Views/OpenUIPanel.swift` still draws the header, borders and footer and uses a fixed `rendererHeight`, ignoring `resize`. Match the web when the macOS app resumes.
+- **Select popups can clip in a short web panel.** The frame is exactly as tall as the panel, so a filter or sort popup that has no room above or below its trigger (for example a panel with only a one-row table) is cut at the frame edge. Grow the frame while a popup is open, or report the popup's bounds in `resize`.
 - **Native wheel scrolling over an inline panel is unverified.** The browser smoke shows wheel input over a mounted iframe still scrolls the transcript; the native smoke scrolls programmatically and does not prove that WKWebView passes unconsumed wheel events to the chat scroll view. Check it with real input on a panel whose content fits.
 
-- The first integration covers bounded Project/Task/Workflow snapshots, saved display controls and backend-admitted navigation. It does not yet establish real-model layout reliability across providers; collect representative successful and rejected generations before expanding the component grammar. See the [contract](implementation/openui-contract.md).
+- The first integration covers bounded Project/Task/Workflow snapshots, saved display controls and backend-admitted navigation. It does not yet establish real-model layout reliability across providers. Templates narrow what the model chooses but do not prove it chooses well; collect representative successful and rejected generations, including how often models pick a template, before expanding the grammar. See the [contract](implementation/openui-contract.md).
 - VoiceOver, physical copy/full focus traversal, statistically meaningful cold-start/paint timings, and private memory footprint remain release gates; raw RSS and DOM-commit smoke timings do not establish those properties. The smokes check that a long transcript holds a bounded number of renderers (web: 50 real messages; native: 25 inline panels) and that a remounted panel restores its saved controls, but not scroll smoothness or memory while panels mount and unmount.
+
+## Inline UI (ADR 0038)
+
+- **Input values reset on reload.** A reader's slider or choice lives in the page; reopening the conversation starts from each `State`'s declared value. Persist edited state per message the way panel controls are saved when users need it.
+- **macOS shows the fallback text.** The native app maps the `ui` block to its plain-text fallback. Add a native renderer for the catalog when the macOS app resumes.
+- **No streaming compile.** Replies compile once when recorded. The web shows a reply only when it lands, so this is invisible today; a streaming client must hide component lines until then, or compile partial replies.
+- **Inline components carry no entity data or actions.** A reply that needs live Projects, Tasks or Workflows still goes through the `message` tool's OpenUI panel. Bind server snapshots into inline components to retire the separate panel path.
+- **Real-model use is unmeasured.** The eval `conversation::builds_an_inline_calculator` checks one pricing prompt; collect how often models choose components, and how often the compiler repairs them, before widening the catalog.
 
 ## Shell safety (ADR 0017, 0018)
 

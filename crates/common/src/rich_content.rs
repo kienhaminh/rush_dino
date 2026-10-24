@@ -2,7 +2,11 @@ use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{panel::PanelDocument, AppError, Result};
+use crate::{
+    inline_ui::{self, UiBlock, UiSegment, UI_VERSION},
+    panel::PanelDocument,
+    AppError, Result,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -35,6 +39,10 @@ pub enum RichContentBlock {
     },
     LinkButtons {
         items: Vec<LinkTarget>,
+    },
+    /// Components the model wrote inline in its Markdown reply (ADR 0038).
+    Ui {
+        ui: UiBlock,
     },
 }
 
@@ -87,7 +95,22 @@ impl RichContent {
             return Self::plain_text(markdown);
         }
 
-        let blocks = parse_blocks(&markdown);
+        let blocks = match inline_ui::compile(&markdown) {
+            Some(compiled) => {
+                for diagnostic in &compiled.diagnostics {
+                    tracing::debug!(code = diagnostic.code, message = %diagnostic.message, "inline ui repaired");
+                }
+                compiled
+                    .segments
+                    .into_iter()
+                    .flat_map(|segment| match segment {
+                        UiSegment::Markdown(text) => parse_blocks(text.trim()),
+                        UiSegment::Ui(ui) => vec![RichContentBlock::Ui { ui }],
+                    })
+                    .collect()
+            }
+            None => parse_blocks(&markdown),
+        };
         let fallback_text = render_blocks_as_plain_text(&blocks);
 
         Self {
@@ -134,6 +157,13 @@ impl RichContent {
                     validate_http_url(url)?;
                 }
                 RichContentBlock::Openui { panel } => panel.validate()?,
+                RichContentBlock::Ui { ui } => {
+                    if ui.version != UI_VERSION || ui.nodes.is_empty() {
+                        return Err(AppError::Validation(format!(
+                            "ui block requires version {UI_VERSION} and at least one node"
+                        )));
+                    }
+                }
                 RichContentBlock::LinkButtons { items } => {
                     validate_link_targets(items, true)?;
                     if items.len() > 3 {
@@ -386,6 +416,7 @@ fn render_plain_text_block(block: &RichContentBlock) -> String {
             .map(|text| format!("{text}: {url}"))
             .unwrap_or_else(|| url.clone()),
         RichContentBlock::Openui { panel } => panel.fallback_text.clone(),
+        RichContentBlock::Ui { ui } => ui.display_text().to_owned(),
         RichContentBlock::LinkButtons { items } => items
             .iter()
             .map(|item| format!("{}: {}", item.label, item.url))

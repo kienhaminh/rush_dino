@@ -51,7 +51,7 @@ export type PanelMount = {
 };
 
 export type PanelEventType =
-  "ready" | "stateChanged" | "openEntity" | "fallback";
+  "ready" | "stateChanged" | "openEntity" | "fallback" | "resize";
 
 export type PanelEvent = {
   protocolVersion: 1;

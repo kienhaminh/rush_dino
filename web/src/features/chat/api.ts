@@ -4,6 +4,7 @@ import type {
   PanelState,
   PanelStateResponse,
 } from "../intelligent-ui/types";
+import type { UiBlock } from "../inline-ui/types";
 export type Run = {
   id: string;
   state: string;
@@ -43,6 +44,7 @@ export type Message = {
         }
       | { type: "image"; url: string; alt?: string | null }
       | { type: "openui"; panel: PanelDocument }
+      | { type: "ui"; ui: UiBlock }
     )[];
   } | null;
 };

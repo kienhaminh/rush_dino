@@ -466,6 +466,16 @@ def mounted_frames(page):
     return page.locator(FRAME).count()
 
 
+def choose(frame, label, option):
+    """Pick an option from a panel Select, which is a listbox rather than a native select."""
+    frame.get_by_label(label, exact=True).click()
+    frame.get_by_role("option", name=option, exact=True).click()
+
+
+def chosen(frame, label):
+    return frame.get_by_label(label, exact=True).inner_text().strip()
+
+
 def assert_long_label_row_fits(frame, label, status):
     row = frame.locator("tbody tr").filter(
         has=frame.get_by_role("rowheader", name=label, exact=True)
@@ -480,7 +490,10 @@ def assert_long_label_row_fits(frame, label, status):
     metrics = row.evaluate(
         """row => {
           const wrap = row.closest('.panel-table-wrap');
-          const panelViewport = wrap.closest('[data-slot="scroll-area-viewport"]');
+          // The frame is sized to its content, so its own viewport bounds the panel.
+          const frameBounds = {left: 0, right: window.innerWidth, top: 0,
+            bottom: window.innerHeight, width: window.innerWidth,
+            height: window.innerHeight};
           const cells = [...row.querySelectorAll(':scope > td')];
           const status = cells[0];
           const action = cells[1]?.querySelector('button');
@@ -491,7 +504,8 @@ def assert_long_label_row_fits(frame, label, status):
           };
           return {
             viewportWidth: window.innerWidth,
-            panelViewport: rect(panelViewport),
+            panelViewport: frameBounds,
+            frameOverflow: document.documentElement.scrollHeight - window.innerHeight,
             wrapper: {...rect(wrap), clientWidth: wrap.clientWidth,
               scrollWidth: wrap.scrollWidth},
             row: rect(row),
@@ -513,6 +527,7 @@ def assert_long_label_row_fits(frame, label, status):
         assert bounds["right"] <= metrics["viewportWidth"] + 1, metrics
         assert bounds["top"] >= metrics["panelViewport"]["top"] - 1, metrics
         assert bounds["bottom"] <= metrics["panelViewport"]["bottom"] + 1, metrics
+    assert metrics["frameOverflow"] <= 1, metrics
     assert metrics["buttonLabel"] == f"Open {label}", metrics
     assert metrics["buttonText"] == "Open", metrics
     return metrics
@@ -764,9 +779,9 @@ def main():
             long_status = next(row["status"] for row in rows if row["label"] == long_label)
             desktop_long_row = assert_long_label_row_fits(frame, long_label, long_status)
             page.screenshot(path=str(output / "desktop-long-label-row.png"), full_page=True)
-            frame.get_by_label("Filter Projects by status").select_option("active")
+            choose(frame, "Filter Projects by status", "active")
             expect(frame.locator("tbody tr")).to_have_count(len(seeded))
-            frame.get_by_label("Sort Projects").select_option("status")
+            choose(frame, "Sort Projects", "Status")
             frame.get_by_role("checkbox", name="I reviewed this snapshot", exact=True).check()
             saved = wait_panel_values(
                 page,
@@ -776,9 +791,6 @@ def main():
                 browser_diagnostics,
             )
             assert saved["version"] >= 3, saved
-            frame.locator('[data-slot="scroll-area-viewport"]').evaluate(
-                "element => element.scrollTo(0, 0)"
-            )
             page.screenshot(path=str(output / "desktop-panel.png"), full_page=True)
             report["checks"]["inlineMount"] = {
                 "passed": True,
@@ -811,8 +823,8 @@ def main():
             page.reload(wait_until="domcontentloaded")
             wait_chat(page)
             frame = show_panel(page, 0, output, browser_diagnostics)
-            assert frame.get_by_label("Filter Projects by status").input_value() == "active"
-            assert frame.get_by_label("Sort Projects").input_value() == "status"
+            assert chosen(frame, "Filter Projects by status") == "active"
+            assert chosen(frame, "Sort Projects") == "Status"
             expect(frame.get_by_role("checkbox", name="I reviewed this snapshot", exact=True)).to_be_checked()
 
             stop_process(backend)
@@ -820,8 +832,8 @@ def main():
             page.reload(wait_until="domcontentloaded")
             wait_chat(page)
             frame = show_panel(page, 0, output, browser_diagnostics)
-            assert frame.get_by_label("Filter Projects by status").input_value() == "active"
-            assert frame.get_by_label("Sort Projects").input_value() == "status"
+            assert chosen(frame, "Filter Projects by status") == "active"
+            assert chosen(frame, "Sort Projects") == "Status"
             expect(frame.get_by_role("checkbox", name="I reviewed this snapshot", exact=True)).to_be_checked()
             state_after_restart = read_panel_state(page, meta)
             assert state_after_restart["status"] == 200
@@ -916,8 +928,8 @@ def main():
             assert after_wheel < before_wheel, {"before": before_wheel, "after": after_wheel}
             scroll_transcript(page, "top")
             frame = show_panel(page, 0, output, browser_diagnostics)
-            assert frame.get_by_label("Filter Projects by status").input_value() == "active"
-            assert frame.get_by_label("Sort Projects").input_value() == "status"
+            assert chosen(frame, "Filter Projects by status") == "active"
+            assert chosen(frame, "Sort Projects") == "Status"
             expect(frame.get_by_role("checkbox", name="I reviewed this snapshot", exact=True)).to_be_checked()
             remount = page.evaluate(
                 """() => (window.__openuiTestMessages ?? [])
@@ -979,11 +991,11 @@ def main():
             expect(page2.locator(PANEL)).to_have_count(panel_count, timeout=30_000)
             scroll_transcript(page2, "top")
             frame2 = show_panel(page2, 0, output, page2_diagnostics)
-            assert frame2.get_by_label("Filter Projects by status").input_value() == "active"
-            assert frame2.get_by_label("Sort Projects").input_value() == "status"
+            assert chosen(frame2, "Filter Projects by status") == "active"
+            assert chosen(frame2, "Sort Projects") == "Status"
             expect(frame2.get_by_role("checkbox", name="I reviewed this snapshot", exact=True)).to_be_checked()
 
-            frame.get_by_label("Filter Projects by status").select_option("all")
+            choose(frame, "Filter Projects by status", "All statuses")
             newest = wait_panel_values(
                 page,
                 meta,
@@ -992,7 +1004,15 @@ def main():
                 browser_diagnostics,
             )
             assert newest["version"] > state_after_restart["body"]["version"]
-            frame2.get_by_role("checkbox", name="I reviewed this snapshot", exact=True).uncheck()
+            # click, not uncheck: the 409 reload re-ticks the box, which uncheck reports as failure.
+            # Retry: panels below can still settle their heights and move the box mid-click.
+            reviewed2 = frame2.get_by_role("checkbox", name="I reviewed this snapshot", exact=True)
+            for _ in range(5):
+                reviewed2.scroll_into_view_if_needed()
+                reviewed2.click()
+                if reviewed2.get_attribute("aria-checked") == "false" or page2_conflicts:
+                    break
+                page2.wait_for_timeout(300)
             expect(
                 panel_section(page2, 0).get_by_text(
                     "This panel changed in another window. Loaded its saved state.",
@@ -1000,7 +1020,7 @@ def main():
                 )
             ).to_be_visible(timeout=15_000)
             expect(frame2.get_by_role("checkbox", name="I reviewed this snapshot", exact=True)).to_be_checked()
-            assert frame2.get_by_label("Filter Projects by status").input_value() == "all"
+            assert chosen(frame2, "Filter Projects by status") == "All statuses"
             conflict_state = read_panel_state(page2, meta)
             assert conflict_state["body"]["version"] == newest["version"]
             assert conflict_state["body"]["values"] == {

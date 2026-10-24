@@ -418,3 +418,48 @@ async fn rejects_document_that_exceeds_byte_limit() {
     .await;
     assert!(result.is_err());
 }
+
+#[test]
+fn schema_and_description_steer_toward_templates() {
+    let tool = PresentMessageTool::new();
+    let parameters = tool.parameters().to_string();
+    assert!(
+        parameters.contains(r#"TaskOverview(\"tasks\")"#),
+        "{parameters}"
+    );
+    assert!(parameters.contains("or a template"), "{parameters}");
+    let description = tool.description();
+    for template in [
+        "TaskOverview(dataRef)",
+        "ProjectOverview(dataRef)",
+        "WorkflowStatus(dataRef)",
+        "ReviewList(dataRef)",
+    ] {
+        assert!(description.contains(template), "{template}");
+    }
+    assert!(description.contains("Only when no template fits"));
+}
+
+#[tokio::test]
+async fn template_source_resolves_its_binding() {
+    let (_dir, pool) = setup().await;
+    insert_task(pool.as_ref(), "task-a", "project-a", "Alpha").await;
+    let tool = PresentMessageTool::with_pool(pool.clone());
+    let source = "root = Panel([Text(\"Sprint\"), TaskOverview(\"tasks\")])";
+    let output = execute_in_scope(
+        &tool,
+        panel_args(
+            source,
+            json!([{"name":"tasks","kind":"tasks","projectId":"project-a"}]),
+        ),
+        Some(context("desktop", "main", 0)),
+        Some(ProjectScope::Main),
+    )
+    .await
+    .unwrap();
+
+    let panel = decoded_panel(&output);
+    assert_eq!(panel.source, source);
+    assert_eq!(panel.data_bindings["tasks"].rows[0].id, "task-a");
+    panel.validate().unwrap();
+}
