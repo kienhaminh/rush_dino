@@ -35,6 +35,8 @@ import { AutonomyBanner, WorkspaceControls } from "./WorkspaceControls";
 
 /** The title bar names each page with its sidebar icon, as in the mock. */
 const pageIcon: Record<string, QuietIconName> = {
+  inbox: "list",
+  tasks: "list",
   agents: "agents",
   workflows: "workflows",
   studios: "studio",
@@ -170,7 +172,7 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
         items={[
           {
             to: "/inbox",
-            label: "Agent inbox",
+            label: "Tasks",
             icon: "list",
             active: ["inbox", "tasks", "processes"].includes(page),
           },
@@ -289,7 +291,7 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
                   {nav("/chat", "Dino", <MascotAvatar size={20} />)}
                   {nav(
                     "/inbox",
-                    "Agent inbox",
+                    "Tasks",
                     <QuietIcon name="list" />,
                     ["inbox", "tasks", "processes"].includes(page),
                   )}
@@ -413,13 +415,13 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
           data-settings={isSettings ? "" : undefined}
         >
           <SidebarTrigger aria-label="Toggle sidebar" className="md:hidden" />
-          {page === "inbox" || page === "tasks" || page === "processes" ? (
+          {page === "processes" ? (
             <>
               <Link
-                to={page === "processes" ? "/inbox" : "/agents"}
+                to="/inbox"
                 className="shrink-0 text-sm text-muted-foreground hover:text-foreground"
               >
-                {page === "processes" ? "Agent inbox" : "Agents"}
+                Tasks
               </Link>
               <span className="shrink-0 text-muted-foreground">/</span>
             </>
@@ -438,8 +440,8 @@ function WorkspaceShell({ hasSidebar }: { hasSidebar: boolean }) {
                     {
                       projects: "Projects",
                       workflows: "Workflows",
-                      inbox: "Agent inbox",
-                      tasks: "Agent inbox",
+                      inbox: "Tasks",
+                      tasks: "Tasks",
                       processes: "Phase guides",
                       agents: "Agents",
                       studios: "Studios",

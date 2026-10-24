@@ -199,7 +199,7 @@ export function TaskDetailPage() {
           to="/inbox"
         >
           <ArrowLeft className="size-4" aria-hidden="true" />
-          Agent inbox
+          Tasks
         </Link>
         {detail ? (
           <>

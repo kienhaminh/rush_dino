@@ -270,7 +270,7 @@ export function AgentInboxPage() {
   };
 
   return (
-    <section className="inbox-page" aria-label="Agent inbox">
+    <section className="inbox-page" aria-label="Tasks">
       <div className="aic" data-view={view}>
         <BoardListSwitch value={view} onChange={chooseView} />
         <div className="aic__tools">
@@ -393,7 +393,7 @@ export function AgentInboxPage() {
         ) : (
           <ScrollArea
             className="aic__scroll"
-            viewportProps={{ tabIndex: 0, "aria-label": "Agent inbox tasks" }}
+            viewportProps={{ tabIndex: 0, "aria-label": "Tasks" }}
           >
             <div className="aic__lanes" ref={lanesRef}>
               {laneTasks.map((lane) => (

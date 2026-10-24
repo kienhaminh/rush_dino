@@ -23,7 +23,7 @@ async function render(overrides: Partial<Props> = {}) {
     homeActive: false,
     projectsActive: false,
     items: [
-      { to: "/inbox", label: "Agent inbox", icon: "list", active: true },
+      { to: "/inbox", label: "Tasks", icon: "list", active: true },
       { to: "/agents", label: "Agents", icon: "agents", active: false },
     ],
     settingsActive: false,
@@ -46,7 +46,7 @@ async function render(overrides: Partial<Props> = {}) {
 test("every destination is an icon link named for screen readers", async () => {
   const { byLabel } = await render();
   expect(byLabel("Home")?.getAttribute("href")).toBe("/chat");
-  expect(byLabel("Agent inbox")?.getAttribute("aria-current")).toBe("page");
+  expect(byLabel("Tasks")?.getAttribute("aria-current")).toBe("page");
   expect(byLabel("Agents")?.getAttribute("aria-current")).toBeNull();
   expect(byLabel("Settings")?.getAttribute("href")).toBe("/settings");
 });
