@@ -24,6 +24,21 @@ function document(source) {
   };
 }
 
+function withBindings(source) {
+  const panel = document(source);
+  for (const [name, entityType] of [
+    ["projects", "project"],
+    ["workflows", "workflow"],
+  ])
+    panel.dataBindings[name] = {
+      title: name,
+      entityType,
+      rows: [],
+      counts: [],
+    };
+  return panel;
+}
+
 describe("OpenUI source admission", () => {
   test("admits the bounded component grammar and canonicalizes string literals", () => {
     const result = admitPanel(
@@ -62,4 +77,45 @@ describe("OpenUI source admission", () => {
       expect(() => admitPanel(document(source))).toThrow();
     },
   );
+
+  test.each([
+    ['root = Panel([TaskOverview("tasks")])', "tasks"],
+    ['root = Panel([ProjectOverview("projects")])', "projects"],
+    ['root = Panel([WorkflowStatus("workflows")])', "workflows"],
+    ['root = Panel([ReviewList("projects")])', "projects"],
+  ])("admits a template bound to its entity kind: %s", (source) => {
+    const panel = withBindings(source);
+
+    expect(admitPanel(panel).source).toBe(source);
+  });
+
+  test("canonicalizes a titled template beside free composition", () => {
+    const result = admitPanel(
+      withBindings(
+        "root = Panel([Text('Sprint'), TaskOverview('tasks'), Checklist()])",
+      ),
+    );
+
+    expect(result.source).toBe(
+      'root = Panel([Text("Sprint"), TaskOverview("tasks"), Checklist()])',
+    );
+  });
+
+  test.each([
+    ['root = Panel([TaskOverview("projects")])', "task"],
+    ['root = Panel([ProjectOverview("tasks")])', "project"],
+    ['root = Panel([WorkflowStatus("tasks")])', "workflow"],
+  ])("rejects a template bound to another entity kind: %s", (source, kind) => {
+    expect(() => admitPanel(withBindings(source))).toThrow(
+      `needs a ${kind} binding`,
+    );
+  });
+
+  test.each([
+    "root = Panel([TaskOverview()])",
+    'root = Panel([ReviewList("missing")])',
+    'root = Panel([TaskOverview("tasks", "projects")])',
+  ])("rejects template calls without one known binding: %s", (source) => {
+    expect(() => admitPanel(withBindings(source))).toThrow();
+  });
 });

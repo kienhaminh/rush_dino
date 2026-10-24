@@ -171,7 +171,7 @@ impl Tool for PresentMessageTool {
                                     "source": {
                                         "type": "string",
                                         "maxLength": MAX_PANEL_SOURCE_BYTES,
-                                        "description": "Use one root assignment, for example root = Panel([Text(\"Task overview\"), Metrics(\"tasks\"), DataTable(\"tasks\"), BarChart(\"tasks\"), Checklist()]). Only nested literal component calls and arrays are supported."
+                                        "description": "Use one root assignment. Prefer a titled template, for example root = Panel([Text(\"Task overview\"), TaskOverview(\"tasks\")]); compose Metrics, DataTable, BarChart, and Checklist only when no template fits. Only nested literal component calls and arrays are supported."
                                     },
                                     "bindings": {
                                         "type": "array",
@@ -180,7 +180,7 @@ impl Tool for PresentMessageTool {
                                             "type": "object",
                                             "additionalProperties": false,
                                             "properties": {
-                                                "name": {"type": "string", "maxLength": 32, "description": "ASCII identifier referenced by Metrics, DataTable, or BarChart."},
+                                                "name": {"type": "string", "maxLength": 32, "description": "ASCII identifier referenced by Metrics, DataTable, BarChart, or a template."},
                                                 "kind": {"type": "string", "enum": ["projects", "tasks", "workflows"]},
                                                 "projectId": {"type": "string", "maxLength": MAX_PROJECT_ID_BYTES, "description": "Optional in Main; Project-scoped runs are locked to their active Project."}
                                             },

@@ -1,9 +1,14 @@
 import "./csp";
-import { Component, useCallback, useRef, type ReactNode } from "react";
+import {
+  Component,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  type ReactNode,
+} from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Renderer } from "@openuidev/react-lang";
 import type { ParseResult } from "@openuidev/lang-core";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { PanelFallback, PanelLoading } from "./PanelFeedback";
 import {
   isPanelDocument,
@@ -15,7 +20,6 @@ import {
   type PanelState,
 } from "./types";
 import { library, PanelRuntimeProvider } from "./library";
-import { RenderReady } from "./RenderReady";
 import "@/styles.css";
 import "./panel.css";
 
@@ -114,8 +118,33 @@ function parseFailed(result: ParseResult | null): boolean {
   );
 }
 
+/** Reports the content height so the host can size the frame without a scrollbar. */
+function contentHeight(element: HTMLElement): number {
+  return Math.ceil(element.getBoundingClientRect().height);
+}
+
 function InnerPanel({ mount, source }: { mount: PanelMount; source: string }) {
   const failOnce = useRef(false);
+  const flow = useRef<HTMLDivElement>(null);
+  const reportedHeight = useRef<number>(undefined);
+  const reportHeight = useCallback(() => {
+    const element = flow.current;
+    if (!element) return;
+    const height = contentHeight(element);
+    if (height === reportedHeight.current) return;
+    reportedHeight.current = height;
+    send("resize", { height });
+  }, []);
+  // Runs after the rendered children commit, so the first height is real.
+  useLayoutEffect(() => {
+    const element = flow.current;
+    if (!element) return;
+    reportHeight();
+    send("ready");
+    const observer = new ResizeObserver(reportHeight);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [reportHeight]);
   const stateChanged = useCallback(
     (raw: Record<string, unknown>) => {
       // useStateField stores edits as { value, componentType }; initial values
@@ -144,7 +173,7 @@ function InnerPanel({ mount, source }: { mount: PanelMount; source: string }) {
 
   return (
     <PanelRuntimeProvider panel={mount.panel}>
-      <ScrollArea className="panel-scroll" viewportProps={{ tabIndex: 0 }}>
+      <div ref={flow} className="panel-flow">
         <Renderer
           key={`${mount.panel.panelId}-${mount.panel.sourceHash}-${mount.generationId}`}
           response={source}
@@ -173,8 +202,7 @@ function InnerPanel({ mount, source }: { mount: PanelMount; source: string }) {
               fail("The renderer rejected this panel.");
           }}
         />
-        <RenderReady onReady={() => send("ready")} />
-      </ScrollArea>
+      </div>
     </PanelRuntimeProvider>
   );
 }
@@ -217,6 +245,8 @@ function receivePanel(value: unknown) {
   active = value;
   eventId = 0;
   document.documentElement.classList.toggle("dark", value.dark);
+  // A transparent frame only stays transparent when its scheme matches the host.
+  document.documentElement.style.colorScheme = value.dark ? "dark" : "light";
   root.render(
     <PanelErrorBoundary key={value.generationId}>
       <PanelLoading label="Preparing interactive view…" />

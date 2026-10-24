@@ -12,7 +12,7 @@ async fn generated_panel_restores_snapshot_and_state_and_rejects_stale_actions()
     let (project, _) = h.create_project("Alpha snapshot").await;
     let proposal = json!({"fallbackText":"Your projects.","blocks":[{
         "type":"openui",
-        "source":"root = Panel([Text(\"Projects\"), Metrics(\"projects\"), DataTable(\"projects\"), Checklist()])",
+        "source":"root = Panel([Text(\"Projects\"), ProjectOverview(\"projects\"), Checklist()])",
         "bindings":[{"name":"projects","kind":"projects","projectId":project}]
     }]});
     let completion = h

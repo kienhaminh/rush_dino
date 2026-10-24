@@ -40,27 +40,19 @@ body,
 
 body {
   overflow: hidden;
-  background: var(--background);
+  background: transparent;
   color: var(--foreground);
-  font-size: 15px;
-}
-
-.panel-scroll {
-  height: 100%;
-  min-height: 0;
+  font-size: 14px;
 }
 
 .panel-content {
   display: grid;
   gap: 24px;
-  max-width: 960px;
-  margin-inline: auto;
-  padding: 24px;
 }
 
 .panel-text {
   margin: 0;
-  font-size: 17px;
+  font-size: 15px;
   font-weight: 600;
   line-height: 1.5;
   overflow-wrap: anywhere;
@@ -79,7 +71,7 @@ body {
 
 .panel-section h2 {
   margin: 0;
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
   line-height: 1.4;
 }
@@ -264,7 +256,6 @@ body {
 }
 
 @media (max-width: 400px) {
-  .panel-content,
   .panel-fallback-content {
     padding: 16px;
   }

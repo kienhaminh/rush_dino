@@ -91,6 +91,10 @@ const Panel = defineComponent({
         z.lazy(() => DataTable.ref),
         z.lazy(() => BarChart.ref),
         z.lazy(() => Checklist.ref),
+        z.lazy(() => TaskOverview.ref),
+        z.lazy(() => ProjectOverview.ref),
+        z.lazy(() => WorkflowStatus.ref),
+        z.lazy(() => ReviewList.ref),
       ]),
     ),
   }),
@@ -171,155 +175,155 @@ function OpenRowButton({ action }: { action: PanelAction | undefined }) {
   );
 }
 
+function DataTableView({ props }: { props: { dataRef: string } }) {
+  const { panel } = usePanelRuntime();
+  const controlId = useId();
+  const binding = bindingFor(panel, props.dataRef);
+  const filter = useStateField<string>("$filter", "all");
+  const sort = useStateField<"name" | "status">("$sort", "name");
+  const statuses = Array.from(
+    new Set(
+      Object.values(panel.dataBindings).flatMap((item) =>
+        item.rows.map((row) => row.status),
+      ),
+    ),
+  );
+  const visibleRows = [...binding.rows]
+    .filter((row) => filter.value === "all" || row.status === filter.value)
+    .sort((left, right) =>
+      (sort.value === "status" ? left.status : left.label).localeCompare(
+        sort.value === "status" ? right.status : right.label,
+      ),
+    );
+  return (
+    <section className="panel-section">
+      <div className="panel-section-heading">
+        <h2>{binding.title}</h2>
+        <Badge variant="secondary">{visibleRows.length} shown</Badge>
+      </div>
+      <FieldGroup className="panel-controls">
+        <Field>
+          <FieldLabel htmlFor={`${controlId}-filter`}>Filter status</FieldLabel>
+          <Select
+            items={[
+              { value: "all", label: "All statuses" },
+              ...statuses.map((status) => ({ value: status, label: status })),
+            ]}
+            value={filter.value ?? "all"}
+            onValueChange={(value) => filter.setValue(value ?? "all")}
+          >
+            <SelectTrigger
+              size="sm"
+              id={`${controlId}-filter`}
+              aria-label={`Filter ${binding.title} by status`}
+              className="w-full"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent align="start" alignItemWithTrigger={false}>
+              <SelectGroup>
+                {[
+                  { value: "all", label: "All statuses" },
+                  ...statuses.map((status) => ({
+                    value: status,
+                    label: status,
+                  })),
+                ].map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        </Field>
+        <Field>
+          <FieldLabel htmlFor={`${controlId}-sort`}>Sort by</FieldLabel>
+          <Select
+            items={[
+              { value: "name", label: "Name" },
+              { value: "status", label: "Status" },
+            ]}
+            value={sort.value ?? "name"}
+            onValueChange={(value) => {
+              if (value != null) sort.setValue(value as "name" | "status");
+            }}
+          >
+            <SelectTrigger
+              size="sm"
+              id={`${controlId}-sort`}
+              aria-label={`Sort ${binding.title}`}
+              className="w-full"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent align="start" alignItemWithTrigger={false}>
+              <SelectGroup>
+                {[
+                  { value: "name", label: "Name" },
+                  { value: "status", label: "Status" },
+                ].map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        </Field>
+      </FieldGroup>
+      {visibleRows.length ? (
+        <div className="panel-table-wrap">
+          <Table>
+            <TableCaption className="sr-only">{binding.title}</TableCaption>
+            <TableHeader>
+              <TableRow>
+                <TableHead scope="col">Name</TableHead>
+                <TableHead scope="col">Status</TableHead>
+                <TableHead scope="col">
+                  <span className="sr-only">Action</span>
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {visibleRows.map((row) => (
+                <TableRow key={row.id}>
+                  <TableHead scope="row">{row.label}</TableHead>
+                  <TableCell>{row.status}</TableCell>
+                  <TableCell>
+                    <OpenRowButton
+                      action={actionFor(panel, props.dataRef, row.id)}
+                    />
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      ) : (
+        <Empty className="panel-empty">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <Table2Icon />
+            </EmptyMedia>
+            <EmptyTitle>No matching rows</EmptyTitle>
+            <EmptyDescription>
+              {binding.rows.length
+                ? "Choose All statuses to see every item in this snapshot."
+                : "This snapshot does not contain any items."}
+            </EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      )}
+    </section>
+  );
+}
+
 const DataTable = defineComponent({
   name: panelRegistry.DataTable.name,
   description: panelRegistry.DataTable.description,
   props: z.object({ dataRef: z.string() }),
-  component: function DataTableView({ props }) {
-    const { panel } = usePanelRuntime();
-    const controlId = useId();
-    const binding = bindingFor(panel, props.dataRef);
-    const filter = useStateField<string>("$filter", "all");
-    const sort = useStateField<"name" | "status">("$sort", "name");
-    const statuses = Array.from(
-      new Set(
-        Object.values(panel.dataBindings).flatMap((item) =>
-          item.rows.map((row) => row.status),
-        ),
-      ),
-    );
-    const visibleRows = [...binding.rows]
-      .filter((row) => filter.value === "all" || row.status === filter.value)
-      .sort((left, right) =>
-        (sort.value === "status" ? left.status : left.label).localeCompare(
-          sort.value === "status" ? right.status : right.label,
-        ),
-      );
-    return (
-      <section className="panel-section">
-        <div className="panel-section-heading">
-          <h2>{binding.title}</h2>
-          <Badge variant="secondary">{visibleRows.length} shown</Badge>
-        </div>
-        <FieldGroup className="panel-controls">
-          <Field>
-            <FieldLabel htmlFor={`${controlId}-filter`}>
-              Filter status
-            </FieldLabel>
-            <Select
-              items={[
-                { value: "all", label: "All statuses" },
-                ...statuses.map((status) => ({ value: status, label: status })),
-              ]}
-              value={filter.value ?? "all"}
-              onValueChange={(value) => filter.setValue(value ?? "all")}
-            >
-              <SelectTrigger
-                size="sm"
-                id={`${controlId}-filter`}
-                aria-label={`Filter ${binding.title} by status`}
-                className="w-full"
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent align="start" alignItemWithTrigger={false}>
-                <SelectGroup>
-                  {[
-                    { value: "all", label: "All statuses" },
-                    ...statuses.map((status) => ({
-                      value: status,
-                      label: status,
-                    })),
-                  ].map((option) => (
-                    <SelectItem key={option.value} value={option.value}>
-                      {option.label}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-          </Field>
-          <Field>
-            <FieldLabel htmlFor={`${controlId}-sort`}>Sort by</FieldLabel>
-            <Select
-              items={[
-                { value: "name", label: "Name" },
-                { value: "status", label: "Status" },
-              ]}
-              value={sort.value ?? "name"}
-              onValueChange={(value) => {
-                if (value != null) sort.setValue(value as "name" | "status");
-              }}
-            >
-              <SelectTrigger
-                size="sm"
-                id={`${controlId}-sort`}
-                aria-label={`Sort ${binding.title}`}
-                className="w-full"
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent align="start" alignItemWithTrigger={false}>
-                <SelectGroup>
-                  {[
-                    { value: "name", label: "Name" },
-                    { value: "status", label: "Status" },
-                  ].map((option) => (
-                    <SelectItem key={option.value} value={option.value}>
-                      {option.label}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-          </Field>
-        </FieldGroup>
-        {visibleRows.length ? (
-          <div className="panel-table-wrap">
-            <Table>
-              <TableCaption className="sr-only">{binding.title}</TableCaption>
-              <TableHeader>
-                <TableRow>
-                  <TableHead scope="col">Name</TableHead>
-                  <TableHead scope="col">Status</TableHead>
-                  <TableHead scope="col">
-                    <span className="sr-only">Action</span>
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {visibleRows.map((row) => (
-                  <TableRow key={row.id}>
-                    <TableHead scope="row">{row.label}</TableHead>
-                    <TableCell>{row.status}</TableCell>
-                    <TableCell>
-                      <OpenRowButton
-                        action={actionFor(panel, props.dataRef, row.id)}
-                      />
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-        ) : (
-          <Empty className="panel-empty">
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <Table2Icon />
-              </EmptyMedia>
-              <EmptyTitle>No matching rows</EmptyTitle>
-              <EmptyDescription>
-                {binding.rows.length
-                  ? "Choose All statuses to see every item in this snapshot."
-                  : "This snapshot does not contain any items."}
-              </EmptyDescription>
-            </EmptyHeader>
-          </Empty>
-        )}
-      </section>
-    );
-  },
+  component: DataTableView,
 });
 
 function BarChartView({ props }: { props: { dataRef: string } }) {
@@ -359,41 +363,102 @@ const BarChart = defineComponent({
   component: BarChartView,
 });
 
+function ChecklistView() {
+  const reviewed = useStateField<boolean>("$reviewed", false);
+  const reviewId = useId();
+  return (
+    <section className="panel-section">
+      <h2>Review</h2>
+      <FieldGroup>
+        <Field orientation="horizontal" className="panel-checklist">
+          <Checkbox
+            id={reviewId}
+            checked={reviewed.value ?? false}
+            onCheckedChange={(checked) => reviewed.setValue(checked)}
+          />
+          <FieldContent>
+            <FieldLabel htmlFor={reviewId}>I reviewed this snapshot</FieldLabel>
+            <FieldDescription>
+              Saved for this panel. Project work stays unchanged.
+            </FieldDescription>
+          </FieldContent>
+        </Field>
+      </FieldGroup>
+    </section>
+  );
+}
+
 const Checklist = defineComponent({
   name: panelRegistry.Checklist.name,
   description: panelRegistry.Checklist.description,
   props: z.object({}),
-  component: function ChecklistView() {
-    const reviewed = useStateField<boolean>("$reviewed", false);
-    const reviewId = useId();
-    return (
-      <section className="panel-section">
-        <h2>Review</h2>
-        <FieldGroup>
-          <Field orientation="horizontal" className="panel-checklist">
-            <Checkbox
-              id={reviewId}
-              checked={reviewed.value ?? false}
-              onCheckedChange={(checked) => reviewed.setValue(checked)}
-            />
-            <FieldContent>
-              <FieldLabel htmlFor={reviewId}>
-                I reviewed this snapshot
-              </FieldLabel>
-              <FieldDescription>
-                Saved for this panel. Project work stays unchanged.
-              </FieldDescription>
-            </FieldContent>
-          </Field>
-        </FieldGroup>
-      </section>
-    );
-  },
+  component: ChecklistView,
+});
+
+const TaskOverview = defineComponent({
+  name: panelRegistry.TaskOverview.name,
+  description: panelRegistry.TaskOverview.description,
+  props: z.object({ dataRef: z.string() }),
+  component: ({ props }) => (
+    <>
+      <MetricsView props={props} />
+      <BarChartView props={props} />
+      <DataTableView props={props} />
+    </>
+  ),
+});
+
+const ProjectOverview = defineComponent({
+  name: panelRegistry.ProjectOverview.name,
+  description: panelRegistry.ProjectOverview.description,
+  props: z.object({ dataRef: z.string() }),
+  component: ({ props }) => (
+    <>
+      <MetricsView props={props} />
+      <DataTableView props={props} />
+    </>
+  ),
+});
+
+const WorkflowStatus = defineComponent({
+  name: panelRegistry.WorkflowStatus.name,
+  description: panelRegistry.WorkflowStatus.description,
+  props: z.object({ dataRef: z.string() }),
+  component: ({ props }) => (
+    <>
+      <MetricsView props={props} />
+      <BarChartView props={props} />
+      <DataTableView props={props} />
+    </>
+  ),
+});
+
+const ReviewList = defineComponent({
+  name: panelRegistry.ReviewList.name,
+  description: panelRegistry.ReviewList.description,
+  props: z.object({ dataRef: z.string() }),
+  component: ({ props }) => (
+    <>
+      <DataTableView props={props} />
+      <ChecklistView />
+    </>
+  ),
 });
 
 export const library = createLibrary({
   id: "rushdino",
   root: "Panel",
-  components: [Panel, Text, Metrics, DataTable, BarChart, Checklist],
+  components: [
+    Panel,
+    Text,
+    Metrics,
+    DataTable,
+    BarChart,
+    Checklist,
+    TaskOverview,
+    ProjectOverview,
+    WorkflowStatus,
+    ReviewList,
+  ],
   actions: [OpenEntity],
 });

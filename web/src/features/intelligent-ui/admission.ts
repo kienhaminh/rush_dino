@@ -4,7 +4,11 @@ import {
   tokenize,
   type ASTNode,
 } from "@openuidev/lang-core";
-import { isPanelDocument, type PanelDocument } from "./types";
+import {
+  isPanelDocument,
+  type PanelDocument,
+  type PanelEntityType,
+} from "./types";
 
 type Token = { t: number; v?: string | number };
 
@@ -14,7 +18,18 @@ const knownComponents = new Set([
   "DataTable",
   "BarChart",
   "Checklist",
+  "TaskOverview",
+  "ProjectOverview",
+  "WorkflowStatus",
+  "ReviewList",
 ]);
+
+/** Templates that only make sense for one entity kind. */
+const templateEntityTypes: Record<string, PanelEntityType> = {
+  TaskOverview: "task",
+  ProjectOverview: "project",
+  WorkflowStatus: "workflow",
+};
 
 export type AdmittedPanel = { panel: PanelDocument; source: string };
 
@@ -81,11 +96,6 @@ function canonicalExpression(node: ASTNode): string {
   );
 }
 
-function validBindingReference(value: string, panel: PanelDocument): boolean {
-  const binding = panel.dataBindings[value];
-  return Boolean(binding);
-}
-
 function validateChild(node: ASTNode, panel: PanelDocument): void {
   if (node.k !== "Comp" || !knownComponents.has(node.name))
     fail("Panel contains an unsupported component");
@@ -97,8 +107,11 @@ function validateChild(node: ASTNode, panel: PanelDocument): void {
     fail(`${node.name} takes one literal string`);
   const value = node.args[0].v;
   if (node.name === "Text") return;
-  if (!validBindingReference(value, panel))
-    fail(`${node.name} refers to a missing data binding`);
+  const binding = panel.dataBindings[value];
+  if (!binding) fail(`${node.name} refers to a missing data binding`);
+  const entityType = templateEntityTypes[node.name];
+  if (entityType && binding.entityType !== entityType)
+    fail(`${node.name} needs a ${entityType} binding`);
 }
 
 function validateRoot(node: ASTNode, panel: PanelDocument): void {

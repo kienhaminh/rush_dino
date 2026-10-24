@@ -6,20 +6,18 @@ import {
   type RefObject,
 } from "react";
 import { useNavigate } from "react-router-dom";
+import { exactKeys, validPanelEvent } from "./bridge";
 import { PanelShell, PanelUnavailable } from "./PanelShell";
 import { cn } from "@/lib/utils";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { ApiError } from "@/lib/http";
 import { chatApi } from "../chat/api";
 import {
   isPanelDocument,
-  isPanelState,
   isPanelStateResponse,
   isRecord,
   sha256Hex,
   type PanelAction,
   type PanelDocument,
-  type PanelEvent,
   type PanelMount,
   type PanelState,
 } from "./types";
@@ -35,77 +33,6 @@ type WriteQueue = {
   version: number;
   runner: Promise<void> | null;
 };
-
-const eventTypes = new Set(["ready", "stateChanged", "openEntity", "fallback"]);
-
-function exactKeys(record: Record<string, unknown>, keys: string[]): boolean {
-  return (
-    Object.keys(record).length === keys.length &&
-    keys.every((key) => Object.hasOwn(record, key))
-  );
-}
-
-function validPanelEvent(
-  value: unknown,
-  mount: PanelMount,
-  lastEventId: number,
-  ready: boolean,
-): value is PanelEvent {
-  if (!isRecord(value)) return false;
-  try {
-    if (new TextEncoder().encode(JSON.stringify(value)).byteLength > 8192)
-      return false;
-  } catch {
-    return false;
-  }
-  if (
-    !exactKeys(value, [
-      "protocolVersion",
-      "panelId",
-      "generationId",
-      "eventId",
-      "type",
-      "body",
-    ]) ||
-    value.protocolVersion !== 1 ||
-    value.panelId !== mount.panel.panelId ||
-    value.generationId !== mount.generationId ||
-    !Number.isSafeInteger(value.eventId) ||
-    (value.eventId as number) <= lastEventId ||
-    typeof value.type !== "string" ||
-    !eventTypes.has(value.type) ||
-    !isRecord(value.body)
-  )
-    return false;
-
-  const body = value.body;
-
-  switch (value.type) {
-    case "ready":
-      return !ready && exactKeys(body, []);
-    case "stateChanged":
-      return (
-        ready &&
-        exactKeys(body, ["state"]) &&
-        isPanelState(body.state, mount.panel)
-      );
-    case "openEntity":
-      return (
-        ready &&
-        exactKeys(body, ["actionId"]) &&
-        typeof body.actionId === "string" &&
-        mount.panel.actions.some((action) => action.id === body.actionId)
-      );
-    case "fallback":
-      return (
-        exactKeys(body, ["reason"]) &&
-        typeof body.reason === "string" &&
-        body.reason.length <= 512
-      );
-    default:
-      return false;
-  }
-}
 
 function routeForAction(action: PanelAction): string {
   const entity = encodeURIComponent(action.entityId);
@@ -184,6 +111,10 @@ export function PanelHost({
   const [failure, setFailure] = useState("");
   const [actionPending, setActionPending] = useState(false);
   const [reservedHeight, setReservedHeight] = useState<number>();
+  const [frameHeight, setFrameHeight] = useState<{
+    generationId: string;
+    height: number;
+  }>();
   const mounted = useRef(false);
   const sequence = useRef(0);
   const mountedGeneration = useRef<string | null>(null);
@@ -479,6 +410,12 @@ export function PanelHost({
             mount.generationId,
           );
           return;
+        case "resize":
+          setFrameHeight({
+            generationId: mount.generationId,
+            height: event.data.body.height as number,
+          });
+          return;
         case "fallback":
           setFailure(
             typeof event.data.body.reason === "string"
@@ -507,14 +444,19 @@ export function PanelHost({
           ? "Preparing interactive view…"
           : "Read-only snapshot");
 
+  const height =
+    mount && frameHeight?.generationId === mount.generationId
+      ? frameHeight.height
+      : undefined;
+  const revealed = ready && height !== undefined;
+
   return (
     <PanelShell
       sectionRef={section}
-      snapshotAt={panel?.snapshotAt}
       status={status}
-      done={ready && !notice && !actionPending}
+      notice={notice || (actionPending ? "Opening item…" : "")}
       announce={Boolean(notice || actionPending)}
-      style={{ minHeight: ready ? undefined : reservedHeight }}
+      style={{ minHeight: revealed ? undefined : reservedHeight }}
     >
       {failure ? (
         <PanelUnavailable
@@ -523,19 +465,14 @@ export function PanelHost({
           onRetry={documentValid ? () => void activate() : undefined}
         />
       ) : (
-        <div className="relative h-[26rem] shrink-0">
-          {!ready && (
-            <ScrollArea
-              className="absolute inset-0"
-              viewportProps={{
-                tabIndex: 0,
-                "aria-label": "Interactive panel summary",
-              }}
+        <div className="relative shrink-0" style={{ height }}>
+          {!revealed && (
+            <p
+              className="whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]"
+              aria-label="Interactive panel summary"
             >
-              <p className="whitespace-pre-wrap p-3 text-sm leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
-                {fallbackText}
-              </p>
-            </ScrollArea>
+              {fallbackText}
+            </p>
           )}
           {mount && (
             <iframe
@@ -545,8 +482,8 @@ export function PanelHost({
               src="/openui/panel.html"
               sandbox="allow-scripts"
               className={cn(
-                "absolute inset-0 size-full border-0",
-                !ready && "invisible",
+                "absolute inset-0 size-full border-0 bg-transparent",
+                !revealed && "invisible",
               )}
               onLoad={sendMount}
               onError={() =>

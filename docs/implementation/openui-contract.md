@@ -8,7 +8,7 @@ layout and references; the server resolves immutable snapshots and owns actions.
 The existing `message` tool accepts one additional block:
 
 ```json
-{"type":"openui","source":"root = Panel([Text(\"Task overview\"), Metrics(\"tasks\"), DataTable(\"tasks\"), BarChart(\"tasks\"), Checklist()])","bindings":[{"name":"tasks","kind":"tasks","projectId":"existing-project-id"}]}
+{"type":"openui","source":"root = Panel([Text(\"Task overview\"), TaskOverview(\"tasks\")])","bindings":[{"name":"tasks","kind":"tasks","projectId":"existing-project-id"}]}
 ```
 
 Binding kinds are `projects`, `tasks`, `workflows`. Names are ASCII identifiers,
@@ -42,6 +42,11 @@ Shared offline bundle at `web/dist-panel/panel.html`, copied to web public
 `/openui/panel.html` and macOS app `Resources/OpenUI/panel.html` by build scripts.
 Components: `Panel(children)`, `Text(text)`, `Metrics(dataRef)`,
 `DataTable(dataRef)`, `BarChart(dataRef)`, `Checklist()`.
+Templates, preferred over free composition: `TaskOverview(dataRef)` (Metrics,
+BarChart, DataTable; tasks binding), `ProjectOverview(dataRef)` (Metrics,
+DataTable; projects binding), `WorkflowStatus(dataRef)` (Metrics, BarChart,
+DataTable; workflows binding), `ReviewList(dataRef)` (DataTable, Checklist; any
+binding). The Worker rejects a kind-specific template on another binding kind.
 Table rows expose the server-provided open action. No URLs, arbitrary CSS/HTML,
 Query/Mutation, model expressions, assignments or state declarations. Only one
 `root` assignment with nested literal component calls and arrays. Worker validates
@@ -50,8 +55,11 @@ the AST subset before Renderer receives canonical validated source.
 Host mount: `{protocolVersion:1,panel:PanelDocument,generationId:string,
 state:{filter:string,sort:"name"|"status",reviewed:boolean},dark:boolean}`.
 Bridge: `{protocolVersion:1,panelId:string,generationId:string,eventId:number,
-type:"ready"|"stateChanged"|"openEntity"|"fallback",body:object}`.
+type:"ready"|"stateChanged"|"openEntity"|"fallback"|"resize",body:object}`.
 `stateChanged.body={state:PanelState}`; `openEntity.body={actionId:string}`.
+`resize.body={height:number}` (integer CSS px, 0–20000) reports the content height
+before `ready` and on every change; the web host sizes the frame to it, so the
+panel has no inner scroll. Hosts that ignore it keep their own frame height.
 Host validates sender, generation, monotonic eventId, payload shape/size.
 Native entry is `window.receivePanel(mount)`; web uses parent postMessage.
 `ready` means mounted DOM; it does not imply a physical paint.
