@@ -1,7 +1,7 @@
 # RushDino
 
 <p align="center">
-  <img src="./docs/brand/assets/ready-to-rush.png" alt="Pocket Rex, the RushDino mascot" width="280" />
+  <img src="./assets/mascot/full-body.png" alt="Pocket Rex, the RushDino mascot" width="280" />
 </p>
 
 RushDino is a local AI workspace. A persistent agent team with one outward identity carries out your work across projects on your own machine, backed by full tracing, quality control and self-improvement from measured results.
@@ -109,7 +109,7 @@ Release with `./scripts/release.sh patch --latest` (stable) or `./scripts/releas
 - [Domain terms](./GLOSSARY.md)
 - [Coding standards](./CODING_STANDARDS.md)
 - [Architecture decisions](./docs/adr/)
-- [Brand and design system](./docs/brand/BRAND.md)
+- [Design system](./DESIGN.md)
 - Operating guides: [Telegram](./docs/telegram.md), [OpenRouter](./docs/openrouter.md), [OpenCode](./docs/opencode.md), [Vercel AI Gateway](./docs/vercel-ai-gateway.md), [dictation](./docs/dictation.md), [metrics and costs](./docs/metrics-costs.md)
 - [Known gaps](./docs/tech-debt.md)
 

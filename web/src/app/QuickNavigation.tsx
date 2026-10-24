@@ -19,7 +19,7 @@ export function QuickNavigation({
   const navigate = useNavigate();
   const entries = [
     { label: "Dino", detail: "Main conversation", to: "/chat" },
-    { label: "Agent inbox", detail: "Background task list", to: "/inbox" },
+    { label: "Tasks", detail: "Background task list", to: "/inbox" },
     { label: "Workflows", detail: "Workflow runs", to: "/workflows" },
     { label: "Phase guides", detail: "Reusable Task phases", to: "/processes" },
     { label: "Agents", detail: "Workspace", to: "/agents" },
@@ -29,12 +29,6 @@ export function QuickNavigation({
       to: "/agents?view=activity",
     },
     { label: "Studios", detail: "Agent-built apps", to: "/studios" },
-    { label: "UI kit", detail: "Component reference", to: "/ui-kit" },
-    {
-      label: "Scenarios",
-      detail: "Conversation across devices",
-      to: "/scenarios",
-    },
     { label: "General", detail: "Settings", to: "/settings" },
     {
       label: "Coding Agents",

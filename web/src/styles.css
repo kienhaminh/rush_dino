@@ -4,8 +4,7 @@
 
 @custom-variant dark (&:is(.dark *));
 :root {
-  /* Neutrals use tokens.json nativeSemantic (as the mock does); the rest
-     is semantic. chrome = sidebar, canvas = background, surface = card. */
+  /* DESIGN.md §2.2 app layers. chrome = sidebar, canvas = background, surface = card. */
   --accent: #e6eaff;
   --accent-foreground: #3a3b99;
   --background: #fcfcfc;
@@ -54,7 +53,7 @@
   --icon: #7e8085;
 }
 @theme inline {
-  /* BRAND.md 5.3: a live state pulses opacity 1 → 0.45 over 3 s. */
+  /* DESIGN.md 5.3: a live state pulses opacity 1 → 0.45 over 3 s. */
   --animate-live: live 3s ease-in-out infinite;
   --font-heading: var(--font-sans);
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
@@ -93,7 +92,7 @@
   --color-card: var(--card);
   --color-foreground: var(--foreground);
   --color-background: var(--background);
-  /* BRAND.md §5 radius (docs/brand/tokens.json). Tailwind names sit one step
+  /* DESIGN.md §5.1 radius. Tailwind names sit one step
      below the brand names: rounded-sm = xs 4 (tags), rounded-md = sm 6 (rows,
      chips), rounded-lg = md 8 (cards, inputs, buttons), rounded-xl = lg 12
      (sheets, popovers, dialogs, composer). Larger names cap at lg. */
@@ -843,7 +842,7 @@
   width: fit-content;
   max-width: 75%;
 }
-/* Dino answers in open text under its steps, as on the Scenarios page. */
+/* Dino answers in open text under its steps. */
 .chat-transcript .agent-answer {
   min-width: 0;
   max-width: 100%;
@@ -1635,7 +1634,7 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-/* Motion (BRAND.md 5.3): spans slide in as they start, bars ease to their
+/* Motion (DESIGN.md 5.3): spans slide in as they start, bars ease to their
    new extent, running spans pulse, and the root cause pops in when found. */
 .trace-span-row {
   transition:
@@ -1792,6 +1791,32 @@
   min-height: 0;
   display: flex;
   padding: 12px;
+}
+/* With the panel open, the conversation still spans the row so its scrollbar
+   sits on the window edge; the panel floats left of it and the transcript,
+   composer and scroll button centre in the remaining width. */
+.chat-workspace:has(> .runtime-status) {
+  --runtime-reserve: calc(304px + 10px);
+}
+.chat-workspace:has(> .runtime-status) > .runtime-status {
+  position: absolute;
+  z-index: 5;
+  top: 0;
+  right: 10px;
+  bottom: 0;
+}
+.chat-workspace:has(> .runtime-status) .chat-header-blur {
+  right: var(--runtime-reserve);
+}
+.chat-workspace:has(> .runtime-status) .chat-transcript,
+.chat-workspace:has(> .runtime-status) .chat-composer {
+  --chat-side: max(0px, calc((100% - var(--runtime-reserve) - 816px) / 2));
+  width: auto;
+  margin-left: var(--chat-side);
+  margin-right: calc(var(--chat-side) + var(--runtime-reserve));
+}
+.chat-workspace:has(> .runtime-status) [data-slot="message-scroller-button"] {
+  inset-inline-start: calc((100% - var(--runtime-reserve)) / 2);
 }
 .runtime-status-sheet {
   width: min(300px, calc(100vw - 16px));
@@ -2166,16 +2191,19 @@
 }
 .agent-card {
   height: 100%;
+  padding-inline: var(--card-spacing);
   transition: box-shadow 120ms ease;
 }
 .agent-card:hover,
 .agent-card:focus-within {
   box-shadow: 0 0 0 1px var(--input);
 }
+/* One link holds the whole card: who it is, what it does, its tags. */
 .agent-card-link {
   display: flex;
+  flex: 1;
   flex-direction: column;
-  gap: 16px;
+  gap: 8px;
   border-radius: 8px;
   outline: none;
 }
@@ -2187,69 +2215,70 @@
   display: flex;
   min-width: 0;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
 }
 .agent-card-identity [data-slot="card-title"] {
+  font-size: 14px;
   font-weight: 600;
 }
+/* Healthy is a quiet dot; only a paused agent spells out its state. */
 .agent-health {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-top: 4px;
-  color: var(--text-subtle);
-  font-size: 11px;
-}
-.agent-health svg {
-  width: 12px;
-  height: 12px;
-  color: var(--success);
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--success-fill);
 }
 .agent-health[data-paused] {
+  width: auto;
+  height: auto;
+  border-radius: 0;
+  background: none;
   color: var(--attention);
-}
-.agent-health[data-paused] svg {
-  color: inherit;
-}
-.agent-card-open {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  color: var(--icon);
-  opacity: 0;
-  transition: opacity 120ms ease;
-}
-.agent-card-link:hover .agent-card-open,
-.agent-card-link:focus-visible .agent-card-open {
-  opacity: 1;
+  font-size: 11px;
+  font-weight: 500;
 }
 .agent-card [data-slot="card-description"] {
-  min-height: 40px;
-  line-height: 20px;
+  line-height: 18px;
 }
-.agent-card-model {
+.agent-card-tags {
   display: flex;
   min-width: 0;
-  align-items: baseline;
-  gap: 16px;
-  font-size: 12px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 4px;
 }
-.agent-card-model > :first-child {
-  flex: none;
-  color: var(--text-subtle);
+.agent-tag {
+  display: inline-flex;
+  max-width: 100%;
+  height: 20px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+  color: var(--primary);
+  font-size: 11px;
+  font-weight: 500;
 }
-.agent-card-model > :last-child {
-  margin-left: auto;
+.agent-tag[data-kind="project"] {
+  background: var(--muted);
   color: var(--muted-foreground);
 }
-.agent-card-footer {
-  gap: 12px;
-  min-height: 48px;
+.agent-tag > svg {
+  width: 12px;
+  height: 12px;
+  flex: none;
 }
 .agent-tool-count {
   color: var(--text-subtle);
   font-size: 11px;
   white-space: nowrap;
+}
+.agent-card-resume {
+  align-self: flex-start;
 }
 .chat-empty {
   min-height: 100%;
@@ -2299,9 +2328,6 @@
   }
   .agent-grid {
     gap: 12px;
-  }
-  .agent-card-open {
-    opacity: 1;
   }
   .content-loading {
     padding: 24px 16px;

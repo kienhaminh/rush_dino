@@ -872,10 +872,10 @@ fn starter_teammates_are_animated_for_their_temperament() {
 fn the_mascot_passes_the_avatar_check_and_ships_in_the_app() {
     let bench = bench("mascot");
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mascot = root.join("docs/brand/mascot");
-    let lottie = mascot.join("pocket-rex.lottie.json");
-    let spec = mascot.join("pocket-rex.character.json");
-    let svg = mascot.join("pocket-rex.svg");
+    let mascot = root.join("assets/mascot");
+    let lottie = mascot.join("head.lottie.json");
+    let spec = mascot.join("character.json");
+    let svg = mascot.join("head.svg");
     let (code, report) = run(
         &bench,
         &lottie,

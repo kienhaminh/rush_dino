@@ -8,8 +8,6 @@
     "bun": ">=1.4.2"
   },
   "scripts": {
-    "prototype:openui": "bun run scripts/build-openui.mjs && bun run scripts/serve-openui.mjs",
-    "build:openui": "bun run scripts/build-openui.mjs",
     "build:panel": "bun run scripts/build-panel.mjs",
     "dev": "bun run build:panel && bun scripts/dev.mjs",
     "build": "bun run build:panel && tsc -b && vite build",

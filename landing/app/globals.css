@@ -3,7 +3,7 @@
 @custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
 @custom-variant short (@media (min-width: 768px) and (max-height: 780px));
 
-/* Values mirror docs/brand/tokens.json. */
+/* Values follow DESIGN.md §2. */
 :root {
   color-scheme: light;
 

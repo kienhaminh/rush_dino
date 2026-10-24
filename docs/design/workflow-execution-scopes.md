@@ -76,7 +76,7 @@ Hai khái niệm đang cùng dùng từ Task cần giữ riêng: Task sản ph�
 | Work item | Đầu việc được khai báo/quan sát trong một scope; không mặc nhiên là scheduler node |
 | Activity/span | Thực thi tool, model, subprocess và thời gian thực tế |
 
-Execution scope là quan hệ/lifecycle bổ sung quanh runtime hiện có, không phải hệ thống scheduling độc lập. Chỉ Task gốc xuất hiện trong Agent inbox; công việc con nằm trong phần mở rộng của nó.
+Execution scope là quan hệ/lifecycle bổ sung quanh runtime hiện có, không phải hệ thống scheduling độc lập. Chỉ Task gốc xuất hiện trong Tasks; công việc con nằm trong phần mở rộng của nó.
 
 ### Cố định
 
@@ -232,7 +232,7 @@ Hooks nên là observer ngắn, không can thiệp permissions/gates hiện có.
 - Với scope động, hiển thị “3 việc xong, 2 đang làm, tiếp tục khám phá”; không tạo phần trăm dựa trên số bước chưa biết.
 - Người dùng luôn mở được evidence/attempt/trace từ node. Partial coverage, resumed session và unknown effects có trạng thái riêng.
 
-Đây là đặc tả UI, chưa sửa giao diện ứng dụng hoặc `mock.html`.
+Đây là đặc tả UI, chưa sửa giao diện ứng dụng hoặc mock RushDino trên Claude Design.
 
 ## Thứ tự triển khai
 

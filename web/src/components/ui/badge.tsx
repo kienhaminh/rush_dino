@@ -3,7 +3,7 @@ import { useRender } from "@base-ui/react/use-render";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "cn";
 
-// BRAND.md §5 badges: pill, status-colour label on its surface tint;
+// DESIGN.md §5 badges: pill, status-colour label on its surface tint;
 // success is outlined.
 const badgeVariants = cva(
   "group/badge inline-flex h-[20px] w-fit shrink-0 items-center justify-center gap-1 overflow-hidden rounded-full border border-transparent px-2 text-[11.5px] [line-height:normal] font-medium whitespace-nowrap transition-colors focus-visible:border-ring focus-visible:ring-[1.5px] focus-visible:ring-ring/65 has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 aria-invalid:border-destructive [&>svg]:pointer-events-none [&>svg]:size-3!",

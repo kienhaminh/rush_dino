@@ -5,7 +5,7 @@ The existing application uses a consistent neutral and indigo design across Main
 ## Changes
 
 - Persistent workspace navigation during route loading, visible page headings, keyboard skip link, bounded mobile sidebar and consistent loading/error/empty states.
-- Web semantic brand tokens; native canvas, type scale, focus rings, control radii and status treatments follow `docs/brand/BRAND.md` and `tokens.json`.
+- Web semantic brand tokens; native canvas, type scale, focus rings, control radii and status treatments follow [DESIGN.md](../../DESIGN.md).
 - Chat reading width and runtime inspector adapt to available space. Native assistant replies sit on the canvas and the compact header leaves more space for work.
 - Projects expose clearer summaries and form sections. Tasks use amber for attention, green for completion and stacked lanes below 640px.
 - Agents group identity, model/health metadata and actions in cards. Workflow headings and empty states make the objective and next action clearer.
@@ -13,7 +13,7 @@ The existing application uses a consistent neutral and indigo design across Main
 - Settings groups and responsive tabs preserve access to controls on small screens. Native forms keep close controls and actions outside the scrollable body.
 - Shared OpenUI panels use shadcn tables, selects, checkbox, alerts, skeletons and semantic colors, with native palette overrides inside WKWebView. The panel body owns scrolling; host header/footer stay fixed. Snapshot, authentication, persistence and action contracts are unchanged.
 
-The interactive design reference is [mock.html](../design/mock.html).
+The interactive design reference is the [RushDino Mock](https://claude.ai/artifact/F5Nvbv3AnkCTgNvWC4iAB5) canvas on Claude Design.
 
 ## Repeatable checks
 

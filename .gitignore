@@ -43,9 +43,6 @@ yarn-error.log*
 # macOS
 .DS_Store
 
-# Brand working folders
-/docs/brand/concepts/
-/docs/brand/animations/
 
 # Git worktrees
 /.worktrees/

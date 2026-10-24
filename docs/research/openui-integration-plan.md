@@ -4,7 +4,7 @@ Ngày cập nhật: 2026-10-16. Prototype độc lập đã dẫn tới tích h�
 contract thực thi nằm tại [OpenUI contract](../implementation/openui-contract.md)
 và [ADR 0034](../adr/0034-shared-openui-panels.md). Phần kế hoạch dưới đây giữ bối
 cảnh khảo sát; các đề xuất về state chỉ trong bộ nhớ đã được thay bằng state
-bền vững, có kiểm tra phiên bản. Xem [kết quả prototype](openui-prototype.md).
+bền vững, có kiểm tra phiên bản.
 Luồng tích hợp và cách chạy kiểm thử: [OpenUI verification](../implementation/openui-verification.md).
 Phạm vi đã xác nhận: **web và macOS cùng có intelligent UI trong bản đầu tiên**.
 Tài liệu này dựa trên working tree hiện tại, gồm các thay đổi đang phát triển.
@@ -352,7 +352,7 @@ Lang parity; phạm vi đó cần nghiên cứu riêng. Ngày công không phả
 | 4 — Nghiệm thu, 4–6 ngày | E2E, malformed/hang/crash tests, benchmark, feature flag, docs và rollback drill | Đạt gate trên cả hai nền tảng; build dev/release đều chứa assets offline |
 
 MVP chỉ kết thúc sau giai đoạn 4. Trước khi sửa UI cập nhật
-`docs/design/mock.html` với cùng luồng trên web/native, gồm loading, ready, parse
+[RushDino Mock](https://claude.ai/artifact/F5Nvbv3AnkCTgNvWC4iAB5) với cùng luồng trên web/native, gồm loading, ready, parse
 error, unsupported version, form pending/submitted/cancelled và renderer crash.
 Sau khi thực thi thay đổi mới rebuild/restart dịch vụ bị ảnh hưởng và kiểm tra
 health theo repository instructions; bản nghiên cứu này không đổi dịch vụ.

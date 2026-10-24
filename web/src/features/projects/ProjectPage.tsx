@@ -25,7 +25,7 @@ import { ProjectEditor } from "./ProjectEditor";
 import { ProjectLibrary } from "./ProjectLibrary";
 import { ProjectSpecs } from "./ProjectSpecs";
 import { projectKeys, projectsApi, type ProjectActivity } from "./api";
-import mainMark from "../../../../docs/brand/assets/rushdino-menu-bar.svg?inline";
+import mainMark from "../../../../assets/logo-silhouette.svg?inline";
 import "./ProjectPage.css";
 
 const projectTabs = ["overview", "workflows", "library", "activity"] as const;

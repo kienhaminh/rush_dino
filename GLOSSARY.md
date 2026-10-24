@@ -20,7 +20,7 @@ _Avoid_: Hidden chat, side chat
 Ongoing work with its own folders, Library, scoped Main session, shared Agents, Playbooks and runs.
 
 **PM**:
-A shared Agent assigned to a Project's persistent session: reads its documents and state, evaluates requests, delegates to shared specialists, builds or reuses Workflows and reports to Main or the originating Background session.
+A shared Agent assigned to a Project's persistent session: reads its documents and state, evaluates requests, delegates to shared specialists, builds or reuses Workflows and reports to Main or the originating Background session. It picks up every Task in its Project, including those a Task automation files (planned), and runs it on a chosen Workflow or by coordinating specialists adaptively.
 _Avoid_: Project manager agent, lead
 
 **Agent**:
@@ -54,8 +54,20 @@ _Avoid_: Default agents, preset herd
 ### Tasks and Workflows
 
 **Task**:
-A user's request, its completion criteria and its progress through one or more processing phases.
+A request, its completion criteria and its progress through one or more processing phases. A user's message or a Task automation (planned) files it; its Project's PM always picks it up.
 _Avoid_: Node, agent assignment
+
+**Automation** (planned):
+A schedule that starts unattended work, either a Job or a Task automation. Shipped cron runs target an Agent turn or admit a Workflow directly.
+_Avoid_: Trigger, workflow trigger
+
+**Job** (planned):
+An Automation that runs one prompt in Main on each run and reports its result; it files no Task.
+_Avoid_: Simple automation
+
+**Task automation** (planned):
+An Automation that files a Task on each run, optionally naming the Workflow to use. The PM still picks it up and may adapt or decline it.
+_Avoid_: Workflow automation
 
 **Workflow**:
 A reusable process for a Task phase, organizing work and defining its completion conditions. Fixed and adaptive execution with scripts and validators is planned.
@@ -83,7 +95,10 @@ A check of a node's actual output against its acceptance criteria, producing a v
 A check of the Workflow's integrated deliverables against its overall completion criteria, producing a verdict and supporting evidence.
 
 **Coding-agent session**:
-A coding task carried out by an external coding agent, with its own execution context and result.
+A coding task carried out by an external Coding agent, with its own execution context and result. The code specialist (Ankylo in the Starter team) may direct several at once, each on any Coding agent installed on the machine (planned).
+
+**Coding agent**:
+An external coding CLI that runs Coding-agent sessions: Claude Code today; others installed on the machine, such as Codex, are planned.
 
 **Execution graph**:
 The connected nodes planned for one execution. Existing execution records may still use the historical Workflow name.

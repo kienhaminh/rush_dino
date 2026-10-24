@@ -3,16 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { QuietIcon } from "@/components/QuietIcon";
 import { AgentAvatar } from "./AgentAvatar";
-import { Badge } from "@/components/ui/badge";
-import {
-  Card,
-  CardHeader,
-  CardTitle,
-  CardDescription,
-  CardContent,
-  CardFooter,
-} from "@/components/ui/card";
-import { CheckCircle2, PauseCircle, ArrowUpRight } from "lucide-react";
+import { Card, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -82,66 +73,46 @@ function AgentCard({
       : null;
 
   return (
-    <Card className="agent-card">
-      <CardHeader>
-        <Link
-          className="agent-card-link"
-          aria-label={`Open ${agent.name}`}
-          to={`/agents/${encodeURIComponent(agent.id)}`}
-        >
-          <div className="agent-card-identity">
-            <AgentAvatar id={agent.id} />
-            <div className="min-w-0 flex-1">
-              <CardTitle>
-                <h2 className="truncate" title={agent.name}>
-                  {agent.name}
-                </h2>
-              </CardTitle>
-              <span
-                className="agent-health"
-                data-paused={isPaused || undefined}
-                title={agent.pausedReason ?? undefined}
-              >
-                {isPaused ? (
-                  <PauseCircle aria-hidden="true" />
-                ) : (
-                  <CheckCircle2 aria-hidden="true" />
-                )}
-                {isPaused ? "Paused" : "Healthy"}
-              </span>
-            </div>
-            <ArrowUpRight className="agent-card-open" aria-hidden="true" />
-          </div>
-          <CardDescription className="line-clamp-2">
-            {agent.description ||
-              "Open this agent to view its instructions and available tools."}
-          </CardDescription>
-        </Link>
-      </CardHeader>
-      <CardContent className="mt-auto">
-        <div className="agent-card-model">
-          <span>Model</span>
-          <span className="truncate" title={agent.resolvedModel || undefined}>
-            {agent.resolvedModel || agent.modelTier || "Workspace default"}
+    <Card className="agent-card" size="sm">
+      <Link
+        className="agent-card-link"
+        aria-label={`Open ${agent.name}`}
+        to={`/agents/${encodeURIComponent(agent.id)}`}
+      >
+        <div className="agent-card-identity">
+          <AgentAvatar id={agent.id} />
+          <CardTitle className="min-w-0 flex-1">
+            <h2 className="truncate" title={agent.name}>
+              {agent.name}
+            </h2>
+          </CardTitle>
+          <span
+            className="agent-health"
+            data-paused={isPaused || undefined}
+            title={agent.pausedReason ?? "Healthy"}
+          >
+            {isPaused ? "Paused" : <span className="sr-only">Healthy</span>}
           </span>
         </div>
-      </CardContent>
-      <CardFooter className="agent-card-footer">
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          {isMain ? <Badge variant="secondary">Main</Badge> : null}
+        <CardDescription className="line-clamp-2">
+          {agent.description ||
+            "Open this agent to view its instructions and available tools."}
+        </CardDescription>
+        <div className="agent-card-tags">
+          {isMain ? <span className="agent-tag">Main</span> : null}
           {roleTags.map((tag) => (
-            <Badge variant="secondary" key={tag}>
+            <span className="agent-tag" key={tag}>
               {tag}
-            </Badge>
+            </span>
           ))}
           {assignmentRole ? (
-            <Badge variant="secondary">{assignmentRole}</Badge>
+            <span className="agent-tag">{assignmentRole}</span>
           ) : null}
           {projectLabel ? (
-            <Badge className="max-w-full" variant="outline">
-              <QuietIcon name="folder" data-icon="inline-start" />
+            <span className="agent-tag" data-kind="project">
+              <QuietIcon name="folder" aria-hidden="true" />
               <span className="truncate">{projectLabel}</span>
-            </Badge>
+            </span>
           ) : null}
           {tools !== null ? (
             <span className="agent-tool-count">
@@ -149,19 +120,19 @@ function AgentCard({
             </span>
           ) : null}
         </div>
-        {isPaused ? (
-          <Button
-            className="ml-auto"
-            size="sm"
-            type="button"
-            variant="outline"
-            disabled={busy}
-            onClick={() => onResume(agent.id)}
-          >
-            {resuming ? "Resuming…" : "Resume"}
-          </Button>
-        ) : null}
-      </CardFooter>
+      </Link>
+      {isPaused ? (
+        <Button
+          className="agent-card-resume"
+          size="sm"
+          type="button"
+          variant="outline"
+          disabled={busy}
+          onClick={() => onResume(agent.id)}
+        >
+          {resuming ? "Resuming…" : "Resume"}
+        </Button>
+      ) : null}
     </Card>
   );
 }
@@ -283,7 +254,7 @@ export function AgentsPage() {
             title={filter ? "No matching agents" : "Your team starts here"}
             description={
               filter
-                ? "Try another name, project, model, or tier."
+                ? "Try another name, project, or role."
                 : "Add a member with its own instructions, tools, and skills."
             }
           >

@@ -10,7 +10,7 @@ Operator and channel delivery owns the browser adapter. Existing Rust/Swift proo
 | Project and Agent edits and settings persist through browser reload             | browser smoke with real Rust server                              | New browser forms and serialization                                                   | Replay procedure in README; results below |
 | Native layout, light/dark, empty states and narrow screens remain usable       | browser inspection and captured screenshots                      | Manual UI proof; no source-string assertions                                          | Results below                             |
 
-The UI follows `docs/design/mock.html` and native brand tokens. Current scope: Chat, Projects, Workflows, Agents, Team Activity and Settings. Native-only lifecycle, dictation, Telegram and other workspace sections remain outside this version.
+The UI follows the [RushDino Mock](https://claude.ai/artifact/F5Nvbv3AnkCTgNvWC4iAB5) canvas on Claude Design and native brand tokens. Current scope: Chat, Projects, Workflows, Agents, Team Activity and Settings. Native-only lifecycle, dictation, Telegram and other workspace sections remain outside this version.
 
 ## Verified result
 
@@ -23,7 +23,7 @@ The UI follows `docs/design/mock.html` and native brand tokens. Current scope: C
 
 ## Visual inspection
 
-Reference: `docs/design/mock.html`, rendered to `native-design-reference.png`. Implementation inspected through `view_image` at 1180×780 and 390×844, including chat, Project detail, Agent files, Settings light/dark and mobile drawer.
+Reference: the RushDino Mock canvas, rendered to `native-design-reference.png`. Implementation inspected through `view_image` at 1180×780 and 390×844, including chat, Project detail, Agent files, Settings light/dark and mobile drawer.
 
 | Comparison          | Evidence and decision                                                                                                                                          |
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |

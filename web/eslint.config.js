@@ -9,7 +9,6 @@ export default defineConfig([
   {
     ignores: [
       "dist/**",
-      "dist-openui/**",
       "dist-panel/**",
       "public/openui/**",
       "node_modules/**",

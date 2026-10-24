@@ -20,15 +20,6 @@
       "port": 3107
     },
     {
-      "name": "design-mock",
-      "runtimeExecutable": "sh",
-      "runtimeArgs": [
-        "-c",
-        "exec python3 -m http.server \"${PORT:-3109}\" --bind 127.0.0.1 --directory docs/design"
-      ],
-      "port": 3109
-    },
-    {
       "name": "web",
       "runtimeExecutable": "sh",
       "runtimeArgs": [
@@ -36,15 +27,6 @@
         "RUSHDINO_WEB_PORT=\"${PORT:-3001}\" exec bun --cwd web server.mjs"
       ],
       "port": 3001
-    },
-    {
-      "name": "design-mock-repo",
-      "runtimeExecutable": "sh",
-      "runtimeArgs": [
-        "-c",
-        "exec python3 -m http.server \"${PORT:-3110}\" --bind 127.0.0.1"
-      ],
-      "port": 3110
     }
   ]
 }

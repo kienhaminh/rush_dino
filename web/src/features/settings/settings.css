@@ -168,11 +168,10 @@
   white-space: nowrap;
   text-align: right;
 }
-.settings-identity-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-  padding-top: 4px;
+/* The four identity files are plain rows: a name and an Edit action. */
+.settings-identity-row {
+  min-height: 44px;
+  padding: 8px 0;
 }
 .settings-appearance {
   flex: none;
@@ -405,9 +404,6 @@
   border-radius: 16px;
   background: var(--card);
 }
-.settings-identity-grid {
-  padding-block: 16px;
-}
 .settings-save-row {
   padding-bottom: 16px;
 }
@@ -436,8 +432,12 @@
   display: none;
 }
 
+/* The title starts on the same line as the group labels and menu icons. */
 .workspace-sidebar [data-slot="sidebar-group"].settings-sidebar-heading {
-  padding: 12px 20px 0;
+  padding: 4px 10px 0;
+}
+.workspace-sidebar .settings-sidebar-heading h2 {
+  padding-inline: 10px;
 }
 
 .settings-provider-usage {

@@ -27,8 +27,8 @@
 
 - Use a disposable `RUSHDINO_HOME=<tmpdir>` for manual runs and tests. Store secrets in `credentials.toml`, never `config.toml`; keep secrets out of logs, traces, errors, and evidence artifacts.
 - The desktop app manages Telegram connections and agent questions; a Telegram run asks and is answered in its chat. The CLI handles bootstrap, service control, and hard repair.
-- Every UI change updates `docs/design/mock.html` in the same task, including affected screens, interactions, and states.
-- For brand changes, follow [docs/brand/BRAND.md](docs/brand/BRAND.md). Mirror `docs/brand/tokens.json` in `macos/Sources/RushDinoMac/Theme.swift` and `landing/app/globals.css`; after token changes run `python3 scripts/brand-preview.py`.
+- Every UI change updates the [RushDino Mock](https://claude.ai/artifact/F5Nvbv3AnkCTgNvWC4iAB5) canvas on Claude Design in the same task, including affected screens, interactions, and states; shared parts live in the [Design System](https://claude.ai/artifact/Sy3N6Ah5z8psCYRYcECtdC).
+- Follow [DESIGN.md](DESIGN.md) for colour, type, components and voice. A token change updates `macos/Sources/RushDinoMac/Theme.swift`, `web/src/styles.css`, `landing/app/globals.css` and the Design System artifact together.
 
 ## Verification
 
