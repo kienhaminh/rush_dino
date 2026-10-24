@@ -9,7 +9,7 @@ type TurnMessage = Pick<
 >;
 
 /**
- * How the chat lays out each turn, as on the Scenarios page. The steps head the
+ * How the chat lays out each turn. The steps head the
  * turn's first answer; a run can post several replies, and the first may lack a
  * trace link, so the turn takes any trace among them. What Dino says before a
  * tool call joins the steps, unless the turn ended there and it is the answer.

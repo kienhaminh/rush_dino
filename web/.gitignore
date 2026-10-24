@@ -1,6 +1,5 @@
 node_modules/
 dist/
-dist-openui/
 dist-panel/
 public/openui/
 *.tsbuildinfo
