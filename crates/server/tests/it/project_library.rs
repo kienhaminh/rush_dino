@@ -233,6 +233,8 @@ async fn project_library_and_knowledge_are_isolated_per_project() {
         )
         .await;
     evidence.record("beta.search", json!({"result": found}));
+    let searched: Value = serde_json::from_str(&found).unwrap();
+    assert_eq!(searched["searched"]["projectName"], "Beta", "{found}");
     let paths = hit_paths(&found);
     assert_eq!(paths.len(), 2, "{found}");
     assert!(paths
@@ -254,6 +256,20 @@ async fn project_library_and_knowledge_are_isolated_per_project() {
         4,
         "Main sees every Project: {found}"
     );
+    // Every hit names its Project, so Main never reads one Project's document as another's.
+    let labelled: Value = serde_json::from_str(&found).unwrap();
+    assert_eq!(labelled["searched"], "every Project", "{found}");
+    let mut owners: Vec<String> = labelled["hits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|hit| {
+            assert_eq!(hit["layer"], "project", "{hit}");
+            hit["projectName"].as_str().unwrap().to_owned()
+        })
+        .collect();
+    owners.sort();
+    assert_eq!(owners, ["Alpha", "Alpha", "Beta", "Beta"], "{found}");
 
     let found = h
         .tool(

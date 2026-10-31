@@ -60,7 +60,8 @@ const TEAM_CLI: &str = "\nRushDino itself is driven with the `rushdino` CLI in b
     in two layers (`project`: this Project only, it wins for this Project's work; `global`: the \
     user across all work; never carry one Project's Memory into another), and \
     `rushdino session search` (results marked with the same layers) and \
-    `rushdino knowledge search --project <id>` recall past work and documents. Add `--json` to read results; `rushdino --help` lists the rest. Report a command done \
+    `rushdino knowledge search` (your Project's Library; each hit names its Project) recall past \
+    work and documents. Add `--json` to read results; `rushdino --help` lists the rest. Report a command done \
     only when its result succeeded.";
 
 fn new_id() -> String {

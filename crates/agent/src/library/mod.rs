@@ -136,6 +136,14 @@ impl Library {
     }
 
     /// Projects `scope` may search: its own, or every Project for Main.
+    /// The name of Project `id`, if it exists.
+    pub async fn project_name(&self, id: &str) -> Result<Option<String>> {
+        Ok(sqlx::query_scalar("SELECT name FROM projects WHERE id=?")
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?)
+    }
+
     async fn visible_projects(&self, scope: &ProjectScope) -> Result<Vec<String>> {
         match scope {
             ProjectScope::Project(id) => Ok(vec![id.clone()]),

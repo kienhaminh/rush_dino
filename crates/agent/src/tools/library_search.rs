@@ -32,8 +32,9 @@ impl Tool for LibrarySearchTool {
          files of its linked folders, always up to date with disk. Returns absolute paths and \
          snippets; open a hit with `read`. A hit with `outdated` was contradicted by newer \
          work, and `repairedLinks` names the document each broken link means. Search before \
-         acting on a request so no Spec, Decision or note is missed. In Main it searches every \
-         Project."
+         acting on a request so no Spec, Decision or note is missed. A Library belongs to one \
+         Project; there is no global Library. In Main it searches every Project, and each hit \
+         names its Project: never apply one Project's document to another."
     }
 
     fn parameters(&self) -> Value {
@@ -60,6 +61,27 @@ impl Tool for LibrarySearchTool {
             AppError::Validation("library_search is only available in a Project or Main".into())
         })?;
         let hits = self.library.search(&scope, query, limit).await?;
-        Ok(json!({ "hits": hits }).to_string())
+        // Each hit is labelled with its Project, as Memory and history results are (ADR 0049).
+        let mut names = std::collections::HashMap::new();
+        let mut labelled = Vec::with_capacity(hits.len());
+        for hit in hits {
+            if !names.contains_key(&hit.project_id) {
+                let name = self.library.project_name(&hit.project_id).await?;
+                names.insert(hit.project_id.clone(), name);
+            }
+            let mut value =
+                serde_json::to_value(&hit).map_err(|e| AppError::Agent(e.to_string()))?;
+            value["layer"] = json!("project");
+            value["projectName"] = json!(names.get(&hit.project_id).cloned().flatten());
+            labelled.push(value);
+        }
+        let searched = match &scope {
+            project_scope::ProjectScope::Project(id) => json!({
+                "projectId": id,
+                "projectName": self.library.project_name(id).await?,
+            }),
+            project_scope::ProjectScope::Main => json!("every Project"),
+        };
+        Ok(json!({ "searched": searched, "hits": labelled }).to_string())
     }
 }

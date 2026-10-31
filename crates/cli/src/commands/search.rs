@@ -40,14 +40,17 @@ pub struct KnowledgeArgs {
     pub action: KnowledgeAction,
 }
 
-/// A project's library: its managed documents, uploads and linked folders.
+/// Project Libraries: each Project's managed documents, uploads and linked folders. There is no
+/// global Library.
 #[derive(Subcommand, Debug)]
 pub enum KnowledgeAction {
-    /// Full-text search a project's library
+    /// Full-text search Project Libraries; hits are grouped by Project
     Search {
         query: String,
+        /// The Project to search; omitted, every Project (an agent inside a Project always
+        /// searches its own)
         #[arg(long)]
-        project: String,
+        project: Option<String>,
         #[arg(long, default_value_t = 10)]
         limit: u32,
         #[arg(long)]
@@ -89,13 +92,52 @@ pub async fn knowledge(args: KnowledgeArgs) -> Result<()> {
         limit,
         json,
     } = args.action;
-    agent_tool(
-        "library",
-        json!({"query": query, "limit": limit.min(50)}),
-        Some(project),
-        json,
-    )
-    .await
+    let data = client()?
+        .post(
+            "/api/agent-tools/library",
+            json!({"args": {"query": query, "limit": limit.min(50)}, "projectId": project}),
+        )
+        .await?;
+    if json {
+        return print_json(&data);
+    }
+    let hits = data["hits"].as_array().cloned().unwrap_or_default();
+    if hits.is_empty() {
+        println!("{} Nothing found.", "i".yellow());
+        return Ok(());
+    }
+    let mut projects: Vec<(String, Vec<&serde_json::Value>)> = Vec::new();
+    for hit in &hits {
+        let heading = format!(
+            "## Project Library: {}",
+            hit["projectName"]
+                .as_str()
+                .or(hit["projectId"].as_str())
+                .unwrap_or("-")
+        );
+        match projects.iter_mut().find(|(known, _)| *known == heading) {
+            Some((_, found)) => found.push(hit),
+            None => projects.push((heading, vec![hit])),
+        }
+    }
+    for (heading, found) in projects {
+        println!("{}", heading.bold());
+        for hit in found {
+            let outdated = if hit.get("outdated").is_some() {
+                " (outdated)".red().to_string()
+            } else {
+                String::new()
+            };
+            println!(
+                "  - {}{} {}",
+                hit["path"].as_str().unwrap_or("-"),
+                outdated,
+                hit["snippet"].as_str().unwrap_or("").replace('\n', " ")
+            );
+        }
+        println!();
+    }
+    Ok(())
 }
 
 /// Searches past conversations: inside a Project its own and general history, otherwise all of
