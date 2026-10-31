@@ -31,6 +31,7 @@ mod engine_epoch;
 mod engine_experiments;
 mod engine_project_results;
 mod engine_promotions;
+pub mod engine_search;
 mod engine_skills;
 mod engine_suites;
 mod engine_trial_results;

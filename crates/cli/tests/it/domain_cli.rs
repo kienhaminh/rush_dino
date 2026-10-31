@@ -274,6 +274,71 @@ async fn domain_commands_drive_projects_skills_config_and_runs() {
         missing.stderr
     );
 
+    // Tasks, Workflow drafts, Specs and recall reach the same routes the app uses.
+    let draft = call!(&[
+        "tasks",
+        "create",
+        "--project",
+        &runs_id,
+        "--title",
+        "Price page",
+        "--request",
+        "Write the price page",
+        "--criterion",
+        "The page lists three plans",
+        "--json",
+    ])
+    .json();
+    let task_id = draft["id"].as_str().expect("task id").to_owned();
+    assert_eq!(draft["state"], "draft", "{draft}");
+    let tasks = call!(&["tasks", "list", "--project", &runs_id, "--json"]).json();
+    assert!(
+        tasks["items"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|t| t["id"] == task_id.as_str())),
+        "{tasks}"
+    );
+    let cancelled = call!(&["tasks", "command", &task_id, "cancel", "--json"]).json();
+    assert_eq!(cancelled["state"], "cancelled", "{cancelled}");
+
+    let process_file = home.join("process.json");
+    std::fs::write(
+        &process_file,
+        json!({"name": "Review", "purpose": "Review a draft", "instructions": "Read and comment.",
+               "completionCriteria": ["Every section has a comment"], "enabled": true, "maxNodes": 4,
+               "mode": "adaptive",
+               "validator": {"source": "return {passed: true, summary: 'ok', criteria: []};",
+                             "criteria": ["Every section has a comment"]}})
+        .to_string(),
+    )
+    .expect("process file");
+    let process_file = process_file.to_str().expect("utf-8 path");
+    let process = call!(&["processes", "create", "--file", process_file, "--json"]).json();
+    let process_id = process["id"].as_str().expect("process id").to_owned();
+    call!(&["processes", "update", &process_id, "--file", process_file]);
+    let processes = call!(&["processes", "list", "--json"]).json();
+    assert!(
+        processes["items"].as_array().is_some_and(|items| items
+            .iter()
+            .any(|p| p["id"] == process_id.as_str() && p["version"] == 2)),
+        "{processes}"
+    );
+
+    let specs = call!(&["specs", "list", "--project", &runs_id, "--json"]).json();
+    assert!(specs["items"].is_array(), "{specs}");
+
+    std::fs::write(
+        home.join("MEMORY.md"),
+        "# Preferences\nThe user drinks oolong tea.\n",
+    )
+    .expect("memory file");
+    let recalled = call!(&["search", "memory", "oolong", "--json"]);
+    assert!(recalled.stdout.contains("oolong"), "{}", recalled.stdout);
+    let history = call!(&["search", "history", "price", "--json"]).json();
+    assert!(history.is_object() || history.is_array(), "{history}");
+    let bogus = rushdino(home, &["search", "everything", "x"], None).await;
+    assert_ne!(bogus.code, 0, "{}", bogus.stdout);
+
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("domain_cli.json");
     std::fs::write(&path, serde_json::to_string_pretty(&transcript).unwrap())
         .expect("write artifact");

@@ -158,6 +158,9 @@ api_routes! {
     "/api/system/thinking-level" {
         PATCH routes::system::patch_thinking_level => "Set the thinking level",
     }
+    "/api/search/:kind" {
+        POST routes::search::search => "Search conversation history, memory or a project library as trusted Main",
+    }
     "/api/system/soul-memory" {
         GET routes::soul_memory::get_soul_memory_state => "Soul and memory files",
     }

@@ -67,7 +67,7 @@ rushdino start              # add --foreground to stay attached
 
 ## CLI
 
-Run `rushdino --help` for commands: service control, health, workflows, projects, skills, runs, runnable environments (`rushdino env`), config, the kill switch and upgrades.
+Run `rushdino --help` for commands: service control, health, projects, tasks, Workflows (`processes`, `workflow`), specs, search (`rushdino search history|memory|library`), skills, runs, runnable environments (`rushdino env`), config, the kill switch and upgrades.
 
 ## Development
 

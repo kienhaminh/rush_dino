@@ -69,6 +69,14 @@ enum Command {
     Cron(commands::cron::CronArgs),
     /// List, create, change and delete projects
     Projects(commands::projects::ProjectsArgs),
+    /// List, create and start durable tasks
+    Tasks(commands::tasks::TasksArgs),
+    /// List and draft the Workflows a task phase runs
+    Processes(commands::processes::ProcessesArgs),
+    /// List and read a project's specs
+    Specs(commands::specs::SpecsArgs),
+    /// Search conversation history, memory or a project's library
+    Search(commands::search::SearchArgs),
     /// Run a project branch in its own worktree and reach it at a *.localhost URL
     Env(commands::env::EnvArgs),
     /// List, install and remove skills
@@ -120,6 +128,10 @@ async fn run() -> Result<()> {
         Command::Workflow(args) => commands::workflow::run(args).await,
         Command::Cron(args) => commands::cron::run(args).await,
         Command::Projects(args) => commands::projects::run(args).await,
+        Command::Tasks(args) => commands::tasks::run(args).await,
+        Command::Processes(args) => commands::processes::run(args).await,
+        Command::Specs(args) => commands::specs::run(args).await,
+        Command::Search(args) => commands::search::run(args).await,
         Command::Env(args) => commands::env::run(args).await,
         Command::Skills(args) => commands::skills::run(args).await,
         Command::Config(args) => commands::config::run(args).await,

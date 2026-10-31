@@ -39,6 +39,7 @@ pub mod projects;
 pub mod promotions;
 pub mod providers;
 pub mod runs;
+pub mod search;
 pub mod sessions;
 pub mod skills;
 pub mod soul_memory;
