@@ -1,5 +1,5 @@
 //! Inline Intelligent UI: components an agent writes inside its Markdown reply.
-//! See docs/adr/0038-inline-intelligent-ui.md.
+//! See docs/adr/surfaces.md.
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};

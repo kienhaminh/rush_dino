@@ -1,0 +1,74 @@
+# Prompt context, Specs, Library and skills
+
+A conversation's system prompt is an Epoch snapshot, refreshed at the next successful compaction or context reset (with two narrow exceptions: a prompt contract change and Pinned instructions), so the prefix stays cache-stable and a running turn never sees its instructions change. Its Project context is Project instructions plus approved Spec criteria; nothing else from the Library is injected. Specs change only through operator-approved immutable revisions and bind Workflows and Verifier scoring. Other Documents are found on demand through per-Project full-text search that is never stale. Skills are discovered live, and a skill selected for a run is frozen with that run.
+
+## Prompts are Epoch snapshots refreshed at compaction (ADR 0005, ADR 0023)
+
+- A conversation captures its system prompt when its context starts and keeps it across turns and server restarts.
+- Changes to instruction files, user preferences, skill and agent indexes, Project context, Dreamer Guidance items and Pinned instructions reach the prompt at the next successful compaction or context reset. The next turn uses the refreshed prompt; the current turn keeps its original one. Failed compaction keeps the existing prompt. In Project prompts, the Project's Guidance replaces Main's.
+- Exception: when the prompt contract itself changes (for example new discovery or safety sections), an existing binding rebinds once at the next new-turn boundary without clearing history; a running turn keeps its prompt.
+- Exception: Pinned instructions (ADR 0035) reach the current Main conversation at once as a context message outside the cache-stable prefix, and the Epoch at its next refresh.
+- Starting a conversation, resetting its context or switching its provider or model loads the current files. Main loads `AGENTS.md` (or the onboarding `BOOTSTRAP.md`), `SOUL.md`, `IDENTITY.md` and `USER.md`.
+- `MEMORY.md` and daily notes are read from their current contents through memory tools, independently of prompt refresh.
+- Snapshots serve tracing, Dreaming evidence, Experiments and Workflow runs; they do not model provider cache lifetime. The operator can see when the current prompt differs from the bound snapshot, with pending changes waiting for the boundary. Contents and ordering are deterministic so the prefix is identical between turns.
+
+Why: stable contents preserve the cached system prefix between turns, and prompt changes land alongside the compacted history, which changes anyway. Tool discovery and provider cache policies can still affect reuse independently.
+
+## Project context is Project instructions plus approved Spec criteria (ADR 0023, ADR 0005, ADR 0008)
+
+- A Project Epoch's Project context is composed from the Project instructions and the approved Spec criteria plus changed sections. It is captured when the Epoch is created and refreshed after successful compaction or a context reset. The running turn keeps the context of its bound Epoch, so editing Project instructions or approving a new Spec revision affects only later boundaries.
+- Project instructions include the root `AGENTS.md` (fallback `agents.md`) of the workspace and each linked folder, deduplicated and scoped per root. These instruction sources are operator-selected and separate from ordinary Library Documents. Loading is confined, UTF-8 only and bounded (32 KiB per file, 64 KiB combined), never partial. Nested instruction files remain task-scoped reads.
+- Library Documents are never injected through manual or automatic pin state. The Project has no Library pin list, pin controls or pinned-document budget. The Glossary is an ordinary searchable Library Document, not specially injected. The full Spec text stays available through the Library.
+- New Project Workflow runs capture the same context at Start; their agent and agent-session nodes receive it from the frozen Epoch. Workflow revisions and their provider and model bindings stay fixed per run, independent of the Project context snapshot.
+- A bound historical Epoch is never rewritten, including any pin text it captured, so evidence resolves against exactly what the work saw; upgrades happen only at a new boundary, and recovered durable jobs keep their snapshot.
+
+Why: pinning made ordinary Library files a separate prompt control with its own budget and UI; agents search for other Documents instead. This replaces the pinning clauses of ADRs 0005 and 0008 and the Project pin references in ADRs 0010 and 0011; Spec approval and Workflow binding are unchanged.
+
+## Specs are living Documents changed through approved revisions (ADR 0008)
+
+- A Spec describes one feature or area of a Project (for non-code Projects, a recurring deliverable or standing question) and lives as long as that area does.
+- A draft is edited in place. Once the operator approves it, it becomes an immutable revision; every later change is a new revision that needs approval again. A Spec has at most one open revision (draft or submitted), based on the approved revision current when it opened, so revisions form a single line and nothing is rebased. Approval refuses a revision whose base is not the current revision.
+- A request that alters an approved Spec's goal, scope or acceptance criteria becomes a new revision and waits for approval before execution: the diff is the proposal, approval the gate, its criteria the Verifier's. Implementation-only changes need no revision. The PM decides whether an uncovered area gets a Spec; the operator can require one.
+- The DB owns approval. Spec text is Markdown in the Library's managed folder, read and searched like any Document. Status, revision number, approver and content hash live in the DB. Writes to an approved revision's file are refused, and a hash mismatch from an outside edit is detected.
+- A Spec has Goal, Scope / Non-goals, and Acceptance criteria with stable ids (`AC-1`, ...), plus optional Context and Open questions. A draft with open questions cannot be submitted.
+- A Workflow declares the current approved revisions it implements; Spec binding requires a Project context. It is admitted only if every criterion is covered by a node or explicitly marked out of scope for that Run. A Run keeps the revision it was admitted on. A scheduled run rebinds its copied Workflow to the current approved revisions and fails admission when a bound Spec has no approved revision or a criterion is now uncovered; the fix is revising the source Workflow.
+- Direct delegations bind no Spec and are not verified against one; work that must satisfy a Spec goes through a Workflow. The Verifier scores each criterion, and output that departs from an approved revision without a new revision raises a Spec drift Issue.
+- Only the operator retires a Spec; agents can only ask. Retiring is refused while a revision awaits approval, rejects an open draft, and is reversible. A retired Spec keeps its history and stays read-only, leaves new Project context and new Workflow bindings, and a running Run keeps its revision.
+
+Why: agents miss constraints they were never shown and drift from the request, so each Project needs a binding statement that outlives the request. Rejected: one Spec per request (closed Specs stop binding, pile up and contradict each other); OpenSpec-style deltas (revisions already are the proposal and gate); editing approved Specs in place (Runs scored against criteria they never saw, approval record lost); approval in frontmatter (an agent could approve its own Spec).
+
+## Library search is per-Project FTS5, reindexed at query time (ADR 0009)
+
+- Each Project's Library is indexed with SQLite FTS5 (BM25) over the managed folder and the text and code files in linked folders. Jev re-ranks results when available; otherwise the order is BM25 alone. Library-scoped `grep` and `read` remain the fallback.
+- Before returning results, search checks each indexed file for changes and reindexes what changed, so results never come from a stale index and no background watcher runs. Main's search walks the roots of every visible Project, so its latency grows with all Projects.
+- Coverage is deliberately incomplete: only known text and code extensions are indexed, git-ignored files are not, very large roots are indexed only up to a file count with a warning, and large files are skipped, so their content is unsearchable.
+- No query syntax reaches the index: terms are matched for high recall, and BM25 plus Jev carry precision. Text typed without tone marks matches accented text, and tone-distinct words collide; `đ` is not folded, pending a recall review.
+- Other formats enter only as uploads from the desktop app (the Telegram gateway carries none); their extracted text is what gets indexed. An upload without text or with a taken name is refused (OCR is out of scope). Agents read uploads and never write them.
+- Scope follows the Project of the session or task, not the Agent, because Agents are shared across Projects. A task sees its own Project's Library and Knowledge plus global Knowledge; Knowledge with no Project is global. What an Agent learns about how to work stays global. A task cannot read another Project's Library or Knowledge; only Main reads across Projects.
+
+Why: agents must find every relevant Document on their own, ranked and scoped to the Project. Rejected: embeddings for now (another model and index to keep fresh, no evidence lexical recall plus Jev falls short; revisit if measured recall is poor); a file watcher (a process per folder that can still lag); scoped `grep` alone (no ranking, cost grows with size). Cross-Project reads are deferred so context cannot leak between clients. Accepted cost: query latency grows with Library size.
+
+## The Library's structure is a DB outline over the managed folder (ADR 0011)
+
+Status: proposed; nothing is implemented yet.
+
+- Structure lives in the DB over the existing folders; search is unchanged and the outline only groups results. A Part is an ordered group of Documents; a Document belongs to one Part, and Specs sit in Parts beside other Documents. "Section" is not used, because Spec headings are already "changed sections".
+- A new outline seeds Part 1 Product behavior (Specs), Part 2 Operations & decisions, and Part 3 Reference. Unlisted files appear as Unsorted; linked folders stay read-only and are shown separately.
+- Numbers such as 1.2 are derived at render time and never stored or put in filenames or references. References use the path (`specs/<slug>.md`, `<slug>#AC-3`), so reordering breaks nothing.
+- The operator and the PM reorder and retitle through a versioned write; a stale writer is rejected and the UI rebases. Other agents only add Documents.
+- Documents that agents write without approval are reverted through DB-backed document versions, not git, because an agent with file access could rewrite git history in the managed folder.
+- Open conflict: ADR 0022 says Document versions live in managed Git, while this ADR and ADR 0035 point to DB-backed versions. Unresolved.
+- Project dreams can mark Library notes outdated and repair links (see memory-and-improvement.md).
+
+Why: the operator wants a numbered structure arranged with the PM. Rejected: numbered filenames (every reorder renames files, breaks references and forces reindexing, and skills write to fixed paths); ordering in frontmatter (approved Spec files refuse writes). Accepted cost: an agent writing outside the outline tool causes drift, which Unsorted absorbs.
+
+## Skills are run-scoped and discovered live (ADR 0027)
+
+- Skill selection is structured run input. Admission validates that each selected skill is installed and enabled; a malformed, missing or disabled selection fails with a clear error rather than being silently dropped. Skill counts and file sizes are bounded.
+- Each run retains the exact loaded `SKILL.md` with its source path and hash, and executes on that snapshot even if the file changes while queued. Selection does not change the conversation's Epoch; the skill body is injected into that run only. Run records expose skill provenance without duplicating instruction bodies.
+- Agents discover skills through live lexical name and description search and explicitly load what is relevant. Search and load read the installed files, not a catalog frozen in the Epoch. Loaded results stay in the run's tool trace; a later explicit load can get a newer version. Resource files a skill references are read through scoped file tools and are not frozen with it.
+- Selecting or loading a skill never registers or authorizes tools. Disabled skills and tools, agent allowlists and Project scope remain authoritative.
+- Sessions without discovery tools keep the static skill index in the Epoch. The bundled Workflow orchestration guidance stays preloaded.
+- Experiments keep their frozen skill subsets and static index; Trials cannot search or load live skills, which would bypass the Variant subset and read the mutable live home.
+
+Why: a frozen catalog in the Epoch goes stale until the next compaction, while a run must execute exactly what was admitted. Lexical search avoids a graph service or model-backed ranker.
