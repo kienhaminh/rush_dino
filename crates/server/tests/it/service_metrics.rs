@@ -7,8 +7,9 @@ use axum::{
     Json, Router,
 };
 use rushdino_agent::{
+    images::{ImageGenerator, ImageRequest},
     tool_registry::Tool,
-    tools::{image::ImageTool, web_search::WebSearchTool},
+    tools::web_search::WebSearchTool,
 };
 use rushdino_common::{
     jev::JevClient, service_usage::ServiceUsageStore, AppConfig, CredentialsConfig,
@@ -67,18 +68,19 @@ async fn paid_tool_requests_reach_metrics_without_counting_validation_or_rejecti
         .execute(json!({"query":"rate limited"}))
         .await
         .is_err());
-    let image = ImageTool::new(Some("fixture-secret".into()), home.path().join("images"))
+    let request = |name: &str| -> ImageRequest {
+        serde_json::from_value(json!({"prompt":"cat","name":name})).unwrap()
+    };
+    let image = ImageGenerator::new(Some("fixture-secret".into()), home.path().join("images"))
         .with_endpoint(format!("{mock}/image"))
         .with_usage_store(usage.clone());
-    image
-        .execute(json!({"prompt":"cat","filename":"cat"}))
-        .await
-        .unwrap();
-    let failed_image = ImageTool::new(Some("fixture-secret".into()), home.path().join("images"))
-        .with_endpoint(format!("{mock}/image_failure"))
-        .with_usage_store(usage.clone());
+    image.generate(request("cat"), None).await.unwrap();
+    let failed_image =
+        ImageGenerator::new(Some("fixture-secret".into()), home.path().join("images"))
+            .with_endpoint(format!("{mock}/image_failure"))
+            .with_usage_store(usage.clone());
     assert!(failed_image
-        .execute(json!({"prompt":"cat","filename":"failed"}))
+        .generate(request("failed"), None)
         .await
         .is_err());
     let jev = JevClient::with_endpoint("fixture-secret", format!("{mock}/jev"))

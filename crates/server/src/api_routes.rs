@@ -119,6 +119,9 @@ api_routes! {
     "/api/coding-sessions" {
         POST routes::coding_agents::run_coding_session => "Run a coding session as the calling agent and wait for it",
     }
+    "/api/images" {
+        POST routes::images::generate_image => "Generate an image as the calling agent",
+    }
     "/api/input-requests" {
         GET routes::input_requests::list_input_requests => "Questions waiting for the user",
     }

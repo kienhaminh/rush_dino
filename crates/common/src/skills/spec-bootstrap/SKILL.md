@@ -5,7 +5,7 @@ metadata:
   author: RushDino
   version: "1"
   audience: main
-allowed-tools: library_search read glob grep spec request_user_input conversation_history
+allowed-tools: read glob grep request_user_input bash
 ---
 
 # Spec bootstrap
@@ -14,7 +14,7 @@ Turn what a Project already is into Spec drafts the operator can approve. The dr
 
 ## 1. Survey
 
-Run `library-research` with broad terms, then map the linked folders with `glob` (entry points, routes, modules, README and docs). `conversation_history` search surfaces earlier requests and decisions. The survey is done when you can name every user-visible feature or area and the files that implement each one.
+Run `library-research` with broad terms, then map the linked folders with `glob` (entry points, routes, modules, README and docs). `rushdino session search "<terms>" --json` surfaces earlier requests and decisions. The survey is done when you can name every user-visible feature or area and the files that implement each one.
 
 ## 2. Propose the split
 
@@ -30,4 +30,4 @@ For each confirmed slug, follow `spec-authoring`:
 
 ## 4. Resolve and submit
 
-Batch the open questions from all drafts into rounds with `spec-grilling`, check each one with its answer, and `spec` `submit` every draft that passes. Report the submitted slugs and any draft still waiting on the operator.
+Batch the open questions from all drafts into rounds with `spec-grilling`, check each one with its answer, and submit every draft that passes with `rushdino project spec submit --project <id> <slug> --json`. Report the submitted slugs and any draft still waiting on the operator.

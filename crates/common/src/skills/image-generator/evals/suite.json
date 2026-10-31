@@ -1,5 +1,5 @@
 {
-  "description": "Use one image tool, preserve the user's visual and provider constraints, and rely on auto routing without duplicate generations or manual retries after an uncertain failure.",
+  "description": "Use one `rushdino image generate` call per image, preserve the user's visual and provider constraints, and rely on auto routing without duplicate generations or manual retries after an uncertain failure.",
   "inputs": [
     {"input": "Draw a friendly orange dinosaur as a square app icon. Use whichever connected account is available."},
     {"input": "Create a 4K wide snowy forest illustration with Gemini's API dimension settings."},

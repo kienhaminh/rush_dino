@@ -165,9 +165,7 @@ async fn variants_are_content_addressed_validated_and_frozen_once_used() {
         .cloned()
         .collect();
     assert!(!tools.is_empty());
-    assert!(!tools
-        .iter()
-        .any(|t| t == "request_user_input" || t == "image"));
+    assert!(!tools.iter().any(|t| t == "request_user_input"));
     let (status, again) = send(
         &app,
         Method::POST,
@@ -206,7 +204,6 @@ async fn variants_are_content_addressed_validated_and_frozen_once_used() {
             json!({"tools": [few_tools[0], "request_user_input"]}),
             "variant_tool_blocked",
         ),
-        (json!({"tools": ["image"]}), "variant_tool_blocked"),
         (json!({"tools": ["skill_search"]}), "variant_tool_blocked"),
         (json!({"tools": ["skill_load"]}), "variant_tool_blocked"),
         (

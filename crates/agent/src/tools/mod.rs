@@ -8,7 +8,6 @@ pub mod file_read;
 pub mod file_write;
 pub mod glob_search;
 pub mod grep_search;
-pub mod image;
 pub mod library_guard;
 pub mod present_message;
 pub mod request_user_input;

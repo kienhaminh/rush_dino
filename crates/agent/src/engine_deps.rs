@@ -25,7 +25,7 @@ use crate::{
         agent_turn::AgentTurnCtx, bash::ShellExecTool, command_task_gate::CommandTaskGate,
         danger_gate::DangerGate, delegate_to_agent::DelegateToAgentTool, file_edit::FileEditTool,
         file_read::FileReadTool, file_write::FileWriteTool, glob_search::GlobSearchTool,
-        grep_search::GrepSearchTool, image::ImageTool, library_guard::LibraryGuard,
+        grep_search::GrepSearchTool, library_guard::LibraryGuard,
         present_message::PresentMessageTool, request_user_input::RequestUserInputTool,
         skill_load::SkillLoadTool, skill_search::SkillSearchTool, web_fetch::WebFetchTool,
         web_search::WebSearchTool,
@@ -79,6 +79,7 @@ pub struct EngineDeps {
     pub project_requests: Arc<crate::project_requests::ProjectRequests>,
     pub studio_actions: Arc<crate::studios::actions::StudioActionGate>,
     pub guard: Arc<Guard>,
+    pub images: Arc<crate::images::ImageGenerator>,
 }
 
 pub fn build_engine_deps(
@@ -178,6 +179,11 @@ pub fn build_engine_deps(
         jev.clone(),
     ));
     let tool_timeout = config.tool_timeout_secs;
+    let images = Arc::new(
+        crate::images::ImageGenerator::new(gemini_api_key, home_dir.join("documents/images"))
+            .with_image_broker(system_broker.clone())
+            .with_usage_store(usage_store.clone()),
+    );
 
     // First Arc::new_cyclic builds the ToolRegistry. DelegateToAgentTool is
     // NOT registered here because it also needs Weak<SessionToolContext>, which
@@ -200,11 +206,6 @@ pub fn build_engine_deps(
             .with_allowed_hosts(allowed_external_hosts.clone())
             .with_usage_store(usage_c.clone());
         r.register(web_search);
-        r.register(
-            ImageTool::new(gemini_api_key, home_c.join("documents/images"))
-                .with_image_broker(system_broker_c.clone())
-                .with_usage_store(usage_c.clone()),
-        );
         let broker = &system_broker_c;
         r.register(CommandTaskGate::wrap(
             LibraryGuard::wrap(
@@ -326,5 +327,6 @@ pub fn build_engine_deps(
         project_requests,
         studio_actions,
         guard,
+        images,
     })
 }

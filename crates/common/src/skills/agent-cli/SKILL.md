@@ -7,18 +7,18 @@ RushDino has two command surfaces. Check the catalog first; use the older CLI ta
 
 ## Documented commands: the catalog is the source of truth
 
-The `command` tool runs every documented command. Discover before you act:
+Run every command from the `bash` tool; it runs as you. Discover before you act:
 
-1. `{"commandId":"catalog.list","contractVersion":1,"arguments":{}}` lists the scopes and the commands you can run now.
-2. `{"commandId":"catalog.list","contractVersion":1,"arguments":{"scope":"project"}}` lists one scope's commands.
-3. `{"commandId":"catalog.describe","contractVersion":1,"arguments":{"commandId":"project.folder.link"}}` returns a command's inputs, effects, preconditions and completion signals.
-4. Run it: `{"commandId":"project.folder.link","contractVersion":1,"arguments":{"projectId":"proj_…","path":"/abs/folder"}}`.
+1. `rushdino catalog list --json` lists the scopes and the commands you can run now.
+2. `rushdino catalog list --scope project --json` lists one scope's commands.
+3. `rushdino catalog describe --command-id project.folder.link --json` returns a command's inputs, effects, preconditions and completion signals.
+4. Run it: `rushdino project folder link --project-id proj_… --path /abs/folder --json`.
 
-The same commands run from a shell as `rushdino <scope> <action> --<flag> <value>`, for example `rushdino project folder link --project-id proj_… --path /abs/folder`; `rushdino <scope> --help` lists a scope's commands. Report a change as done only when the result has `"status":"succeeded"` and its completion signal holds. If no listed command fits, say so; never claim a change you did not make.
+`rushdino <scope> --help` lists a scope's commands. Report a change as done only when the result has `"status":"succeeded"` and its completion signal holds. If no listed command fits, say so; never claim a change you did not make.
 
 Projects and their folders (`project.*`), files, workspaces, processes, artifacts and the host (`machine.*`) are documented there and are not repeated below. `project.folder.unlink` needs the user's OK first, even when you run it from a shell.
 
-## Older CLI commands and tools
+## Older CLI commands
 
 Run these through the `bash` tool with `--json` for machine-readable output.
 
@@ -37,6 +37,8 @@ Run these through the `bash` tool with `--json` for machine-readable output.
 | Install / remove a skill | `rushdino skill install --name <n> --description <d> --file <path>` / `rushdino skill remove <n>` |
 | Read / change a setting | `rushdino config get <key>` / `rushdino config set <key> <value>` |
 | Check or stop a run | `rushdino run list --json` / `rushdino run wait <id> --json` / `rushdino run abort <id>` |
+| Hand a coding task to a local coding agent | `rushdino session code --claude-code\|--opencode\|--pi --task <text> --dir <project> --json` |
+| Generate an image | `rushdino image generate --prompt <text> --name <snake_case> --json` |
 | Search memory, past conversations or a library | `rushdino memory search <q>`, `rushdino session search <q>`, `rushdino knowledge search <q> --project <id>`; Dreaming learns the rest |
 | Read / write / edit files | use `read`, `write`, `edit` tools |
 | Web search / fetch | use `web_search`, `web_fetch` tools |
@@ -55,6 +57,22 @@ rushdino session history <id> [--limit N] [--json]
 rushdino session archive <id>
 rushdino session delete <id>
 ```
+
+### Coding sessions
+
+```
+rushdino session code --claude-code|--opencode|--pi|--codex --task <text> [--dir <project>] [--resume <session-id>] [--timeout <secs>] [--json]
+```
+
+Runs one local coding agent in a project directory (default: the current directory) and waits until it ends; the result carries the agent's `sessionId`, `status`, the tools it used (`activity`) and its final answer (`result`). Pass `--resume <sessionId>` with the same runner to continue that session. The agent writes only in that directory, and a risky shell command it runs waits for the user's OK. Codex cannot run sessions yet. Default limit 1800 seconds; set the `bash` call's `timeoutSeconds` (up to 3600) above `--timeout`.
+
+### Images
+
+```
+rushdino image generate --prompt <text> --name <snake_case> [--codex|--antigravity|--gemini] [--resolution 1K|2K|4K] [--aspect-ratio <w:h>] [--json]
+```
+
+Saves one PNG under the runtime home's `documents/images` and returns its `path` and `provider`. Without a backend flag it tries Codex, then Antigravity, then Gemini. Set the `bash` call's `timeoutSeconds` to 200 or more.
 
 ### Cron
 
@@ -82,7 +100,7 @@ rushdino workflow cancel <id> [--json]
 rushdino workflow retry <id> [--json]
 ```
 
-Create and start durable Workflows through the `workflow` tool. Use the CLI only to inspect state or recover a failed or paused Workflow.
+Draft a Workflow with `rushdino workflow create --file <json>` (the operator approves it in the app) and run durable work as a Task (`rushdino task create`, then `rushdino task command <id> start`); load the workflow-orchestration skill first.
 
 ### Agents
 

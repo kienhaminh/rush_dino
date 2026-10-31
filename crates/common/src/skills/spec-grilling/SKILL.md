@@ -7,7 +7,7 @@ metadata:
   version: "1"
   audience: main
   source: mattpocock/skills grilling, domain-modeling
-allowed-tools: request_user_input library_search read spec write edit
+allowed-tools: request_user_input read write edit bash
 ---
 
 # Spec grilling

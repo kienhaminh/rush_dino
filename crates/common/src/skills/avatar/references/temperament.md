@@ -4,7 +4,7 @@ A temperament is one primary trait, plus at most one secondary trait that adds a
 
 ## Choosing a trait
 
-A trait belongs to the agent. It is assigned once, when the agent is created (`spawn_agents` requires `temperament`), stored on the agent, and never changes; the avatar draws that trait and never picks another. A different personality means a different agent. This section is how the trait is chosen at that moment, and for an older agent that has none.
+A trait belongs to the agent. It is assigned once, when the agent is created (`rushdino agent create --temperament`), stored on the agent, and never changes; the avatar draws that trait and never picks another. A different personality means a different agent. This section is how the trait is chosen at that moment, and for an older agent that has none.
 
 - A trait the user states wins. Map their words to the table (Vietnamese and English names both work in the agent, the character file and the checker).
 - Otherwise read the teammate's description and role, and take the trait its work implies. Cues, not rules:

@@ -37,6 +37,18 @@ pub enum AgentsAction {
         icon: Option<String>,
         #[arg(long)]
         tools: Option<String>,
+        /// Installed skills to attach, comma-separated
+        #[arg(long)]
+        skills: Option<String>,
+        /// One personality trait, optionally a second after a comma; set once, never replaced
+        #[arg(long)]
+        temperament: Option<String>,
+        /// fast, balanced or deep
+        #[arg(long)]
+        model_tier: Option<String>,
+        /// Refuse when a teammate with this name already exists
+        #[arg(long)]
+        new: bool,
         #[arg(long)]
         data_capable: bool,
         #[arg(long)]
@@ -138,6 +150,10 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
             prompt,
             icon,
             tools,
+            skills,
+            temperament,
+            model_tier,
+            new,
             data_capable,
             json,
         } => {
@@ -145,6 +161,10 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
                 "name": name,
                 "description": description,
                 "dataCapable": data_capable,
+                "skills": skills,
+                "temperament": temperament,
+                "modelTier": model_tier,
+                "create": new,
             });
             if let Some(prompt) = prompt {
                 body["systemPrompt"] = json!(prompt);

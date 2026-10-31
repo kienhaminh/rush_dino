@@ -1,9 +1,9 @@
 ---
 name: rushdino-cli
-description: Use the rushdino CLI to manage RushDino system operations. Covers session management, sending messages to agents, recovering workflows, and managing projects, skills, config and runs. Use when you need to interact with the RushDino system programmatically rather than through tool calls.
+description: Use the rushdino CLI to manage RushDino system operations. Covers session management, coding sessions, images, sending messages to agents, recovering workflows, and managing projects, skills, config and runs. Use when you need to interact with the RushDino system programmatically rather than through tool calls.
 metadata:
   category: system
-  tags: rushdino, cli, sessions, workflows, projects, skills, config, runs
+  tags: rushdino, cli, sessions, coding agents, images, workflows, projects, skills, config, runs
 ---
 
 # rushdino CLI Reference
@@ -24,6 +24,17 @@ If the server is not running, commands exit non-zero with a clear error on stder
 | `rushdino session message <id> <message> [--json]` | Send a message to a session | `rushdino session message abc123 "Start analysis" --json` |
 | `rushdino session archive <id>` | Archive a session | `rushdino session archive abc123` |
 | `rushdino session delete <id>` | Delete a session | `rushdino session delete abc123` |
+
+---
+
+## Coding sessions and images
+
+| Command | Purpose | Example |
+|---------|---------|---------|
+| `rushdino session code --claude-code\|--opencode\|--pi\|--codex --task <text> [--dir <project>] [--resume <session-id>] [--timeout <secs>] [--json]` | Run one local coding agent in a project directory (default: the current directory) and wait for it; returns `sessionId`, `status`, `activity` and `result`. `--resume` continues an earlier session of the same runner. Codex cannot run sessions yet | `rushdino session code --claude-code --task "Fix the failing login test" --dir ~/code/shop --json` |
+| `rushdino image generate --prompt <text> --name <snake_case> [--codex\|--antigravity\|--gemini] [--resolution 1K\|2K\|4K] [--aspect-ratio <w:h>] [--json]` | Generate one PNG under `documents/images`; returns `path` and `provider`. Without a backend flag: Codex, then Antigravity, then Gemini | `rushdino image generate --prompt "orange dinosaur logo" --name dino_logo --json` |
+
+Both wait minutes: give the `bash` call a `timeoutSeconds` above the session's `--timeout` (default 1800) or 200 for an image. A coding agent writes only in its directory, and a risky shell command it runs waits for the user's OK.
 
 ---
 
@@ -50,7 +61,7 @@ If the server is not running, commands exit non-zero with a clear error on stder
 | `rushdino workflow cancel <id> [--json]` | Cancel a Workflow | `rushdino workflow cancel workflow-id --json` |
 | `rushdino workflow retry <id> [--json]` | Retry a failed Workflow within saved limits | `rushdino workflow retry workflow-id --json` |
 
-Create and start durable Workflows through the `workflow` tool; the CLI is for inspection and recovery.
+Draft a Workflow with `rushdino workflow create` and run durable work as a Task (below); these commands inspect and recover runs.
 
 ---
 

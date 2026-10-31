@@ -251,7 +251,7 @@ impl SystemBroker for LocalSystemBroker {
         &self,
         request: rushdino_agent::system_broker::ImageGenerationRequest,
     ) -> Result<Vec<u8>> {
-        self.refuse_command_task(request.run_id.as_deref(), "image")
+        self.refuse_command_task(request.run_id.as_deref(), "rushdino image generate")
             .await?;
         let service = self.codex_images.as_ref().ok_or_else(|| {
             AppError::ProviderFailed(rushdino_common::provider_failure::ProviderFailure {
@@ -270,7 +270,7 @@ impl SystemBroker for LocalSystemBroker {
         &self,
         request: rushdino_agent::system_broker::ImageGenerationRequest,
     ) -> Result<Vec<u8>> {
-        self.refuse_command_task(request.run_id.as_deref(), "image")
+        self.refuse_command_task(request.run_id.as_deref(), "rushdino image generate")
             .await?;
         self.safety
             .kill_switch

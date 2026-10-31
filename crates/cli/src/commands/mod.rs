@@ -6,6 +6,7 @@ pub mod doctor;
 pub mod downgrade;
 pub mod env;
 pub mod health;
+pub mod images;
 pub mod init;
 pub mod kill_switch;
 pub mod processes;

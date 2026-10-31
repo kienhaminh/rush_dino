@@ -6,7 +6,7 @@ metadata:
   author: RushDino
   version: "1"
   source: mattpocock/skills handoff
-allowed-tools: write read conversation_history
+allowed-tools: write read bash
 ---
 
 # Handoff

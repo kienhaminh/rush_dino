@@ -7,7 +7,7 @@ metadata:
   version: "1"
   audience: main
   source: mattpocock/skills domain-modeling
-allowed-tools: read write edit library_search
+allowed-tools: read write edit bash
 ---
 
 # Project glossary

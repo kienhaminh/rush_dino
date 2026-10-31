@@ -1,9 +1,13 @@
+//! Image generation an agent or the operator runs with `rushdino image generate`: one image from
+//! a text prompt, saved under the runtime home's `documents/images`. Auto tries OpenAI OAuth
+//! through Codex, then Antigravity Google sign-in, then a Gemini API key when a backend is
+//! unavailable or denies auth or quota; a named backend never switches.
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
-use async_trait::async_trait;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
 use chrono::Utc;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use rushdino_common::{
@@ -11,15 +15,48 @@ use rushdino_common::{
 };
 
 use crate::{
+    caller::Caller,
     system_broker::{ImageGenerationRequest, SharedSystemBroker},
-    tool_registry::Tool,
-    tools::bash::current_tool_execution_context,
 };
 
-#[path = "image_routing.rs"]
+#[path = "images_routing.rs"]
 mod routing;
 
-pub struct ImageTool {
+pub const RESOLUTIONS: [&str; 3] = ["1K", "2K", "4K"];
+pub const ASPECT_RATIOS: [&str; 10] = [
+    "1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9",
+];
+pub const PROVIDERS: [&str; 4] = ["auto", "codex", "antigravity", "gemini"];
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImageRequest {
+    pub prompt: String,
+    /// Output name in snake_case, no extension; the saved file is `<timestamp>-<name>.png`.
+    pub name: String,
+    /// `auto` (the default), `codex`, `antigravity` or `gemini`.
+    #[serde(default)]
+    pub provider: Option<String>,
+    /// `1K` (the default), `2K` or `4K`.
+    #[serde(default)]
+    pub resolution: Option<String>,
+    #[serde(default)]
+    pub aspect_ratio: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GeneratedImage {
+    /// The backend that made it: `codex`, `antigravity` or `gemini`.
+    pub provider: &'static str,
+    pub path: PathBuf,
+    /// Text the model returned alongside the image.
+    pub notes: Vec<String>,
+    /// Why each earlier backend was skipped under `auto`.
+    pub fallback: Vec<String>,
+}
+
+pub struct ImageGenerator {
     api_key: Option<String>,
     images_dir: PathBuf,
     endpoint: String,
@@ -27,10 +64,11 @@ pub struct ImageTool {
     image_broker: Option<SharedSystemBroker>,
 }
 
-const CALL_TIMEOUT: Duration = Duration::from_secs(180);
+/// Longest one Gemini request may take.
+pub const CALL_TIMEOUT: Duration = Duration::from_secs(180);
 const DEFAULT_ENDPOINT: &str = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-image-preview:generateContent";
 
-impl ImageTool {
+impl ImageGenerator {
     pub fn new(api_key: Option<String>, images_dir: PathBuf) -> Self {
         Self {
             api_key,
@@ -55,122 +93,62 @@ impl ImageTool {
         self.image_broker = Some(broker);
         self
     }
-}
 
-#[async_trait]
-impl Tool for ImageTool {
-    fn name(&self) -> &str {
-        "image"
-    }
-
-    fn timeout(&self) -> Option<Duration> {
-        Some(CALL_TIMEOUT)
-    }
-
-    fn description(&self) -> &str {
-        "Generate one image from a text prompt. Auto tries OpenAI OAuth through Codex, \
-        then Antigravity Google sign-in, then a Gemini API key when a backend is unavailable \
-        or denies auth/quota. Explicit codex, antigravity, or gemini stays on that provider. \
-        Returns the provider and saved image path. Use the image-generator skill for parameters."
-    }
-
-    fn parameters(&self) -> Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "provider": {
-                    "type": "string",
-                    "enum": ["auto", "codex", "gemini", "antigravity"],
-                    "description": "auto tries codex, antigravity, then gemini on unavailable, authentication or quota failures. Explicit providers never switch. Timeouts, invalid outputs and permission failures stop the call."
-                },
-                "prompt": {
-                    "type": "string",
-                    "description": "Image description"
-                },
-                "filename": {
-                    "type": "string",
-                    "description": "Output name in snake_case, ≤3 words, no extension (e.g. hero_robot_icon)"
-                },
-                "resolution": {
-                    "type": "string",
-                    "enum": ["1K", "2K", "4K"],
-                    "description": "Target resolution (default: 1K). CLI backends choose final output dimensions."
-                },
-                "aspect_ratio": {
-                    "type": "string",
-                    "enum": ["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"],
-                    "description": "Output aspect ratio (optional; model picks freely if omitted)"
-                }
-            },
-            "required": ["prompt", "filename"]
-        })
-    }
-
-    async fn execute(&self, args: Value) -> Result<String> {
-        let prompt = args
-            .get("prompt")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .ok_or_else(|| AppError::Validation("prompt is required".to_owned()))?;
-
-        let filename = args
-            .get("filename")
-            .and_then(Value::as_str)
-            .filter(|value| !value.is_empty() && value.len() <= 120)
-            .ok_or_else(|| AppError::Validation("filename is required".to_owned()))?;
-
-        if !filename
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_')
-        {
-            return Err(AppError::Validation("invalid filename".to_owned()));
+    /// Generates one image for `caller` (none for the operator); the broker refuses a Codex or
+    /// Antigravity image inside a command task and while the kill switch is engaged.
+    pub async fn generate(
+        &self,
+        request: ImageRequest,
+        caller: Option<&Caller>,
+    ) -> Result<GeneratedImage> {
+        let prompt = request.prompt.trim();
+        if prompt.is_empty() {
+            return Err(AppError::Validation("prompt is required".to_owned()));
         }
-
-        let resolution = args
-            .get("resolution")
-            .and_then(Value::as_str)
-            .unwrap_or("1K");
-        if !matches!(resolution, "1K" | "2K" | "4K") {
+        let name = request.name.trim();
+        if name.is_empty() || name.len() > 120 {
+            return Err(AppError::Validation("name is required".to_owned()));
+        }
+        if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            return Err(AppError::Validation(
+                "invalid name: use letters, digits and underscores".to_owned(),
+            ));
+        }
+        let resolution = request.resolution.as_deref().unwrap_or("1K");
+        if !RESOLUTIONS.contains(&resolution) {
             return Err(AppError::Validation(format!(
                 "invalid resolution: {resolution}"
             )));
         }
-
-        const VALID_RATIOS: &[&str] = &[
-            "1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9",
-        ];
-        let aspect_ratio = args.get("aspect_ratio").and_then(Value::as_str);
+        let aspect_ratio = request.aspect_ratio.as_deref();
         if let Some(ratio) = aspect_ratio {
-            if !VALID_RATIOS.contains(&ratio) {
+            if !ASPECT_RATIOS.contains(&ratio) {
                 return Err(AppError::Validation(format!(
                     "invalid aspect_ratio: {ratio}"
                 )));
             }
         }
-
-        let provider = args
-            .get("provider")
-            .and_then(Value::as_str)
-            .unwrap_or("auto");
-        if !matches!(provider, "auto" | "codex" | "antigravity" | "gemini") {
-            return Err(AppError::Validation("invalid image provider".into()));
+        let provider = request.provider.as_deref().unwrap_or("auto");
+        if !PROVIDERS.contains(&provider) {
+            return Err(AppError::Validation(format!(
+                "invalid image provider: {provider}"
+            )));
         }
         let request = ImageGenerationRequest {
             prompt: prompt.to_owned(),
             resolution: resolution.to_owned(),
             aspect_ratio: aspect_ratio.map(str::to_owned),
-            run_id: current_tool_execution_context().and_then(|context| context.run_id),
+            run_id: caller.and_then(|caller| caller.run.clone()),
         };
         if provider == "auto" {
-            self.generate_auto(&request, filename).await
+            self.generate_auto(&request, name).await
         } else {
-            self.generate_provider(provider, &request, filename).await
+            self.generate_provider(provider, &request, name).await
         }
     }
 }
 
-impl ImageTool {
+impl ImageGenerator {
     fn output_path(&self, filename: &str) -> Result<PathBuf> {
         std::fs::create_dir_all(&self.images_dir)
             .map_err(|e| AppError::Agent(format!("failed to save image: {e}")))?;
@@ -186,7 +164,7 @@ impl ImageTool {
         resolution: &str,
         aspect_ratio: Option<&str>,
         output_path: PathBuf,
-    ) -> Result<String> {
+    ) -> Result<GeneratedImage> {
         let mut image_config = json!({ "imageSize": resolution });
         if let Some(ratio) = aspect_ratio {
             image_config["aspectRatio"] = json!(ratio);
@@ -273,7 +251,7 @@ impl ImageTool {
                     .and_then(Value::as_str)
                     .unwrap_or("");
                 if !mime.starts_with("image/") {
-                    tracing::warn!("image tool: unexpected mimeType '{mime}', skipping part");
+                    tracing::warn!("image generation: unexpected mimeType '{mime}', skipping part");
                     continue;
                 }
 
@@ -298,10 +276,12 @@ impl ImageTool {
             return Err(AppError::Agent("no image returned by model".to_owned()));
         }
 
-        let mut lines = vec!["Provider: Gemini (API key)".to_owned()];
-        lines.extend(text_lines);
-        lines.push(format!("Image saved: {}", output_path.display()));
-        Ok(lines.join("\n"))
+        Ok(GeneratedImage {
+            provider: "gemini",
+            path: output_path,
+            notes: text_lines,
+            fallback: Vec::new(),
+        })
     }
 }
 
@@ -337,56 +317,5 @@ fn gemini_image_cost(response: &Value) -> Option<f64> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::ImageTool;
-    use crate::tool_registry::Tool;
-    use serde_json::json;
-    use tempfile::tempdir;
-
-    #[tokio::test]
-    async fn rejects_invalid_inputs() {
-        let cases = [
-            (
-                None,
-                json!({"prompt": "a cat", "filename": "test_cat"}),
-                "GEMINI_API_KEY missing",
-            ),
-            (
-                Some("   "),
-                json!({"prompt": "a cat", "filename": "test_cat"}),
-                "GEMINI_API_KEY missing",
-            ),
-            (
-                Some("fake-key"),
-                json!({"prompt": "x", "filename": "foo/bar"}),
-                "invalid filename",
-            ),
-            (
-                Some("fake-key"),
-                json!({"prompt": "x", "filename": "../etc/passwd"}),
-                "invalid filename",
-            ),
-            (
-                Some("fake-key"),
-                json!({"prompt": "x", "filename": "test_img", "resolution": "8K"}),
-                "invalid resolution",
-            ),
-            (
-                Some("fake-key"),
-                json!({"prompt": "x", "filename": "test_img", "aspect_ratio": "5:3"}),
-                "invalid aspect_ratio",
-            ),
-        ];
-
-        for (api_key, input, expected_error) in cases {
-            let dir = tempdir().unwrap();
-            let tool = ImageTool::new(api_key.map(str::to_owned), dir.path().to_path_buf());
-            let err = tool.execute(input).await.unwrap_err();
-            let msg = err.to_string();
-            assert!(
-                msg.contains(expected_error),
-                "expected {expected_error:?}, got: {msg}"
-            );
-        }
-    }
-}
+#[path = "images_tests.rs"]
+mod tests;

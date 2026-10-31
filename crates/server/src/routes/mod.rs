@@ -18,6 +18,7 @@ pub mod epochs;
 pub mod experiments;
 pub mod graph;
 pub mod health;
+pub mod images;
 pub mod input_requests;
 pub mod kill_switch;
 pub mod library;

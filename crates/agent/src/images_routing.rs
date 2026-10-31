@@ -1,4 +1,4 @@
-use super::ImageTool;
+use super::{GeneratedImage, ImageGenerator};
 use crate::system_broker::ImageGenerationRequest;
 use crate::tool_call_metrics::NOT_CONFIGURED;
 use rushdino_common::{
@@ -7,12 +7,12 @@ use rushdino_common::{
     AppError, Result,
 };
 
-impl ImageTool {
+impl ImageGenerator {
     pub(super) async fn generate_auto(
         &self,
         request: &ImageGenerationRequest,
         filename: &str,
-    ) -> Result<String> {
+    ) -> Result<GeneratedImage> {
         let mut failures = Vec::new();
         let mut kinds = Vec::new();
         for (provider, name) in [
@@ -47,9 +47,7 @@ impl ImageTool {
             }
             match self.generate_provider(provider, request, filename).await {
                 Ok(mut result) => {
-                    if !failures.is_empty() {
-                        result.push_str(&format!("\nFallback: {}", failures.join("; ")));
-                    }
+                    result.fallback = failures;
                     return Ok(result);
                 }
                 Err(error) => match fallback_reason(&error) {
@@ -85,7 +83,7 @@ impl ImageTool {
         provider: &str,
         request: &ImageGenerationRequest,
         filename: &str,
-    ) -> Result<String> {
+    ) -> Result<GeneratedImage> {
         if provider == "gemini" {
             let api_key = self.api_key().ok_or_else(|| AppError::Refused {
                 kind: RefusalKind::Invalid,
@@ -119,15 +117,16 @@ impl ImageTool {
         if let Some(usage_store) = &self.usage_store {
             usage_store.record(provider, "image_generation", None).await;
         }
-        Ok(format!(
-            "Provider: {}\nImage saved: {}",
-            if provider == "antigravity" {
-                "Antigravity (Google sign-in)"
+        Ok(GeneratedImage {
+            provider: if provider == "antigravity" {
+                "antigravity"
             } else {
-                "Codex (OpenAI OAuth)"
+                "codex"
             },
-            output.display()
-        ))
+            path: output,
+            notes: Vec::new(),
+            fallback: Vec::new(),
+        })
     }
 }
 

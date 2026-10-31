@@ -7,7 +7,7 @@ metadata:
   version: "1"
   audience: main
   source: mattpocock/skills setup-matt-pocock-skills
-allowed-tools: read glob grep write edit bash command request_user_input
+allowed-tools: read glob grep write edit bash request_user_input
 ---
 
 # Setup Project docs

@@ -45,6 +45,7 @@ mod engine_workflow_sessions;
 pub mod epoch;
 pub mod experiments;
 mod follow_up_pins;
+pub mod images;
 pub mod inbox_dispatcher;
 mod inbox_project;
 pub mod input_validation;

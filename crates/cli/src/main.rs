@@ -73,6 +73,9 @@ enum Command {
     /// Teammates: list, create and assign work
     #[command(alias = "agents")]
     Agent(commands::agents::AgentsArgs),
+    /// Generate images
+    #[command(alias = "images")]
+    Image(commands::images::ImageArgs),
     /// Search memory files and Observations
     Memory(commands::search::MemoryArgs),
     /// Search a project's library
@@ -129,6 +132,7 @@ async fn run() -> Result<()> {
         Command::Workflow(args) => commands::workflow::run(args).await,
         Command::Task(args) => commands::tasks::run(args).await,
         Command::Agent(args) => commands::agents::run(args).await,
+        Command::Image(args) => commands::images::run(args).await,
         Command::Memory(args) => commands::search::memory(args).await,
         Command::Knowledge(args) => commands::search::knowledge(args).await,
         Command::Skill(args) => commands::skills::run(args).await,

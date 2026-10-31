@@ -9,8 +9,9 @@ use async_trait::async_trait;
 use axum::{extract::State, routing::post, Json, Router};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use rushdino_agent::{
-    system_broker::ImageGenerationRequest, tools::image::ImageTool, InputRequest,
-    InputRequestResult, ShellExecRequest, ShellExecResult, SystemBroker, Tool,
+    images::{GeneratedImage, ImageGenerator, ImageRequest},
+    system_broker::ImageGenerationRequest,
+    InputRequest, InputRequestResult, ShellExecRequest, ShellExecResult, SystemBroker,
 };
 use rushdino_common::{
     provider_failure::{ProviderErrorKind, ProviderFailure},
@@ -120,7 +121,7 @@ async fn gemini(
 
 struct Fixture {
     dir: tempfile::TempDir,
-    tool: ImageTool,
+    images: ImageGenerator,
     calls: Arc<Mutex<Vec<String>>>,
     server: tokio::task::JoinHandle<()>,
 }
@@ -135,7 +136,7 @@ impl Fixture {
             .with_state(calls.clone());
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let dir = tempfile::tempdir().unwrap();
-        let tool = ImageTool::new(
+        let images = ImageGenerator::new(
             api_key.then(|| "fixture-key".into()),
             dir.path().join("images"),
         )
@@ -148,17 +149,21 @@ impl Fixture {
         }));
         Self {
             dir,
-            tool,
+            images,
             calls,
             server,
         }
     }
-    async fn execute(&self, provider: Option<&str>) -> Result<String> {
-        let mut args = json!({"prompt":"orange dinosaur","filename":"dino","resolution":"2K","aspect_ratio":"16:9"});
+    async fn execute(&self, provider: Option<&str>) -> Result<GeneratedImage> {
+        let mut args = json!({"prompt":"orange dinosaur","name":"dino","resolution":"2K","aspectRatio":"16:9"});
         if let Some(provider) = provider {
             args["provider"] = json!(provider);
         }
-        self.tool.execute(args).await
+        self.generate(args).await
+    }
+    async fn generate(&self, args: Value) -> Result<GeneratedImage> {
+        let request: ImageRequest = serde_json::from_value(args).unwrap();
+        self.images.generate(request, None).await
     }
     fn assert_calls(&self, expected: &[&str]) {
         assert_eq!(*self.calls.lock().unwrap(), expected);
@@ -181,35 +186,35 @@ async fn auto_uses_the_first_successful_backend_once_and_preserves_parameters() 
             true,
             Outcome::Success,
             Outcome::Success,
-            "Codex",
+            "codex",
             vec!["codex"],
         ),
         (
             false,
             Outcome::Success,
             Outcome::Success,
-            "Antigravity",
+            "antigravity",
             vec!["antigravity"],
         ),
         (
             true,
             Outcome::Quota,
             Outcome::Success,
-            "Antigravity",
+            "antigravity",
             vec!["codex", "antigravity"],
         ),
         (
             true,
             Outcome::Auth,
             Outcome::Quota,
-            "Gemini",
+            "gemini",
             vec!["codex", "antigravity", "gemini"],
         ),
         (
             false,
             Outcome::Missing,
             Outcome::Missing,
-            "Gemini",
+            "gemini",
             vec!["antigravity", "gemini"],
         ),
     ];
@@ -222,16 +227,10 @@ async fn auto_uses_the_first_successful_backend_once_and_preserves_parameters() 
             .execute((index % 2 == 0).then_some("auto"))
             .await
             .unwrap();
-        assert!(
-            result.contains(&format!("Provider: {provider}")),
-            "{result}"
-        );
+        assert_eq!(result.provider, provider, "{result:?}");
         fixture.assert_calls(&expected);
-        let path = result
-            .lines()
-            .find_map(|line| line.strip_prefix("Image saved: "))
-            .unwrap();
-        assert!(std::path::Path::new(path).starts_with(fixture.dir.path().join("images")));
+        let path = &result.path;
+        assert!(path.starts_with(fixture.dir.path().join("images")));
         let png = std::fs::read(path).unwrap();
         assert_eq!(png, STANDARD.decode(PNG).unwrap());
         assert_eq!(
@@ -242,8 +241,11 @@ async fn auto_uses_the_first_successful_backend_once_and_preserves_parameters() 
         );
         if index == 2 {
             assert!(
-                result.contains("Fallback:") && result.contains("quota"),
-                "{result}"
+                result
+                    .fallback
+                    .iter()
+                    .any(|reason| reason.contains("quota")),
+                "{result:?}"
             );
         }
         observations
@@ -270,7 +272,7 @@ async fn explicit_providers_never_switch_and_success_names_the_backend() {
         let result = fixture.execute(Some(provider)).await;
         fixture.assert_calls(&[provider]);
         if provider == "gemini" {
-            assert!(result.unwrap().contains("Provider: Gemini"));
+            assert_eq!(result.unwrap().provider, "gemini");
         } else {
             assert!(result.unwrap_err().to_string().contains("quota"));
             fixture.assert_no_image();
@@ -304,17 +306,17 @@ async fn auto_stops_on_halts_refusals_timeouts_rejections_and_invalid_output() {
 async fn invalid_arguments_do_not_attempt_a_backend_and_exhaustion_reports_connections() {
     let fixture = Fixture::new(true, Outcome::Auth, Outcome::Quota, false).await;
     for patch in [
-        json!({"filename":"../escape"}),
+        json!({"name":"../escape"}),
         json!({"provider":"other"}),
         json!({"prompt":" "}),
         json!({"resolution":"8K"}),
-        json!({"aspect_ratio":"22:9"}),
+        json!({"aspectRatio":"22:9"}),
     ] {
-        let mut args = json!({"prompt":"orange dinosaur","filename":"dino","resolution":"2K","aspect_ratio":"16:9"});
+        let mut args = json!({"prompt":"orange dinosaur","name":"dino","resolution":"2K","aspectRatio":"16:9"});
         args.as_object_mut()
             .unwrap()
             .extend(patch.as_object().unwrap().clone());
-        assert!(fixture.tool.execute(args).await.is_err());
+        assert!(fixture.generate(args).await.is_err());
     }
     fixture.assert_calls(&[]);
     let error = fixture.execute(None).await.unwrap_err().to_string();

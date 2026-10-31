@@ -3,8 +3,9 @@
 use async_trait::async_trait;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use rushdino_agent::{
-    system_broker::ImageGenerationRequest, tools::image::ImageTool, InputRequest,
-    InputRequestResult, ShellExecRequest, ShellExecResult, SystemBroker, Tool,
+    images::{GeneratedImage, ImageGenerator, ImageRequest},
+    system_broker::ImageGenerationRequest,
+    InputRequest, InputRequestResult, ShellExecRequest, ShellExecResult, SystemBroker,
 };
 use rushdino_common::{
     config::{AuthMethod, Provider, ProviderProfile},
@@ -39,7 +40,7 @@ impl SystemBroker for Broker {
 }
 struct Fixture {
     dir: tempfile::TempDir,
-    tool: Arc<ImageTool>,
+    images: Arc<ImageGenerator>,
     listener: tokio::net::TcpListener,
     auth: PathBuf,
 }
@@ -71,8 +72,8 @@ impl Fixture {
             .replace("__PRIVATE__", private.to_str().unwrap())
             .replace("__JPEG__", &STANDARD.encode(jpg));
         let binary = support::fake_cli::install(&bin, "agy", &script);
-        let tool = Arc::new(
-            ImageTool::new(Some("must-not-fallback".into()), dir.path().join("images"))
+        let images = Arc::new(
+            ImageGenerator::new(Some("must-not-fallback".into()), dir.path().join("images"))
                 .with_endpoint("http://127.0.0.1:1/images")
                 .with_image_broker(Arc::new(Broker {
                     binary,
@@ -81,7 +82,7 @@ impl Fixture {
         );
         Self {
             dir,
-            tool,
+            images,
             listener,
             auth,
         }
@@ -96,28 +97,26 @@ impl Fixture {
         .await
         .expect("fixture did not launch")
     }
-    async fn execute(&self) -> Result<String> {
-        self.tool.execute(json!({"provider":"antigravity","prompt":"orange dinosaur","filename":"antigravity_dino","resolution":"2K","aspect_ratio":"16:9"})).await
+    async fn execute(&self) -> Result<GeneratedImage> {
+        self.images.generate(request(json!({"provider":"antigravity","prompt":"orange dinosaur","name":"antigravity_dino","resolution":"2K","aspectRatio":"16:9"})), None).await
     }
     fn unchanged(&self) {
         assert_eq!(std::fs::read_to_string(&self.auth).unwrap(), SECRET)
     }
 }
-fn saved(result: &str) -> &Path {
-    Path::new(
-        result
-            .lines()
-            .find_map(|line| line.strip_prefix("Image saved: "))
-            .unwrap(),
-    )
+fn saved(result: &GeneratedImage) -> &Path {
+    &result.path
+}
+fn request(args: Value) -> ImageRequest {
+    serde_json::from_value(args).unwrap()
 }
 
 #[tokio::test]
-async fn image_tool_uses_private_sign_in_snapshot_and_normalizes_png_and_jpeg() {
+async fn image_generation_uses_private_sign_in_snapshot_and_normalizes_png_and_jpeg() {
     for mode in ["success", "jpeg"] {
         let fixture = Fixture::new(mode).await;
         let result = fixture.execute().await.unwrap();
-        assert!(result.contains("Antigravity (Google sign-in)"));
+        assert_eq!(result.provider, "antigravity");
         assert!(saved(&result).starts_with(fixture.dir.path().join("images")));
         let png = std::fs::read(saved(&result)).unwrap();
         assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
@@ -220,9 +219,13 @@ fn terminated(pid: i32) -> bool {
 #[tokio::test]
 async fn cancellation_stops_process_group_and_removes_credential_snapshot() {
     let fixture = Fixture::new("cancel").await;
-    let tool = fixture.tool.clone();
+    let images = fixture.images.clone();
     let task = tokio::spawn(async move {
-        tool.execute(json!({"provider":"antigravity","prompt":"dinosaur","filename":"cancel"}))
+        images
+            .generate(
+                request(json!({"provider":"antigravity","prompt":"dinosaur","name":"cancel"})),
+                None,
+            )
             .await
     });
     let observed = fixture.observe().await;
@@ -245,7 +248,7 @@ async fn cancellation_stops_process_group_and_removes_credential_snapshot() {
 
 #[tokio::test]
 #[ignore = "live Google sign-in: consumes one image from the Antigravity account"]
-async fn live_registered_image_tool_uses_antigravity_google_sign_in() {
+async fn live_image_generation_uses_antigravity_google_sign_in() {
     assert_eq!(
         std::env::var("RUSHDINO_ANTIGRAVITY_LIVE").as_deref(),
         Ok("1")
@@ -276,7 +279,7 @@ async fn live_registered_image_tool_uses_antigravity_google_sign_in() {
         crate::support::build_test_app_with_state(&home, config, CredentialsConfig::default())
             .await;
     let start = std::time::Instant::now();
-    let result=state.engine().unwrap().tool_registry.get("image").unwrap().execute(json!({"provider":"antigravity","prompt":"A friendly orange dinosaur beside a blue gear, clean flat illustration, white background","filename":"antigravity_dinosaur","resolution":"1K","aspect_ratio":"1:1"})).await.unwrap();
+    let result = state.engine().unwrap().generate_image(request(json!({"provider":"antigravity","prompt":"A friendly orange dinosaur beside a blue gear, clean flat illustration, white background","name":"antigravity_dinosaur","resolution":"1K","aspectRatio":"1:1"})), None).await.unwrap();
     let png = std::fs::read(saved(&result)).unwrap();
     let decoded = image::load_from_memory(&png).unwrap();
     assert!(decoded.width() >= 512 && decoded.height() >= 512);

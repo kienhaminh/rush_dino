@@ -6,7 +6,7 @@ metadata:
   author: RushDino
   version: "1"
   source: mattpocock/skills code-review
-allowed-tools: bash read glob grep spec library_search delegate
+allowed-tools: bash read glob grep delegate
 ---
 
 # Code review
@@ -19,7 +19,7 @@ Use the commit, branch or tag you were given; ask if none was. Check it resolves
 
 ## 2. Gather both sources
 
-- **Spec**: the approved Spec revision and criteria the work covers (`spec` `get`), or the brief. If there is none, the Spec axis reports "no spec available".
+- **Spec**: the approved Spec revision and criteria the work covers (`rushdino project spec get --project <id> <slug> --json`), or the brief. If there is none, the Spec axis reports "no spec available".
 - **Standards**: the repository's own documents (AGENTS.md, CONTRIBUTING, coding standards), plus the smell baseline below. A documented standard always overrides the baseline.
 
 ## 3. Review each axis

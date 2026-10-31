@@ -1,5 +1,5 @@
-//! `rushdino session code` reaches its route with signed requests and the agent's caller header,
-//! and prints the domain's answer. Writes the transcript to
+//! `rushdino session code` and `rushdino image generate` reach their routes with signed requests
+//! and the agent's caller header, and print the domain's answer. Writes the transcript to
 //! `$CARGO_TARGET_TMPDIR/coding_session_cli.json`.
 //!
 //! Failure modes this guards:
@@ -7,6 +7,7 @@
 //! - `--resume`, `--dir` or `--timeout` do not reach the session;
 //! - a runner that cannot run sessions (Codex) or is not installed exits zero;
 //! - `--json` prints something other than the server's JSON;
+//! - an image request skips the domain's validation or a missing backend exits zero.
 use std::path::Path;
 
 use serde_json::{json, Value};
@@ -25,7 +26,7 @@ exit 0
 "#;
 
 #[tokio::test]
-async fn session_code_drives_its_route_as_the_caller() {
+async fn session_code_and_image_generate_drive_their_routes_as_the_caller() {
     let home = tempfile::tempdir().expect("home");
     let bin = tempfile::tempdir().expect("bin");
     let work = tempfile::tempdir().expect("work");
@@ -116,6 +117,44 @@ async fn session_code_drives_its_route_as_the_caller() {
     run(&args, &two);
     assert_ne!(two.code, 0);
     assert!(two.stderr.contains("cannot be used with"), "{}", two.stderr);
+
+    let args = [
+        "image",
+        "generate",
+        "--gemini",
+        "--prompt",
+        "a dinosaur",
+        "--name",
+        "dino",
+    ];
+    let no_key = cli_env(home.path(), &env, &args).await;
+    run(&args, &no_key);
+    assert_ne!(no_key.code, 0);
+    assert!(
+        no_key.stderr.contains("GEMINI_API_KEY missing"),
+        "{}",
+        no_key.stderr
+    );
+
+    let args = [
+        "image",
+        "generate",
+        "--prompt",
+        "a dinosaur",
+        "--name",
+        "../escape",
+    ];
+    let escape = cli_env(home.path(), &env, &args).await;
+    run(&args, &escape);
+    assert_ne!(escape.code, 0);
+    assert!(escape.stderr.contains("invalid name"), "{}", escape.stderr);
+    assert!(
+        !home.path().join("documents/images").exists()
+            || std::fs::read_dir(home.path().join("documents/images"))
+                .unwrap()
+                .next()
+                .is_none()
+    );
 
     server.stop().await;
     std::fs::write(

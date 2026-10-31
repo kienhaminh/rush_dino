@@ -5,6 +5,7 @@
 use std::path::Path;
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use rushdino_agent::images::GeneratedImage;
 use rushdino_common::{
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     init, AppConfig, CredentialsConfig,
@@ -75,13 +76,20 @@ async fn fixture(mode: &str, expired: bool) -> (tempfile::TempDir, rushdino_serv
     (dir, state)
 }
 
-fn image_path(result: &str) -> &Path {
-    Path::new(
-        result
-            .lines()
-            .find_map(|line| line.strip_prefix("Image saved: "))
-            .unwrap(),
-    )
+/// Generates through the image domain function, as `rushdino image generate` does.
+async fn generate(
+    state: &rushdino_server::AppState,
+    args: Value,
+) -> rushdino_common::Result<GeneratedImage> {
+    state
+        .engine()
+        .unwrap()
+        .generate_image(serde_json::from_value(args).unwrap(), None)
+        .await
+}
+
+fn image_path(result: &GeneratedImage) -> &Path {
+    &result.path
 }
 
 fn metadata(png: &[u8]) -> Value {
@@ -97,19 +105,18 @@ fn metadata(png: &[u8]) -> Value {
 }
 
 #[tokio::test]
-async fn image_tool_uses_rushdino_oauth_in_an_isolated_codex_worker() {
+async fn image_generation_uses_rushdino_oauth_in_an_isolated_codex_worker() {
     let (dir, state) = fixture("success", false).await;
-    let engine = state.engine().unwrap();
-    let result = engine
-        .tool_registry
-        .get("image")
-        .unwrap()
-        .execute(json!({
-            "prompt": "orange dinosaur", "filename": "oauth_dinosaur",
-            "resolution": "2K", "aspect_ratio": "16:9"
-        }))
-        .await
-        .unwrap();
+    let result = generate(
+        &state,
+        json!({
+            "prompt": "orange dinosaur", "name": "oauth_dinosaur",
+            "resolution": "2K", "aspectRatio": "16:9"
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.provider, "codex");
     let path = image_path(&result);
     assert!(path.starts_with(dir.path().join("runtime/documents/images")));
     let png = std::fs::read(path).unwrap();
@@ -136,9 +143,9 @@ async fn image_tool_uses_rushdino_oauth_in_an_isolated_codex_worker() {
         .any(|chunk| chunk == oauth_token().as_bytes()));
     let artifact_dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
     std::fs::create_dir_all(artifact_dir).unwrap();
-    std::fs::write(artifact_dir.join("codex_image_tool.png"), png).unwrap();
+    std::fs::write(artifact_dir.join("codex_image_generation.png"), png).unwrap();
     std::fs::write(
-        artifact_dir.join("codex_image_tool.json"),
+        artifact_dir.join("codex_image_generation.json"),
         serde_json::to_vec_pretty(&observed).unwrap(),
     )
     .unwrap();
@@ -157,17 +164,12 @@ async fn codex_failures_never_return_text_as_an_image_or_switch_to_gemini() {
         "network_error",
     ] {
         let (dir, state) = fixture(mode, false).await;
-        let error = state
-            .engine()
-            .unwrap()
-            .tool_registry
-            .get("image")
-            .unwrap()
-            .execute(json!({
-                "provider": "codex", "prompt": "dinosaur", "filename": "failure"
-            }))
-            .await
-            .unwrap_err();
+        let error = generate(
+            &state,
+            json!({"provider": "codex", "prompt": "dinosaur", "name": "failure"}),
+        )
+        .await
+        .unwrap_err();
         if matches!(mode, "quota" | "auth_error") {
             assert!(
                 matches!(&error, rushdino_common::AppError::ProviderFailed(failure)
@@ -216,17 +218,12 @@ async fn codex_failures_never_return_text_as_an_image_or_switch_to_gemini() {
 #[tokio::test]
 async fn image_event_before_turn_start_reply_is_not_lost() {
     let (_dir, state) = fixture("early_image", false).await;
-    let result = state
-        .engine()
-        .unwrap()
-        .tool_registry
-        .get("image")
-        .unwrap()
-        .execute(json!({
-            "prompt":"dinosaur", "filename":"early", "provider":"codex"
-        }))
-        .await
-        .unwrap();
+    let result = generate(
+        &state,
+        json!({"prompt": "dinosaur", "name": "early", "provider": "codex"}),
+    )
+    .await
+    .unwrap();
     let png = std::fs::read(image_path(&result)).unwrap();
     assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
 }
@@ -234,18 +231,13 @@ async fn image_event_before_turn_start_reply_is_not_lost() {
 #[tokio::test]
 async fn expired_oauth_requires_reconnection_without_starting_image_worker() {
     let (_dir, state) = fixture("success", true).await;
-    let error = state
-        .engine()
-        .unwrap()
-        .tool_registry
-        .get("image")
-        .unwrap()
-        .execute(json!({
-            "provider": "codex", "prompt": "dinosaur", "filename": "expired"
-        }))
-        .await
-        .unwrap_err()
-        .to_string();
+    let error = generate(
+        &state,
+        json!({"provider": "codex", "prompt": "dinosaur", "name": "expired"}),
+    )
+    .await
+    .unwrap_err()
+    .to_string();
     assert!(
         error.to_lowercase().contains("connect"),
         "unexpected error: {error}"
@@ -256,10 +248,12 @@ async fn expired_oauth_requires_reconnection_without_starting_image_worker() {
 #[tokio::test]
 async fn cancelled_image_call_stops_its_worker_and_removes_temporary_runtime() {
     let (_dir, state) = fixture("hang", false).await;
-    let tool = state.engine().unwrap().tool_registry.get("image").unwrap();
     let call = tokio::spawn(async move {
-        tool.execute(json!({"provider":"codex", "prompt":"dinosaur", "filename":"cancelled"}))
-            .await
+        generate(
+            &state,
+            json!({"provider": "codex", "prompt": "dinosaur", "name": "cancelled"}),
+        )
+        .await
     });
     let (pid, marker) = tokio::time::timeout(std::time::Duration::from_secs(15), async {
         loop {
@@ -308,7 +302,7 @@ async fn cancelled_image_call_stops_its_worker_and_removes_temporary_runtime() {
 
 #[tokio::test]
 #[ignore = "live OAuth: consumes one image from the connected OpenAI subscription"]
-async fn live_rushdino_image_tool_generates_using_openai_oauth() {
+async fn live_rushdino_image_generation_uses_using_openai_oauth() {
     let root = dirs::home_dir().unwrap().join(".rushdino");
     let original_credentials = std::fs::read(root.join("credentials.toml")).unwrap();
     let source = CredentialsConfig::load_from_path(&root.join("credentials.toml")).unwrap();
@@ -358,9 +352,9 @@ async fn live_rushdino_image_tool_generates_using_openai_oauth() {
         .insert(profile.id.clone(), source.profiles[&profile.id].clone());
     let (_, state) = support::build_test_app_with_state(&home, config, credentials).await;
     let start = std::time::Instant::now();
-    let result = state.engine().unwrap().tool_registry.get("image").unwrap().execute(json!({
+    let result = generate(&state, json!({
         "prompt": "A cheerful orange dinosaur next to a blue gear, flat illustration, white background, no text.",
-        "filename": "codex_oauth_live", "provider": "codex"
+        "name": "codex_oauth_live", "provider": "codex"
     })).await.unwrap();
     let png = std::fs::read(image_path(&result)).unwrap();
     assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
