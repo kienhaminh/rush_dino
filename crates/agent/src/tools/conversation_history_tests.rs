@@ -64,7 +64,7 @@ async fn insert_message(
 }
 
 #[tokio::test]
-async fn recall_is_read_only_attributed_and_external_sources_are_scoped() {
+async fn recall_is_read_only_attributed_shared_by_members_and_external_sources_are_scoped() {
     let pool = test_pool().await;
     sqlx::query("INSERT INTO conversations (id,title,created_at,updated_at,kind,owner_id,source) VALUES ('telegram-chat','Telegram','2026-09-25T00:00:00Z','2026-09-25T00:00:00Z','user','local','telegram')").execute(pool.as_ref()).await.unwrap();
     sqlx::query("INSERT INTO telegram_group_bindings (bot_id,chat_id,conversation_id,title,created_at) VALUES (1,2,'telegram-chat','Telegram group','2026-09-25T00:00:00Z')").execute(pool.as_ref()).await.unwrap();
@@ -104,29 +104,22 @@ async fn recall_is_read_only_attributed_and_external_sources_are_scoped() {
     let read_agent: Value = serde_json::from_str(&read_agent).unwrap();
     assert_eq!(read_agent["items"][0]["messageId"], "m3");
 
-    let mut untrusted = context("desktop");
-    untrusted.actor_id = "other-actor".into();
-    let untrusted_results = with_tool_execution_context(
-        untrusted,
-        tool.execute(json!({"action":"search","query":"Research result"})),
-    )
-    .await
-    .unwrap();
-    let untrusted_results: Value = serde_json::from_str(&untrusted_results).unwrap();
-    assert!(untrusted_results["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .all(|item| item["kind"] != "agent"));
-
-    let mut delegated = context("desktop");
+    // Memory is shared by every member (ADR 0047): a teammate, delegated or not, recalls the
+    // same history from the same conversation, agent sessions included.
+    let mut teammate = context("desktop");
+    teammate.actor_id = "bronto".into();
+    let mut delegated = teammate.clone();
     delegated.delegation_depth = 1;
-    assert!(with_tool_execution_context(
-        delegated,
-        tool.execute(json!({"action":"search","query":"Research result"})),
-    )
-    .await
-    .is_err());
+    for member in [teammate, delegated] {
+        let results = with_tool_execution_context(
+            member,
+            tool.execute(json!({"action":"search","query":"Research result"})),
+        )
+        .await
+        .unwrap();
+        let results: Value = serde_json::from_str(&results).unwrap();
+        assert_eq!(results, local);
+    }
     let external = with_tool_execution_context(
         context("telegram-chat"),
         tool.execute(json!({"action":"search","query":"Research result"})),
@@ -320,7 +313,7 @@ async fn ranked_pages_exhaust_equal_rank_matches_without_duplicates() {
 }
 
 #[tokio::test]
-async fn main_recalls_across_projects_while_other_actors_remain_scoped() {
+async fn every_member_recalls_what_main_recalls_from_the_same_conversation() {
     let pool = test_pool().await;
     for project in ["project-a", "project-b"] {
         sqlx::query(
@@ -405,17 +398,23 @@ async fn main_recalls_across_projects_while_other_actors_remain_scoped() {
     .await
     .unwrap();
     let result: Value = serde_json::from_str(&result).unwrap();
-    assert_eq!(result["items"].as_array().unwrap().len(), 1);
-    assert_eq!(result["items"][0]["messageId"], "in-a");
-    assert!(crate::project_scope::within(
+    assert_eq!(result["items"].as_array().unwrap().len(), 2, "{result}");
+
+    // A teammate answering an inbox message recalls from the conversation it works for.
+    let mut inbox = context("inbox-bronto@project-a-chat");
+    inbox.actor_id = "bronto".into();
+    inbox.delegation_depth = 1;
+    let read = crate::project_scope::within(
         Some(ProjectScope::Project("project-a".into())),
         with_tool_execution_context(
-            worker,
-            tool.execute(json!({"action":"read","conversationId":"project-b-chat"}))
+            inbox,
+            tool.execute(json!({"action":"read","conversationId":"project-b-chat"})),
         ),
     )
     .await
-    .is_err());
+    .unwrap();
+    let read: Value = serde_json::from_str(&read).unwrap();
+    assert_eq!(read["items"][0]["messageId"], "in-b");
 }
 
 #[tokio::test]

@@ -83,11 +83,15 @@ Why: unmeasured guidance accumulates; the comprehension test catches items the r
 
 Why: keeping Project notes in global Memory was rejected because work facts belong with the Project, where people and other tools can read and version them, and copies drift from their documents.
 
-## Team agents read Memory themselves (ADR 0035, Dreaming; revised by ADR 0046)
+## Memory is shared by every member of the workspace (ADR 0035, Dreaming; revised by ADR 0046, 0047)
 
-- Every team agent may search Memory directly: global Memory and its Project's Memory, with the same `memory_search` Main uses, through `rushdino memory search` in `bash`. There is no `ask_main`; an agent does not route a question through Main.
+- Memory is one store for the workspace. Main and every teammate read the same Memory, Observations and conversation history with the same tools; no member keeps a private Memory, and none sees less because of who it is. Scope narrows what is relevant, not who may read it: a run in a Project reads global Memory and that Project's.
+- A team agent searches Memory directly with `rushdino memory search` and recalls past conversations with `rushdino session search`, from the user conversation it works for (the chat a delegate serves, the origin of an inbox message), exactly as Main would there (ADR 0047). There is no `ask_main`; an agent does not route a question through Main (ADR 0046).
+- A teammate's task log lives in that shared Memory too; its own log reaches its prompt as a convenience, and every member can search all of them.
 - Main's delegation brief still carries the preferences and constraints relevant to the task.
 - What Memory does not answer the agent returns to its requester as a blocking question in its result; it does not ask the user itself.
+
+Why (ADR 0047): members of one workspace work for the same user, so splitting what they may remember only made teammates re-ask what Main already knew. Accepted cost: a teammate in a desktop conversation can recall across Projects as Main can; Project isolation of a run still comes from its Project scope.
 
 Why (ADR 0046): routing every question through Main cost a model turn and a tool per question, needed Jev to answer, and fit badly with team agents that drive RushDino through the CLI. Memory is the same for Main and the team, so reading it directly keeps one source. Rejected: keeping `ask_main` beside direct reads (two paths to one store). Accepted costs: interpretation is no longer centralized in Main, and dreams lose the routed questions as Observations; recurring needs show up only through the conversations themselves.
 

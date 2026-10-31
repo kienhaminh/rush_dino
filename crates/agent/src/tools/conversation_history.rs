@@ -2,10 +2,10 @@
 use crate::{
     project_scope::{self, ProjectScope},
     tool_registry::Tool,
-    tools::bash::current_tool_execution_context,
+    tools::bash::{current_tool_execution_context, ToolExecutionContext},
 };
 use async_trait::async_trait;
-use rushdino_common::{AppError, Result};
+use rushdino_common::{models::DESKTOP_CONVERSATION_ID, AppError, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::{Row, SqlitePool};
@@ -21,6 +21,42 @@ pub struct ConversationHistoryTool {
 }
 
 impl ConversationHistoryTool {
+    /// The user conversation a recall runs from: the caller's own, the chat a delegate works for,
+    /// the origin of an inbox conversation, or, for a member working outside any (a Workflow
+    /// session), the desktop conversation or its Project's latest user conversation.
+    async fn recall_conversation(&self, context: &ToolExecutionContext) -> Result<String> {
+        if let Some(root) = &context.root_chat {
+            return Ok(root.conversation_id.clone());
+        }
+        let own =
+            crate::agent_message_store::origin_of_conversation(context.conversation_id.as_deref())
+                .map(str::to_owned);
+        if let Some(own) = &own {
+            let is_user: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM conversations WHERE id=? AND kind='user')",
+            )
+            .bind(own)
+            .fetch_one(self.pool.as_ref())
+            .await?;
+            if is_user {
+                return Ok(own.clone());
+            }
+        }
+        match project_scope::current() {
+            Some(ProjectScope::Project(project_id)) => sqlx::query_scalar(
+                "SELECT id FROM conversations WHERE owner_id='local' AND kind='user' \
+                 AND project_id=? ORDER BY updated_at DESC LIMIT 1",
+            )
+            .bind(project_id)
+            .fetch_optional(self.pool.as_ref())
+            .await?
+            .ok_or_else(|| AppError::Validation("user conversation required".into())),
+            _ => own
+                .filter(|_| context.actor_id == "main")
+                .map_or_else(|| Ok(DESKTOP_CONVERSATION_ID.to_owned()), Ok),
+        }
+    }
+
     pub fn new(pool: Arc<SqlitePool>) -> Self {
         Self { pool }
     }
@@ -143,14 +179,9 @@ impl Tool for ConversationHistoryTool {
 
         let context = current_tool_execution_context()
             .ok_or_else(|| AppError::Validation("history requires conversation context".into()))?;
-        if context.delegation_depth > 0 {
-            return Err(AppError::Validation(
-                "history recall is available to the main agent".into(),
-            ));
-        }
-        let current = context
-            .conversation_id
-            .ok_or_else(|| AppError::Validation("conversation context required".into()))?;
+        // Memory is shared by every member of the workspace (ADR 0047): a teammate recalls from
+        // the user conversation it works for, as Main would there.
+        let current = self.recall_conversation(&context).await?;
         let current_row = sqlx::query(
             "SELECT source, project_id FROM conversations \
              WHERE id=? AND owner_id='local' AND kind='user'",
@@ -184,7 +215,7 @@ impl Tool for ConversationHistoryTool {
             false
         };
         let cross = current_source == "desktop" || (linked_telegram && !telegram_group);
-        let allow_agent_sessions = cross && context.actor_id == "main";
+        let allow_agent_sessions = cross;
         if allow_agent_sessions {
             project_filter = None;
         }

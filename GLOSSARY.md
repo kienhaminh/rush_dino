@@ -159,7 +159,7 @@ Facts/relations extracted from conversations, Runs and Documents. Derived and po
 _Avoid_: Document, memory
 
 **Memory**:
-The retained connections between past conversations, feedback, Documents and their context that help the agent respond to the present request; it includes source evidence and derived Knowledge.
+The retained connections between past conversations, feedback, Documents and their context that help the agent respond to the present request; it includes source evidence and derived Knowledge. One store for the workspace, shared by Main and every teammate: no member keeps a private Memory, and Project scope narrows what is relevant, not who may read it.
 
 **Memory evidence**:
 An original message, feedback item or specific Document version that supports a remembered claim and lets the operator trace it back to its source.
