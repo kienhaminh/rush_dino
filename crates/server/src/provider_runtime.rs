@@ -160,6 +160,7 @@ pub async fn refresh_runtime_from_disk(
                     tool_selection: config.agent.tool_selection,
                     model_selection: config.effective_model_selection(&credentials),
                     tool_evaluation: config.agent.tool_evaluation,
+                    tool_scope: config.agent.tool_scope,
                     acknowledge_tool_work: config.agent.acknowledge_tool_work,
                     thinking_level: config
                         .agent

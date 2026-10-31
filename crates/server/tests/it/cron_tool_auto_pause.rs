@@ -139,6 +139,7 @@ async fn a_killed_cron_run_is_blocked_before_conversation_provider_or_model_rout
     config.security.hmac_auth_enabled = true;
     config.agent.jev = true;
     config.agent.model_selection = rushdino_common::config::ModelSelection::Auto;
+    config.agent.tool_scope = rushdino_common::config::ToolScope::Full;
     config.knowledge_graph.enabled = false;
     config.port = std::net::TcpListener::bind("127.0.0.1:0")
         .expect("free port")

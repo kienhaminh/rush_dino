@@ -423,6 +423,7 @@ async fn start_fixture_servers(
 async fn write_process_config(home: &Path, port: u16, api_base: &str) {
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("initialize fixture home");
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
+    config.agent.tool_scope = rushdino_common::config::ToolScope::Full;
     config.host = "127.0.0.1".to_owned();
     config.port = port;
     config.data_dir = home.to_path_buf();

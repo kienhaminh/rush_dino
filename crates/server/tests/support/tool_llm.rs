@@ -319,6 +319,7 @@ impl ToolHarness {
         let requests = recorded.requests.clone();
         rushdino_common::init::ensure_rushdino_dir_at(home).expect("home");
         let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("config");
+        config.agent.tool_scope = rushdino_common::config::ToolScope::Full;
         config.profiles = vec![ProviderProfile {
             id: "recorded".to_owned(),
             name: "recorded".to_owned(),

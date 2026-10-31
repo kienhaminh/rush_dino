@@ -182,6 +182,23 @@ impl Default for ToolRegistry {
 /// Per-engine session context: holds the tools available to a session.
 ///
 /// For delegate agents, `scoped` creates a filtered view over the full pool.
+/// The built-in tools Main runs with.
+pub const MAIN_TOOLS: [&str; 13] = [
+    "bash",
+    "read",
+    "write",
+    "edit",
+    "glob",
+    "grep",
+    "web_search",
+    "web_fetch",
+    "request_user_input",
+    "skill_search",
+    "skill_load",
+    "delegate",
+    "message",
+];
+
 pub struct SessionToolContext {
     tools: Vec<Arc<dyn Tool>>,
     external: Option<Arc<ToolRegistry>>,
@@ -233,6 +250,29 @@ impl SessionToolContext {
             jev: None,
             tool_metrics: None,
             tool_discovery: true,
+        }
+    }
+
+    /// Whether the session finds tool schemas through `tool_search`.
+    pub fn discovers_tools(&self) -> bool {
+        self.tool_discovery
+    }
+
+    /// Main's simple harness: these built-in tools plus the operator's MCP tools, all sent every
+    /// request. RushDino itself is driven through the `rushdino` CLI from `bash` (ADR 0045).
+    pub fn for_main(&self) -> Self {
+        Self {
+            tools: self
+                .tools
+                .iter()
+                .filter(|tool| MAIN_TOOLS.contains(&tool.name()))
+                .cloned()
+                .collect(),
+            external: self.external.clone(),
+            discovery: None,
+            jev: None,
+            tool_metrics: self.tool_metrics.clone(),
+            tool_discovery: false,
         }
     }
 
@@ -496,6 +536,24 @@ mod session_ctx_tests {
         async fn execute(&self, _: Value) -> rushdino_common::Result<String> {
             Ok(String::new())
         }
+    }
+
+    #[test]
+    fn main_gets_the_basic_tools_without_discovery() {
+        let pool: Vec<Arc<dyn Tool>> = ["bash", "read", "task", "workflow", "project", "delegate"]
+            .into_iter()
+            .map(|n| Arc::new(FakeTool { n }) as Arc<dyn Tool>)
+            .collect();
+        let main = SessionToolContext::new(pool).for_main();
+        let names: Vec<String> = main
+            .active_definitions()
+            .into_iter()
+            .map(|d| d.name)
+            .collect();
+        assert_eq!(names, ["bash", "delegate", "read"]);
+        assert!(!main.discovers_tools());
+        let (registry, _) = main.for_turn(&ToolRegistry::new());
+        assert!(registry.get("tool_search").is_none());
     }
 
     fn make_pool() -> Vec<Arc<dyn Tool>> {

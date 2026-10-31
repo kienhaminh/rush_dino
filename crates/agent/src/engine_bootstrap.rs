@@ -83,13 +83,15 @@ pub fn system_prompt_layers(
     session_ctx: &SessionToolContext,
     agents: &[crate::agent_manager::AgentTemplate],
 ) -> PromptLayers {
-    build_prompt_layers(system_prompt_params(
+    let mut params = system_prompt_params(
         config,
         memory,
         skills,
         session_ctx.active_definitions(),
         agents,
-    ))
+    );
+    params.tool_discovery = session_ctx.discovers_tools();
+    build_prompt_layers(params)
 }
 
 /// Onboarding ends once IDENTITY.md differs from its template; until then BOOTSTRAP.md leads the prompt.
@@ -154,6 +156,7 @@ pub fn system_prompt_params(
         truncation_warnings: vec![],
         workspace_dir: Some(memory.root().display().to_string()),
         user_preference_summary,
+        tool_discovery: true,
     }
 }
 
@@ -233,17 +236,6 @@ mod tests {
         }));
         let loaded = skill_manager.load("workflow-orchestration").unwrap();
         assert!(loaded.instructions.contains("Graph shape"));
-        assert_eq!(
-            loaded.tools.unwrap(),
-            vec![
-                "task",
-                "workflow",
-                "project",
-                "read",
-                "conversation_history",
-                "library_search",
-                "spec"
-            ]
-        );
+        assert_eq!(loaded.tools.unwrap(), vec!["bash", "read", "write"]);
     }
 }

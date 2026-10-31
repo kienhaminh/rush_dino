@@ -692,7 +692,7 @@ impl crate::engine::AgentEngine {
                 Arc::new(self.background_tooling(kind)),
             )
         } else {
-            (self.tool_registry.clone(), self.session_ctx.clone())
+            (self.tool_registry.clone(), self.main_tooling())
         };
         let ack = (synthesis.is_none() && !is_telegram_group && background.is_none()).then(|| {
             let writer =

@@ -126,6 +126,7 @@ impl DreamEnv {
         config.knowledge_graph.enabled = false;
         // Tests start every dream; a run inside the overnight window must not start its own.
         config.agent.jev = true;
+        config.agent.tool_scope = rushdino_common::config::ToolScope::Full;
         config.dreaming.scheduled = false;
         let port = std::net::TcpListener::bind("127.0.0.1:0")
             .expect("free port")

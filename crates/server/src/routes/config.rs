@@ -266,6 +266,8 @@ fn json_merge(base: &mut Value, patch: Value) {
 fn execution_runtime_reload_required_from_config(current: &AppConfig, updated: &AppConfig) -> bool {
     current.agent.max_context_tokens != updated.agent.max_context_tokens
         || current.agent.tool_evaluation != updated.agent.tool_evaluation
+        || current.agent.tool_scope != updated.agent.tool_scope
+        || current.agent.jev != updated.agent.jev
         || current.agent.tool_selection != updated.agent.tool_selection
         || current.agent.model_selection != updated.agent.model_selection
         || current.agent.thinking_level != updated.agent.thinking_level

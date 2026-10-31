@@ -89,6 +89,9 @@ Gaps shipped on purpose, one line each. Delete an entry when it is fixed; add th
 
 ## Agent runs
 
+- **Main's basic harness has no CLI for Studios** (ADR 0045): building or acting on a Studio still needs `agent.tool_scope = "full"`.
+- **Main writes `IDENTITY.md` and `SOUL.md` with `write`**, which skips the size check `memory_write` applies; an oversized file is only cut in the prompt.
+- **Most integration suites run Main in the full tool scope** through the test support builders; only `basic_harness` covers the default.
 - **The conversation poll still rebuilds the prompt snapshot every second** to compute `pendingChanges`, which only tests read. Drop the field or compute it on demand.
 - **The context budget reads only the static OpenAI and Anthropic catalog.** OpenRouter, OpenCode and Vercel models, whose catalogs carry a context window, fall back to the 272k cap (ADR 0040). The token estimate (characters / 4) also leaves out tool schemas.
 - **agent-cli still hand-documents older CLI commands.**

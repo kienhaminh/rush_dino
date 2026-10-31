@@ -68,6 +68,14 @@ Create and start durable Workflows through the `workflow` tool; the CLI is for i
 | `rushdino runs list [--state <s>] [--limit N] [--json]` | Recent runs | `rushdino runs list --state failed --json` |
 | `rushdino runs get\|wait\|abort <id> [--json]` | Inspect, wait for or abort a run | `rushdino runs wait r1 --finished --json` |
 | `rushdino runs start --message <text> [...]` | Start a run | `rushdino runs start --message "Summarize today" --json` |
+| `rushdino tasks list [--project <id>] [--json]` | Tasks, optionally for one project | `rushdino tasks list --project p1 --json` |
+| `rushdino tasks get <id> [--json]` | A task with its phases and batches | `rushdino tasks get t1 --json` |
+| `rushdino tasks create --project <id> --title <t> --request <r> --criterion <c> [...]` | Draft a task; repeat `--criterion`; `--selection auto\|pinned\|adaptive`, `--process <id>` | `rushdino tasks create --project p1 --title "Price page" --request "..." --criterion "Lists three plans" --json` |
+| `rushdino tasks command <id> start\|pause\|resume\|cancel` | Drive a task | `rushdino tasks command t1 start` |
+| `rushdino processes list [--json]` | The Workflow catalog | `rushdino processes list --json` |
+| `rushdino processes create\|update [<id>] --file <json>` | Draft a Workflow; the operator approves it in the app | `rushdino processes create --file review.json --json` |
+| `rushdino specs list\|get --project <id> [<slug>]` | A project's Specs | `rushdino specs list --project p1 --json` |
+| `rushdino search history\|memory\|library <query> [--project <id>]` | Search past conversations, memory files or a project's library | `rushdino search history "pricing decision" --json` |
 
 - A server error exits 1 with the error on stderr.
 - `projects delete`, `skills remove` and `config set security.*` need the user's OK; the `bash` tool asks before they run.

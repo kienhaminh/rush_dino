@@ -14,6 +14,8 @@ Why: self-improvement needs parent/child structure across Main, teammates and no
 
 ## Agents compose documented commands; Jev selects bounded next steps (ADR 0006, 0016, 0033)
 
+Status: Main no longer has the `command` tool; it reaches RushDino through the CLI (ADR 0045), and Jev is off by default (ADR 0044). Other sessions keep the contract below.
+
 - **One catalog, several adapters.** The CLI, the HTTP command API and the agent `command` tool share one versioned catalog and one admission path. Validation, authorization, transitions and receipts live in shared domain operations; adapters add no rules. Help, discovery and Jev candidate descriptions derive from the contract, and schema and documentation ship together. A description never grants permission. Dedicated model tools stay only where the interaction justifies them.
 - **Command scopes.** Each command has one owning namespace and the identity `<scope>.<action>`, the same in CLI, structured calls and traces. A namespace is a discovery category, not a grant: each command declares its effects, capabilities and resource selectors, and the runtime checks every target. Launching (`exec`), controlling an execution (`execution`) and orchestrating (`workflow`) stay separate. The contract field describing who may run a command is `authority`.
 - **Authority comes from context.** Caller, Project, conversation, run and capabilities derive from the authenticated execution context, never from model arguments. An agent-launched CLI does not inherit operator authority. Grants are task-scoped with explicit lifetimes; anything beyond a grant is refused, and the agent can ask in chat. Project grants cannot be widened by updating the Project or registering a folder, and the interface does not grant Workflow control to delegated agents. Repository documents, logs and model text are evidence, not authority. No command waits for approval. Child processes are confined by the platform fence, not by working directory.
@@ -81,4 +83,13 @@ Why: OpenCode's free models serve only OpenCode itself, and imitating its client
 - `agent.jev` (default off) gates every Jev call in the harness: model routing, tool pre-selection, memory ranking, shell risk rating, tool-call evaluation and the Jev-backed steps of pins and Dreaming. With it off, no TypeSafe request is made even when a key is saved; shell commands that are not plainly read-only go to the rule-based detector, which asks when it flags one. Choosing `auto` model selection turns it on.
 
 Why: the side calls added latency before every turn and made the harness hard to reason about. A simple harness comes first; Jev returns where it is measured to help.
+
+## Main runs a simple harness and drives RushDino through the CLI (ADR 0045)
+
+- Main's built-in tools are `bash`, `read`, `write`, `edit`, `glob`, `grep`, `web_search`, `web_fetch`, `request_user_input`, `skill_search`, `skill_load`, `delegate` and `message`, plus the operator's MCP tools. Every schema is sent each request; there is no tool discovery.
+- Everything that controls RushDino itself (projects, Tasks, Workflow drafts, Specs, schedules, teammates, runs, settings, and searching history, memory or a Library) goes through `rushdino <command> --json` in `bash`. The bash danger detector still asks before destructive CLI commands, and approving Workflow drafts and Spec revisions stays an operator action in the app.
+- Teammates, Project coordinators, background sessions and Workflow sessions keep their own tool scopes.
+- `agent.tool_scope = "full"` restores the earlier harness (every built-in tool behind tool search) while the CLI matures.
+
+Why: a small, fixed tool set is easier to reason about, cheaper per turn and keeps one control surface for people and agents alike. The cost is that system actions go through text commands and JSON output instead of typed tool calls.
 

@@ -12,12 +12,8 @@ use crate::{
 
 impl crate::engine::AgentEngine {
     pub(crate) async fn current_epoch_snapshot(&self, variant: PromptVariant) -> EpochSnapshot {
-        self.epoch_snapshot_with(
-            variant,
-            self.session_ctx.as_ref(),
-            self.agent_manager.list(),
-        )
-        .await
+        self.epoch_snapshot_with(variant, &self.main_tooling(), self.agent_manager.list())
+            .await
     }
 
     /// Global agent definitions are reusable from every Project and appear in Main's prompt too.
@@ -121,7 +117,7 @@ impl crate::engine::AgentEngine {
         let mut snapshot = match &tools {
             Some(tools) => self.epoch_snapshot_with(variant, tools, agents).await,
             None => {
-                self.epoch_snapshot_with(variant, self.session_ctx.as_ref(), agents)
+                self.epoch_snapshot_with(variant, &self.main_tooling(), agents)
                     .await
             }
         };
@@ -166,6 +162,16 @@ impl crate::engine::AgentEngine {
         self.epochs
             .conversation_epoch(conversation_id, variant, fresh)
             .await
+    }
+
+    /// Main's tools under `agent.tool_scope` (ADR 0045).
+    pub(crate) fn main_tooling(&self) -> std::sync::Arc<crate::tool_registry::SessionToolContext> {
+        match self.config.tool_scope {
+            rushdino_common::config::ToolScope::Basic => {
+                std::sync::Arc::new(self.session_ctx.for_main())
+            }
+            rushdino_common::config::ToolScope::Full => self.session_ctx.clone(),
+        }
     }
 
     /// BOOTSTRAP.md leaves the home only when a new Epoch is frozen, so a bound prompt never changes under a conversation.

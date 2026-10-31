@@ -67,7 +67,8 @@ pub(crate) async fn prompt_snapshot(
         PromptVariant::Operator => agents.as_slice(),
         PromptVariant::AgentTurn => &[],
     };
-    let params = system_prompt_params(config, memory, skills, tool_defs, index);
+    let mut params = system_prompt_params(config, memory, skills, tool_defs, index);
+    params.tool_discovery = session_ctx.discovers_tools();
     EpochSnapshot::build(params, agents)
 }
 

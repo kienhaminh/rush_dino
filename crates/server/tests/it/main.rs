@@ -14,6 +14,7 @@ mod background_actions;
 mod background_model_choice;
 mod background_scope;
 mod bash_sandbox;
+mod basic_harness;
 mod benchmark_suites;
 mod brain;
 mod bundled_skills;

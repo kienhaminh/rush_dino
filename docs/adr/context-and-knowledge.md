@@ -94,7 +94,7 @@ Why: the contract checks multiplied with every prompt change, each a hidden rebi
 
 ## Main's prompt keeps identity and rules; specialist guidance lives in skills (ADR 0043)
 
-- Main's system prompt carries its identity files, language, safety, the short tool and reply rules, response synthesis, the teammate list, Guidance, user preferences and Pinned instructions.
+- Main's system prompt carries its identity files, language, safety, the short tool and reply rules, response synthesis, the teammate list, Guidance, user preferences and Pinned instructions. It also says that RushDino is driven with the `rushdino` CLI (ADR 0045).
 - Project coordination and team management (the `team-coordination` skill) and Task and Workflow orchestration (the `workflow-orchestration` skill) are loaded on demand; the prompt keeps a one-line pointer to each. Sessions without skill discovery keep the orchestration guidance preloaded.
 
 Why: the operational guidance cost several thousand tokens on every turn, most of which never coordinate anything. The cost is one extra `skill_load` call on turns that do.
