@@ -232,8 +232,12 @@ One input executed once against one Variant, in its own conversation and workspa
 _Avoid_: Replay, A/B split
 
 **Suite**:
-Saved, versioned inputs and first-run web-response fixtures, run against Variants as an Experiment.
+Saved, versioned inputs with their tool and CLI fixtures and first-run web-response fixtures, run against Variants as an Experiment.
 _Avoid_: Benchmark, eval set
+
+**CLI fixture**:
+A recorded answer (stdout, stderr, exit code) a Trial gives for the `rushdino` commands that match it; a command no CLI fixture matches fails without reaching the server (ADR 0055).
+_Avoid_: CLI mock, command stub
 
 **Drift run**:
 A scheduled Suite run against current configuration. The operator creates/enables its schedule; results are for review only.

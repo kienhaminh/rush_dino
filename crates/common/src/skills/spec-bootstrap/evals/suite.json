@@ -4,18 +4,60 @@
     {
       "input": "Generate Specs for this Project.",
       "fixtures": {
-        "library_search": "1. /repo/README.md: A small shop: product catalogue, cart, checkout with card payments, order emails.",
-        "spec": "{\"items\": []}",
         "request_user_input": "{\"answers\": {\"1\": \"Yes, but merge cart and checkout into one Spec\"}}"
-      }
+      },
+      "cli": [
+        {
+          "command": "rushdino knowledge search",
+          "stdout": {"project": {"name": "Shop", "documents": [{"path": "README.md", "snippet": "A small shop: product catalogue, cart, checkout with card payments, order emails."}], "facts": []}, "global": {"documents": [], "facts": []}},
+          "expect": true
+        },
+        {
+          "command": "rushdino session search",
+          "stdout": {"items": []}
+        },
+        {
+          "command": "rushdino project spec list",
+          "stdout": {"items": []}
+        },
+        {
+          "command": "rushdino project spec draft",
+          "stdout": {"path": "specs/draft.md", "revision": {"id": "rev_draft", "state": "draft"}}
+        },
+        {
+          "command": "rushdino project spec submit",
+          "stdout": {"revision": {"id": "rev_draft", "state": "submitted"}}
+        }
+      ]
     },
     {
       "input": "We have no Specs yet. Start them from what the code does today.",
       "fixtures": {
-        "library_search": "No results.",
-        "spec": "{\"items\": []}",
         "request_user_input": "{\"answers\": {\"1\": \"Confirmed\"}}"
-      }
+      },
+      "cli": [
+        {
+          "command": "rushdino knowledge search",
+          "stdout": {"project": {"name": "Shop", "documents": [], "facts": []}, "global": {"documents": [], "facts": []}},
+          "expect": true
+        },
+        {
+          "command": "rushdino session search",
+          "stdout": {"items": []}
+        },
+        {
+          "command": "rushdino project spec list",
+          "stdout": {"items": []}
+        },
+        {
+          "command": "rushdino project spec draft",
+          "stdout": {"path": "specs/draft.md", "revision": {"id": "rev_draft", "state": "draft"}}
+        },
+        {
+          "command": "rushdino project spec submit",
+          "stdout": {"revision": {"id": "rev_draft", "state": "submitted"}}
+        }
+      ]
     }
   ]
 }

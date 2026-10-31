@@ -6,8 +6,11 @@ use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 
 use rushdino_common::{AppError, Result};
 
-const INPUT_COLUMNS: &str = "id, experiment_id, input, project_id, fixtures_json, created_at";
-const TRIAL_COLUMNS: &str = "id, experiment_id, input_id, variant_id, repeat_index, conversation_id, trace_id, workspace_path, status, output, error, created_at, started_at, finished_at";
+use super::cli_fixtures::{CliFixture, CliRecord};
+
+const INPUT_COLUMNS: &str =
+    "id, experiment_id, input, project_id, fixtures_json, cli_fixtures_json, created_at";
+const TRIAL_COLUMNS: &str = "id, experiment_id, input_id, variant_id, repeat_index, conversation_id, trace_id, workspace_path, status, output, error, cli_json, created_at, started_at, finished_at";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -18,6 +21,8 @@ pub struct TrialInput {
     pub project_id: Option<String>,
     /// Recorded results for blocked tools, by tool name.
     pub fixtures: BTreeMap<String, String>,
+    /// Answers for the `rushdino` commands the agent runs (ADR 0055).
+    pub cli: Vec<CliFixture>,
     pub created_at: String,
 }
 
@@ -35,6 +40,8 @@ pub struct Trial {
     pub status: String,
     pub output: Option<String>,
     pub error: Option<String>,
+    /// The `rushdino` calls the Trial made; `None` until it ends.
+    pub cli: Option<CliRecord>,
     pub created_at: String,
     pub started_at: Option<String>,
     pub finished_at: Option<String>,
@@ -59,16 +66,18 @@ impl TrialStore {
         input: &str,
         project_id: Option<&str>,
         fixtures: &BTreeMap<String, String>,
+        cli: &[CliFixture],
     ) -> Result<TrialInput> {
         let id = format!("inp_{}", uuid::Uuid::new_v4().simple());
         sqlx::query(
-            "INSERT INTO experiment_inputs (id, experiment_id, input, project_id, fixtures_json, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO experiment_inputs (id, experiment_id, input, project_id, fixtures_json, cli_fixtures_json, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         )
         .bind(&id)
         .bind(experiment_id)
         .bind(input)
         .bind(project_id)
-        .bind(serde_json::to_string(fixtures).map_err(|e| AppError::Agent(e.to_string()))?)
+        .bind(to_json(fixtures)?)
+        .bind(to_json(cli)?)
         .bind(Utc::now().to_rfc3339())
         .execute(self.pool.as_ref())
         .await?;
@@ -151,6 +160,16 @@ impl TrialStore {
         .bind(Utc::now().to_rfc3339())
         .execute(self.pool.as_ref())
         .await?;
+        Ok(())
+    }
+
+    /// Keeps the `rushdino` calls the Trial made.
+    pub async fn record_cli(&self, id: &str, record: &CliRecord) -> Result<()> {
+        sqlx::query("UPDATE trials SET cli_json = ?2 WHERE id = ?1")
+            .bind(id)
+            .bind(to_json(record)?)
+            .execute(self.pool.as_ref())
+            .await?;
         Ok(())
     }
 
@@ -258,6 +277,10 @@ impl TrialStore {
     }
 }
 
+fn to_json<T: Serialize + ?Sized>(value: &T) -> Result<String> {
+    serde_json::to_string(value).map_err(|e| AppError::Agent(e.to_string()))
+}
+
 fn map_input(row: &SqliteRow) -> Result<TrialInput> {
     Ok(TrialInput {
         id: row.try_get("id")?,
@@ -266,6 +289,8 @@ fn map_input(row: &SqliteRow) -> Result<TrialInput> {
         project_id: row.try_get("project_id")?,
         fixtures: serde_json::from_str(&row.try_get::<String, _>("fixtures_json")?)
             .map_err(|e| AppError::Agent(format!("fixtures decode: {e}")))?,
+        cli: serde_json::from_str(&row.try_get::<String, _>("cli_fixtures_json")?)
+            .map_err(|e| AppError::Agent(format!("CLI fixtures decode: {e}")))?,
         created_at: row.try_get("created_at")?,
     })
 }
@@ -283,6 +308,11 @@ fn map_trial(row: &SqliteRow) -> Result<Trial> {
         status: row.try_get("status")?,
         output: row.try_get("output")?,
         error: row.try_get("error")?,
+        cli: row
+            .try_get::<Option<String>, _>("cli_json")?
+            .map(|json| serde_json::from_str(&json))
+            .transpose()
+            .map_err(|e| AppError::Agent(format!("trial CLI calls decode: {e}")))?,
         created_at: row.try_get("created_at")?,
         started_at: row.try_get("started_at")?,
         finished_at: row.try_get("finished_at")?,

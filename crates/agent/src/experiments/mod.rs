@@ -1,4 +1,5 @@
 //! Experiments and their Variants (ADR 0007).
+pub mod cli_fixtures;
 pub mod judge;
 pub mod promotion;
 mod promotion_store;

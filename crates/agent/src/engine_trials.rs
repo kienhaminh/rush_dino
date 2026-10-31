@@ -204,11 +204,24 @@ impl crate::engine::AgentEngine {
         };
         let outcome = async {
             dir.save_fork(&fork)?;
-            let home = TrialHome::seed(self.memory.root(), self.trials.pool(), &dir.home()).await?;
+            let home = TrialHome::seed(
+                self.memory.root(),
+                self.trials.pool(),
+                &dir.home(),
+                &input.cli,
+            )
+            .await?;
             let outcome = self
                 .run_in_copy(input, run, cache, trace, &fork.copy, &home)
                 .await;
             home.close().await;
+            let recorded = match home.cli.record() {
+                Ok(record) => self.trials.record_cli(&run.trial.id, &record).await,
+                Err(error) => Err(error),
+            };
+            if let Err(error) = recorded {
+                tracing::warn!(trial_id = %run.trial.id, %error, "trial CLI calls not recorded");
+            }
             outcome
         }
         .await;
@@ -270,10 +283,12 @@ impl crate::engine::AgentEngine {
                 copy,
                 &home.root,
                 self.memory.root(),
+                &home.cli,
                 Duration::from_secs(self.config.tool_timeout_secs),
             )?,
             fixtures: &input.fixtures,
             cache,
+            cli: home.cli.clone(),
         };
         let (registry, session) = trial_tools(&live, &spec.tools, &env);
         let session = Arc::new(

@@ -375,6 +375,7 @@ async fn start_run(
                 &suite_input.input,
                 suite_input.project_id.as_deref(),
                 &suite_input.fixtures,
+                &suite_input.cli,
             )
             .await?;
         suites.add_run_input(&run.id, position, &input.id).await?;

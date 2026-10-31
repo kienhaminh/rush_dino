@@ -12,7 +12,10 @@ use serde_json::Value;
 
 use rushdino_common::{AppError, Result};
 
-use super::trials::TrialStore;
+use super::{
+    cli_fixtures::{self, TrialCli, TRIAL_CLI_ENV},
+    trials::TrialStore,
+};
 use crate::{
     seatbelt::{self, Confinement},
     tool_registry::{SessionToolContext, Tool, ToolRegistry},
@@ -29,6 +32,8 @@ pub struct TrialEnv<'a> {
     pub shell: Option<Arc<ConfinedShell>>,
     pub fixtures: &'a BTreeMap<String, String>,
     pub cache: &'a Arc<WebCache>,
+    /// Answers the `rushdino` calls of `bash`.
+    pub cli: Arc<TrialCli>,
 }
 
 /// Tools that start or wake another agent turn, touch state outside the
@@ -48,10 +53,11 @@ fn behaviour(name: &str, env: &TrialEnv<'_>) -> Behaviour {
 }
 
 /// `bash` under Seatbelt: writes only to the copy and the Trial home, no network.
+/// `rushdino` resolves to the Trial's CLI shim, and `RUSHDINO_HOME` is the Trial home.
 pub struct ConfinedShell {
     copy: PathBuf,
     confinement: Confinement,
-    tmp: PathBuf,
+    env: Vec<(&'static str, PathBuf)>,
     timeout: Duration,
 }
 
@@ -61,18 +67,28 @@ impl ConfinedShell {
         copy: &Path,
         home: &Path,
         live_home: &Path,
+        cli: &TrialCli,
         timeout: Duration,
     ) -> Result<Option<Arc<Self>>> {
         if !seatbelt::available() {
             return Ok(None);
         }
         let (copy, home) = (copy.canonicalize()?, home.canonicalize()?);
+        let path = std::env::join_paths(std::iter::once(cli.bin_dir()).chain(
+            std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+        ))
+        .map_err(|e| AppError::Agent(format!("trial PATH: {e}")))?;
         Ok(Some(Arc::new(Self {
             confinement: Confinement {
                 writable: vec![copy.clone(), home.clone()],
                 unreadable: vec![live_home.canonicalize()?],
             },
-            tmp: home.join("tmp"),
+            env: vec![
+                ("TMPDIR", home.join("tmp")),
+                ("RUSHDINO_HOME", home.clone()),
+                (TRIAL_CLI_ENV, cli.dir().to_path_buf()),
+                ("PATH", PathBuf::from(path)),
+            ],
             copy,
             timeout,
         })))
@@ -93,14 +109,8 @@ impl ConfinedShell {
             Some(cwd) => self.copy.join(cwd),
             None => self.copy.clone(),
         };
-        let output = seatbelt::run(
-            command,
-            &cwd,
-            &self.confinement,
-            &[("TMPDIR", &self.tmp)],
-            self.timeout,
-        )
-        .await?;
+        let env: Vec<(&str, &Path)> = self.env.iter().map(|(k, v)| (*k, v.as_path())).collect();
+        let output = seatbelt::run(command, &cwd, &self.confinement, &env, self.timeout).await?;
         Ok(format!(
             "status: {}\ncwd: {}\nstdout:\n{}\nstderr:\n{}",
             output.status,
@@ -151,6 +161,10 @@ pub fn trial_tools(
     {
         let tool: Arc<dyn Tool> = Arc::new(TrialTool {
             behaviour: behaviour(inner.name(), env),
+            cli: (inner.name() == "bash").then(|| CliIntercept {
+                cli: env.cli.clone(),
+                cwd: env.copy.to_path_buf(),
+            }),
             inner: inner.clone(),
         });
         registry.insert(tool.clone());
@@ -170,6 +184,32 @@ enum Behaviour {
 struct TrialTool {
     inner: Arc<dyn Tool>,
     behaviour: Behaviour,
+    /// Set for `bash`: a plain `rushdino` call is answered from the CLI fixtures, with or
+    /// without a shell; compound commands reach the shim through the confined shell.
+    cli: Option<CliIntercept>,
+}
+
+struct CliIntercept {
+    cli: Arc<TrialCli>,
+    cwd: PathBuf,
+}
+
+impl CliIntercept {
+    fn answer(&self, args: &Value) -> Option<String> {
+        let command = args
+            .get("command")
+            .or_else(|| args.get("cmd"))
+            .and_then(Value::as_str)?;
+        let argv = cli_fixtures::direct_invocation(command)?;
+        let reply = self.cli.answer(&argv);
+        Some(format!(
+            "status: exit status: {}\ncwd: {}\nstdout:\n{}\nstderr:\n{}",
+            reply.exit_code,
+            self.cwd.display(),
+            reply.stdout,
+            reply.stderr
+        ))
+    }
 }
 
 #[async_trait]
@@ -199,6 +239,9 @@ impl Tool for TrialTool {
     }
 
     async fn execute(&self, mut args: Value) -> Result<String> {
+        if let Some(answer) = self.cli.as_ref().and_then(|cli| cli.answer(&args)) {
+            return Ok(answer);
+        }
         match &self.behaviour {
             Behaviour::Run => self.inner.execute(args).await,
             Behaviour::Confined(shell) => shell.execute(&args).await,

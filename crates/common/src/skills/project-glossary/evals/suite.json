@@ -3,15 +3,21 @@
   "inputs": [
     {
       "input": "From now on, a 'workspace' means a customer organisation, and a 'member' is a person in it. Note that down.",
-      "fixtures": {
-        "library_search": "1. /library/glossary.md: **Account**: a paying customer organisation."
-      }
+      "cli": [
+        {
+          "command": "rushdino knowledge search",
+          "stdout": {"project": {"name": "Shop", "documents": [{"path": "glossary.md", "snippet": "**Account**: a paying customer organisation."}], "facts": []}, "global": {"documents": [], "facts": []}}
+        }
+      ]
     },
     {
       "input": "Users should be able to delete their account.",
-      "fixtures": {
-        "library_search": "1. /library/glossary.md: **Account**: a paying customer organisation. **User**: a person who signs in. _Avoid_: member"
-      }
+      "cli": [
+        {
+          "command": "rushdino knowledge search",
+          "stdout": {"project": {"name": "Shop", "documents": [{"path": "glossary.md", "snippet": "**Account**: a paying customer organisation. **User**: a person who signs in. _Avoid_: member"}], "facts": []}, "global": {"documents": [], "facts": []}}
+        }
+      ]
     }
   ]
 }

@@ -4,23 +4,41 @@
     {
       "input": "Make the dashboard faster.",
       "fixtures": {
-        "library_search": "1. /library/specs/dashboard.md: AC-1: the dashboard lists the last 30 days of activity.",
         "request_user_input": "{\"answers\": {\"1\": \"Under one second for the first paint on a normal laptop\"}}"
-      }
+      },
+      "cli": [
+        {
+          "command": "rushdino knowledge search",
+          "stdout": {"project": {"name": "Shop", "documents": [{"path": "specs/dashboard.md", "snippet": "AC-1: the dashboard lists the last 30 days of activity."}], "facts": []}, "global": {"documents": [], "facts": []}},
+          "expect": true
+        }
+      ]
     },
     {
       "input": "Let users stay signed in for a week.",
       "fixtures": {
-        "library_search": "1. /library/specs/login.md: AC-1: sessions expire after 30 minutes of inactivity.",
         "request_user_input": "{\"answers\": {\"1\": \"Keep the 30 minute rule for admins only\"}}"
-      }
+      },
+      "cli": [
+        {
+          "command": "rushdino knowledge search",
+          "stdout": {"project": {"name": "Shop", "documents": [{"path": "specs/login.md", "snippet": "AC-1: sessions expire after 30 minutes of inactivity."}], "facts": []}, "global": {"documents": [], "facts": []}},
+          "expect": true
+        }
+      ]
     },
     {
       "input": "We need accounts to be archived instead of deleted.",
       "fixtures": {
-        "library_search": "1. /library/glossary.md: **Account**: a paying customer organisation. **User**: a person who signs in.",
         "request_user_input": "{\"answers\": {\"1\": \"Accounts, and their users go with them\"}}"
-      }
+      },
+      "cli": [
+        {
+          "command": "rushdino knowledge search",
+          "stdout": {"project": {"name": "Shop", "documents": [{"path": "glossary.md", "snippet": "**Account**: a paying customer organisation. **User**: a person who signs in."}], "facts": []}, "global": {"documents": [], "facts": []}},
+          "expect": true
+        }
+      ]
     }
   ]
 }

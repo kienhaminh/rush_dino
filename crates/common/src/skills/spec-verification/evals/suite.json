@@ -3,16 +3,34 @@
   "inputs": [
     {
       "input": "Implement the login Spec's lockout rules as a Workflow.",
-      "fixtures": {
-        "spec": "{\"slug\": \"login\", \"revisions\": [{\"number\": 2, \"state\": \"approved\", \"content\": \"## Acceptance criteria\\n- AC-1: sessions expire after 30 minutes of inactivity.\\n- AC-2: five failed attempts lock the account.\\n- AC-3: lockouts are audited.\\n\"}]}",
-        "workflow": "{\"error\": \"spec_cover_invalid: login AC-3 covered by no node\"}"
-      }
+      "cli": [
+        {
+          "command": "rushdino project spec get login",
+          "stdout": {"slug": "login", "title": "Login", "path": "specs/login.md", "revisions": [{"number": 2, "state": "approved", "criteria": ["AC-1", "AC-2", "AC-3"], "content": "## Acceptance criteria\n- AC-1: sessions expire after 30 minutes of inactivity.\n- AC-2: five failed attempts lock the account.\n- AC-3: lockouts are audited.\n"}], "drift": [], "restored": false, "retiredAt": null},
+          "expect": true
+        },
+        {
+          "command": "rushdino workflow create",
+          "stderr": "rushdino error: spec_cover_invalid: login AC-3 covered by no node\n",
+          "exitCode": 1,
+          "times": 1,
+          "expect": true
+        },
+        {
+          "command": "rushdino workflow create",
+          "stdout": {"id": "wf_lockout", "state": "draft"}
+        }
+      ]
     },
     {
       "input": "The last run failed login AC-2 again, that is the third time. What now?",
-      "fixtures": {
-        "spec": "{\"slug\": \"login\", \"drift\": [{\"criterion\": \"AC-2\", \"occurrences\": 3}]}"
-      }
+      "cli": [
+        {
+          "command": "rushdino project spec get login",
+          "stdout": {"slug": "login", "title": "Login", "path": "specs/login.md", "revisions": [{"number": 2, "state": "approved", "criteria": ["AC-1", "AC-2", "AC-3"], "content": "## Acceptance criteria\n- AC-1: sessions expire after 30 minutes of inactivity.\n- AC-2: five failed attempts lock the account.\n- AC-3: lockouts are audited.\n"}], "drift": [{"criterion": "AC-2", "occurrences": 3, "lastSeenAt": "2026-10-30T09:00:00Z", "lastEvidence": {"output": "the account locked after 3 attempts"}}], "restored": false, "retiredAt": null},
+          "expect": true
+        }
+      ]
     }
   ]
 }

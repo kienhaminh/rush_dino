@@ -99,6 +99,12 @@ enum Command {
 #[tokio::main]
 async fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if let Some(dir) = std::env::var_os(rushdino_agent::experiments::cli_fixtures::TRIAL_CLI_ENV) {
+        std::process::exit(commands::trial_cli::run(
+            std::path::Path::new(&dir),
+            args.get(1..).unwrap_or_default(),
+        ));
+    }
     if commands::scoped::handles(&args) {
         std::process::exit(commands::scoped::run(args).await);
     }

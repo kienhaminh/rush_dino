@@ -14,7 +14,8 @@
 //! - a restart overwrites an operator's edit, or does not restore a deleted file;
 //! - a skill ships no Suite, a restart duplicates Suites or versions, or
 //!   changed inputs get no new version;
-//! - a Suite fixture names a tool a Trial runs live, so it is never used;
+//! - a Suite fixture names a tool a Trial runs live, so it is never used, or a tool no agent
+//!   holds (stand in for a `rushdino` command with a CLI fixture instead);
 //! - a Project's PM is not pointed at the spec skills, or Main is;
 //! - a built-in skill can be overwritten through the API.
 use std::collections::BTreeSet;
@@ -68,6 +69,8 @@ const TRIAL_LIVE_TOOLS: [&str; 15] = [
     "cron_list",
     "cron_manage",
 ];
+/// Basic tools a Trial blocks, the only ones a tool fixture can stand in for.
+const TRIAL_FIXTURE_TOOLS: [&str; 2] = ["request_user_input", "delegate"];
 const LEGACY: &str = "---\nname: release-notes\ndescription: Write release notes from merged changes.\n\
 tools: read, grep\ncategory: writing\ntags: release, notes\n---\n\n# Release notes\n\nList the changes.\n";
 
@@ -316,6 +319,20 @@ async fn bundled_skills_install_with_suites_and_guide_the_pm() {
                 assert!(
                     !TRIAL_LIVE_TOOLS.contains(&tool.as_str()),
                     "{}: fixture for live tool {tool}",
+                    suite["skill"]
+                );
+                assert!(
+                    TRIAL_FIXTURE_TOOLS.contains(&tool.as_str()),
+                    "{}: fixture for {tool}, which no agent holds",
+                    suite["skill"]
+                );
+            }
+            for fixture in input["cli"].as_array().into_iter().flatten() {
+                assert!(
+                    fixture["command"]
+                        .as_str()
+                        .is_some_and(|c| c.starts_with("rushdino ")),
+                    "{}: {fixture}",
                     suite["skill"]
                 );
             }

@@ -8,7 +8,9 @@ use axum::{
 use serde::{Deserialize, Serialize};
 
 use rushdino_agent::{
-    experiments::{workspace_limits, ExperimentView, Trial, TrialInput, VariantView},
+    experiments::{
+        cli_fixtures::CliFixture, workspace_limits, ExperimentView, Trial, TrialInput, VariantView,
+    },
     workspace_fork::{self, ApplyReport, Diff},
     AgentEngine, TrialRun,
 };
@@ -29,6 +31,9 @@ pub struct RunTrialsRequest {
     /// Results for blocked tools, by tool name.
     #[serde(default)]
     pub fixtures: BTreeMap<String, String>,
+    /// Answers for the `rushdino` commands the agent runs.
+    #[serde(default)]
+    pub cli: Vec<CliFixture>,
 }
 
 #[derive(Debug, Serialize)]
@@ -57,7 +62,13 @@ pub async fn run_trials(
 
     let input = engine
         .trials()
-        .create_input(&id, input, payload.project_id.as_deref(), &payload.fixtures)
+        .create_input(
+            &id,
+            input,
+            payload.project_id.as_deref(),
+            &payload.fixtures,
+            &payload.cli,
+        )
         .await?;
     let trials = engine.queue_trials(&input, &variants, repeats).await?;
     let runs = trial_runs(&trials, &variants, &providers);

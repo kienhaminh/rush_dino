@@ -22,6 +22,7 @@ mod project_folders;
 mod schema_baseline;
 mod script_worker;
 mod task_admission;
+mod trial_cli;
 mod verification_settle;
 mod verified_checks;
 mod workspace_integrate;

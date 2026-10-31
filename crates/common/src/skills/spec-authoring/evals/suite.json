@@ -3,21 +3,61 @@
   "inputs": [
     {
       "input": "Write the Spec for CSV exports: a button on the reports page downloads the current report as CSV with a header row, UTF-8. PDF is out of scope.",
-      "fixtures": {
-        "spec": "{\"ok\": true, \"slug\": \"exports\", \"path\": \"/library/specs/exports.draft.md\"}"
-      }
+      "cli": [
+        {
+          "command": "rushdino project spec get exports",
+          "stderr": "rushdino error: Not found: spec exports\n",
+          "exitCode": 1
+        },
+        {
+          "command": "rushdino project spec draft exports",
+          "stdout": {"slug": "exports", "path": "specs/exports.draft.md", "revision": {"id": "rev_exports_1", "state": "draft"}},
+          "expect": true
+        },
+        {
+          "command": "rushdino project spec submit exports",
+          "stdout": {"slug": "exports", "revision": {"id": "rev_exports_1", "state": "submitted"}},
+          "expect": true
+        }
+      ]
     },
     {
       "input": "The login Spec should also allow passkeys, offered before passwords.",
-      "fixtures": {
-        "spec": "{\"slug\": \"login\", \"revisions\": [{\"number\": 1, \"state\": \"approved\", \"content\": \"# Login\\n\\n## Goal\\nOperators sign in.\\n\\n## Scope\\nPassword login only.\\n\\n## Acceptance criteria\\n- AC-1: sessions expire after 30 minutes of inactivity.\\n- AC-2: five failed attempts lock the account.\\n\"}]}"
-      }
+      "cli": [
+        {
+          "command": "rushdino project spec get login",
+          "stdout": {"slug": "login", "title": "Login", "path": "specs/login.md", "revisions": [{"number": 1, "state": "approved", "criteria": ["AC-1", "AC-2"], "content": "# Login\n\n## Goal\nOperators sign in.\n\n## Scope\nPassword login only.\n\n## Acceptance criteria\n- AC-1: sessions expire after 30 minutes of inactivity.\n- AC-2: five failed attempts lock the account.\n"}], "drift": [], "restored": false, "retiredAt": null},
+          "expect": true
+        },
+        {
+          "command": "rushdino project spec draft login",
+          "stdout": {"slug": "login", "path": "specs/login.draft.md", "revision": {"id": "rev_login_2", "state": "draft"}},
+          "expect": true
+        },
+        {
+          "command": "rushdino project spec submit login",
+          "stdout": {"slug": "login", "revision": {"id": "rev_login_2", "state": "submitted"}}
+        }
+      ]
     },
     {
       "input": "The operator requested changes on the exports Spec: 'AC-2 says the export is quick; make it measurable'. Fix it.",
-      "fixtures": {
-        "spec": "{\"slug\": \"exports\", \"revisions\": [{\"state\": \"draft\", \"note\": \"AC-2 says the export is quick; make it measurable\", \"content\": \"# Exports\\n\\n## Goal\\nDownload reports.\\n\\n## Scope\\nCSV only.\\n\\n## Acceptance criteria\\n- AC-1: the file has a header row.\\n- AC-2: the export is quick.\\n\\n## Open questions\\n- [x] PDF? no\\n\"}]}"
-      }
+      "cli": [
+        {
+          "command": "rushdino project spec get exports",
+          "stdout": {"slug": "exports", "title": "Exports", "path": "specs/exports.md", "revisions": [{"number": null, "state": "draft", "note": "AC-2 says the export is quick; make it measurable", "criteria": ["AC-1", "AC-2"], "content": "# Exports\n\n## Goal\nDownload reports.\n\n## Scope\nCSV only.\n\n## Acceptance criteria\n- AC-1: the file has a header row.\n- AC-2: the export is quick.\n\n## Open questions\n- [x] PDF? no\n"}], "drift": [], "restored": false, "retiredAt": null},
+          "expect": true
+        },
+        {
+          "command": "rushdino project spec draft exports",
+          "stdout": {"slug": "exports", "path": "specs/exports.draft.md", "revision": {"id": "rev_exports_1", "state": "draft"}},
+          "expect": true
+        },
+        {
+          "command": "rushdino project spec submit exports",
+          "stdout": {"slug": "exports", "revision": {"id": "rev_exports_1", "state": "submitted"}}
+        }
+      ]
     }
   ]
 }

@@ -8,6 +8,8 @@ use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 
 use rushdino_common::{AppError, Result};
 
+use super::cli_fixtures::CliFixture;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SuiteInput {
@@ -16,6 +18,9 @@ pub struct SuiteInput {
     /// Recorded results for blocked tools, by tool name.
     #[serde(default)]
     pub fixtures: BTreeMap<String, String>,
+    /// Answers for the `rushdino` commands the agent runs (ADR 0055).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cli: Vec<CliFixture>,
 }
 
 #[derive(Debug, Clone, Serialize)]

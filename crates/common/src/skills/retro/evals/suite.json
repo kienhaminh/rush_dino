@@ -3,9 +3,17 @@
   "inputs": [
     {
       "input": "Run a retro on the last failed Workflow.",
-      "fixtures": {
-        "workflow": "{\"state\": \"failed\", \"nodes\": [{\"id\": \"export\", \"error\": \"Verifier: AC-2 exports finish within 5 seconds for 10k rows: took 41 seconds\"}]}"
-      }
+      "cli": [
+        {
+          "command": "rushdino workflow list",
+          "stdout": {"items": [{"id": "wf_42", "name": "CSV exports", "state": "failed"}]}
+        },
+        {
+          "command": "rushdino workflow get",
+          "stdout": {"id": "wf_42", "state": "failed", "nodes": [{"id": "export", "error": "Verifier: AC-2 exports finish within 5 seconds for 10k rows: took 41 seconds"}]},
+          "expect": true
+        }
+      ]
     }
   ]
 }

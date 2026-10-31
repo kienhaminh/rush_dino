@@ -125,6 +125,7 @@ mod trace_background;
 mod trace_cache_control;
 mod trace_rollups;
 mod traces;
+mod trial_cli_fixtures;
 mod trial_results;
 mod trial_workspace;
 mod turn_acknowledgements;
