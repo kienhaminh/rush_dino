@@ -305,7 +305,11 @@ impl InboxDispatcher {
             let processed = self
                 .safety
                 .kill_switch
-                .guard(Box::pin(self.process_message(&agent_id, message.clone())))
+                .guard(Box::pin(self.process_message(
+                    &agent_id,
+                    queue_key,
+                    message.clone(),
+                )))
                 .await;
             self.safety
                 .record_agent_outcome(&agent_id, &message.id, &processed)
@@ -324,7 +328,12 @@ impl InboxDispatcher {
         Ok(())
     }
 
-    async fn process_message(&self, agent_name: &str, message: AgentMessage) -> Result<()> {
+    async fn process_message(
+        &self,
+        agent_name: &str,
+        queue_key: &str,
+        message: AgentMessage,
+    ) -> Result<()> {
         if let Some(projects) = &self.projects {
             if let Some(binding) = projects.for_message(&message.id).await? {
                 return Box::pin(self.process_project_message(projects, binding, message)).await;
@@ -362,7 +371,7 @@ impl InboxDispatcher {
         std::fs::create_dir_all(&agent_workspace)
             .map_err(|e| AppError::Agent(format!("failed to create agent workspace: {e}")))?;
 
-        let conv_id = inbox_conversation_id(agent_name);
+        let conv_id = crate::agent_message_store::inbox_conversation_id(agent_name, queue_key);
         self.turn
             .conversation
             .create_agent_conversation_with_id(&conv_id, &format!("{agent_name}: inbox"))
@@ -533,10 +542,6 @@ impl InboxDispatcher {
 
         Ok(())
     }
-}
-
-fn inbox_conversation_id(agent_name: &str) -> String {
-    format!("inbox-{}", agent_name.to_lowercase().replace(' ', "-"))
 }
 
 #[cfg(test)]

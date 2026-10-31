@@ -503,8 +503,14 @@ async fn a_busy_lane_does_not_hold_up_another_conversation_and_idle_lanes_are_dr
     drop(guard);
     drop(held);
 
-    runtime.mark_completed(&run_b.id, "done").await.expect("complete B");
-    runtime.finish_assistant_run(&run_b.id).await.expect("finish B");
+    runtime
+        .mark_completed(&run_b.id, "done")
+        .await
+        .expect("complete B");
+    runtime
+        .finish_assistant_run(&run_b.id)
+        .await
+        .expect("finish B");
     let lanes = runtime.lane_snapshot();
     assert!(
         lanes.iter().all(|(id, _)| id != "conv-b"),

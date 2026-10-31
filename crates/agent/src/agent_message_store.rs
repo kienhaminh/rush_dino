@@ -51,6 +51,39 @@ pub struct AgentMessage {
     pub failure_reason: Option<String>,
 }
 
+const INBOX_PREFIX: &str = "inbox-";
+
+/// A teammate's queue for messages from one conversation, so work for the same teammate from
+/// different conversations runs side by side. Without an origin the teammate keeps one queue.
+pub(crate) fn inbox_queue_key(to: &str, origin: Option<&str>) -> String {
+    match origin {
+        Some(origin) => format!("{to}@{origin}"),
+        None => to.to_owned(),
+    }
+}
+
+/// The conversation work came from: the sender's own, or for a sender answering in an inbox turn,
+/// the conversation that inbox turn serves.
+pub(crate) fn origin_of_conversation(conversation: Option<&str>) -> Option<&str> {
+    let conversation = conversation?;
+    match conversation.strip_prefix(INBOX_PREFIX) {
+        Some(inbox) => inbox.split_once('@').map(|(_, origin)| origin),
+        None => Some(conversation),
+    }
+}
+
+/// The transcript a queue's inbox turns share; one per queue, so parallel queues never interleave.
+pub(crate) fn inbox_conversation_id(agent_name: &str, queue_key: &str) -> String {
+    let agent = agent_name.to_lowercase().replace(' ', "-");
+    match queue_key
+        .strip_prefix(agent_name)
+        .and_then(|rest| rest.strip_prefix('@'))
+    {
+        Some(origin) => format!("{INBOX_PREFIX}{agent}@{origin}"),
+        None => format!("{INBOX_PREFIX}{agent}"),
+    }
+}
+
 pub struct AgentMessageStore {
     pool: Arc<SqlitePool>,
     message_notify: Arc<tokio::sync::Notify>,
@@ -106,11 +139,20 @@ impl AgentMessageStore {
         }
         let id = Uuid::new_v4().to_string();
         let now = Utc::now().to_rfc3339();
+        let context = crate::tools::bash::current_tool_execution_context();
+        let queue_key = inbox_queue_key(
+            to,
+            origin_of_conversation(
+                context
+                    .as_ref()
+                    .and_then(|ctx| ctx.conversation_id.as_deref()),
+            ),
+        );
 
         sqlx::query(
             "INSERT INTO agent_messages \
              (id, from_agent, to_agent, content, read, created_at, state, reply_to_message_id, failure_reason, queue_key) \
-             VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7, NULL, ?3)",
+             VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7, NULL, ?8)",
         )
         .bind(&id)
         .bind(from)
@@ -119,6 +161,7 @@ impl AgentMessageStore {
         .bind(&now)
         .bind(state.as_str())
         .bind(reply_to_message_id)
+        .bind(&queue_key)
         .execute(self.pool.as_ref())
         .await?;
 
@@ -340,3 +383,7 @@ impl AgentMessageStore {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "agent_message_store_tests.rs"]
+mod tests;

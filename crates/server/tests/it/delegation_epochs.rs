@@ -365,7 +365,7 @@ async fn delegation(home: &Path) -> Value {
 
 async fn inbox(home: &Path) -> Value {
     let h = Harness::start(home).await;
-    let session = "/api/sessions/inbox-writer";
+    let session = "/api/sessions/inbox-writer@desktop";
 
     let first = h.send_inbox("one").await;
     let bound = h.epoch(session).await;
@@ -376,7 +376,7 @@ async fn inbox(home: &Path) -> Value {
     write_agent(home, "writer", "You write. PROMPT_V2", true);
     let pending = h.epoch(session).await;
     assert_eq!(pending["pendingChanges"], true, "{pending}");
-    let calls = h.llm_calls("inbox-writer", 2).await;
+    let calls = h.llm_calls("inbox-writer@desktop", 2).await;
     for call in &calls {
         assert_eq!(call["epochId"], bound["epochId"], "{call}");
         assert!(
