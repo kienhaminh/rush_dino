@@ -1,4 +1,4 @@
-use axum::{extract::Path, extract::State, Json};
+use axum::{extract::Path, extract::Query, extract::State, Json};
 use serde::Serialize;
 use sqlx::Row;
 use tracing::debug;
@@ -91,9 +91,17 @@ pub async fn create_conversation(
     Ok(Json(conversation))
 }
 
+/// `?pending=true` adds `pendingChanges`, which rebuilds the next prompt to compare it.
+#[derive(Debug, Default, serde::Deserialize)]
+pub struct EpochQuery {
+    #[serde(default)]
+    pub pending: bool,
+}
+
 pub async fn get_conversation(
     Path(id): Path<String>,
     State(state): State<AppState>,
+    Query(query): Query<EpochQuery>,
 ) -> Result<Json<ConversationDetail>> {
     let engine = state.engine()?;
     let conversation = engine
@@ -139,7 +147,7 @@ pub async fn get_conversation(
         }
         run => run,
     };
-    let epoch = engine.conversation_epoch_status(&id).await?;
+    let epoch = engine.conversation_epoch_status(&id, query.pending).await?;
     Ok(Json(ConversationDetail {
         id,
         project_id: conversation.project_id,

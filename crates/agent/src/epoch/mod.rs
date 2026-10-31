@@ -190,7 +190,9 @@ impl Epoch {
 #[serde(rename_all = "camelCase")]
 pub struct EpochStatus {
     pub epoch_id: Option<String>,
-    pub pending_changes: bool,
+    /// Whether the next Epoch would differ; computed only on request, since it rebuilds the prompt.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pending_changes: Option<bool>,
 }
 
 pub fn tool_digest(defs: &[ToolDefinition]) -> String {

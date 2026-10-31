@@ -40,7 +40,7 @@ async fn main_discovers_projects_without_rebinding_its_prompt_epoch() {
     h.api
         .turn("desktop", "Bind Main before Project creation")
         .await;
-    let before = h.api.get("/api/conversations/desktop").await;
+    let before = h.api.get("/api/conversations/desktop?pending=true").await;
     let main_epoch = nonempty_string(&before, "epochId");
     assert_eq!(before["pendingChanges"], false, "{before}");
     evidence.record("main.epoch.bound", before.clone());
@@ -79,7 +79,7 @@ async fn main_discovers_projects_without_rebinding_its_prompt_epoch() {
     let beta_id = nonempty_string(&beta, "id");
     assert!(beta["pmAgentId"].is_null(), "{beta}");
 
-    let after_creation = h.api.get("/api/conversations/desktop").await;
+    let after_creation = h.api.get("/api/conversations/desktop?pending=true").await;
     evidence.record("main.after_project_creation", after_creation.clone());
     assert_eq!(after_creation["epochId"], main_epoch, "{after_creation}");
     assert_eq!(after_creation["pendingChanges"], false, "{after_creation}");
@@ -87,7 +87,7 @@ async fn main_discovers_projects_without_rebinding_its_prompt_epoch() {
     h.api
         .turn("desktop", "Continue after Project creation")
         .await;
-    let after_next_turn = h.api.get("/api/conversations/desktop").await;
+    let after_next_turn = h.api.get("/api/conversations/desktop?pending=true").await;
     evidence.record("main.after_next_turn", after_next_turn.clone());
     assert_eq!(after_next_turn["epochId"], main_epoch, "{after_next_turn}");
     assert_eq!(
@@ -404,7 +404,7 @@ async fn main_discovers_projects_without_rebinding_its_prompt_epoch() {
         "Workflow run dropped Project agents or their current instructions: {workflow_agents}"
     );
 
-    let before_turn = h.api.get("/api/conversations/desktop").await;
+    let before_turn = h.api.get("/api/conversations/desktop?pending=true").await;
     evidence.record("main.before_next_turn", before_turn.clone());
     assert_eq!(before_turn["epochId"], main_epoch, "{before_turn}");
     assert_eq!(before_turn["pendingChanges"], false, "{before_turn}");
@@ -437,7 +437,7 @@ async fn main_discovers_projects_without_rebinding_its_prompt_epoch() {
         main_system.contains(&specialist_id),
         "shared agents are indexed in Main: {main_system}"
     );
-    let after_turn = h.api.get("/api/conversations/desktop").await;
+    let after_turn = h.api.get("/api/conversations/desktop?pending=true").await;
     assert_eq!(after_turn["epochId"], main_epoch, "{after_turn}");
     assert_eq!(after_turn["pendingChanges"], false, "{after_turn}");
 

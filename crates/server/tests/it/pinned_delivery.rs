@@ -182,7 +182,7 @@ async fn pins_reach_main_and_briefs_within_their_scope() {
         "{main_context}"
     );
     assert!(!main_context.contains(ATLAS) && !main_context.contains(BOREALIS));
-    let conversation = h.api.get("/api/conversations/desktop").await;
+    let conversation = h.api.get("/api/conversations/desktop?pending=true").await;
     assert_eq!(conversation["pendingChanges"], true, "{conversation}");
 
     // Briefs: each Project's run gets its own pins and the global ones only.

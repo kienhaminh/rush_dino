@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use crate::conversation_mapper::{map_conversation, map_message, role_to_str};
 use rushdino_common::{
-    models::{Conversation, ConversationKind, Message, Role, ToolCall},
+    models::{Conversation, ConversationKind, Message, ToolCall},
     AppError, Result,
 };
 
@@ -187,8 +187,6 @@ impl ConversationManager {
         let previous_model: Option<String> = row.get("context_model");
         let mut start_id: Option<String> = row.get("context_start_id");
         let mut summary: Option<String> = row.get("context_summary");
-        let mut messages = self.get_messages(id).await?;
-
         if previous_model.as_deref() != Some(model) {
             let mut tx = self.pool.begin().await?;
             if previous_model.is_some() {
@@ -196,12 +194,14 @@ impl ConversationManager {
                     .bind(id)
                     .execute(&mut *tx)
                     .await?;
-                start_id = messages
-                    .iter()
-                    .filter(|m| m.role == Role::User)
-                    .rev()
-                    .nth(SWITCH_CONTEXT_EXCHANGES - 1)
-                    .map(|m| m.id.clone());
+                start_id = sqlx::query_scalar(
+                    "SELECT id FROM messages WHERE conversation_id = ?1 AND role = 'user' \
+                     ORDER BY created_at DESC LIMIT 1 OFFSET ?2",
+                )
+                .bind(id)
+                .bind((SWITCH_CONTEXT_EXCHANGES - 1) as i64)
+                .fetch_optional(&mut *tx)
+                .await?;
                 summary = None;
             }
             sqlx::query(
@@ -216,16 +216,20 @@ impl ConversationManager {
             tx.commit().await?;
         }
 
-        if let Some(start) =
-            start_id.and_then(|start_id| messages.iter().position(|m| m.id == start_id))
-        {
-            let mut context: Vec<Message> = summary
-                .as_deref()
-                .map(|summary| crate::compaction::summary_pair(summary).to_vec())
-                .unwrap_or_default();
-            context.extend(messages.split_off(start));
-            messages = context;
-        }
+        let mut messages = match start_id.as_deref() {
+            Some(start) => match self.messages_from(id, start).await? {
+                Some(tail) => {
+                    let mut context: Vec<Message> = summary
+                        .as_deref()
+                        .map(|summary| crate::compaction::summary_pair(summary).to_vec())
+                        .unwrap_or_default();
+                    context.extend(tail);
+                    context
+                }
+                None => self.get_messages(id).await?,
+            },
+            None => self.get_messages(id).await?,
+        };
         if id == rushdino_common::models::DESKTOP_CONVERSATION_ID {
             messages = crate::context::completed_tool_history(&messages);
         }
@@ -424,6 +428,32 @@ impl ConversationManager {
         Ok(result.rows_affected() != 0)
     }
 
+    /// Messages from `start` onward, or `None` when `start` is not in the conversation.
+    async fn messages_from(
+        &self,
+        conversation_id: &str,
+        start: &str,
+    ) -> Result<Option<Vec<Message>>> {
+        let rows = sqlx::query(
+            "SELECT id, role, content, tool_calls, rich_content, rich_content_encoding, thinking, created_at \
+             FROM messages WHERE conversation_id = ?1 AND created_at >= \
+             (SELECT created_at FROM messages WHERE id = ?2 AND conversation_id = ?1) \
+             ORDER BY created_at ASC",
+        )
+        .bind(conversation_id)
+        .bind(start)
+        .fetch_all(self.pool.as_ref())
+        .await?;
+        let mut messages = rows
+            .into_iter()
+            .map(map_message)
+            .collect::<Result<Vec<_>>>()?;
+        Ok(messages
+            .iter()
+            .position(|message| message.id == start)
+            .map(|at| messages.split_off(at)))
+    }
+
     pub async fn get_messages(&self, conversation_id: &str) -> Result<Vec<Message>> {
         let rows = sqlx::query(
             "SELECT id, role, content, tool_calls, rich_content, rich_content_encoding, thinking, created_at FROM messages WHERE conversation_id = ?1 ORDER BY created_at ASC",
@@ -494,6 +524,74 @@ mod tests {
     use rushdino_common::models::{Message, Role};
 
     use super::*;
+
+    #[tokio::test]
+    async fn context_starts_at_its_cursor_and_a_model_switch_keeps_eight_user_turns() {
+        let manager = setup_manager().await;
+        let conversation = manager
+            .create_conversation_with_id("conv-context", "Context")
+            .await
+            .expect("create conversation");
+        let start = chrono::Utc::now() - chrono::Duration::seconds(100);
+        for turn in 0..12 {
+            for (offset, role) in [(0, Role::User), (1, Role::Assistant)] {
+                let mut message =
+                    Message::new(format!("m{turn:02}-{offset}"), role, format!("turn {turn}"));
+                message.created_at = start + chrono::Duration::seconds(turn * 2 + offset);
+                manager
+                    .save_message(&conversation.id, &message)
+                    .await
+                    .expect("save");
+            }
+        }
+        let ids = |messages: &[Message]| -> Vec<String> {
+            messages.iter().map(|m| m.id.clone()).collect()
+        };
+
+        // First use binds the model and returns everything.
+        let all = manager
+            .context_messages(&conversation.id, "p/a")
+            .await
+            .unwrap();
+        assert_eq!(all.len(), 24);
+
+        // A cursor and summary from compaction: summary pair, then the cursor onward.
+        sqlx::query("UPDATE conversations SET context_start_id='m10-0', context_summary='earlier' WHERE id=?")
+            .bind(&conversation.id)
+            .execute(manager.pool.as_ref())
+            .await
+            .unwrap();
+        let compacted = manager
+            .context_messages(&conversation.id, "p/a")
+            .await
+            .unwrap();
+        assert_eq!(compacted.len(), 2 + 4);
+        assert!(compacted[0].content.contains("earlier"));
+        assert_eq!(ids(&compacted[2..]), ["m10-0", "m10-1", "m11-0", "m11-1"]);
+
+        // A missing cursor message falls back to the whole history without the summary.
+        sqlx::query("UPDATE conversations SET context_start_id='gone' WHERE id=?")
+            .bind(&conversation.id)
+            .execute(manager.pool.as_ref())
+            .await
+            .unwrap();
+        assert_eq!(
+            manager
+                .context_messages(&conversation.id, "p/a")
+                .await
+                .unwrap()
+                .len(),
+            24
+        );
+
+        // Switching models keeps the last eight user turns and drops the summary.
+        let switched = manager
+            .context_messages(&conversation.id, "p/b")
+            .await
+            .unwrap();
+        assert_eq!(switched.first().unwrap().id, "m04-0");
+        assert_eq!(switched.len(), 16);
+    }
 
     async fn setup_manager() -> ConversationManager {
         let pool = SqlitePool::connect(":memory:").await.expect("memory db");

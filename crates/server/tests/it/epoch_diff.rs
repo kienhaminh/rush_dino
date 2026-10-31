@@ -108,21 +108,21 @@ async fn editing_a_skill_and_resetting_context_diffs_that_skill_with_its_token_d
 
     upsert_skill(&api, SHORT).await;
     api.turn("desktop", "Say hello.").await;
-    let first = api.get("/api/conversations/desktop").await["epochId"]
+    let first = api.get("/api/conversations/desktop?pending=true").await["epochId"]
         .as_str()
         .expect("first epoch")
         .to_owned();
     api.turn("desktop", "Say hello once more.").await;
-    let unchanged = api.get("/api/conversations/desktop").await;
+    let unchanged = api.get("/api/conversations/desktop?pending=true").await;
     assert_eq!(unchanged["epochId"], first.as_str(), "{unchanged}");
 
     upsert_skill(&api, LONG).await;
-    let pending = api.get("/api/conversations/desktop").await;
+    let pending = api.get("/api/conversations/desktop?pending=true").await;
     assert_eq!(pending["epochId"], first.as_str());
     assert_eq!(pending["pendingChanges"], true);
     api.post("/api/sessions/desktop/reset", json!({})).await;
     api.turn("desktop", "Say hello again.").await;
-    let second = api.get("/api/conversations/desktop").await["epochId"]
+    let second = api.get("/api/conversations/desktop?pending=true").await["epochId"]
         .as_str()
         .expect("second epoch")
         .to_owned();

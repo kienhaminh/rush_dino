@@ -118,7 +118,10 @@ async fn each_kind_offers_only_its_tools_and_refuses_the_rest() {
                 .await
                 .expect("the session is bound to an Epoch");
         assert_eq!(variant, "operator", "{name} does not run as RushDino");
-        let history = h.api.get(&format!("/api/conversations/{session}")).await;
+        let history = h
+            .api
+            .get(&format!("/api/conversations/{session}?pending=true"))
+            .await;
         assert_eq!(
             history["pendingChanges"], false,
             "{name} Epoch drifts from its own tools: {history}"

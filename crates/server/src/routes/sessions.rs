@@ -69,11 +69,12 @@ pub async fn list_sessions(State(state): State<AppState>) -> Result<Json<Session
 pub async fn get_session(
     Path(id): Path<String>,
     State(state): State<AppState>,
+    axum::extract::Query(query): axum::extract::Query<super::conversations::EpochQuery>,
 ) -> Result<Json<SessionDetail>> {
     let engine = state.engine()?;
     let messages = engine.get_conversation_messages(&id).await?;
     let session = build_session_summary(state, &id).await?;
-    let epoch = engine.conversation_epoch_status(&id).await?;
+    let epoch = engine.conversation_epoch_status(&id, query.pending).await?;
     Ok(Json(SessionDetail {
         session,
         messages,

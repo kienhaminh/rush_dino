@@ -92,7 +92,7 @@ async fn conversation(app: &Router, id: &str) -> Value {
     let (status, view) = send(
         app,
         Method::GET,
-        &format!("/api/conversations/{id}"),
+        &format!("/api/conversations/{id}?pending=true"),
         Value::Null,
     )
     .await;

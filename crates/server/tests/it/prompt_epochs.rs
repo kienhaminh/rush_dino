@@ -373,7 +373,9 @@ async fn prompt_files_wait_for_compaction_after_restart(home: &Path) -> Value {
     let before_restart = Harness::start(home, None).await;
     prepare_prompt_files(home);
     before_restart.turn("desktop", "hello before restart").await;
-    let bound = before_restart.get("/api/conversations/desktop").await;
+    let bound = before_restart
+        .get("/api/conversations/desktop?pending=true")
+        .await;
     let epoch_one = bound["epochId"].as_str().expect("epochId").to_owned();
     let system_one = before_restart.last_chat_system();
     assert!(
@@ -393,7 +395,9 @@ async fn prompt_files_wait_for_compaction_after_restart(home: &Path) -> Value {
         .turn("desktop", "still using the old prompt")
         .await;
     assert_eq!(before_restart.last_chat_system(), system_one);
-    let after_edit = before_restart.get("/api/conversations/desktop").await;
+    let after_edit = before_restart
+        .get("/api/conversations/desktop?pending=true")
+        .await;
     assert_eq!(after_edit["epochId"], epoch_one.as_str(), "{after_edit}");
     assert_eq!(after_edit["pendingChanges"], true, "{after_edit}");
 
@@ -416,7 +420,9 @@ async fn prompt_files_wait_for_compaction_after_restart(home: &Path) -> Value {
         );
     }
     assert_eq!(after_restart.mock.labelled("summary").len(), 1);
-    let compacted = after_restart.get("/api/conversations/desktop").await;
+    let compacted = after_restart
+        .get("/api/conversations/desktop?pending=true")
+        .await;
     let epoch_two = compacted["epochId"].as_str().expect("epochId").to_owned();
     assert_ne!(
         epoch_two, epoch_one,
@@ -432,7 +438,9 @@ async fn prompt_files_wait_for_compaction_after_restart(home: &Path) -> Value {
         has_edited_prompt_files(&refreshed_system),
         "the next turn did not load all edited prompt files: {refreshed_system}"
     );
-    let refreshed = after_restart.get("/api/conversations/desktop").await;
+    let refreshed = after_restart
+        .get("/api/conversations/desktop?pending=true")
+        .await;
     assert_eq!(refreshed["epochId"], epoch_two.as_str(), "{refreshed}");
     assert_eq!(refreshed["pendingChanges"], false, "{refreshed}");
 
@@ -450,7 +458,7 @@ async fn failed_compaction_does_not_refresh_prompt(home: &Path) -> Value {
     prepare_prompt_files(home);
     h.turn("desktop", &format!("long note: {}", "lorem ".repeat(2_200)))
         .await;
-    let before = h.get("/api/conversations/desktop").await;
+    let before = h.get("/api/conversations/desktop?pending=true").await;
     let epoch_one = before["epochId"].as_str().expect("epochId").to_owned();
     let system_one = h.last_chat_system();
 
@@ -461,7 +469,7 @@ async fn failed_compaction_does_not_refresh_prompt(home: &Path) -> Value {
     h.turn("desktop", "compaction attempt two").await;
     assert_eq!(h.last_chat_system(), system_one);
     assert_eq!(h.mock.labelled("summary").len(), 2);
-    let after = h.get("/api/conversations/desktop").await;
+    let after = h.get("/api/conversations/desktop?pending=true").await;
     assert_eq!(after["epochId"], epoch_one.as_str(), "{after}");
     assert_eq!(after["pendingChanges"], true, "{after}");
 
@@ -477,7 +485,7 @@ async fn edits_wait_for_a_new_context(home: &Path) -> Value {
     let h = Harness::start(home, None).await;
 
     h.turn("desktop", "hello one").await;
-    let first = h.get("/api/conversations/desktop").await;
+    let first = h.get("/api/conversations/desktop?pending=true").await;
     let epoch_one = first["epochId"].as_str().expect("epochId").to_owned();
     assert_eq!(first["pendingChanges"], false, "{first}");
     let system_one = h.last_chat_system();
@@ -487,7 +495,7 @@ async fn edits_wait_for_a_new_context(home: &Path) -> Value {
         format!("---\nname: software-engineer\ndescription: {AGENT_MARKER} edited agent\n---\n\nEdited.\n"),
     )
     .expect("edit agent definition");
-    let pending = h.get("/api/conversations/desktop").await;
+    let pending = h.get("/api/conversations/desktop?pending=true").await;
     assert_eq!(pending["epochId"], epoch_one.as_str(), "{pending}");
     assert_eq!(pending["pendingChanges"], true, "{pending}");
     assert_ne!(system_one.len(), 0);
@@ -498,7 +506,7 @@ async fn edits_wait_for_a_new_context(home: &Path) -> Value {
         system_two, system_one,
         "an ordinary turn changed the prompt"
     );
-    let still_bound = h.get("/api/conversations/desktop").await;
+    let still_bound = h.get("/api/conversations/desktop?pending=true").await;
     assert_eq!(still_bound["epochId"], epoch_one.as_str(), "{still_bound}");
     assert_eq!(still_bound["pendingChanges"], true, "{still_bound}");
 
@@ -509,7 +517,7 @@ async fn edits_wait_for_a_new_context(home: &Path) -> Value {
         "a later ordinary turn changed the prompt"
     );
     assert_eq!(
-        h.get("/api/conversations/desktop").await["pendingChanges"],
+        h.get("/api/conversations/desktop?pending=true").await["pendingChanges"],
         true,
         "the edit stopped being pending without a new context"
     );
@@ -525,7 +533,9 @@ async fn edits_wait_for_a_new_context(home: &Path) -> Value {
     h.turn(&fresh_id, "hello fresh").await;
     let fresh_system = h.last_chat_system();
     assert!(has_new_content(&fresh_system) && fresh_system.contains(AGENT_MARKER));
-    let fresh = h.get(&format!("/api/conversations/{fresh_id}")).await;
+    let fresh = h
+        .get(&format!("/api/conversations/{fresh_id}?pending=true"))
+        .await;
     assert_eq!(fresh["pendingChanges"], false, "{fresh}");
     assert_ne!(fresh["epochId"], epoch_one.as_str(), "{fresh}");
 
@@ -543,7 +553,7 @@ async fn compaction_keeps_the_epoch(home: &Path) -> Value {
 
     h.turn("desktop", &format!("long note: {}", "lorem ".repeat(2_200)))
         .await;
-    let before = h.get("/api/conversations/desktop").await;
+    let before = h.get("/api/conversations/desktop?pending=true").await;
     let epoch_one = before["epochId"].as_str().expect("epochId").to_owned();
     let system_one = h.last_chat_system();
 
@@ -558,7 +568,7 @@ async fn compaction_keeps_the_epoch(home: &Path) -> Value {
         system_one,
         "compaction changed the prompt in the turn that performed it"
     );
-    let compacted = h.get("/api/conversations/desktop").await;
+    let compacted = h.get("/api/conversations/desktop?pending=true").await;
     let epoch_two = compacted["epochId"].as_str().expect("epochId").to_owned();
     assert_ne!(epoch_two, epoch_one, "{compacted}");
     assert_eq!(compacted["pendingChanges"], false, "{compacted}");
@@ -589,7 +599,7 @@ async fn compaction_keeps_the_epoch(home: &Path) -> Value {
             .is_some_and(|t| t.starts_with("[Conversation history")),
         "context does not start at the summary: {third:?}"
     );
-    let settled = h.get("/api/conversations/desktop").await;
+    let settled = h.get("/api/conversations/desktop?pending=true").await;
     assert_eq!(settled["epochId"], epoch_two.as_str(), "{settled}");
     let transcript = settled["messages"].as_array().expect("messages");
     assert!(
@@ -614,7 +624,7 @@ async fn agent_edit_waits_until_reset(home: &Path) -> Value {
     let h = Harness::start(home, None).await;
 
     h.turn("desktop", "hello one").await;
-    let epoch_one = h.get("/api/conversations/desktop").await["epochId"]
+    let epoch_one = h.get("/api/conversations/desktop?pending=true").await["epochId"]
         .as_str()
         .expect("epochId")
         .to_owned();
@@ -626,7 +636,7 @@ async fn agent_edit_waits_until_reset(home: &Path) -> Value {
         written.contains(PREFERENCE_MARKER),
         "the agent never wrote USER.md: {written}"
     );
-    let after = h.get("/api/conversations/desktop").await;
+    let after = h.get("/api/conversations/desktop?pending=true").await;
     assert_eq!(after["epochId"], epoch_one.as_str(), "{after}");
     assert_eq!(after["pendingChanges"], true, "{after}");
 
@@ -636,12 +646,12 @@ async fn agent_edit_waits_until_reset(home: &Path) -> Value {
         system_one, system_three,
         "the agent's own edit changed the bound prefix before reset"
     );
-    let waiting = h.get("/api/conversations/desktop").await;
+    let waiting = h.get("/api/conversations/desktop?pending=true").await;
     assert_eq!(waiting["epochId"], epoch_one.as_str(), "{waiting}");
     assert_eq!(waiting["pendingChanges"], true, "{waiting}");
 
     h.edit_user_context().await;
-    let pending = h.get("/api/conversations/desktop").await;
+    let pending = h.get("/api/conversations/desktop?pending=true").await;
     assert_eq!(pending["pendingChanges"], true, "{pending}");
     h.reset("desktop").await;
     h.turn("desktop", "hello four").await;
@@ -649,7 +659,7 @@ async fn agent_edit_waits_until_reset(home: &Path) -> Value {
         has_new_content(&h.last_chat_system()),
         "a reset context did not load the latest memory edits"
     );
-    let applied = h.get("/api/conversations/desktop").await;
+    let applied = h.get("/api/conversations/desktop?pending=true").await;
     assert_ne!(applied["epochId"], epoch_one.as_str(), "{applied}");
     assert_eq!(applied["pendingChanges"], false, "{applied}");
 
@@ -668,7 +678,7 @@ async fn compaction_applies_the_agents_edit(home: &Path) -> Value {
 
     h.turn("desktop", &format!("long note: {}", "lorem ".repeat(2_200)))
         .await;
-    let epoch_one = h.get("/api/conversations/desktop").await["epochId"]
+    let epoch_one = h.get("/api/conversations/desktop?pending=true").await["epochId"]
         .as_str()
         .expect("epochId")
         .to_owned();
@@ -678,7 +688,7 @@ async fn compaction_applies_the_agents_edit(home: &Path) -> Value {
         !h.mock.labelled("summary").is_empty(),
         "compaction never ran"
     );
-    let after = h.get("/api/conversations/desktop").await;
+    let after = h.get("/api/conversations/desktop?pending=true").await;
     assert_ne!(after["epochId"], epoch_one.as_str(), "{after}");
     assert_eq!(after["pendingChanges"], false, "{after}");
 
@@ -687,7 +697,7 @@ async fn compaction_applies_the_agents_edit(home: &Path) -> Value {
         h.last_chat_system().contains(PREFERENCE_MARKER),
         "the agent's edit waited past compaction"
     );
-    let applied = h.get("/api/conversations/desktop").await;
+    let applied = h.get("/api/conversations/desktop?pending=true").await;
     assert_ne!(applied["epochId"], epoch_one.as_str(), "{applied}");
 
     json!({
@@ -719,7 +729,7 @@ async fn completion_rolls_back_transcript_and_epoch_on_storage_failure() {
         prepare_prompt_files(home.path());
         h.turn("desktop", &format!("long note: {}", "lorem ".repeat(2_200)))
             .await;
-        let before = h.get("/api/conversations/desktop").await;
+        let before = h.get("/api/conversations/desktop?pending=true").await;
         let pool = rushdino_common::db::init_pool(&home.path().join("data.db"))
             .await
             .expect("open database");
@@ -743,7 +753,7 @@ async fn completion_rolls_back_transcript_and_epoch_on_storage_failure() {
             .expect_err("storage failure must fail the turn");
         assert!(error.contains("fixture"), "{failure}: {error}");
         assert_eq!(h.mock.labelled("summary").len(), 1, "{failure}");
-        let after = h.get("/api/conversations/desktop").await;
+        let after = h.get("/api/conversations/desktop?pending=true").await;
         assert_eq!(after["epochId"], before["epochId"], "{failure}: {after}");
         assert_eq!(after["pendingChanges"], true, "{failure}: {after}");
         let after_context: (Option<String>, Option<String>) = sqlx::query_as(
@@ -775,7 +785,9 @@ async fn completion_rolls_back_transcript_and_epoch_on_storage_failure() {
         restarted
             .turn("desktop", "retry after storage failure")
             .await;
-        let recovered = restarted.get("/api/conversations/desktop").await;
+        let recovered = restarted
+            .get("/api/conversations/desktop?pending=true")
+            .await;
         assert_ne!(recovered["epochId"], before["epochId"], "{failure}");
         restarted
             .turn("desktop", "after recovered completion")

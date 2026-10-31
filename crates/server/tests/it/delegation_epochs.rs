@@ -223,7 +223,12 @@ impl Harness {
     }
 
     async fn epoch(&self, path: &str) -> Value {
-        let detail = self.api.get(path).await;
+        let path = if path.contains('?') {
+            path.to_owned()
+        } else {
+            format!("{path}?pending=true")
+        };
+        let detail = self.api.get(&path).await;
         json!({"epochId": detail["epochId"], "pendingChanges": detail["pendingChanges"]})
     }
 
@@ -260,7 +265,7 @@ fn prefix(body: &Value) -> Value {
 async fn delegation(home: &Path) -> Value {
     let h = Harness::start(home).await;
     h.api.turn("desktop", "hello").await;
-    let bound = h.epoch("/api/conversations/desktop").await;
+    let bound = h.epoch("/api/conversations/desktop?pending=true").await;
     let epoch = bound["epochId"].as_str().expect("desktop epoch").to_owned();
 
     let first = h.delegate("researcher", "task:1").await.expect("first run");
@@ -303,7 +308,7 @@ async fn delegation(home: &Path) -> Value {
     }
 
     write_agent(home, "researcher", "You research. PROMPT_V2", false);
-    let pending = h.epoch("/api/conversations/desktop").await;
+    let pending = h.epoch("/api/conversations/desktop?pending=true").await;
     assert_eq!(pending["pendingChanges"], true, "{pending}");
     assert_eq!(pending["epochId"], epoch.as_str(), "{pending}");
     let still_bound = h
@@ -312,14 +317,14 @@ async fn delegation(home: &Path) -> Value {
         .expect("bound run");
     assert!(!system_of(&still_bound).contains("PROMPT_V2"));
     assert_eq!(
-        h.epoch("/api/conversations/desktop").await["epochId"],
+        h.epoch("/api/conversations/desktop?pending=true").await["epochId"],
         epoch
     );
 
     h.reset("desktop").await;
     let edited = h.delegate("researcher", "task:3").await.expect("third run");
     assert!(system_of(&edited).contains("PROMPT_V2"), "edit not applied");
-    let applied = h.epoch("/api/conversations/desktop").await;
+    let applied = h.epoch("/api/conversations/desktop?pending=true").await;
     let new_epoch = applied["epochId"].as_str().expect("new epoch").to_owned();
     assert_ne!(new_epoch, epoch, "{applied}");
     assert_eq!(applied["pendingChanges"], false, "{applied}");

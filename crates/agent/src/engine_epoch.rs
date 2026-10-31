@@ -202,18 +202,28 @@ impl crate::engine::AgentEngine {
             .await
     }
 
-    pub async fn conversation_epoch_status(&self, conversation_id: &str) -> Result<EpochStatus> {
+    /// The conversation's bound Epoch; with `check_pending`, also whether its next Epoch would differ.
+    pub async fn conversation_epoch_status(
+        &self,
+        conversation_id: &str,
+        check_pending: bool,
+    ) -> Result<EpochStatus> {
         let Some(binding) = self.epochs.conversation_binding(conversation_id).await? else {
             return Ok(EpochStatus {
                 epoch_id: None,
-                pending_changes: false,
+                pending_changes: check_pending.then_some(false),
             });
         };
-        let fresh = self
-            .conversation_snapshot(conversation_id, binding.variant)
-            .await;
+        let pending_changes = if check_pending {
+            let fresh = self
+                .conversation_snapshot(conversation_id, binding.variant)
+                .await;
+            Some(binding.epoch.digest != fresh.digest())
+        } else {
+            None
+        };
         Ok(EpochStatus {
-            pending_changes: binding.epoch.digest != fresh.digest(),
+            pending_changes,
             epoch_id: Some(binding.epoch.id),
         })
     }

@@ -299,7 +299,7 @@ impl Harness {
         let detail = self
             .request(
                 reqwest::Method::GET,
-                &format!("/api/sessions/{conversation}"),
+                &format!("/api/sessions/{conversation}?pending=true"),
                 None,
             )
             .await;
@@ -452,7 +452,7 @@ async fn session_compaction_keeps_summary_and_reply_after_restart() {
     let durable = h
         .request(
             reqwest::Method::GET,
-            "/api/sessions/session-compaction",
+            "/api/sessions/session-compaction?pending=true",
             None,
         )
         .await;

@@ -7,10 +7,7 @@ use rushdino_security::auth_hmac::{canonical_message, compute_hmac};
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
 use tokio::{sync::oneshot, task::JoinHandle};
-use tokio_tungstenite::{
-    connect_async,
-    tungstenite::{client::IntoClientRequest, Message},
-};
+use tokio_tungstenite::tungstenite::Message;
 
 pub async fn serve(app: Router) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
@@ -64,6 +61,8 @@ impl Drop for OwnedServer {
 }
 
 pub fn authorization(secret: &str, method: &str, path: &str, body: &[u8]) -> String {
+    // The server signs the path without its query string.
+    let path = path.split('?').next().unwrap_or(path);
     let timestamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .expect("clock after epoch")
@@ -183,15 +182,7 @@ impl Signed {
 
     /// A chat turn whose payload also carries `extra` fields, e.g. `profile_id`.
     pub async fn turn_with(&self, conversation: &str, message: &str, extra: Value) -> Value {
-        let ws_url = self.base.replacen("http://", "ws://", 1) + "/api/ws/chat";
-        let mut request = ws_url.into_client_request().expect("websocket request");
-        request.headers_mut().insert(
-            "authorization",
-            self.authorization("GET", "/api/ws/chat", b"")
-                .parse()
-                .unwrap(),
-        );
-        let (mut socket, _) = connect_async(request).await.expect("connect websocket");
+        let mut socket = connect_chat(&self.base, &self.secret).await;
         let mut payload = json!({"conversation_id": conversation, "message": message});
         for (key, value) in extra.as_object().into_iter().flatten() {
             payload[key] = value.clone();
