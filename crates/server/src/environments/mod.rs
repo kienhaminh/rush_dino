@@ -1,4 +1,4 @@
-//! Runnable environments (design: docs/design/workflow-environments.md).
+//! Runnable environments (see docs/adr/0039-runnable-environments-per-task-phase.md).
 //!
 //! An environment is a branch worktree at `<project folder>/.rushdino/worktrees/<id>` with the
 //! services declared in its `.rushdino/environment.toml`, reached at

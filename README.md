@@ -11,7 +11,7 @@ RushDino is a local AI workspace. A persistent agent team with one outward ident
 - **Web app** (`web/`): the primary development interface, served by the local Rust backend.
 - **macOS app** (`macos/`): the optional native SwiftUI client. It launches its own local Rust server and manages Telegram connections.
 - **Local server** (`rushdino-server`): serves the API and chat WebSocket. The app starts it on a free loopback port with a secret made for that launch; `rushdino start` runs it headless on port `28847`.
-- **Telegram**: an optional chat with your main assistant, in a private chat or in allowed groups. See [docs/telegram.md](./docs/telegram.md).
+- **Telegram**: an optional chat with your main assistant, in a private chat or in allowed groups. Connect it in the app's Channels settings.
 - **CLI** (`rushdino`): bootstrap, service control and recovery, with Workflow, agent and cron commands for when the app is unavailable.
 
 Runtime data lives in `~/.rushdino` (`config.toml`, `credentials.toml` and the SQLite database). Set `RUSHDINO_HOME` to use another directory.
@@ -27,19 +27,9 @@ Requires Rust stable, Python 3 and Bun. Install web dependencies once, then run:
 ./scripts/build-and-run.sh build   # build only
 ```
 
-Open `http://127.0.0.1:5173`. The backend API uses port `28847`; the internal
-development gateway uses a free loopback port. Override these with
-`RUSHDINO_WEB_VITE_PORT`, `RUSHDINO_PORT` and `RUSHDINO_WEB_PORT`, respectively.
-Web changes use Vite HMR. Only Rust build inputs (under `crates/`, the script
-worker and Cargo/toolchain configuration) trigger a backend rebuild/restart.
-A failed rebuild keeps the previous backend running; Bun/Vite stays running
-through backend restarts. The backend's built-in static web listener is disabled
-in development. `build` still produces the production web bundle and Rust binaries.
-Each invocation creates and prints a temporary runtime home; the watcher reuses
-that home across restarts. To reuse a development home, set `RUSHDINO_HOME`
-explicitly. A fresh home has no provider credentials; add a provider in Settings.
-Use one server per home. Ctrl+C stops both services and any active build.
-For Vite against a separately running backend, see [web development](web/README.md).
+Open `http://127.0.0.1:5173`. Each run uses a fresh temporary runtime home with no
+provider credentials; add a provider in Settings, or set `RUSHDINO_HOME` to reuse one.
+Ports and watcher behavior are in [docs/agents/development.md](docs/agents/development.md).
 
 ## Optional macOS client
 
@@ -77,40 +67,20 @@ rushdino start              # add --foreground to stay attached
 
 ## CLI
 
-| Command | Purpose |
-| --- | --- |
-| `rushdino init [--web \| --no-web]` | Create the runtime home and config; choose whether to host the web UI on your tailnet |
-| `rushdino configure` | Add a provider profile or API keys |
-| `rushdino start` / `stop` / `restart` / `status` | Control the local server |
-| `rushdino health`, `rushdino doctor` | Check the running system |
-| `rushdino workflow` | List, inspect, pause, resume, cancel or retry workflows |
-| `rushdino projects` / `skills` / `runs` | Manage projects, install or remove skills, inspect and abort runs |
-| `rushdino env` | Run a project branch in its own worktree from `.rushdino/environment.toml` and open it at `http://<id>.<project>.localhost:28849` |
-| `rushdino config get` / `set <key> <value>` | Read or change one `config.toml` value on the running server |
-| `rushdino kill-switch engage` / `release` / `status` | Halt or resume all autonomous work, even while the server is down |
-| `rushdino upgrade [--beta \| --version <v>]` | Upgrade to the latest stable, beta or a pinned release |
-| `rushdino downgrade --version <v>` | Install an earlier release |
-
-Run `rushdino --help` for the full list.
-
-## Local web app
-
-The React + TypeScript web app in [`web/`](web/README.md) runs on loopback and uses the same Rust runtime as the desktop app. The initial surface includes Main chat, Projects, Agents and Settings. See [local web setup](web/README.md) for development, production and runtime selection.
+Run `rushdino --help` for commands: service control, health, workflows, projects, skills, runs, runnable environments (`rushdino env`), config, the kill switch and upgrades.
 
 ## Development
 
-Follow [AGENTS.md](./AGENTS.md) for the required workspace gate, macOS checks, build setup, and Git conventions. Read [CODING_STANDARDS.md](./CODING_STANDARDS.md) before changing source or tests.
-
-Release with `./scripts/release.sh patch --latest` (stable) or `./scripts/release.sh patch --beta`.
+Follow [AGENTS.md](./AGENTS.md) and [CODING_STANDARDS.md](./CODING_STANDARDS.md). Release with `./scripts/release.sh patch --latest` (stable) or `./scripts/release.sh patch --beta`.
 
 ## Docs
 
-- [Architecture](./ARCHITECTURE.md)
-- [Domain terms](./GLOSSARY.md)
-- [Coding standards](./CODING_STANDARDS.md)
+Docs keep only what code cannot show: decisions, vision and vocabulary.
+
+- [Architecture](./ARCHITECTURE.md): boundaries, rules and an index of decisions
 - [Architecture decisions](./docs/adr/)
+- [Domain terms](./GLOSSARY.md)
 - [Design system](./DESIGN.md)
-- Operating guides: [Telegram](./docs/telegram.md), [OpenRouter](./docs/openrouter.md), [OpenCode](./docs/opencode.md), [Vercel AI Gateway](./docs/vercel-ai-gateway.md), [dictation](./docs/dictation.md), [metrics and costs](./docs/metrics-costs.md)
 - [Known gaps](./docs/tech-debt.md)
 
 ## License

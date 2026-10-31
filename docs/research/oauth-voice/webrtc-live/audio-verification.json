@@ -1,9 +1,0 @@
-{
-  "codec": "PCM16LE",
-  "sample_rate": 24000,
-  "channels": 1,
-  "duration_seconds": 4.98,
-  "peak": 0.52398681640625,
-  "rms": 0.038211211553149056,
-  "sha256": "3cec8951272d57bb878a1bfeacd6bb39459380e6b0f0a65a61c9fd99461d0ad8"
-}
