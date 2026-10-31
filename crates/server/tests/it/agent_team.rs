@@ -799,3 +799,118 @@ async fn the_cli_messages_a_teammate_as_the_agent_whose_shell_ran_it() {
     pool.close().await;
     let _ = std::fs::remove_dir_all(home);
 }
+
+/// Sessions say which Project they belong to (ADR 0049): each carries its layer and Project name,
+/// `?project=` and `?global=true` filter, and an agent calling from inside a Project sees only that
+/// Project's sessions and general ones, even when it asks for another by id.
+#[tokio::test]
+async fn sessions_are_marked_and_scoped_by_project() {
+    let home = std::env::temp_dir().join(format!("rushdino-sessions-{}", uuid::Uuid::new_v4()));
+    let app = create_test_app(&home).await;
+    let pool = db::init_pool(&home.join("data.db")).await.unwrap();
+    for (id, name) in [("p-a", "Billing"), ("p-b", "Shop")] {
+        sqlx::query(
+            "INSERT INTO projects (id,name,created_at,updated_at) VALUES (?,?,'now','now')",
+        )
+        .bind(id)
+        .bind(name)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    for (id, project) in [
+        ("general-chat", None),
+        ("a-chat", Some("p-a")),
+        ("b-chat", Some("p-b")),
+    ] {
+        sqlx::query(
+            "INSERT INTO conversations (id,title,created_at,updated_at,kind,owner_id,source,project_id) \
+             VALUES (?,?,'2026-10-01T00:00:00Z','2026-10-01T00:00:00Z','user','local','desktop',?)",
+        )
+        .bind(id)
+        .bind(id)
+        .bind(project)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    pool.close().await;
+    let get = |uri: String, caller: Option<String>| {
+        let app = app.clone();
+        async move {
+            let mut request = Request::builder().method(Method::GET).uri(uri);
+            if let Some(caller) = caller {
+                request = request.header(rushdino_agent::caller::CALLER_HEADER, caller);
+            }
+            let response = app
+                .oneshot(request.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            let status = response.status();
+            let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            (
+                status,
+                serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null),
+            )
+        }
+    };
+    let ours = |list: &Value| -> Vec<(String, String, Option<String>)> {
+        let mut found: Vec<_> = list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["id"].as_str().is_some_and(|id| id.ends_with("-chat")))
+            .map(|item| {
+                (
+                    item["id"].as_str().unwrap().to_owned(),
+                    item["layer"].as_str().unwrap().to_owned(),
+                    item["projectName"].as_str().map(str::to_owned),
+                )
+            })
+            .collect();
+        found.sort();
+        found
+    };
+    let row = |id: &str, layer: &str, name: Option<&str>| {
+        (id.to_owned(), layer.to_owned(), name.map(str::to_owned))
+    };
+
+    let (status, all) = get("/api/sessions".into(), None).await;
+    assert_eq!(status, StatusCode::OK, "{all}");
+    assert_eq!(
+        ours(&all),
+        vec![
+            row("a-chat", "project", Some("Billing")),
+            row("b-chat", "project", Some("Shop")),
+            row("general-chat", "global", None),
+        ]
+    );
+    let (_, billing) = get("/api/sessions?project=p-a".into(), None).await;
+    assert_eq!(
+        ours(&billing),
+        vec![row("a-chat", "project", Some("Billing"))]
+    );
+    let (_, general) = get("/api/sessions?global=true".into(), None).await;
+    assert_eq!(ours(&general), vec![row("general-chat", "global", None)]);
+
+    let in_billing = rushdino_agent::caller::Caller {
+        actor: "bronto".into(),
+        project: Some("p-a".into()),
+        ..Default::default()
+    }
+    .encode();
+    let (_, seen) = get("/api/sessions".into(), Some(in_billing.clone())).await;
+    assert_eq!(
+        ours(&seen),
+        vec![
+            row("a-chat", "project", Some("Billing")),
+            row("general-chat", "global", None),
+        ]
+    );
+    let (status, _) = get("/api/sessions/b-chat".into(), Some(in_billing.clone())).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, own) = get("/api/sessions/a-chat".into(), Some(in_billing)).await;
+    assert_eq!(status, StatusCode::OK, "{own}");
+    assert_eq!(own["session"]["projectName"], "Billing");
+    let _ = std::fs::remove_dir_all(home);
+}

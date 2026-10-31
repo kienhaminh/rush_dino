@@ -46,7 +46,7 @@ Run these through the `bash` tool with `--json` for machine-readable output.
 ### Sessions
 
 ```
-rushdino session list [--json]
+rushdino session list [--project <id> | --global] [--json]
 rushdino session create --title <title> [--json]
 rushdino session get <id> [--json]
 rushdino session message <id> <text> [--json]

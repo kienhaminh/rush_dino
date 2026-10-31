@@ -1,11 +1,13 @@
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
+    http::HeaderMap,
     Json,
 };
 use chrono::{Duration, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-use rushdino_common::Result;
+use rushdino_agent::caller::{Caller, CALLER_HEADER};
+use rushdino_common::{AppError, Result};
 use rushdino_providers::catalog::context_budget;
 
 use crate::state::AppState;
@@ -39,6 +41,36 @@ pub struct SessionSummary {
     pub queued_run_count: usize,
     pub last_run_id: Option<String>,
     pub context_window: SessionContextWindowSummary,
+    /// `project` for a session of a Project, `global` for a general one (ADR 0049).
+    pub layer: &'static str,
+    pub project_id: Option<String>,
+    pub project_name: Option<String>,
+}
+
+/// `GET /api/sessions` filters: one Project's sessions, or only general ones.
+#[derive(Debug, Default, Deserialize)]
+pub struct SessionsQuery {
+    pub project: Option<String>,
+    #[serde(default)]
+    pub global: bool,
+}
+
+/// The Project an agent calling through the CLI works in; it sees only that Project's sessions
+/// and general ones.
+fn caller_project(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get(CALLER_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(Caller::decode)
+        .and_then(|caller| caller.project)
+}
+
+/// Whether a session of `project` is visible from `scope` (a calling agent's Project, if any).
+fn visible(project: Option<&str>, scope: Option<&str>) -> bool {
+    match (project, scope) {
+        (Some(project), Some(scope)) => project == scope,
+        _ => true,
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -56,12 +88,25 @@ pub struct SessionsResponse {
     pub items: Vec<SessionSummary>,
 }
 
-pub async fn list_sessions(State(state): State<AppState>) -> Result<Json<SessionsResponse>> {
+pub async fn list_sessions(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(filter): Query<SessionsQuery>,
+) -> Result<Json<SessionsResponse>> {
     let engine = state.engine()?;
+    let scope = caller_project(&headers);
     let conversations = engine.list_conversations().await?;
     let mut items = Vec::with_capacity(conversations.len());
     for conversation in conversations {
-        items.push(build_session_summary(state.clone(), &conversation.id).await?);
+        let project = conversation.project_id.as_deref();
+        let wanted = match (&filter.project, filter.global) {
+            (_, true) => project.is_none(),
+            (Some(wanted), false) => project == Some(wanted.as_str()),
+            (None, false) => true,
+        };
+        if wanted && visible(project, scope.as_deref()) {
+            items.push(build_session_summary(state.clone(), &conversation.id).await?);
+        }
     }
     Ok(Json(SessionsResponse { items }))
 }
@@ -69,11 +114,18 @@ pub async fn list_sessions(State(state): State<AppState>) -> Result<Json<Session
 pub async fn get_session(
     Path(id): Path<String>,
     State(state): State<AppState>,
-    axum::extract::Query(query): axum::extract::Query<super::conversations::EpochQuery>,
+    headers: HeaderMap,
+    Query(query): Query<super::conversations::EpochQuery>,
 ) -> Result<Json<SessionDetail>> {
     let engine = state.engine()?;
-    let messages = engine.get_conversation_messages(&id).await?;
     let session = build_session_summary(state, &id).await?;
+    if !visible(
+        session.project_id.as_deref(),
+        caller_project(&headers).as_deref(),
+    ) {
+        return Err(AppError::NotFound("session not found".into()));
+    }
+    let messages = engine.get_conversation_messages(&id).await?;
     let epoch = engine.conversation_epoch_status(&id, query.pending).await?;
     Ok(Json(SessionDetail {
         session,
@@ -168,7 +220,24 @@ async fn build_session_summary(state: AppState, conversation_id: &str) -> Result
         "idle"
     };
 
+    let project_id = conversation.conversation.project_id.clone();
+    let project_name = match &project_id {
+        Some(project_id) => {
+            sqlx::query_scalar("SELECT name FROM projects WHERE id=?")
+                .bind(project_id)
+                .fetch_optional(state.pool().as_ref())
+                .await?
+        }
+        None => None,
+    };
     Ok(SessionSummary {
+        layer: if project_id.is_some() {
+            "project"
+        } else {
+            "global"
+        },
+        project_id,
+        project_name,
         id: conversation.conversation.id,
         title: conversation.conversation.title,
         created_at: conversation.conversation.created_at.to_rfc3339(),

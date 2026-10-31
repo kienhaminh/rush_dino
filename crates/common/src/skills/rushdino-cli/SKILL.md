@@ -18,9 +18,9 @@ If the server is not running, commands exit non-zero with a clear error on stder
 
 | Command | Purpose | Example |
 |---------|---------|---------|
-| `rushdino session list [--json]` | List all sessions | `rushdino session list --json` |
+| `rushdino session list [--project <id> \| --global] [--json]` | List sessions; each has `layer` (`project` with `projectName`, or `global`). Inside a Project an agent sees only that Project's and general sessions | `rushdino session list --project p1 --json` |
 | `rushdino session create --title <title> [--json]` | Create a new session | `rushdino session create --title "Research task" --json` |
-| `rushdino session get <id> [--json]` | Get session details | `rushdino session get abc123 --json` |
+| `rushdino session get <id> [--json]` | Get session details, with its layer and Project | `rushdino session get abc123 --json` |
 | `rushdino session message <id> <message> [--json]` | Send a message to a session | `rushdino session message abc123 "Start analysis" --json` |
 | `rushdino session archive <id>` | Archive a session | `rushdino session archive abc123` |
 | `rushdino session delete <id>` | Delete a session | `rushdino session delete abc123` |

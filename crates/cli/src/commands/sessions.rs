@@ -24,8 +24,14 @@ pub enum SessionsAction {
         #[arg(long)]
         json: bool,
     },
-    /// List all sessions
+    /// List sessions, each marked as a Project's or general
     List {
+        /// Only this Project's sessions
+        #[arg(long, conflicts_with = "global")]
+        project: Option<String>,
+        /// Only general sessions, outside any Project
+        #[arg(long)]
+        global: bool,
         #[arg(long)]
         json: bool,
     },
@@ -85,8 +91,17 @@ pub async fn run(args: SessionsArgs) -> Result<()> {
             limit,
             json,
         } => return super::search::history(query, project, limit, json).await,
-        SessionsAction::List { json } => {
-            let data = client.get("/api/sessions").await?;
+        SessionsAction::List {
+            project,
+            global,
+            json,
+        } => {
+            let path = match (project, global) {
+                (Some(project), _) => format!("/api/sessions?project={project}"),
+                (None, true) => "/api/sessions?global=true".to_owned(),
+                (None, false) => "/api/sessions".to_owned(),
+            };
+            let data = client.get(&path).await?;
             if json {
                 println!("{}", serde_json::to_string(&data).unwrap_or_default());
             } else {
@@ -101,8 +116,9 @@ pub async fn run(args: SessionsArgs) -> Result<()> {
                         let title = item["title"].as_str().unwrap_or("-");
                         let status = item["status"].as_str().unwrap_or("-");
                         println!(
-                            "  {} {} {}",
+                            "  {} {} {} {}",
                             id.dimmed(),
+                            layer_label(item).cyan(),
                             title.bold(),
                             format!("[{status}]").yellow()
                         );
@@ -131,8 +147,9 @@ pub async fn run(args: SessionsArgs) -> Result<()> {
                 let status = data["session"]["status"].as_str().unwrap_or("-");
                 let msg_count = data["session"]["messageCount"].as_u64().unwrap_or(0);
                 println!(
-                    "{} {} {} — {} messages",
+                    "{} {} {} {} — {} messages",
                     "📄".bold(),
+                    layer_label(&data["session"]).cyan(),
                     title.bold(),
                     format!("[{status}]").yellow(),
                     msg_count
@@ -217,4 +234,18 @@ pub async fn run(args: SessionsArgs) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// `[Project: <name>]` for a Project's session, `[General]` for one outside any Project.
+fn layer_label(session: &serde_json::Value) -> String {
+    match session["layer"].as_str() {
+        Some("project") => format!(
+            "[Project: {}]",
+            session["projectName"]
+                .as_str()
+                .or(session["projectId"].as_str())
+                .unwrap_or("-")
+        ),
+        _ => "[General]".to_owned(),
+    }
 }
