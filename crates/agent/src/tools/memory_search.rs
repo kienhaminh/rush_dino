@@ -143,13 +143,6 @@ impl Tool for MemorySearchTool {
     }
 
     async fn execute(&self, args: Value) -> Result<String> {
-        if crate::tools::bash::current_tool_execution_context()
-            .is_some_and(|context| context.actor_id != "main" || context.delegation_depth > 0)
-        {
-            return Err(AppError::Validation(
-                "team agents do not read Memory directly; ask Main with ask_main".to_owned(),
-            ));
-        }
         let query = args
             .get("query")
             .and_then(Value::as_str)

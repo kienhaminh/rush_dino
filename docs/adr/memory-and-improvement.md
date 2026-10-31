@@ -83,14 +83,13 @@ Why: unmeasured guidance accumulates; the comprehension test catches items the r
 
 Why: keeping Project notes in global Memory was rejected because work facts belong with the Project, where people and other tools can read and version them, and copies drift from their documents.
 
-## Agents learn the user through Main (ADR 0035, Dreaming)
+## Team agents read Memory themselves (ADR 0035, Dreaming; revised by ADR 0046)
 
-- Team agents do not read global Memory directly.
-- Main's delegation brief carries the preferences and constraints relevant to the task.
-- An agent with a remaining question asks Main, which searches Memory and answers with its sources, asking the user only when Memory has no answer.
-- Questions and answers stay in the conversation log, so dreams turn recurring questions into Guidance and the same question stops being asked.
+- Every team agent may search Memory directly: global Memory and its Project's Memory, with the same `memory_search` Main uses, through `rushdino memory search` in `bash`. There is no `ask_main`; an agent does not route a question through Main.
+- Main's delegation brief still carries the preferences and constraints relevant to the task.
+- What Memory does not answer the agent returns to its requester as a blocking question in its result; it does not ask the user itself.
 
-Why: Main keeps access scope and interpretation consistent, and the routed questions become the Observations that let dreams answer them in advance.
+Why (ADR 0046): routing every question through Main cost a model turn and a tool per question, needed Jev to answer, and fit badly with team agents that drive RushDino through the CLI. Memory is the same for Main and the team, so reading it directly keeps one source. Rejected: keeping `ask_main` beside direct reads (two paths to one store). Accepted costs: interpretation is no longer centralized in Main, and dreams lose the routed questions as Observations; recurring needs show up only through the conversations themselves.
 
 ## Dreaming applies with undo and asks for approval for what reaches everyone (ADR 0035, Dreaming, ADR 0004)
 

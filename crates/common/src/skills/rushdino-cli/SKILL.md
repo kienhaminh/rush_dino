@@ -78,8 +78,7 @@ Create and start durable Workflows through the `workflow` tool; the CLI is for i
 | `rushdino workflow create\|update [<id>] --file <json>` | Draft a Workflow; the operator approves it in the app | `rushdino workflow create --file review.json --json` |
 | `rushdino project spec list\|get --project <id> [<slug>]` | A project's Specs | `rushdino project spec list --project p1 --json` |
 | `rushdino session search <query> [--project <id>]` | Search past conversations | `rushdino session search "pricing decision" --json` |
-| `rushdino memory search <query>` | Search memory files and Observations | `rushdino memory search oolong --json` |
-| `rushdino memory ask <question>` | A teammate asks Main: answered from Memory, or put to the user from a chat run | `rushdino memory ask "Which currency does pricing use?" --json` |
+| `rushdino memory search <query>` | Search memory files and Observations; from a teammate's shell, global Memory and its Project's | `rushdino memory search oolong --json` |
 | `rushdino knowledge search <query> --project <id>` | Search a project's library | `rushdino knowledge search pricing --project p1 --json` |
 
 - A server error exits 1 with the error on stderr.

@@ -682,7 +682,7 @@ async fn team_activity_excludes_internal_project_coordination_but_keeps_teammate
     let _ = std::fs::remove_dir_all(home);
 }
 
-/// `rushdino agent message` from a teammate's shell (ADR 0045): the forwarded caller header
+/// `rushdino agent message` and `memory search` from a teammate's shell (ADR 0045, 0046): the forwarded caller header
 /// makes the server send as that teammate, queued under the conversation it works for, and an
 /// unreadable header falls back to Main.
 #[tokio::test]
@@ -734,6 +734,31 @@ async fn the_cli_messages_a_teammate_as_the_agent_whose_shell_ran_it() {
     assert!(body.contains("cli-receiver"), "{body}");
     let (status, body) = send("not json".into()).await;
     assert_eq!(status, StatusCode::OK, "{body}");
+
+    // A teammate reads Memory itself; there is no asking Main (ADR 0046).
+    std::fs::write(
+        home.join("MEMORY.md"),
+        "# Preferences\nThe user drinks oolong tea.\n",
+    )
+    .unwrap();
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/agent-tools/memory")
+                .header("content-type", "application/json")
+                .header(rushdino_agent::caller::CALLER_HEADER, caller.encode())
+                .body(Body::from(json!({"args": {"query": "oolong"}}).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let recalled = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let recalled = String::from_utf8_lossy(&recalled);
+    assert_eq!(status, StatusCode::OK, "{recalled}");
+    assert!(recalled.contains("oolong"), "{recalled}");
 
     let pool = db::init_pool(&home.join("data.db")).await.unwrap();
     let rows: Vec<(String, String)> = sqlx::query_as(

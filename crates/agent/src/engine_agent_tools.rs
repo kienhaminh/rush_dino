@@ -1,4 +1,4 @@
-//! Tools the `rushdino` CLI runs on an agent's behalf: recall, asking Main and the inbox.
+//! Tools the `rushdino` CLI runs on an agent's behalf: recall and the inbox.
 use rushdino_common::{models::DESKTOP_CONVERSATION_ID, AppError, Result};
 use serde_json::Value;
 
@@ -10,11 +10,10 @@ use crate::{
 };
 
 /// Each CLI kind with the tool it runs.
-pub const AGENT_TOOLS: [(&str, &str); 5] = [
+pub const AGENT_TOOLS: [(&str, &str); 4] = [
     ("history", "conversation_history"),
     ("memory", "memory_search"),
     ("library", "library_search"),
-    ("ask", "ask_main"),
     ("inbox", "agent_inbox"),
 ];
 
@@ -36,7 +35,7 @@ impl AgentEngine {
             .map(|(_, tool)| *tool)
             .ok_or_else(|| {
                 AppError::Validation(format!(
-                    "kind must be history, memory, library, ask or inbox, not {kind}"
+                    "kind must be history, memory, library or inbox, not {kind}"
                 ))
             })?;
         let tool = self

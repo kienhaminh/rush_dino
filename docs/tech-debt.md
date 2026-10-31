@@ -110,9 +110,8 @@ Gaps shipped on purpose, one line each. Delete an entry when it is fixed; add th
 - **A detected instruction over the pin budget is dropped without telling the user.**
 - **`memory_search` still counts every Observation as unconsolidated.**
 - **`memory_search` scores every Observation of the scope in Rust.**
-- **`ask_main` needs Jev to answer from Memory.**
-- **No E2E covers `ask_main` across a restart.**
-- **A repeat `ask_main` returns quoted lines with the user's provenance.**
+- **The `main_questions` log outlives `ask_main`.** Nothing writes it any more; dreams still read it and the startup still clears it. Drop the table, the question dream stage and the `QuestionAnswer` Observation kind once old logs are drained.
+- **No test covers how a teammate inside an Isolated Project sees global Memory** through `rushdino memory search`.
 - **No E2E checks that a Project pin is timed by its message's `created_at`.**
 - **Late-judgment checks in `pinned_detection` read `pinned_instructions.superseded_by`.**
 - **The dream scheduler waits a real minute.**

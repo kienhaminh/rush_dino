@@ -159,7 +159,7 @@ api_routes! {
         PATCH routes::system::patch_thinking_level => "Set the thinking level",
     }
     "/api/agent-tools/:kind" {
-        POST routes::agent_tools::run => "Run a recall, ask-Main or inbox tool as the calling agent, or as Main",
+        POST routes::agent_tools::run => "Run a recall or inbox tool as the calling agent, or as Main",
     }
     "/api/system/soul-memory" {
         GET routes::soul_memory::get_soul_memory_state => "Soul and memory files",

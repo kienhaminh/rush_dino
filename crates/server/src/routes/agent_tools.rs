@@ -1,5 +1,5 @@
-//! `POST /api/agent-tools/:kind`: the tools behind `rushdino session|memory|knowledge search`,
-//! `memory ask` and `agent inbox`, run as the agent named by the caller header.
+//! `POST /api/agent-tools/:kind`: the tools behind `rushdino session|memory|knowledge search`
+//! and `agent message|inbox`, run as the agent named by the caller header.
 use axum::{extract::Path, extract::State, http::HeaderMap, Json};
 use rushdino_agent::caller::{Caller, CALLER_HEADER};
 use rushdino_common::Result;

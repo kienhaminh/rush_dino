@@ -56,9 +56,9 @@ pub(crate) fn agent_run_messages(
 /// How a team agent on the basic harness reaches RushDino (ADR 0045).
 const TEAM_CLI: &str = "\nRushDino itself is driven with the `rushdino` CLI in bash, run as you: \
     `rushdino agent message <teammate> --message ...` messages a teammate, `rushdino agent inbox` \
-    reads your unread messages, `rushdino memory ask \"<question>\"` asks Main, and \
-    `rushdino memory search`, `rushdino session search` and `rushdino knowledge search --project <id>` \
-    recall. Add `--json` to read results; `rushdino --help` lists the rest. Report a command done \
+    reads your unread messages, `rushdino memory search \"<terms>\"` answers what you need to \
+    know about the user from Memory yourself, and `rushdino session search` and \
+    `rushdino knowledge search --project <id>` recall past work and documents. Add `--json` to read results; `rushdino --help` lists the rest. Report a command done \
     only when its result succeeded.";
 
 fn new_id() -> String {

@@ -43,7 +43,7 @@ pub const MAX_DELEGATION_DEPTH: u8 = 3;
 /// `ToolRegistry → DelegateToAgentTool → ToolRegistry`.
 /// Tools that are always available to every delegated agent, regardless of
 /// the agent template's `tools` field.
-pub const AGENT_BASE_TOOLS: &[&str] = &["delegate", "message", "ask_main"];
+pub const AGENT_BASE_TOOLS: &[&str] = &["delegate", "message"];
 
 /// Parses the agent template's `tools` field (comma-separated) into a list of
 /// tool names, merging in the always-available base tools.

@@ -1,5 +1,5 @@
 //! Commands that run an agent tool on the server: `rushdino session search`, `memory search`,
-//! `memory ask`, `knowledge search` and `agent message|inbox`. From an agent's shell they run as
+//! `knowledge search` and `agent message|inbox`. From an agent's shell they run as
 //! that agent; otherwise as trusted Main.
 use clap::Subcommand;
 use colored::Colorize;
@@ -23,12 +23,6 @@ pub enum MemoryAction {
         query: String,
         #[arg(long, default_value_t = 10)]
         limit: u32,
-        #[arg(long)]
-        json: bool,
-    },
-    /// Ask Main a question; answered from Memory, or put to the user from a chat run
-    Ask {
-        question: String,
         #[arg(long)]
         json: bool,
     },
@@ -65,9 +59,6 @@ pub async fn memory(args: MemoryArgs) -> Result<()> {
                 json,
             )
             .await
-        }
-        MemoryAction::Ask { question, json } => {
-            agent_tool("ask", json!({"question": question}), None, json).await
         }
     }
 }

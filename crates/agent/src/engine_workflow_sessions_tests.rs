@@ -55,23 +55,6 @@ fn workflow_session_tool_policy_preserves_frozen_authority() {
 }
 
 #[test]
-fn a_workflow_agent_can_always_ask_main() {
-    let available = HashSet::from(["read".to_owned(), "ask_main".to_owned()]);
-    for (contract, frozen) in [
-        ("an explicit allowlist", vec!["read".to_owned()]),
-        ("an empty allowlist", Vec::new()),
-        ("an allowlist naming it", vec!["ask_main".to_owned()]),
-    ] {
-        assert!(
-            select_workflow_session_tool_names(&frozen, &available)
-                .unwrap()
-                .contains(&"ask_main".to_owned()),
-            "{contract}"
-        );
-    }
-}
-
-#[test]
 fn legacy_epoch_agent_without_frozen_tools_is_detectable() {
     let agent: crate::epoch::EpochAgent = serde_json::from_value(json!({
         "name": "reviewer",
