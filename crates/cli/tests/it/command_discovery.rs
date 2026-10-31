@@ -30,7 +30,7 @@ use support::{
 
 const SECRET: &str = "canary-operator-secret-5f1c9b";
 const VOLATILE: [&str; 3] = ["requestId", "invocationId", "trace"];
-const ADR_SCOPES: [&str; 21] = [
+const ADR_SCOPES: [&str; 20] = [
     "catalog",
     "files",
     "workspace",
@@ -41,7 +41,6 @@ const ADR_SCOPES: [&str; 21] = [
     "workflow",
     "playbook",
     "agent",
-    "coding_agent",
     "environment",
     "conversation",
     "memory",
@@ -246,7 +245,7 @@ async fn documented_commands_are_discoverable_through_cli_and_http() {
             "execution",
             "artifact",
             "project",
-            "coding_agent",
+            "agent",
             "environment",
             "system",
             "machine"

@@ -1,13 +1,11 @@
 //! Durable execution of workflow-authored scripts through the command runtime.
 
 use std::{
-    path::{Component, Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
 };
 
 use async_trait::async_trait;
-use rushdino_agent::system_broker::{CodingAgentTask, ToolPermission};
 use rushdino_common::{
     commands::{CommandError, CommandStatus, ErrorCode, PROTOCOL_VERSION},
     digest::sha256_hex,
@@ -15,8 +13,6 @@ use rushdino_common::{
     orchestration::WorkflowGraph,
     AppError, Result,
 };
-use rushdino_security::shell_danger::dangerous;
-use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::{Row, SqlitePool};
 
@@ -37,7 +33,7 @@ const WORKFLOW_CAPABILITIES: [&str; 13] = [
     "files.read",
     "files.write",
     "workspace.read",
-    "coding_agent.run",
+    "agent.run",
     "environment.read",
     "environment.manage",
 ];
@@ -64,7 +60,7 @@ const FAILURE_DETAIL_CHARS: usize = 600;
 const TASK_ADMISSIONS: i64 = 65;
 const WORKFLOW_OUTCOME_LIMIT: usize = 32 * 1024;
 
-pub(crate) struct CodingAgentRun;
+pub(crate) struct AgentRun;
 
 /// Immutable inputs admitted for one workflow script stage.
 pub(crate) struct WorkflowScriptRequest<'a> {
@@ -76,19 +72,6 @@ pub(crate) struct WorkflowScriptRequest<'a> {
     pub source: &'a str,
     pub input: Value,
     pub timeout: Duration,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct CodingAgentArgs {
-    agent: String,
-    prompt: String,
-    workspace_id: Option<String>,
-    /// An environment of the Workflow or Task; the session works in its worktree.
-    environment_id: Option<String>,
-    cwd: Option<String>,
-    resume_session_id: Option<String>,
-    timeout_secs: Option<u64>,
 }
 
 struct Binding {
@@ -328,14 +311,6 @@ impl CommandService {
         self.processes.backend.available()
     }
 
-    /// The coding agents `coding_agent.run` can start on this host.
-    pub(crate) async fn workflow_coding_agents(&self) -> Vec<String> {
-        match self.workflow_broker.get() {
-            Some(broker) => broker.workflow_coding_agents().await,
-            None => Vec::new(),
-        }
-    }
-
     /// Requests cancellation of all script tasks bound to a Work.
     pub(crate) async fn cancel_workflow_scripts(&self, workflow_id: &str) -> Result<()> {
         let task_ids: Vec<String> = sqlx::query_scalar(
@@ -365,33 +340,6 @@ impl CommandService {
             self.cancel_bound_task(&task_id).await?;
         }
         Ok(())
-    }
-
-    /// Used by the system broker to recognize the one command task whose
-    /// coding-agent access is bound to the named running workflow attempt.
-    pub(crate) async fn workflow_coding_binding(
-        &self,
-        run_id: &str,
-        workflow_id: &str,
-        attempt_id: &str,
-    ) -> Result<bool> {
-        Ok(sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM workflow_script_bindings b \
-             JOIN command_tasks t ON t.id = b.task_id \
-             JOIN workflow_attempts a ON a.attempt_id = b.attempt_id \
-             JOIN works w ON w.work_id = b.work_id AND w.owner_id = b.owner_id \
-             JOIN work_project_context p ON p.work_id = w.work_id \
-             WHERE t.run_id = ? AND b.work_id = ? AND b.attempt_id = ? \
-               AND b.owner_id = t.owner_id AND b.project_id = t.project_id \
-               AND b.work_id = a.work_id AND p.project_id = b.project_id \
-               AND t.state = 'running' AND b.state = 'running' \
-               AND a.status = 'running' AND w.state IN ('executing','waiting_for_input') AND w.reason <> 'deleted')",
-        )
-        .bind(run_id)
-        .bind(workflow_id)
-        .bind(attempt_id)
-        .fetch_one(self.tasks.pool())
-        .await?)
     }
 
     /// Context is assembled from the persisted binding; it cannot be chosen
@@ -567,7 +515,7 @@ impl CommandService {
         })))
     }
 
-    fn workflow_cancellation_channel(
+    pub(super) fn workflow_cancellation_channel(
         &self,
         task_id: &str,
     ) -> (
@@ -1398,7 +1346,7 @@ fn failure_detail(error: &str, script: &Value) -> String {
     }
 }
 
-fn is_validator_stage(stage: &str) -> bool {
+pub(super) fn is_validator_stage(stage: &str) -> bool {
     let stage = stage.to_ascii_lowercase();
     stage.contains("validator") || stage == "validate" || stage == "verify" || stage == "__verify"
 }
@@ -1548,9 +1496,9 @@ async fn persist_cancellation(
 }
 
 #[async_trait]
-impl CommandHandler for CodingAgentRun {
+impl CommandHandler for AgentRun {
     fn command_id(&self) -> &'static str {
-        "coding_agent.run"
+        "agent.run"
     }
 
     fn contract_version(&self) -> u32 {
@@ -1562,270 +1510,7 @@ impl CommandHandler for CodingAgentRun {
         call: &Invocation<'_>,
         arguments: Value,
     ) -> std::result::Result<Value, CommandError> {
-        let args: CodingAgentArgs = crate::commands::parse_arguments(arguments)?;
-        if !matches!(args.agent.as_str(), "claude-code" | "opencode" | "pi") {
-            return Err(CommandError::invalid(
-                "agent must be claude-code, opencode or pi; Codex and Antigravity sessions are not implemented",
-            ));
-        }
-        if args.prompt.trim().is_empty() || args.prompt.len() > 32 * 1024 {
-            return Err(CommandError::invalid("prompt must be 1-32768 bytes"));
-        }
-        if args
-            .resume_session_id
-            .as_deref()
-            .is_some_and(|id| id.trim().is_empty() || id.len() > 256)
-        {
-            return Err(CommandError::invalid(
-                "resumeSessionId must contain 1-256 bytes",
-            ));
-        }
-        if args.workspace_id.is_some() == args.environment_id.is_some() {
-            return Err(CommandError::invalid(
-                "pass exactly one of workspaceId and environmentId",
-            ));
-        }
-        let timeout_secs = args.timeout_secs.unwrap_or(1800);
-        if !(1..=1800).contains(&timeout_secs) {
-            return Err(CommandError::invalid("timeoutSecs must be 1-1800"));
-        }
-        let task = call.task.ok_or_else(|| task::task_not_found("none"))?;
-        let binding = sqlx::query(
-            "SELECT b.work_id,b.attempt_id,b.project_id,b.stage,w.conversation_id \
-             FROM workflow_script_bindings b JOIN works w \
-             ON w.work_id = b.work_id AND w.owner_id = b.owner_id \
-             JOIN workflow_attempts a ON a.attempt_id = b.attempt_id AND a.work_id = b.work_id \
-             JOIN work_project_context p ON p.work_id = w.work_id \
-             WHERE b.task_id = ? AND b.project_id = ? \
-               AND p.project_id = b.project_id AND w.state IN ('executing','waiting_for_input') \
-               AND w.reason <> 'deleted' AND a.status = 'running' AND b.state = 'running'",
-        )
-        .bind(&task.task_id)
-        .bind(&task.project_id)
-        .fetch_optional(call.tasks.pool())
-        .await
-        .map_err(|_| {
-            CommandError::new(
-                ErrorCode::ExecutionFailed,
-                "workflow coding binding lookup failed",
-            )
-        })?
-        .ok_or_else(|| {
-            CommandError::new(
-                ErrorCode::CapabilityDenied,
-                "coding_agent.run requires a live workflow script binding",
-            )
-        })?;
-        let workflow_id: String = binding.get("work_id");
-        let attempt_id: String = binding.get("attempt_id");
-        let stage: String = binding.get("stage");
-        let conversation_id: Option<String> = binding.get("conversation_id");
-        if is_validator_stage(&stage) {
-            return Err(CommandError::new(
-                ErrorCode::CapabilityDenied,
-                "coding-agent sessions are not granted to validation stages",
-            ));
-        }
-        if call.runtime.kill_switch.engaged() {
-            return Err(CommandError::new(
-                ErrorCode::Halted,
-                "the kill switch is engaged",
-            ));
-        }
-        let service = call.processes.service().ok_or_else(|| {
-            CommandError::new(
-                ErrorCode::ExecutionFailed,
-                "workflow command service is unavailable",
-            )
-        })?;
-        let broker = service.workflow_broker.get().ok_or_else(|| {
-            CommandError::new(
-                ErrorCode::CommandUnavailable,
-                "workflow coding-agent broker is unavailable",
-            )
-        })?;
-        let (_, mut cancellation) = service.workflow_cancellation_channel(&task.task_id);
-        let (cwd, env) = match (&args.workspace_id, &args.environment_id) {
-            (Some(workspace), _) => {
-                let (_workspace, cwd, _) = call
-                    .processes
-                    .resolve(task, workspace, args.cwd.as_deref())
-                    .await?;
-                (cwd, Vec::new())
-            }
-            (None, Some(id)) => environment_cwd(call, id, args.cwd.as_deref()).await?,
-            (None, None) => unreachable!("one of them was required above"),
-        };
-        let permission = Arc::new(WorkflowPermission {
-            cwd: cwd.clone(),
-            sandboxed: rushdino_agent::seatbelt::available(),
-        });
-        let coding_task = CodingAgentTask {
-            agent: args.agent.clone(),
-            prompt: args.prompt,
-            cwd,
-            resume_session_id: args.resume_session_id,
-            timeout_secs,
-            session_id: Some(format!("workflow-{attempt_id}")),
-            conversation_id,
-            run_id: Some(task.run_id.clone()),
-            permission: Some(permission),
-            events: None,
-            env,
-        };
-        let run = broker.run_workflow_coding_agent(coding_task, workflow_id, attempt_id);
-        let outcome = tokio::select! {
-            result = run => result.map_err(|error| {
-                CommandError::new(ErrorCode::ExecutionFailed, error.to_string())
-            })?,
-            changed = cancellation.changed() => {
-                let _ = changed;
-                return Err(CommandError::new(ErrorCode::ExecutionFailed, "workflow coding-agent session was cancelled"));
-            }
-        };
-        if outcome.is_error {
-            return Err(CommandError::new(
-                ErrorCode::ExecutionFailed,
-                "coding-agent session failed",
-            )
-            .with_details(json!({
-                "agent": args.agent,
-                "sessionId": outcome.agent_session_id,
-                "result": outcome.result,
-                "activity": outcome.activity,
-            })));
-        }
-        Ok(json!({
-            "agent": args.agent,
-            "sessionId": outcome.agent_session_id,
-            "status": "succeeded",
-            "result": outcome.result,
-            "activity": outcome.activity,
-        }))
-    }
-}
-
-/// The working directory and `RUSHDINO_ENV_*` variables of a session in a ready environment
-/// of the calling stage's Workflow or Task; `cwd` is relative to its worktree.
-async fn environment_cwd(
-    call: &Invocation<'_>,
-    id: &str,
-    cwd: Option<&str>,
-) -> std::result::Result<(PathBuf, Vec<(String, String)>), CommandError> {
-    let stage = super::environment::stage(call).await?;
-    let environments = super::environment::environments(call)?;
-    let record = super::environment::usable(call, &environments, &stage, id).await?;
-    if record.state != crate::environments::EnvironmentState::Ready {
-        return Err(CommandError::new(
-            ErrorCode::TaskInactive,
-            format!(
-                "environment {id} is {}; start it before a session",
-                record.state.as_str()
-            ),
-        ));
-    }
-    let root = record
-        .worktree
-        .canonicalize()
-        .map_err(|error| CommandError::new(ErrorCode::ExecutionFailed, error.to_string()))?;
-    let dir = match cwd {
-        None => root.clone(),
-        Some(relative) => {
-            let relative = Path::new(relative);
-            if relative.is_absolute()
-                || relative
-                    .components()
-                    .any(|part| !matches!(part, Component::Normal(_)))
-            {
-                return Err(CommandError::new(
-                    ErrorCode::PathDenied,
-                    "cwd must be a relative path inside the environment",
-                ));
-            }
-            root.join(relative).canonicalize().map_err(|error| {
-                CommandError::invalid(format!("cwd is not a directory: {error}"))
-            })?
-        }
-    };
-    if !dir.starts_with(&root) || !dir.is_dir() {
-        return Err(CommandError::new(
-            ErrorCode::PathDenied,
-            "cwd must stay inside the environment",
-        ));
-    }
-    let vars = environments
-        .session_vars(&record)
-        .await
-        .map_err(|error| CommandError::new(ErrorCode::ExecutionFailed, error.to_string()))?;
-    Ok((dir, vars))
-}
-
-struct WorkflowPermission {
-    cwd: PathBuf,
-    sandboxed: bool,
-}
-
-impl WorkflowPermission {
-    fn path_allowed(&self, value: Option<&str>) -> bool {
-        let Some(value) = value else {
-            return false;
-        };
-        let path = Path::new(value);
-        if path
-            .components()
-            .any(|component| matches!(component, Component::ParentDir))
-        {
-            return false;
-        }
-        if path.is_absolute() && !path.starts_with(&self.cwd) {
-            return false;
-        }
-        let mut probe = if path.is_absolute() {
-            path.to_path_buf()
-        } else {
-            self.cwd.join(path)
-        };
-        loop {
-            if let Ok(canonical) = std::fs::canonicalize(&probe) {
-                return canonical.starts_with(&self.cwd);
-            }
-            if !probe.pop() {
-                return false;
-            }
-        }
-    }
-}
-
-#[async_trait]
-impl ToolPermission for WorkflowPermission {
-    async fn decide(&self, tool: &str, input: &Value) -> std::result::Result<(), String> {
-        match tool {
-            "Bash" | "bash" => {
-                let command = input["command"].as_str().unwrap_or_default();
-                if dangerous(command).is_some() {
-                    return Err("command is blocked by the workflow coding-agent policy".to_owned());
-                }
-                if !self.sandboxed {
-                    return Err("shell commands require the coding-agent process sandbox; use exec.process for project checks".to_owned());
-                }
-                Ok(())
-            }
-            "Read" | "read" => self
-                .path_allowed(input["file_path"].as_str().or(input["path"].as_str()))
-                .then_some(())
-                .ok_or_else(|| "file access must stay inside the workflow Project".to_owned()),
-            "Edit" | "edit" | "Write" | "write" => self
-                .path_allowed(input["file_path"].as_str().or(input["path"].as_str()))
-                .then_some(())
-                .ok_or_else(|| "file edits must stay inside the workflow Project".to_owned()),
-            "Glob" | "Grep" | "grep" | "find" | "ls" => self
-                .path_allowed(input["path"].as_str())
-                .then_some(())
-                .ok_or_else(|| "searches must stay inside the workflow Project".to_owned()),
-            _ => Err(format!(
-                "tool {tool} is unavailable to workflow coding sessions"
-            )),
-        }
+        super::workflow_agent::run(call, crate::commands::parse_arguments(arguments)?).await
     }
 }
 

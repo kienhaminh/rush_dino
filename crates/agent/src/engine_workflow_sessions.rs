@@ -45,6 +45,33 @@ pub struct WorkflowSessionOutput {
 
 const BLOCKED_TOOLS: &[&str] = &["delegate", "message", "request_user_input"];
 
+/// One isolated agent session: its transcript, prompt, tools and confinement.
+pub(crate) struct IsolatedSession<'a> {
+    pub conversation_id: String,
+    pub title: String,
+    pub project: ProjectScope,
+    pub project_id: Option<&'a str>,
+    pub epoch_id: &'a str,
+    /// The id of the opening user message.
+    pub input_id: String,
+    pub user_content: String,
+    pub system: Message,
+    pub tools: SessionToolContext,
+    pub context: ToolExecutionContext,
+    pub provider: Arc<Provider>,
+    pub model: String,
+    pub effort: Option<&'a str>,
+    pub run_id: &'a str,
+    /// Shell writes stay inside the context's workspace, not the Project's linked folders.
+    pub confined: bool,
+    pub trace: Option<&'a Arc<TraceContext>>,
+}
+
+pub(crate) struct IsolatedOutput {
+    pub content: String,
+    pub transcript: Vec<Message>,
+}
+
 /// A session attempt's append-only checkpoint. This is separate from any
 /// foreground or Project-PM transcript and deliberately needs no runtime run.
 struct WorkflowSessionCheckpoint {
@@ -166,68 +193,10 @@ impl crate::AgentEngine {
             None => (ProjectScope::Main, None),
         };
 
-        let conversation_id = format!("workflow-session-{}", request.attempt_id);
-        self.ensure_workflow_session_conversation(&conversation_id, &request, request.project_id)
-            .await?;
-        let conversation = self.conversation.clone();
-        if let Some(binding) = self.epochs.conversation_binding(&conversation_id).await? {
-            if binding.epoch.id != epoch.id || binding.variant != PromptVariant::AgentTurn {
-                return Err(AppError::Conflict(
-                    "workflow session transcript is bound to a different prompt epoch".into(),
-                ));
-            }
-        } else {
-            self.epochs
-                .bind_conversation(&conversation_id, &epoch.id, PromptVariant::AgentTurn)
-                .await?;
-        }
-
         let (session_tools, allowed_names) = self.workflow_session_tools(&frozen_tools)?;
-        let user_content = session_task_content(&request);
-        let mut messages = conversation.get_messages(&conversation_id).await?;
-        if messages.is_empty() {
-            let user = Message::new(
-                format!("workflow-input-{}", request.attempt_id),
-                Role::User,
-                user_content.clone(),
-            );
-            conversation.save_message(&conversation_id, &user).await?;
-            messages.push(user);
-        } else if messages
-            .iter()
-            .find(|message| message.role == Role::User)
-            .is_none_or(|message| message.content != user_content)
-        {
-            return Err(AppError::Conflict(
-                "workflow attempt ID already has different input".into(),
-            ));
-        } else if let Some(final_message) = messages
-            .last()
-            .filter(|message| message.role == Role::Assistant && message.tool_calls.is_none())
-        {
-            return Ok(WorkflowSessionOutput {
-                content: final_message.content.clone(),
-            });
-        } else {
-            return Err(AppError::Conflict(
-                "workflow session attempt has an incomplete transcript; refusing to replay tool effects".into(),
-            ));
-        }
-
         let system = workflow_system_message(agent_prompt, &epoch.snapshot.layers, &allowed_names);
-        messages.insert(0, system);
-        if let Some(body) = self.pinned_section(request.project_id).await {
-            messages.insert(1, crate::pinned_instructions::context_message(&body));
-        }
-        let checkpoint = Arc::new(WorkflowSessionCheckpoint {
-            conversation: conversation.clone(),
-            conversation_id: conversation_id.clone(),
-            saved: Mutex::new(HashSet::from([format!(
-                "workflow-input-{}",
-                request.attempt_id
-            )])),
-        });
-        let agent_context = ToolExecutionContext {
+        let conversation_id = format!("workflow-session-{}", request.attempt_id);
+        let context = ToolExecutionContext {
             actor_id: agent_id.to_owned(),
             session_id: Some(conversation_id.clone()),
             conversation_id: Some(conversation_id.clone()),
@@ -245,14 +214,114 @@ impl crate::AgentEngine {
             )),
             ws_event_tx: None,
         };
-        let thinking_level = match request.effort.as_deref() {
+        let output = Box::pin(self.run_isolated_session(IsolatedSession {
+            conversation_id,
+            title: format!("Workflow session: {}", request.node.id),
+            project: project_scope.0,
+            project_id: request.project_id,
+            epoch_id: &epoch.id,
+            input_id: format!("workflow-input-{}", request.attempt_id),
+            user_content: session_task_content(&request),
+            system,
+            tools: session_tools,
+            context,
+            provider: request.provider.clone(),
+            model: request.model.clone(),
+            effort: request.effort.as_deref(),
+            run_id: request.attempt_id,
+            confined: request.environment_workspace.is_some(),
+            trace: request.trace,
+        }))
+        .await?;
+        Ok(WorkflowSessionOutput {
+            content: output.content,
+        })
+    }
+
+    /// Runs one isolated agent session with its own append-only transcript. Reusing a
+    /// conversation never repeats tool effects: a completed transcript is returned as-is and an
+    /// interrupted one fails closed.
+    pub(crate) async fn run_isolated_session(
+        &self,
+        session: IsolatedSession<'_>,
+    ) -> Result<IsolatedOutput> {
+        let IsolatedSession {
+            conversation_id,
+            title,
+            project,
+            project_id,
+            epoch_id,
+            input_id,
+            user_content,
+            system,
+            tools,
+            context,
+            provider,
+            model,
+            effort,
+            run_id,
+            confined,
+            trace,
+        } = session;
+        self.ensure_session_conversation(&conversation_id, &title, project_id)
+            .await?;
+        let conversation = self.conversation.clone();
+        if let Some(binding) = self.epochs.conversation_binding(&conversation_id).await? {
+            if binding.epoch.id != epoch_id || binding.variant != PromptVariant::AgentTurn {
+                return Err(AppError::Conflict(
+                    "workflow session transcript is bound to a different prompt epoch".into(),
+                ));
+            }
+        } else {
+            self.epochs
+                .bind_conversation(&conversation_id, epoch_id, PromptVariant::AgentTurn)
+                .await?;
+        }
+
+        let mut messages = conversation.get_messages(&conversation_id).await?;
+        if messages.is_empty() {
+            let user = Message::new(input_id.clone(), Role::User, user_content.clone());
+            conversation.save_message(&conversation_id, &user).await?;
+            messages.push(user);
+        } else if messages
+            .iter()
+            .find(|message| message.role == Role::User)
+            .is_none_or(|message| message.content != user_content)
+        {
+            return Err(AppError::Conflict(
+                "workflow attempt ID already has different input".into(),
+            ));
+        } else if let Some(final_message) = messages
+            .last()
+            .filter(|message| message.role == Role::Assistant && message.tool_calls.is_none())
+        {
+            return Ok(IsolatedOutput {
+                content: final_message.content.clone(),
+                transcript: messages.clone(),
+            });
+        } else {
+            return Err(AppError::Conflict(
+                "workflow session attempt has an incomplete transcript; refusing to replay tool effects".into(),
+            ));
+        }
+
+        messages.insert(0, system);
+        if let Some(body) = self.pinned_section(project_id).await {
+            messages.insert(1, crate::pinned_instructions::context_message(&body));
+        }
+        let checkpoint = Arc::new(WorkflowSessionCheckpoint {
+            conversation: conversation.clone(),
+            conversation_id: conversation_id.clone(),
+            saved: Mutex::new(HashSet::from([input_id])),
+        });
+        let thinking_level = match effort {
             Some(value) => ThinkingLevel::parse(value).ok_or_else(|| {
                 AppError::Validation(format!("unsupported workflow reasoning effort: {value}"))
             })?,
             None => self.config.thinking_level.clone(),
         };
         let config = crate::AgentConfig {
-            model_override: Some(request.model.clone()),
+            model_override: Some(model),
             thinking_level,
             ..self.config.clone()
         };
@@ -262,16 +331,15 @@ impl crate::AgentEngine {
         let react_checkpoint = checkpoint.clone();
         let execute = Box::pin(async move {
             let react = Box::pin(crate::react_loop::run_react_loop(
-                request.provider.clone(),
+                provider,
                 self.tool_registry.clone(),
-                Arc::new(session_tools),
+                Arc::new(tools),
                 messages,
                 &config,
                 None,
-                Some(request.attempt_id),
-                request.trace,
+                Some(run_id),
+                trace,
             ));
-            let confined = request.environment_workspace.is_some();
             let react = async move {
                 if confined {
                     crate::tools::bash::workspace_only(react).await
@@ -281,15 +349,15 @@ impl crate::AgentEngine {
             };
             let execute =
                 crate::project_checkpoint::without_checkpoint(with_tool_execution_context(
-                    agent_context,
+                    context,
                     with_session_checkpoint(react_checkpoint, react),
                 ));
             crate::project_scope::within(
-                Some(project_scope.0),
+                Some(project),
                 crate::safety::guarded::killable(
                     self.safety.kill_switch.clone(),
                     crate::tracing::scope::within(
-                        request.trace,
+                        trace,
                         crate::tracing::purpose::within(Purpose::WorkflowNode, execute),
                     ),
                 ),
@@ -301,19 +369,19 @@ impl crate::AgentEngine {
             let mut saved = checkpoint.saved.lock().await;
             persist_new_messages(&checkpoint, &mut saved, &transcript).await?;
         }
-        Ok(WorkflowSessionOutput {
+        Ok(IsolatedOutput {
             content: response.content,
+            transcript,
         })
     }
 
-    async fn ensure_workflow_session_conversation(
+    async fn ensure_session_conversation(
         &self,
         id: &str,
-        request: &WorkflowSessionRequest<'_>,
+        title: &str,
         project_id: Option<&str>,
     ) -> Result<crate::conversation::ConversationRecord> {
         let now = Utc::now().to_rfc3339();
-        let title = format!("Workflow session: {}", request.node.id);
         sqlx::query(
             "INSERT OR IGNORE INTO conversations \
              (id, title, kind, owner_id, source, project_id, created_at, updated_at) \

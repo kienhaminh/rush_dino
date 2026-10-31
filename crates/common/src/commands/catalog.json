@@ -245,53 +245,31 @@
     },
     {
       "id": "agent",
-      "purpose": "Discover specialists and delegate tasks.",
-      "resourceBoundary": "Parent task, permitted agent roles, delegated grants, and allocated limits.",
-      "delivery": "expansion",
-      "neighbors": [
-        {
-          "scope": "execution",
-          "distinction": "delegation returns execution handles managed through execution."
-        },
-        {
-          "scope": "workflow",
-          "distinction": "workflow builds dependency graphs; agent delegates one task."
-        }
-      ],
-      "routingExamples": [
-        {
-          "request": "Which agent can review Swift code?",
-          "scope": "agent"
-        },
-        {
-          "request": "Delegate the migration to the backend agent",
-          "scope": "agent"
-        }
-      ]
-    },
-    {
-      "id": "coding_agent",
-      "purpose": "Run a bounded coding-agent session inside a Workflow Project.",
-      "resourceBoundary": "A live workflow script binding, its assigned Project workspace, tool policy, and session timeout.",
+      "purpose": "Run RushDino's own agent on one bounded task inside a Workflow stage.",
+      "resourceBoundary": "A live workflow script binding, one workspace of its Project or one environment of its Workflow, the basic tools and the session timeout.",
       "delivery": "coding",
       "neighbors": [
         {
           "scope": "workflow",
-          "distinction": "workflow scripts define a stage; coding_agent.run performs one scoped coding session."
+          "distinction": "workflow scripts define a stage; agent.run hands one task inside it to RushDino's agent."
         },
         {
           "scope": "files",
-          "distinction": "coding agents work through an assigned Project session; files commands read or patch one file directly."
+          "distinction": "agent.run lets the agent read, edit and check many files; files commands read or patch one file directly."
         },
         {
           "scope": "exec",
-          "distinction": "coding agents use a provider session; exec.process runs an exact program in the confined Supervisor."
+          "distinction": "agent.run runs a reasoning agent; exec.process runs an exact program in the confined Supervisor."
         }
       ],
       "routingExamples": [
         {
           "request": "Implement the assigned Workflow stage in its Project workspace",
-          "scope": "coding_agent"
+          "scope": "agent"
+        },
+        {
+          "request": "Have the reviewer read the change in the stage's environment",
+          "scope": "agent"
         }
       ]
     },
@@ -310,8 +288,8 @@
           "distinction": "exec.process runs one bounded program; an environment keeps its declared services running until it is released."
         },
         {
-          "scope": "coding_agent",
-          "distinction": "coding_agent.run with environmentId works inside an environment; environment commands manage the environment itself."
+          "scope": "agent",
+          "distinction": "agent.run with environmentId works inside an environment; environment commands manage the environment itself."
         }
       ],
       "routingExamples": [
@@ -1168,24 +1146,24 @@
         "execution.get",
         "execution.wait"
       ],
-      "id": "coding_agent.run",
-      "scope": "coding_agent",
-      "purpose": "Run a bounded Claude Code or Pi session for the live Workflow stage in its assigned Project workspace.",
+      "id": "agent.run",
+      "scope": "agent",
+      "purpose": "Run RushDino's own agent with the basic tools on one task of the live Workflow stage, writing only inside one workspace or environment.",
       "fits": [
-        "A Workflow script needs a coding-agent session to implement its current stage.",
-        "The session must use the Project workspace and return its result and activity."
+        "A Workflow script needs an agent to implement, fix or review code in its current stage.",
+        "The agent must stay inside one Project workspace or Workflow environment and report what it changed."
       ],
       "doesNotFit": [
-        "You need to start a free-form conversation or an unbound coding-agent session.",
         "You need a one-shot command; use exec.process.",
-        "You need Codex or Antigravity; this command currently supports Claude Code and Pi only."
+        "You only need to read or write one file; use files.read or files.write.",
+        "You need to talk to the user or start other agents; the session cannot ask, message or delegate."
       ],
       "effects": [
         "process_execution",
         "project_modification"
       ],
       "requiredCapabilities": [
-        "coding_agent.run"
+        "agent.run"
       ],
       "resources": [
         {
@@ -1197,39 +1175,33 @@
           "selector": "workspaceId and optional cwd resolved under the bound Project"
         },
         {
-          "resource": "coding-agent session",
-          "selector": "the selected supported agent and prompt supplied by this call"
-        },
-        {
           "resource": "environment",
           "selector": "environmentId created by the calling Workflow or its Task"
+        },
+        {
+          "resource": "agent session",
+          "selector": "the prompt and optional teammate named by this call, on the Workflow's model"
         }
       ],
       "preconditions": [
         "the caller is a running workflow-bound script task with a live Project binding",
+        "the stage is not a validation stage",
         "the workflow attempt and node are still running and its deadline has not passed",
         "the workspace belongs to the bound Project",
-        "the kill switch is released and the configured agent adapter is available",
+        "the kill switch is released and the Workflow's provider is available",
         "exactly one of workspaceId and environmentId is given; an environment must be ready"
       ],
-      "authority": "Only a persisted workflow script binding grants access; the command does not grant general coding-agent access to command tasks.",
+      "authority": "Only a persisted workflow script binding grants access. The agent holds bash, read, write, edit, glob, grep, web_search, web_fetch, skill_search and skill_load; its file tools and shell write only inside the resolved directory, and a risky shell command asks in the Workflow's chat or fails without one.",
       "idempotency": "the same task requestId and payload return the first receipt; callers must not retry an unknown session with a new requestId",
-      "recovery": "If the parent script or server stops before the receipt is recorded, the session outcome is unknown. Do not start another session to replace it; inspect the workflow execution and its child-call receipt.",
+      "recovery": "If the parent script or server stops before the receipt is recorded, the session outcome is unknown. Do not start another session to replace it; inspect the workflow execution, its child-call receipt and the session transcript.",
       "completionSignals": [
-        "status succeeded with data.status succeeded, result, activity and any agent sessionId",
-        "status failed or unknown means the node must not be reported successful"
+        "status succeeded with data.status succeeded, the agent's result and changedFiles",
+        "status failed with error.details.status failed or timed_out, or unknown, means the node must not be reported successful"
       ],
-      "artifactPolicy": "The bounded result and activity are returned inline; provider transcripts follow the configured coding-agent retention policy.",
+      "artifactPolicy": "The agent's final answer and the files it wrote are returned inline; the transcript is kept as a Workflow session conversation and its calls as spans under the node attempt.",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "agent": {
-            "type": "string",
-            "enum": [
-              "claude-code",
-              "pi"
-            ]
-          },
           "prompt": {
             "type": "string",
             "minLength": 1,
@@ -1247,30 +1219,29 @@
               "string",
               "null"
             ],
-            "description": "An environment of this Workflow or Task; the session works in its worktree and receives RUSHDINO_ENV_* variables."
+            "description": "An environment of this Workflow or Task; the agent works in its worktree and is told its RUSHDINO_ENV_* facts."
           },
           "cwd": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Optional path under workspaceId, or relative to the environment's worktree."
-          },
-          "resumeSessionId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Optional provider session returned by an earlier call in this workflow."
+            "description": "Optional path under workspaceId, or relative to the environment's worktree; the agent writes only inside it."
           },
           "timeoutSecs": {
             "type": "integer",
             "minimum": 1,
             "maximum": 1800
+          },
+          "agent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A teammate whose prompt the session uses; ankylo, the coder, by default."
           }
         },
         "required": [
-          "agent",
           "prompt"
         ],
         "additionalProperties": false
@@ -1281,12 +1252,6 @@
           "agent": {
             "type": "string"
           },
-          "sessionId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "status": {
             "type": "string",
             "enum": [
@@ -1296,7 +1261,7 @@
           "result": {
             "type": "string"
           },
-          "activity": {
+          "changedFiles": {
             "type": "array",
             "items": {
               "type": "string"
@@ -1305,29 +1270,32 @@
         },
         "required": [
           "agent",
-          "sessionId",
           "status",
           "result",
-          "activity"
+          "changedFiles"
         ],
         "additionalProperties": false
       },
       "errors": [
         {
           "code": "capability_denied",
-          "when": "the calling task is not bound to a running workflow stage or the stage policy disallows coding agents"
+          "when": "the calling task is not bound to a running workflow stage, or the stage validates"
         },
         {
           "code": "command_unavailable",
-          "when": "the workflow coding-agent broker or selected adapter is unavailable"
+          "when": "no agent runtime is attached"
         },
         {
           "code": "execution_failed",
-          "when": "the provider session failed, timed out, or was cancelled"
+          "when": "the session failed, timed out, was cancelled, or the Workflow's provider is unavailable"
+        },
+        {
+          "code": "halted",
+          "when": "the kill switch is engaged"
         },
         {
           "code": "invalid_arguments",
-          "when": "the agent, prompt, workspace, cwd, or timeout is invalid"
+          "when": "the prompt, agent, workspace, cwd, or timeout is invalid"
         },
         {
           "code": "expired",
@@ -1338,18 +1306,17 @@
         {
           "description": "Implement a workflow stage in its assigned workspace",
           "arguments": {
-            "agent": "claude-code",
             "prompt": "Implement the current stage and run the focused project checks.",
             "workspaceId": "fld_1",
             "timeoutSecs": 900
           }
         },
         {
-          "description": "Implement a stage inside the Workflow's environment",
+          "description": "Review the change inside the Workflow's environment",
           "arguments": {
-            "agent": "claude-code",
-            "prompt": "Implement the current stage against the running prototype.",
-            "environmentId": "a1b2c3d4"
+            "prompt": "Review the diff against main and report concrete defects.",
+            "environmentId": "a1b2c3d4",
+            "agent": "triceratops"
           }
         }
       ]
@@ -1361,7 +1328,7 @@
       "backend": null,
       "followUps": [
         "environment.probe",
-        "coding_agent.run",
+        "agent.run",
         "environment.release"
       ],
       "id": "environment.create",

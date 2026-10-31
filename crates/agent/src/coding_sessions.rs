@@ -112,7 +112,7 @@ pub async fn run(
             agent_id: Some(caller.actor.clone()),
             ..Attribution::default()
         },
-        ..SpanStart::new(SpanKind::CodingAgentRun, &agent)
+        ..SpanStart::new(SpanKind::AgentRun, &agent)
     };
     let span = match trace.parent {
         Some((trace_id, span_id)) => TraceContext::attach(

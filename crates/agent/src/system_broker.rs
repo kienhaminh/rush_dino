@@ -275,20 +275,6 @@ pub trait SystemBroker: Send + Sync {
         ))
     }
 
-    async fn run_workflow_coding_agent(
-        &self,
-        _task: CodingAgentTask,
-        _workflow_id: String,
-        _attempt_id: String,
-    ) -> Result<CodingAgentOutcome> {
-        Err(rushdino_common::AppError::Validation(
-            "Workflow coding-agent execution is unavailable.".into(),
-        ))
-    }
-    /// The coding agents a Workflow script can run here: installed and signed in.
-    async fn workflow_coding_agents(&self) -> Vec<String> {
-        Vec::new()
-    }
     async fn codex_image_available(&self) -> Result<bool> {
         Ok(false)
     }

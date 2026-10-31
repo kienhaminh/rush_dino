@@ -62,8 +62,8 @@ remain the intended direction. They are not built yet.
   batches cannot replace it. Where independent review of the checks is required,
   use a reviewed catalog process.
 - Nodes run JavaScript through the confined command Supervisor. Scripts can
-  transform data, invoke scoped process commands or open a local coding-agent
-  session. Typed graph edges carry data only within a batch. Trusted workflow
+  transform data, invoke scoped process commands or hand a task to RushDino's
+  own agent (`agent.run`, ADR 0056). Typed graph edges carry data only within a batch. Trusted workflow
   context and durable outputs retain the original Task and Project. Pure code
   and validators need no model provider.
 - Tasks need the qualified confined process backend. There is no unconstrained
@@ -137,7 +137,8 @@ recorded elsewhere.
   keeps dispatching the others.
 - Accepted losses: Workflow nodes no longer call a model directly or run a
   RushDino teammate, Library functions and per-node model routing are gone.
-  Scripts can still open a coding-agent session. Gaps are tracked in tech debt.
+  Scripts can still hand a task to RushDino's agent with `agent.run`. Gaps are
+  tracked in tech debt.
 
 Why: two engines with different evidence, recovery and authority models doubled
 every Workflow change, and the script engine already covers Task processing,
@@ -165,7 +166,7 @@ deferred.
   needs add sections rather than change existing ones.
 - The runtime allocates, tracks, reconciles after restart and collects
   Environments. Workflows reach them only through environment commands and
-  coding-agent sessions bound to an Environment; validators may probe the URL.
+  `agent.run` sessions bound to an Environment; validators may probe the URL.
 - Handoff (draft PR, local merge or discard) is an operator action.
 - Services keep running after a run ends; the kill switch refuses new
   environment commands but does not stop running services. Released and

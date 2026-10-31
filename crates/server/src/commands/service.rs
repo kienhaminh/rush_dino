@@ -38,7 +38,7 @@ pub struct CommandService {
     pub(super) processes: Arc<process::ProcessService>,
     pub(super) observations: Observations,
     pub(super) notices: tokio::sync::broadcast::Sender<events::EventNotice>,
-    pub(super) workflow_broker: std::sync::OnceLock<rushdino_agent::SharedSystemBroker>,
+    pub(super) workflow_agents: std::sync::OnceLock<Arc<dyn super::WorkflowAgents>>,
     pub(super) environments: std::sync::OnceLock<Arc<crate::environments::EnvironmentService>>,
     pub(super) workflow_cancellations:
         Arc<std::sync::Mutex<HashMap<String, tokio::sync::watch::Sender<bool>>>>,
@@ -84,7 +84,7 @@ impl CommandService {
             Arc::new(workspace::integrate::Integrate),
             Arc::new(process::commands::Launch),
             Arc::new(script::commands::Script),
-            Arc::new(workflow::CodingAgentRun),
+            Arc::new(workflow::AgentRun),
             Arc::new(environment::Create),
             Arc::new(environment::Get),
             Arc::new(environment::Probe),
@@ -110,25 +110,19 @@ impl CommandService {
             processes: Arc::new(processes),
             observations: Observations::default(),
             notices: tokio::sync::broadcast::channel(256).0,
-            workflow_broker: std::sync::OnceLock::new(),
+            workflow_agents: std::sync::OnceLock::new(),
             environments: std::sync::OnceLock::new(),
             workflow_cancellations: Arc::new(std::sync::Mutex::new(HashMap::new())),
         })
     }
 
-    /// Attaches the broker used for coding-agent calls admitted by a
-    /// workflow-bound command task.
-    pub(crate) fn set_workflow_broker(
-        &self,
-        broker: rushdino_agent::SharedSystemBroker,
-    ) -> rushdino_common::Result<()> {
-        self.workflow_broker.set(broker).map_err(|_| {
-            rushdino_common::AppError::Agent("workflow broker is already attached".to_owned())
-        })
+    /// Attaches the agent runtime `agent.run` sessions use.
+    pub(crate) fn set_workflow_agents(&self, agents: Arc<dyn super::WorkflowAgents>) {
+        let _ = self.workflow_agents.set(agents);
     }
 
     /// Attaches the runnable environments `environment.*` commands and environment-bound
-    /// coding-agent sessions use.
+    /// agent sessions use.
     pub(crate) fn set_environments(
         &self,
         environments: Arc<crate::environments::EnvironmentService>,

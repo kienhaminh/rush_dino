@@ -503,7 +503,7 @@ impl TraceContext {
             ),
             None => {
                 let fallback = match self.kind {
-                    SpanKind::CodingAgentRun => Some(FailureClass::ToolError),
+                    SpanKind::AgentRun => Some(FailureClass::ToolError),
                     _ => None,
                 };
                 (classify(output_excerpt.unwrap_or_default(), fallback), None)

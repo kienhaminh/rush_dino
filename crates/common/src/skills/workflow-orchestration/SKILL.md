@@ -31,14 +31,17 @@ Everything here runs through the `rushdino` CLI in `bash`; add `--json` and read
    `--process <id>` when pinned: `auto` lets Main choose the process and `adaptive`
    excludes fixed processes. Start it with `rushdino task command <taskId> start`.
 4. Scripts use `input`, `rd.call(command, arguments)`, `rd.emit` and `return` JSON.
-   `coding_agent.run` opens a supported local coding-agent session; `exec.process`
+   `agent.run {prompt, workspaceId | environmentId, cwd?, timeoutSecs?, agent?}`
+   hands one task to RushDino's own agent, which reads, edits and runs checks
+   with the basic tools and writes only inside that folder; `agent` names a
+   teammate whose prompt it uses (Ankylo, the coder, by default). `exec.process`
    executes programs in the bound Project. `environment.create` makes a runnable
    environment of the Project (a worktree and branch running the services of its
    `.rushdino/environment.toml`, with its own database copy when it declares
    `[data]`); `environment.get`, `environment.probe` (HTTP to
    its primary service, with `stale` when commits landed after the services
    started) and `environment.release` take its `environmentId`, and
-   `coding_agent.run` takes `environmentId` instead of `workspaceId` to work in its
+   `agent.run` takes `environmentId` instead of `workspaceId` to work in its
    worktree. Validators may get and probe, not create or release. Trusted context is available through
    `rd.context.workflow`, including the original Task. Use typed object schemas
    and graph edges for dataflow. An adaptive script may return
@@ -70,7 +73,7 @@ with `graph_schema_retired`; do not author them.
 2. Resolve the Project with `rushdino project list --json`; a Workflow runs its scripts in that Project's workspace. Run `rushdino knowledge search <terms> --project <id> --json` (or `grep` its folders) and read the approved Specs (`rushdino project spec list --project <id>`) and Decisions it touches before planning. Identify the objective, constraints, deliverable, and observable completion criteria. Ask the user for missing choices that would change the result, such as audience, target platform, or an irreversible scope decision. Do not ask for details that a reasonable proposal can safely leave open.
 3. Split the work into meaningful stages. Each node needs a stable unique `id`, `capability: "script"`, a `script`, a `validator`, explicit dependencies, typed schemas, timeout, and attempt limit.
 4. Keep the graph a directed acyclic graph. `dependsOn` contains node IDs and must match the incoming node edges. Use independent nodes for work that can run concurrently. Set `maxConcurrency` to a modest value that matches the task and its resource needs.
-5. Do the work through `rd.call` commands such as `coding_agent.run`, `exec.process` and the `environment.*` commands described above. Do not claim checks ran unless a command actually ran them. Do not encode direct database writes or hidden actor/conversation identifiers in the graph.
+5. Do the work through `rd.call` commands such as `agent.run`, `exec.process` and the `environment.*` commands described above. Do not claim checks ran unless a command actually ran them. Do not encode direct database writes or hidden actor/conversation identifiers in the graph.
 
 ## Name the workflow
 
@@ -150,7 +153,7 @@ Schemas require `type` and support `properties`, `required`, `items`, `additiona
 ```
 
 Validator quotes must be exact substrings of the serialized candidate output.
-For repository work, call `coding_agent.run` or `exec.process` from the script
+For repository work, call `agent.run` or `exec.process` from the script
 and validate the evidence they return; do not hand-write results.
 
 ## Run and track

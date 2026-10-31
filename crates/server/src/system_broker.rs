@@ -210,36 +210,6 @@ impl SystemBroker for LocalSystemBroker {
         self.safety.kill_switch.guard(run).await
     }
 
-    async fn run_workflow_coding_agent(
-        &self,
-        task: CodingAgentTask,
-        workflow_id: String,
-        attempt_id: String,
-    ) -> Result<CodingAgentOutcome> {
-        let commands = self
-            .commands
-            .as_ref()
-            .ok_or_else(|| AppError::Validation("Command runtime unavailable.".into()))?;
-        let run_id = task
-            .run_id
-            .as_deref()
-            .ok_or_else(|| AppError::Validation("Workflow command binding is required.".into()))?;
-        if !commands
-            .workflow_coding_binding(run_id, &workflow_id, &attempt_id)
-            .await?
-        {
-            return Err(AppError::Validation(
-                "Coding-agent request has no active Workflow binding.".into(),
-            ));
-        }
-        let run = coding_agents::run(&self.coding_agents, &task, &self.coding_agent_home);
-        self.safety.kill_switch.guard(run).await
-    }
-
-    async fn workflow_coding_agents(&self) -> Vec<String> {
-        coding_agents::runnable(&self.coding_agents).await
-    }
-
     async fn codex_image_available(&self) -> Result<bool> {
         match &self.codex_images {
             Some(service) => service.available().await,

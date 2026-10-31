@@ -56,7 +56,7 @@ Gaps shipped on purpose, one line each. Delete an entry when it is fixed; add th
 - **A Postgres environment needs the admin URL to go away.**
 - **`sqlite-copy` copies the whole file.**
 - **Seed shares setup's timeout and log.**
-- **v3 has no `coding_agent.run` with an environment.**
+- **v3 has no `agent.run` with an environment.**
 
 ## Model selection (ADR 0019)
 
@@ -213,10 +213,11 @@ Adapters that still hold rules; move each into the named domain function.
 
 - **Ordinary async inbox replies do not wake Main.**
 - **Team Activity shows inbox exchanges only; isolated Workflow sessions appear in traces, not the feed.**
+- **`agent.run` reports only the files its `write` and `edit` calls named** (ADR 0056); files its shell changed are missing from `changedFiles`.
+- **An `agent.run` session's shell does not get its environment's variables** (ADR 0056): the `RUSHDINO_ENV_*` facts reach the agent in its prompt, and database variables not at all.
 
 ## Task processing
 
-- **Workflow cost omits local coding-agent sessions.**
 - **Workflow `spentUsd` covers retained spans only (ADR 0033).**
 - **Tasks report no cost (ADR 0033).**
 - **A Task waits as long as its script nodes may run.**

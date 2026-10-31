@@ -134,6 +134,7 @@ mod variant_promotion;
 mod vercel;
 mod web_host;
 mod web_search_failures;
+mod workflow_agent_runs;
 mod workflow_environments;
 mod workflow_json_sessions;
 mod workflow_run_admission_epoch;

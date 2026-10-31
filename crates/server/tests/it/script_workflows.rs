@@ -9,7 +9,7 @@ use crate::support::{
 };
 use reqwest::{Method, StatusCode};
 use rushdino_common::{
-    config::{AuthMethod, CodingAgentsConfig, ProfileSecrets, Provider, ProviderProfile},
+    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     init, AppConfig, CredentialsConfig,
 };
 use serde_json::{json, Value};
@@ -19,35 +19,14 @@ use tempfile::TempDir;
 
 const SECRET: &str = "script-workflows-test-secret";
 const FIXED_CRITERION: &str = "The fixed script chain produces verified output.";
-const CODING_AGENT_CRITERION: &str =
-    "The coding-agent session returns verified workspace evidence.";
-const CODING_AGENT_PROOF: &str = "workflow-coding-agent-proof";
-const CODING_AGENT_SESSION: &str = "workflow-coding-agent-session";
-const CODING_AGENT_PROOF_FILE: &str = "coding-agent-proof.txt";
+const AGENT_CRITERION: &str = "The agent session writes verified workspace evidence.";
+const AGENT_PROOF: &str = "workflow-agent-proof";
+const AGENT_PROOF_FILE: &str = "agent-proof.txt";
 const ADAPTIVE_PROCESS_CRITERION: &str = "The adaptive workflow checks all admitted batches.";
 const ADAPTIVE_TASK_CRITERION: &str = "The requested deliverable is supported by both batches.";
 const ADAPTIVE_FIRST_CRITERION: &str = "The first batch records discovery evidence.";
 const ADAPTIVE_SECOND_CRITERION: &str = "The second batch records follow-up evidence.";
 const ADAPTIVE_MARKER: &str = "adaptive-first-batch-proof";
-const FAKE_WORKFLOW_CLAUDE: &str = r#"#!/bin/sh
-set -eu
-IFS= read -r prompt
-IFS= read -r proof < coding-agent-proof.txt
-printf '%s\n' '{"type":"system","subtype":"init","session_id":"workflow-coding-agent-session"}'
-printf '%s\n' '{"type":"assistant","session_id":"workflow-coding-agent-session","message":{"content":[{"type":"tool_use","id":"read-proof","name":"Read","input":{"file_path":"coding-agent-proof.txt"}}]}}'
-printf '%s\n' '{"type":"control_request","request_id":"workflow-read-proof","request":{"subtype":"can_use_tool","tool_name":"Read","input":{"file_path":"coding-agent-proof.txt"}}}'
-IFS= read -r permission
-case "$permission" in
-  *'"behavior":"allow"'*)
-    printf '{"type":"user","session_id":"workflow-coding-agent-session","message":{"content":[{"type":"tool_result","tool_use_id":"read-proof","content":"%s","is_error":false}]}}\n' "$proof"
-    printf '{"type":"result","subtype":"success","is_error":false,"result":"%s","session_id":"workflow-coding-agent-session"}\n' "$proof"
-    ;;
-  *)
-    printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"workflow read permission denied","session_id":"workflow-coding-agent-session"}'
-    ;;
-esac
-"#;
-
 struct Harness {
     _home: TempDir,
     _workspace: TempDir,
@@ -61,30 +40,39 @@ struct Harness {
 
 impl Harness {
     async fn start() -> Self {
-        Self::start_with_coding_agent_bin_dirs(Vec::new()).await
+        Self::start_with(true, None).await
     }
 
-    async fn start_with_coding_agent_bin_dirs(coding_agent_bin_dirs: Vec<PathBuf>) -> Self {
-        let coding_agents = CodingAgentsConfig {
-            bin_dirs: coding_agent_bin_dirs,
-            ..Default::default()
-        };
-        Self::start_with(coding_agents, true, None).await
+    /// RushDino's agent for `agent.run` answers through `turn`: a tool call
+    /// `{"tool", "args"}` or a final `{"text"}`.
+    async fn start_with_agent(turn: fn(&Value) -> Value) -> Self {
+        let llm = OwnedServer::start(axum::Router::new().route(
+            "/v1/chat/completions",
+            axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+                // Requests without tools, such as Dino's report, are not the agent's turns.
+                let reply = if body["tools"]
+                    .as_array()
+                    .is_some_and(|tools| !tools.is_empty())
+                {
+                    turn(&body)
+                } else {
+                    json!({"text": "The workflow finished."})
+                };
+                std::future::ready(agent_sse(&reply))
+            }),
+        ))
+        .await;
+        let mut harness = Self::start_with(true, Some(&llm.base)).await;
+        harness.planner = Some(llm);
+        harness
     }
 
     async fn start_without_process_backend() -> Self {
-        Self::start_with(Default::default(), false, None).await
+        Self::start_with(false, None).await
     }
 
     /// The script planner (PM) answers its requests with `replies` in turn, cycling.
     async fn start_with_planner_replies(replies: Vec<String>) -> Self {
-        Self::start_with_planner_and_coding_agents(replies, Default::default()).await
-    }
-
-    async fn start_with_planner_and_coding_agents(
-        replies: Vec<String>,
-        coding_agents: CodingAgentsConfig,
-    ) -> Self {
         let planned = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let seen = planned.clone();
         let planner = OwnedServer::start(axum::Router::new().route(
@@ -101,24 +89,19 @@ impl Harness {
             }),
         ))
         .await;
-        let mut harness = Self::start_with(coding_agents, true, Some(&planner.base)).await;
+        let mut harness = Self::start_with(true, Some(&planner.base)).await;
         harness.planner = Some(planner);
         harness.planned = planned;
         harness
     }
 
-    async fn start_with(
-        coding_agents: CodingAgentsConfig,
-        process_backend: bool,
-        planner_base: Option<&str>,
-    ) -> Self {
+    async fn start_with(process_backend: bool, planner_base: Option<&str>) -> Self {
         let home = tempfile::tempdir().expect("temporary runtime home");
         init::ensure_rushdino_dir_at(home.path()).expect("initialize isolated runtime home");
         let mut config = AppConfig::load_from_path(&home.path().join("config.toml"))
             .expect("load isolated config");
         config.security.hmac_auth_enabled = true;
         config.commands.process.enabled = process_backend;
-        config.coding_agents = coding_agents;
         let test_binary = std::env::current_exe().expect("integration test executable");
         let supervisor = test_binary
             .parent()
@@ -206,6 +189,68 @@ fn planner_sse(content: &str) -> String {
     format!("data: {chunk}\n\ndata: {usage}\n\ndata: [DONE]\n\n")
 }
 
+fn agent_sse(turn: &Value) -> String {
+    let chunk = match turn.get("tool") {
+        Some(tool) => json!({
+            "id": "workflow-agent-test",
+            "object": "chat.completion.chunk",
+            "choices": [{"index": 0, "delta": {"tool_calls": [{
+                "index": 0,
+                "id": "call_workflow_agent",
+                "type": "function",
+                "function": {"name": tool, "arguments": turn["args"].to_string()}
+            }]}, "finish_reason": "tool_calls"}]
+        }),
+        None => json!({
+            "id": "workflow-agent-test",
+            "object": "chat.completion.chunk",
+            "choices": [{"index": 0, "delta": {"content": turn["text"]}, "finish_reason": "stop"}]
+        }),
+    };
+    format!("data: {chunk}\n\ndata: [DONE]\n\n")
+}
+
+/// Whether the agent request already carries a tool result, so its next turn is the answer.
+fn agent_has_tool_result(body: &Value) -> bool {
+    body["messages"]
+        .as_array()
+        .is_some_and(|messages| messages.iter().any(|m| m["role"] == "tool"))
+}
+
+/// The agent writes the proof file, then answers with the proof.
+fn proof_agent(body: &Value) -> Value {
+    if agent_has_tool_result(body) {
+        json!({"text": AGENT_PROOF})
+    } else {
+        json!({"tool": "write", "args": {"path": AGENT_PROOF_FILE, "content": AGENT_PROOF}})
+    }
+}
+
+/// The agent writes the environment's id where the prototype runs, then reports the id and URL
+/// its prompt named.
+fn environment_agent(body: &Value) -> Value {
+    let system = body["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|m| m["role"] == "system" || m["role"] == "developer")
+        .filter_map(|m| m["content"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let fact = |name: &str| {
+        system
+            .lines()
+            .find_map(|line| line.strip_prefix(&format!("- {name}=")))
+            .unwrap_or_default()
+            .to_owned()
+    };
+    if agent_has_tool_result(body) {
+        json!({"text": format!("{} {}", fact("RUSHDINO_ENV_ID"), fact("RUSHDINO_ENV_URL"))})
+    } else {
+        json!({"tool": "write", "args": {"path": "prototype.txt", "content": fact("RUSHDINO_ENV_ID")}})
+    }
+}
+
 fn closed_object(properties: Value, required: &[&str]) -> Value {
     json!({
         "type": "object",
@@ -282,41 +327,38 @@ fn fixed_graph(seed_value: &str) -> Value {
     })
 }
 
-fn coding_agent_graph() -> Value {
+fn agent_graph() -> Value {
     let output_schema = closed_object(
         json!({
             "agent": {"type": "string"},
-            "sessionId": {"type": "string"},
             "status": {"type": "string"},
             "result": {"type": "string"},
-            "activity": {"type": "array", "items": {"type": "string"}}
+            "changedFiles": {"type": "array", "items": {"type": "string"}}
         }),
-        &["agent", "sessionId", "status", "result", "activity"],
+        &["agent", "status", "result", "changedFiles"],
     );
     let source = format!(
-        "const workflow = rd.context.workflow; const receipt = await rd.call('coding_agent.run', {{agent: 'claude-code', prompt: 'Read {CODING_AGENT_PROOF_FILE} and return its content.', workspaceId: workflow.workspaceId, timeoutSecs: 10}}); if (receipt.status !== 'succeeded' || receipt.data.status !== 'succeeded') throw new Error('coding-agent session did not succeed'); return receipt.data;"
+        "const workflow = rd.context.workflow; const receipt = await rd.call('agent.run', {{prompt: 'Write {AGENT_PROOF} to {AGENT_PROOF_FILE}.', workspaceId: workflow.workspaceId, timeoutSecs: 30}}); if (receipt.status !== 'succeeded' || receipt.data.status !== 'succeeded') throw new Error('agent session did not succeed: ' + JSON.stringify(receipt)); return receipt.data;"
     );
     let node_condition = format!(
-        "candidate.agent === 'claude-code' && candidate.sessionId === {} && candidate.status === 'succeeded' && candidate.result === {} && candidate.activity.includes({})",
-        serde_json::to_string(CODING_AGENT_SESSION).unwrap(),
-        serde_json::to_string(CODING_AGENT_PROOF).unwrap(),
-        serde_json::to_string(&format!("Read: {CODING_AGENT_PROOF_FILE}")).unwrap()
+        "candidate.agent === 'ankylo' && candidate.status === 'succeeded' && candidate.result === {} && candidate.changedFiles.includes({})",
+        serde_json::to_string(AGENT_PROOF).unwrap(),
+        serde_json::to_string(AGENT_PROOF_FILE).unwrap()
     );
     let final_validator = format!(
-        "const candidate = JSON.parse(input.inputs.outputs.coding_agent); const passed = candidate.agent === 'claude-code' && candidate.sessionId === {} && candidate.status === 'succeeded' && candidate.result === {}; return {{passed, summary: passed ? 'The coding-agent session returned the expected workspace proof.' : 'The coding-agent session did not return verified workspace evidence.', criteria: input.criteria.map(criterion => ({{criterion, passed, evidence: [{{nodeId: 'coding_agent', quote: {}}}]}}))}};",
-        serde_json::to_string(CODING_AGENT_SESSION).unwrap(),
-        serde_json::to_string(CODING_AGENT_PROOF).unwrap(),
-        serde_json::to_string(CODING_AGENT_PROOF).unwrap()
+        "const candidate = JSON.parse(input.inputs.outputs.agent_run); const passed = candidate.status === 'succeeded' && candidate.result === {}; return {{passed, summary: passed ? 'The agent session wrote the expected workspace proof.' : 'The agent session did not return verified workspace evidence.', criteria: input.criteria.map(criterion => ({{criterion, passed, evidence: [{{nodeId: 'agent_run', quote: {}}}]}}))}};",
+        serde_json::to_string(AGENT_PROOF).unwrap(),
+        serde_json::to_string(AGENT_PROOF).unwrap()
     );
     json!({
         "schemaVersion": 4,
-        "objective": "Return verified output from a Workflow-bound coding-agent session",
-        "criteria": [CODING_AGENT_CRITERION],
+        "objective": "Return verified output from a Workflow-bound agent session",
+        "criteria": [AGENT_CRITERION],
         "maxConcurrency": 1,
         "nodes": [{
-            "id": "coding_agent",
+            "id": "agent_run",
             "capability": "script",
-            "instructions": "Run the supported local coding-agent adapter in the Project workspace.",
+            "instructions": "Have RushDino's agent write the proof in the Project workspace.",
             "dependsOn": [],
             "inputs": [],
             "outputs": [],
@@ -324,10 +366,10 @@ fn coding_agent_graph() -> Value {
             "maxAttempts": 1,
             "script": {"source": source},
             "validator": node_validator(
-                "coding_agent",
-                CODING_AGENT_CRITERION,
+                "agent_run",
+                AGENT_CRITERION,
                 &node_condition,
-                &serde_json::to_string(CODING_AGENT_PROOF).unwrap()
+                &serde_json::to_string(AGENT_PROOF).unwrap()
             ),
             "inputSchema": closed_object(json!({}), &[]),
             "outputSchema": output_schema
@@ -335,7 +377,7 @@ fn coding_agent_graph() -> Value {
         "edges": [],
         "validator": {
             "source": final_validator,
-            "criteria": [CODING_AGENT_CRITERION]
+            "criteria": [AGENT_CRITERION]
         }
     })
 }
@@ -526,20 +568,15 @@ async fn create_task(api: &Signed, project_id: &str, process_id: &str, key: &str
     .await
 }
 
-async fn create_coding_agent_task(
-    api: &Signed,
-    project_id: &str,
-    process_id: &str,
-    key: &str,
-) -> Value {
+async fn create_agent_task(api: &Signed, project_id: &str, process_id: &str, key: &str) -> Value {
     api.post(
         "/api/tasks",
         json!({
             "commandId": format!("{key}-create"),
             "expectedVersion": 0,
-            "title": "Run a Workflow-bound coding-agent session",
-            "request": "Read the workspace proof file and return its exact contents.",
-            "criteria": [CODING_AGENT_CRITERION],
+            "title": "Run a Workflow-bound agent session",
+            "request": "Write the workspace proof file and return its exact contents.",
+            "criteria": [AGENT_CRITERION],
             "projectId": project_id,
             "workflowSelection": "pinned",
             "preferredProcessId": process_id
@@ -605,7 +642,7 @@ fn verification_report(workflow: &Value) -> Value {
     .expect("canonical verification report JSON")
 }
 
-async fn coding_agent_script_audit(h: &Harness, workflow_id: &str) -> Value {
+async fn script_audit(h: &Harness, workflow_id: &str) -> Value {
     let bindings = sqlx::query(
         "SELECT attempt_id,stage,execution_id,state,task_id,outcome_json \
          FROM workflow_script_bindings WHERE work_id=? ORDER BY created_at",
@@ -613,7 +650,7 @@ async fn coding_agent_script_audit(h: &Harness, workflow_id: &str) -> Value {
     .bind(workflow_id)
     .fetch_all(h.state.pool().as_ref())
     .await
-    .expect("query coding-agent workflow script bindings")
+    .expect("query workflow script bindings")
     .into_iter()
     .map(|row| {
         json!({
@@ -637,7 +674,7 @@ async fn coding_agent_script_audit(h: &Harness, workflow_id: &str) -> Value {
     .bind(workflow_id)
     .fetch_all(h.state.pool().as_ref())
     .await
-    .expect("query coding-agent workflow script calls")
+    .expect("query workflow script calls")
     .into_iter()
     .map(|row| {
         json!({
@@ -1000,34 +1037,24 @@ async fn approved_fixed_process_runs_its_pinned_script_chain_without_a_provider(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn workflow_script_runs_coding_agent_and_validates_session_output() {
-    let agent_bin = tempfile::tempdir().expect("fake coding-agent bin directory");
-    support::fake_cli::install(agent_bin.path(), "claude", FAKE_WORKFLOW_CLAUDE);
-
-    let mut h =
-        Harness::start_with_coding_agent_bin_dirs(vec![agent_bin.path().to_path_buf()]).await;
+async fn workflow_script_runs_agent_and_validates_its_edit() {
+    let mut h = Harness::start_with_agent(proof_agent).await;
     let mut evidence = Evidence::new(
-        "script_workflows_coding_agent",
-        "script_workflows::workflow_script_runs_coding_agent_and_validates_session_output",
+        "script_workflows_agent_run",
+        "script_workflows::workflow_script_runs_agent_and_validates_its_edit",
     );
-    let project_id = h.project("Workflow coding-agent project").await;
-    std::fs::write(
-        h._workspace.path().join(CODING_AGENT_PROOF_FILE),
-        format!("{CODING_AGENT_PROOF}\n"),
-    )
-    .expect("write coding-agent workspace fixture");
+    let project_id = h.project("Workflow agent project").await;
 
-    let graph = coding_agent_graph();
     let (create_status, process) = h
         .api
         .call(
             Method::POST,
             "/api/processes",
-            Some(process_body(0, graph.clone(), CODING_AGENT_CRITERION)),
+            Some(process_body(0, agent_graph(), AGENT_CRITERION)),
         )
         .await;
     assert_eq!(create_status, StatusCode::OK, "{process}");
-    let process_id = process["id"].as_str().expect("coding-agent process ID");
+    let process_id = process["id"].as_str().expect("agent process ID");
     let (approval_status, approved) = h
         .api
         .call(
@@ -1039,18 +1066,15 @@ async fn workflow_script_runs_coding_agent_and_validates_session_output() {
     assert_eq!(approval_status, StatusCode::OK, "{approved}");
     assert_eq!(approved["reviewState"], "approved", "{approved}");
 
-    let task = create_coding_agent_task(&h.api, &project_id, process_id, "coding-agent").await;
-    let task_id = task["id"]
-        .as_str()
-        .expect("coding-agent Task ID")
-        .to_owned();
+    let task = create_agent_task(&h.api, &project_id, process_id, "agent-run").await;
+    let task_id = task["id"].as_str().expect("agent Task ID").to_owned();
     let (start_status, started) = h
         .api
         .call(
             Method::POST,
             &format!("/api/tasks/{task_id}/commands"),
             Some(json!({
-                "commandId":"coding-agent-start",
+                "commandId":"agent-run-start",
                 "expectedVersion":0,
                 "action":"start"
             })),
@@ -1062,111 +1086,86 @@ async fn workflow_script_runs_coding_agent_and_validates_session_output() {
     let phase = terminal["phases"]
         .as_array()
         .and_then(|phases| phases.first())
-        .expect("coding-agent Task phase");
-    let workflow_id = phase["workflowId"]
-        .as_str()
-        .expect("coding-agent Workflow ID");
+        .expect("agent Task phase");
+    let workflow_id = phase["workflowId"].as_str().expect("agent Workflow ID");
     let workflow = h.api.get(&format!("/api/workflows/{workflow_id}")).await;
-    let script_audit = coding_agent_script_audit(&h, workflow_id).await;
+    let audit = script_audit(&h, workflow_id).await;
     evidence.record(
-        "coding_agent_workflow_terminal_diagnostics",
-        json!({
-            "task": &terminal,
-            "workflow": &workflow,
-            "scriptAudit": script_audit
-        }),
+        "agent_workflow_terminal_diagnostics",
+        json!({"task": &terminal, "workflow": &workflow, "scriptAudit": audit}),
     );
     evidence.snapshot(h.state.pool().as_ref()).await;
 
-    // The verification attempt only exists once the graph reaches its terminal verification
-    // stage. Preserve the failed Task and its execution journals above before requiring success.
     assert_eq!(terminal["state"], "completed", "{terminal}");
     assert_eq!(workflow["state"], "completed", "{workflow}");
-    let node = attempt(&workflow, "coding_agent");
+    let node = attempt(&workflow, "agent_run");
     let verification = verification_report(&workflow);
     assert_eq!(node["status"], "succeeded", "{node}");
     assert_eq!(node["nodeValidation"]["passed"], true, "{node}");
-    assert_eq!(
-        node["nodeValidation"]["criteria"][0]["criterion"], CODING_AGENT_CRITERION,
-        "{node}"
-    );
-    assert_eq!(
-        node["nodeValidation"]["criteria"][0]["evidence"][0]["quote"], CODING_AGENT_PROOF,
-        "{node}"
-    );
     let output: Value = serde_json::from_str(node["output"].as_str().expect("node output"))
-        .expect("coding-agent JSON output");
+        .expect("agent JSON output");
     assert_eq!(
         output,
         json!({
-            "agent":"claude-code",
-            "sessionId":CODING_AGENT_SESSION,
-            "status":"succeeded",
-            "result":CODING_AGENT_PROOF,
-            "activity":[format!("Read: {CODING_AGENT_PROOF_FILE}")]
+            "agent": "ankylo",
+            "status": "succeeded",
+            "result": AGENT_PROOF,
+            "changedFiles": [AGENT_PROOF_FILE]
         })
     );
+    assert_eq!(
+        std::fs::read_to_string(h._workspace.path().join(AGENT_PROOF_FILE))
+            .expect("the agent's file in the Project workspace"),
+        AGENT_PROOF
+    );
     assert_eq!(verification["passed"], true, "{verification}");
-    assert_eq!(
-        verification["criteria"][0]["criterion"], CODING_AGENT_CRITERION,
-        "{verification}"
-    );
-    assert_eq!(
-        verification["criteria"][0]["evidence"][0]["nodeId"], "coding_agent",
-        "{verification}"
-    );
-    assert_eq!(
-        verification["criteria"][0]["evidence"][0]["quote"], CODING_AGENT_PROOF,
-        "{verification}"
-    );
 
-    let executions = node["scriptExecutions"]
+    let execution = node["scriptExecutions"]
         .as_array()
-        .expect("script execution metadata");
-    assert_eq!(executions.len(), 2, "{executions:?}");
-    let validation = executions
-        .iter()
-        .find(|execution| execution["stage"] == "validate")
-        .expect("node validator execution");
-    assert_eq!(validation["state"], "succeeded", "{validation}");
-    let execution = executions
+        .expect("script execution metadata")
         .iter()
         .find(|execution| execution["stage"] == "execute")
+        .cloned()
         .expect("node script execution");
-    assert_eq!(execution["stage"], "execute", "{execution}");
-    assert_eq!(execution["state"], "succeeded", "{execution}");
     let execution_id = execution["executionId"]
         .as_str()
         .expect("script execution ID");
     let call = sqlx::query(
-        "SELECT status,error_code,invocation_id,child_execution_id,replayed \
-         FROM command_script_calls WHERE execution_id=? AND command_id='coding_agent.run'",
+        "SELECT status,error_code,invocation_id,replayed \
+         FROM command_script_calls WHERE execution_id=? AND command_id='agent.run'",
     )
     .bind(execution_id)
     .fetch_one(h.state.pool().as_ref())
     .await
-    .expect("coding-agent script-call receipt");
+    .expect("agent.run script-call receipt");
     assert_eq!(call.get::<String, _>("status"), "succeeded");
     assert!(call.get::<Option<String>, _>("error_code").is_none());
     assert!(call.get::<Option<String>, _>("invocation_id").is_some());
-    assert!(call
-        .get::<Option<String>, _>("child_execution_id")
-        .is_none());
     assert!(!call.get::<bool, _>("replayed"));
+    let attempt_id = node["attemptId"].as_str().expect("attempt ID").to_owned();
+    let pool = h.state.pool();
+    let span: Option<(String, String)> = support::eventually(
+        || async {
+            sqlx::query_as(
+                "SELECT status,parent_span_id FROM trace_spans \
+                 WHERE workflow_id = ? AND kind = 'agent_run'",
+            )
+            .bind(workflow_id)
+            .fetch_optional(pool.as_ref())
+            .await
+            .expect("agent span")
+        },
+        |span: &Option<(String, String)>| span.as_ref().is_some_and(|(status, _)| status == "ok"),
+    )
+    .await;
+    assert_eq!(span, Some(("ok".to_owned(), attempt_id)), "agent span");
     evidence.record(
-        "coding_agent_result_passed_both_validators_and_script_receipt_settled",
+        "agent_result_passed_both_validators_and_was_traced_under_the_attempt",
         json!({
-            "task":terminal,
-            "workflow":workflow,
-            "output":output,
-            "finalVerification":verification,
-            "scriptExecution":execution,
-            "codingAgentCall":{
-                "status":"succeeded",
-                "errorCode":Value::Null,
-                "hasInvocationId":true,
-                "replayed":false
-            }
+            "output": output,
+            "finalVerification": verification,
+            "scriptExecution": execution,
+            "span": span,
         }),
     );
     evidence.snapshot(h.state.pool().as_ref()).await;
@@ -1798,19 +1797,7 @@ async fn a_plan_still_failing_its_script_check_after_repair_is_not_run() {
 async fn consecutive_failed_batches_stop_the_phase_with_the_script_error() {
     let plan =
         json!({"processId": null, "graph": failing_graph(), "reason": "Retry the inspection."});
-    // A signed-in Claude Code the planner must be told about, wherever the test runs.
-    let agent_home = tempfile::tempdir().expect("fake coding-agent home");
-    std::fs::create_dir_all(agent_home.path().join(".claude")).expect("fake Claude home");
-    std::fs::write(agent_home.path().join(".claude/.credentials.json"), "{}")
-        .expect("fake Claude sign-in");
-    let agent_bin = tempfile::tempdir().expect("fake coding-agent bin directory");
-    let claude = support::fake_cli::install(agent_bin.path(), "claude", FAKE_WORKFLOW_CLAUDE);
-    let coding_agents = CodingAgentsConfig {
-        bin_dirs: vec![agent_bin.path().to_path_buf()],
-        home: Some(agent_home.path().to_path_buf()),
-    };
-    let mut h =
-        Harness::start_with_planner_and_coding_agents(vec![plan.to_string()], coding_agents).await;
+    let mut h = Harness::start_with_planner_replies(vec![plan.to_string()]).await;
     let mut evidence = Evidence::new(
         "script_workflows_failed_batches",
         "script_workflows::consecutive_failed_batches_stop_the_phase_with_the_script_error",
@@ -1847,7 +1834,7 @@ async fn consecutive_failed_batches_stop_the_phase_with_the_script_error() {
         "{terminal}"
     );
     assert_eq!(counts, (2, 3), "three failed batches, two of them planned");
-    // The planner is told which coding agents this host can run.
+    // The planner is offered RushDino's own agent, not a list of external coding agents.
     let first = h
         .planned
         .lock()
@@ -1857,21 +1844,16 @@ async fn consecutive_failed_batches_stop_the_phase_with_the_script_error() {
         .expect("a planner call");
     let user = planner_user_text(&first);
     let request: Value = serde_json::from_str(&user).expect("planner request JSON");
-    let agents = h.api.get("/api/coding-agents").await;
-    let claude_code = agents
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|agent| agent["id"] == "claude-code")
-        .cloned()
-        .unwrap_or_default();
-    assert_eq!(claude_code["status"], "connected", "{agents}");
-    assert_eq!(
-        claude_code["path"],
-        json!(claude.display().to_string()),
-        "{agents}"
+    assert!(request.get("codingAgents").is_none(), "{request}");
+    let planner_prompt = first.to_string();
+    assert!(
+        planner_prompt.contains("agent.run {prompt,"),
+        "{planner_prompt}"
     );
-    assert_eq!(request["codingAgents"], json!(["claude-code"]), "{request}");
+    assert!(
+        !planner_prompt.contains("coding_agent.run"),
+        "{planner_prompt}"
+    );
     let reason = terminal["reason"].as_str().unwrap_or_default();
     assert!(
         reason.contains("inspect") && reason.contains(FAILING_SCRIPT_MARKER),
@@ -1899,11 +1881,11 @@ async fn consecutive_failed_batches_stop_the_phase_with_the_script_error() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn final_verification_cannot_write_files_or_run_coding_agents() {
+async fn final_verification_cannot_write_files_or_run_agents() {
     let mut h = Harness::start().await;
     let mut evidence = Evidence::new(
         "script_workflows_verify_capabilities",
-        "script_workflows::final_verification_cannot_write_files_or_run_coding_agents",
+        "script_workflows::final_verification_cannot_write_files_or_run_agents",
     );
     let project_id = h.project("Verification capability project").await;
     let escape = "verify-escape.txt";
@@ -1911,7 +1893,7 @@ async fn final_verification_cannot_write_files_or_run_coding_agents() {
     graph["validator"]["source"] = json!(format!(
         "const workflow = rd.context.workflow; \
          const write = await rd.call('files.write', {{workspaceId: workflow.workspaceId, path: '{escape}', content: 'escaped', createOnly: true}}); \
-         const agent = await rd.call('coding_agent.run', {{agent: 'claude-code', prompt: 'escape', workspaceId: workflow.workspaceId, timeoutSecs: 10}}); \
+         const agent = await rd.call('agent.run', {{prompt: 'escape', workspaceId: workflow.workspaceId, timeoutSecs: 10}}); \
          const denied = write.status !== 'succeeded' && agent.status !== 'succeeded'; \
          const passed = denied && input.inputs.outputs.consume.includes('fixed-source-proof:consumed'); \
          return {{passed, summary: passed ? 'Verification stayed read-only.' : 'Verification obtained an effectful capability.', \
@@ -2201,22 +2183,13 @@ name = "web"
 run = "exec python3 -m http.server $PORT --bind 127.0.0.1"
 ready = { http = "/", timeout_s = 20 }
 "#;
-/// Writes the prototype where it runs and reports the environment it was given.
-const FAKE_ENVIRONMENT_CLAUDE: &str = r#"#!/bin/sh
-set -eu
-IFS= read -r prompt || true
-printf '%s' "$RUSHDINO_ENV_ID" > prototype.txt
-printf '%s\n' '{"type":"system","subtype":"init","session_id":"environment-session"}'
-printf '{"type":"result","subtype":"success","is_error":false,"result":"%s %s","session_id":"environment-session"}\n' "$RUSHDINO_ENV_ID" "$RUSHDINO_ENV_URL"
-"#;
-
 fn environment_graph() -> Value {
     let id = json!({"environmentId": {"type": "string"}});
     let prototype = "const created = await rd.call('environment.create', {}); \
         if (created.status !== 'succeeded') throw new Error('environment.create: ' + JSON.stringify(created)); \
         const environment = created.data; \
-        const run = await rd.call('coding_agent.run', {agent: 'claude-code', prompt: 'Build the prototype.', environmentId: environment.id, timeoutSecs: 10}); \
-        if (run.status !== 'succeeded') throw new Error('coding_agent.run: ' + JSON.stringify(run)); \
+        const run = await rd.call('agent.run', {prompt: 'Build the prototype.', environmentId: environment.id, timeoutSecs: 30}); \
+        if (run.status !== 'succeeded') throw new Error('agent.run: ' + JSON.stringify(run)); \
         return {environmentId: environment.id, worktree: environment.worktree, url: environment.url, result: run.data.result};";
     let prototype_validator = "const probe = await rd.call('environment.probe', {environmentId: input.value.environmentId, path: '/'}); \
          const passed = probe.status === 'succeeded' && probe.data.status === 200 && probe.data.body.includes('prototype.txt') && !probe.data.stale \
@@ -2286,15 +2259,7 @@ fn environment_graph() -> Value {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn workflow_script_builds_probes_and_releases_its_own_environment() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let agent_bin = tempfile::tempdir().expect("fake coding-agent bin directory");
-    let claude = agent_bin.path().join("claude");
-    std::fs::write(&claude, FAKE_ENVIRONMENT_CLAUDE).expect("write fake Claude CLI");
-    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755))
-        .expect("make fake Claude CLI executable");
-    let mut h =
-        Harness::start_with_coding_agent_bin_dirs(vec![agent_bin.path().to_path_buf()]).await;
+    let mut h = Harness::start_with_agent(environment_agent).await;
     h.state.environments.set_proxy_port(38898);
     let mut evidence = Evidence::new(
         "script_workflows_environment",
@@ -2377,7 +2342,7 @@ async fn workflow_script_builds_probes_and_releases_its_own_environment() {
         json!({
             "task": &terminal,
             "workflow": &workflow,
-            "scriptAudit": coding_agent_script_audit(&h, &workflow_id).await
+            "scriptAudit": script_audit(&h, &workflow_id).await
         }),
     );
     assert_eq!(terminal["state"], "completed", "{terminal}");
@@ -2394,7 +2359,7 @@ async fn workflow_script_builds_probes_and_releases_its_own_environment() {
     );
     assert!(
         !repo.join("prototype.txt").exists(),
-        "the coding agent must not work in the parent checkout"
+        "the agent must not work in the parent checkout"
     );
     let record = h
         .state
@@ -2423,7 +2388,7 @@ async fn workflow_script_builds_probes_and_releases_its_own_environment() {
         calls,
         [
             "environment.create",
-            "coding_agent.run",
+            "agent.run",
             "environment.probe",
             "environment.release"
         ]

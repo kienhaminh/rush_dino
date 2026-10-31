@@ -17,7 +17,7 @@ async fn external_events_preserve_parentage_and_partial_outcomes() {
         store,
         "external",
         ModelIdentity::default(),
-        SpanStart::new(SpanKind::CodingAgentRun, "claude-code"),
+        SpanStart::new(SpanKind::AgentRun, "claude-code"),
     );
     let sink = CodingAgentTrace::new(root.clone(), "claude-code");
     let child = CodingAgentEvent {
@@ -130,7 +130,7 @@ async fn tracking_capacity_does_not_discard_admitted_tool_results() {
         store,
         "capacity",
         ModelIdentity::default(),
-        SpanStart::new(SpanKind::CodingAgentRun, "pi"),
+        SpanStart::new(SpanKind::AgentRun, "pi"),
     );
     let sink = CodingAgentTrace::new(root.clone(), "pi");
     for index in 0..MAX_CALLS {
@@ -156,7 +156,7 @@ async fn tracking_capacity_does_not_discard_admitted_tool_results() {
     root.finish_ok(None);
     tokio::time::timeout(std::time::Duration::from_secs(20), async {
         loop {
-            let closed: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM trace_spans WHERE trace_id = 'capacity' AND kind = 'coding_agent_run' AND status = 'ok'").fetch_one(pool.as_ref()).await.unwrap();
+            let closed: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM trace_spans WHERE trace_id = 'capacity' AND kind = 'agent_run' AND status = 'ok'").fetch_one(pool.as_ref()).await.unwrap();
             if closed == 1 { break; }
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }

@@ -86,7 +86,7 @@ One application of a Workflow to a Task. Its result informs which Workflow shoul
 A bounded unit of work planned by an agent for a particular Task phase, with its own dependencies and result.
 
 **Workflow script**:
-An executable Workflow step, run confined, that transforms inputs into results through scoped commands, optionally opening a Coding-agent session.
+An executable Workflow step, run confined, that transforms inputs into results through scoped commands, optionally handing one task to RushDino's own agent as an Agent run.
 
 **Node validator**:
 An executable check of a node's actual output against its acceptance criteria, producing a verdict and quoted evidence before dependents can see the output.
@@ -102,7 +102,7 @@ _Avoid_: Playbook, Gate
 A runnable candidate of a Task phase (worktree, services, local URL and optional data) that outlives its Workflow run so the operator can try it before handoff; container and database-branch backends are deferred (ADR 0039).
 
 **Coding-agent session**:
-A coding task carried out by an external Coding agent installed and signed in on the machine, with its own execution context and result, started by an agent or the operator with `rushdino session code` or by a Workflow script with `coding_agent.run`.
+A coding task carried out by an external Coding agent installed and signed in on the machine, with its own execution context and result, started by an agent or the operator with `rushdino session code`.
 
 **Coding agent**:
 An external coding CLI that runs Coding-agent sessions: Claude Code, Pi and OpenCode. Others detected on the machine, such as Codex, cannot run sessions.
@@ -112,6 +112,9 @@ The connected nodes planned for one execution. Existing execution records may st
 
 **Agent session**:
 An isolated conversation and tool execution context using a shared Agent definition. Project-scoped Main sessions persist; a delegated teammate's session keeps its own Project binding, trace and result.
+
+**Agent run**:
+An isolated Agent session a Workflow script starts with `agent.run`: RushDino's own agent working on one task with the basic tools, writing only inside one workspace or Environment, on the Workflow's model (ADR 0056).
 
 **Run**:
 One tracked/traced execution: an agent request, delegation or Workflow run. This is the meaning used by runtime runs, `/api/runs` and Project Activity.

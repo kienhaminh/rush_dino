@@ -21,8 +21,9 @@ const TASK_STATE_ENV: &str = "RUSHDINO_TASK_STATE_DIR";
 const RESERVED_FLAGS: [&str; 4] = ["args-file", "request-id", "task-id", "json"];
 
 /// True when the arguments name a documented command, or a scope no other command owns.
-/// `rushdino project` is shared: its catalog actions (`list`, `get`, `folder ...`) run here,
-/// and the rest go to the `project` command.
+/// `rushdino project` and `rushdino agent` are shared: their catalog actions (`project list`,
+/// `project get`, `project folder ...`, `agent run`) run here, and the rest go to the CLI's own
+/// `project` and `agent` commands.
 pub fn handles(args: &[String]) -> bool {
     let Some(word) = args.get(1) else {
         return false;
@@ -49,7 +50,7 @@ pub fn handles(args: &[String]) -> bool {
 }
 
 /// Scopes that also name a domain command of the CLI.
-const SHARED_SCOPES: [&str; 1] = ["project"];
+const SHARED_SCOPES: [&str; 2] = ["project", "agent"];
 
 pub async fn run(args: Vec<String>) -> i32 {
     let catalog = Catalog::compiled();

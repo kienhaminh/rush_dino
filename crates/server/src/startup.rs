@@ -110,7 +110,6 @@ impl ServerServices {
                 config.data_dir.clone(),
             ),
         ) as rushdino_agent::SharedSystemBroker;
-        commands.set_workflow_broker(system_broker.clone())?;
         orchestration.set_commands(commands.clone());
         let runtime_state = Arc::new(RuntimeState::new(
             config.clone(),
@@ -124,6 +123,9 @@ impl ServerServices {
             chat_broadcast.sender(),
             orchestration.clone(),
         ));
+        commands.set_workflow_agents(Arc::new(crate::orchestration::RuntimeWorkflowAgents::new(
+            Arc::downgrade(&runtime_state),
+        )));
 
         let pending_oauth = state::PendingOAuthStore::new();
         let mcp_manager = McpManager::new();
