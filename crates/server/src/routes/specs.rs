@@ -5,16 +5,14 @@ use axum::{
     Json,
 };
 use rushdino_agent::{
-    caller::{Caller, CALLER_HEADER},
+    caller::{self, OPERATOR},
     specs::{Decision, SpecStore},
 };
-use rushdino_common::{AppError, Result};
+use rushdino_common::Result;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::state::AppState;
-
-const OPERATOR: &str = "operator";
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -30,22 +28,12 @@ pub struct DraftRequest {
     pub content: String,
 }
 
-/// Who writes a draft: the agent named by the caller header, or the operator. An agent working
-/// in a Project cannot write another Project's Specs.
+/// Who writes a draft: the calling agent, or the operator. An agent working in a Project cannot
+/// write another Project's Specs.
 fn author(headers: &HeaderMap, project: &str) -> Result<String> {
-    let caller = headers
-        .get(CALLER_HEADER)
-        .and_then(|value| value.to_str().ok())
-        .and_then(Caller::decode);
-    match caller {
-        Some(caller) if caller.project.as_deref().is_some_and(|own| own != project) => {
-            Err(AppError::Validation(format!(
-                "this agent works in another Project; it cannot change Project {project}'s Specs"
-            )))
-        }
-        Some(caller) => Ok(format!("agent:{}", caller.actor)),
-        None => Ok(OPERATOR.to_owned()),
-    }
+    let caller = super::caller(headers);
+    caller::bind_project(caller.as_ref(), Some(project))?;
+    Ok(caller::author(caller.as_ref()))
 }
 
 async fn store(state: &AppState, project: &str) -> Result<SpecStore> {
@@ -74,22 +62,21 @@ pub async fn get(
 pub async fn decide(
     Path((id, slug, revision)): Path<(String, String, String)>,
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(request): Json<DecisionRequest>,
 ) -> Result<Json<Value>> {
+    caller::operator_only(super::caller(&headers).as_ref(), "deciding a Spec revision")?;
     let decision = Decision::parse(&request.decision)?;
-    let note = request
-        .note
-        .as_deref()
-        .map(str::trim)
-        .filter(|n| !n.is_empty());
-    if decision != Decision::Approve && note.is_none() {
-        return Err(AppError::Validation(
-            "a note is required to request changes or reject".to_owned(),
-        ));
-    }
     let revision = store(&state, &id)
         .await?
-        .decide(&id, &slug, &revision, decision, note, OPERATOR)
+        .decide(
+            &id,
+            &slug,
+            &revision,
+            decision,
+            request.note.as_deref(),
+            OPERATOR,
+        )
         .await?;
     Ok(Json(json!({ "revision": revision })))
 }
@@ -97,7 +84,9 @@ pub async fn decide(
 pub async fn retire(
     Path((id, slug)): Path<(String, String)>,
     State(state): State<AppState>,
+    headers: HeaderMap,
 ) -> Result<Json<Value>> {
+    caller::operator_only(super::caller(&headers).as_ref(), "retiring a Spec")?;
     Ok(Json(json!(
         store(&state, &id)
             .await?
@@ -109,7 +98,9 @@ pub async fn retire(
 pub async fn reinstate(
     Path((id, slug)): Path<(String, String)>,
     State(state): State<AppState>,
+    headers: HeaderMap,
 ) -> Result<Json<Value>> {
+    caller::operator_only(super::caller(&headers).as_ref(), "reinstating a Spec")?;
     Ok(Json(json!(
         store(&state, &id).await?.reinstate(&id, &slug).await?
     )))

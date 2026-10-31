@@ -73,6 +73,7 @@ mod runtime_context;
 pub mod safety;
 pub mod seatbelt;
 pub mod session_hook;
+pub mod sessions;
 pub mod skill_manager;
 pub mod specs;
 pub mod studios;

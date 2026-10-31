@@ -476,6 +476,12 @@ impl SpecStore {
         note: Option<&str>,
         operator: &str,
     ) -> Result<Revision> {
+        let note = note.map(str::trim).filter(|note| !note.is_empty());
+        if decision != Decision::Approve && note.is_none() {
+            return Err(AppError::Validation(
+                "a note is required to request changes or reject".to_owned(),
+            ));
+        }
         let (spec_id, _) = self.require_live(project, slug).await?;
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let row = sqlx::query(

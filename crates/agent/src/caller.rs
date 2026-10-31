@@ -1,7 +1,9 @@
 //! Who runs a `rushdino` CLI command from an agent's `bash`: the shell carries the agent's run
 //! context in `RUSHDINO_CALLER`, the CLI forwards it as a header, and the server runs the
-//! command's tool as that agent (ADR 0045). It attributes work; it grants nothing the signed
-//! CLI could not already do.
+//! command as that agent (ADR 0045). It attributes work and narrows it (to the agent's Project,
+//! no Workflow control when delegated, no operator decisions); it grants nothing the signed CLI
+//! could not already do.
+use rushdino_common::{AppError, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -77,6 +79,16 @@ impl Caller {
         project_scope::of_conversation(self.project.clone())
     }
 
+    /// An agent working for another agent's run.
+    pub fn delegated(&self) -> bool {
+        self.depth > 0
+    }
+
+    /// Main handing work on from its own shell relays it: the run the relayed work inherits.
+    pub fn main_relay(&self) -> Option<Option<String>> {
+        (self.actor == "main").then(|| self.root_run.clone().or_else(|| self.run.clone()))
+    }
+
     pub fn context(&self) -> ToolExecutionContext {
         ToolExecutionContext {
             actor_id: self.actor.clone(),
@@ -97,6 +109,59 @@ impl Caller {
             ws_event_tx: None,
         }
     }
+}
+
+/// Who a change is recorded as made by: the calling agent, or the operator.
+pub fn author(caller: Option<&Caller>) -> String {
+    caller.map_or_else(
+        || OPERATOR.to_owned(),
+        |caller| format!("agent:{}", caller.actor),
+    )
+}
+
+/// The author name of an operator action.
+pub const OPERATOR: &str = "operator";
+
+/// Whether `caller` sees a record of `project` (`None` for a general one): an agent working in a
+/// Project sees only that Project's records and general ones; everyone else sees all.
+pub fn sees(caller: Option<&Caller>, project: Option<&str>) -> bool {
+    match (project, caller.and_then(|caller| caller.project.as_deref())) {
+        (Some(project), Some(own)) => project == own,
+        _ => true,
+    }
+}
+
+/// The Project a request works in: an agent working in a Project is bound to it and cannot name
+/// another; anyone else works in the Project it names.
+pub fn bind_project(caller: Option<&Caller>, requested: Option<&str>) -> Result<Option<String>> {
+    let own = caller.and_then(|caller| caller.project.as_deref());
+    match (own, requested) {
+        (Some(own), Some(requested)) if own != requested => Err(AppError::Validation(format!(
+            "this agent works in Project {own}; it cannot act on Project {requested}"
+        ))),
+        (Some(own), _) => Ok(Some(own.to_owned())),
+        (None, requested) => Ok(requested.map(str::to_owned)),
+    }
+}
+
+/// Refuses creating or controlling `what` (Tasks, Workflows) to a delegated agent (ADR 0006).
+pub fn may_control(caller: Option<&Caller>, what: &str) -> Result<()> {
+    if caller.is_some_and(Caller::delegated) {
+        return Err(AppError::Validation(format!(
+            "delegated agents cannot create or control {what}"
+        )));
+    }
+    Ok(())
+}
+
+/// Refuses an operator decision (approving Specs and Workflows) to any agent (ADR 0045).
+pub fn operator_only(caller: Option<&Caller>, what: &str) -> Result<()> {
+    if caller.is_some() {
+        return Err(AppError::Validation(format!(
+            "{what} is the operator's decision in the app; ask the user"
+        )));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -136,5 +201,64 @@ mod tests {
         assert_eq!(back.root_chat.unwrap().conversation_id, "desktop");
         assert!(Caller::decode(r#"{"actor":" "}"#).is_none());
         assert!(Caller::decode("not json").is_none());
+    }
+
+    fn agent(project: Option<&str>, depth: u8) -> Caller {
+        Caller {
+            actor: "bronto".into(),
+            project: project.map(str::to_owned),
+            depth,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn an_agent_in_a_project_sees_and_acts_only_there() {
+        let inside = agent(Some("p1"), 0);
+        let outside = agent(None, 0);
+        assert!(sees(Some(&inside), Some("p1")));
+        assert!(sees(Some(&inside), None));
+        assert!(!sees(Some(&inside), Some("p2")));
+        assert!(sees(Some(&outside), Some("p2")));
+        assert!(sees(None, Some("p2")));
+
+        assert_eq!(
+            bind_project(Some(&inside), None).unwrap().as_deref(),
+            Some("p1")
+        );
+        assert_eq!(
+            bind_project(Some(&inside), Some("p1")).unwrap().as_deref(),
+            Some("p1")
+        );
+        assert!(bind_project(Some(&inside), Some("p2")).is_err());
+        assert_eq!(
+            bind_project(Some(&outside), Some("p2")).unwrap().as_deref(),
+            Some("p2")
+        );
+        assert_eq!(bind_project(None, None).unwrap(), None);
+    }
+
+    #[test]
+    fn delegated_agents_cannot_control_work_and_no_agent_decides() {
+        assert!(may_control(None, "Tasks").is_ok());
+        assert!(may_control(Some(&agent(None, 0)), "Tasks").is_ok());
+        assert!(may_control(Some(&agent(None, 1)), "Tasks").is_err());
+        assert!(operator_only(None, "approving a Spec").is_ok());
+        assert!(operator_only(Some(&agent(None, 0)), "approving a Spec").is_err());
+        assert_eq!(author(None), OPERATOR);
+        assert_eq!(author(Some(&agent(None, 0))), "agent:bronto");
+    }
+
+    #[test]
+    fn only_main_relays_and_its_root_run_wins() {
+        let mut main = Caller {
+            actor: "main".into(),
+            run: Some("r".into()),
+            ..Default::default()
+        };
+        assert_eq!(main.main_relay(), Some(Some("r".into())));
+        main.root_run = Some("root".into());
+        assert_eq!(main.main_relay(), Some(Some("root".into())));
+        assert_eq!(agent(None, 0).main_relay(), None);
     }
 }

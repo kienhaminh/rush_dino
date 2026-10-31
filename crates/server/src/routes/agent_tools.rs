@@ -1,7 +1,6 @@
 //! `POST /api/agent-tools/:kind`: the tools behind `rushdino session|memory|knowledge search`
 //! and `agent message|inbox`, run as the agent named by the caller header.
 use axum::{extract::Path, extract::State, http::HeaderMap, Json};
-use rushdino_agent::caller::{Caller, CALLER_HEADER};
 use rushdino_common::Result;
 use serde::Deserialize;
 use serde_json::Value;
@@ -22,10 +21,7 @@ pub async fn run(
     headers: HeaderMap,
     Json(request): Json<AgentToolRequest>,
 ) -> Result<Json<Value>> {
-    let caller = headers
-        .get(CALLER_HEADER)
-        .and_then(|value| value.to_str().ok())
-        .and_then(Caller::decode);
+    let caller = super::caller(&headers);
     let output = state
         .engine()?
         .run_agent_tool(&kind, request.args, request.project_id, caller)

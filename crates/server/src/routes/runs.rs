@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::time::Duration;
 
 use axum::{
@@ -9,7 +8,7 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use rushdino_agent::{InputRequestResult, RunKind, RunListFilter, RunSnapshot, RunState};
-use rushdino_common::{models::LOCAL_CONVERSATION_OWNER_ID, AppError, Result};
+use rushdino_common::{models::LOCAL_CONVERSATION_OWNER_ID, Result};
 
 use crate::state::AppState;
 
@@ -53,13 +52,13 @@ pub async fn create_run(
     Json(payload): Json<CreateRunRequest>,
 ) -> Result<Json<RunSnapshot>> {
     let engine = state.engine()?;
-    let selected_skills = resolve_selected_skills(&engine, payload.skill_names)?;
+    let selected_skills = engine.select_run_skills(payload.skill_names)?;
     let session_id = payload
         .session_id
         .unwrap_or_else(|| format!("ui-run-{}", Uuid::new_v4()));
     let conversation_id = payload.conversation_id.as_deref().unwrap_or("desktop");
     let mut overrides = if payload.project_id.is_some() {
-        crate::ws::resolve_project_run_overrides(
+        crate::run_overrides::resolve_project_run_overrides(
             &state,
             payload.profile_id,
             payload.model,
@@ -67,7 +66,7 @@ pub async fn create_run(
         )
         .await?
     } else {
-        crate::ws::resolve_run_overrides(
+        crate::run_overrides::resolve_run_overrides(
             &state,
             payload.profile_id,
             payload.model,
@@ -76,15 +75,16 @@ pub async fn create_run(
         .await?
     };
     overrides.selected_skills = selected_skills;
-    if let Some(project) = &payload.project_id {
+    let project_id = match payload.project_id.as_deref() {
+        Some(project) => {
+            Some(crate::project_store::resolve_project(state.pool().as_ref(), project).await?)
+        }
+        None => None,
+    };
+    if let Some(project) = &project_id {
         // Main handing work to a Project from its own shell relays it: the task is Main's
         // words, not the operator's, and the Project run inherits Main's run.
-        let relayed_by = headers
-            .get(rushdino_agent::caller::CALLER_HEADER)
-            .and_then(|value| value.to_str().ok())
-            .and_then(rushdino_agent::caller::Caller::decode)
-            .filter(|caller| caller.actor == "main")
-            .map(|caller| caller.root_run.or(caller.run));
+        let relayed_by = super::caller(&headers).and_then(|caller| caller.main_relay());
         return Ok(Json(
             engine
                 .project_requests
@@ -108,45 +108,6 @@ pub async fn create_run(
         .submit_http_run_with_overrides(&session_id, conversation_id, &payload.message, overrides)
         .await?;
     Ok(Json(run))
-}
-
-fn resolve_selected_skills(
-    engine: &rushdino_agent::AgentEngine,
-    names: Vec<String>,
-) -> Result<Vec<rushdino_agent::skill_manager::LoadedSkill>> {
-    let mut seen = HashSet::new();
-    let names: Vec<_> = names
-        .into_iter()
-        .filter(|name| seen.insert(name.clone()))
-        .collect();
-    if names.len() > 8 {
-        return Err(AppError::Validation(
-            "At most 8 skills can be selected for a run".into(),
-        ));
-    }
-    let mut selected = Vec::with_capacity(names.len());
-    for name in names {
-        let skill = engine
-            .skill_manager()
-            .snapshot(&name)
-            .map_err(|error| match error {
-                AppError::Io(io_error) if io_error.kind() == std::io::ErrorKind::NotFound => {
-                    AppError::Validation(format!("Selected skill '{name}' was not found"))
-                }
-                AppError::Validation(message) if message.contains("is disabled") => {
-                    AppError::Validation(format!("Selected skill '{name}' is disabled"))
-                }
-                AppError::Validation(message) if message.contains("not installed") => {
-                    AppError::Validation(format!("Selected skill '{name}' was not found"))
-                }
-                AppError::Validation(message) => {
-                    AppError::Validation(format!("Selected skill '{name}' is invalid: {message}"))
-                }
-                other => other,
-            })?;
-        selected.push(skill);
-    }
-    Ok(selected)
 }
 
 pub async fn list_runs(

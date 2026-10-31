@@ -3,52 +3,16 @@ use axum::{
     http::StatusCode,
     Json,
 };
-use chrono::Utc;
-use rushdino_common::{
-    models::LOCAL_CONVERSATION_OWNER_ID, orchestration::WorkflowGraph, AppError, Result,
-};
-use serde::{Deserialize, Serialize};
+use rushdino_common::{models::LOCAL_CONVERSATION_OWNER_ID, Result};
+use serde::Deserialize;
 use serde_json::{json, Value};
-use sqlx::Row;
 
 use crate::{
-    project_store::{self, ensure_project, validate_project_folder, ProjectFolder},
+    project_store::{self, ensure_project, NewProject, ProjectChanges, ProjectFolder},
     state::AppState,
 };
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ProjectSummary {
-    pub id: String,
-    pub name: String,
-    pub description: String,
-    pub path: String,
-    /// Its dream raises nothing to the global scope.
-    pub isolated: bool,
-    pub workflow_count: i64,
-    pub pm_agent_id: Option<String>,
-    pub pm_session_id: Option<String>,
-    pub pm_state: Option<String>,
-    pub created_at: String,
-    pub updated_at: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CreateProjectRequest {
-    pub name: String,
-    pub description: Option<String>,
-    pub path: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UpdateProjectRequest {
-    pub name: Option<String>,
-    pub description: Option<String>,
-    pub path: Option<String>,
-    pub isolated: Option<bool>,
-}
+pub use crate::project_store::ProjectSummary;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -64,111 +28,17 @@ pub struct AddFolderRequest {
 }
 
 pub async fn list_projects(State(state): State<AppState>) -> Result<Json<Value>> {
-    let pool = state.pool();
-    let rows = sqlx::query(
-        "SELECT p.id, p.name, p.description, p.path, p.isolated, p.created_at, p.updated_at,
-                COUNT(pw.work_id) as workflow_count, m.agent_id AS pm_agent_id, m.session_id AS pm_session_id, m.state AS pm_state
-         FROM projects p
-         LEFT JOIN project_workflows pw ON pw.project_id = p.id
-         LEFT JOIN project_pm m ON m.project_id = p.id
-         GROUP BY p.id
-         ORDER BY p.updated_at DESC, p.created_at DESC",
-    )
-    .fetch_all(pool.as_ref())
-    .await?;
-
-    let items: Vec<ProjectSummary> = rows
-        .into_iter()
-        .map(|r| ProjectSummary {
-            id: r.get("id"),
-            name: r.get("name"),
-            description: r.get("description"),
-            path: r.get("path"),
-            isolated: r.get("isolated"),
-            workflow_count: r.get("workflow_count"),
-            pm_agent_id: r.get("pm_agent_id"),
-            pm_session_id: r.get("pm_session_id"),
-            pm_state: r.get("pm_state"),
-            created_at: r.get("created_at"),
-            updated_at: r.get("updated_at"),
-        })
-        .collect();
-
+    let items = project_store::list_projects(state.pool().as_ref()).await?;
     Ok(Json(json!({ "items": items })))
 }
 
 pub async fn create_project(
     State(state): State<AppState>,
-    Json(payload): Json<CreateProjectRequest>,
+    Json(payload): Json<NewProject>,
 ) -> Result<(StatusCode, Json<ProjectSummary>)> {
-    let name = payload.name.trim().to_string();
-    if name.is_empty() {
-        return Err(AppError::Validation("project name cannot be empty".into()));
-    }
-    let description = payload.description.unwrap_or_default().trim().to_string();
-    let path = payload.path.unwrap_or_default().trim().to_string();
-    if !path.is_empty() {
-        validate_project_folder(&path).await?;
-    }
-    let id = format!(
-        "proj_{}",
-        &uuid::Uuid::new_v4().to_string().replace('-', "")[..16]
-    );
-    let now = Utc::now().to_rfc3339();
-    let pool = state.pool();
-
-    sqlx::query(
-        "INSERT INTO projects (id, name, description, path, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)",
-    )
-    .bind(&id)
-    .bind(&name)
-    .bind(&description)
-    .bind(&path)
-    .bind(&now)
-    .bind(&now)
-    .execute(pool.as_ref())
-    .await?;
-
-    if !path.is_empty() {
-        let folder_id = format!(
-            "fld_{}",
-            &uuid::Uuid::new_v4().to_string().replace('-', "")[..16]
-        );
-        let folder_name = std::path::Path::new(&path)
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("workspace")
-            .to_string();
-        _ = sqlx::query(
-            "INSERT OR IGNORE INTO project_folders (id, project_id, path, name, created_at)
-             VALUES (?, ?, ?, ?, ?)",
-        )
-        .bind(&folder_id)
-        .bind(&id)
-        .bind(&path)
-        .bind(&folder_name)
-        .bind(&now)
-        .execute(pool.as_ref())
-        .await;
-    }
-
-    refresh_project_library(&state, &id).await;
-
-    let item = ProjectSummary {
-        id,
-        name,
-        description,
-        path,
-        isolated: false,
-        workflow_count: 0,
-        pm_agent_id: None,
-        pm_session_id: None,
-        pm_state: None,
-        created_at: now.clone(),
-        updated_at: now,
-    };
-
+    let item =
+        project_store::create_project(state.pool().as_ref(), &state.config().data_dir, payload)
+            .await?;
     Ok((StatusCode::CREATED, Json(item)))
 }
 
@@ -176,137 +46,16 @@ pub async fn get_project(
     Path(id): Path<String>,
     State(state): State<AppState>,
 ) -> Result<Json<Value>> {
-    let pool = state.pool();
-    let row = sqlx::query(
-        "SELECT p.id, p.name, p.description, p.path, p.isolated, p.created_at, p.updated_at,
-                COUNT(pw.work_id) as workflow_count
-         FROM projects p
-         LEFT JOIN project_workflows pw ON pw.project_id = p.id
-         WHERE p.id = ?
-         GROUP BY p.id",
-    )
-    .bind(&id)
-    .fetch_optional(pool.as_ref())
-    .await?
-    .ok_or_else(|| AppError::NotFound(format!("project {id} not found")))?;
-
-    let folders = project_store::list_folders(pool.as_ref(), &id).await?;
-
-    let pm = project_team(&state).pm(&id).await?;
-    let project = json!({
-        "id": row.get::<String, _>("id"),
-        "name": row.get::<String, _>("name"),
-        "description": row.get::<String, _>("description"),
-        "path": row.get::<String, _>("path"),
-        "isolated": row.get::<bool, _>("isolated"),
-        "workflowCount": row.get::<i64, _>("workflow_count"),
-        "pmAgentId": pm.as_ref().map(|p| &p.agent_id),
-        "pmSessionId": pm.as_ref().map(|p| &p.session_id),
-        "pmState": pm.as_ref().map(|p| &p.state),
-        "folders": folders,
-        "createdAt": row.get::<String, _>("created_at"),
-        "updatedAt": row.get::<String, _>("updated_at"),
-    });
-
-    let workflow_rows = sqlx::query(
-        "SELECT w.work_id, w.conversation_id, w.state, w.reason, w.work_version,
-                w.revision_id, w.created_at, w.updated_at, g.graph_json
-         FROM works w
-         JOIN workflow_revisions g ON g.revision_id = w.revision_id
-         JOIN project_workflows pw ON pw.work_id = w.work_id
-         WHERE pw.project_id = ?
-         ORDER BY pw.created_at DESC, w.work_id",
-    )
-    .bind(&id)
-    .fetch_all(pool.as_ref())
-    .await?;
-
-    let workflows: Vec<Value> = workflow_rows
-        .into_iter()
-        .filter_map(|r| {
-            let graph_json: String = r.get("graph_json");
-            let graph: WorkflowGraph = serde_json::from_str(&graph_json).ok()?;
-            Some(json!({
-                "workflowId": r.get::<String, _>("work_id"),
-                "objective": graph.objective,
-                "state": r.get::<String, _>("state"),
-                "reason": r.get::<String, _>("reason"),
-                "workflowVersion": r.get::<i64, _>("work_version"),
-                "revisionId": r.get::<String, _>("revision_id"),
-                "conversationId": r.get::<Option<String>, _>("conversation_id"),
-                "createdAt": r.get::<String, _>("created_at"),
-                "updatedAt": r.get::<String, _>("updated_at"),
-            }))
-        })
-        .collect();
-
     let engine = state.engine()?;
-    let conversations = engine
-        .list_project_conversations(LOCAL_CONVERSATION_OWNER_ID, &id)
-        .await?;
-    let activity = project_activity(pool.as_ref(), &id).await?;
-
-    Ok(Json(json!({
-        "project": project,
-        "workflows": workflows,
-        "conversations": conversations,
-        "activity": activity,
-    })))
-}
-
-/// Recent runs in the project's bound conversations, Workflow or not, with
-/// the command task a run carries and its execution counts.
-async fn project_activity(pool: &sqlx::SqlitePool, project_id: &str) -> Result<Vec<Value>> {
-    let rows = sqlx::query(
-        "SELECT r.id, COALESCE(rp.origin_conversation_id,r.conversation_id) AS conversation_id, r.kind, r.state, r.title, r.created_at, r.completed_at,
-                r.trace_id, t.id AS task_id,
-                (SELECT COUNT(*) FROM command_executions x WHERE x.task_id = t.id) AS total,
-                (SELECT COUNT(*) FROM command_executions x WHERE x.task_id = t.id
-                 AND x.state IN ('queued', 'running', 'cancel_requested')) AS running,
-                (SELECT COUNT(*) FROM command_executions x WHERE x.task_id = t.id
-                 AND x.state IN ('failed', 'expired')) AS failed,
-                (SELECT COUNT(*) FROM command_executions x WHERE x.task_id = t.id
-                 AND x.state = 'unknown') AS unknown,
-                (SELECT COUNT(*) FROM command_executions x WHERE x.task_id = t.id
-                 AND x.cleanup = 'unconfirmed') AS unconfirmed
-         FROM runtime_runs r
-         JOIN conversations c ON c.id = r.conversation_id
-         LEFT JOIN command_tasks t ON t.run_id = r.id
-         LEFT JOIN runtime_run_projects rp ON rp.run_id = r.id
-         WHERE COALESCE(rp.project_id,c.project_id) = ?
-         ORDER BY r.created_at DESC
-         LIMIT 50",
-    )
-    .bind(project_id)
-    .fetch_all(pool)
-    .await?;
-    Ok(rows
-        .into_iter()
-        .map(|r| {
-            let task_id = r.get::<Option<String>, _>("task_id");
-            let executions = task_id.as_ref().map(|_| {
-                json!({
-                    "total": r.get::<i64, _>("total"),
-                    "running": r.get::<i64, _>("running"),
-                    "failed": r.get::<i64, _>("failed"),
-                    "unknown": r.get::<i64, _>("unknown"),
-                    "cleanupUnconfirmed": r.get::<i64, _>("unconfirmed"),
-                })
-            });
-            json!({
-                "id": r.get::<String, _>("id"),
-                "conversationId": r.get::<String, _>("conversation_id"),
-                "kind": r.get::<String, _>("kind"),
-                "state": r.get::<String, _>("state"),
-                "title": r.get::<String, _>("title"),
-                "createdAt": r.get::<String, _>("created_at"),
-                "completedAt": r.get::<Option<String>, _>("completed_at"),
-                "traceId": r.get::<Option<String>, _>("trace_id"),
-                "taskId": task_id,
-                "executions": executions,
-            })
-        })
-        .collect())
+    Ok(Json(
+        project_store::project_detail(
+            state.pool().as_ref(),
+            &state.config().data_dir,
+            &engine,
+            &id,
+        )
+        .await?,
+    ))
 }
 
 pub async fn list_project_conversations(
@@ -321,117 +70,20 @@ pub async fn list_project_conversations(
     Ok(Json(json!({ "items": items })))
 }
 
-fn project_team(state: &AppState) -> rushdino_agent::project_team::ProjectTeam {
-    rushdino_agent::project_team::ProjectTeam::new(
-        state.pool(),
-        std::sync::Arc::new(rushdino_agent::AgentManager::new(
-            state.config().data_dir.join("agents"),
-        )),
-    )
-}
-
 pub async fn update_project(
     Path(id): Path<String>,
     State(state): State<AppState>,
-    Json(payload): Json<UpdateProjectRequest>,
+    Json(payload): Json<ProjectChanges>,
 ) -> Result<Json<ProjectSummary>> {
-    let pool = state.pool();
-    let project = sqlx::query(
-        "SELECT p.id, p.name, p.description, p.path, p.isolated, p.created_at, p.updated_at,
-                COUNT(pw.work_id) as workflow_count
-         FROM projects p
-         LEFT JOIN project_workflows pw ON pw.project_id = p.id
-         WHERE p.id = ?
-         GROUP BY p.id",
-    )
-    .bind(&id)
-    .fetch_optional(pool.as_ref())
-    .await?
-    .ok_or_else(|| AppError::NotFound(format!("project {id} not found")))?;
-
-    let mut name: String = project.get("name");
-    let mut description: String = project.get("description");
-    let mut path: String = project.get("path");
-    let isolated: bool = payload.isolated.unwrap_or_else(|| project.get("isolated"));
-    let workflow_count: i64 = project.get("workflow_count");
-    let created_at: String = project.get("created_at");
-
-    if let Some(n) = payload.name {
-        let trimmed = n.trim().to_string();
-        if trimmed.is_empty() {
-            return Err(AppError::Validation("project name cannot be empty".into()));
-        }
-        name = trimmed;
-    }
-    if let Some(d) = payload.description {
-        description = d.trim().to_string();
-    }
-    if let Some(p) = payload.path {
-        let next_path = p.trim().to_string();
-        if !next_path.is_empty() && next_path != path {
-            validate_project_folder(&next_path).await?;
-        }
-        path = next_path;
-    }
-    let now = Utc::now().to_rfc3339();
-
-    sqlx::query(
-        "UPDATE projects SET name = ?, description = ?, path = ?, isolated = ?, updated_at = ? \
-         WHERE id = ?",
-    )
-    .bind(&name)
-    .bind(&description)
-    .bind(&path)
-    .bind(isolated)
-    .bind(&now)
-    .bind(&id)
-    .execute(pool.as_ref())
-    .await?;
-
-    if !path.is_empty() {
-        let folder_id = format!(
-            "fld_{}",
-            &uuid::Uuid::new_v4().to_string().replace('-', "")[..16]
-        );
-        let folder_name = std::path::Path::new(&path)
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("workspace")
-            .to_string();
-        _ = sqlx::query(
-            "INSERT OR IGNORE INTO project_folders (id, project_id, path, name, created_at)
-             VALUES (?, ?, ?, ?, ?)",
+    Ok(Json(
+        project_store::update_project(
+            state.pool().as_ref(),
+            &state.config().data_dir,
+            &id,
+            payload,
         )
-        .bind(&folder_id)
-        .bind(&id)
-        .bind(&path)
-        .bind(&folder_name)
-        .bind(&now)
-        .execute(pool.as_ref())
-        .await;
-    }
-
-    refresh_project_library(&state, &id).await;
-
-    let pm = project_team(&state).pm(&id).await?;
-    Ok(Json(ProjectSummary {
-        id,
-        name,
-        description,
-        path,
-        isolated,
-        workflow_count,
-        pm_agent_id: pm.as_ref().map(|p| p.agent_id.clone()),
-        pm_session_id: pm.as_ref().map(|p| p.session_id.clone()),
-        pm_state: pm.map(|p| p.state),
-        created_at,
-        updated_at: now,
-    }))
-}
-
-async fn refresh_project_library(state: &AppState, project_id: &str) {
-    project_store::refresh_library(state.pool().as_ref(), &state.config().data_dir, project_id)
-        .await;
+        .await?,
+    ))
 }
 
 pub async fn delete_project(
@@ -486,41 +138,7 @@ pub async fn list_project_workflows(
     Path(id): Path<String>,
     State(state): State<AppState>,
 ) -> Result<Json<Value>> {
-    let pool = state.pool();
-    ensure_project(pool.as_ref(), &id).await?;
-
-    let rows = sqlx::query(
-        "SELECT w.work_id, w.conversation_id, w.state, w.reason, w.work_version,
-                w.revision_id, w.created_at, w.updated_at, g.graph_json
-         FROM works w
-         JOIN workflow_revisions g ON g.revision_id = w.revision_id
-         JOIN project_workflows pw ON pw.work_id = w.work_id
-         WHERE pw.project_id = ?
-         ORDER BY pw.created_at DESC, w.work_id",
-    )
-    .bind(&id)
-    .fetch_all(pool.as_ref())
-    .await?;
-
-    let items: Vec<Value> = rows
-        .into_iter()
-        .filter_map(|r| {
-            let graph_json: String = r.get("graph_json");
-            let graph: WorkflowGraph = serde_json::from_str(&graph_json).ok()?;
-            Some(json!({
-                "workflowId": r.get::<String, _>("work_id"),
-                "objective": graph.objective,
-                "state": r.get::<String, _>("state"),
-                "reason": r.get::<String, _>("reason"),
-                "workflowVersion": r.get::<i64, _>("work_version"),
-                "revisionId": r.get::<String, _>("revision_id"),
-                "conversationId": r.get::<Option<String>, _>("conversation_id"),
-                "createdAt": r.get::<String, _>("created_at"),
-                "updatedAt": r.get::<String, _>("updated_at"),
-            }))
-        })
-        .collect();
-
+    let items = project_store::list_project_workflows(state.pool().as_ref(), &id).await?;
     Ok(Json(json!({ "items": items })))
 }
 
@@ -529,31 +147,7 @@ pub async fn link_project_workflow(
     State(state): State<AppState>,
     Json(payload): Json<LinkWorkflowRequest>,
 ) -> Result<Json<Value>> {
-    let pool = state.pool();
-    ensure_project(pool.as_ref(), &id).await?;
-
-    let workflow_exists: bool =
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM works WHERE work_id = ?)")
-            .bind(&payload.workflow_id)
-            .fetch_one(pool.as_ref())
-            .await?;
-    if !workflow_exists {
-        return Err(AppError::NotFound(format!(
-            "Workflow {} not found",
-            payload.workflow_id
-        )));
-    }
-
-    let now = Utc::now().to_rfc3339();
-    sqlx::query(
-        "INSERT OR IGNORE INTO project_workflows (project_id, work_id, created_at) VALUES (?, ?, ?)",
-    )
-    .bind(&id)
-    .bind(&payload.workflow_id)
-    .bind(&now)
-    .execute(pool.as_ref())
-    .await?;
-
+    project_store::link_workflow(state.pool().as_ref(), &id, &payload.workflow_id).await?;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -561,12 +155,6 @@ pub async fn unlink_project_workflow(
     Path((id, workflow_id)): Path<(String, String)>,
     State(state): State<AppState>,
 ) -> Result<Json<Value>> {
-    let pool = state.pool();
-    sqlx::query("DELETE FROM project_workflows WHERE project_id = ? AND work_id = ?")
-        .bind(&id)
-        .bind(&workflow_id)
-        .execute(pool.as_ref())
-        .await?;
-
+    project_store::unlink_workflow(state.pool().as_ref(), &id, &workflow_id).await?;
     Ok(Json(json!({ "ok": true })))
 }

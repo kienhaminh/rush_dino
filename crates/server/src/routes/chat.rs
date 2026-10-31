@@ -73,7 +73,7 @@ pub async fn chat(
         );
     }
 
-    let overrides = crate::ws::resolve_run_overrides(
+    let overrides = crate::run_overrides::resolve_run_overrides(
         &state,
         request.profile_id,
         request.model,

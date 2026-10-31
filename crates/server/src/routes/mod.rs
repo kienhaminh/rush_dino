@@ -52,3 +52,12 @@ pub mod traces;
 pub mod trial_results;
 pub mod trials;
 pub mod version;
+
+/// The agent a `rushdino` CLI call comes from, read from its caller header (ADR 0045); none for
+/// the operator or a malformed header.
+pub(crate) fn caller(headers: &axum::http::HeaderMap) -> Option<rushdino_agent::caller::Caller> {
+    headers
+        .get(rushdino_agent::caller::CALLER_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(rushdino_agent::caller::Caller::decode)
+}

@@ -382,9 +382,9 @@ pub async fn send_message(
     }
     let engine = state.engine()?;
     let overrides = if session.project_id.is_some() {
-        crate::ws::resolve_project_run_overrides(&state, None, None, None).await?
+        crate::run_overrides::resolve_project_run_overrides(&state, None, None, None).await?
     } else {
-        crate::ws::resolve_run_overrides(&state, None, None, None).await?
+        crate::run_overrides::resolve_run_overrides(&state, None, None, None).await?
     };
     Ok(Json(
         engine
