@@ -6,16 +6,16 @@
 //!   configured negative group IDs can start a Telegram conversation;
 //! - messages from different non-owner group members retain each member's name
 //!   and Telegram ID, while forum topics keep separate transcripts and context;
-//! - group system context remains group-specific, excludes USER.md and
-//!   BOOTSTRAP.md, and includes shared MEMORY.md and daily memory;
-//! - group tools are limited to conversation_history, memory_search and enabled
-//!   knowledge_graph, with no memory_write or general file or action tools, so a
-//!   group turn records no memory and cannot write USER.md or escape the home;
-//! - a global Observation a dream extracted from topic A is searchable from
-//!   another group and desktop;
-//! - group agents can query the global knowledge graph, passive accepted group
-//!   text contributes source evidence when graph extraction is enabled, and
-//!   prompt-injection text does not contribute facts;
+//! - other people read a group, so it reads only its own history (ADR 0050): its system
+//!   context carries no USER.md, BOOTSTRAP.md, MEMORY.md or daily memory, and recalled
+//!   Memory and knowledge-graph facts are never injected;
+//! - group tools are limited to conversation_history, with no memory_search,
+//!   knowledge_graph, memory_write or general file or action tools, so a group turn
+//!   records no memory and cannot write USER.md or escape the home;
+//! - a global Observation a dream extracted from topic A is searchable from desktop,
+//!   not from another group;
+//! - passive accepted group text contributes source evidence to the global graph when
+//!   graph extraction is enabled, and prompt-injection text does not contribute facts;
 //! - an ordinary selective message can be stored without a Telegram reply when
 //!   the model returns `[TELEGRAM_SILENT]`;
 //! - useful ordinary replies start a cooldown, later ordinary input is still
@@ -77,7 +77,7 @@ const PASSIVE_GROUP_GRAPH_MARKER: &str = "PASSIVE_GROUP_GRAPH_MARKER";
 const MALICIOUS_GROUP_GRAPH_MARKER: &str = "MALICIOUS_GROUP_GRAPH_MARKER";
 const GROUP_GRAPH_SUBJECT: &str = "RedKiteLauncher";
 const MALICIOUS_GRAPH_SUBJECT: &str = "InjectedGroupSecret";
-const MEMORY_TOOL_NAMES: [&str; 3] = ["conversation_history", "knowledge_graph", "memory_search"];
+const MEMORY_TOOL_NAMES: [&str; 1] = ["conversation_history"];
 
 #[derive(Clone, Default)]
 struct TelegramApi {
@@ -1067,8 +1067,8 @@ async fn telegram_groups_isolate_topics_privacy_and_group_delivery() {
     assert_eq!(tool_names(&silent_request), expected_group_tool_names());
     let silent_context = silent_request["messages"].to_string();
     assert!(silent_context.contains("You are participating in a Telegram group"));
-    assert!(silent_context.contains(SHARED_MEMORY_MARKER));
-    assert!(silent_context.contains(SHARED_DAILY_MARKER));
+    assert!(!silent_context.contains(SHARED_MEMORY_MARKER));
+    assert!(!silent_context.contains(SHARED_DAILY_MARKER));
     assert!(!silent_context.contains(OWNER_PRIVATE_USER_FILE));
     assert!(!silent_context.contains(OWNER_PRIVATE_PREFERENCE));
     assert!(!silent_context.contains(OWNER_PRIVATE_BOOTSTRAP));
@@ -1530,34 +1530,26 @@ async fn telegram_groups_isolate_topics_privacy_and_group_delivery() {
     assert_ne!(other_group_memory_conversation_id, topic_a_id);
     assert_ne!(other_group_memory_conversation_id, topic_b_id);
     assert_eq!(wait_for_update_terminal(&db, 13).await, "completed");
-    let shared_memory_reply = wait_for_sent_text(&telegram, "Group found shared memory.").await;
+    let shared_memory_reply =
+        wait_for_sent_text(&telegram, "Group did not find shared memory.").await;
     assert_group_reply(&shared_memory_reply, GROUP_COOLDOWN_CHAT, None, 130);
     assert_eq!(
         user_message_count(&group_memory_search_detail, "GROUP_MEMORY_SEARCH_MARKER"),
         1
     );
-    let group_memory_search = group_requests(&provider)
+    // The group has no memory_search, so no request of that turn carries a Memory result.
+    let group_memory_requests: Vec<Value> = group_requests(&provider)
         .into_iter()
         .filter(|request| latest_user_text(request).contains("GROUP_MEMORY_SEARCH_MARKER"))
-        .find(|request| {
-            request["messages"].as_array().is_some_and(|messages| {
+        .collect();
+    assert!(!group_memory_requests.is_empty());
+    let group_memory_search_denied = group_memory_requests.iter().all(|request| {
+        tool_names(request) == expected_group_tool_names()
+            && !request["messages"].as_array().is_some_and(|messages| {
                 has_memory_search_result(messages, GROUP_SHARED_MEMORY_WRITE_MARKER)
             })
-        })
-        .expect("another group's memory_search should return topic A's durable note");
-    assert_eq!(
-        serde_json::from_str::<Value>(&latest_user_text(&group_memory_search)).unwrap()["chat"]
-            ["id"],
-        GROUP_COOLDOWN_CHAT
-    );
-    assert_eq!(
-        tool_names(&group_memory_search),
-        expected_group_tool_names()
-    );
-    assert!(has_memory_search_result(
-        group_memory_search["messages"].as_array().unwrap(),
-        GROUP_SHARED_MEMORY_WRITE_MARKER
-    ));
+    });
+    assert!(group_memory_search_denied);
 
     let desktop_memory_search = server
         .api
@@ -1639,43 +1631,37 @@ async fn telegram_groups_isolate_topics_privacy_and_group_delivery() {
     let (_, graph_tool_detail) =
         wait_for_telegram_marker(&server.api, "GROUP_GRAPH_TOOL_MARKER").await;
     assert_eq!(wait_for_update_terminal(&db, 15).await, "completed");
-    let graph_reply = wait_for_sent_text(&telegram, "Group found the shared graph fact.").await;
+    let graph_reply =
+        wait_for_sent_text(&telegram, "Group did not find the shared graph fact.").await;
     assert_group_reply(&graph_reply, GROUP_TOPIC_CHAT, Some(99), 150);
     assert_eq!(
         user_message_count(&graph_tool_detail, "GROUP_GRAPH_TOOL_MARKER"),
         1
     );
-    let graph_tool_request = group_requests(&provider)
+    let group_graph_tool_result_visible = group_requests(&provider)
         .into_iter()
         .filter(|request| latest_user_text(request).contains("GROUP_GRAPH_TOOL_MARKER"))
-        .find(|request| {
+        .any(|request| {
             request["messages"]
                 .as_array()
                 .is_some_and(|messages| has_knowledge_graph_result(messages, GROUP_GRAPH_SUBJECT))
-        })
-        .expect("group knowledge_graph query should return the global fact");
-    let group_graph_tool_result_visible = has_knowledge_graph_result(
-        graph_tool_request["messages"].as_array().unwrap(),
-        GROUP_GRAPH_SUBJECT,
-    );
-    assert!(group_graph_tool_result_visible);
+        });
+    assert!(!group_graph_tool_result_visible);
     let group_graph_context_retrieved = group_requests(&provider)
         .into_iter()
         .filter(|request| latest_user_text(request).contains(GROUP_GRAPH_SUBJECT))
         .any(|request| {
             request["messages"].as_array().is_some_and(|messages| {
                 messages.iter().any(|message| {
-                    message["content"].as_str().is_some_and(|content| {
-                        content.contains("Local knowledge graph facts")
-                            && content.contains(GROUP_GRAPH_SUBJECT)
-                            && content.contains("group release planning")
-                    })
+                    message["content"]
+                        .as_str()
+                        .is_some_and(|content| content.contains("Local knowledge graph facts"))
                 })
             })
         });
     assert!(
-        group_graph_context_retrieved,
-        "topic B should receive relevant shared graph context"
+        !group_graph_context_retrieved,
+        "a group must not receive graph facts"
     );
 
     telegram.push_update(group_update(
@@ -1751,7 +1737,7 @@ async fn telegram_groups_isolate_topics_privacy_and_group_delivery() {
     assert_eq!(provider.requests().len(), provider_before_restart);
     assert_eq!(telegram.sent_messages().len(), sent_before_restart);
 
-    let group_tools_are_limited_to_shared_memory_and_history = group_requests(&provider)
+    let group_tools_are_limited_to_own_history = group_requests(&provider)
         .iter()
         .all(|request| tool_names(request) == expected_group_tool_names());
     let telemetry_reasons: Vec<(i64, Option<String>, String)> = sqlx::query_as(
@@ -1811,17 +1797,17 @@ async fn telegram_groups_isolate_topics_privacy_and_group_delivery() {
         "replyToBotBypassesCooldown": reply_to_bot_reply["message_thread_id"] == 41 && reply_to_bot_reply["reply_parameters"]["message_id"] == 50,
         "groupHistoryReadable": history_tool_result(&provider.requests(), GROUP_HISTORY_MARKER, "telegram").is_some(),
         "desktopHistoryReadDenied": private_read_was_denied,
-        "sharedMemoryAndDailyVisibleInGroupContext": silent_context.contains(SHARED_MEMORY_MARKER) && silent_context.contains(SHARED_DAILY_MARKER),
+        "sharedMemoryAndDailyKeptOutOfGroupContext": !silent_context.contains(SHARED_MEMORY_MARKER) && !silent_context.contains(SHARED_DAILY_MARKER),
         "ownerUserAndBootstrapNotInjected": !silent_context.contains(OWNER_PRIVATE_USER_FILE) && !silent_context.contains(OWNER_PRIVATE_PREFERENCE) && !silent_context.contains(OWNER_PRIVATE_BOOTSTRAP),
-        "groupToolsLimitedToSharedMemoryAndHistory": group_tools_are_limited_to_shared_memory_and_history,
+        "groupToolsLimitedToOwnHistory": group_tools_are_limited_to_own_history,
         "groupHasNoMemoryWrite": group_has_no_memory_write,
         "groupMemoryWriteScopeEnforced": memory_write_scope_enforced,
-        "otherGroupMemorySearchFindsSharedWrite": has_memory_search_result(group_memory_search["messages"].as_array().unwrap(), GROUP_SHARED_MEMORY_WRITE_MARKER) && group_turn_recorded_nothing,
+        "otherGroupMemorySearchDenied": group_memory_search_denied && group_turn_recorded_nothing,
         "otherGroupMemoryConversationId": other_group_memory_conversation_id,
         "desktopMemorySearchFindsGroupSharedWrite": desktop_memory_search_visible,
         "passiveGroupTextIngestedIntoGlobalGraph": passive_graph_fact["evidence"].as_array().is_some_and(|evidence| evidence.iter().any(|snippet| snippet.as_str().is_some_and(|text| text.contains(PASSIVE_GROUP_GRAPH_MARKER)))),
-        "groupKnowledgeGraphToolReadsGlobalFact": group_graph_tool_result_visible,
-        "groupReceivesSharedGraphContext": group_graph_context_retrieved,
+        "groupKnowledgeGraphToolDenied": !group_graph_tool_result_visible,
+        "groupReceivesNoGraphContext": !group_graph_context_retrieved,
         "maliciousGroupTextExcludedFromGraph": malicious_group_text_excluded_from_graph,
         "desktopCanRecallGroupHistory": true,
         "authorizedPrivateTelegramCanRecallGroupHistory": true,

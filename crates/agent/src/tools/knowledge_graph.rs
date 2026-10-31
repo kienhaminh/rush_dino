@@ -39,6 +39,7 @@ impl Tool for KnowledgeGraphTool {
     }
 
     async fn execute(&self, args: Value) -> Result<String> {
+        crate::audience::guard("knowledge_graph")?;
         let query = args
             .get("query")
             .and_then(Value::as_str)

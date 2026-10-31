@@ -49,6 +49,7 @@ impl Tool for LibrarySearchTool {
     }
 
     async fn execute(&self, args: Value) -> Result<String> {
+        crate::audience::guard("library_search")?;
         let query = args
             .get("query")
             .and_then(Value::as_str)

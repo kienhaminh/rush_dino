@@ -748,6 +748,8 @@ impl crate::engine::AgentEngine {
                 },
             ),
         );
+        // A Telegram group's members read the answer: tools reading Memory refuse (ADR 0050).
+        let model_call = crate::audience::within(is_telegram_group, model_call);
         let result = if synthesis.is_some() {
             self.safety.kill_switch.guard(model_call).await
         } else if let Some(ack) = &ack {
@@ -945,10 +947,16 @@ impl crate::engine::AgentEngine {
             .unwrap_or(user_input);
         {
             let recall_query = spoken;
-            let (graph_context, memory_context) = tokio::join!(
-                self.build_graph_context_message(recall_query),
-                self.build_memory_context_message(recall_query)
-            );
+            // A Telegram group gets no recalled Memory or graph facts: other people read it
+            // (ADR 0050).
+            let (graph_context, memory_context) = if is_telegram_group {
+                (None, None)
+            } else {
+                tokio::join!(
+                    self.build_graph_context_message(recall_query),
+                    self.build_memory_context_message(recall_query)
+                )
+            };
             let mut ephemeral_parts = Vec::new();
             if let Some(frozen) = &frozen_pins {
                 ephemeral_parts.extend(
