@@ -19,6 +19,8 @@ replace those sources of truth.
 | Server | HTTP/WebSocket adapters, provider resolution, Workflow dispatch, Telegram gateway, runnable environments |
 | Agent runtime | Turns, conversation completion, queues, cron, Epochs, kill switch, tools, Library, Specs, Trials, Dreaming |
 | Providers | LLM transports, model catalog/tiers and subscription quotas |
+| Auth | Provider subscription sign-in (OAuth) and token refresh |
+| Knowledge graph | Facts extracted from sources, with their evidence |
 | Security | Authentication, policy, path confinement and task grants |
 | Supervisor | Confined process execution, journaling and recovery |
 | Common | Shared contracts, configuration, migrations, Jev and bundled assets |

@@ -116,7 +116,7 @@ Edit the mascot drawing in `scripts/mascot-avatar.py` and run `python3 scripts/m
 | Section title | SF Pro | Inter | 15 / semibold, `text` (a page section); 13 / semibold, `textMuted` (a label inside a dense panel). Sentence case; a count follows in `textSubtle` digits, never after a middle dot. A group of failures takes `danger` |
 | Secondary | SF Pro | Inter | 13 / regular |
 | Micro, meta | SF Mono | JetBrains Mono | 11 / regular |
-| Eyebrow | SF Mono | JetBrains Mono | 11 / semibold, uppercase, +0.08–0.12em. Gates and alerts only: "TOOL REQUEST", "COMMAND REQUEST", "SCOPE REQUEST", "INPUT REQUESTED", "MASTER SWITCH OFF", "ERROR", "ROOT CAUSE" |
+| Eyebrow | SF Mono | JetBrains Mono | 11 / semibold, uppercase, +0.08–0.12em. Gates and alerts only, such as "INPUT REQUESTED", "MASTER SWITCH OFF", "ERROR" |
 
 Mono is for machine-authored text: ids, timestamps, token counts, paths, commands and terminal output. Headings and prose use proportional type.
 
@@ -148,7 +148,7 @@ Controls are flat: 1 pt hairlines, soft shadows only on floating layers, no lips
 - **Meter:** a 4 pt capsule track filled with the tone's mark colour.
 - **Loading:** the menu-bar head is the progress bar: an `accent` silhouette at 16% that inks in from the leading edge. A full-pane load shows it after a 300 ms grace. Inline and in-button spinners stay native.
 - **Badge:** pill with a status-colour label on `accentSurface`, `attentionSurface` or `dangerSurface`. Success badges are outlined.
-- **Approval gate card:** `attentionSurface` fill with an `attention` border at about 40%; a mono "TOOL REQUEST" eyebrow in `attention`; the exact command in mono; "Approve once" first, then "Deny".
+- **Approval gate card:** `attentionSurface` fill with an `attention` border at about 40%; names the agent and why it needs an OK; the exact command in mono; "Allow" first, then "Deny".
 - **Workflow step:** an 8–10 pt status dot (green done, indigo live with a ring, `borderStrong` pending), then the label.
 - **User message bubble:** `accentSurface` fill, `text` colour, `lg` radius, no border. Agent replies sit directly on `canvas`.
 - **Error banner or card:** `dangerSurface` fill; says what failed and what happens next.
@@ -162,8 +162,8 @@ Controls are flat: 1 pt hairlines, soft shadows only on floating layers, no lips
 
 ### 5.4 Appearance
 
-- The app follows the system appearance by default. **Settings → General → Appearance** overrides it with System, Light or Dark, stored as the `appearance` user default (`-appearance light` forces a mode for testing).
-- The landing page follows `prefers-color-scheme`.
+- The apps follow the system appearance by default. **Settings → General → Appearance** overrides it with System, Light or Dark.
+- The landing page follows `prefers-color-scheme` until the visitor picks light or dark.
 
 ## 6. Marketing surfaces
 
@@ -191,4 +191,4 @@ The product voice follows the agent's `SOUL.md`: helpful, not performative.
 | Error | "Provider returned 429. Retrying in 8s." | "Oops! Something went wrong." |
 | Empty state | "Nothing needs your decision." | "All clear, captain! Time for a coffee ☕" |
 | Success | "Workflow finished · 5 steps · 2m 14s" | "Woohoo! Mission accomplished!" |
-| Button labels | Verb first: "Approve once", "Open trace" | "OK", "Yes", "Submit" |
+| Button labels | Verb first: "Allow", "Open trace" | "OK", "Yes", "Submit" |

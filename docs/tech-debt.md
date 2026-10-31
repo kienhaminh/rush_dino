@@ -220,3 +220,5 @@ Decisions in `docs/adr/` that the code does not yet follow.
 - **Studio export/import and tool-scope widening are not built** (surfaces.md, ADR 0035).
 - **Spans are not pinned to open Issues, and no LLM labels quality failures** (runtime-and-safety.md, ADR 0003).
 - **Document versions: ADR 0022 says managed Git, ADR 0011 (proposed) and ADR 0035 say DB-backed.** Decide before building Library merges and splits.
+- **The web app does not follow DESIGN.md type and token names.** It uses the system font at 13px instead of Inter/JetBrains Mono at 15px, and shadcn token names instead of the semantic tokens; `Theme.swift` says `raised`/`sunken` and `pink` where DESIGN.md says `surfaceRaised`/`surfaceSunken` and `rose` (DESIGN.md itself names both pink and rose).
+- **`rushdino configure --help` omits `vercel`** although the provider parser accepts it.
