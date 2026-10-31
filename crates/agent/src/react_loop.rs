@@ -183,9 +183,11 @@ async fn drive(
         config.max_context_tokens,
     );
 
+    // A compaction whose summary call failed is not retried this turn.
+    let mut compaction_stuck = false;
     for iteration in 0..config.max_iterations {
-        if needs_compaction(&messages, context_budget, &config.compaction) {
-            let compacted = crate::tracing::scope::within(
+        if !compaction_stuck && needs_compaction(&messages, context_budget, &config.compaction) {
+            let (compacted, failed) = crate::tracing::scope::within(
                 trace,
                 compact_messages(
                     provider,
@@ -195,6 +197,7 @@ async fn drive(
                 ),
             )
             .await;
+            compaction_stuck = failed;
             let retained: HashSet<&str> = compacted
                 .iter()
                 .map(|message| message.id.as_str())

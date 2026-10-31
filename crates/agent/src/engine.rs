@@ -71,7 +71,7 @@ impl Default for AgentConfig {
             thinking_level: ThinkingLevel::Medium,
             bootstrap_max_chars: crate::memory_bootstrap::DEFAULT_BOOTSTRAP_MAX_CHARS,
             bootstrap_total_max_chars: crate::memory_bootstrap::DEFAULT_BOOTSTRAP_TOTAL_MAX_CHARS,
-            turn_delay_ms: 500,
+            turn_delay_ms: 0,
             repeated_tool_calls: 3,
             compaction: Default::default(),
             pinned_instructions_max_chars: crate::pinned_instructions::DEFAULT_BUDGET_CHARS,

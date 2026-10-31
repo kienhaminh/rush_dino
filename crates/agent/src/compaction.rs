@@ -18,6 +18,9 @@ use rushdino_providers::{
 
 use rushdino_providers::estimate_tokens;
 
+/// How long the summary call may take before the turn continues uncompacted.
+const SUMMARY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
 /// Maximum output tokens for the compaction LLM call.
 const SUMMARY_MAX_TOKENS: u32 = 2048;
 
@@ -64,13 +67,14 @@ fn group_indices(messages: &[Message]) -> Vec<(usize, usize)> {
 ///   and always the latest group.
 /// - Groups in between are summarised into a synthetic `[User] Compacted history` /
 ///   `[Assistant] Understood` exchange.
-/// - Returns `messages` unchanged if there is nothing to compact or the LLM call fails.
+/// - Returns `messages` unchanged if there is nothing to compact or the LLM call fails;
+///   the flag is true only when the summary call failed or timed out.
 pub async fn compact_messages(
     provider: &Provider,
     messages: Vec<Message>,
     max_tokens: usize,
     ratios: &CompactionConfig,
-) -> Vec<Message> {
+) -> (Vec<Message>, bool) {
     let groups = group_indices(&messages);
     let prefix_groups = groups
         .iter()
@@ -78,7 +82,7 @@ pub async fn compact_messages(
         .count();
 
     if groups.len() <= prefix_groups + 1 {
-        return messages;
+        return (messages, false);
     }
 
     let keep_budget = (max_tokens as f64 * ratios.keep_recent) as usize;
@@ -99,7 +103,7 @@ pub async fn compact_messages(
 
     let compact_end_group = groups.len().saturating_sub(keep_count);
     if compact_end_group <= prefix_groups {
-        return messages; // Everything fits in the keep budget
+        return (messages, false); // Everything fits in the keep budget
     }
 
     let prefix_end = groups[prefix_groups - 1].1;
@@ -108,14 +112,23 @@ pub async fn compact_messages(
 
     let to_compact = &messages[compact_start..keep_start];
     if to_compact.is_empty() {
-        return messages;
+        return (messages, false);
     }
 
-    let summary = match summarize_history(provider, to_compact).await {
-        Ok(s) => s,
-        Err(e) => {
+    let summary = match tokio::time::timeout(
+        SUMMARY_TIMEOUT,
+        summarize_history(provider, to_compact),
+    )
+    .await
+    {
+        Ok(Ok(s)) => s,
+        Ok(Err(e)) => {
             tracing::warn!(error = %e, "compaction LLM call failed — keeping original messages");
-            return messages;
+            return (messages, true);
+        }
+        Err(_) => {
+            tracing::warn!("compaction LLM call timed out — keeping original messages");
+            return (messages, true);
         }
     };
 
@@ -128,7 +141,7 @@ pub async fn compact_messages(
     let mut result = messages[..prefix_end].to_vec();
     result.extend(summary_pair(&summary));
     result.extend_from_slice(&messages[keep_start..]);
-    result
+    (result, false)
 }
 
 const SUMMARY_PREFIX: &str = "[Conversation history — compacted]\n\n";

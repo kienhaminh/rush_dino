@@ -193,3 +193,19 @@ async fn workspace_only_closes_the_project_folders_to_shell_writes() {
     .unwrap();
     assert!(writable(&broker).is_empty());
 }
+
+#[test]
+fn long_output_keeps_its_head_and_tail_and_says_what_was_cut() {
+    let text: String = (0..50_000)
+        .map(|i| char::from(b'a' + (i % 26) as u8))
+        .collect();
+    let clipped = super::clip_output(&text, 1_000);
+    assert!(clipped.starts_with(&text[..500]));
+    assert!(clipped.ends_with(&text[text.len() - 500..]));
+    assert!(clipped.contains("49000 characters omitted"), "{clipped}");
+    assert_eq!(super::clip_output("short", 1_000), "short");
+    // Cuts fall on character boundaries.
+    let vietnamese = "đ".repeat(3_000);
+    let clipped = super::clip_output(&vietnamese, 1_000);
+    assert!(clipped.starts_with(&"đ".repeat(500)));
+}

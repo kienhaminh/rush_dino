@@ -247,3 +247,32 @@ impl Signed {
         panic!("workflow {workflow} never reached {state}");
     }
 }
+
+/// Opens a signed chat WebSocket, waiting out the server's one-socket-a-second limit.
+pub async fn connect_chat(
+    base: &str,
+    secret: &str,
+) -> tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>> {
+    use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Error};
+    let url = base.replacen("http://", "ws://", 1) + "/api/ws/chat";
+    for _ in 0..6 {
+        let mut request = url
+            .clone()
+            .into_client_request()
+            .expect("websocket request");
+        request.headers_mut().insert(
+            "authorization",
+            authorization(secret, "GET", "/api/ws/chat", b"")
+                .parse()
+                .unwrap(),
+        );
+        match tokio_tungstenite::connect_async(request).await {
+            Ok((socket, _)) => return socket,
+            Err(Error::Http(response)) if response.status() == 429 => {
+                tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
+            }
+            Err(error) => panic!("connect websocket: {error:?}"),
+        }
+    }
+    panic!("the chat WebSocket stayed rate limited");
+}

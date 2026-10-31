@@ -33,10 +33,7 @@ use rushdino_common::{
     AppConfig, CredentialsConfig,
 };
 use serde_json::{json, Value};
-use tokio_tungstenite::{
-    connect_async,
-    tungstenite::{client::IntoClientRequest, Message},
-};
+use tokio_tungstenite::tungstenite::Message;
 
 const SECRET: &str = "agent-conversation-epochs-secret";
 const USER_CONTEXT_MARKER: &str = "AGENT_EPOCH_USER_CONTEXT_MARKER";
@@ -256,15 +253,7 @@ impl Harness {
     }
 
     async fn operator_turn(&self, message: &str) {
-        let ws_url = self.base.replacen("http://", "ws://", 1) + "/api/ws/chat";
-        let mut request = ws_url.into_client_request().expect("websocket request");
-        request.headers_mut().insert(
-            "authorization",
-            signed::authorization(SECRET, "GET", "/api/ws/chat", b"")
-                .parse()
-                .unwrap(),
-        );
-        let (mut socket, _) = connect_async(request).await.expect("connect websocket");
+        let mut socket = signed::connect_chat(&self.base, SECRET).await;
         socket
             .send(Message::Text(
                 json!({"conversation_id": "desktop", "message": message}).to_string(),

@@ -445,3 +445,42 @@ async fn a_failed_admission_to_a_busy_lane_keeps_the_queue_in_order() {
     }
     assert_eq!(order, ["first", "second"]);
 }
+
+#[tokio::test]
+async fn waiting_on_a_run_wakes_on_completion_and_leaves_no_waiter_behind() {
+    let runtime = std::sync::Arc::new(AgentRuntime::in_memory().await.0);
+    let (run, _) = runtime
+        .submit_assistant_run("session-w", "conv-w", "Wait", "one", "openai", "gpt-5")
+        .await
+        .expect("submit run");
+
+    let waiting = {
+        let runtime = runtime.clone();
+        let id = run.id.clone();
+        tokio::spawn(async move {
+            runtime
+                .wait_for_run(&id, Duration::from_secs(20), true)
+                .await
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let started = Instant::now();
+    runtime
+        .mark_completed(&run.id, "done")
+        .await
+        .expect("complete run");
+    let finished = waiting.await.expect("join").expect("wait");
+    assert_eq!(finished.state, RunState::Completed);
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "the wait missed the completion"
+    );
+    assert_eq!(runtime.waiting_runs().await, 0, "the waiter entry leaked");
+
+    // A run already finished returns at once and registers nothing lasting.
+    runtime
+        .wait_for_run(&run.id, Duration::from_secs(20), true)
+        .await
+        .expect("wait again");
+    assert_eq!(runtime.waiting_runs().await, 0);
+}

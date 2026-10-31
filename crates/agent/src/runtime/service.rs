@@ -630,29 +630,34 @@ impl AgentRuntime {
         require_terminal: bool,
     ) -> Result<RunSnapshot> {
         let started = Instant::now();
-        loop {
-            let snapshot = self.store.get_run(run_id).await?;
+        let waiter = self.waiter_for(run_id).await;
+        let result = loop {
+            // Registered before the state is read, so a change in between is not missed.
+            let notified = waiter.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            let snapshot = match self.store.get_run(run_id).await {
+                Ok(snapshot) => snapshot,
+                Err(error) => break Err(error),
+            };
             if if require_terminal {
                 snapshot.state.is_terminal()
             } else {
                 snapshot.state.is_wait_target()
             } {
-                return Ok(snapshot);
+                break Ok(snapshot);
             }
 
             let remaining = timeout.saturating_sub(started.elapsed());
             if remaining.is_zero() {
-                return Ok(snapshot);
+                break Ok(snapshot);
             }
-
-            let waiter = self.waiter_for(run_id).await;
-            if tokio::time::timeout(remaining, waiter.notified())
-                .await
-                .is_err()
-            {
-                return self.store.get_run(run_id).await;
+            if tokio::time::timeout(remaining, notified).await.is_err() {
+                break self.store.get_run(run_id).await;
             }
-        }
+        };
+        self.release_waiter(run_id, waiter).await;
+        result
     }
 
     pub async fn get_run(&self, run_id: &str) -> Result<RunSnapshot> {
@@ -860,6 +865,21 @@ impl AgentRuntime {
             .entry(run_id.to_owned())
             .or_insert_with(|| Arc::new(Notify::new()))
             .clone()
+    }
+
+    /// Drops the run's entry once its last waiter leaves.
+    async fn release_waiter(&self, run_id: &str, waiter: Arc<Notify>) {
+        let mut waiters = self.waiters.lock().await;
+        // One reference is the map's and one is `waiter`.
+        if Arc::strong_count(&waiter) <= 2 {
+            waiters.remove(run_id);
+        }
+    }
+
+    /// How many runs have someone waiting on them.
+    #[cfg(test)]
+    pub(crate) async fn waiting_runs(&self) -> usize {
+        self.waiters.lock().await.len()
     }
 
     async fn notify_run(&self, run_id: &str) {
