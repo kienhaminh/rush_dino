@@ -22,6 +22,13 @@ fn legacy_disabled_workflow_capabilities_keep_their_settings() {
     );
 }
 
+#[test]
+fn retired_agent_tool_keys_still_load() {
+    let config =
+        load("[agent]\ntool_scope = \"full\"\ntool_selection = \"jev\"\nmax_iterations = 7\n");
+    assert_eq!(config.agent.max_iterations, Some(7));
+}
+
 const PROFILE: &str = "[[profiles]]\nid = \"router\"\nname = \"Router\"\nprovider_kind = \"openrouter\"\nauth_method = \"apikey\"\ndefault_model = \"openrouter/auto\"\n";
 
 fn load(toml: &str) -> AppConfig {

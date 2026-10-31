@@ -7,7 +7,6 @@
 //! - Project actions share a session, use the wrong PM transcript, or publish
 //!   their prompt/result into Main;
 //! - generated Project artifacts land in the wrong Project;
-//! - central operator input cannot find or resume a paused background run;
 //! - a completed result is duplicated or lost after restart;
 //! - a failed Project run loses its failure receipt or publishes it to Main;
 //! - a general action starts without a known kind, so it has no fixed tool scope;
@@ -140,15 +139,11 @@ async fn submit_background(
         .await
 }
 
-fn spec_draft(slug: &str, title: &str) -> String {
+/// A Project action that writes a note named after `slug` in its Project's workspace.
+fn note_write(slug: &str, title: &str) -> String {
     json!({
-        "tool": "spec",
-        "args": {
-            "action": "draft",
-            "slug": slug,
-            "title": title,
-            "content": format!("# {title}\n\n## Goal\nKeep action work in its Project.\n\n## Scope\nGenerate this Project's independent draft.\n\n## Acceptance criteria\n- AC-1: the draft belongs to this Project.\n\n## Open questions\nNone.\n")
-        }
+        "tool": "write",
+        "args": {"path": format!("{slug}.md"), "content": format!("# {title}\n")}
     })
     .to_string()
 }
@@ -248,7 +243,7 @@ async fn background_actions_are_isolated_scoped_and_durable() {
         let project = h.api.post("/api/projects", json!({"name": name})).await;
         let project_id = string_field(&project, "id").to_owned();
         let project_main_session_id = format!("project-main-{project_id}");
-        let prompt = spec_draft(slug, name);
+        let prompt = note_write(slug, name);
         let (status, run) = submit_background(&h, prompt.clone(), name, Some(&project_id)).await;
         evidence.record(
             "project.accepted",
@@ -266,15 +261,15 @@ async fn background_actions_are_isolated_scoped_and_durable() {
         let trace_id = string_field(&finished, "traceId");
         let trace = wait_for_trace(&h, &session_id, trace_id).await;
         assert_eq!(trace["conversationId"], session_id);
-        let specs = h
-            .api
-            .get(&format!("/api/projects/{project_id}/specs"))
-            .await;
+        let note = home
+            .path()
+            .join("agents/main/projects")
+            .join(&project_id)
+            .join(format!("workspace/{slug}.md"));
         assert!(
-            specs["items"]
-                .as_array()
-                .is_some_and(|items| items.iter().any(|item| item["slug"] == slug)),
-            "the Spec draft must be created in {project_id}: {specs}"
+            note.exists(),
+            "the note must be written in {project_id}: {}",
+            note.display()
         );
         project_runs.push(json!({
             "id": run_id,
@@ -284,7 +279,7 @@ async fn background_actions_are_isolated_scoped_and_durable() {
             "prompt": prompt,
             "finished": finished,
             "trace": trace,
-            "specs": specs,
+            "note": note.display().to_string(),
         }));
     }
 
@@ -434,95 +429,6 @@ async fn background_actions_are_isolated_scoped_and_durable() {
         json!({"runs": restored_runs, "main": restored_main}),
     );
     reopened.stop().await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn paused_project_action_is_visible_to_operator_without_main_receipts() {
-    let mut evidence = Evidence::new("background_actions_input.json");
-    let home = tempfile::tempdir().expect("disposable home");
-    let h = ToolHarness::start(home.path(), |_| {}).await;
-    let project = h
-        .api
-        .post("/api/projects", json!({"name": "Background input"}))
-        .await;
-    let project_id = string_field(&project, "id").to_owned();
-    let project_main_session_id = format!("project-main-{project_id}");
-    let main_before = h.api.get("/api/conversations/desktop").await;
-    let marker = "PM_CHECKPOINT_MULTI_TOOL";
-    let (status, run) = submit_background(
-        &h,
-        marker.to_owned(),
-        "Wait for operator input",
-        Some(&project_id),
-    )
-    .await;
-    assert!(status.is_success(), "{run}");
-    let run_id = string_field(&run, "id").to_owned();
-    let session_id = string_field(&run, "parentSessionId").to_owned();
-    assert_eq!(run["conversationId"], project_main_session_id);
-
-    let input = wait_for_input(&h, &run_id).await;
-    evidence.record(
-        "input_available_centrally",
-        json!({"run": run, "input": input}),
-    );
-    assert_eq!(input["runId"], run_id);
-    assert_eq!(input["payload"]["spec"]["title"], "Confirm the change");
-    let paused = h.api.get(&format!("/api/runs/{run_id}")).await;
-    assert_eq!(paused["snapshot"]["state"], "awaiting_input", "{paused}");
-
-    let before_resolution = h.api.get("/api/conversations/desktop").await;
-    assert_eq!(
-        before_resolution["messages"], main_before["messages"],
-        "paused action leaked prompt or acknowledgement to Main"
-    );
-    let questions = h.api.get("/api/input-requests").await;
-    assert!(questions["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|item| item["requestId"] == input["requestId"]));
-    let (resolve_status, resolved) = h
-        .api
-        .call(
-            Method::POST,
-            &format!("/api/input-requests/{}", string_field(&input, "requestId")),
-            Some(
-                json!({"status": "submitted", "values": {"approved": "background input confirmed"}}),
-            ),
-        )
-        .await;
-    assert_eq!(resolve_status, StatusCode::OK, "{resolved}");
-    let completed = wait_for_run(&h, &run_id).await;
-    assert_eq!(completed["state"], "completed", "{completed}");
-
-    let main_after = h.api.get("/api/conversations/desktop").await;
-    assert_eq!(
-        main_after["messages"], main_before["messages"],
-        "completed action leaked prompt, acknowledgement or result to Main"
-    );
-    let output = string_field(&completed, "outputText");
-    let bg_history = wait_for_output(&h, &session_id, output).await;
-    let responses = bg_history["messages"]
-        .as_array()
-        .expect("background origin transcript")
-        .iter()
-        .filter(|message| {
-            message["role"] == "assistant"
-                && message["content"]
-                    .as_str()
-                    .is_some_and(|content| content.contains(output))
-        })
-        .count();
-    assert_eq!(
-        responses, 1,
-        "resumed output must be published once to the background origin: {bg_history}"
-    );
-    evidence.record(
-        "input_resolved_without_main_receipt",
-        json!({"paused": paused, "resolved": resolved, "completed": completed, "backgroundHistory": bg_history, "main": main_after}),
-    );
-    h.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

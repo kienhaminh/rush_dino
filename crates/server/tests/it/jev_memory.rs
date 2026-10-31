@@ -67,8 +67,8 @@ async fn judge(
             json!({"model": "jev-latest", "answers": {}, "usage": {"input_tokens": 1, "output_tokens": 1}}),
         );
     }
-    // The stub's choice is scripted: it picks tool candidates named
-    // `memory_search` and memory/fact candidates mentioning `CHOSEN_MARKER`.
+    // The stub's choice is scripted: it picks memory/fact candidates mentioning
+    // `CHOSEN_MARKER`.
     // Whether Jev judges relevance well belongs in real-model evals.
     let questions = request["questions"].as_object().expect("questions");
     let mut answers = serde_json::Map::new();
@@ -76,14 +76,7 @@ async fn judge(
         let key = format!("candidate_{index}");
         assert_eq!(questions[&key]["type"], "noul");
         let candidate = candidates[index].as_str().expect("candidate text");
-        let selecting_tools = questions[&key]["instructions"]
-            .as_str()
-            .is_some_and(|text| text.starts_with("Is the tool"));
-        let chosen = if selecting_tools {
-            candidate.starts_with("memory_search:")
-        } else {
-            candidate.contains(CHOSEN_MARKER)
-        };
+        let chosen = candidate.contains(CHOSEN_MARKER);
         let probability = if chosen { 0.94 } else { 0.06 };
         answers.insert(key, json!({"type": "noul", "noul": probability}));
     }
@@ -330,7 +323,6 @@ async fn selected_memory_reaches_openai_compatible_provider_system_prompt() {
         chat_model_choice: Some(support::chat_on("offline-ollama", "llama3.2")),
         agent: rushdino_common::config::AgentSection {
             jev: true,
-            tool_selection: rushdino_common::config::ToolSelection::Jev,
             ..Default::default()
         },
         ..AppConfig::default()
@@ -380,23 +372,7 @@ async fn selected_memory_reaches_openai_compatible_provider_system_prompt() {
         all_content.iter().any(|content| content.contains("Neovim")),
         "selected memory must reach the provider request"
     );
-    let selected_tools: Vec<_> = provider_request["tools"]
-        .as_array()
-        .expect("tools")
-        .iter()
-        .map(|tool| tool["function"]["name"].as_str().expect("tool name"))
-        .collect();
-    assert!(
-        selected_tools.contains(&"memory_search"),
-        "Jev preloads a tool before the first provider request"
-    );
-    assert!(
-        selected_tools.contains(&"tool_search"),
-        "agent can still find additional tools"
-    );
-    assert!(!selected_tools.contains(&"web_search"));
     let artifact = json!({
-        "preselected_tools": selected_tools,
         "provider_first_role": provider_request["messages"][0]["role"],
         "selected_memory_in_provider_request": all_content.iter().any(|content| content.contains("Neovim")),
         "system_message_count": provider_request["messages"]

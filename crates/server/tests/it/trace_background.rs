@@ -3,18 +3,14 @@
 //! - A message delivered to an inbox-enabled Agent is one `request` root,
 //!   attributed to that Agent, with its `llm_call` children.
 //! - A delegation made inside that inbox turn is a `delegation` span under it.
-//! - `session_send` and `cron_manage run_now` called from a chat turn open a
-//!   child span under the turn's root, not a second root.
 //!
 //! Failure modes this guards:
 //! - the dispatcher runs its loop untraced, so the Agent's work is invisible;
 //! - the inbox root lacks the Agent, so filtering by Agent misses it;
 //! - a delegate inside the inbox turn has no scope and records no span;
-//! - a nested session or cron loop opens its own root beside the turn;
 //! - a nested span never closes, leaving the tree `running`.
 //!
-//! Writes `trace_inbox.json`, `trace_inbox_delegation.json`,
-//! `trace_session_send.json`, and `trace_cron_tool.json` to `$CARGO_TARGET_TMPDIR`.
+//! Writes `trace_inbox.json` and `trace_inbox_delegation.json` to `$CARGO_TARGET_TMPDIR`.
 use std::time::Duration;
 
 use axum::{response::Response, routing::post, Json, Router};
@@ -22,7 +18,7 @@ use serde_json::{json, Value};
 
 use crate::support::server::write_artifact;
 use crate::trace_autonomous::{
-    children_of, get, post_json, start_app_with, text, text_of, tool_call, turn,
+    children_of, get, post_json, start_app_with, text, text_of, tool_call,
 };
 
 async fn mock_completions(Json(body): Json<Value>) -> Response {
@@ -231,108 +227,5 @@ async fn delegation_inside_an_inbox_turn_is_a_child_span_of_it() {
     write_artifact(
         "trace_inbox_delegation.json",
         &json!({"roots": list, "trace": tree}),
-    );
-}
-
-/// Runs one desktop turn and returns the single root trace it produced.
-async fn single_turn_trace(client: &reqwest::Client, base: &str, message: &str) -> (Value, Value) {
-    turn(base, message).await;
-    settled_single_root(client, base, "limit=50").await
-}
-
-fn nested_span<'a>(root: &'a Value, name: &str) -> &'a Value {
-    children_of(root)
-        .into_iter()
-        .find(|child| child["span"]["kind"] == "request" && child["span"]["name"] == name)
-        .unwrap_or_else(|| panic!("{name} span under the turn: {root}"))
-}
-
-#[tokio::test]
-async fn session_send_from_a_turn_is_a_child_span_of_that_turn() {
-    let home = tempfile::tempdir().expect("temp home");
-    let base = start_app(home.path()).await;
-    let client = reqwest::Client::new();
-
-    let (list, tree) = single_turn_trace(&client, &base, "relay to side session").await;
-
-    let root = &tree["root"];
-    assert_eq!(root["span"]["conversationId"], "desktop", "{root}");
-    assert_eq!(root["span"]["status"], "ok", "{root}");
-    assert!(
-        children_of(root)
-            .iter()
-            .any(|child| child["span"]["kind"] == "tool_call"
-                && child["span"]["name"] == "session_send"
-                && child["span"]["status"] == "ok"),
-        "{root}"
-    );
-    let session = nested_span(root, "session: side-session");
-    let span = &session["span"];
-    assert_eq!(span["parentSpanId"], root["span"]["spanId"], "{span}");
-    assert_eq!(span["conversationId"], "side-session", "{span}");
-    assert_eq!(span["status"], "ok", "{span}");
-    assert_eq!(span["inputExcerpt"], "relay ping", "{span}");
-    assert_eq!(span["outputExcerpt"], "relay pong", "{span}");
-    let calls = children_of(session);
-    assert_eq!(calls.len(), 1, "{session}");
-    assert_eq!(calls[0]["span"]["kind"], "llm_call");
-    assert_eq!(calls[0]["span"]["conversationId"], "side-session");
-
-    write_artifact(
-        "trace_session_send.json",
-        &json!({"roots": list, "trace": tree}),
-    );
-}
-
-#[tokio::test]
-async fn cron_run_now_from_a_turn_is_a_child_span_of_that_turn() {
-    let home = tempfile::tempdir().expect("temp home");
-    let base = start_app(home.path()).await;
-    let client = reqwest::Client::new();
-    let cron = post_json(
-        &client,
-        format!("{base}/api/cron"),
-        json!({
-            "name": "Morning digest",
-            "schedule": {"kind": "every", "interval_seconds": 3600},
-            "target": {"kind": "agent_turn", "message": "cron ping", "title": "Morning digest"},
-            "enabled": false
-        }),
-    )
-    .await;
-    let cron_id = cron["id"].as_str().expect("cron id").to_owned();
-
-    let (list, tree) = single_turn_trace(&client, &base, &format!("run cron {cron_id} now")).await;
-
-    let root = &tree["root"];
-    assert_eq!(root["span"]["conversationId"], "desktop", "{root}");
-    assert_eq!(root["span"]["status"], "ok", "{root}");
-    let nested = nested_span(root, "cron: Morning digest");
-    let span = &nested["span"];
-    assert_eq!(span["parentSpanId"], root["span"]["spanId"], "{span}");
-    assert_eq!(span["cronJobId"], cron_id, "{span}");
-    assert_eq!(span["attributes"]["trigger"], "manual", "{span}");
-    assert_eq!(span["attributes"]["cronJobName"], "Morning digest");
-    assert_eq!(span["status"], "ok", "{span}");
-    assert_eq!(span["outputExcerpt"], "cron done", "{span}");
-    let calls = children_of(nested);
-    assert_eq!(calls.len(), 1, "{nested}");
-    assert_eq!(calls[0]["span"]["kind"], "llm_call");
-    assert_eq!(calls[0]["span"]["cronJobId"], cron_id);
-
-    let receipts = get(&client, format!("{base}/api/cron/{cron_id}/runs")).await;
-    let runs = receipts["items"].as_array().expect("cron receipts");
-    assert_eq!(runs.len(), 1, "{receipts}");
-    assert_eq!(runs[0]["id"], span["attributes"]["cronRunId"], "{receipts}");
-    assert_eq!(runs[0]["status"], "ok", "{receipts}");
-    assert_eq!(runs[0]["sessionId"], span["conversationId"], "{receipts}");
-    assert!(runs[0]["completedAt"].is_string(), "{receipts}");
-
-    let cron_roots = get(&client, format!("{base}/api/traces?cronJobId={cron_id}")).await;
-    assert_eq!(cron_roots["total"], 0, "no second root: {cron_roots}");
-
-    write_artifact(
-        "trace_cron_tool.json",
-        &json!({"cronJobId": cron_id, "roots": list, "trace": tree, "receipts": receipts}),
     );
 }

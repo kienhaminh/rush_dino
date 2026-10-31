@@ -59,21 +59,6 @@ fn kinds_and_paths(marks: &Value) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The newest `library_search` result a Project agent received.
-fn search_result(env: &DreamEnv) -> Value {
-    let requests = env.llm.requests.lock().unwrap();
-    requests
-        .iter()
-        .rev()
-        .flat_map(|request| request["messages"].as_array().cloned().unwrap_or_default())
-        .filter(|message| message["role"] == "tool")
-        .find_map(|message| {
-            let result: Value = serde_json::from_str(message["content"].as_str()?).ok()?;
-            result.get("hits").is_some().then_some(result)
-        })
-        .expect("a library_search result")
-}
-
 #[tokio::test]
 async fn project_dream_marks_outdated_notes_and_repairs_links() {
     let home = tempfile::tempdir().expect("temp home");
@@ -268,12 +253,16 @@ async fn project_dream_marks_outdated_notes_and_repairs_links() {
     }
     assert!(!managed.join("architecture/storage.md").exists());
 
-    let search = json!({"tool": "library_search", "args": {"query": "Redis"}}).to_string();
-    env.say_to(&atlas, &search, "Searched.").await;
-    let found = search_result(&env);
-    let storage = found["hits"]
+    let found = env
+        .api()
+        .post(
+            "/api/agent-tools/knowledge",
+            json!({"args": {"query": "Redis"}, "projectId": atlas}),
+        )
+        .await;
+    let storage = found["project"]["documents"]
         .as_array()
-        .expect("hits")
+        .expect("documents")
         .iter()
         .find(|hit| {
             hit["path"]
@@ -283,7 +272,7 @@ async fn project_dream_marks_outdated_notes_and_repairs_links() {
         .unwrap_or_else(|| panic!("the search finds the note: {found}"));
     assert_eq!(
         storage["outdated"], "Sessions moved to Postgres",
-        "an agent searching the Library sees the mark: {storage}"
+        "a Knowledge search shows the mark: {storage}"
     );
     assert_eq!(
         storage["repairedLinks"],

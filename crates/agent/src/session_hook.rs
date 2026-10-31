@@ -20,7 +20,7 @@ pub struct ChildRunStartParams<'a> {
 }
 
 /// Hook interface for capturing session lineage and child task execution
-/// triggered by agent tools (e.g. `delegate`, `session_manage`, `session_send`).
+/// triggered by agent tools (e.g. `delegate`).
 #[async_trait]
 pub trait ToolSessionHook: Send + Sync {
     /// Records lineage between a parent session and a newly created/referenced child session.

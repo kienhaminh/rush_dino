@@ -74,11 +74,12 @@ impl crate::engine::AgentEngine {
             .skills
             .as_deref()
             .or_else(|| existing.as_ref().and_then(|agent| agent.skills.as_deref()));
-        crate::tools::agent_team::validate_capabilities(
+        crate::team_ops::validate_capabilities(
             &self.tool_registry,
             &self.skill_manager,
             tools,
             skills,
+            false,
         )?;
         crate::team_ops::persist_teammate(&self.agent_manager, input)
     }

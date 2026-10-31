@@ -83,15 +83,11 @@ async fn uploads_are_searchable_read_only_text() {
     assert_eq!(names, ["notes.txt", "report.html"], "{listed}");
 
     // Only the extracted text is indexed.
-    let found = h
-        .tool(&conv_a, "library_search", json!({"query": "eleven"}))
-        .await;
+    let found = h.library_search(&conv_a, json!({"query": "eleven"})).await;
     let markup = h
-        .tool(&conv_a, "library_search", json!({"query": "zebramarkup"}))
+        .library_search(&conv_a, json!({"query": "zebramarkup"}))
         .await;
-    let vendor = h
-        .tool(&conv_a, "library_search", json!({"query": "Orbitex"}))
-        .await;
+    let vendor = h.library_search(&conv_a, json!({"query": "Orbitex"})).await;
     evidence.record(
         "search",
         json!({"text": found, "markup": markup, "plainText": vendor}),
@@ -105,9 +101,7 @@ async fn uploads_are_searchable_read_only_text() {
     assert!(vendor[0].ends_with("uploads/notes.txt.txt"), "{vendor:?}");
 
     // Another Project does not see it.
-    let from_b = h
-        .tool(&conv_b, "library_search", json!({"query": "eleven"}))
-        .await;
+    let from_b = h.library_search(&conv_b, json!({"query": "eleven"})).await;
     evidence.record("isolation", json!(from_b));
     assert!(hit_paths(&from_b).is_empty(), "{from_b}");
 

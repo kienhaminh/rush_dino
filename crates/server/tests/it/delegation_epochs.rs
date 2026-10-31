@@ -137,7 +137,7 @@ fn write_agent(home: &Path, name: &str, prompt: &str, inbox: bool) {
     std::fs::write(
         home.join("agents").join(format!("{name}.md")),
         format!(
-            "---\nname: {name}\ndescription: probe agent\ntools: read, agent_inbox\ninbox_enabled: {inbox}\n---\n\n{prompt}\n"
+            "---\nname: {name}\ndescription: probe agent\ntools: read\ninbox_enabled: {inbox}\n---\n\n{prompt}\n"
         ),
     )
     .expect("write agent");
@@ -214,11 +214,12 @@ impl Harness {
 
     async fn send_inbox(&self, content: &str) -> Value {
         let before = self.mock.bodies("inbox").len();
-        self.call(
-            "agent_inbox",
-            json!({"action": "send", "from": "main", "to": "writer", "content": content}),
-        )
-        .await;
+        self.api
+            .post(
+                "/api/agent-tools/inbox",
+                json!({"args": {"action": "send", "from": "main", "to": "writer", "content": content}}),
+            )
+            .await;
         self.mock.wait_for("inbox", before + 1).await[before].clone()
     }
 
@@ -338,11 +339,16 @@ async fn delegation(home: &Path) -> Value {
         "prefix changed with no edit"
     );
 
-    let spawn = json!({
-        "name": "late", "description": "arrived late", "system_prompt": "You arrived late. LATE_PROMPT",
-        "tools": "read, agent_inbox", "temperament": "diligent", "inbox_enabled": false
-    });
-    h.call("spawn_agents", spawn).await;
+    h.api
+        .post(
+            "/api/agents",
+            json!({
+                "name": "late", "description": "arrived late", "systemPrompt": "You arrived late. LATE_PROMPT",
+                "tools": "read", "temperament": "diligent", "inboxEnabled": false, "create": true
+            }),
+        )
+        .await;
+    assert!(h.delegate("late", "task:early").await.is_none());
     let refused = h.mock.last_tool_result();
     assert!(refused.contains("agent_not_in_epoch: late"), "{refused}");
     h.reset("desktop").await;

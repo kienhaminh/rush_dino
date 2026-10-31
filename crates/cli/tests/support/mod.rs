@@ -97,8 +97,6 @@ pub fn write_home(
     config.data_dir = home.to_path_buf();
     config.db_path = home.join("data.db");
     config.security.hmac_auth_enabled = hmac;
-    // These suites drive Main through the `command` tool (ADR 0045).
-    config.agent.tool_scope = rushdino_common::config::ToolScope::Full;
     if let Some(base) = llm {
         config.profiles = vec![ProviderProfile {
             id: "recorded".to_owned(),

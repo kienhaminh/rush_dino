@@ -126,7 +126,6 @@ impl DreamEnv {
         config.knowledge_graph.enabled = false;
         // Tests start every dream; a run inside the overnight window must not start its own.
         config.agent.jev = true;
-        config.agent.tool_scope = rushdino_common::config::ToolScope::Full;
         config.dreaming.scheduled = false;
         let port = std::net::TcpListener::bind("127.0.0.1:0")
             .expect("free port")
@@ -236,25 +235,25 @@ impl DreamEnv {
         super::project_evidence::wait_for_project_results(self.api(), &[id]).await;
     }
 
-    /// Main hands `task` to `project` through its project tool, as it does for work the user
-    /// asked of Main, and waits for the Project's result.
+    /// Main hands `task` to `project` with `rushdino run start --project` from its own shell, as
+    /// it does for work the user asked of Main, and waits for the Project's result.
     pub async fn hand_off(&self, project: &str, task: &str) {
-        let call = json!({"tool": "project",
-            "args": {"action": "dispatch", "project_id": project, "task": task}})
-        .to_string();
-        self.say(&call, "Handed off.").await;
-        let main = self.api().get("/api/conversations/desktop").await;
-        let run = main["messages"]
-            .as_array()
-            .expect("Main messages")
-            .iter()
-            .rev()
-            .filter(|message| message["role"] == "tool")
-            .find_map(|message| {
-                let output: Value = serde_json::from_str(message["content"].as_str()?).ok()?;
-                output["runId"].as_str().map(str::to_owned)
-            })
-            .unwrap_or_else(|| panic!("Main dispatched no Project run: {main}"));
+        let caller = rushdino_agent::caller::Caller {
+            actor: "main".to_owned(),
+            conversation: Some("desktop".to_owned()),
+            ..Default::default()
+        };
+        let (status, run) = self
+            .api()
+            .call_as(
+                &caller.encode(),
+                Method::POST,
+                "/api/runs",
+                json!({"message": task, "conversationId": "desktop", "projectId": project}),
+            )
+            .await;
+        assert!(status.is_success(), "{run}");
+        let run = run["id"].as_str().expect("run id").to_owned();
         let waited = self
             .api()
             .get(&format!(

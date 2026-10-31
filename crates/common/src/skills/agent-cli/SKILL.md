@@ -92,6 +92,7 @@ rushdino agent get <id> [--json]
 rushdino agent create --name <name> --description <text> [--prompt <text>] [--tools <list>] [--json]
 rushdino agent assign <id> --message <text> [--json]
 rushdino agent handoff --from <id> --to <id> --message <text> [--json]
+rushdino agent delete <id> [--json]
 ```
 
 ### Projects

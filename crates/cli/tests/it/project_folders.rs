@@ -1,80 +1,25 @@
-//! Project folders through the catalog: the real `rushdino` CLI and the agent
-//! `command` tool driven by a recorded LLM link, list and unlink folders.
-//! Production server, real migrations and HMAC auth.
+//! Project folders through the catalog: the real `rushdino` CLI, which agents
+//! run from their shell, links, lists and unlinks folders. Production server,
+//! real migrations and HMAC auth.
 //! Evidence goes to `$CARGO_TARGET_TMPDIR/project_folders/`.
 //!
 //! Failure modes this guards:
-//! - an agent's `catalog.list` shows no project command, so it cannot find a
-//!   way to link a folder;
+//! - `catalog list` shows no project command, so an agent cannot find a way to
+//!   link a folder;
 //! - a link is reported but not persisted, or a second link of the same
 //!   path creates a duplicate;
 //! - a relative, missing or file path is linked;
 //! - unlinking deletes the folder's files, or leaves them in the Library;
-//! - a run bound to one project reads another, or widens its own project's
-//!   folders through its task grant;
 //! - the shell form of unlink runs without the user's OK.
 use crate::support;
 
-use std::sync::{Arc, Mutex};
-
-use axum::{extract::State, routing::post, Json, Router};
 use serde_json::{json, Value};
 use support::{
-    assert_error, cli, free_port, head_commit, serve, start_server, write_evidence, write_home,
-    Evidence, Http,
+    assert_error, cli, free_port, head_commit, start_server, write_evidence, write_home, Evidence,
+    Http,
 };
 
 const SECRET: &str = "canary-operator-secret-project-folders-3c9e";
-
-type Requests = Arc<Mutex<Vec<Value>>>;
-
-/// Recorded LLM: each user message is the `command` tool's arguments.
-async fn recorded_llm(State(requests): State<Requests>, Json(body): Json<Value>) -> String {
-    let messages = body["messages"].as_array().cloned().unwrap_or_default();
-    requests.lock().unwrap().push(body);
-    let last = messages.last().cloned().unwrap_or_default();
-    let chunk = if last["role"] == "tool" {
-        json!({"choices": [{"index": 0, "delta": {"content": "done"}, "finish_reason": "stop"}]})
-    } else {
-        json!({"choices": [{"index": 0, "delta": {"tool_calls": [{
-            "index": 0,
-            "id": format!("call_{}", messages.len()),
-            "type": "function",
-            "function": {"name": "command", "arguments": last["content"].as_str().unwrap_or("{}")},
-        }]}, "finish_reason": "tool_calls"}]})
-    };
-    format!("data: {chunk}\n\ndata: [DONE]\n\n")
-}
-
-/// Runs one assistant run whose only tool call is `command` with `args`.
-async fn agent_call(http: &Http, requests: &Requests, run: Value, args: Value) -> Value {
-    let before = requests.lock().unwrap().len();
-    let mut body = run;
-    body["message"] = json!(args.to_string());
-    let (status, run) = http.post("/api/runs", &body).await;
-    assert!(status == 200 || status == 202, "{run}");
-    let run_id = run["id"].as_str().expect("run id").to_owned();
-    let (status, waited) = http
-        .get(&format!(
-            "/api/runs/{run_id}/wait?timeoutMs=30000&requireTerminal=true"
-        ))
-        .await;
-    assert_eq!(status, 200, "{waited}");
-    let requests = requests.lock().unwrap();
-    let messages = requests[before..].last().expect("follow-up llm request")["messages"].clone();
-    let content = messages
-        .as_array()
-        .and_then(|all| all.iter().rev().find(|m| m["role"] == "tool"))
-        .and_then(|m| m["content"].as_str())
-        .unwrap_or_else(|| panic!("no tool result in {messages}"))
-        .to_owned();
-    serde_json::from_str(&content)
-        .unwrap_or_else(|_| panic!("tool result is an envelope: {content}"))
-}
-
-fn command(id: &str, arguments: Value) -> Value {
-    json!({"commandId": id, "contractVersion": 1, "arguments": arguments})
-}
 
 fn paths(listing: &Value) -> Vec<String> {
     let items = if listing["data"].is_object() {
@@ -97,15 +42,8 @@ async fn create_project(http: &Http, name: &str) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn folders_link_and_unlink_through_the_catalog_from_cli_and_agent() {
+async fn folders_link_and_unlink_through_the_catalog_from_the_cli() {
     let mut evidence = Evidence::default();
-    let requests: Requests = Arc::default();
-    let llm = serve(
-        Router::new()
-            .route("/v1/chat/completions", post(recorded_llm))
-            .with_state(requests.clone()),
-    )
-    .await;
     let home_dir = tempfile::tempdir().expect("home");
     let home = home_dir.path();
     let folders = tempfile::tempdir().expect("folders");
@@ -118,25 +56,17 @@ async fn folders_link_and_unlink_through_the_catalog_from_cli_and_agent() {
     let docs_path = docs.display().to_string();
 
     let port = free_port();
-    let config = write_home(home, port, true, SECRET, Some(&llm));
+    let config = write_home(home, port, true, SECRET, None);
     let _server = start_server(home, config).await;
     let http = Http::new(port, Some(SECRET));
     let website = create_project(&http, "Website").await;
-    let other = create_project(&http, "Other").await;
-    let (_, conversation) = http
-        .post("/api/conversations", &json!({"title": "project folders"}))
-        .await;
-    let main = json!({"conversationId": conversation["id"]});
+    create_project(&http, "Other").await;
 
     // P01: the discovery that failed before finds the folder commands.
-    let scopes = agent_call(
-        &http,
-        &requests,
-        main.clone(),
-        command("catalog.list", json!({})),
-    )
-    .await;
-    evidence.record("P01.scopes", "tool", scopes.clone());
+    let args = ["catalog", "list", "--json"];
+    let scopes = cli(home, &args).await;
+    evidence.cli("P01.scopes", &args, &scopes);
+    let scopes = scopes.envelope();
     let project_scope = scopes["data"]["items"]
         .as_array()
         .unwrap()
@@ -144,14 +74,10 @@ async fn folders_link_and_unlink_through_the_catalog_from_cli_and_agent() {
         .find(|s| s["id"] == "project")
         .unwrap_or_else(|| panic!("project scope in {scopes}"));
     assert_eq!(project_scope["availability"], "available", "{scopes}");
-    let listed = agent_call(
-        &http,
-        &requests,
-        main.clone(),
-        command("catalog.list", json!({"scope": "project"})),
-    )
-    .await;
-    evidence.record("P01.commands", "tool", listed.clone());
+    let args = ["catalog", "list", "--scope", "project", "--json"];
+    let listed = cli(home, &args).await;
+    evidence.cli("P01.commands", &args, &listed);
+    let listed = listed.envelope();
     let ids = support::ids(&listed["data"]["items"]);
     for id in [
         "project.list",
@@ -162,28 +88,23 @@ async fn folders_link_and_unlink_through_the_catalog_from_cli_and_agent() {
     ] {
         assert!(ids.iter().any(|i| i == id), "{id} in {listed}");
     }
-    let described = agent_call(
-        &http,
-        &requests,
-        main.clone(),
-        command(
-            "catalog.describe",
-            json!({"commandId": "project.folder.link"}),
-        ),
-    )
-    .await;
-    evidence.record("P01.describe", "tool", described.clone());
+    let args = [
+        "catalog",
+        "describe",
+        "--command-id",
+        "project.folder.link",
+        "--json",
+    ];
+    let described = cli(home, &args).await;
+    evidence.cli("P01.describe", &args, &described);
+    let described = described.envelope();
     assert_eq!(described["status"], "succeeded", "{described}");
 
-    // P02: the agent finds the project and links a folder.
-    let projects = agent_call(
-        &http,
-        &requests,
-        main.clone(),
-        command("project.list", json!({})),
-    )
-    .await;
-    evidence.record("P02.list", "tool", projects.clone());
+    // P02: the CLI finds the project and links a folder.
+    let args = ["project", "list", "--json"];
+    let projects = cli(home, &args).await;
+    evidence.cli("P02.list", &args, &projects);
+    let projects = projects.envelope();
     let found: Vec<&Value> = projects["data"]["items"]
         .as_array()
         .unwrap()
@@ -195,17 +116,19 @@ async fn folders_link_and_unlink_through_the_catalog_from_cli_and_agent() {
             .any(|p| p["projectId"] == website.as_str() && p["name"] == "Website"),
         "{projects}"
     );
-    let linked = agent_call(
-        &http,
-        &requests,
-        main.clone(),
-        command(
-            "project.folder.link",
-            json!({"projectId": website, "path": site_path}),
-        ),
-    )
-    .await;
-    evidence.record("P02.link", "tool", linked.clone());
+    let args = [
+        "project",
+        "folder",
+        "link",
+        "--project-id",
+        &website,
+        "--path",
+        &site_path,
+        "--json",
+    ];
+    let linked = cli(home, &args).await;
+    evidence.cli("P02.link", &args, &linked);
+    let linked = linked.envelope();
     assert_eq!(linked["status"], "succeeded", "{linked}");
     assert_eq!(linked["data"]["created"], true, "{linked}");
     let site_folder = linked["data"]["folder"]["folderId"]
@@ -294,75 +217,23 @@ async fn folders_link_and_unlink_through_the_catalog_from_cli_and_agent() {
     evidence.cli("P04.unknown_project", &args, &unknown);
     assert_error(&unknown.envelope(), "not_found");
 
-    // P05: a run bound to a project neither reads another project nor
-    // changes its own folders.
-    let bound = json!({"conversationId": "desktop", "projectId": other});
-    let foreign = agent_call(
-        &http,
-        &requests,
-        bound.clone(),
-        command("project.folder.list", json!({"projectId": website})),
-    )
-    .await;
-    evidence.record("P05.foreign_read", "tool", foreign.clone());
-    assert_error(&foreign, "project_mismatch");
-    let own = agent_call(
-        &http,
-        &requests,
-        bound.clone(),
-        command("project.folder.list", json!({"projectId": other})),
-    )
-    .await;
-    evidence.record("P05.own_read", "tool", own.clone());
-    assert_eq!(own["status"], "succeeded", "{own}");
-    let seen = agent_call(
-        &http,
-        &requests,
-        bound.clone(),
-        command("project.list", json!({})),
-    )
-    .await;
-    evidence.record("P05.list", "tool", seen.clone());
-    assert_eq!(
-        seen["data"]["items"].as_array().map(Vec::len),
-        Some(1),
-        "{seen}"
-    );
-    assert_eq!(
-        seen["data"]["items"][0]["projectId"],
-        other.as_str(),
-        "{seen}"
-    );
-    let widen = agent_call(
-        &http,
-        &requests,
-        bound,
-        command(
-            "project.folder.link",
-            json!({"projectId": other, "path": docs_path}),
-        ),
-    )
-    .await;
-    evidence.record("P05.widen", "tool", widen.clone());
-    assert_error(&widen, "unknown_command");
-    let (_, other_folders) = http.get(&format!("/api/projects/{other}/folders")).await;
-    assert!(paths(&other_folders).is_empty(), "{other_folders}");
-
     // P06: unlinking keeps the files on disk and drops them from the Library.
     let indexed: i64 = library_rows(home, &website, &site_folder).await;
     evidence.record("P06.indexed", "db", json!({"libraryFiles": indexed}));
     assert!(indexed > 0, "the linked folder was not indexed");
-    let unlinked = agent_call(
-        &http,
-        &requests,
-        main.clone(),
-        command(
-            "project.folder.unlink",
-            json!({"projectId": website, "path": site_path}),
-        ),
-    )
-    .await;
-    evidence.record("P06.unlink", "tool", unlinked.clone());
+    let args = [
+        "project",
+        "folder",
+        "unlink",
+        "--project-id",
+        &website,
+        "--path",
+        &site_path,
+        "--json",
+    ];
+    let unlinked = cli(home, &args).await;
+    evidence.cli("P06.unlink", &args, &unlinked);
+    let unlinked = unlinked.envelope();
     assert_eq!(unlinked["status"], "succeeded", "{unlinked}");
     assert_eq!(unlinked["data"]["keptOnDisk"], true);
     assert!(site.join("README.md").exists(), "unlink deleted files");

@@ -42,7 +42,7 @@ fn wrap_up_notice_counts_successful_writes_and_edits() {
 }
 
 #[test]
-fn tool_selection_task_for_a_follow_up_keeps_the_earlier_turns() {
+fn tool_assessment_task_for_a_follow_up_keeps_the_earlier_turns() {
     let messages = vec![
         Message::new("create", Role::User, "Create todo.md with eggs and milk."),
         Message::new("created", Role::Assistant, "Created todo.md."),

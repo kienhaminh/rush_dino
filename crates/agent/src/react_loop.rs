@@ -37,7 +37,7 @@ fn tool_task_index(messages: &[Message]) -> Option<usize> {
         })
 }
 
-fn tool_selection_query(messages: &[Message]) -> Option<&str> {
+fn turn_request(messages: &[Message]) -> Option<&str> {
     tool_task_index(messages).map(|index| messages[index].content.as_str())
 }
 
@@ -164,11 +164,6 @@ async fn drive(
 ) -> Result<(ChatResponse, Vec<Message>, Vec<ToolTimingRecord>)> {
     let trace = turns.trace;
     let (registry, session_ctx) = session_ctx.for_turn(&registry);
-    if config.tool_selection == rushdino_common::config::ToolSelection::Jev {
-        session_ctx
-            .select_tools_for_turn(&tool_assessment_task(&messages))
-            .await;
-    }
     let registry = Arc::new(registry);
     let session_ctx = Arc::new(session_ctx);
     let mut tool_observer =
@@ -253,7 +248,7 @@ async fn drive(
         crate::engine_workflow_sessions::flush_session_checkpoint(&messages).await?;
         crate::turn_ack::acknowledge(
             &messages[messages.len() - 1],
-            tool_selection_query(&messages).unwrap_or_default(),
+            turn_request(&messages).unwrap_or_default(),
         )
         .await;
 

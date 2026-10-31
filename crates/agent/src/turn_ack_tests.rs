@@ -54,31 +54,14 @@ async fn the_first_tool_step_reaches_the_chat_before_the_turn_ends() {
 }
 
 #[tokio::test]
-async fn silent_tool_discovery_is_not_shown_and_a_turn_acknowledges_once() {
-    let ack = turn().await;
-    ack.acknowledge(&step("s1", "tool_search", ""), "")
-        .await
-        .expect("discovery");
-    assert!(stored(&ack).await.is_empty());
-
-    ack.acknowledge(&step("s2", "web_search", ""), "")
-        .await
-        .expect("silent step");
-    ack.acknowledge(&step("s3", "web_fetch", "Mình đọc trang này."), "")
-        .await
-        .expect("later step");
-    assert!(stored(&ack).await.is_empty());
-}
-
-#[tokio::test]
-async fn text_written_with_tool_discovery_is_the_acknowledgement() {
+async fn a_turn_acknowledges_once() {
     let ack = turn().await;
     ack.acknowledge(
-        &step("s1", "tool_search", "Để mình tìm nhé. Rồi mình tóm tắt."),
+        &step("s1", "web_search", "Để mình tìm nhé. Rồi mình tóm tắt."),
         "",
     )
     .await
-    .expect("discovery");
+    .expect("first step");
     ack.acknowledge(&step("s2", "web_fetch", "Mình đọc trang này."), "")
         .await
         .expect("later step");
@@ -131,15 +114,15 @@ async fn a_failed_turn_leaves_no_tool_call_without_results() {
 }
 
 #[test]
-fn the_prompt_includes_the_request_and_lists_planned_tools_except_discovery() {
+fn the_prompt_includes_the_request_and_lists_planned_tools() {
     let request = "Tìm trên web xem Node.js 24 có gì mới";
     let cases: [(&str, Vec<ToolCall>, Option<&str>); 2] = [
         (
-            "discovery and a planned tool",
-            vec![call("tool_search"), call("web_search")],
+            "a planned tool",
+            vec![call("web_search")],
             Some("these tools: web_search."),
         ),
-        ("discovery alone", vec![call("tool_search")], None),
+        ("no tool", vec![], None),
     ];
     for (label, calls, listed) in cases {
         let prompt = ack_prompt(request, &calls);

@@ -1,7 +1,6 @@
 //! Who reads a run's answer (ADR 0050). A Telegram group's members are other people, so a group
-//! turn reads only that group's own history: its tool list holds `conversation_history` alone, and
-//! as a second, cheap gate every tool that reads Memory, Knowledge or a Library refuses inside a
-//! run marked shared, should one ever reach that run.
+//! turn reads only that group's own history: it has no tools, and as a second, cheap gate every
+//! search of Memory or Knowledge refuses inside a run marked shared, should one ever reach it.
 use std::future::Future;
 
 use rushdino_common::AppError;
@@ -41,11 +40,11 @@ mod tests {
 
     #[tokio::test]
     async fn only_a_marked_run_is_shared() {
-        assert!(guard("memory_search").is_ok());
-        assert!(within(false, async { guard("memory_search") })
+        assert!(guard("memory search").is_ok());
+        assert!(within(false, async { guard("memory search") })
             .await
             .is_ok());
-        assert!(within(true, async { guard("memory_search") })
+        assert!(within(true, async { guard("memory search") })
             .await
             .is_err());
     }

@@ -16,12 +16,55 @@ use crate::{
 /// Inbox sender identity for work assigned by the human operator.
 pub const OPERATOR_ID: &str = "operator";
 
-/// Tools every new teammate gets so they can receive inbox handoffs.
-pub const DEFAULT_TEAM_TOOLS: &str = "agent_inbox";
+/// Tools every new teammate gets: the shell for the `rushdino` CLI (its inbox included) and
+/// `read`.
+pub const DEFAULT_TEAM_TOOLS: &str = "bash, read";
 
-/// File / structured-data tools plus inbox — used when the operator marks a
-/// teammate as data-capable and does not specify a custom tool list.
-pub const DEFAULT_DATA_TOOLS: &str = "read, write, edit, bash, glob, grep, agent_inbox";
+/// File tools, used when the operator marks a teammate as data-capable and does not specify a
+/// custom tool list.
+pub const DEFAULT_DATA_TOOLS: &str = "read, write, edit, bash, glob, grep";
+
+/// Checks a definition's tools and skills (ADR 0045): a tool the live configuration disables
+/// or a skill that is unavailable is refused, and a Project agent needs an explicit tool list.
+/// Other tool names are dropped when the agent runs, so they are not refused here.
+pub fn validate_capabilities(
+    registry: &crate::tool_registry::ToolRegistry,
+    skills: &crate::skill_manager::SkillManager,
+    tools: Option<&str>,
+    configured_skills: Option<&str>,
+    project_scoped: bool,
+) -> Result<()> {
+    if project_scoped && tools.is_none_or(|tools| tools.trim().is_empty()) {
+        return Err(AppError::Validation(
+            "Project agents must have an explicit bounded tool list".into(),
+        ));
+    }
+    let names = |list: Option<&str>| {
+        list.unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    if let Some(name) = names(tools)
+        .into_iter()
+        .find(|name| registry.is_disabled(name))
+    {
+        return Err(AppError::Validation(format!(
+            "tool is unavailable to teammates: {name}"
+        )));
+    }
+    if let Some(name) = names(configured_skills)
+        .into_iter()
+        .find(|name| skills.is_disabled(name) || skills.load(name).is_err())
+    {
+        return Err(AppError::Validation(format!(
+            "skill is unavailable: {name}"
+        )));
+    }
+    Ok(())
+}
 
 /// Temperaments handed out when nobody chose one. The `avatar` skill defines what each looks like.
 pub const DEFAULT_TEMPERAMENTS: [&str; 10] = [
@@ -76,7 +119,7 @@ pub fn assign_temperament(name: &str, current: Option<&str>, asked: &str) -> Res
     let asked = validate_temperament(asked)?;
     match current {
         Some(existing) if existing != asked => Err(AppError::Conflict(format!(
-            "agent {name:?} already has the temperament {existing:?}, which never changes; to give the work a different personality, remove the agent with agent_delete and create a new one with spawn_agents"
+            "agent {name:?} already has the temperament {existing:?}, which never changes; to give the work a different personality, delete the agent (`rushdino agent delete`) and create a new one (`rushdino agent create`)"
         ))),
         _ => Ok(asked),
     }

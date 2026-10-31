@@ -319,7 +319,6 @@ impl ToolHarness {
         let requests = recorded.requests.clone();
         rushdino_common::init::ensure_rushdino_dir_at(home).expect("home");
         let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("config");
-        config.agent.tool_scope = rushdino_common::config::ToolScope::Full;
         config.profiles = vec![ProviderProfile {
             id: "recorded".to_owned(),
             name: "recorded".to_owned(),
@@ -523,6 +522,49 @@ impl ToolHarness {
     }
 
     /// Returns the Project ID and its isolated Main coordinator session ID.
+    /// The Documents a Knowledge search (`rushdino knowledge search`) finds from `conversation`:
+    /// its Project's own when it is a Project Main conversation, else every Project's. Returns
+    /// `{"hits": [...]}`, each hit with its `projectName`, and the raw result as `knowledge`.
+    pub async fn library_search(&self, conversation: &str, args: Value) -> String {
+        let mut body = json!({"args": args});
+        if let Some(project) = conversation.strip_prefix("project-main-") {
+            body["projectId"] = json!(project);
+        }
+        let (status, knowledge) = self
+            .api
+            .call(
+                reqwest::Method::POST,
+                "/api/agent-tools/knowledge",
+                Some(body),
+            )
+            .await;
+        if !status.is_success() {
+            return knowledge.to_string();
+        }
+        let layers: Vec<Value> = match knowledge.get("project") {
+            Some(layer) => vec![layer.clone()],
+            None => knowledge["projects"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default(),
+        };
+        let hits: Vec<Value> = layers
+            .iter()
+            .flat_map(|layer| {
+                layer["documents"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|mut hit| {
+                        hit["projectName"] = layer["name"].clone();
+                        hit
+                    })
+            })
+            .collect();
+        json!({"hits": hits, "knowledge": knowledge}).to_string()
+    }
+
     pub async fn create_project(&self, name: &str) -> (String, String) {
         let project = self.api.post("/api/projects", json!({"name": name})).await;
         let project_id = project["id"].as_str().expect("project id").to_owned();

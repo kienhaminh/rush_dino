@@ -89,44 +89,21 @@ pub struct ExecutionConfig {
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-pub enum ToolSelection {
-    #[default]
-    Agent,
-    Jev,
-}
-
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
 pub enum ModelSelection {
     #[default]
     Manual,
     Auto,
 }
 
-/// Which tools Main runs with.
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum ToolScope {
-    /// The basic file, shell and web tools; RushDino itself through the `rushdino` CLI.
-    #[default]
-    Basic,
-    /// Every built-in tool, found through tool search (the earlier harness).
-    Full,
-}
-
-/// Agent runtime settings (e.g. context window size).
+/// Agent runtime settings (e.g. context window size). Retired keys (`tool_scope`,
+/// `tool_selection`) in an older config are ignored.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AgentSection {
-    /// Use Jev (TypeSafe) for model routing, tool selection, memory ranking, shell risk and
-    /// tool evaluation. Off by default: the harness then makes none of those calls.
+    /// Use Jev (TypeSafe) for model routing, memory ranking, shell risk and tool evaluation. Off by default: the harness then makes none of those calls.
     #[serde(default)]
     pub jev: bool,
     #[serde(default)]
     pub tool_evaluation: bool,
-    #[serde(default)]
-    pub tool_scope: ToolScope,
-    #[serde(default)]
-    pub tool_selection: ToolSelection,
     #[serde(default)]
     pub model_selection: ModelSelection,
     #[serde(default)]
@@ -151,8 +128,6 @@ impl Default for AgentSection {
         Self {
             jev: false,
             tool_evaluation: false,
-            tool_scope: Default::default(),
-            tool_selection: Default::default(),
             model_selection: Default::default(),
             thinking_level: None,
             max_context_tokens: None,

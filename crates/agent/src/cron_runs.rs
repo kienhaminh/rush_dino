@@ -20,18 +20,12 @@ use crate::{
 pub(crate) struct CronDispatch {
     pub session_id: Option<String>,
     pub workflow_id: Option<String>,
-    pub reply: Option<String>,
     summary: &'static str,
 }
 
 pub(crate) struct CronRunOutcome {
     pub job: CronJobRecord,
     pub dispatch: Result<CronDispatch>,
-}
-
-pub(crate) enum CronTraceSource {
-    Root(SpanOpener),
-    Nested(SpanOpener),
 }
 
 #[derive(Clone)]
@@ -61,7 +55,7 @@ impl CronRuns {
         &self,
         job: CronJobRecord,
         trigger_kind: &str,
-        source: CronTraceSource,
+        opener: SpanOpener,
         admission: Option<Result<()>>,
         run_turn: F,
     ) -> Result<CronRunOutcome>
@@ -94,8 +88,7 @@ impl CronRuns {
             .manager
             .begin_run(&job.id, trigger_kind, Utc::now())
             .await?;
-        let nested = matches!(&source, CronTraceSource::Nested(_));
-        let trace = trace::open(source, &job, &run_id, trigger_kind, session_id.as_deref());
+        let trace = trace::open(opener, &job, &run_id, trigger_kind);
         let kill = self.safety.kill_switch.clone();
         let execution = self
             .safety
@@ -128,7 +121,6 @@ impl CronRuns {
                                 Ok(CronDispatch {
                                     session_id: None,
                                     workflow_id: Some(workflow_id),
-                                    reply: None,
                                     summary: "scheduled Workflow started",
                                 })
                             }
@@ -153,7 +145,7 @@ impl CronRuns {
                                     Err(error) => return Err(error),
                                     Ok(_) => {}
                                 }
-                                let reply = Box::pin(run_turn(
+                                Box::pin(run_turn(
                                     conversation_id.clone(),
                                     message.clone(),
                                     trace.clone(),
@@ -162,7 +154,6 @@ impl CronRuns {
                                 Ok(CronDispatch {
                                     session_id: Some(conversation_id),
                                     workflow_id: None,
-                                    reply: Some(reply),
                                     summary: "agent turn completed",
                                 })
                             }
@@ -171,7 +162,7 @@ impl CronRuns {
                 ),
             ))
             .await;
-        trace::finish(&trace, &execution, nested);
+        trace::finish(&trace, &execution);
         let job = self.settle(&job.id, &run_id, &execution).await?;
         Ok(CronRunOutcome {
             job,

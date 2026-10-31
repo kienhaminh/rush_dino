@@ -269,11 +269,12 @@ impl Tool for DelegateToAgentTool {
             .ok_or_else(|| AppError::Agent("session context unavailable".to_owned()))?;
 
         if project.is_some() {
-            crate::tools::agent_team::validate_project_specialist_capabilities(
+            crate::team_ops::validate_capabilities(
                 &registry,
                 &self.skill_manager,
                 template.tools.as_deref(),
                 template.skills.as_deref(),
+                true,
             )?;
         }
 
@@ -444,7 +445,6 @@ impl Tool for DelegateToAgentTool {
             epoch.require_agent_prompt(agent_name)?,
             &agent_workspace,
             &tool_names,
-            scoped_ctx.discovers_tools(),
             &[
                 (
                     "Your Task History",

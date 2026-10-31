@@ -12,10 +12,7 @@ use rushdino_agent::{
     tool_registry::{SessionToolContext, Tool, ToolRegistry},
     AgentConfig,
 };
-use rushdino_common::{
-    config::ToolSelection,
-    models::{Message, Role},
-};
+use rushdino_common::models::{Message, Role};
 use rushdino_providers::{types::ProviderConfig, ProviderService};
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
@@ -91,7 +88,6 @@ async fn run(calls: Vec<&'static str>) -> (Vec<Value>, Vec<Message>) {
     }
     let session = Arc::new(SessionToolContext::new(registry.enabled_tools()));
     let config = AgentConfig {
-        tool_selection: ToolSelection::Agent,
         ..AgentConfig::default()
     };
     let (_, transcript, _) = run_react_loop(

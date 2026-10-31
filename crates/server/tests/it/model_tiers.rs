@@ -97,7 +97,7 @@ async fn completions(State(mock): State<Mock>, Json(body): Json<Value>) -> Strin
 fn write_agent(home: &Path, name: &str, extra: &str, inbox: bool) {
     std::fs::write(
         home.join("agents").join(format!("{name}.md")),
-        format!("---\nname: {name}\ndescription: probe agent\ntools: read, agent_inbox\ninbox_enabled: {inbox}\n{extra}---\n\nYou are {name}.\n"),
+        format!("---\nname: {name}\ndescription: probe agent\ntools: read\ninbox_enabled: {inbox}\n{extra}---\n\nYou are {name}.\n"),
     )
     .expect("write agent");
 }
@@ -191,12 +191,9 @@ async fn an_agents_tier_decides_the_model_of_its_turns() {
     }
 
     let before = mock.bodies("inbox").len();
-    api.turn(
-        "desktop",
-        &format!(
-            "call agent_inbox {}",
-            json!({"action": "send", "from": "main", "to": "mailer", "content": "hello"})
-        ),
+    api.post(
+        "/api/agent-tools/inbox",
+        json!({"args": {"action": "send", "to": "mailer", "content": "hello"}}),
     )
     .await;
     let inbox = mock.wait_for("inbox", before + 1).await[before].clone();

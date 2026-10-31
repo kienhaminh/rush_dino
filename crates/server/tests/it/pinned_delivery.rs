@@ -158,7 +158,7 @@ async fn pins_reach_main_and_briefs_within_their_scope() {
         .post(
             "/api/agents",
             json!({"name": "scout", "description": "Looks things up",
-                   "systemPrompt": "You are Scout, a teammate.", "tools": "read, agent_inbox",
+                   "systemPrompt": "You are Scout, a teammate.", "tools": "read",
                    "inboxEnabled": true, "create": true}),
         )
         .await;
@@ -217,9 +217,12 @@ async fn pins_reach_main_and_briefs_within_their_scope() {
     assert!(!delegated_brief.contains(ATLAS) && !delegated_brief.contains(BOREALIS));
 
     // So does an inbox message from Main; a delegation inside a Project carries its pins.
-    let inbox = json!({"tool": "agent_inbox", "args": {"action": "send", "from": "main",
-        "to": "scout", "content": "scout inbox ping"}});
-    run(&h, &inbox.to_string(), None).await;
+    h.api
+        .post(
+            "/api/agent-tools/inbox",
+            json!({"args": {"action": "send", "to": "scout", "content": "scout inbox ping"}}),
+        )
+        .await;
     let inbox_brief = brief_where(&h, |request| {
         system(request).contains("You are Scout")
             && context_and_input(request).contains("scout inbox ping")

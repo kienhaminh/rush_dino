@@ -48,7 +48,6 @@ const SECRET: &str = "workspace-snapshots-operator-secret-7e1a";
 const CANARY: &str = "OUTSIDE-CANARY-4c2d";
 const ENV_CANARY: &str = "ENV-CANARY-b83f";
 const GITCFG_CANARY: &str = "GITCFG-CANARY-0d9e";
-const VOLATILE: [&str; 3] = ["requestId", "invocationId", "trace"];
 const LIB: &str = "pub fn answer() -> u32 {\n    41\n}\n";
 const LIB_DIRTY: &str = "pub fn answer() -> u32 {\n    42\n}\n";
 const LIB_AGENT: &str = "pub fn answer() -> u32 {\n    43\n}\n";
@@ -64,61 +63,12 @@ struct Llm {
     requests: Arc<Mutex<Vec<Value>>>,
 }
 
-/// Replays the JSON call list on the `Objective:` line as `command` calls.
+/// Every task run answers in plain text.
 async fn recorded_llm(State(llm): State<Llm>, Json(body): Json<Value>) -> String {
-    let messages = body["messages"].as_array().cloned().unwrap_or_default();
     llm.requests.lock().unwrap().push(body);
-    let user = messages
-        .iter()
-        .rposition(|m| m["role"] == "user")
-        .unwrap_or(0);
-    let content = messages[user]["content"].as_str().unwrap_or_default();
-    let objective = content
-        .lines()
-        .find_map(|line| line.strip_prefix("Objective: "))
-        .unwrap_or(content);
-    let calls: Vec<Value> = serde_json::from_str(objective).unwrap_or_default();
-    let done = messages[user..]
-        .iter()
-        .filter(|m| m["role"] == "tool")
-        .count();
     let usage = json!({"prompt_tokens": 40, "completion_tokens": 2, "total_tokens": 42});
-    let chunk = match calls.get(done) {
-        Some(call) => json!({"choices": [{"index": 0, "delta": {"tool_calls": [{
-            "index": 0,
-            "id": format!("call_{}", uuid::Uuid::new_v4().simple()),
-            "type": "function",
-            "function": {"name": "command", "arguments": call.to_string()},
-        }]}, "finish_reason": "tool_calls"}], "usage": usage}),
-        None => {
-            json!({"choices": [{"index": 0, "delta": {"content": "done"}, "finish_reason": "stop"}], "usage": usage})
-        }
-    };
+    let chunk = json!({"choices": [{"index": 0, "delta": {"content": "done"}, "finish_reason": "stop"}], "usage": usage});
     format!("data: {chunk}\n\ndata: [DONE]\n\n")
-}
-
-fn tool_outputs(llm: &Llm, marker: &str) -> Vec<Value> {
-    let requests = llm.requests.lock().unwrap();
-    let last = requests
-        .iter()
-        .filter(|body| {
-            body["messages"].as_array().is_some_and(|all| {
-                all.iter().any(|m| {
-                    m["role"] == "user" && m["content"].as_str().is_some_and(|c| c.contains(marker))
-                })
-            })
-        })
-        .max_by_key(|body| body["messages"].as_array().map_or(0, Vec::len))
-        .unwrap_or_else(|| panic!("no llm request for {marker}"));
-    last["messages"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|m| m["role"] == "tool")
-        .map(|m| {
-            serde_json::from_str(m["content"].as_str().unwrap_or_default()).expect("tool envelope")
-        })
-        .collect()
 }
 
 fn redact(text: &str, base: &Path) -> String {
@@ -502,10 +452,6 @@ fn isolated_dirs(home: &Path) -> Vec<String> {
     }
 }
 
-fn comparable(result: &Value) -> Value {
-    support::stable(result, &VOLATILE)
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn dirty_workspaces_are_inspected_and_isolated_without_losing_edits() {
     let mut ev = Evidence::default();
@@ -659,22 +605,9 @@ async fn dirty_workspaces_are_inspected_and_isolated_without_losing_edits() {
     assert_eq!(bounded["data"]["totalChanges"], 7);
     assert_eq!(bounded["data"]["snapshot"], data["snapshot"]);
 
-    // A01 status arm: the agent `command` tool sees the same state.
-    let tool_calls = json!([
-        {"commandId": "workspace.status", "contractVersion": 1, "arguments": {"workspaceId": src}},
-    ])
-    .to_string();
-    let (t2, run2, token2) = admit(&http, &p1, &tool_calls).await;
+    // A second task of the same Project, to show it cannot reach another task's workspace.
+    let (_, run2, token2) = admit(&http, &p1, "second task").await;
     assert_eq!(wait_run(&http, &run2).await["state"], "completed");
-    let tool_results = tool_outputs(&llm, &tool_calls);
-    ev.record(
-        "A01.tool.status",
-        "tool",
-        json!(redact(&json!(tool_results).to_string(), &base)),
-    );
-    assert_eq!(tool_results.len(), 1);
-    assert_eq!(tool_results[0]["trace"]["taskId"], t2);
-    assert_eq!(comparable(&tool_results[0]), comparable(&status));
 
     // Isolating every dirty change fails explicitly on the unsupported ones
     // and leaves nothing behind.

@@ -7,8 +7,8 @@
 //!   folder is untouched;
 //! - `bash` runs confined on macOS (its write into the Project folder is
 //!   denied) and is blocked elsewhere;
-//! - an `agent_inbox` send gets the trial result: no message is stored and no
-//!   receiver runs in a real agent workspace;
+//! - a `delegate` call gets the trial result: no message is stored and no
+//!   teammate runs in a real agent workspace;
 //! - both Variants fetch the same URL and get byte-identical results, from one
 //!   network request; the page summary is traced with the Trial's ids.
 //!
@@ -105,8 +105,8 @@ async fn completions(State(mock): State<Shared>, Json(body): Json<Value>) -> Str
                 json!({"command": format!("touch {marker}")}),
             ));
             calls.push(tool_call(
-                "agent_inbox",
-                json!({"action": "send", "from": "main", "to": "software-engineer", "content": "run this"}),
+                "delegate",
+                json!({"agent_name": "software-engineer", "task": "run this"}),
             ));
         }
         ("tools", calls, String::new())
@@ -301,7 +301,7 @@ async fn create_variant(app: &Router, experiment: &str, name: &str, profile: &st
         json!({"name": name, "spec": {
             "profileId": profile,
             "model": variant_model(profile),
-            "tools": ["write", "read", "web_fetch", "bash", "agent_inbox", "message"],
+            "tools": ["write", "read", "web_fetch", "bash", "delegate", "message"],
         }}),
     )
     .await;
@@ -472,7 +472,7 @@ async fn trials_run_isolated_and_cached() {
     assert!(
         results_a
             .iter()
-            .any(|r| r == "agent_inbox: not available in a trial"),
+            .any(|r| r == "delegate: not available in a trial"),
         "{results_a:?}"
     );
     let inbox: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM agent_messages")

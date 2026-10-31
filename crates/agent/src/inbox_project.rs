@@ -345,7 +345,6 @@ impl InboxDispatcher {
             &main_prompt,
             &workspace,
             &tools,
-            scoped.discovers_tools(),
             &[
                 ("Project", Some(context.to_string())),
                 (
@@ -726,7 +725,6 @@ impl InboxDispatcher {
             &agent_prompt,
             &workspace,
             &tools,
-            scoped.discovers_tools(),
             &[
                 ("Project", Some(context.to_string())),
                 (
@@ -915,9 +913,8 @@ impl InboxDispatcher {
     }
 }
 
-/// Tells Main that a request came from a Studio session, whose app it and the
-/// teammates it delegates to reach with `studio_action` (ADR 0035), and gives
-/// it the session's recent turns, which its own lane does not hold.
+/// Tells Main that a request came from a Studio session (ADR 0035) and gives it
+/// the session's recent turns, which its own lane does not hold.
 async fn studio_origin(
     requests: &ProjectRequests,
     binding: &ProjectRun,
@@ -958,8 +955,7 @@ async fn studio_origin(
         .collect::<Vec<_>>();
     let mut cue = format!(
         "This request comes from the session of Studio `{}`, an app the operator works in. \
-         Read its state and call its actions with `studio_action`; teammates you delegate \
-         to can do the same.",
+         Agents cannot read or act on a Studio yet.",
         session.studio_id
     );
     if !recent.is_empty() {

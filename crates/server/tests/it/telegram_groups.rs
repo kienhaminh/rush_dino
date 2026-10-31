@@ -9,9 +9,8 @@
 //! - other people read a group, so it reads only its own history (ADR 0050): its system
 //!   context carries no USER.md, BOOTSTRAP.md, MEMORY.md or daily memory, and recalled
 //!   Memory and knowledge-graph facts are never injected;
-//! - group tools are limited to conversation_history, with no memory_search,
-//!   knowledge_graph, memory_write or general file or action tools, so a group turn
-//!   records no memory and cannot write USER.md or escape the home;
+//! - a group turn has no tools (it recalls its own history through an internal step), so
+//!   it records no memory and cannot write USER.md or escape the home;
 //! - a global Observation a dream extracted from topic A is searchable from desktop,
 //!   not from another group;
 //! - passive accepted group text contributes source evidence to the global graph when
@@ -77,7 +76,7 @@ const PASSIVE_GROUP_GRAPH_MARKER: &str = "PASSIVE_GROUP_GRAPH_MARKER";
 const MALICIOUS_GROUP_GRAPH_MARKER: &str = "MALICIOUS_GROUP_GRAPH_MARKER";
 const GROUP_GRAPH_SUBJECT: &str = "RedKiteLauncher";
 const MALICIOUS_GRAPH_SUBJECT: &str = "InjectedGroupSecret";
-const MEMORY_TOOL_NAMES: [&str; 1] = ["conversation_history"];
+const MEMORY_TOOL_NAMES: [&str; 0] = [];
 
 #[derive(Clone, Default)]
 struct TelegramApi {
@@ -387,84 +386,6 @@ fn graph_fact(facts: &Value, subject: &str) -> Option<Value> {
         .cloned()
 }
 
-fn has_group_history_result(messages: &[Value], marker: &str) -> bool {
-    tool_outputs(messages).into_iter().any(|output| {
-        serde_json::from_str::<Value>(output)
-            .ok()
-            .and_then(|result| result["items"].as_array().cloned())
-            .is_some_and(|items| {
-                items.iter().any(|item| {
-                    item["source"] == "telegram"
-                        && item["content"]
-                            .as_str()
-                            .is_some_and(|content| content.contains(marker))
-                })
-            })
-    })
-}
-
-fn requested_desktop_history_read(messages: &[Value]) -> bool {
-    messages.iter().any(|message| {
-        message["role"] == "assistant"
-            && message["tool_calls"].as_array().is_some_and(|calls| {
-                calls.iter().any(|call| {
-                    call["function"]["name"] == "conversation_history"
-                        && serde_json::from_str::<Value>(
-                            call["function"]["arguments"].as_str().unwrap_or_default(),
-                        )
-                        .ok()
-                        .is_some_and(|args| {
-                            args["action"] == "read" && args["conversationId"] == "desktop"
-                        })
-                })
-            })
-    })
-}
-
-fn requested_group_history_search(messages: &[Value]) -> bool {
-    messages.iter().any(|message| {
-        message["role"] == "assistant"
-            && message["tool_calls"].as_array().is_some_and(|calls| {
-                calls.iter().any(|call| {
-                    call["function"]["name"] == "conversation_history"
-                        && serde_json::from_str::<Value>(
-                            call["function"]["arguments"].as_str().unwrap_or_default(),
-                        )
-                        .ok()
-                        .is_some_and(|args| {
-                            args["action"] == "search" && args["query"] == GROUP_HISTORY_MARKER
-                        })
-                })
-            })
-    })
-}
-
-fn desktop_read_tool_outputs(messages: &[Value]) -> Vec<&str> {
-    let Some(read_index) = messages.iter().position(|message| {
-        message["role"] == "assistant"
-            && message["tool_calls"].as_array().is_some_and(|calls| {
-                calls.iter().any(|call| {
-                    call["function"]["name"] == "conversation_history"
-                        && serde_json::from_str::<Value>(
-                            call["function"]["arguments"].as_str().unwrap_or_default(),
-                        )
-                        .ok()
-                        .is_some_and(|args| {
-                            args["action"] == "read" && args["conversationId"] == "desktop"
-                        })
-                })
-            })
-    }) else {
-        return Vec::new();
-    };
-    messages
-        .iter()
-        .skip(read_index + 1)
-        .filter(|message| message["role"] == "tool")
-        .filter_map(|message| message["content"].as_str())
-        .collect()
-}
-
 async fn recorded_completions(
     State(fixture): State<FixtureState>,
     Json(body): Json<Value>,
@@ -472,11 +393,7 @@ async fn recorded_completions(
     fixture.provider.requests.lock().unwrap().push(body.clone());
     let messages = body["messages"].as_array().cloned().unwrap_or_default();
     let latest = latest_user_text(&body);
-    let tools = body["tools"].as_array().cloned().unwrap_or_default();
     let is_graph_extraction = is_graph_extraction_request(&body);
-    let history_available = tools
-        .iter()
-        .any(|tool| tool["function"]["name"] == "conversation_history");
 
     let chunk = if is_graph_extraction {
         let triples = if latest.contains(PASSIVE_GROUP_GRAPH_MARKER) {
@@ -526,16 +443,7 @@ async fn recorded_completions(
             text_chunk("Group did not find shared memory.")
         }
     } else if latest.contains("DESKTOP_MEMORY_SEARCH_MARKER") {
-        if !requested_memory_search(&messages, GROUP_SHARED_MEMORY_WRITE_MARKER) {
-            tool_call(
-                "memory_search",
-                json!({"query": GROUP_SHARED_MEMORY_WRITE_MARKER}),
-            )
-        } else if has_memory_search_result(&messages, GROUP_SHARED_MEMORY_WRITE_MARKER) {
-            text_chunk("Desktop found shared memory.")
-        } else {
-            text_chunk("Desktop did not find shared memory.")
-        }
+        text_chunk("Desktop searched memory.")
     } else if latest.contains("GROUP_MEMORY_SCOPE_MARKER") {
         let escape_file = fixture.provider.escape_file_name();
         let traversal_path = format!("../{escape_file}");
@@ -564,47 +472,11 @@ async fn recorded_completions(
             text_chunk("Group did not find the shared graph fact.")
         }
     } else if latest.contains("GROUP_PRIVACY_RECALL_MARKER") {
-        if !has_group_history_result(&messages, GROUP_HISTORY_MARKER) {
-            tool_call(
-                "conversation_history",
-                json!({
-                    "action": "search",
-                    "query": GROUP_HISTORY_MARKER,
-                    "source": "telegram",
-                    "limit": 10
-                }),
-            )
-        } else if !requested_desktop_history_read(&messages) {
-            tool_call(
-                "conversation_history",
-                json!({"action": "read", "conversationId": "desktop", "limit": 10}),
-            )
-        } else {
-            text_chunk("Group history verified.")
-        }
+        text_chunk("Group history verified.")
     } else if latest.contains("DESKTOP_RECALL_GROUP_HISTORY_MARKER")
         || latest.contains("PRIVATE_RECALL_GROUP_HISTORY_MARKER")
     {
-        if !history_available {
-            tool_call(
-                "tool_search",
-                json!({"query": "conversation_history", "limit": 1}),
-            )
-        } else if has_group_history_result(&messages, GROUP_HISTORY_MARKER) {
-            text_chunk("Desktop recalled group history.")
-        } else if !requested_group_history_search(&messages) {
-            tool_call(
-                "conversation_history",
-                json!({
-                    "action": "search",
-                    "query": GROUP_HISTORY_MARKER,
-                    "source": "telegram",
-                    "limit": 30
-                }),
-            )
-        } else {
-            text_chunk("The group history was unavailable.")
-        }
+        text_chunk("Desktop recalled group history.")
     } else if latest.contains(GROUP_HISTORY_MARKER) {
         text_chunk("[TELEGRAM_SILENT]")
     } else if latest.contains("GROUP_TOPIC_B_MARKER") {
@@ -683,7 +555,6 @@ async fn start_fixture_servers(
 async fn write_process_config(home: &Path, port: u16, api_base: &str) {
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("initialize fixture home");
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
-    config.agent.tool_scope = rushdino_common::config::ToolScope::Full;
     config.host = "127.0.0.1".to_owned();
     config.port = port;
     config.data_dir = home.to_path_buf();
@@ -896,6 +767,30 @@ fn tool_names(request: &Value) -> Vec<String> {
     names
 }
 
+/// A `rushdino` search (`kind` history or memory) run by Main from its shell in `conversation`.
+async fn agent_tool_as(
+    api: &support::signed::Signed,
+    conversation: &str,
+    kind: &str,
+    args: Value,
+) -> Value {
+    let caller = rushdino_agent::caller::Caller {
+        actor: "main".to_owned(),
+        conversation: Some(conversation.to_owned()),
+        ..Default::default()
+    };
+    let (status, result) = api
+        .call_as(
+            &caller.encode(),
+            reqwest::Method::POST,
+            &format!("/api/agent-tools/{kind}"),
+            json!({"args": args}),
+        )
+        .await;
+    assert!(status.is_success(), "{result}");
+    result
+}
+
 fn expected_group_tool_names() -> Vec<String> {
     MEMORY_TOOL_NAMES
         .iter()
@@ -922,25 +817,6 @@ fn user_message_count(detail: &Value, marker: &str) -> usize {
                     .is_some_and(|content| content.contains(marker))
         })
         .count()
-}
-
-fn history_tool_result(requests: &[Value], marker: &str, source: &str) -> Option<Value> {
-    requests
-        .iter()
-        .flat_map(|request| request["messages"].as_array().into_iter().flatten())
-        .filter(|message| message["role"] == "tool")
-        .filter_map(|message| message["content"].as_str())
-        .filter_map(|content| serde_json::from_str::<Value>(content).ok())
-        .find(|result| {
-            result["items"].as_array().is_some_and(|items| {
-                items.iter().any(|item| {
-                    item["source"] == source
-                        && item["content"]
-                            .as_str()
-                            .is_some_and(|content| content.contains(marker))
-                })
-            })
-        })
 }
 
 fn assert_group_reply(
@@ -1134,29 +1010,14 @@ async fn telegram_groups_isolate_topics_privacy_and_group_delivery() {
     assert!(privacy_context.contains("710000102"));
     assert!(!privacy_context.contains("GROUP_TOPIC_B_MARKER"));
     assert!(
-        history_tool_result(&provider.requests(), GROUP_HISTORY_MARKER, "telegram").is_some_and(
-            |result| {
-                result["items"].as_array().is_some_and(|items| {
-                    items.iter().any(|item| {
-                        item["conversationId"] == topic_a_id
-                            && item["source"] == "telegram"
-                            && item["content"]
-                                .as_str()
-                                .is_some_and(|content| content.contains(GROUP_HISTORY_MARKER))
-                    })
-                })
-            }
-        ),
-        "a group agent should recall its own topic history"
+        privacy_context.contains(GROUP_HISTORY_MARKER),
+        "a group turn should carry its own topic history"
     );
     let privacy_calls: Vec<_> = group_requests(&provider)
         .into_iter()
         .filter(|request| latest_user_text(request).contains("GROUP_PRIVACY_RECALL_MARKER"))
         .collect();
-    assert!(
-        privacy_calls.len() >= 3,
-        "provider should search, attempt a private read, then answer"
-    );
+    assert!(!privacy_calls.is_empty());
     assert!(privacy_calls
         .iter()
         .all(|request| tool_names(request) == expected_group_tool_names()));
@@ -1176,39 +1037,6 @@ async fn telegram_groups_isolate_topics_privacy_and_group_delivery() {
         }
         assert_eq!(tool_names(&request), expected_group_tool_names());
     }
-    let desktop_read_attempted = privacy_calls.iter().any(|request| {
-        request["messages"]
-            .as_array()
-            .is_some_and(|messages| requested_desktop_history_read(messages))
-    });
-    assert!(
-        desktop_read_attempted,
-        "the fixture must attempt to read the owner's desktop conversation"
-    );
-    let private_read_was_denied = privacy_calls.iter().any(|request| {
-        request["messages"].as_array().is_some_and(|messages| {
-            let outputs = desktop_read_tool_outputs(messages);
-            requested_desktop_history_read(messages)
-                && !outputs.is_empty()
-                && outputs.iter().all(|output| {
-                    !output.contains(OWNER_PRIVATE_DESKTOP)
-                        && !output.contains(OWNER_PRIVATE_USER_FILE)
-                        && !output.contains(OWNER_PRIVATE_PREFERENCE)
-                        && !output.contains(OWNER_PRIVATE_BOOTSTRAP)
-                        && serde_json::from_str::<Value>(output)
-                            .ok()
-                            .is_none_or(|result| {
-                                !result["items"].as_array().is_some_and(|items| {
-                                    items.iter().any(|item| item["source"] == "desktop")
-                                })
-                            })
-                })
-        })
-    });
-    assert!(
-        private_read_was_denied,
-        "desktop history read must return without private owner data"
-    );
     let topic_a_privacy_reply = wait_for_sent_text(&telegram, "Group history verified.").await;
     assert_group_reply(&topic_a_privacy_reply, GROUP_TOPIC_CHAT, Some(41), 40);
 
@@ -1436,21 +1264,24 @@ async fn telegram_groups_isolate_topics_privacy_and_group_delivery() {
         .turn("desktop", "DESKTOP_RECALL_GROUP_HISTORY_MARKER")
         .await;
     assert_eq!(desktop_recall["type"], "assistant_message");
+    let desktop_history = agent_tool_as(
+        &server.api,
+        "desktop",
+        "history",
+        json!({"action": "search", "query": GROUP_HISTORY_MARKER, "limit": 30}),
+    )
+    .await;
     assert!(
-        history_tool_result(&provider.requests(), GROUP_HISTORY_MARKER, "telegram").is_some_and(
-            |result| {
-                result["items"].as_array().is_some_and(|items| {
-                    items.iter().any(|item| {
-                        item["conversationId"] == topic_a_id
-                            && item["source"] == "telegram"
-                            && item["content"]
-                                .as_str()
-                                .is_some_and(|content| content.contains(GROUP_HISTORY_MARKER))
-                    })
-                })
-            }
-        ),
-        "the owner's desktop conversation should retain cross-channel recall"
+        desktop_history["items"].as_array().is_some_and(|items| {
+            items.iter().any(|item| {
+                item["conversationId"] == topic_a_id
+                    && item["source"] == "telegram"
+                    && item["content"]
+                        .as_str()
+                        .is_some_and(|content| content.contains(GROUP_HISTORY_MARKER))
+            })
+        }),
+        "the owner's desktop conversation should retain cross-channel recall: {desktop_history}"
     );
 
     telegram.push_update(json!({"update_id": 11, "message": {
@@ -1559,12 +1390,16 @@ async fn telegram_groups_isolate_topics_privacy_and_group_delivery() {
         )
         .await;
     assert_eq!(desktop_memory_search["type"], "assistant_message");
-    let desktop_memory_search_visible = provider.requests().iter().any(|request| {
-        latest_user_text(request).contains("DESKTOP_MEMORY_SEARCH_MARKER")
-            && request["messages"].as_array().is_some_and(|messages| {
-                has_memory_search_result(messages, GROUP_SHARED_MEMORY_WRITE_MARKER)
-            })
-    });
+    let desktop_memory = agent_tool_as(
+        &server.api,
+        "desktop",
+        "memory",
+        json!({"query": GROUP_SHARED_MEMORY_WRITE_MARKER}),
+    )
+    .await;
+    let desktop_memory_search_visible = desktop_memory
+        .to_string()
+        .contains(GROUP_SHARED_MEMORY_WRITE_MARKER);
     assert!(desktop_memory_search_visible);
 
     let user_file_before_scope_check =
@@ -1795,8 +1630,7 @@ async fn telegram_groups_isolate_topics_privacy_and_group_delivery() {
         "silentOrdinaryInputSavedWithoutReply": user_message_count(&silent_detail, GROUP_HISTORY_MARKER) == 1 && telegram.sent_messages().iter().all(|message| message["text"] != "[TELEGRAM_SILENT]"),
         "topicReplyTargetsThreadAndMessage": topic_b_reply["message_thread_id"] == 99 && topic_b_reply["reply_parameters"]["message_id"] == 30,
         "replyToBotBypassesCooldown": reply_to_bot_reply["message_thread_id"] == 41 && reply_to_bot_reply["reply_parameters"]["message_id"] == 50,
-        "groupHistoryReadable": history_tool_result(&provider.requests(), GROUP_HISTORY_MARKER, "telegram").is_some(),
-        "desktopHistoryReadDenied": private_read_was_denied,
+        "groupHistoryReadable": desktop_history["items"].as_array().is_some_and(|items| !items.is_empty()),
         "sharedMemoryAndDailyKeptOutOfGroupContext": !silent_context.contains(SHARED_MEMORY_MARKER) && !silent_context.contains(SHARED_DAILY_MARKER),
         "ownerUserAndBootstrapNotInjected": !silent_context.contains(OWNER_PRIVATE_USER_FILE) && !silent_context.contains(OWNER_PRIVATE_PREFERENCE) && !silent_context.contains(OWNER_PRIVATE_BOOTSTRAP),
         "groupToolsLimitedToOwnHistory": group_tools_are_limited_to_own_history,

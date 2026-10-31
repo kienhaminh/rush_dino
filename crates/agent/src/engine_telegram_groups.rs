@@ -25,7 +25,7 @@ pub(crate) fn group_system_prompt() -> String {
          you know only what was said here: the owner's Memory, Projects, documents and private \
          conversations are not available, and you must not claim to know them. Attribute conflicting \
          claims rather than treating every participant's statement as the owner's preference. \
-         You may use conversation_history only for this Telegram group conversation. When silence is \
+         Earlier messages of this group may be recalled for you as runtime context. When silence is \
          preferable, respond with exactly {TELEGRAM_SILENT} and nothing else."
     )
 }
@@ -99,22 +99,13 @@ impl AgentEngine {
         Ok(())
     }
 
+    /// A group turn has no tools; it recalls only its own history through
+    /// [`Self::telegram_group_recall_message`] (ADR 0050).
     pub(crate) fn telegram_group_tooling(&self) -> (Arc<ToolRegistry>, Arc<SessionToolContext>) {
-        // Only this group's own history (ADR 0050).
-        let allowed = ["conversation_history"];
-        let tools = self
-            .session_ctx
-            .pool_tools()
-            .iter()
-            .filter(|tool| allowed.contains(&tool.name()))
-            .cloned()
-            .collect();
-        let session = Arc::new(SessionToolContext::new(tools).restricted_to(&allowed));
-        let registry = Arc::new(ToolRegistry::new());
-        for tool in session.pool_tools() {
-            registry.insert(tool.clone());
-        }
-        (registry, session)
+        (
+            Arc::new(ToolRegistry::new()),
+            Arc::new(SessionToolContext::new(Vec::new())),
+        )
     }
 
     /// Excerpts of this group's own earlier messages related to `spoken` and not among the

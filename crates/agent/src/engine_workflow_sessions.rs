@@ -43,28 +43,7 @@ pub struct WorkflowSessionOutput {
     pub content: String,
 }
 
-const BLOCKED_TOOLS: &[&str] = &[
-    "agent_delete",
-    "agent_inbox",
-    "agent_team",
-    "coding_agent",
-    "command",
-    "conversation_history",
-    "cron_list",
-    "cron_manage",
-    "delegate",
-    "message",
-    "project",
-    "request_user_input",
-    "session_manage",
-    "session_send",
-    "spec",
-    "spawn_agents",
-    "studio",
-    "studio_action",
-    "task",
-    "workflow",
-];
+const BLOCKED_TOOLS: &[&str] = &["coding_agent", "delegate", "message", "request_user_input"];
 
 /// A session attempt's append-only checkpoint. This is separate from any
 /// foreground or Project-PM transcript and deliberately needs no runtime run.
@@ -391,7 +370,7 @@ fn select_workflow_session_tool_names(
         // The epoch tool digest already matches the live registry, so a missing
         // name was never registered (for example a disabled knowledge graph).
         // Dropping it narrows authority and keeps bundled agents runnable.
-        if name != "tool_search" && !available.contains(name) {
+        if !available.contains(name) {
             tracing::info!(tool = %name, "workflow agent tool is not registered; skipping");
             continue;
         }

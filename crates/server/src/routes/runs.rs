@@ -49,6 +49,7 @@ pub struct WaitQuery {
 
 pub async fn create_run(
     State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
     Json(payload): Json<CreateRunRequest>,
 ) -> Result<Json<RunSnapshot>> {
     let engine = state.engine()?;
@@ -76,6 +77,14 @@ pub async fn create_run(
     };
     overrides.selected_skills = selected_skills;
     if let Some(project) = &payload.project_id {
+        // Main handing work to a Project from its own shell relays it: the task is Main's
+        // words, not the operator's, and the Project run inherits Main's run.
+        let relayed_by = headers
+            .get(rushdino_agent::caller::CALLER_HEADER)
+            .and_then(|value| value.to_str().ok())
+            .and_then(rushdino_agent::caller::Caller::decode)
+            .filter(|caller| caller.actor == "main")
+            .map(|caller| caller.root_run.or(caller.run));
         return Ok(Json(
             engine
                 .project_requests
@@ -84,8 +93,8 @@ pub async fn create_run(
                     conversation_id,
                     &session_id,
                     &payload.message,
-                    None,
-                    true,
+                    relayed_by.clone().flatten().as_deref(),
+                    relayed_by.is_none(),
                     overrides,
                 )
                 .await?,

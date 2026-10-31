@@ -83,14 +83,13 @@ pub fn system_prompt_layers(
     session_ctx: &SessionToolContext,
     agents: &[crate::agent_manager::AgentTemplate],
 ) -> PromptLayers {
-    let mut params = system_prompt_params(
+    let params = system_prompt_params(
         config,
         memory,
         skills,
         session_ctx.active_definitions(),
         agents,
     );
-    params.tool_discovery = session_ctx.discovers_tools();
     build_prompt_layers(params)
 }
 
@@ -156,7 +155,6 @@ pub fn system_prompt_params(
         truncation_warnings: vec![],
         workspace_dir: Some(memory.root().display().to_string()),
         user_preference_summary,
-        tool_discovery: true,
     }
 }
 

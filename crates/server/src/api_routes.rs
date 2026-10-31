@@ -276,6 +276,12 @@ api_routes! {
     "/api/projects/:id/specs/:slug" {
         GET routes::specs::get => "Get a spec",
     }
+    "/api/projects/:id/specs/:slug/draft" {
+        POST routes::specs::draft => "Open or replace a spec's draft",
+    }
+    "/api/projects/:id/specs/:slug/submit" {
+        POST routes::specs::submit => "Submit a spec's draft for approval",
+    }
     "/api/projects/:id/specs/:slug/revisions/:revision/decision" {
         POST routes::specs::decide => "Accept or reject a spec revision",
     }

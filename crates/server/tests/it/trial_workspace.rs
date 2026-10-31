@@ -6,7 +6,7 @@
 //! - on macOS the fork is an APFS clone and `bash` writes inside the copy but
 //!   is denied in `$HOME` and `/tmp`; elsewhere the fork is a Git worktree
 //!   and `bash` is blocked;
-//!   `memory_write` records no memory in a Trial, and nothing reaches the live home;
+//!   nothing reaches the live home;
 //! - applying Trial B writes exactly B's changes; a file the operator edited
 //!   during the Trial is a conflict and keeps the operator's content; a second
 //!   apply changes nothing;
@@ -100,12 +100,7 @@ async fn completions(State(mock): State<Shared>, Json(body): Json<Value>) -> Str
                     "echo ok > inside.txt; echo inside=$?; touch \"$HOME/{probe}\"; echo home=$?; echo x > /tmp/{probe}; echo tmp=$?"
                 )}),
             ),
-            tool_call(
-                "memory_write",
-                json!({"content": format!("trial memory {probe}")}),
-            ),
         ],
-        (true, MODEL_A, 3) => vec![tool_call("memory_search", json!({"query": probe}))],
         (true, MODEL_B, 0) => {
             let project = mock.project.lock().unwrap().clone();
             std::fs::write(project.join("notes.txt"), "operator edit\n").expect("operator edit");
@@ -192,7 +187,7 @@ async fn create_experiment(app: &Router, name: &str, profile: &str) -> String {
         json!({"name": profile, "spec": {
             "profileId": profile,
             "model": crate::experiment_trials::variant_model(profile),
-            "tools": ["write", "read", "bash", "memory_write", "memory_search"],
+            "tools": ["write", "read", "bash"],
         }}),
     )
     .await;
@@ -325,7 +320,7 @@ async fn trials_fork_capture_apply_and_clean_up() {
             json!({"name": name, "spec": {
                 "profileId": profile,
                 "model": crate::experiment_trials::variant_model(profile),
-                "tools": ["write", "read", "bash", "memory_write", "memory_search"],
+                "tools": ["write", "read", "bash"],
             }}),
         )
         .await;
@@ -406,12 +401,6 @@ async fn trials_fork_capture_apply_and_clean_up() {
     let _ = std::fs::remove_file(&home_probe);
     let _ = std::fs::remove_file(&tmp_probe);
     assert_eq!(escaped, (false, false), "bash wrote outside the copy");
-    assert!(
-        results_a
-            .iter()
-            .any(|r| r.contains("does not record memory")),
-        "{results_a:?}"
-    );
     let live_observations: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM observations WHERE instr(content, ?1) > 0")
             .bind(&probe)
@@ -421,12 +410,6 @@ async fn trials_fork_capture_apply_and_clean_up() {
     assert_eq!(
         live_observations, 0,
         "the Trial's note reached the live home"
-    );
-    assert!(
-        results_a
-            .iter()
-            .any(|r| r.contains("\"results\"") && !r.contains(&format!("trial memory {probe}"))),
-        "memory_search found a note memory_write refused: {results_a:?}"
     );
     assert_eq!(
         std::fs::read_to_string(home.path().join("MEMORY.md")).unwrap_or_default(),

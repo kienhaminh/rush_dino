@@ -12,7 +12,7 @@ A conversation's system prompt is an Epoch snapshot, refreshed only at the next 
 - `MEMORY.md` and daily notes are read from their current contents through memory tools, independently of prompt refresh.
 - Snapshots serve tracing, Dreaming evidence, Experiments and Workflow runs; they do not model provider cache lifetime. The operator can see when the current prompt differs from the bound snapshot, with pending changes waiting for the boundary. Contents and ordering are deterministic so the prefix is identical between turns.
 
-Why: stable contents preserve the cached system prefix between turns, and prompt changes land alongside the compacted history, which changes anyway. Tool discovery and provider cache policies can still affect reuse independently.
+Why: stable contents preserve the cached system prefix between turns, and prompt changes land alongside the compacted history, which changes anyway. Provider cache policies can still affect reuse independently.
 
 ## Knowledge is Documents and facts, in layers; Library is folded in (ADR 0052)
 
@@ -21,7 +21,7 @@ Why: stable contents preserve the cached system prefix between turns, and prompt
 - `rushdino knowledge search` returns both kinds, labelled: inside a Project, its `project` layer and `global`; outside any Project, `projects` (one layer per Project that matches) and `global`; with a precedence note. An agent inside a Project cannot name another. A Telegram group cannot search Knowledge (ADR 0050).
 - The recall hint takes its Knowledge item from a Document, else from a fact.
 
-Why: "document is also knowledge"; a separate Library name made agents treat the knowledge graph as the only Knowledge and left facts with no CLI, while Documents and facts answer the same question about the work. Accepted cost: code, API, UI and the `library_search` tool keep the Library name until renamed.
+Why: "document is also knowledge"; a separate Library name made agents treat the knowledge graph as the only Knowledge and left facts with no CLI, while Documents and facts answer the same question about the work. Accepted cost: code, API and UI keep the Library name until renamed.
 
 ## Memory and Knowledge load passively, with a recall hint (ADR 0051)
 

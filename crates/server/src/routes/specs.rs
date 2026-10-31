@@ -1,9 +1,13 @@
 //! The operator's view and decisions on a Project's Specs.
 use axum::{
     extract::{Path, State},
+    http::HeaderMap,
     Json,
 };
-use rushdino_agent::specs::{Decision, SpecStore};
+use rushdino_agent::{
+    caller::{Caller, CALLER_HEADER},
+    specs::{Decision, SpecStore},
+};
 use rushdino_common::{AppError, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -17,6 +21,31 @@ const OPERATOR: &str = "operator";
 pub struct DecisionRequest {
     pub decision: String,
     pub note: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DraftRequest {
+    pub title: Option<String>,
+    pub content: String,
+}
+
+/// Who writes a draft: the agent named by the caller header, or the operator. An agent working
+/// in a Project cannot write another Project's Specs.
+fn author(headers: &HeaderMap, project: &str) -> Result<String> {
+    let caller = headers
+        .get(CALLER_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(Caller::decode);
+    match caller {
+        Some(caller) if caller.project.as_deref().is_some_and(|own| own != project) => {
+            Err(AppError::Validation(format!(
+                "this agent works in another Project; it cannot change Project {project}'s Specs"
+            )))
+        }
+        Some(caller) => Ok(format!("agent:{}", caller.actor)),
+        None => Ok(OPERATOR.to_owned()),
+    }
 }
 
 async fn store(state: &AppState, project: &str) -> Result<SpecStore> {
@@ -84,4 +113,36 @@ pub async fn reinstate(
     Ok(Json(json!(
         store(&state, &id).await?.reinstate(&id, &slug).await?
     )))
+}
+
+/// Opens or replaces the Spec's one open draft.
+pub async fn draft(
+    Path((id, slug)): Path<(String, String)>,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<DraftRequest>,
+) -> Result<Json<Value>> {
+    let author = author(&headers, &id)?;
+    let revision = store(&state, &id)
+        .await?
+        .draft(
+            &id,
+            &slug,
+            request.title.as_deref(),
+            &request.content,
+            &author,
+        )
+        .await?;
+    Ok(Json(json!({ "revision": revision })))
+}
+
+/// Sends the open draft for the operator's approval.
+pub async fn submit(
+    Path((id, slug)): Path<(String, String)>,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>> {
+    author(&headers, &id)?;
+    let revision = store(&state, &id).await?.submit(&id, &slug).await?;
+    Ok(Json(json!({ "revision": revision })))
 }

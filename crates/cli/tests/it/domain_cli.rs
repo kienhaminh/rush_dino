@@ -335,6 +335,40 @@ async fn domain_commands_drive_projects_skills_config_and_runs() {
 
     let specs = call!(&["project", "spec", "list", "--project", &runs_id, "--json"]).json();
     assert!(specs["items"].is_array(), "{specs}");
+    let spec_file = home.join("login.md");
+    std::fs::write(
+        &spec_file,
+        "# Login\n\n## Goal\nOperators sign in.\n\n## Scope\nPassword login.\n\n\
+         ## Acceptance criteria\n- AC-1: sessions expire after 30 minutes.\n",
+    )
+    .expect("spec file");
+    let spec_file = spec_file.to_str().expect("utf-8 path");
+    let drafted = call!(&[
+        "project",
+        "spec",
+        "draft",
+        "--project",
+        &runs_id,
+        "login",
+        "--title",
+        "Login",
+        "--file",
+        spec_file,
+        "--json"
+    ])
+    .json();
+    assert_eq!(drafted["revision"]["state"], "draft", "{drafted}");
+    let submitted = call!(&[
+        "project",
+        "spec",
+        "submit",
+        "--project",
+        &runs_id,
+        "login",
+        "--json"
+    ])
+    .json();
+    assert_eq!(submitted["revision"]["state"], "submitted", "{submitted}");
 
     std::fs::write(
         home.join("MEMORY.md"),
@@ -385,6 +419,15 @@ async fn domain_commands_drive_projects_skills_config_and_runs() {
             .expect("sent message");
     assert_eq!((from.as_str(), queue.as_str()), ("probe", "probe@desktop"));
     pool.close().await;
+    let deleted = call!(&["agent", "delete", "probe", "--json"]).json();
+    assert_eq!(deleted["deleted"], true, "{deleted}");
+    let agents = call!(&["agent", "list", "--json"]).json();
+    assert!(
+        !agents["items"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|agent| agent["id"] == "probe")),
+        "{agents}"
+    );
     // `project` is shared: catalog actions answer with an envelope, the rest are domain commands.
     let renamed = call!(&["project", "update", &runs_id, "--name", "Runs2", "--json"]).json();
     assert!(renamed.is_object(), "{renamed}");

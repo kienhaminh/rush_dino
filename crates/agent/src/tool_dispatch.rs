@@ -11,10 +11,8 @@ use rushdino_security::{taint::TaintLevel, validation::scan_prompt_injection};
 use tokio::sync::mpsc;
 
 use crate::{
-    react_loop::StreamingEvent,
-    react_loop_guard::TurnGuard,
-    tool_registry::ToolRegistry,
-    tools::{present_message::PresentMessageResult, workflow::with_tool_call_id},
+    react_loop::StreamingEvent, react_loop_guard::TurnGuard, tool_registry::ToolRegistry,
+    tools::present_message::PresentMessageResult,
 };
 
 /// Timing data for a single tool execution, returned from the react loop for persistence.
@@ -186,13 +184,12 @@ pub(crate) async fn dispatch_tool_calls(
 
                 if let Some(tool) = registry.get(&call.name) {
                     let start = Instant::now();
-                    let execution = std::panic::AssertUnwindSafe(with_tool_call_id(
-                        call.id.clone(),
+                    let execution = std::panic::AssertUnwindSafe(
                         crate::model_choice::with_provider(
                             provider,
                             tool.execute(call.arguments.clone()),
                         ),
-                    ))
+                    )
                     .catch_unwind();
                     let finished = match tool.timeout() {
                         Some(limit) => tokio::time::timeout(limit, execution)

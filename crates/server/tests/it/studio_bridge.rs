@@ -8,8 +8,7 @@
 //! - an app message admits a Run without the `agent` permission;
 //! - a Studio and Project pair gets more than one session;
 //! - a bound session's message runs outside the Project's Main, so it skips
-//!   teammate selection (ADR 0026), or Main and its teammates lose
-//!   `studio_action`, or the answer never returns to the Studio session;
+//!   teammate selection (ADR 0026), or the answer never returns to the Studio session;
 //! - a bound session admits a Run directly, or a Project request through the
 //!   runs API, bypassing the Studio route;
 //! - a bound session holds two open Project requests, or the app hears an
@@ -19,12 +18,7 @@
 //! - Main answers without the Studio session's earlier turns, or gets the
 //!   current message, an uncut long turn or more than 10 turns among them;
 //! - clearing the session while Main's answer is being written strands it;
-//! - published state does not reach the agent;
-//! - an agent's action call never reaches the open page, its result never
-//!   returns, or a call while closed blocks the Run instead of failing;
-//! - `studio_action` works outside a Studio session;
 //! - one Studio's session is reachable through another Studio's routes.
-use std::time::Duration;
 
 use reqwest::{Method, StatusCode};
 use serde_json::{json, Value};
@@ -45,50 +39,6 @@ fn bundle(permissions: Value) -> Value {
         }).to_string(),
         "index.html": "<!doctype html><h1>music</h1>",
     }})
-}
-
-/// Polls as page `page` until an action call arrives and returns it.
-async fn claim(api: &crate::support::signed::Signed, actions: &str) -> Value {
-    for _ in 0..400 {
-        let pending = api.get(&format!("{actions}?host=page")).await;
-        if let Some(call) = pending["calls"].as_array().and_then(|c| c.first()) {
-            return call.clone();
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
-    panic!("the action call never reached the page");
-}
-
-async fn run_turn(h: &ToolHarness, path: &str, body: Value) -> Value {
-    let (status, run) = h.api.call(Method::POST, path, Some(body)).await;
-    assert_eq!(status, StatusCode::OK, "{run}");
-    let id = run["id"].as_str().expect("run id");
-    let waited = h
-        .api
-        .get(&format!(
-            "/api/runs/{id}/wait?timeoutMs=30000&requireTerminal=true"
-        ))
-        .await;
-    assert_eq!(waited["state"], "completed", "{waited}");
-    waited
-}
-
-/// The tool result the recorded LLM got back for `message`.
-fn tool_result(h: &ToolHarness, message: &str) -> String {
-    let requests = h.requests.lock().unwrap();
-    requests
-        .iter()
-        .rev()
-        .find_map(|request| {
-            let all = request["messages"].as_array()?;
-            let user = all.iter().rposition(|m| m["content"] == message)?;
-            all[user..]
-                .iter()
-                .find(|m| m["role"] == "tool")
-                .and_then(|m| m["content"].as_str())
-                .map(str::to_owned)
-        })
-        .expect("tool result for the message")
 }
 
 /// Waits for the message `id` in `conversation`.
@@ -168,7 +118,7 @@ async fn a_project_bound_studio_session_works_through_the_projects_main() {
                 "name": "scout",
                 "description": "Works in Studios",
                 "systemPrompt": "You are Scout, a teammate.",
-                "tools": "studio_action",
+                "tools": "read",
                 "create": true,
             }),
         )
@@ -183,10 +133,8 @@ async fn a_project_bound_studio_session_works_through_the_projects_main() {
         .expect("session")
         .to_owned();
 
-    // Main coordinates the message in the Project and delegates to a
-    // teammate, who still reaches the Studio through studio_action.
-    let teammate =
-        json!({"tool": "studio_action", "args": {"action": "list"}, "by": "scout"}).to_string();
+    // Main coordinates the message in the Project and delegates to a teammate.
+    let teammate = "Look over the music Studio.".to_owned();
     let message =
         json!({"tool": "delegate", "args": {"agent_name": "scout", "task": teammate}}).to_string();
     *h.llm.no_tools_reply.lock().unwrap() = Some("Scout listed the music Studio.".into());
@@ -248,9 +196,6 @@ async fn a_project_bound_studio_session_works_through_the_projects_main() {
         coordinator_saw_studio,
         "Main is not told the request comes from a Studio"
     );
-    let listed: Value = serde_json::from_str(&tool_result(&h, &teammate)).expect("list json");
-    assert_eq!(listed["studio"], "music", "{listed}");
-    assert_eq!(listed["project"], project.as_str(), "{listed}");
 
     // The operator's message and Main's answer stay in the Studio session,
     // with no acknowledgement for the app to answer.
@@ -340,8 +285,7 @@ async fn a_project_bound_studio_session_works_through_the_projects_main() {
     let after_stop = send_and_wait(&h, &messages, &conversation, "after stop").await;
 
     // So does a request whose Main run fails.
-    *h.llm.rate_limit_system_with.lock().unwrap() =
-        Some("Use tool_search to load any missing schemas".into());
+    *h.llm.rate_limit_system_with.lock().unwrap() = Some("Your tool scope is:".into());
     let (status, failing) = h
         .api
         .call(
@@ -465,7 +409,6 @@ async fn a_project_bound_studio_session_works_through_the_projects_main() {
         "studio_bound_session.json",
         &json!({
             "run": run,
-            "teammateList": listed,
             "answer": answered,
             "next": next,
             "stopped": stopped,
@@ -556,7 +499,7 @@ async fn studio_bridge_reaches_storage_state_actions_and_the_session() {
     assert_ne!(bound_conversation, conversation);
     assert_eq!(bound["projectId"], project.as_str());
 
-    // Published state reaches the agent through studio_action list.
+    // The app publishes its state.
     let (status, body) = h
         .api
         .call(
@@ -566,220 +509,6 @@ async fn studio_bridge_reaches_storage_state_actions_and_the_session() {
         )
         .await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
-    let list = json!({"tool": "studio_action", "args": {"action": "list"}}).to_string();
-    run_turn(
-        &h,
-        &format!("/api/studios/music/sessions/{conversation}/messages"),
-        json!({"message": list, "fromApp": true, "revision": 1}),
-    )
-    .await;
-    let listed: Value = serde_json::from_str(&tool_result(&h, &list)).expect("list json");
-    assert_eq!(listed["state"], json!({"tracks": ["drums"]}));
-    assert_eq!(listed["actions"][0]["name"], "addTrack");
-    assert_eq!(listed["open"], false);
-    evidence.push(json!({"case": "state_and_list", "tool": listed}));
-
-    // Closed: the call fails at once instead of blocking the Run.
-    let call = json!({"tool": "studio_action", "args": {
-        "action": "call", "name": "addTrack", "input": {"name": "Bass"}
-    }})
-    .to_string();
-    run_turn(
-        &h,
-        &format!("/api/studios/music/sessions/{conversation}/messages"),
-        json!({"message": call}),
-    )
-    .await;
-    let closed = tool_result(&h, &call);
-    assert!(closed.contains("studio_unavailable"), "{closed}");
-
-    // Open: the page claims the call, runs it and posts the result.
-    let actions = format!("/api/studios/music/sessions/{conversation}/actions");
-    let (status, _) = h
-        .api
-        .call(Method::GET, &format!("{actions}?host=../x"), None)
-        .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "host ids are checked");
-    let (status, _) = h.api.call(Method::GET, &actions, None).await;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "pages from before host ids still poll"
-    );
-    let (status, _) = h.api.call(Method::DELETE, &actions, None).await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
-    // Pages without host ids share one host, so a closed one may poll again.
-    let (status, _) = h.api.call(Method::GET, &actions, None).await;
-    assert_eq!(status, StatusCode::OK);
-    assert!(h
-        .state
-        .engine()
-        .expect("engine")
-        .studio_actions
-        .is_open(&conversation));
-    let (status, _) = h.api.call(Method::DELETE, &actions, None).await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
-    h.api.get(&format!("{actions}?host=page")).await;
-    let page = {
-        let api = h.api.clone();
-        let actions = actions.clone();
-        tokio::spawn(async move {
-            let call = claim(&api, &actions).await;
-            assert_eq!(call["name"], "addTrack");
-            assert_eq!(call["input"], json!({"name": "Bass"}));
-            let id = call["id"].as_str().expect("call id");
-            let (status, _) = api
-                .call(
-                    Method::POST,
-                    &format!("{actions}/{id}"),
-                    Some(json!({"ok": true, "result": {"trackId": 2}})),
-                )
-                .await;
-            assert_eq!(status, StatusCode::NO_CONTENT);
-            call
-        })
-    };
-    let call_open = json!({"tool": "studio_action", "args": {
-        "action": "call", "name": "addTrack", "input": {"name": "Bass"}
-    }, "n": 2})
-    .to_string();
-    run_turn(
-        &h,
-        &format!("/api/studios/music/sessions/{conversation}/messages"),
-        json!({"message": call_open}),
-    )
-    .await;
-    let delivered = page.await.expect("page");
-    let returned: Value = serde_json::from_str(&tool_result(&h, &call_open)).expect("result");
-    assert_eq!(returned["result"], json!({"trackId": 2}));
-    evidence
-        .push(json!({"case": "action_round_trip", "delivered": delivered, "returned": returned}));
-
-    // Results are capped at 64 KiB and app errors are cut to 2000 characters.
-    let page = {
-        let api = h.api.clone();
-        let actions = actions.clone();
-        tokio::spawn(async move {
-            let call = claim(&api, &actions).await;
-            let id = call["id"].as_str().expect("call id");
-            let (status, _) = api
-                .call(
-                    Method::POST,
-                    &format!("{actions}/{id}"),
-                    Some(json!({"ok": true, "result": "x".repeat(64 * 1024 + 1)})),
-                )
-                .await;
-            assert_eq!(status, StatusCode::BAD_REQUEST, "oversized result");
-            let (status, _) = api
-                .call(
-                    Method::POST,
-                    &format!("{actions}/{id}"),
-                    Some(json!({"ok": false, "error": "e".repeat(5_000)})),
-                )
-                .await;
-            assert_eq!(status, StatusCode::NO_CONTENT);
-        })
-    };
-    let call_capped = json!({"tool": "studio_action", "args": {
-        "action": "call", "name": "addTrack", "input": {"name": "Long"}
-    }, "n": 3})
-    .to_string();
-    run_turn(
-        &h,
-        &format!("/api/studios/music/sessions/{conversation}/messages"),
-        json!({"message": call_capped}),
-    )
-    .await;
-    page.await.expect("page");
-    let capped = tool_result(&h, &call_capped);
-    assert!(capped.contains(&"e".repeat(2_000)), "{capped}");
-    assert!(!capped.contains(&"e".repeat(2_001)), "error is cut");
-    evidence.push(json!({"case": "result_limits", "errorChars": capped.matches('e').count()}));
-
-    // Another tab on the same session leaving does not fail this page's call.
-    h.api.get(&format!("{actions}?host=other")).await;
-    let page = {
-        let api = h.api.clone();
-        let actions = actions.clone();
-        tokio::spawn(async move {
-            let call = claim(&api, &actions).await;
-            let (status, _) = api
-                .call(Method::DELETE, &format!("{actions}?host=other"), None)
-                .await;
-            assert_eq!(status, StatusCode::NO_CONTENT, "another page leaving");
-            let id = call["id"].as_str().expect("call id");
-            let (status, _) = api
-                .call(
-                    Method::POST,
-                    &format!("{actions}/{id}"),
-                    Some(json!({"ok": true, "result": {"trackId": 5}})),
-                )
-                .await;
-            assert_eq!(status, StatusCode::NO_CONTENT);
-        })
-    };
-    let call_shared = json!({"tool": "studio_action", "args": {
-        "action": "call", "name": "addTrack", "input": {"name": "Shared"}
-    }, "n": 5})
-    .to_string();
-    run_turn(
-        &h,
-        &format!("/api/studios/music/sessions/{conversation}/messages"),
-        json!({"message": call_shared}),
-    )
-    .await;
-    page.await.expect("page");
-    let shared: Value = serde_json::from_str(&tool_result(&h, &call_shared)).expect("result");
-    assert_eq!(shared["result"], json!({"trackId": 5}));
-    evidence.push(json!({"case": "other_page_left", "returned": shared}));
-
-    // A page that closes fails the waiting call at once.
-    let page = {
-        let api = h.api.clone();
-        let actions = actions.clone();
-        tokio::spawn(async move {
-            claim(&api, &actions).await;
-            let (status, _) = api
-                .call(Method::DELETE, &format!("{actions}?host=page"), None)
-                .await;
-            assert_eq!(status, StatusCode::NO_CONTENT);
-        })
-    };
-    let call_closed = json!({"tool": "studio_action", "args": {
-        "action": "call", "name": "addTrack", "input": {"name": "Gone"}
-    }, "n": 4})
-    .to_string();
-    let started = std::time::Instant::now();
-    run_turn(
-        &h,
-        &format!("/api/studios/music/sessions/{conversation}/messages"),
-        json!({"message": call_closed}),
-    )
-    .await;
-    page.await.expect("page");
-    let closed_page = tool_result(&h, &call_closed);
-    assert!(closed_page.contains("studio_unavailable"), "{closed_page}");
-    assert!(
-        started.elapsed() < Duration::from_secs(30),
-        "no answer timeout"
-    );
-    evidence.push(json!({"case": "page_closed", "result": closed_page}));
-
-    // A bound session reaches the Studio through its Project's Main.
-    run_turn(
-        &h,
-        &format!("/api/studios/music/sessions/{bound_conversation}/messages"),
-        json!({"message": list}),
-    )
-    .await;
-    let bound_list: Value = serde_json::from_str(&tool_result(&h, &list)).expect("bound list json");
-    assert_eq!(bound_list["project"], project.as_str());
-
-    // studio_action outside a Studio session.
-    let outside = h
-        .tool("desktop", "studio_action", json!({"action": "list"}))
-        .await;
-    assert!(outside.contains("Studio session"), "{outside}");
 
     // A narrower revision drops storage and agent; the bridge refuses it.
     let narrow = h

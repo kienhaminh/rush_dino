@@ -23,8 +23,8 @@ use crate::{
 
 pub use store::{ConversationBinding, EpochStore};
 
-/// Which system prompt a conversation gets. Agent turns run from tools
-/// (`session_send`, `cron_manage`) leave out the agent index.
+/// Which system prompt a conversation gets. Agent turns (delegated and inbox
+/// runs) leave out the agent index.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PromptVariant {
     Operator,
@@ -67,8 +67,7 @@ pub(crate) async fn prompt_snapshot(
         PromptVariant::Operator => agents.as_slice(),
         PromptVariant::AgentTurn => &[],
     };
-    let mut params = system_prompt_params(config, memory, skills, tool_defs, index);
-    params.tool_discovery = session_ctx.discovers_tools();
+    let params = system_prompt_params(config, memory, skills, tool_defs, index);
     EpochSnapshot::build(params, agents)
 }
 

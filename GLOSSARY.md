@@ -147,7 +147,7 @@ A Document recording a hard-to-reverse choice, alternatives and reasons. Agents 
 _Avoid_: ADR (inside a Project)
 
 **Library**:
-Former name for a Project's Documents; folded into Knowledge (ADR 0052). Code, API, UI and the `library_search` tool still use it.
+Former name for a Project's Documents; folded into Knowledge (ADR 0052). Code, API and UI still use it.
 _Avoid_ in new text: say Documents, or Knowledge
 
 **Part**:
@@ -253,7 +253,7 @@ The only channel between a Studio and RushDino, admitted against the Studio's ap
 _Avoid_: Studio API, SDK
 
 **Studio action**:
-A named, typed operation an open Studio offers to the agents in its session through `studio_action` (ADR 0035).
+A named, typed operation an open Studio offers to the agents in its session (ADR 0035). Agents cannot call one until Studios get their own agent mechanism (ADR 0045).
 _Avoid_: Studio tool, command
 
 **Studio session**:

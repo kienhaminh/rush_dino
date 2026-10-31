@@ -1,15 +1,13 @@
 //! Two agents trading acknowledgements stop after a bounded streak, however
-//! the model behaves: every agent-sent message goes through `agent_inbox`.
+//! the model behaves: every agent-sent message goes through the team inbox. A sender is always
+//! the agent whose run sends, and an agent reads only its own inbox.
 use std::sync::Arc;
 
 use rushdino_agent::{
     agent_manager::AgentManager,
     agent_message_store::{AgentMessageState, AgentMessageStore},
-    tool_registry::Tool,
-    tools::{
-        agent_inbox::AgentInboxTool,
-        bash::{with_tool_execution_context, ToolExecutionContext},
-    },
+    team_inbox::TeamInbox,
+    tools::bash::{with_tool_execution_context, ToolExecutionContext},
 };
 use rushdino_common::{db, init::ensure_rushdino_dir_at};
 use serde_json::json;
@@ -40,18 +38,18 @@ async fn a_pair_trading_messages_alone_is_held_after_the_streak() {
     for name in ["rex", "bronto"] {
         std::fs::write(
             agents.join(format!("{name}.md")),
-            format!("---\nname: {name}\ndescription: test agent\ntools: agent_inbox\ninbox_enabled: true\n---\n\nYou are {name}."),
+            format!("---\nname: {name}\ndescription: test agent\ntools: bash, read\ninbox_enabled: true\n---\n\nYou are {name}."),
         )
         .unwrap();
     }
     let manager = Arc::new(AgentManager::new(agents));
     let store = Arc::new(AgentMessageStore::new(pool.clone()));
-    let inbox = AgentInboxTool::new(store.clone(), manager.clone());
+    let inbox = TeamInbox::new(store.clone(), manager.clone());
     let send = |from: &'static str, to: &'static str| {
         let inbox = &inbox;
         with_tool_execution_context(context(from), async move {
             inbox
-                .execute(json!({"action":"send","to":to,"content":"Thanks, waiting."}))
+                .run(json!({"action":"send","to":to,"content":"Thanks, waiting."}))
                 .await
                 .unwrap()
         })
@@ -101,10 +99,59 @@ async fn a_pair_trading_messages_alone_is_held_after_the_streak() {
     // Someone else joining the conversation starts a new streak.
     with_tool_execution_context(context("main"), async {
         inbox
-            .execute(json!({"action":"send","to":"rex","content":"Status?"}))
+            .run(json!({"action":"send","to":"rex","content":"Status?"}))
             .await
             .unwrap();
     })
     .await;
     assert!(send("rex", "bronto").await.contains("queued"));
+}
+
+#[tokio::test]
+async fn the_sender_is_the_running_agent_and_reads_only_its_own_inbox() {
+    let home = tempfile::tempdir().unwrap();
+    ensure_rushdino_dir_at(home.path()).unwrap();
+    let pool = Arc::new(db::init_pool(&home.path().join("data.db")).await.unwrap());
+    db::run_migrations(&pool).await.unwrap();
+    let agents = home.path().join("agents");
+    std::fs::create_dir_all(&agents).unwrap();
+    for name in ["rex", "trike"] {
+        std::fs::write(
+            agents.join(format!("{name}.md")),
+            format!("---\nname: {name}\ndescription: test agent\ntools: bash, read\ninbox_enabled: false\n---\n\nYou are {name}."),
+        )
+        .unwrap();
+    }
+    let manager = Arc::new(AgentManager::new(agents));
+    let store = Arc::new(AgentMessageStore::new(pool.clone()));
+    let inbox = TeamInbox::new(store.clone(), manager);
+    store
+        .send("main", "rex", "private", AgentMessageState::Processed, None)
+        .await
+        .unwrap();
+
+    with_tool_execution_context(context("trike"), async {
+        assert!(inbox
+            .run(json!({"action":"check","from":"rex"}))
+            .await
+            .is_err());
+        assert!(inbox
+            .run(json!({"action":"send","from":"main","to":"rex","content":"forged"}))
+            .await
+            .is_err());
+        inbox
+            .run(json!({"action":"send","to":"rex","content":"real"}))
+            .await
+            .unwrap();
+        inbox.run(json!({"action":"check"})).await.unwrap();
+    })
+    .await;
+    let rex = store.inbox("rex", true).await.unwrap();
+    assert_eq!(rex.len(), 2, "trike's check must not read rex's inbox");
+    assert!(rex.iter().any(|message| message.from_agent == "trike"));
+
+    with_tool_execution_context(context("ghost"), async {
+        assert!(inbox.run(json!({"action":"check"})).await.is_err());
+    })
+    .await;
 }

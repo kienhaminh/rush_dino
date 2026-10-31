@@ -66,12 +66,11 @@ Gaps shipped on purpose, one line each. Delete an entry when it is fixed; add th
 
 ## Studios (ADR 0035)
 
-- **Teammates reached through the inbox lose the Studio.**
+- **Agents cannot build, read or act on a Studio** (ADR 0045): the `studio` and `studio_action` tools were removed with the basic harness, and there is no CLI for Studios yet; Studios get their own agent mechanism later.
 - **Bridge file writes record no document version.**
 - **The macOS app does not show `projectFiles`.**
 - **Action calls reach the page by polling.**
 - **Runs do not record the Studio revision.**
-- **Agents read every Studio's pending revisions.**
 - **Frame keys change when the server restarts.**
 - **Browser coverage of the frame lives in the bridge smoke.**
 - **Older ready revisions fall out of the Studio page.**
@@ -81,18 +80,21 @@ Gaps shipped on purpose, one line each. Delete an entry when it is fixed; add th
 
 ## Agent tools (audit, 2026-10-23)
 
-- **Destructive Project and teammate tools have no approval gate.**
 - **A Workflow step cannot create a directory.**
 - **A failed Workflow tells Main only which step failed.**
 - **A dev rebuild breaks every Workflow script until restart.**
-- **`session_manage` cannot list sessions.**
 
 ## Agent runs
 
-- **Main's basic harness has no CLI for Studios** (ADR 0045): building or acting on a Studio still needs `agent.tool_scope = "full"`.
+- **Some former tool actions have an HTTP route but no CLI command** (ADR 0045): Workflow nodes, attempts, events, start, revise and delete; cron update; Task update; agent resume.
+- **A reasoning command task's agent cannot act** (ADR 0045): it acted only through the removed `command` tool, and `bash` and the file tools refuse a command task; its admission and the operator's catalog routes still work.
+- **Project coordinators cannot ask the operator a question**: `request_user_input` is Main's alone under the basic harness.
+- **Background sessions are read-only by instruction, not by tool** (ADR 0013): every kind holds `bash` and `read`, so only the danger detector stands before a write.
+- **A Workflow an agent creates through the CLI is not attributed to it**: `POST /api/workflows` ignores the caller header, so the Project binding records no agent.
+- **The broker's `workflow`, `task` and `command` entry points are unreachable** (ADR 0045): only the removed tools called them; their server adapters (`graph_tool`, `task_tool`, `agent_caller`) still hold rules the HTTP routes do not share. Move those rules into the domain functions the routes call, then delete the entry points.
+- **Bundled skills still name removed tools**: `agent-generator`, `avatar`, `retro`, `spec-grilling` and `spec-bootstrap` (bodies, `allowed-tools` and evals) describe `spawn_agents`, `agent_team`, `spec`, `library_search`, `conversation_history` and similar; rewrite them for the CLI.
 - **A team agent's CLI call runs with operator authority** (ADR 0045): the caller header only attributes it, so a teammate's `bash` can run any `rushdino` command the operator could; only the danger detector stands in front of destructive ones. Also, with `security.hmac_auth_enabled` on, the CLI cannot sign requests from inside the macOS fence, which keeps `credentials.toml` closed; a per-run token in `RUSHDINO_CALLER` would fix both.
-- **Main writes `IDENTITY.md` and `SOUL.md` with `write`**, which skips the size check `memory_write` applies; an oversized file is only cut in the prompt.
-- **Most integration suites run Main in the full tool scope** through the test support builders; only `basic_harness` covers the default.
+- **Main writes `IDENTITY.md` and `SOUL.md` with `write`**, which skips the core-file size check; an oversized file is only cut in the prompt.
 - **The web chat poll still returns the whole message history every second** while a run is active; add a `since` cursor or push updates.
 - **The context budget reads only the static OpenAI and Anthropic catalog.** OpenRouter, OpenCode and Vercel models, whose catalogs carry a context window, fall back to the 272k cap (ADR 0040). The token estimate (characters / 4) also leaves out tool schemas.
 - **agent-cli still hand-documents older CLI commands.**
@@ -108,14 +110,14 @@ Gaps shipped on purpose, one line each. Delete an entry when it is fixed; add th
 
 - **Guidance holding a command can still auto-apply.**
 - **A detected instruction over the pin budget is dropped without telling the user.**
-- **`memory_search` still counts every Observation as unconsolidated.**
-- **`memory_search` scores every Observation of the scope in Rust.**
+- **Memory search still counts every Observation as unconsolidated.**
+- **Memory search scores every Observation of the scope in Rust.**
 - **The `main_questions` log outlives `ask_main`.** Nothing writes it any more; dreams still read it and the startup still clears it. Drop the table, the question dream stage and the `QuestionAnswer` Observation kind once old logs are drained.
 - **No test covers how a teammate inside an Isolated Project sees global Memory** through `rushdino memory search`.
 - **`knowledge_graph.auto_context` no longer does anything** (ADR 0051): facts are not injected; they reach agents through `rushdino knowledge search` and the recall hint.
-- **"Library" survives in code, API, UI and tool names** (ADR 0052): the `library` module and tables, `/api/projects/:id/library`, the web Library view, the `library_search` tool and the `projects/<id>/library` folder. Rename to Knowledge/Documents in one pass.
+- **"Library" survives in code, API, UI and tool names** (ADR 0052): the `library` module and tables, `/api/projects/:id/library`, the web Library view and the `projects/<id>/library` folder. Rename to Knowledge/Documents in one pass.
 - **The recall hint matches words, not meaning**, and reads every memory file and active record on each turn; it misses paraphrases and grows with Memory.
-- **`memory_search` matches Memory records by shared words in Rust**, reading every active record of the scope; no ranking by relevance or tier.
+- **Memory search matches Memory records by shared words in Rust**, reading every active record of the scope; no ranking by relevance or tier.
 - **No E2E checks that a Project pin is timed by its message's `created_at`.**
 - **Late-judgment checks in `pinned_detection` read `pinned_instructions.superseded_by`.**
 - **The dream scheduler waits a real minute.**
@@ -144,7 +146,6 @@ Gaps shipped on purpose, one line each. Delete an entry when it is fixed; add th
 ## Providers and auth
 
 - **The macOS app still expects a profile default model (ADR 0038).**
-- **Jev tool selection changes the prompt prefix every turn.**
 - **Codex subscription calls ignore the output cap.**
 - **An OpenRouter denial is matched by elimination.**
 - **OpenCode prices are a bundled snapshot.**

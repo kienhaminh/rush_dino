@@ -382,7 +382,9 @@ fn rushdino(args: &[String]) -> Option<&'static str> {
         ["kill-switch", "release", ..] => Some("releases the kill switch"),
         ["project" | "projects", "delete", ..]
         | ["skill" | "skills", "remove", ..]
-        | ["session" | "sessions", "delete", ..] => Some("deletes data"),
+        | ["session" | "sessions", "delete", ..]
+        | ["agent" | "agents", "delete", ..]
+        | ["cron", "delete", ..] => Some("deletes data"),
         ["project", "folder", "unlink", ..] => Some("unlinks a Project folder"),
         ["config", "set", key, ..] if key.starts_with("security") => {
             Some("changes security settings")

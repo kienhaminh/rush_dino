@@ -68,7 +68,7 @@ pub(super) async fn tool_sections(
         .iter()
         .map(|tool| tool.name().to_owned())
         .collect::<HashSet<_>>();
-    let mut runtime_tools = engine
+    let runtime_tools = engine
         .tool_registry
         .definitions()
         .into_iter()
@@ -89,15 +89,6 @@ pub(super) async fn tool_sections(
             }
         })
         .collect::<Vec<_>>();
-    runtime_tools.retain(|tool| tool.id != "tool_search");
-    runtime_tools.push(AgentToolRecord {
-        id: "tool_search".to_owned(),
-        label: "tool_search".to_owned(),
-        description: "Find tools by exact name or English keywords describing a capability."
-            .to_owned(),
-        enabled: !engine.tool_registry.is_disabled("tool_search"),
-        source: "runtime".to_owned(),
-    });
     Ok(build_runtime_tool_sections(
         runtime_tools,
         agent.tools.as_deref(),
@@ -142,15 +133,9 @@ fn tool_section_id(tool_id: &str) -> &'static str {
         "read" | "write" | "edit" => "fs",
         "bash" => "runtime",
         "web_search" | "web_fetch" => "web",
-        "memory_search" | "memory_write" | "knowledge_graph" | "library_search" | "spec" => {
-            "memory"
-        }
-        "sessions_list" | "sessions_history" | "sessions_send" | "sessions_spawn"
-        | "session_status" => "sessions",
-        "delegate" | "spawn_agents" | "agent_team" | "agent_delete" => "agents",
-        "list_skills" | "read_skill" | "create_skill" => "skills",
-        "message" | "agent_inbox" => "messaging",
-        "cron" | "workflow" => "automation",
+        "delegate" => "agents",
+        "skill_search" | "skill_load" => "skills",
+        "message" => "messaging",
         _ => "registered",
     }
 }
@@ -162,12 +147,9 @@ fn build_tool_sections(tools: Vec<AgentToolRecord>) -> Vec<AgentToolSection> {
         ("fs", "Files"),
         ("runtime", "Runtime"),
         ("web", "Web"),
-        ("memory", "Memory"),
-        ("sessions", "Sessions"),
         ("agents", "Agents"),
         ("skills", "Skills"),
         ("messaging", "Messaging"),
-        ("automation", "Automation"),
         ("registered", "Registered"),
     ];
 
@@ -199,8 +181,7 @@ fn build_runtime_tool_sections(
     let unrestricted = configured_tools.is_none();
     let mut registered_by_id = HashMap::new();
     for mut tool in registered_tools {
-        tool.enabled &=
-            unrestricted || configured_id_set.contains(&tool.id) || tool.id == "tool_search";
+        tool.enabled &= unrestricted || configured_id_set.contains(&tool.id);
         registered_by_id.entry(tool.id.clone()).or_insert(tool);
     }
 

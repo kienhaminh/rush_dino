@@ -35,6 +35,7 @@ If the server is not running, commands exit non-zero with a clear error on stder
 | `rushdino agent get <id> [--json]` | Get details for a specific agent | `rushdino agent get agent-id --json` |
 | `rushdino agent message <to> --message <text>` | Message a teammate's inbox as the agent running the command (Main from a terminal) | `rushdino agent message stego --message "Sources for the price page?"` |
 | `rushdino agent inbox [--json]` | Read and mark the calling agent's unread messages | `rushdino agent inbox --json` |
+| `rushdino agent delete <id> [--json]` | Delete a teammate's definition | `rushdino agent delete scout --json` |
 
 ---
 
@@ -77,6 +78,8 @@ Create and start durable Workflows through the `workflow` tool; the CLI is for i
 | `rushdino workflow catalog [--json]` | The Workflow catalog | `rushdino workflow catalog --json` |
 | `rushdino workflow create\|update [<id>] --file <json>` | Draft a Workflow; the operator approves it in the app | `rushdino workflow create --file review.json --json` |
 | `rushdino project spec list\|get --project <id> [<slug>]` | A project's Specs | `rushdino project spec list --project p1 --json` |
+| `rushdino project spec draft --project <id> <slug> [--title <t>] --file <md>` | Open or replace a Spec's draft | `rushdino project spec draft --project p1 login --title Login --file login.md --json` |
+| `rushdino project spec submit --project <id> <slug>` | Send a Spec's draft for the operator's approval | `rushdino project spec submit --project p1 login --json` |
 | `rushdino session search <query> [--project <id>]` | Search past conversations. Inside a Project: that Project's and general conversations, never another Project's; outside: all of them. Each result has a `layer` (`project` with `projectName`, or `global`) | `rushdino session search "pricing decision" --json` |
 | `rushdino memory search <query> [--layer all\|project\|global] [--project <id>]` | Search Memory in labelled layers: `project` (inside a Project: that Project only; wins for its work) or `projects` (outside any Project: one layer per Project), and `global` (the user across all work). An agent inside a Project always reads its own Project's layer | `rushdino memory search oolong --layer global --json` |
 | `rushdino knowledge search <query> [--project <id>]` | Search Knowledge: `documents` (a Project's files, sources of truth) and `facts` (derived by the knowledge graph, may be stale; a document wins). Layers: `project` inside a Project, `projects` (one per Project) outside, and `global` (facts only) | `rushdino knowledge search pricing --json` |

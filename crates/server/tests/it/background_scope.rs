@@ -3,9 +3,8 @@
 //!
 //! Failure modes this guards:
 //! - a kind ends up with an empty or widened allow-list, or a name that is not a tool;
-//! - the provider is offered a tool outside the list (Main's tools, `tool_search`);
+//! - the provider is offered a tool outside the list (Main's other tools);
 //! - a call to a tool outside the list runs, or is refused without the run recording an error;
-//! - the automation investigation can pause, delete or run an automation through `cron_manage`;
 //! - the session prompt lists tools the session cannot call, or loses the UI-action note;
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/background_scope.json`.
@@ -15,9 +14,9 @@ use rushdino_agent::BackgroundKind;
 use serde_json::{json, Value};
 
 const EXPECTED: [(&str, &[&str]); 3] = [
-    ("machine_review", &["command"]),
-    ("disk_review", &["command"]),
-    ("automation_investigation", &["cron_list", "cron_manage"]),
+    ("machine_review", &["bash", "read"]),
+    ("disk_review", &["bash", "read"]),
+    ("automation_investigation", &["bash", "read"]),
 ];
 
 async fn run_background(h: &ToolHarness, kind: &str, message: &str) -> Value {
@@ -105,11 +104,7 @@ async fn each_kind_offers_only_its_tools_and_refuses_the_rest() {
         );
         let system = requests[0]["messages"][0]["content"].as_str().unwrap();
         assert!(system.contains("executing a UI action"), "{name}");
-        assert!(!system.contains("bash"), "{name} prompt lists bash");
-        assert!(
-            !system.contains("agent_team"),
-            "{name} prompt lists agent_team"
-        );
+        assert!(!system.contains("delegate"), "{name} prompt lists delegate");
         let session = done["sessionId"].as_str().expect("session id");
         let variant: String =
             sqlx::query_scalar("SELECT variant FROM conversation_epochs WHERE conversation_id=?")
@@ -131,20 +126,20 @@ async fn each_kind_offers_only_its_tools_and_refuses_the_rest() {
     }
 
     let refused = [
-        ("workflow", json!({"action": "list"})),
-        ("bash", json!({"command": "echo outside"})),
-        ("agent_team", json!({"action": "list"})),
+        ("delegate", json!({"agent_name": "rex", "task": "x"})),
         ("write", json!({"path": "outside.txt", "content": "x"})),
+        (
+            "edit",
+            json!({"path": "USER.md", "oldText": "a", "newText": "b"}),
+        ),
         ("coding_agent", json!({"prompt": "x"})),
-        ("tool_search", json!({"query": "workflow"})),
+        ("web_search", json!({"query": "x"})),
     ];
     let mut calls: Vec<Value> = refused
         .iter()
         .map(|(tool, args)| json!({"tool": tool, "args": args}))
         .collect();
-    calls.push(json!({"tool": "command", "args": {
-        "commandId": "catalog.list", "contractVersion": 1, "arguments": {}
-    }}));
+    calls.push(json!({"tool": "read", "args": {"path": "USER.md"}}));
     let message = json!({"calls": calls}).to_string();
     let done = run_background(&h, "machine_review", &message).await;
     assert_eq!(done["state"], "completed", "{done}");
@@ -156,8 +151,8 @@ async fn each_kind_offers_only_its_tools_and_refuses_the_rest() {
         assert!(reply.contains("tool not found"), "{tool} ran: {reply}");
     }
     assert!(
-        replies.last().unwrap().contains("\"succeeded\""),
-        "the allowed command did not run: {replies:?}"
+        !replies.last().unwrap().contains("tool not found"),
+        "the allowed read did not run: {replies:?}"
     );
     let run_id = done["id"].as_str().unwrap();
     let detail = h.api.get(&format!("/api/runs/{run_id}")).await;
@@ -173,58 +168,10 @@ async fn each_kind_offers_only_its_tools_and_refuses_the_rest() {
     assert!(
         events
             .iter()
-            .any(|event| event["toolName"] == "command" && event["eventType"] == "tool_finished"),
+            .any(|event| event["toolName"] == "read" && event["eventType"] == "tool_finished"),
         "{detail}"
     );
     artifact["refusedCalls"] = json!({"replies": replies, "events": events});
-
-    let job = h
-        .api
-        .post(
-            "/api/cron",
-            json!({
-                "name": "Nightly report",
-                "schedule": {"kind": "every", "interval_seconds": 3600},
-                "target": {"kind": "agent_turn", "message": "report", "title": "Nightly report"},
-                "enabled": true
-            }),
-        )
-        .await;
-    let job_id = job["id"].as_str().expect("job id");
-    let writes = ["pause", "resume", "run_now", "delete"];
-    let mut calls = vec![
-        json!({"tool": "cron_list", "args": {}}),
-        json!({"tool": "cron_manage", "args": {"action": "get", "jobId": job_id}}),
-    ];
-    calls.extend(
-        writes.iter().map(
-            |action| json!({"tool": "cron_manage", "args": {"action": action, "jobId": job_id}}),
-        ),
-    );
-    let message = json!({"calls": calls}).to_string();
-    let done = run_background(&h, "automation_investigation", &message).await;
-    assert_eq!(done["state"], "completed", "{done}");
-    let requests = requests_for(&h, &message);
-    let replies = tool_replies(requests.last().unwrap());
-    assert_eq!(replies.len(), 2 + writes.len());
-    assert!(replies[0].contains("Nightly report"), "{}", replies[0]);
-    assert!(
-        replies[1].contains(job_id) && replies[1].contains("\"runs\""),
-        "{}",
-        replies[1]
-    );
-    for (action, reply) in writes.iter().zip(&replies[2..]) {
-        assert!(
-            reply.contains("may only read automations"),
-            "{action} was not refused: {reply}"
-        );
-    }
-    let after = h.api.get(&format!("/api/cron/{job_id}")).await;
-    assert_eq!(after["job"]["state"], job["state"], "{after}");
-    assert_eq!(after["job"]["updatedAt"], job["updatedAt"], "{after}");
-    let runs = h.api.get(&format!("/api/cron/{job_id}/runs")).await;
-    assert!(runs["items"].as_array().unwrap().is_empty(), "{runs}");
-    artifact["automation"] = json!({"replies": replies, "jobAfter": after});
 
     write_artifact("background_scope.json", &artifact);
     h.stop().await;

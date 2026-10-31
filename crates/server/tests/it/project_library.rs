@@ -11,8 +11,6 @@
 //! - user text breaks FTS5 query syntax;
 //! - `read` or `grep` reach another Project's Library by path;
 //! - Knowledge from one Project leaks into another Project's queries;
-//! - an agent the PM delegates to loses the Project scope;
-//! - work outside any Project (no scope) can search Libraries;
 //! - deleting a Project leaves its index rows behind;
 //! - an unlinked folder is still found by search.
 use crate::support::tool_llm::ToolHarness;
@@ -31,18 +29,6 @@ fn hit_paths(result: &str) -> Vec<String> {
         .iter()
         .map(|hit| hit["path"].as_str().unwrap().to_owned())
         .collect()
-}
-
-fn fact_subjects(result: &str) -> Vec<String> {
-    let result: Value = serde_json::from_str(result).unwrap_or_else(|_| panic!("{result}"));
-    let mut subjects: Vec<String> = result["facts"]
-        .as_array()
-        .expect("facts")
-        .iter()
-        .map(|fact| fact["subject"].as_str().unwrap().to_owned())
-        .collect();
-    subjects.sort();
-    subjects
 }
 
 fn write(path: &Path, content: &str) {
@@ -155,7 +141,7 @@ async fn project_library_and_knowledge_are_isolated_per_project() {
 
     let started = Instant::now();
     let found = h
-        .tool(&conv_a, "library_search", json!({"query": "zebracorn"}))
+        .library_search(&conv_a, json!({"query": "zebracorn"}))
         .await;
     let cold_run_ms = started.elapsed().as_millis();
     let paths = hit_paths(&found);
@@ -167,49 +153,9 @@ async fn project_library_and_knowledge_are_isolated_per_project() {
     assert!(paths.iter().any(|p| p.ends_with("specs/login.md")));
     assert!(paths.iter().any(|p| p.ends_with("docs/overview.md")));
 
-    // Main creates a reusable definition; delegation gives it a Project-scoped session.
-    let specialist: Value = serde_json::from_str(
-        &h.tool(
-            "desktop",
-            "spawn_agents",
-            json!({"name":"librarian","description":"searches the Library","system_prompt":"You search the Project Library.","tools":"library_search","temperament":"calm"}),
-        ).await,
-    ).expect("global librarian");
-    let librarian = specialist["agent"]["name"]
-        .as_str()
-        .expect("librarian identity");
-    let before = h.requests.lock().unwrap().len();
-    let task = json!({"tool": "library_search", "args": {"query": "zebracorn"}}).to_string();
-    h.tool(
-        &conv_a,
-        "delegate",
-        json!({"agent_name": librarian, "task": task}),
-    )
-    .await;
-    let delegated: Vec<String> = h.requests.lock().unwrap()[before..]
-        .iter()
-        .filter_map(|request| request["messages"].as_array().cloned())
-        .filter(|messages| {
-            messages
-                .iter()
-                .rfind(|m| m["role"] == "user")
-                .is_some_and(|m| m["content"] == task)
-        })
-        .flatten()
-        .filter(|m| m["role"] == "tool")
-        .filter_map(|m| m["content"].as_str().map(str::to_owned))
-        .filter(|content| content.contains("\"hits\""))
-        .collect();
-    evidence.record("alpha.delegated_search", json!({"results": delegated}));
-    assert!(!delegated.is_empty(), "the delegate never searched");
-    assert!(
-        delegated.iter().all(|result| hit_paths(result).len() == 2),
-        "{delegated:?}"
-    );
-
     let started = Instant::now();
     let found = h
-        .tool(&conv_a, "library_search", json!({"query": "quokkaline"}))
+        .library_search(&conv_a, json!({"query": "quokkaline"}))
         .await;
     let warm_run_ms = started.elapsed().as_millis();
     evidence.record(
@@ -226,15 +172,11 @@ async fn project_library_and_knowledge_are_isolated_per_project() {
     );
 
     let found = h
-        .tool(
-            &conv_b,
-            "library_search",
-            json!({"query": "quokkaline zebracorn"}),
-        )
+        .library_search(&conv_b, json!({"query": "quokkaline zebracorn"}))
         .await;
     evidence.record("beta.search", json!({"result": found}));
     let searched: Value = serde_json::from_str(&found).unwrap();
-    assert_eq!(searched["searched"]["projectName"], "Beta", "{found}");
+    assert_eq!(searched["knowledge"]["project"]["name"], "Beta", "{found}");
     let paths = hit_paths(&found);
     assert_eq!(paths.len(), 2, "{found}");
     assert!(paths
@@ -244,11 +186,7 @@ async fn project_library_and_knowledge_are_isolated_per_project() {
     assert!(paths.iter().any(|p| p.ends_with("README.md")));
 
     let found = h
-        .tool(
-            main,
-            "library_search",
-            json!({"query": "zebracorn quokkaline"}),
-        )
+        .library_search(main, json!({"query": "zebracorn quokkaline"}))
         .await;
     evidence.record("main.search", json!({"result": found}));
     assert_eq!(
@@ -258,25 +196,17 @@ async fn project_library_and_knowledge_are_isolated_per_project() {
     );
     // Every hit names its Project, so Main never reads one Project's document as another's.
     let labelled: Value = serde_json::from_str(&found).unwrap();
-    assert_eq!(labelled["searched"], "every Project", "{found}");
     let mut owners: Vec<String> = labelled["hits"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|hit| {
-            assert_eq!(hit["layer"], "project", "{hit}");
-            hit["projectName"].as_str().unwrap().to_owned()
-        })
+        .map(|hit| hit["projectName"].as_str().unwrap().to_owned())
         .collect();
     owners.sort();
     assert_eq!(owners, ["Alpha", "Alpha", "Beta", "Beta"], "{found}");
 
     let found = h
-        .tool(
-            &conv_a,
-            "library_search",
-            json!({"query": "\"AND (zebracorn* OR"}),
-        )
+        .library_search(&conv_a, json!({"query": "\"AND (zebracorn* OR"}))
         .await;
     evidence.record("alpha.query_syntax", json!({"result": found}));
     assert_eq!(hit_paths(&found).len(), 2, "{found}");
@@ -292,10 +222,10 @@ async fn project_library_and_knowledge_are_isolated_per_project() {
         "Fresh narwhalite decision.",
     );
     let stale = h
-        .tool(&conv_a, "library_search", json!({"query": "zebracorn"}))
+        .library_search(&conv_a, json!({"query": "zebracorn"}))
         .await;
     let fresh = h
-        .tool(&conv_a, "library_search", json!({"query": "narwhalite"}))
+        .library_search(&conv_a, json!({"query": "narwhalite"}))
         .await;
     evidence.record(
         "alpha.freshness",
@@ -357,18 +287,6 @@ async fn project_library_and_knowledge_are_isolated_per_project() {
     seed_fact(&pool, "AlphaService", Some(&a)).await;
     seed_fact(&pool, "BetaService", Some(&b)).await;
     seed_fact(&pool, "GlobalService", None).await;
-    let facts_a = h
-        .tool(&conv_a, "knowledge_graph", json!({"query": "uses"}))
-        .await;
-    let facts_main = h
-        .tool(main, "knowledge_graph", json!({"query": "uses"}))
-        .await;
-    evidence.record("knowledge", json!({"alpha": facts_a, "main": facts_main}));
-    assert_eq!(fact_subjects(&facts_a), ["AlphaService", "GlobalService"]);
-    assert_eq!(
-        fact_subjects(&facts_main),
-        ["AlphaService", "BetaService", "GlobalService"]
-    );
 
     // `rushdino knowledge search` (ADR 0052): Documents and facts in labelled layers. From Main,
     // each Project's own Documents and facts sit in its layer and global facts in `global`.
@@ -511,9 +429,7 @@ async fn an_unlinked_folder_leaves_the_library() {
         )
         .await;
     assert!(status.is_success(), "{linked}");
-    let found = h
-        .tool(&pm, "library_search", json!({"query": "okapibrine"}))
-        .await;
+    let found = h.library_search(&pm, json!({"query": "okapibrine"})).await;
     assert_eq!(hit_paths(&found).len(), 1, "{found}");
 
     let folder_id = linked["id"].as_str().expect("folder id");
@@ -527,9 +443,7 @@ async fn an_unlinked_folder_leaves_the_library() {
         .await;
     assert!(status.is_success(), "{body}");
 
-    let after = h
-        .tool(&pm, "library_search", json!({"query": "okapibrine"}))
-        .await;
+    let after = h.library_search(&pm, json!({"query": "okapibrine"})).await;
     assert!(
         hit_paths(&after).is_empty(),
         "unlinked folder still found: {after}"

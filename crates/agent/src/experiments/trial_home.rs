@@ -1,5 +1,5 @@
-//! A Trial's own RushDino home: memory files and the SQLite state tools
-//! write, seeded from the live home. Nothing runs a scheduler on it.
+//! A Trial's own RushDino home: memory files and the SQLite state, seeded
+//! from the live home. Nothing runs a scheduler on it.
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -11,14 +11,9 @@ use walkdir::WalkDir;
 
 use rushdino_common::{AppError, Result};
 
-use crate::{conversation::ConversationManager, cron_manager::CronManager, memory::MemoryManager};
-
 pub struct TrialHome {
     pub root: PathBuf,
     pub pool: Arc<SqlitePool>,
-    pub memory: Arc<MemoryManager>,
-    pub cron: Arc<CronManager>,
-    pub conversation: Arc<ConversationManager>,
 }
 
 impl TrialHome {
@@ -58,9 +53,6 @@ impl TrialHome {
         let pool = Arc::new(rushdino_common::db::open_and_migrate(&db).await?);
         Ok(Self {
             root: root.to_path_buf(),
-            memory: Arc::new(MemoryManager::new(root.to_path_buf())),
-            cron: Arc::new(CronManager::new(pool.clone())),
-            conversation: Arc::new(ConversationManager::new(pool.clone())),
             pool,
         })
     }

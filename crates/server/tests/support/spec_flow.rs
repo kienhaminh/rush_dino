@@ -81,22 +81,25 @@ pub fn graph(specs: Value) -> Value {
     graph
 }
 
-pub async fn approve(h: &ToolHarness, project: &str, conversation: &str, content: &str) {
-    h.tool(
-        conversation,
-        "spec",
-        json!({"action": "draft", "slug": "login", "title": "Login", "content": content}),
-    )
-    .await;
-    let submitted: Value = serde_json::from_str(
-        &h.tool(
-            conversation,
-            "spec",
-            json!({"action": "submit", "slug": "login"}),
+pub async fn approve(h: &ToolHarness, project: &str, _conversation: &str, content: &str) {
+    let (status, body) = h
+        .api
+        .call(
+            Method::POST,
+            &format!("/api/projects/{project}/specs/login/draft"),
+            Some(json!({"title": "Login", "content": content})),
         )
-        .await,
-    )
-    .unwrap();
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, submitted) = h
+        .api
+        .call(
+            Method::POST,
+            &format!("/api/projects/{project}/specs/login/submit"),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{submitted}");
     let revision = submitted["revision"]["id"].as_str().unwrap();
     let (status, body) = h
         .api
@@ -115,14 +118,20 @@ pub async fn create_workflow(h: &ToolHarness, conversation: &str, specs: Value) 
     let project = conversation
         .strip_prefix("project-main-")
         .expect("a Project Main conversation");
-    let created = h
-        .tool(
-            conversation,
-            "workflow",
-            json!({"action": "create", "projectId": project, "graph": graph(specs)}),
+    let (status, created) = h
+        .api
+        .call(
+            Method::POST,
+            "/api/workflows",
+            Some(json!({
+                "commandId": format!("create-{project}-{}", uuid::Uuid::new_v4()),
+                "expectedVersion": 0,
+                "projectId": project,
+                "graph": graph(specs),
+            })),
         )
         .await;
-    let created: Value = serde_json::from_str(&created).unwrap_or_else(|_| panic!("{created}"));
+    assert_eq!(status, StatusCode::OK, "{created}");
     created["workflowId"]
         .as_str()
         .expect("workflow id")

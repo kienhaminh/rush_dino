@@ -104,7 +104,7 @@ impl MemoryRecall {
     /// A layer part that must not hide the rest when its store cannot be read.
     fn or_empty(part: &str, result: Result<Vec<Value>>) -> Vec<Value> {
         result.unwrap_or_else(|error| {
-            tracing::warn!(%error, part, "memory_search could not read a layer part");
+            tracing::warn!(%error, part, "memory search could not read a layer part");
             Vec::new()
         })
     }
@@ -296,7 +296,7 @@ fn search_file(content: &str, query_lower: &str, path: &str, context: usize) -> 
 impl MemoryRecall {
     /// Searches the layers the running Project scope and audience allow.
     pub async fn run(&self, args: Value) -> Result<String> {
-        crate::audience::guard("memory_search")?;
+        crate::audience::guard("memory search")?;
         let query = args
             .get("query")
             .and_then(Value::as_str)
@@ -335,7 +335,7 @@ impl MemoryRecall {
                 None => {
                     let mut projects = Vec::new();
                     let ids = self.project_ids().await.unwrap_or_else(|error| {
-                        tracing::warn!(%error, "memory_search could not list Projects");
+                        tracing::warn!(%error, "memory search could not list Projects");
                         Vec::new()
                     });
                     for id in ids {

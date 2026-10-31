@@ -57,10 +57,7 @@ impl Scheduler {
         .fetch_optional(&db)
         .await
         .expect("template Project context");
-        assert_eq!(
-            template_context,
-            Some((project.clone(), Some("main".to_owned())))
-        );
+        assert_eq!(template_context, Some((project.clone(), None)));
         Self {
             h,
             db,
@@ -284,10 +281,7 @@ async fn a_workflow_store_outage_leaves_the_receipt_for_the_next_tick() {
             .fetch_one(&s.db)
             .await
             .expect("scheduled Workflow Project context");
-    assert_eq!(
-        scheduled_context,
-        (s.project.clone(), Some("main".to_owned()))
-    );
+    assert_eq!(scheduled_context, (s.project.clone(), None));
     evidence.write(
         "cron_reconcile_workflow_store_outage",
         "cron_reconcile::a_workflow_store_outage_leaves_the_receipt_for_the_next_tick",

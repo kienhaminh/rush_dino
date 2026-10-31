@@ -164,14 +164,9 @@ impl crate::engine::AgentEngine {
             .await
     }
 
-    /// Main's tools under `agent.tool_scope` (ADR 0045).
+    /// Main's basic tools (ADR 0045).
     pub(crate) fn main_tooling(&self) -> std::sync::Arc<crate::tool_registry::SessionToolContext> {
-        match self.config.tool_scope {
-            rushdino_common::config::ToolScope::Basic => {
-                std::sync::Arc::new(self.session_ctx.for_main())
-            }
-            rushdino_common::config::ToolScope::Full => self.session_ctx.clone(),
-        }
+        std::sync::Arc::new(self.session_ctx.for_main())
     }
 
     /// BOOTSTRAP.md leaves the home only when a new Epoch is frozen, so a bound prompt never changes under a conversation.

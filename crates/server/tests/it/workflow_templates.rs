@@ -40,8 +40,25 @@ fn graph(instructions: &str) -> Value {
     })
 }
 
-fn tool_json(text: &str) -> Value {
-    serde_json::from_str(text).unwrap_or_else(|_| panic!("expected JSON tool result, got {text}"))
+/// One template command over HTTP, in `project`'s scope when given; the body as text.
+async fn template(h: &ToolHarness, project: Option<&str>, mut args: Value) -> String {
+    args["commandId"] = json!(format!("template-{}", uuid::Uuid::new_v4()));
+    if let Some(project) = project {
+        args["projectId"] = json!(project);
+    }
+    let (_, body) = h
+        .api
+        .call(
+            reqwest::Method::POST,
+            "/api/workflow-templates/commands",
+            Some(args),
+        )
+        .await;
+    body.to_string()
+}
+
+fn parsed(text: &str) -> Value {
+    serde_json::from_str(text).unwrap_or_else(|_| panic!("expected JSON, got {text}"))
 }
 
 async fn operator_id(h: &ToolHarness) -> String {
@@ -108,34 +125,6 @@ async fn template_save_and_run_are_refused_as_retired() {
     )
     .await;
 
-    let save = h
-        .tool(
-            "desktop",
-            "workflow",
-            json!({
-                "action": "template_save",
-                "name": "New brief",
-                "expectedVersion": 0,
-                "graph": graph("Write a brief."),
-                "inputSchema": input_schema()
-            }),
-        )
-        .await;
-    assert!(save.contains(RETIRED), "{save}");
-    let run = h
-        .tool(
-            "desktop",
-            "workflow",
-            json!({
-                "action": "template_run",
-                "templateId": "tmpl_retired",
-                "version": 1,
-                "input": {"topic": "battery recycling"}
-            }),
-        )
-        .await;
-    assert!(run.contains(RETIRED), "{run}");
-
     let (save_status, http_save) = h
         .api
         .call(
@@ -185,7 +174,7 @@ async fn template_save_and_run_are_refused_as_retired() {
 
     write_artifact(
         "workflow_templates_retired.json",
-        &json!({"toolSave": save, "toolRun": run, "httpSave": http_save, "httpRun": http_run}),
+        &json!({"httpSave": http_save, "httpRun": http_run}),
     );
     h.stop().await;
 }
@@ -195,8 +184,8 @@ async fn saved_templates_stay_readable_within_their_scope() {
     let home = tempfile::tempdir().expect("temp home");
     let h = ToolHarness::start(home.path(), |_| {}).await;
     let operator = operator_id(&h).await;
-    let (alpha, alpha_pm) = h.create_project("Template Alpha").await;
-    let (_, beta_pm) = h.create_project("Template Beta").await;
+    let (alpha, _) = h.create_project("Template Alpha").await;
+    let (beta, _) = h.create_project("Template Beta").await;
     insert_template(
         &h,
         "tmpl_operator",
@@ -214,10 +203,10 @@ async fn saved_templates_stay_readable_within_their_scope() {
     )
     .await;
 
-    let old = tool_json(
-        &h.tool(
-            "desktop",
-            "workflow",
+    let old = parsed(
+        &template(
+            &h,
+            None,
             json!({"action": "template_get", "templateId": "tmpl_operator", "version": 1}),
         )
         .await,
@@ -228,10 +217,7 @@ async fn saved_templates_stay_readable_within_their_scope() {
     );
     assert_eq!(old["version"], 1);
     assert_eq!(old["currentVersion"], 2);
-    let listed = tool_json(
-        &h.tool("desktop", "workflow", json!({"action": "template_list"}))
-            .await,
-    );
+    let listed = parsed(&template(&h, None, json!({"action": "template_list"})).await);
     let items = listed["items"].as_array().expect("template items");
     assert!(
         items
@@ -246,33 +232,31 @@ async fn saved_templates_stay_readable_within_their_scope() {
         "the operator list must not include Project templates: {listed}"
     );
 
-    let same_project = tool_json(
-        &h.tool(
-            &alpha_pm,
-            "workflow",
+    let same_project = parsed(
+        &template(
+            &h,
+            Some(&alpha),
             json!({"action": "template_get", "templateId": "tmpl_project"}),
         )
         .await,
     );
     assert_eq!(same_project["templateId"], "tmpl_project");
-    let other_project = h
-        .tool(
-            &beta_pm,
-            "workflow",
-            json!({"action": "template_get", "templateId": "tmpl_project"}),
-        )
-        .await;
+    let other_project = template(
+        &h,
+        Some(&beta),
+        json!({"action": "template_get", "templateId": "tmpl_project"}),
+    )
+    .await;
     assert!(
         other_project.contains("workflow template not found"),
         "{other_project}"
     );
-    let operator_view = h
-        .tool(
-            "desktop",
-            "workflow",
-            json!({"action": "template_get", "templateId": "tmpl_project"}),
-        )
-        .await;
+    let operator_view = template(
+        &h,
+        None,
+        json!({"action": "template_get", "templateId": "tmpl_project"}),
+    )
+    .await;
     assert!(
         operator_view.contains("workflow template not found"),
         "{operator_view}"

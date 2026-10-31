@@ -69,8 +69,7 @@ fn objective_of(content: &str) -> &str {
         .unwrap_or(content)
 }
 
-/// The objective is a JSON list of `command` tool calls made in order;
-/// `HOLD` waits for the test; anything else answers in plain text.
+/// `HOLD` waits for the test; every run answers in plain text.
 async fn recorded_llm(State(llm): State<Llm>, Json(body): Json<Value>) -> String {
     let messages = body["messages"].as_array().cloned().unwrap_or_default();
     llm.requests.lock().unwrap().push(body);
@@ -82,23 +81,8 @@ async fn recorded_llm(State(llm): State<Llm>, Json(body): Json<Value>) -> String
     if objective == "HOLD" {
         llm.hold.notified().await;
     }
-    let done = messages[user..]
-        .iter()
-        .filter(|m| m["role"] == "tool")
-        .count();
-    let calls: Vec<Value> = serde_json::from_str(&objective).unwrap_or_default();
     let usage = json!({"prompt_tokens": 40, "completion_tokens": 2, "total_tokens": 42});
-    let chunk = match calls.get(done) {
-        Some(call) => json!({"choices": [{"index": 0, "delta": {"tool_calls": [{
-            "index": 0,
-            "id": format!("call_{}", messages.len()),
-            "type": "function",
-            "function": {"name": "command", "arguments": call.to_string()},
-        }]}, "finish_reason": "tool_calls"}], "usage": usage}),
-        None => {
-            json!({"choices": [{"index": 0, "delta": {"content": "done"}, "finish_reason": "stop"}], "usage": usage})
-        }
-    };
+    let chunk = json!({"choices": [{"index": 0, "delta": {"content": "done"}, "finish_reason": "stop"}], "usage": usage});
     format!("data: {chunk}\n\ndata: [DONE]\n\n")
 }
 
@@ -214,32 +198,6 @@ async fn wait_run(http: &Http, run_id: &str) -> Value {
         .await;
     assert_eq!(status, 200, "{run}");
     run
-}
-
-/// Tool results of the run whose objective is `objective`, in call order.
-fn tool_results(llm: &Llm, objective: &str) -> Vec<Value> {
-    let requests = llm.requests.lock().unwrap();
-    let last = requests
-        .iter()
-        .filter(|body| {
-            body["messages"].as_array().is_some_and(|all| {
-                all.iter().any(|m| {
-                    m["role"] == "user"
-                        && m["content"]
-                            .as_str()
-                            .is_some_and(|c| objective_of(c) == objective)
-                })
-            })
-        })
-        .max_by_key(|body| body["messages"].as_array().map_or(0, Vec::len))
-        .unwrap_or_else(|| panic!("no llm request for {objective}"));
-    last["messages"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|m| m["role"] == "tool")
-        .map(|m| serde_json::from_str(m["content"].as_str().unwrap()).expect("tool envelope"))
-        .collect()
 }
 
 fn journal(dir: &Path) -> Vec<Value> {
@@ -365,15 +323,6 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     let client_dir = tempfile::tempdir().expect("client home");
     let client = client_dir.path();
     write_home(client, proxy_port, true, SECRET, None);
-    let calls = json!([
-        {"commandId": "catalog.list", "contractVersion": 1, "arguments": {"scope": "exec"}},
-        {"commandId": "exec.task", "contractVersion": 1, "arguments": {"mode": "reasoning"}},
-        {"commandId": "exec.task", "contractVersion": 1, "arguments": {"mode": "reasoning", "projectId": p2}},
-        {"commandId": "exec.task", "contractVersion": 1, "arguments": {"mode": "reasoning", "limits": {"maxAdmissions": 64}}},
-        {"commandId": "catalog.list", "contractVersion": 1, "taskId": "task-of-someone-else"},
-        {"commandId": "exec.task", "contractVersion": 1, "arguments": {"mode": "auto"}},
-    ])
-    .to_string();
     let args = [
         "exec",
         "task",
@@ -382,7 +331,7 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
         "--conversation-id",
         &c1,
         "--objective",
-        &calls,
+        "admit once",
         "--mode",
         "reasoning",
     ];
@@ -494,24 +443,6 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     let finished = wait_run(&http, &run1).await;
     ev.record("A28.run", "http", finished.clone());
     assert_eq!(finished["state"], "completed", "{finished}");
-    let results = tool_results(&llm, &calls);
-    ev.record("A28.broker", "tool", json!(results));
-    assert_eq!(results.len(), 6, "{results:?}");
-    let tool_list = &results[0];
-    assert_eq!(tool_list["status"], "succeeded", "{tool_list}");
-    assert_eq!(tool_list["trace"]["taskId"], t1);
-    assert_eq!(results[1]["status"], "succeeded", "{}", results[1]);
-    assert_eq!(results[1]["data"]["taskId"], t1);
-    assert_eq!(results[1]["data"]["runId"], run1);
-    assert!(
-        results[1]["data"].get("credential").is_none(),
-        "{}",
-        results[1]
-    );
-    assert_error(&results[2], "invalid_arguments");
-    assert_error(&results[3], "task_active");
-    assert_error(&results[4], "invalid_arguments");
-    assert_error(&results[5], "command_unavailable");
     assert_eq!(
         runs_for_project(p1.clone()).await,
         1,
@@ -527,7 +458,7 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
         1
     );
 
-    // A01: one command, three adapters, one task. The task credential is an
+    // A01: one command, two adapters, one task. The task credential is an
     // HTTP header only; a task-mode CLI exists only inside a domain.
     let t1_http = Http::task(port, &t1_token);
     let (status, task_list) = t1_http
@@ -556,7 +487,6 @@ async fn tasks_are_admitted_once_and_recovered_across_lost_replies() {
     assert_eq!(joined["trace"]["taskId"], t1);
     assert_eq!(joined["trace"]["principal"], "operator");
     assert_eq!(stable(&task_list), stable(&joined));
-    assert_eq!(stable(&task_list), stable(tool_list));
     let args = ["catalog", "list", "--scope", "exec"];
     let env_token = cli_env(home, &[("RUSHDINO_TASK_TOKEN", t1_token.as_str())], &args).await;
     ev.cli("A28.env-token-ignored", &args, &env_token);

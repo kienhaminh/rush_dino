@@ -1,20 +1,16 @@
-//! Agent conversations driven by cron and by the session tool keep an Epoch like operator
-//! conversations. A mock OpenAI-compatible provider records every request; nested agent turns are
+//! Agent conversations driven by cron keep an Epoch like operator conversations. A mock OpenAI-compatible provider records every request; nested agent turns are
 //! labelled by their conversation:
 //! - a cron job run through the API, with a USER.md edit in between, retains its bound prompt until
-//!   reset, then sends the edit under a new `epochId` and keeps that prompt stable;
-//! - the same holds for a cron job run by the `cron_manage` tool and for a turn sent with
-//!   `session_send`, and `pendingChanges` stays true until reset takes up the edit.
+//!   reset, then sends the edit under a new `epochId` and keeps that prompt stable, and
+//!   `pendingChanges` stays true until reset takes up the edit.
 //!
 //! Writes the timeline to `$CARGO_TARGET_TMPDIR/agent_conversation_epochs.json`.
 //!
 //! Failure modes this guards:
-//! - tool-driven turns rebuild the system prompt from disk every turn;
-//! - an edit is never applied to a reset tool-driven conversation;
+//! - cron-driven turns rebuild the system prompt from disk every turn;
+//! - an edit is never applied to a reset cron conversation;
 //! - `pendingChanges` compares against the operator variant (with the agent index) and is always true
-//!   for tool-driven conversations;
-//! - a tool-driven turn reuses an Epoch bound by the operator variant.
-//! - a tool-driven compaction drops old rows without storing its replacement summary.
+//!   for cron conversations.
 use crate::support;
 use crate::support::text_of;
 use crate::support::{signed, signed::serve};
@@ -23,17 +19,14 @@ use std::{
     collections::HashMap,
     path::Path,
     sync::{Arc, Mutex},
-    time::Duration,
 };
 
 use axum::{extract::State, routing::post, Json, Router};
-use futures::{SinkExt, StreamExt};
 use rushdino_common::{
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
 };
 use serde_json::{json, Value};
-use tokio_tungstenite::tungstenite::Message;
 
 const SECRET: &str = "agent-conversation-epochs-secret";
 const USER_CONTEXT_MARKER: &str = "AGENT_EPOCH_USER_CONTEXT_MARKER";
@@ -252,31 +245,6 @@ impl Harness {
         body
     }
 
-    async fn operator_turn(&self, message: &str) {
-        let mut socket = signed::connect_chat(&self.base, SECRET).await;
-        socket
-            .send(Message::Text(
-                json!({"conversation_id": "desktop", "message": message}).to_string(),
-            ))
-            .await
-            .expect("send chat");
-        tokio::time::timeout(Duration::from_secs(20), async {
-            while let Some(Ok(frame)) = socket.next().await {
-                let Message::Text(text) = frame else { continue };
-                let payload: Value = serde_json::from_str(&text).unwrap_or_default();
-                match payload["type"].as_str() {
-                    Some("assistant_message") => return,
-                    Some("error") => panic!("chat {message:?} failed: {payload}"),
-                    _ => {}
-                }
-            }
-            panic!("socket closed before the reply");
-        })
-        .await
-        .expect("reply within timeout");
-        let _ = socket.close(None).await;
-    }
-
     async fn edit_user_context(&self) -> String {
         let n = {
             let mut edits = self.user_edits.lock().unwrap();
@@ -416,164 +384,6 @@ where
 }
 
 #[tokio::test]
-async fn session_compaction_keeps_summary_and_reply_after_restart() {
-    let home = tempfile::tempdir().expect("temp home");
-    let h = Harness::start_with_context(home.path(), Some(4_000)).await;
-    let harness = &h;
-    let turn = |input: String| async move {
-        harness
-            .operator_turn(&format!(
-                "call session_send {}",
-                json!({
-                    "sessionId": "session-compaction", "message": input,
-                })
-            ))
-            .await;
-    };
-    turn(format!(
-        "ping:session-compaction\nSESSION_RETENTION_MARKER\nSESSION_RETENTION_TOOL_LOOP\n{}",
-        "bulk ".repeat(2_200)
-    ))
-    .await;
-    let first = h.epoch("session-compaction").await;
-    let session_calls_before_edit = h
-        .mock
-        .requests
-        .lock()
-        .unwrap()
-        .iter()
-        .filter(|(label, _)| label == "session-compaction")
-        .count();
-    let marker = h.edit_user_context().await;
-    turn("ping:session-compaction".to_owned()).await;
-    let compacted = h.epoch("session-compaction").await;
-    assert_ne!(compacted["epochId"], first["epochId"]);
-    assert_eq!(compacted["pendingChanges"], false);
-    let durable = h
-        .request(
-            reqwest::Method::GET,
-            "/api/sessions/session-compaction?pending=true",
-            None,
-        )
-        .await;
-    let durable_messages = durable["messages"].as_array().unwrap();
-    let middle_tool_call = durable_messages
-        .iter()
-        .find(|message| {
-            message["role"] == "assistant"
-                && message["tool_calls"].as_array().is_some_and(|calls| {
-                    calls.iter().any(|call| {
-                        call["name"] == "session_send"
-                            && call["arguments"]["sessionId"] == "retention-helper-1"
-                    })
-                })
-        })
-        .expect("the compacted first tool call remains in the durable transcript");
-    let middle_tool_result = durable_messages
-        .iter()
-        .find(|message| {
-            message["role"] == "tool" && text_of(message).contains("SESSION_TOOL_RESULT_1")
-        })
-        .expect("the compacted first tool result remains in the durable transcript");
-    let original_user = durable_messages
-        .iter()
-        .find(|message| text_of(message).contains("SESSION_RETENTION_MARKER"))
-        .expect("the compacted opening user message remains in the durable transcript");
-    let calls = h
-        .mock
-        .requests
-        .lock()
-        .unwrap()
-        .iter()
-        .filter(|(label, _)| label == "session-compaction")
-        .map(|(_, body)| body.clone())
-        .collect::<Vec<_>>();
-    assert!(session_calls_before_edit > 0 && calls.len() > session_calls_before_edit);
-    assert_eq!(
-        system_of(&calls[session_calls_before_edit - 1]),
-        system_of(&calls[session_calls_before_edit]),
-        "ordinary session turn refreshed its prompt after the USER.md edit"
-    );
-
-    let restarted = Harness::start(home.path()).await;
-    restarted
-        .operator_turn(&format!(
-            "call session_send {}",
-            json!({
-                "sessionId": "session-compaction", "message": "ping:session-compaction",
-            })
-        ))
-        .await;
-    let next = restarted
-        .mock
-        .requests
-        .lock()
-        .unwrap()
-        .iter()
-        .find(|(label, _)| label == "session-compaction")
-        .map(|(_, body)| body.clone())
-        .expect("post-restart session request");
-    assert!(system_of(&next).contains(&marker));
-    assert!(
-        next["messages"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|message| text_of(message).contains("Earlier history: durable summary marker.")),
-        "compaction summary was not durable: {next}"
-    );
-    let history = next["messages"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|message| {
-            !support::is_runtime_context(message)
-                && message["role"] != "system"
-                && message["role"] != "developer"
-        })
-        .collect::<Vec<_>>();
-    let raw_original_leaked = history.iter().any(|message| {
-        text_of(message).contains("SESSION_RETENTION_MARKER")
-            || text_of(message).contains("bulk bulk")
-    });
-    assert!(
-        !raw_original_leaked,
-        "compacted transcript rows leaked back into the model context: {next}"
-    );
-    assert!(
-        text_of(history[0]).starts_with("[Conversation history — compacted]"),
-        "summary followed retained history: {next}"
-    );
-    assert_eq!(history[1]["role"], "assistant");
-    assert!(text_of(history[1]).starts_with("Understood, I have the context"));
-    assert!(
-        next["messages"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|message| message["role"] == "assistant" && text_of(message) == "pong"),
-        "completion reply was not durable: {next}"
-    );
-    assert_eq!(
-        restarted.epoch("session-compaction").await["epochId"],
-        compacted["epochId"]
-    );
-    let artifact = json!({
-        "replay": "cargo test -p rushdino-server --test it agent_conversation_epochs::session_compaction_keeps_summary_and_reply_after_restart",
-        "epochBefore": first["epochId"], "epochAfterCompaction": compacted["epochId"],
-        "retention": {
-            "originalUserMessageId": original_user["id"],
-            "middleToolCallMessageId": middle_tool_call["id"],
-            "middleToolResultMessageId": middle_tool_result["id"],
-            "rawOriginalLeakedAfterRestart": raw_original_leaked,
-        },
-        "requestAfterRestart": next,
-    });
-    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("session_completion.json");
-    std::fs::write(path, serde_json::to_string_pretty(&artifact).unwrap()).expect("write artifact");
-}
-
-#[tokio::test]
 async fn agent_conversations_take_up_edits_after_reset() {
     let home = tempfile::tempdir().expect("temp home");
     let h = Harness::start(home.path()).await;
@@ -589,29 +399,8 @@ async fn agent_conversations_take_up_edits_after_reset() {
     })
     .await;
 
-    let tool_job = h.create_cron_job("cron-tool").await;
-    let tool = takes_up_an_edit_after_reset(&h, "cron-tool", || async {
-        h.operator_turn(&format!(
-            "call cron_manage {}",
-            json!({"action": "run_now", "jobId": tool_job})
-        ))
-        .await;
-    })
-    .await;
-
-    let session = takes_up_an_edit_after_reset(&h, "session-probe", || async {
-        h.operator_turn(&format!(
-            "call session_send {}",
-            json!({"sessionId": "session-probe", "message": "ping:session-probe"})
-        ))
-        .await;
-    })
-    .await;
-
     let artifact = json!({
         "apiCron": api,
-        "toolCron": tool,
-        "sessionSend": session,
     });
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("agent_conversation_epochs.json");
     std::fs::write(&path, serde_json::to_string_pretty(&artifact).unwrap())

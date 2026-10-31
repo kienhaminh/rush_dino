@@ -16,7 +16,7 @@ Why: one outward identity keeps the operator's conversation coherent. A second p
 - A UI action (Project initialization or retry, Spec generation, a machine or disk review, an automation investigation) starts a background session, optionally bound to a Project. It never touches Main's draft, selection, transcript or queue.
 - A background session is a conversation with its own run lane. The operator can read it and see its state, result and failure, but cannot write to it; it takes no follow-up message.
 - A Project-bound session is a request to that Project's coordinating session and shows in Project Activity through the run's Project binding.
-- A general session runs with the Operator prompt and a note that it executes a UI action. Its request must name a known kind, and the kind fixes a short, declared tool list (read-only machine commands for reviews, read-only automation tools for investigations). A kind cannot be combined with a Project. A conversation without a kind has no tools; each new kind of general action needs its own tool list.
+- A general session runs with the Operator prompt and a note that it executes a UI action. Its request must name a known kind, and the kind fixes a short, declared tool list (today `bash` and `read` for every kind, reading RushDino through the `rushdino` CLI; ADR 0045). A kind cannot be combined with a Project. A conversation without a kind has no tools; each new kind of general action needs its own tool list.
 - Each terminal result is delivered once to the originating conversation: Main for typed requests, the session for UI actions.
 - A background session runs its tools without asking (ADR 0016) and stops on the kill switch like any non-interactive run.
 

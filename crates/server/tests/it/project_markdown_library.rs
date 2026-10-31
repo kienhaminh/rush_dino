@@ -72,11 +72,7 @@ async fn linked_markdown_is_listed_read_and_refreshed_into_search() {
     .unwrap();
     assert_eq!(indexed, 1, "linking a folder indexes Markdown immediately");
     let found = h
-        .tool(
-            &project_session,
-            "library_search",
-            json!({"query":"moonstone"}),
-        )
+        .library_search(&project_session, json!({"query":"moonstone"}))
         .await;
     assert!(found.contains("Guide.MARKDOWN"), "{found}");
 
@@ -143,11 +139,7 @@ async fn linked_markdown_is_listed_read_and_refreshed_into_search() {
 
     let (_, other_session) = h.create_project("Other").await;
     let found = h
-        .tool(
-            &other_session,
-            "library_search",
-            json!({"query":"moonstone"}),
-        )
+        .library_search(&other_session, json!({"query":"moonstone"}))
         .await;
     assert!(!found.contains("Guide.MARKDOWN"));
     write(
@@ -159,11 +151,7 @@ async fn linked_markdown_is_listed_read_and_refreshed_into_search() {
         .get(&format!("/api/projects/{project}/library/documents"))
         .await;
     let found = h
-        .tool(
-            &project_session,
-            "library_search",
-            json!({"query":"quartz"}),
-        )
+        .library_search(&project_session, json!({"query":"quartz"}))
         .await;
     assert!(found.contains("Guide.MARKDOWN"), "{found}");
 
@@ -173,11 +161,7 @@ async fn linked_markdown_is_listed_read_and_refreshed_into_search() {
         .get(&format!("/api/projects/{project}/library/documents"))
         .await;
     let found = h
-        .tool(
-            &project_session,
-            "library_search",
-            json!({"query":"quartz"}),
-        )
+        .library_search(&project_session, json!({"query":"quartz"}))
         .await;
     assert!(!found.contains("Guide.MARKDOWN"), "{found}");
 

@@ -4,7 +4,7 @@ use rushdino_common::Result;
 use crate::cron_manager::{
     CreateCronJobInput, CronJobRecord, CronRunRecord, CronTargetInput, UpdateCronJobInput,
 };
-use crate::cron_runs::{CronRuns, CronTraceSource};
+use crate::cron_runs::CronRuns;
 
 impl crate::engine::AgentEngine {
     pub async fn list_cron_jobs(&self) -> Result<Vec<CronJobRecord>> {
@@ -98,10 +98,7 @@ impl crate::engine::AgentEngine {
             .run(
                 job,
                 trigger_kind,
-                CronTraceSource::Root(crate::tracing::SpanOpener::new(
-                    self.tracer.clone(),
-                    identity,
-                )),
+                crate::tracing::SpanOpener::new(self.tracer.clone(), identity),
                 admission,
                 |conversation_id, message, trace| async move {
                     let choice = choice.ok_or_else(|| {

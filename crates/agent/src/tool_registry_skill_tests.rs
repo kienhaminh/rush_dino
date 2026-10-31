@@ -2,9 +2,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde_json::{json, Value};
-use tempfile::tempdir;
 
-use crate::tool_registry::{SessionToolContext, Tool, ToolRegistry};
+use crate::tool_registry::{SessionToolContext, Tool};
 
 struct FakeTool(&'static str);
 
@@ -27,52 +26,6 @@ impl Tool for FakeTool {
     }
 }
 
-#[tokio::test]
-async fn skill_tools_follow_read_scope_and_are_discoverable_through_tool_search() {
-    let home = tempdir().unwrap();
-    let skills = Arc::new(crate::skill_manager::SkillManager::new(
-        home.path().join("skills"),
-    ));
-    let pool: Vec<Arc<dyn Tool>> = vec![
-        Arc::new(FakeTool("read")),
-        Arc::new(FakeTool("glob")),
-        Arc::new(crate::tools::skill_search::SkillSearchTool::new(
-            skills.clone(),
-        )),
-        Arc::new(crate::tools::skill_load::SkillLoadTool::new(skills)),
-    ];
-    let context = SessionToolContext::new(pool);
-    let registry = ToolRegistry::new();
-
-    let (_, read_turn) = context.for_teammate(&["read"]).for_turn(&registry);
-    let names: Vec<_> = read_turn
-        .active_definitions()
-        .into_iter()
-        .map(|definition| definition.name)
-        .collect();
-    assert!(names.iter().any(|name| name == "skill_search"));
-    assert!(names.iter().any(|name| name == "tool_search"));
-    assert!(!names.iter().any(|name| name == "skill_load"));
-
-    read_turn
-        .discovery
-        .as_ref()
-        .unwrap()
-        .execute(json!({"query":"skill_load"}))
-        .await
-        .unwrap();
-    assert!(read_turn
-        .active_definitions()
-        .iter()
-        .any(|definition| definition.name == "skill_load"));
-
-    let (_, restricted_turn) = context.for_teammate(&["glob"]).for_turn(&registry);
-    assert!(!restricted_turn
-        .pool_tools()
-        .iter()
-        .any(|tool| tool.name() == "skill_search" || tool.name() == "skill_load"));
-}
-
 fn names(context: &SessionToolContext) -> Vec<String> {
     let mut names: Vec<_> = context
         .active_definitions()
@@ -84,7 +37,7 @@ fn names(context: &SessionToolContext) -> Vec<String> {
 }
 
 #[test]
-fn basic_team_agents_get_only_basic_tools_and_bash_for_the_cli() {
+fn team_agents_get_only_basic_tools_and_bash_for_the_cli() {
     let pool: Vec<Arc<dyn Tool>> = [
         "bash",
         "read",
@@ -104,7 +57,7 @@ fn basic_team_agents_get_only_basic_tools_and_bash_for_the_cli() {
     .into_iter()
     .map(|name| Arc::new(FakeTool(name)) as Arc<dyn Tool>)
     .collect();
-    let context = SessionToolContext::new(pool).with_basic_team(true);
+    let context = SessionToolContext::new(pool);
 
     let teammate = context.for_teammate(&["write", "glob", "agent_inbox", "library_search"]);
     assert_eq!(
@@ -118,7 +71,6 @@ fn basic_team_agents_get_only_basic_tools_and_bash_for_the_cli() {
             "write"
         ]
     );
-    assert!(!teammate.discovers_tools());
 
     let unrestricted = context.for_teammate(&[]);
     assert!(!names(&unrestricted).contains(&"workflow".to_owned()));
@@ -135,12 +87,4 @@ fn basic_team_agents_get_only_basic_tools_and_bash_for_the_cli() {
 
     let none = context.for_teammate(&["__workflow_session_no_tools__"]);
     assert!(names(&none).is_empty());
-
-    let full = SessionToolContext::new(
-        ["agent_inbox", "read"]
-            .into_iter()
-            .map(|name| Arc::new(FakeTool(name)) as Arc<dyn Tool>)
-            .collect(),
-    );
-    assert!(names(&full.for_teammate(&["agent_inbox"])).contains(&"agent_inbox".to_owned()));
 }

@@ -1,13 +1,7 @@
-//! A cron job run from a chat turn's `cron_manage run_now` counts toward the
-//! job's auto-pause exactly like `POST /api/cron/:id/run`.
+//! A cron job run while the kill switch is engaged is blocked before it allocates a
+//! conversation, calls the provider or routes a model.
 //!
-//! Failure modes this guards:
-//! - the tool run settles its receipt but never records the failure, so a job
-//!   that fails every manual run is never paused;
-//! - the tool run records the failure but does not pause the job at the limit;
-//! - a successful tool run leaves an earlier failure streak in place.
-//!
-//! Writes `cron_tool_auto_pause.json` to `$CARGO_TARGET_TMPDIR`.
+//! Writes `cron_killed_run.json` to `$CARGO_TARGET_TMPDIR`.
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
     Arc,
@@ -26,20 +20,18 @@ use crate::support::{
     server::{start_server_with_env, write_artifact},
     signed::OwnedServer,
 };
-use crate::trace_autonomous::{get, post_json, sse, start_app_with, text, text_of, turn, SECRET};
+use crate::trace_autonomous::{text, text_of, SECRET};
 
 const TARGET: &str = "cron target that fails until healed";
 
 #[derive(Default)]
 struct Mock {
-    calls: AtomicUsize,
     target_calls: AtomicUsize,
     healed: AtomicBool,
 }
 
 async fn mock_completions(State(mock): State<Arc<Mock>>, Json(body): Json<Value>) -> Response {
     let messages = body["messages"].as_array().cloned().unwrap_or_default();
-    let last = messages.last().cloned().unwrap_or_default();
     let last_user = messages
         .iter()
         .rev()
@@ -57,33 +49,12 @@ async fn mock_completions(State(mock): State<Arc<Mock>>, Json(body): Json<Value>
         )
             .into_response();
     }
-    if last["role"] == "tool" {
-        return text("ran it");
-    }
-    if let Some(job_id) = last_user
-        .split("run cron ")
-        .nth(1)
-        .and_then(|rest| rest.split_whitespace().next())
-    {
-        let call = mock.calls.fetch_add(1, Ordering::Relaxed);
-        return sse(json!({
-            "id": "x", "object": "chat.completion.chunk",
-            "choices": [{"index": 0, "delta": {"tool_calls": [{
-                "index": 0, "id": format!("call_cron_run_{call}"), "type": "function",
-                "function": {
-                    "name": "cron_manage",
-                    "arguments": json!({"action": "run_now", "jobId": job_id}).to_string(),
-                },
-            }]}, "finish_reason": "tool_calls"}],
-        }));
-    }
     text("ok")
 }
 
-/// Engages the kill switch, then runs one cron job over HTTP and through a
-/// chat turn's `cron_manage run_now`. Both runs must be blocked before they
-/// allocate a conversation, call the provider, or ask Jev to route a model;
-/// after release the same job runs and routes normally.
+/// Engages the kill switch, then runs one cron job over HTTP. The run must be blocked before it
+/// allocates a conversation, calls the provider, or asks Jev to route a model; after release the
+/// same job runs and routes normally.
 #[tokio::test]
 async fn a_killed_cron_run_is_blocked_before_conversation_provider_or_model_routing() {
     let home = tempfile::tempdir().expect("temp home");
@@ -139,7 +110,6 @@ async fn a_killed_cron_run_is_blocked_before_conversation_provider_or_model_rout
     config.security.hmac_auth_enabled = true;
     config.agent.jev = true;
     config.agent.model_selection = rushdino_common::config::ModelSelection::Auto;
-    config.agent.tool_scope = rushdino_common::config::ToolScope::Full;
     config.knowledge_graph.enabled = false;
     config.port = std::net::TcpListener::bind("127.0.0.1:0")
         .expect("free port")
@@ -197,10 +167,6 @@ async fn a_killed_cron_run_is_blocked_before_conversation_provider_or_model_rout
         .api
         .post(&format!("/api/cron/{id}/run"), json!({}))
         .await;
-    server
-        .api
-        .turn("desktop", &format!("run cron {id} now"))
-        .await;
     let killed = server.api.get(&format!("/api/cron/{id}")).await;
     let routing_while_killed = routing.load(Ordering::Relaxed);
     let calls_while_killed = mock.target_calls.load(Ordering::Relaxed);
@@ -241,7 +207,7 @@ async fn a_killed_cron_run_is_blocked_before_conversation_provider_or_model_rout
     server.kill().await;
 
     let blocked = killed["runs"].as_array().expect("cron receipts");
-    assert_eq!(blocked.len(), 2, "HTTP and tool runs: {killed}");
+    assert_eq!(blocked.len(), 1, "the HTTP run: {killed}");
     for run in blocked {
         assert_eq!(run["status"], "blocked", "{run}");
         assert!(run["completedAt"].is_string(), "{run}");
@@ -266,72 +232,11 @@ async fn a_killed_cron_run_is_blocked_before_conversation_provider_or_model_rout
     );
     assert_eq!(mock.target_calls.load(Ordering::Relaxed), 1);
     let runs = receipts["items"].as_array().expect("cron receipts");
-    assert_eq!(runs.len(), 3, "{receipts}");
+    assert_eq!(runs.len(), 2, "{receipts}");
     assert_eq!(
         runs.iter().filter(|run| run["status"] == "blocked").count(),
-        2,
+        1,
         "{receipts}"
     );
     assert!(runs.iter().any(|run| run["status"] == "ok"), "{receipts}");
-}
-
-async fn job(client: &reqwest::Client, base: &str, id: &str) -> Value {
-    get(client, format!("{base}/api/cron/{id}")).await["job"].clone()
-}
-
-#[tokio::test]
-async fn cron_run_now_from_a_turn_counts_toward_auto_pause() {
-    let home = tempfile::tempdir().expect("temp home");
-    let mock = Arc::new(Mock::default());
-    let base = start_app_with(
-        home.path(),
-        Router::new()
-            .route("/v1/chat/completions", post(mock_completions))
-            .with_state(mock.clone()),
-    )
-    .await;
-    let client = reqwest::Client::new();
-    let created = post_json(
-        &client,
-        format!("{base}/api/cron"),
-        json!({
-            "name": "Broken digest",
-            "schedule": {"kind": "every", "interval_seconds": 3600},
-            "target": {"kind": "agent_turn", "message": TARGET, "title": "Broken digest"},
-            "enabled": true
-        }),
-    )
-    .await;
-    let id = created["id"].as_str().expect("cron id").to_owned();
-
-    let mut counts = Vec::new();
-    for _ in 0..3 {
-        turn(&base, &format!("run cron {id} now")).await;
-        counts.push(job(&client, &base, &id).await["consecutiveFailures"].clone());
-    }
-    let paused = job(&client, &base, &id).await;
-
-    post_json(&client, format!("{base}/api/cron/{id}/resume"), json!({})).await;
-    turn(&base, &format!("run cron {id} now")).await;
-    let failed_once = job(&client, &base, &id).await;
-    mock.healed.store(true, Ordering::Relaxed);
-    turn(&base, &format!("run cron {id} now")).await;
-    let recovered = job(&client, &base, &id).await;
-
-    write_artifact(
-        "cron_tool_auto_pause.json",
-        &json!({
-            "failureCounts": counts,
-            "paused": paused,
-            "afterResumeAndOneFailure": failed_once,
-            "afterSuccess": recovered,
-        }),
-    );
-
-    assert_eq!(counts, vec![json!(1), json!(2), json!(3)], "{paused}");
-    assert_eq!(paused["pausedReason"], "auto_paused_failures", "{paused}");
-    assert_eq!(paused["state"], "paused", "{paused}");
-    assert_eq!(failed_once["consecutiveFailures"], 1, "{failed_once}");
-    assert_eq!(recovered["consecutiveFailures"], 0, "{recovered}");
-    assert_eq!(recovered["pausedReason"], Value::Null, "{recovered}");
 }

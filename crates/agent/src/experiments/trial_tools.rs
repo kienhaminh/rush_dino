@@ -25,8 +25,6 @@ pub const TRIAL_UNAVAILABLE: &str = "not available in a trial";
 /// Where a Trial's tools may act.
 pub struct TrialEnv<'a> {
     pub copy: &'a Path,
-    /// Live tools rebuilt against the Trial home, by name.
-    pub home_tools: HashMap<String, Arc<dyn Tool>>,
     /// `None` where Seatbelt is unavailable; `bash` is then blocked.
     pub shell: Option<Arc<ConfinedShell>>,
     pub fixtures: &'a BTreeMap<String, String>,
@@ -37,17 +35,8 @@ pub struct TrialEnv<'a> {
 /// Trial's copy and home (the network, other agents), or cannot be confined
 /// are blocked.
 fn behaviour(name: &str, env: &TrialEnv<'_>) -> Behaviour {
-    if let Some(tool) = env.home_tools.get(name) {
-        return Behaviour::Home(tool.clone());
-    }
     match name {
-        "write"
-        | "edit"
-        | "glob"
-        | "grep"
-        | "message"
-        | "conversation_history"
-        | "knowledge_graph" => Behaviour::Run,
+        "write" | "edit" | "glob" | "grep" | "message" => Behaviour::Run,
         "read" => Behaviour::ReadIn(env.copy.to_path_buf()),
         "web_search" | "web_fetch" => Behaviour::Cached(env.cache.clone()),
         "bash" => match &env.shell {
@@ -56,11 +45,6 @@ fn behaviour(name: &str, env: &TrialEnv<'_>) -> Behaviour {
         },
         _ => Behaviour::Blocked(env.fixtures.get(name).cloned()),
     }
-}
-
-/// Actions of a home tool that would wake an agent turn.
-fn blocked_action(name: &str, args: &Value) -> bool {
-    name == "cron_manage" && args.get("action").and_then(Value::as_str) == Some("run_now")
 }
 
 /// `bash` under Seatbelt: writes only to the copy and the Trial home, no network.
@@ -177,7 +161,6 @@ pub fn trial_tools(
 
 enum Behaviour {
     Run,
-    Home(Arc<dyn Tool>),
     Confined(Arc<ConfinedShell>),
     ReadIn(PathBuf),
     Cached(Arc<WebCache>),
@@ -218,10 +201,6 @@ impl Tool for TrialTool {
     async fn execute(&self, mut args: Value) -> Result<String> {
         match &self.behaviour {
             Behaviour::Run => self.inner.execute(args).await,
-            Behaviour::Home(_) if blocked_action(self.name(), &args) => {
-                Ok(format!("{}: {TRIAL_UNAVAILABLE}", self.name()))
-            }
-            Behaviour::Home(tool) => tool.execute(args).await,
             Behaviour::Confined(shell) => shell.execute(&args).await,
             Behaviour::ReadIn(workspace) => {
                 if let Some(path) = args.get("path").and_then(Value::as_str) {

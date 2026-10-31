@@ -28,8 +28,6 @@ use crate::{
 #[derive(Debug, Clone)]
 pub struct AgentConfig {
     pub tool_evaluation: bool,
-    pub tool_scope: rushdino_common::config::ToolScope,
-    pub tool_selection: rushdino_common::config::ToolSelection,
     pub model_selection: rushdino_common::config::ModelSelection,
     pub max_iterations: usize,
     pub max_context_tokens: usize,
@@ -58,8 +56,6 @@ impl Default for AgentConfig {
     fn default() -> Self {
         Self {
             tool_evaluation: false,
-            tool_scope: Default::default(),
-            tool_selection: Default::default(),
             model_selection: Default::default(),
             max_iterations: 10,
             max_context_tokens: rushdino_providers::catalog::DEFAULT_CONTEXT_CAP,

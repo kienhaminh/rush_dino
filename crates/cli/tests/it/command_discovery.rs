@@ -1,7 +1,6 @@
-//! H03 command discovery across the three adapters: the real `rushdino` CLI,
-//! signed HTTP routes, and the agent `command` tool driven by a recorded LLM
-//! through `POST /api/runs`. Production `build_app_with_state`, real
-//! migrations and HMAC auth; nothing below the HTTP seam is mocked.
+//! H03 command discovery across the adapters: the real `rushdino` CLI and
+//! signed HTTP routes. Production `build_app_with_state`, real migrations and
+//! HMAC auth; nothing below the HTTP seam is mocked.
 //! Evidence goes to `$CARGO_TARGET_TMPDIR/command_discovery/`.
 //!
 //! Failure modes this guards:
@@ -11,8 +10,7 @@
 //! - a scope from the ADR table is missing, or a reserved/backend-unavailable
 //!   command is listed by default, gets a candidate description, or executes;
 //! - an unknown protocol/contract version is silently reinterpreted;
-//! - catalog hashes change between runtimes or callers, or visibility is not
-//!   scoped (agents see operator-only commands or administration fields);
+//! - catalog hashes change between runtimes;
 //! - a cursor from another view is honoured instead of a typed error;
 //! - command routes answer without operator authentication when HMAC is off;
 //! - the CLI merges typed flags with `--args-file`, sends a file path instead
@@ -21,17 +19,9 @@
 //! - credentials leak into any output.
 use crate::support;
 
-use std::{
-    collections::BTreeSet,
-    sync::{Arc, Mutex},
-};
+use std::sync::{Arc, Mutex};
 
-use axum::{
-    extract::State,
-    http::StatusCode,
-    routing::{any, post},
-    Json, Router,
-};
+use axum::{extract::State, http::StatusCode, routing::any, Router};
 use serde_json::{json, Value};
 use support::{
     assert_error, cli, free_port, head_commit, ids, serve, start_server, write_home, Evidence,
@@ -66,64 +56,6 @@ const ADR_SCOPES: [&str; 21] = [
 
 type Requests = Arc<Mutex<Vec<Value>>>;
 
-/// Recorded LLM: each user message is the `command` tool's arguments.
-async fn recorded_llm(State(requests): State<Requests>, Json(body): Json<Value>) -> String {
-    let messages = body["messages"].as_array().cloned().unwrap_or_default();
-    requests.lock().unwrap().push(body);
-    let last = messages.last().cloned().unwrap_or_default();
-    let chunk = if last["role"] == "tool" {
-        json!({"choices": [{"index": 0, "delta": {"content": "done"}, "finish_reason": "stop"}]})
-    } else {
-        json!({"choices": [{"index": 0, "delta": {"tool_calls": [{
-            "index": 0,
-            "id": format!("call_{}", messages.len()),
-            "type": "function",
-            "function": {"name": "command", "arguments": last["content"].as_str().unwrap_or("{}")},
-        }]}, "finish_reason": "tool_calls"}]})
-    };
-    format!("data: {chunk}\n\ndata: [DONE]\n\n")
-}
-
-struct Agent {
-    http: Http,
-    requests: Requests,
-    conversation: String,
-}
-
-impl Agent {
-    /// Runs one assistant run whose only tool call is `command` with `args`.
-    async fn call(&self, args: Value) -> Value {
-        let before = self.requests.lock().unwrap().len();
-        let (status, run) = self
-            .http
-            .post(
-                "/api/runs",
-                &json!({"message": args.to_string(), "conversationId": self.conversation}),
-            )
-            .await;
-        assert_eq!(status, 200, "{run}");
-        let run_id = run["id"].as_str().expect("run id").to_owned();
-        let (status, waited) = self
-            .http
-            .get(&format!(
-                "/api/runs/{run_id}/wait?timeoutMs=30000&requireTerminal=true"
-            ))
-            .await;
-        assert_eq!(status, 200, "{waited}");
-        let requests = self.requests.lock().unwrap();
-        let messages =
-            requests[before..].last().expect("follow-up llm request")["messages"].clone();
-        let content = messages
-            .as_array()
-            .and_then(|all| all.iter().rev().find(|m| m["role"] == "tool"))
-            .and_then(|m| m["content"].as_str())
-            .unwrap_or_else(|| panic!("no tool result in {messages}"))
-            .to_owned();
-        serde_json::from_str(&content)
-            .unwrap_or_else(|_| panic!("tool result is an envelope: {content}"))
-    }
-}
-
 /// Canned responses that exercise the CLI's wire and exit mapping.
 async fn capture(State(bodies): State<Requests>, body: String) -> (StatusCode, String) {
     let parsed: Value = serde_json::from_str(&body).unwrap_or(Value::String(body.clone()));
@@ -156,34 +88,14 @@ async fn capture(State(bodies): State<Requests>, body: String) -> (StatusCode, S
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn documented_commands_are_discoverable_through_cli_http_and_agent_tool() {
+async fn documented_commands_are_discoverable_through_cli_and_http() {
     let mut evidence = Evidence::default();
-    let requests: Requests = Arc::default();
-    let llm = serve(
-        Router::new()
-            .route("/v1/chat/completions", post(recorded_llm))
-            .with_state(requests.clone()),
-    )
-    .await;
-
     let home_dir = tempfile::tempdir().expect("home");
     let home = home_dir.path();
     let port = free_port();
-    let config = write_home(home, port, true, SECRET, Some(&llm));
+    let config = write_home(home, port, true, SECRET, None);
     start_server(home, config).await;
     let http = Http::new(port, Some(SECRET));
-    let (status, conversation) = http
-        .post("/api/conversations", &json!({"title": "command discovery"}))
-        .await;
-    assert_eq!(status, 200, "{conversation}");
-    let agent = Agent {
-        http: Http::new(port, Some(SECRET)),
-        requests: requests.clone(),
-        conversation: conversation["id"]
-            .as_str()
-            .expect("conversation id")
-            .to_owned(),
-    };
 
     // A01: the same authorized read is equivalent across adapters.
     let args = [
@@ -204,14 +116,9 @@ async fn documented_commands_are_discoverable_through_cli_http_and_agent_tool() 
         json!({"status": status, "body": http_describe}),
     );
     assert_eq!(status, 200, "{http_describe}");
-    let tool_describe = agent
-        .call(json!({"commandId": "catalog.describe", "contractVersion": 1, "arguments": {"commandId": "system.health"}}))
-        .await;
-    evidence.record("A01.describe", "tool", tool_describe.clone());
     assert_eq!(cli_describe["status"], "succeeded");
     assert_eq!(cli_describe["commandId"], "catalog.describe");
     assert_eq!(stable_(&cli_describe), stable_(&http_describe));
-    assert_eq!(stable_(&cli_describe), stable_(&tool_describe));
 
     let args = ["system", "health", "--json"];
     let cli_health = cli(home, &args).await;
@@ -233,12 +140,7 @@ async fn documented_commands_are_discoverable_through_cli_http_and_agent_tool() 
         json!({"status": status, "body": http_health}),
     );
     assert_eq!(status, 200);
-    let tool_health = agent
-        .call(json!({"commandId": "system.health", "contractVersion": 1, "arguments": {}}))
-        .await;
-    evidence.record("A01.health", "tool", tool_health.clone());
     assert_eq!(stable_(&cli_health.envelope()), stable_(&http_health));
-    assert_eq!(stable_(&http_health), stable_(&tool_health));
     let backends = http_health["data"]["backends"]
         .as_array()
         .expect("backends");
@@ -254,24 +156,11 @@ async fn documented_commands_are_discoverable_through_cli_http_and_agent_tool() 
     evidence.cli("A01.status", &args, &cli_status);
     assert_eq!(cli_status.code, 0, "{}", cli_status.stderr);
     let (_, http_status) = http.invoke("system.status", 1, json!({})).await;
-    let tool_status = agent
-        .call(json!({"commandId": "system.status", "contractVersion": 1, "arguments": {}}))
-        .await;
     evidence.record("A01.status", "http", http_status.clone());
-    evidence.record("A01.status", "tool", tool_status.clone());
     assert_eq!(stable_(&cli_status.envelope()), stable_(&http_status));
     assert!(
         http_status["data"]["administration"].is_object(),
         "{http_status}"
-    );
-    assert_eq!(tool_status["status"], "succeeded", "{tool_status}");
-    assert!(
-        tool_status["data"].get("administration").is_none(),
-        "{tool_status}"
-    );
-    assert_eq!(
-        tool_status["data"]["catalogHash"], http_status["data"]["catalogHash"],
-        "same registry for every caller"
     );
 
     // One semantic source: help, contract and JEV description.
@@ -421,11 +310,6 @@ async fn documented_commands_are_discoverable_through_cli_http_and_agent_tool() 
     evidence.cli("A02.exec", &args, &exec_cli);
     assert_eq!(exec_cli.code, 7, "{}", exec_cli.stdout);
     assert_error(&exec_cli.envelope(), "sandbox_unavailable");
-    let tool_exec = agent
-        .call(json!({"commandId": "exec.process", "contractVersion": 1, "arguments": {"workspaceId": "w", "argv": ["true"], "mode": "oneshot"}}))
-        .await;
-    evidence.record("A02.exec", "tool", tool_exec.clone());
-    assert_error(&tool_exec, "sandbox_unavailable");
     let (status, reserved) = http.invoke("system.configure", 1, json!({})).await;
     evidence.record(
         "A02.reserved",
@@ -439,38 +323,6 @@ async fn documented_commands_are_discoverable_through_cli_http_and_agent_tool() 
     evidence.cli("A02.reserved", &args, &reserved_cli);
     assert_eq!(reserved_cli.code, 2);
     assert_error(&reserved_cli.envelope(), "command_unavailable");
-
-    // Caller-scoped visibility with a registry-wide hash.
-    let (_, operator_system) = http
-        .get("/api/commands/v1/catalog?scope=system&availableOnly=false")
-        .await;
-    let tool_system = agent
-        .call(json!({"commandId": "catalog.list", "contractVersion": 1, "arguments": {"scope": "system", "availableOnly": false}}))
-        .await;
-    evidence.record("A02.visibility", "http", operator_system.clone());
-    evidence.record("A02.visibility", "tool", tool_system.clone());
-    let operator_ids: BTreeSet<String> =
-        ids(&operator_system["data"]["items"]).into_iter().collect();
-    let agent_ids: BTreeSet<String> = ids(&tool_system["data"]["items"]).into_iter().collect();
-    assert!(operator_ids.contains("system.configure") && operator_ids.contains("system.stop"));
-    assert!(!agent_ids.contains("system.configure") && !agent_ids.contains("system.stop"));
-    assert!(agent_ids.contains("system.health") && agent_ids.contains("system.status"));
-    assert_eq!(
-        operator_system["data"]["catalogHash"],
-        tool_system["data"]["catalogHash"]
-    );
-    assert_ne!(
-        operator_system["data"]["viewHash"],
-        tool_system["data"]["viewHash"]
-    );
-    let tool_hidden = agent
-        .call(json!({"commandId": "catalog.describe", "contractVersion": 1, "arguments": {"commandId": "system.configure"}}))
-        .await;
-    assert_error(&tool_hidden, "unknown_command");
-    let tool_hidden_invoke = agent
-        .call(json!({"commandId": "system.stop", "contractVersion": 1, "arguments": {}}))
-        .await;
-    assert_error(&tool_hidden_invoke, "unknown_command");
 
     // Stable pagination within a view; another view's cursor is a typed error.
     let mut paged = Vec::new();
@@ -495,10 +347,12 @@ async fn documented_commands_are_discoverable_through_cli_http_and_agent_tool() 
         .as_str()
         .expect("cursor")
         .to_owned();
-    let foreign = agent
-        .call(json!({"commandId": "catalog.list", "contractVersion": 1, "arguments": {"scope": "system", "availableOnly": false, "limit": 1, "cursor": operator_cursor}}))
+    let (_, foreign) = http
+        .get(&format!(
+            "/api/commands/v1/catalog?scope=machine&availableOnly=false&limit=1&cursor={operator_cursor}"
+        ))
         .await;
-    evidence.record("A02.cursor", "tool", foreign.clone());
+    evidence.record("A02.cursor", "http", foreign.clone());
     assert_error(&foreign, "cursor_expired");
     let (status, bogus) = http.get("/api/commands/v1/catalog?cursor=nonsense").await;
     assert_eq!(status, 400);
@@ -513,10 +367,6 @@ async fn documented_commands_are_discoverable_through_cli_http_and_agent_tool() 
         .await;
     assert_eq!(status, 400);
     assert_error(&described_version, "unsupported_contract_version");
-    let tool_version = agent
-        .call(json!({"commandId": "system.health", "contractVersion": 2, "arguments": {}}))
-        .await;
-    assert_error(&tool_version, "unsupported_contract_version");
     let (status, protocol) = http
         .post(
             "/api/commands/v1/invoke",

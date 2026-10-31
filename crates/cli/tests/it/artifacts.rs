@@ -56,66 +56,12 @@ struct Llm {
     requests: Arc<Mutex<Vec<Value>>>,
 }
 
-fn objective_of(content: &str) -> &str {
-    content
-        .lines()
-        .find_map(|line| line.strip_prefix("Objective: "))
-        .unwrap_or(content)
-}
-
-/// The objective is a JSON list of `command` tool calls made in order;
-/// anything else answers in plain text.
+/// Every task run answers in plain text.
 async fn recorded_llm(State(llm): State<Llm>, Json(body): Json<Value>) -> String {
-    let messages = body["messages"].as_array().cloned().unwrap_or_default();
     llm.requests.lock().unwrap().push(body);
-    let user = messages
-        .iter()
-        .rposition(|m| m["role"] == "user")
-        .unwrap_or(0);
-    let objective = objective_of(messages[user]["content"].as_str().unwrap_or_default());
-    let done = messages[user..]
-        .iter()
-        .filter(|m| m["role"] == "tool")
-        .count();
-    let calls: Vec<Value> = serde_json::from_str(objective).unwrap_or_default();
     let usage = json!({"prompt_tokens": 40, "completion_tokens": 2, "total_tokens": 42});
-    let chunk = match calls.get(done) {
-        Some(call) => json!({"choices": [{"index": 0, "delta": {"tool_calls": [{
-            "index": 0,
-            "id": format!("call_{}", messages.len()),
-            "type": "function",
-            "function": {"name": "command", "arguments": call.to_string()},
-        }]}, "finish_reason": "tool_calls"}], "usage": usage}),
-        None => {
-            json!({"choices": [{"index": 0, "delta": {"content": "done"}, "finish_reason": "stop"}], "usage": usage})
-        }
-    };
+    let chunk = json!({"choices": [{"index": 0, "delta": {"content": "done"}, "finish_reason": "stop"}], "usage": usage});
     format!("data: {chunk}\n\ndata: [DONE]\n\n")
-}
-
-fn tool_results(llm: &Llm, objective: &str) -> Vec<Value> {
-    let requests = llm.requests.lock().unwrap();
-    let last = requests
-        .iter()
-        .filter(|body| {
-            body["messages"].as_array().is_some_and(|all| {
-                all.iter().any(|m| {
-                    m["role"] == "user"
-                        && m["content"]
-                            .as_str()
-                            .is_some_and(|c| objective_of(c) == objective)
-                })
-            })
-        })
-        .max_by_key(|body| body["messages"].as_array().map_or(0, Vec::len))
-        .unwrap_or_else(|| panic!("no llm request for {objective}"));
-    last["messages"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|m| m["role"] == "tool")
-        .map(|m| serde_json::from_str(m["content"].as_str().unwrap()).expect("tool envelope"))
-        .collect()
 }
 
 /// Test home with lowered artifact limits so they are reachable through
@@ -940,40 +886,6 @@ async fn artifacts_are_immutable_scoped_bounded_and_recoverable() {
     assert_eq!(failed["status"], "failed");
     assert!(failed["error"]["code"].is_string());
     assert_eq!(failed["truncated"], false);
-
-    // A01: the agent `command` tool reaches the same handlers.
-    let calls = json!([
-        {"commandId": "artifact.put", "contractVersion": 1, "arguments": {"content": "tool evidence\n", "encoding": "utf8", "mimeType": "text/plain"}},
-        {"commandId": "artifact.list", "contractVersion": 1, "arguments": {}},
-        {"commandId": "artifact.get", "contractVersion": 1, "arguments": {"artifactId": hello_id}},
-        {"commandId": "catalog.list", "contractVersion": 1, "arguments": {"availableOnly": false}},
-    ])
-    .to_string();
-    let t = admit(&http, &alpha, &calls).await;
-    assert_eq!(wait_run(&http, &t.run).await["state"], "completed");
-    let results = tool_results(&llm, &calls);
-    ev.record("A01.tool", "tool", json!(results));
-    assert_eq!(results.len(), 4, "{results:?}");
-    assert_eq!(results[0]["status"], "succeeded", "{}", results[0]);
-    assert_eq!(results[0]["data"]["sha256"], sha(b"tool evidence\n"));
-    assert_eq!(results[0]["data"]["taskId"], t.id);
-    let tool_id = results[0]["data"]["artifactId"].as_str().unwrap();
-    let listed: Vec<&str> = results[1]["data"]["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|i| i["artifactId"].as_str().unwrap())
-        .collect();
-    assert_eq!(listed, vec![tool_id]);
-    assert_error(&results[2], "not_found");
-    assert_eq!(results[3]["truncated"], true, "{}", results[3]);
-    assert!(results[3]["data"]["artifact"]["artifactId"].is_string());
-    for result in &results {
-        assert!(
-            result.to_string().len() < INLINE_MAX * 2,
-            "tool output is bounded"
-        );
-    }
 
     // Criterion 4: plant crash residue while the server is stopped.
     let committed_rid: String =

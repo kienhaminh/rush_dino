@@ -66,7 +66,6 @@ pub async fn create_test_app(
         AppConfig::load_from_path(&home.join("config.toml")).expect("load default config");
     config.chat_model_choice = profiles.first().map(|profile| chat_on(&profile.id, model));
     config.profiles = profiles;
-    config.agent.tool_scope = rushdino_common::config::ToolScope::Full;
     build_test_app(home, config, CredentialsConfig::default()).await
 }
 
@@ -99,8 +98,6 @@ pub async fn build_test_app_with_state(
 ) -> (axum::Router, rushdino_server::AppState) {
     // Scripted providers answer requests in order; an extra acknowledgement call would shift them.
     config.agent.acknowledge_tool_work = false;
-    // Most suites drive Main through tools beyond the basic set (ADR 0045).
-    config.agent.tool_scope = rushdino_common::config::ToolScope::Full;
     build_configured_test_app(home, config, credentials).await
 }
 

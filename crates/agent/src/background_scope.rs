@@ -1,12 +1,9 @@
 //! The tools a general background session may call, fixed by the kind of UI
-//! action that started it.
-use std::sync::Arc;
-
-use async_trait::async_trait;
+//! action that started it. Each kind reads RushDino through the `rushdino` CLI in `bash`
+//! (ADR 0013, 0045).
 use rushdino_common::{AppError, Result};
-use serde_json::{json, Value};
 
-use crate::tool_registry::{SessionToolContext, Tool};
+use crate::tool_registry::SessionToolContext;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BackgroundKind {
@@ -15,9 +12,9 @@ pub enum BackgroundKind {
     AutomationInvestigation,
 }
 
-const MACHINE_REVIEW_TOOLS: &[&str] = &["command"];
-const DISK_REVIEW_TOOLS: &[&str] = &["command"];
-const AUTOMATION_INVESTIGATION_TOOLS: &[&str] = &["cron_list", "cron_manage"];
+const MACHINE_REVIEW_TOOLS: &[&str] = &["bash", "read"];
+const DISK_REVIEW_TOOLS: &[&str] = &["bash", "read"];
+const AUTOMATION_INVESTIGATION_TOOLS: &[&str] = &["bash", "read"];
 
 const _: () = {
     let mut at = 0;
@@ -64,53 +61,8 @@ impl BackgroundKind {
         }
     }
 
-    /// Main's tools narrowed to this kind's list, without discovery or
-    /// external tools; `cron_manage` stays read-only.
+    /// Main's tools narrowed to this kind's list, without external tools.
     pub(crate) fn tooling(self, main: &SessionToolContext) -> SessionToolContext {
-        let tools = main
-            .pool_tools()
-            .iter()
-            .map(|tool| match tool.name() {
-                "cron_manage" => Arc::new(ReadOnlyCronManage(tool.clone())) as Arc<dyn Tool>,
-                _ => tool.clone(),
-            })
-            .collect();
-        SessionToolContext::new(tools)
-            .restricted_to(self.tools())
-            .inherit_tool_metrics(main)
-    }
-}
-
-struct ReadOnlyCronManage(Arc<dyn Tool>);
-
-#[async_trait]
-impl Tool for ReadOnlyCronManage {
-    fn name(&self) -> &str {
-        "cron_manage"
-    }
-
-    fn description(&self) -> &str {
-        "Read one cron job and its recent runs with their outcome and error. Only action get is available."
-    }
-
-    fn parameters(&self) -> Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "action": {"type": "string", "enum": ["get"]},
-                "jobId": {"type": "string", "description": "Cron job ID"}
-            },
-            "required": ["action", "jobId"],
-            "additionalProperties": false
-        })
-    }
-
-    async fn execute(&self, args: Value) -> Result<String> {
-        if args.get("action").and_then(Value::as_str) != Some("get") {
-            return Err(AppError::Validation(
-                "this session may only read automations: action must be get".to_owned(),
-            ));
-        }
-        self.0.execute(args).await
+        main.restricted_to(self.tools()).inherit_tool_metrics(main)
     }
 }

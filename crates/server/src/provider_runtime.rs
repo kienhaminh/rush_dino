@@ -157,10 +157,8 @@ pub async fn refresh_runtime_from_disk(
                     DEFAULT_BOOTSTRAP_MAX_CHARS, DEFAULT_BOOTSTRAP_TOTAL_MAX_CHARS,
                 };
                 AgentConfig {
-                    tool_selection: config.agent.tool_selection,
                     model_selection: config.effective_model_selection(&credentials),
                     tool_evaluation: config.agent.tool_evaluation,
-                    tool_scope: config.agent.tool_scope,
                     acknowledge_tool_work: config.agent.acknowledge_tool_work,
                     thinking_level: config
                         .agent

@@ -141,13 +141,14 @@ never from the model.
   allowlists, the kill switch and the dangerous-command check (ADR 0017) still
   apply.
 - Pairing through Studio actions: an open Studio publishes a bounded state
-  summary and named, schema-typed actions that its session's agents call as
-  tools. Actions exist only while the Studio is open and never reach other
-  conversations. Operator input in the app may submit messages that admit
+  summary and named, schema-typed actions for its session's agents. Actions
+  exist only while the Studio is open and never reach other conversations.
+  Agents cannot read the state or call an action yet: the `studio` and
+  `studio_action` tools were removed (ADR 0045), and Studios get their own
+  agent mechanism later. Operator input in the app may submit messages that admit
   ordinary Runs. In a Project-bound session that is a Project request
   (ADR 0026): the Project's Main coordinates it and selects teammates, with the
-  Studio session as root chat, so teammates keep Studio actions and the
-  answer returns there.
+  Studio session as root chat, so the answer returns there.
 - A Studio is installed once per workspace. Opening it may bind the session to
   one Project, scoped exactly like a Project session. Each Studio and Project
   pair has its own conversation.

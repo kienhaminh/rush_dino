@@ -11,9 +11,8 @@ fn workflow_session_tool_policy_preserves_frozen_authority() {
         "read".to_owned(),
         "write".to_owned(),
         "bash".to_owned(),
-        "workflow".to_owned(),
-        "task".to_owned(),
-        "agent_inbox".to_owned(),
+        "delegate".to_owned(),
+        "message".to_owned(),
         "request_user_input".to_owned(),
         "coding_agent".to_owned(),
     ]);
@@ -25,20 +24,19 @@ fn workflow_session_tool_policy_preserves_frozen_authority() {
         ),
         ("an empty frozen allowlist stays empty", vec![], vec![]),
         (
-            "frozen management and foreground tools remain blocked",
+            "frozen delegation and foreground tools remain blocked",
             vec![
                 "read",
-                "workflow",
-                "task",
-                "agent_inbox",
+                "delegate",
+                "message",
                 "request_user_input",
                 "coding_agent",
             ],
             vec!["read"],
         ),
         (
-            "tools disabled in this runtime are dropped, not fatal",
-            vec!["read", "knowledge_graph"],
+            "tools missing from this runtime are dropped, not fatal",
+            vec!["read", "memory_search"],
             vec!["read"],
         ),
     ];

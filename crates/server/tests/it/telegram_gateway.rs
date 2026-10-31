@@ -301,26 +301,6 @@ async fn recorded_completions(
         .filter(|message| message["role"] == "tool")
         .filter_map(|message| message["content"].as_str())
         .collect();
-    let history_discovered = body["tools"].as_array().is_some_and(|tools| {
-        tools
-            .iter()
-            .any(|tool| tool["function"]["name"] == "conversation_history")
-    });
-    let history_used = tool_outputs.iter().any(|output| {
-        serde_json::from_str::<Value>(output)
-            .ok()
-            .is_some_and(|result| result["items"].is_array())
-    });
-    let search_result = tool_outputs.iter().any(|output| {
-        serde_json::from_str::<Value>(output)
-            .ok()
-            .and_then(|result| result["tools"].as_array().cloned())
-            .is_some_and(|tools| {
-                tools
-                    .iter()
-                    .any(|tool| tool["name"] == "conversation_history")
-            })
-    });
     let input_submitted = tool_outputs.iter().any(|output| {
         serde_json::from_str::<Value>(output)
             .ok()
@@ -342,30 +322,12 @@ async fn recorded_completions(
             "object": "chat.completion.chunk",
             "choices": [{"index": 0, "delta": {"content": "Input received: fixture-input-answer."}, "finish_reason": "stop"}]
         })
-    } else if let Some((query, _source)) = query {
-        if !history_discovered {
-            tool_call(
-                "tool_search",
-                json!({"query": "conversation_history", "limit": 1}),
-            )
-        } else if !history_used && search_result {
-            tool_call(
-                "conversation_history",
-                json!({"action": "search", "query": query, "limit": 30}),
-            )
-        } else if history_used {
-            json!({
-                "id": "telegram-e2e-final",
-                "object": "chat.completion.chunk",
-                "choices": [{"index": 0, "delta": {"content": "Recall completed."}, "finish_reason": "stop"}]
-            })
-        } else {
-            json!({
-                "id": "telegram-e2e-search-retry",
-                "object": "chat.completion.chunk",
-                "choices": [{"index": 0, "delta": {"content": "Could not find history tool."}, "finish_reason": "stop"}]
-            })
-        }
+    } else if query.is_some() {
+        json!({
+            "id": "telegram-e2e-final",
+            "object": "chat.completion.chunk",
+            "choices": [{"index": 0, "delta": {"content": "Recall completed."}, "finish_reason": "stop"}]
+        })
     } else {
         json!({
             "id": "telegram-e2e-answer",
@@ -423,7 +385,6 @@ async fn start_fixture_servers(
 async fn write_process_config(home: &Path, port: u16, api_base: &str) {
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("initialize fixture home");
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
-    config.agent.tool_scope = rushdino_common::config::ToolScope::Full;
     config.host = "127.0.0.1".to_owned();
     config.port = port;
     config.data_dir = home.to_path_buf();
@@ -500,30 +461,23 @@ async fn wait_for_telegram_conversation(api: &support::signed::Signed) -> (Strin
     .await
 }
 
-fn history_tool_result(requests: &[Value], marker: &str, source: &str) -> Option<Value> {
-    requests
-        .iter()
-        .flat_map(|request| request["messages"].as_array().into_iter().flatten())
-        .filter(|message| message["role"] == "tool")
-        .filter_map(|message| message["content"].as_str())
-        .filter_map(|content| serde_json::from_str::<Value>(content).ok())
-        .find(|result| {
-            result["items"].as_array().is_some_and(|items| {
-                items.iter().any(|item| {
-                    item["source"] == source
-                        && item["content"]
-                            .as_str()
-                            .is_some_and(|content| content.contains(marker))
-                })
-            })
-        })
-}
-
-async fn wait_for_history_result(provider: &ProviderApi, marker: &str, source: &str) -> Value {
-    support::server::wait_until("conversation_history tool result", || async {
-        history_tool_result(&provider.requests(), marker, source)
-    })
-    .await
+/// `rushdino session search` run by Main from its shell in `conversation`.
+async fn history_as(api: &support::signed::Signed, conversation: &str, query: &str) -> Value {
+    let caller = rushdino_agent::caller::Caller {
+        actor: "main".to_owned(),
+        conversation: Some(conversation.to_owned()),
+        ..Default::default()
+    };
+    let (status, result) = api
+        .call_as(
+            &caller.encode(),
+            reqwest::Method::POST,
+            "/api/agent-tools/history",
+            json!({"args": {"action": "search", "query": query, "limit": 30}}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    result
 }
 
 async fn wait_for_input_request(api: &support::signed::Signed, conversation_id: &str) -> Value {
@@ -695,7 +649,9 @@ async fn telegram_gateway_filters_deduplicates_replies_recalls_and_recovers() {
         "private",
         "RECALL_DESKTOP_SEED_MARKER",
     ));
-    let telegram_to_desktop = wait_for_history_result(&provider, DESKTOP_MARKER, "desktop").await;
+    let _ = wait_for_sent_count(&telegram, 2).await;
+    let telegram_to_desktop =
+        history_as(&server.api, &telegram_conversation_id, DESKTOP_MARKER).await;
     assert!(telegram_to_desktop["items"]
         .as_array()
         .unwrap()
@@ -707,7 +663,6 @@ async fn telegram_gateway_filters_deduplicates_replies_recalls_and_recovers() {
                     .as_str()
                     .is_some_and(|text| text.contains(DESKTOP_MARKER))
         }));
-    let _ = wait_for_sent_count(&telegram, 2).await;
 
     let desktop_before_telegram_recall = server.api.get("/api/conversations/desktop").await;
     assert_eq!(
@@ -718,7 +673,7 @@ async fn telegram_gateway_filters_deduplicates_replies_recalls_and_recovers() {
         .api
         .turn("desktop", "RECALL_TELEGRAM_SEED_MARKER")
         .await;
-    let desktop_to_telegram = wait_for_history_result(&provider, TELEGRAM_MARKER, "telegram").await;
+    let desktop_to_telegram = history_as(&server.api, "desktop", TELEGRAM_MARKER).await;
     assert!(desktop_to_telegram["items"]
         .as_array()
         .unwrap()

@@ -1,7 +1,7 @@
 //! Specs change only through revisions the operator approves. Production
-//! `build_app_with_state`, real migrations, HMAC, a recorded LLM at the HTTP
-//! seam that calls the real `spec`, `read`, `write`, `edit` and
-//! `library_search` tools. Evidence goes to `$CARGO_TARGET_TMPDIR/project_specs/`.
+//! `build_app_with_state`, real migrations, HMAC, the Spec routes behind
+//! `rushdino project spec`, Knowledge search, and a recorded LLM at the HTTP
+//! seam that calls the real `read`, `write` and `edit` tools. Evidence goes to `$CARGO_TARGET_TMPDIR/project_specs/`.
 //!
 //! Failure modes this guards:
 //! - a Spec without Goal, Scope or `AC-n` criteria, or with an open question,
@@ -11,7 +11,7 @@
 //! - request-changes or reject without a reason;
 //! - an approved Spec file changed on disk keeps serving the changed text;
 //! - superseded or rejected text stays searchable in the Library;
-//! - a Spec is visible outside its Project, or used from Main.
+//! - a Spec is visible outside its Project.
 use crate::support::tool_llm::ToolHarness;
 
 use reqwest::{Method, StatusCode};
@@ -36,6 +36,41 @@ impl Evidence {
     }
 }
 
+/// One Spec action through the routes `rushdino project spec` calls; the body, error or not.
+async fn spec(h: &ToolHarness, project: &str, args: Value) -> String {
+    let slug = args["slug"].as_str().unwrap_or_default();
+    let base = format!("/api/projects/{project}/specs");
+    let (_, body) = match args["action"].as_str().unwrap() {
+        "draft" => {
+            h.api
+                .call(
+                    Method::POST,
+                    &format!("{base}/{slug}/draft"),
+                    Some(json!({"title": args.get("title"), "content": args["content"]})),
+                )
+                .await
+        }
+        "submit" => {
+            h.api
+                .call(
+                    Method::POST,
+                    &format!("{base}/{slug}/submit"),
+                    Some(json!({})),
+                )
+                .await
+        }
+        "get" => {
+            h.api
+                .call(Method::GET, &format!("{base}/{slug}"), None)
+                .await
+        }
+        other => panic!("unknown spec action {other}"),
+    };
+    body["error"]
+        .as_str()
+        .map_or_else(|| body.to_string(), str::to_owned)
+}
+
 fn parse(result: &str) -> Value {
     serde_json::from_str(result).unwrap_or_else(|_| panic!("not JSON: {result}"))
 }
@@ -46,56 +81,36 @@ async fn specs_change_only_through_approved_revisions() {
     let home = tempfile::tempdir().expect("home");
     let h = ToolHarness::start(home.path(), |_| {}).await;
     let (a, conv_a) = h.create_project("Alpha").await;
-    let (b, conv_b) = h.create_project("Beta").await;
+    let (b, _) = h.create_project("Beta").await;
     let specs = home.path().join("projects").join(&a).join("library/specs");
     let approved_file = specs.join("login.md");
     let draft_file = specs.join("login.draft.md");
 
-    let from_main = h.tool("desktop", "spec", json!({"action": "list"})).await;
-    evidence.record("main.refused", json!(from_main));
-    assert!(
-        from_main.contains("spec requires a scoped Project run"),
-        "{from_main}"
-    );
-
     // Submission is refused until the Spec is complete.
-    h.tool(
-        &conv_a,
-        "spec",
+    spec(
+        &h,
+        &a,
         json!({"action": "draft", "slug": "login", "title": "Login", "content": INCOMPLETE}),
     )
     .await;
-    let refused = h
-        .tool(
-            &conv_a,
-            "spec",
-            json!({"action": "submit", "slug": "login"}),
-        )
-        .await;
+    let refused = spec(&h, &a, json!({"action": "submit", "slug": "login"})).await;
     evidence.record("submit.incomplete", json!(refused));
     assert!(
         refused.contains("missing section \"## Acceptance criteria\""),
         "{refused}"
     );
-    let redrafted = h
-        .tool(
-            &conv_a,
-            "spec",
-            json!({"action": "draft", "slug": "login", "content": OPEN_QUESTION}),
-        )
-        .await;
+    let redrafted = spec(
+        &h,
+        &a,
+        json!({"action": "draft", "slug": "login", "content": OPEN_QUESTION}),
+    )
+    .await;
     assert_eq!(
         parse(&redrafted)["revision"]["state"],
         "draft",
         "{redrafted}"
     );
-    let refused = h
-        .tool(
-            &conv_a,
-            "spec",
-            json!({"action": "submit", "slug": "login"}),
-        )
-        .await;
+    let refused = spec(&h, &a, json!({"action": "submit", "slug": "login"})).await;
     evidence.record("submit.open_question", json!(refused));
     assert!(
         refused.contains("open question not resolved: [ ] Should SSO be in scope?"),
@@ -111,14 +126,7 @@ async fn specs_change_only_through_approved_revisions() {
         )
         .await;
     assert!(!edited.to_lowercase().contains("error"), "{edited}");
-    let submitted = parse(
-        &h.tool(
-            &conv_a,
-            "spec",
-            json!({"action": "submit", "slug": "login"}),
-        )
-        .await,
-    );
+    let submitted = parse(&spec(&h, &a, json!({"action": "submit", "slug": "login"})).await);
     evidence.record("submit.ok", submitted.clone());
     assert_eq!(submitted["revision"]["state"], "submitted");
     assert_eq!(submitted["revision"]["criteria"], json!(["AC-1", "AC-2"]));
@@ -197,9 +205,9 @@ async fn specs_change_only_through_approved_revisions() {
 
     // A change is a new revision; request-changes returns it to draft with the note.
     let r2 = parse(
-        &h.tool(
-            &conv_a,
-            "spec",
+        &spec(
+            &h,
+            &a,
             json!({"action": "draft", "slug": "login", "content": R2}),
         )
         .await,
@@ -207,12 +215,7 @@ async fn specs_change_only_through_approved_revisions() {
         .as_str()
         .unwrap()
         .to_owned();
-    h.tool(
-        &conv_a,
-        "spec",
-        json!({"action": "submit", "slug": "login"}),
-    )
-    .await;
+    spec(&h, &a, json!({"action": "submit", "slug": "login"})).await;
     let (status, changed) = h
         .api
         .call(
@@ -222,10 +225,7 @@ async fn specs_change_only_through_approved_revisions() {
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{changed}");
-    let detail = parse(
-        &h.tool(&conv_a, "spec", json!({"action": "get", "slug": "login"}))
-            .await,
-    );
+    let detail = parse(&spec(&h, &a, json!({"action": "get", "slug": "login"})).await);
     evidence.record("request_changes", detail.clone());
     let open = &detail["revisions"][0];
     assert_eq!(open["state"], "draft");
@@ -234,12 +234,7 @@ async fn specs_change_only_through_approved_revisions() {
     assert!(draft_file.exists());
 
     // Approval refuses a draft whose base is no longer the approved revision.
-    h.tool(
-        &conv_a,
-        "spec",
-        json!({"action": "submit", "slug": "login"}),
-    )
-    .await;
+    spec(&h, &a, json!({"action": "submit", "slug": "login"})).await;
     let pool = rushdino_common::db::init_pool(&home.path().join("data.db"))
         .await
         .expect("database");
@@ -295,7 +290,7 @@ async fn specs_change_only_through_approved_revisions() {
 
     // Only the approved text is searchable.
     let search = parse(
-        &h.tool(&conv_a, "library_search", json!({"query": "inactivity"}))
+        &h.library_search(&conv_a, json!({"query": "inactivity"}))
             .await,
     );
     evidence.record("library_search", search.clone());
@@ -309,32 +304,21 @@ async fn specs_change_only_through_approved_revisions() {
 
     // A file changed outside RushDino is restored from the approved revision.
     std::fs::write(&approved_file, "tampered").unwrap();
-    let restored = parse(
-        &h.tool(&conv_a, "spec", json!({"action": "get", "slug": "login"}))
-            .await,
-    );
+    let restored = parse(&spec(&h, &a, json!({"action": "get", "slug": "login"})).await);
     evidence.record("tamper", json!({"restored": restored["restored"]}));
     assert_eq!(restored["restored"], true);
     assert_eq!(std::fs::read_to_string(&approved_file).unwrap(), R2);
 
     // Reject closes the draft and removes its file.
     let r3 = parse(
-        &h.tool(
-            &conv_a,
-            "spec",
-            json!({"action": "draft", "slug": "login", "content": R2.replace("15 minutes", "5 minutes")}),
+        &spec(&h, &a, json!({"action": "draft", "slug": "login", "content": R2.replace("15 minutes", "5 minutes")}),
         )
         .await,
     )["revision"]["id"]
         .as_str()
         .unwrap()
         .to_owned();
-    h.tool(
-        &conv_a,
-        "spec",
-        json!({"action": "submit", "slug": "login"}),
-    )
-    .await;
+    spec(&h, &a, json!({"action": "submit", "slug": "login"})).await;
     let (status, rejected) = h
         .api
         .call(
@@ -349,9 +333,7 @@ async fn specs_change_only_through_approved_revisions() {
     assert_eq!(std::fs::read_to_string(&approved_file).unwrap(), R2);
 
     // Specs stay inside their Project.
-    let from_b = h
-        .tool(&conv_b, "spec", json!({"action": "get", "slug": "login"}))
-        .await;
+    let from_b = spec(&h, &b, json!({"action": "get", "slug": "login"})).await;
     let (_, list_b) = h
         .api
         .call(Method::GET, &format!("/api/projects/{b}/specs"), None)

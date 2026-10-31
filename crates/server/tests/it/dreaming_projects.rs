@@ -208,11 +208,11 @@ async fn project_guidance_reaches_only_its_project() {
     );
     let comprehended = comprehend_system(&env, RULE);
     assert!(
-        main.contains("cron_manage") && !own.contains("cron_manage"),
-        "cron_manage is Main's alone: {own}"
+        main.contains("request_user_input") && !own.contains("request_user_input"),
+        "request_user_input is Main's alone: {own}"
     );
     assert!(
-        !comprehended.contains("cron_manage"),
+        !comprehended.contains("request_user_input"),
         "the Project dream tests Guidance in its Project Main prompt: {comprehended}"
     );
     write_artifact(

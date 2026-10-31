@@ -30,6 +30,28 @@ pub enum SpecsAction {
         #[arg(long)]
         json: bool,
     },
+    /// Open or replace a Spec's draft from a Markdown file
+    Draft {
+        #[arg(long)]
+        project: String,
+        slug: String,
+        /// Title, required for a new Spec
+        #[arg(long)]
+        title: Option<String>,
+        /// The draft's full Markdown
+        #[arg(long)]
+        file: std::path::PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Send a Spec's draft for the operator's approval
+    Submit {
+        #[arg(long)]
+        project: String,
+        slug: String,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 pub async fn run(args: SpecsArgs) -> Result<()> {
@@ -71,6 +93,48 @@ pub async fn run(args: SpecsArgs) -> Result<()> {
                 serde_json::to_string_pretty(&data).unwrap_or_default()
             );
         }
+        SpecsAction::Draft {
+            project,
+            slug,
+            title,
+            file,
+            json,
+        } => {
+            let content = std::fs::read_to_string(&file)?;
+            let data = client
+                .post(
+                    &format!("/api/projects/{project}/specs/{slug}/draft"),
+                    serde_json::json!({"title": title, "content": content}),
+                )
+                .await?;
+            print_revision(&data, json)?;
+        }
+        SpecsAction::Submit {
+            project,
+            slug,
+            json,
+        } => {
+            let data = client
+                .post(
+                    &format!("/api/projects/{project}/specs/{slug}/submit"),
+                    serde_json::json!({}),
+                )
+                .await?;
+            print_revision(&data, json)?;
+        }
     }
+    Ok(())
+}
+
+fn print_revision(data: &serde_json::Value, json: bool) -> Result<()> {
+    if json {
+        return print_json(data);
+    }
+    println!(
+        "{} revision {} is {}",
+        "✓".green(),
+        data["revision"]["id"].as_str().unwrap_or("-"),
+        data["revision"]["state"].as_str().unwrap_or("-")
+    );
     Ok(())
 }

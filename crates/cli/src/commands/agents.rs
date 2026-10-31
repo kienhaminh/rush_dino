@@ -74,6 +74,12 @@ pub enum AgentsAction {
         #[arg(long)]
         json: bool,
     },
+    /// Delete a teammate's definition
+    Delete {
+        id: String,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 pub async fn run(args: AgentsArgs) -> Result<()> {
@@ -213,6 +219,14 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
                 println!("{} {}", "🤖".bold(), "Agent".blue().bold());
                 println!("{}", "========================================".dimmed());
                 println!("  {} {} {}", emoji, name.bold(), agent_id.dimmed());
+            }
+        }
+        AgentsAction::Delete { id, json } => {
+            let data = client.delete(&format!("/api/agents/{id}")).await?;
+            if json {
+                println!("{}", serde_json::to_string(&data).unwrap_or_default());
+            } else {
+                println!("{} Deleted agent {id}", "✓".green());
             }
         }
     }

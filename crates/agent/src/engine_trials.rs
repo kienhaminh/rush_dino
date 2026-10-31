@@ -1,6 +1,5 @@
 //! Running an input against an Experiment's Variants as Trials (ADR 0007).
 use std::{
-    collections::HashMap,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
@@ -18,17 +17,8 @@ use crate::{
         trial_tools::{trial_tools, ConfinedShell, TrialEnv, WebCache},
         workspace_limits, Trial, TrialDir, TrialHome, TrialInput, TrialStore, VariantView,
     },
-    observations::ObservationStore,
     react_loop::run_react_loop,
-    tool_registry::Tool,
     tools::bash::{with_tool_execution_context, ToolExecutionContext},
-    tools::{
-        agent_turn::AgentTurnCtx,
-        cron_tools::{cron_list_tool, cron_manage_tool},
-        memory_search::MemorySearchTool,
-        memory_write::MemoryWriteTool,
-        session_tools::SessionManageTool,
-    },
     tracing::{Attribution, ModelIdentity, SpanKind, SpanStart, TraceContext, TrialIds},
     workspace_fork::{self, Limits, Snapshot},
     TRIAL_STOPPED,
@@ -276,7 +266,6 @@ impl crate::engine::AgentEngine {
         live.extend(self.tool_registry.external_tools());
         let env = TrialEnv {
             copy,
-            home_tools: self.home_tools(home, provider),
             shell: ConfinedShell::new(
                 copy,
                 &home.root,
@@ -289,7 +278,6 @@ impl crate::engine::AgentEngine {
         let (registry, session) = trial_tools(&live, &spec.tools, &env);
         let session = Arc::new(
             crate::tool_registry::SessionToolContext::new(session.pool_tools().to_vec())
-                .with_jev(self.jev.clone())
                 .inherit_tool_metrics(&self.session_ctx),
         );
         let config = AgentConfig {
@@ -341,59 +329,6 @@ impl crate::engine::AgentEngine {
                 .await?;
         }
         Ok(response.content)
-    }
-
-    /// The live tools that write the home, rebuilt against the Trial home.
-    fn home_tools(
-        &self,
-        home: &TrialHome,
-        provider: &Arc<Provider>,
-    ) -> HashMap<String, Arc<dyn Tool>> {
-        let turn = AgentTurnCtx {
-            agent_manager: self.agent_manager.clone(),
-            conversation: home.conversation.clone(),
-            provider: provider.clone(),
-            registry: std::sync::Weak::new(),
-            session_ctx: std::sync::Weak::new(),
-            memory: home.memory.clone(),
-            skill_manager: self.skill_manager.clone(),
-            config: self.config.clone(),
-            epochs: self.epochs.clone(),
-            spans: crate::tracing::SpanOpener::new(
-                self.tracer.clone(),
-                ModelIdentity {
-                    provider: provider.label().to_owned(),
-                    model: provider.model().to_owned(),
-                    auth_method: String::new(),
-                },
-            ),
-        };
-        let tools: [Arc<dyn Tool>; 5] = [
-            Arc::new(MemoryWriteTool::new(home.memory.clone(), None)),
-            Arc::new(MemorySearchTool::new(
-                home.memory.clone(),
-                ObservationStore::new(home.pool.clone()),
-                self.jev.clone(),
-            )),
-            Arc::new(cron_list_tool(home.cron.clone())),
-            Arc::new(cron_manage_tool(
-                home.cron.clone(),
-                Arc::new(crate::safety::Safety {
-                    kill_switch: self.safety.kill_switch.clone(),
-                    auto_pause: Arc::new(crate::safety::AutoPause::new(
-                        (*home.pool).clone(),
-                        self.safety.auto_pause.threshold(),
-                    )),
-                }),
-                turn,
-                self.workflow_broker.clone(),
-            )),
-            Arc::new(SessionManageTool::new(home.conversation.clone())),
-        ];
-        tools
-            .into_iter()
-            .map(|tool| (tool.name().to_owned(), tool))
-            .collect()
     }
 }
 

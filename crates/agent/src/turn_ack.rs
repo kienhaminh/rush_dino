@@ -82,7 +82,7 @@ impl TurnAck {
                 .extend(writing.as_ref().map(JoinHandle::abort_handle));
             state.writing = writing;
         }
-        if !spoken && !acts(calls) {
+        if !spoken && calls.is_empty() {
             return Ok(());
         }
         state.shown = true;
@@ -185,11 +185,6 @@ pub(crate) async fn acknowledge(step: &Message, request: &str) {
     }
 }
 
-/// Tool discovery alone is not an action the user needs to hear about.
-fn acts(calls: &[ToolCall]) -> bool {
-    calls.iter().any(|call| call.name != "tool_search")
-}
-
 async fn write_ack(
     provider: &Provider,
     model: Option<String>,
@@ -218,7 +213,6 @@ fn ack_prompt(request: &str, calls: &[ToolCall]) -> String {
     let tools = calls
         .iter()
         .map(|call| call.name.as_str())
-        .filter(|name| *name != "tool_search")
         .collect::<Vec<_>>();
     let using = if tools.is_empty() {
         String::new()

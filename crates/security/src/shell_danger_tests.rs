@@ -123,6 +123,8 @@ fn flags_dangerous_commands_with_a_reason() {
         ("rushdino project delete p1", "deletes data"),
         ("rushdino skill remove my-skill", "deletes data"),
         ("rushdino session delete s1 --json", "deletes data"),
+        ("rushdino agent delete researcher", "deletes data"),
+        ("rushdino cron delete job-1 --json", "deletes data"),
         (
             "rushdino project folder unlink --project-id p1 --path /tmp/site --json",
             "unlinks a Project folder",

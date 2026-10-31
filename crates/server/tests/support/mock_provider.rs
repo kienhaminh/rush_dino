@@ -83,7 +83,6 @@ async fn completions(State(mock): State<Mock>, Json(body): Json<Value>) -> Respo
 fn test_config(home: &Path, llm: &str) -> AppConfig {
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("create test home");
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
-    config.agent.tool_scope = rushdino_common::config::ToolScope::Full;
     config.profiles = vec![ProviderProfile {
         id: "mock-provider".to_owned(),
         name: "mock-provider".to_owned(),

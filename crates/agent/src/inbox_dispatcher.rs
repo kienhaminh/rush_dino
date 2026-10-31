@@ -376,7 +376,7 @@ impl InboxDispatcher {
             .conversation
             .create_agent_conversation_with_id(&conv_id, &format!("{agent_name}: inbox"))
             .await?;
-        let fresh = agent_turn_snapshot(&self.turn, &session_ctx).await;
+        let fresh = agent_turn_snapshot(&self.turn, &session_ctx.for_main()).await;
         let epoch = self
             .turn
             .epochs
@@ -398,7 +398,6 @@ impl InboxDispatcher {
             epoch.require_agent_prompt(agent_name)?,
             &agent_workspace,
             &tool_names,
-            scoped_ctx.discovers_tools(),
             &[
                 (
                     "Your Task History",
@@ -415,7 +414,7 @@ impl InboxDispatcher {
              Received At: {}\n\n\
              Message:\n{}\n\n\
              Your final answer is delivered to {} as your reply automatically. \
-             Do not use agent_inbox to send them thanks, an acknowledgement or a status update; \
+             Do not message them (`rushdino agent message`) with thanks, an acknowledgement or a status update; \
              message an agent only with a deliverable, a blocking question or new work. \
              Be concise unless the message asks for detail.",
             message.from_agent, message.id, message.created_at, message.content, message.from_agent
@@ -506,7 +505,7 @@ impl InboxDispatcher {
                 async {
                     Ok(Some((
                         PromptVariant::AgentTurn,
-                        agent_turn_snapshot(&self.turn, &session_ctx).await,
+                        agent_turn_snapshot(&self.turn, &session_ctx.for_main()).await,
                     )))
                 },
             )
@@ -631,7 +630,7 @@ mod tests {
 
     fn write_agent(dir: &std::path::Path, name: &str, inbox_enabled: bool) {
         let content = format!(
-            "---\nname: {name}\ndescription: test agent\ntools: read, write, agent_inbox\ninbox_enabled: {inbox_enabled}\n---\n\nYou are {name}. Reply briefly."
+            "---\nname: {name}\ndescription: test agent\ntools: read, write\ninbox_enabled: {inbox_enabled}\n---\n\nYou are {name}. Reply briefly."
         );
         fs::write(dir.join(format!("{name}.md")), content).unwrap();
     }

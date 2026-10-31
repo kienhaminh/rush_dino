@@ -127,6 +127,34 @@ impl Signed {
         (status, response.json().await.unwrap_or(Value::Null))
     }
 
+    /// Like [`Self::call`], as the agent named by an encoded `caller` header (what the
+    /// `rushdino` CLI forwards from an agent's shell).
+    pub async fn call_as(
+        &self,
+        caller: &str,
+        method: reqwest::Method,
+        path: &str,
+        body: Value,
+    ) -> (reqwest::StatusCode, Value) {
+        let url = format!("{}{path}", self.base);
+        let bytes = serde_json::to_vec(&body).expect("serialize body");
+        let response = self
+            .client
+            .request(method.clone(), &url)
+            .header(
+                "authorization",
+                self.authorization(method.as_str(), &path_of(&url), &bytes),
+            )
+            .header(rushdino_agent::caller::CALLER_HEADER, caller)
+            .header("content-type", "application/json")
+            .body(bytes)
+            .send()
+            .await
+            .expect("request");
+        let status = response.status();
+        (status, response.json().await.unwrap_or(Value::Null))
+    }
+
     /// Sends a signed request with a raw text body.
     pub async fn call_text(
         &self,

@@ -113,25 +113,28 @@ async fn epochs(h: &ToolHarness, conversation: &str) -> usize {
 async fn approve(
     h: &ToolHarness,
     project: &str,
-    conversation: &str,
+    _conversation: &str,
     slug: &str,
     content: &str,
 ) -> (StatusCode, Value) {
-    h.tool(
-        conversation,
-        "spec",
-        json!({"action": "draft", "slug": slug, "title": slug, "content": content}),
-    )
-    .await;
-    let submitted: Value = serde_json::from_str(
-        &h.tool(
-            conversation,
-            "spec",
-            json!({"action": "submit", "slug": slug}),
+    let (status, body) = h
+        .api
+        .call(
+            Method::POST,
+            &format!("/api/projects/{project}/specs/{slug}/draft"),
+            Some(json!({"title": slug, "content": content})),
         )
-        .await,
-    )
-    .unwrap();
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, submitted) = h
+        .api
+        .call(
+            Method::POST,
+            &format!("/api/projects/{project}/specs/{slug}/submit"),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{submitted}");
     let revision = submitted["revision"]["id"]
         .as_str()
         .expect("submitted")

@@ -31,7 +31,7 @@ async fn mock_completions(
     let delta = if index % 2 == 0 {
         json!({"choices":[{"index":0,"delta":{"tool_calls":[{
             "index":0,"id":format!("quality-{index}"),"type":"function",
-            "function":{"name":"tool_search","arguments":"{}"}
+            "function":{"name":"read","arguments":"{}"}
         }]},"finish_reason":"tool_calls"}]})
     } else {
         json!({"choices":[{"index":0,"delta":{"content":"Finished."},"finish_reason":"stop"}]})
@@ -142,7 +142,7 @@ async fn tool_quality_metrics_cover_nonstream_and_websocket_calls_once() {
         2,
         "one row per tool call, not duplicated with legacy logs: {quality}"
     );
-    assert!(calls.iter().all(|call| call["toolName"] == "tool_search"));
+    assert!(calls.iter().all(|call| call["toolName"] == "read"));
     assert!(calls.iter().all(|call| call["status"] == "failed"));
     assert!(calls
         .iter()
@@ -170,8 +170,8 @@ async fn tool_quality_metrics_cover_nonstream_and_websocket_calls_once() {
     let by_tool = quality["byTool"].as_array().expect("per-tool quality");
     let quality_tool = by_tool
         .iter()
-        .find(|group| group["label"] == "tool_search")
-        .expect("tool_search quality group");
+        .find(|group| group["label"] == "read")
+        .expect("read quality group");
     assert_eq!(quality_tool["calls"], 2);
     assert_eq!(quality_tool["errors"], 2);
     let judge_statuses = quality["judgeStatuses"]
@@ -188,8 +188,8 @@ async fn tool_quality_metrics_cover_nonstream_and_websocket_calls_once() {
     let tools = metrics["tools"].as_array().expect("legacy tools aggregate");
     let search = tools
         .iter()
-        .find(|tool| tool["name"] == "tool_search")
-        .expect("tool_search aggregate");
+        .find(|tool| tool["name"] == "read")
+        .expect("read aggregate");
     assert_eq!(
         search["calls"], 2,
         "effective legacy aggregate must deduplicate new rows"

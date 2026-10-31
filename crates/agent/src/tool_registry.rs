@@ -179,9 +179,6 @@ impl Default for ToolRegistry {
     }
 }
 
-/// Per-engine session context: holds the tools available to a session.
-///
-/// For delegate agents, `scoped` creates a filtered view over the full pool.
 /// The built-in tools Main runs with.
 pub const MAIN_TOOLS: [&str; 13] = [
     "bash",
@@ -199,8 +196,8 @@ pub const MAIN_TOOLS: [&str; 13] = [
     "message",
 ];
 
-/// The built-in tools a teammate, Project coordinator or specialist may hold under the basic
-/// tool scope; everything else goes through the `rushdino` CLI from `bash`.
+/// The built-in tools a teammate, Project coordinator or specialist may hold; everything else
+/// goes through the `rushdino` CLI from `bash`.
 pub const TEAM_TOOLS: [&str; 10] = [
     "bash",
     "read",
@@ -217,12 +214,7 @@ pub const TEAM_TOOLS: [&str; 10] = [
 pub struct SessionToolContext {
     tools: Vec<Arc<dyn Tool>>,
     external: Option<Arc<ToolRegistry>>,
-    discovery: Option<Arc<crate::tools::tool_search::ToolSearchTool>>,
-    jev: Option<Arc<rushdino_common::jev::JevClient>>,
     tool_metrics: Option<Arc<crate::tool_call_metrics::ToolCallMetricsStore>>,
-    tool_discovery: bool,
-    /// Team agents get only [`TEAM_TOOLS`] and reach RushDino through the CLI (ADR 0045).
-    basic_team: bool,
 }
 
 impl SessionToolContext {
@@ -230,11 +222,7 @@ impl SessionToolContext {
         Self {
             tools,
             external: None,
-            discovery: None,
-            jev: None,
             tool_metrics: None,
-            tool_discovery: true,
-            basic_team: false,
         }
     }
 
@@ -243,39 +231,8 @@ impl SessionToolContext {
         Self {
             tools,
             external: Some(registry),
-            discovery: None,
-            jev: None,
             tool_metrics: None,
-            tool_discovery: true,
-            basic_team: false,
         }
-    }
-
-    /// Create a scoped context that only includes tools whose names are in `allowed`.
-    /// If `allowed` is empty, all tools are included (unrestricted agent).
-    pub fn scoped(pool: &[Arc<dyn Tool>], allowed: &[&str]) -> Self {
-        let tools: Vec<Arc<dyn Tool>> = if allowed.is_empty() {
-            pool.to_vec()
-        } else {
-            pool.iter()
-                .filter(|t| allowed.contains(&t.name()))
-                .cloned()
-                .collect()
-        };
-        Self {
-            tools,
-            external: None,
-            discovery: None,
-            jev: None,
-            tool_metrics: None,
-            tool_discovery: true,
-            basic_team: false,
-        }
-    }
-
-    /// Whether the session finds tool schemas through `tool_search`.
-    pub fn discovers_tools(&self) -> bool {
-        self.tool_discovery
     }
 
     /// Main's simple harness: these built-in tools plus the operator's MCP tools, all sent every
@@ -289,16 +246,12 @@ impl SessionToolContext {
                 .cloned()
                 .collect(),
             external: self.external.clone(),
-            discovery: None,
-            jev: None,
             tool_metrics: self.tool_metrics.clone(),
-            tool_discovery: false,
-            basic_team: self.basic_team,
         }
     }
 
-    /// Creates a context with only the named built-in tools and no discovery,
-    /// external tools, tool selection, or tool evaluation.
+    /// Creates a context with only the named built-in tools and no external tools or tool
+    /// evaluation.
     pub fn restricted_to(&self, allowed: &[&str]) -> Self {
         Self {
             tools: self
@@ -308,11 +261,7 @@ impl SessionToolContext {
                 .cloned()
                 .collect(),
             external: None,
-            discovery: None,
-            jev: None,
             tool_metrics: None,
-            tool_discovery: false,
-            basic_team: false,
         }
     }
 
@@ -373,45 +322,15 @@ impl SessionToolContext {
     }
 
     fn tool_sources(&self) -> HashMap<String, (String, String)> {
-        let mut tools: HashMap<_, _> = self
-            .tools
+        self.tools
             .iter()
             .map(|tool| {
-                let source = self
-                    .discovery
-                    .as_ref()
-                    .map(|search| search.selection_source(tool.name()))
-                    .unwrap_or("unadvertised");
                 (
                     tool.name().to_owned(),
-                    (tool.description().to_owned(), source.to_owned()),
+                    (tool.description().to_owned(), "unadvertised".to_owned()),
                 )
             })
-            .collect();
-        if let Some(search) = &self.discovery {
-            tools.insert(
-                "tool_search".to_owned(),
-                (search.description().to_owned(), "agent_search".to_owned()),
-            );
-        }
-        tools
-    }
-
-    /// Limits team agents to [`TEAM_TOOLS`] (`agent.tool_scope = "basic"`).
-    pub fn with_basic_team(mut self, basic: bool) -> Self {
-        self.basic_team = basic;
-        self
-    }
-
-    pub fn with_jev(mut self, jev: Option<Arc<rushdino_common::jev::JevClient>>) -> Self {
-        self.jev = jev;
-        self
-    }
-
-    pub async fn select_tools_for_turn(&self, query: &str) {
-        if let (Some(jev), Some(discovery)) = (&self.jev, &self.discovery) {
-            discovery.select_with_jev(jev, query).await;
-        }
+            .collect()
     }
 
     pub fn for_teammate(&self, allowed: &[&str]) -> Self {
@@ -422,8 +341,7 @@ impl SessionToolContext {
         self.for_agent(allowed, true, true)
     }
 
-    /// Main's Project coordinator uses ordinary tools plus delegation, while
-    /// project scope removes global management and cross-conversation tools.
+    /// Main's Project coordinator uses the team tools plus delegation.
     pub fn for_project_main(&self) -> Self {
         self.for_agent(&[], true, true)
     }
@@ -441,36 +359,11 @@ impl SessionToolContext {
         self.for_agent(&allowed, false, true)
     }
 
+    /// A team agent's harness: the [`TEAM_TOOLS`] it was given, always with `bash` for the CLI,
+    /// `read` and the skill tools. A coordinator, or a teammate outside a Project that was given
+    /// it, also delegates. An operator's MCP tool stays only when named. Every schema is sent
+    /// each request. A placeholder-only allowlist still means no tools.
     fn for_agent(&self, allowed: &[&str], pm: bool, project: bool) -> Self {
-        if self.basic_team {
-            return self.for_basic_agent(allowed, pm, project);
-        }
-        let mut pool = self.tools.clone();
-        if let Some(external) = &self.external {
-            pool.extend(external.enabled_external_tools());
-        }
-        pool.retain(|tool| {
-            let name = tool.name();
-            (!crate::tools::agent_team::MAIN_ONLY_TOOLS.contains(&name)
-                || (pm && name == "agent_team"))
-                && (!project
-                    || !crate::tools::agent_team::PROJECT_TEAM_BLOCKED_TOOLS.contains(&name))
-                && (!project || pm || !matches!(name, "workflow" | "task"))
-        });
-        let mut allowed_with_skill_tools = allowed.to_vec();
-        if !allowed.is_empty() && allowed.contains(&"read") {
-            allowed_with_skill_tools.extend(["skill_search", "skill_load"]);
-        }
-        let mut scoped = Self::scoped(&pool, &allowed_with_skill_tools).with_jev(self.jev.clone());
-        scoped.tool_metrics = self.tool_metrics.clone();
-        scoped
-    }
-
-    /// A team agent's basic harness: the [`TEAM_TOOLS`] it was given, always with `bash` for the
-    /// CLI, `read` and the skill tools. A coordinator, or a teammate outside a Project that was
-    /// given it, also delegates. An operator's MCP tool stays only when named. Every schema is
-    /// sent each request. A placeholder-only allowlist still means no tools.
-    fn for_basic_agent(&self, allowed: &[&str], pm: bool, project: bool) -> Self {
         let no_tools = !allowed.is_empty() && allowed.iter().all(|name| name.starts_with("__"));
         let unrestricted = allowed.is_empty();
         let keep = |name: &str| {
@@ -496,14 +389,11 @@ impl SessionToolContext {
         Self {
             tools,
             external: None,
-            discovery: None,
-            jev: None,
             tool_metrics: self.tool_metrics.clone(),
-            tool_discovery: false,
-            basic_team: true,
         }
     }
 
+    /// The turn's registry: this context's tools the live configuration still offers.
     pub fn for_turn(&self, registry: &ToolRegistry) -> (ToolRegistry, Self) {
         let mut scoped = ToolRegistry::new();
         scoped.disabled = registry.disabled.clone();
@@ -513,43 +403,17 @@ impl SessionToolContext {
             .map(|registry| registry.enabled_external_tools())
             .unwrap_or_default();
         for tool in self.tools.iter().chain(&external) {
-            if !registry.is_disabled(tool.name())
-                && tool.name() != "tool_search"
-                && scoped.get(tool.name()).is_none()
-            {
+            if !registry.is_disabled(tool.name()) && scoped.get(tool.name()).is_none() {
                 scoped.insert(tool.clone());
             }
         }
         let tools = scoped.all_tools();
-        if !self.tool_discovery {
-            return (
-                scoped,
-                Self {
-                    tools,
-                    external: None,
-                    discovery: None,
-                    jev: None,
-                    tool_metrics: None,
-                    tool_discovery: false,
-                    basic_team: false,
-                },
-            );
-        }
-        let search = Arc::new(crate::tools::tool_search::ToolSearchTool::new(
-            scoped.definitions(),
-            registry.disabled.clone(),
-        ));
-        scoped.insert(search.clone());
         (
             scoped,
             Self {
                 tools,
                 external: None,
-                discovery: Some(search),
-                jev: self.jev.clone(),
                 tool_metrics: self.tool_metrics.clone(),
-                tool_discovery: true,
-                basic_team: false,
             },
         )
     }
@@ -561,9 +425,6 @@ impl SessionToolContext {
 
     /// Definitions exposed to the model, sorted by name.
     pub fn active_definitions(&self) -> Vec<ToolDefinition> {
-        if let Some(search) = &self.discovery {
-            return search.active_definitions();
-        }
         let external = self
             .external
             .as_ref()
@@ -610,7 +471,7 @@ mod session_ctx_tests {
     }
 
     #[test]
-    fn main_gets_the_basic_tools_without_discovery() {
+    fn main_gets_only_the_basic_tools() {
         let pool: Vec<Arc<dyn Tool>> = ["bash", "read", "task", "workflow", "project", "delegate"]
             .into_iter()
             .map(|n| Arc::new(FakeTool { n }) as Arc<dyn Tool>)
@@ -622,9 +483,6 @@ mod session_ctx_tests {
             .map(|d| d.name)
             .collect();
         assert_eq!(names, ["bash", "delegate", "read"]);
-        assert!(!main.discovers_tools());
-        let (registry, _) = main.for_turn(&ToolRegistry::new());
-        assert!(registry.get("tool_search").is_none());
     }
 
     fn make_pool() -> Vec<Arc<dyn Tool>> {

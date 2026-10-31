@@ -111,19 +111,6 @@ struct ProviderMock {
 }
 
 async fn completions(State(mock): State<ProviderMock>, Json(body): Json<Value>) -> String {
-    if !tool_names(&body)
-        .iter()
-        .any(|name| name.starts_with("probe__"))
-    {
-        let delta = json!({
-            "id": "search", "object": "chat.completion.chunk",
-            "choices": [{"index": 0, "delta": {"tool_calls": [{
-                "index": 0, "id": format!("call_discovery_{}", uuid::Uuid::new_v4()), "type": "function",
-                "function": {"name": "tool_search", "arguments": "{\"query\":\"probe\"}"}
-            }]}, "finish_reason": "tool_calls"}]
-        });
-        return format!("data: {delta}\n\ndata: [DONE]\n\n");
-    }
     let last = body["messages"]
         .as_array()
         .and_then(|messages| {
@@ -140,10 +127,7 @@ async fn completions(State(mock): State<ProviderMock>, Json(body): Json<Value>) 
         .iter()
         .rev()
         .any(|message| message["role"] == "user" && message["content"] == "use lookup");
-    let discovered = last["tool_call_id"]
-        .as_str()
-        .is_some_and(|id| id.starts_with("call_discovery_"));
-    let delta = if wants_lookup && discovered {
+    let delta = if wants_lookup && last["role"] == "user" {
         json!({
             "id": "x", "object": "chat.completion.chunk",
             "choices": [{"index": 0, "delta": {"tool_calls": [{

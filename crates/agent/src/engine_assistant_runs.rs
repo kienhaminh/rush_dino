@@ -666,11 +666,6 @@ impl crate::engine::AgentEngine {
             model_override: Some(model.to_owned()),
             thinking_level: thinking_level_override
                 .unwrap_or_else(|| self.effective_thinking_level()),
-            tool_selection: if is_telegram_group {
-                rushdino_common::config::ToolSelection::Agent
-            } else {
-                self.config.tool_selection
-            },
             ..self.config.clone()
         };
         let synthesis: Option<String> = sqlx::query_scalar(

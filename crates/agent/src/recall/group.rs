@@ -31,7 +31,7 @@ pub(crate) async fn recall(
         .map(|term| format!("\"{term}\""))
         .collect::<Vec<_>>()
         .join(" OR ");
-    // The same reach `conversation_history` has in a group: its own conversation only.
+    // A group reaches only its own conversation.
     let rows = sqlx::query(
         "SELECT m.role, m.content, m.created_at \
          FROM messages_fts \
