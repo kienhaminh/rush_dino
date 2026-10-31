@@ -132,7 +132,6 @@ async fn each_kind_offers_only_its_tools_and_refuses_the_rest() {
             "edit",
             json!({"path": "USER.md", "oldText": "a", "newText": "b"}),
         ),
-        ("coding_agent", json!({"prompt": "x"})),
         ("web_search", json!({"query": "x"})),
     ];
     let mut calls: Vec<Value> = refused

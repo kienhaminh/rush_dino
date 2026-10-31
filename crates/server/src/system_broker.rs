@@ -81,8 +81,8 @@ impl LocalSystemBroker {
         };
         if commands.run_is_command_task(run_id).await? {
             return Err(AppError::Agent(format!(
-                "{tool} is unavailable in a command task. Launch processes with the `command` tool \
-                 and exec.process: confined to the task's workspace, with a durable execution handle."
+                "{tool} is unavailable in a command task. Launch processes with exec.process: \
+                 confined to the task's workspace, with a durable execution handle."
             )));
         }
         Ok(())
@@ -204,7 +204,7 @@ impl SystemBroker for LocalSystemBroker {
     }
 
     async fn run_coding_agent(&self, task: CodingAgentTask) -> Result<CodingAgentOutcome> {
-        self.refuse_command_task(task.run_id.as_deref(), "coding_agent")
+        self.refuse_command_task(task.run_id.as_deref(), "rushdino session code")
             .await?;
         let run = coding_agents::run(&self.coding_agents, &task, &self.coding_agent_home);
         self.safety.kill_switch.guard(run).await

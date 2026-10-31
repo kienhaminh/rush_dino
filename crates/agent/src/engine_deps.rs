@@ -22,13 +22,13 @@ use crate::{
     system_broker::SharedSystemBroker,
     tool_registry::{SessionToolContext, ToolRegistry},
     tools::{
-        agent_turn::AgentTurnCtx, bash::ShellExecTool, coding_agent::CodingAgentTool,
-        command_task_gate::CommandTaskGate, danger_gate::DangerGate,
-        delegate_to_agent::DelegateToAgentTool, file_edit::FileEditTool, file_read::FileReadTool,
-        file_write::FileWriteTool, glob_search::GlobSearchTool, grep_search::GrepSearchTool,
-        image::ImageTool, library_guard::LibraryGuard, present_message::PresentMessageTool,
-        request_user_input::RequestUserInputTool, skill_load::SkillLoadTool,
-        skill_search::SkillSearchTool, web_fetch::WebFetchTool, web_search::WebSearchTool,
+        agent_turn::AgentTurnCtx, bash::ShellExecTool, command_task_gate::CommandTaskGate,
+        danger_gate::DangerGate, delegate_to_agent::DelegateToAgentTool, file_edit::FileEditTool,
+        file_read::FileReadTool, file_write::FileWriteTool, glob_search::GlobSearchTool,
+        grep_search::GrepSearchTool, image::ImageTool, library_guard::LibraryGuard,
+        present_message::PresentMessageTool, request_user_input::RequestUserInputTool,
+        skill_load::SkillLoadTool, skill_search::SkillSearchTool, web_fetch::WebFetchTool,
+        web_search::WebSearchTool,
     },
     tracing::{ModelIdentity, SpanOpener, TraceStore},
 };
@@ -78,6 +78,7 @@ pub struct EngineDeps {
     pub project_team: Arc<crate::project_team::ProjectTeam>,
     pub project_requests: Arc<crate::project_requests::ProjectRequests>,
     pub studio_actions: Arc<crate::studios::actions::StudioActionGate>,
+    pub guard: Arc<Guard>,
 }
 
 pub fn build_engine_deps(
@@ -250,7 +251,6 @@ pub fn build_engine_deps(
         r.register(RequestUserInputTool::new(system_broker_c.clone()));
         r.register(SkillSearchTool::new(skills.clone()));
         r.register(SkillLoadTool::new(skills.clone()));
-        r.register(CodingAgentTool::new(guard.clone()));
         r
     });
 
@@ -325,5 +325,6 @@ pub fn build_engine_deps(
         project_team,
         project_requests,
         studio_actions,
+        guard,
     })
 }

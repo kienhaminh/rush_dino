@@ -1,27 +1,24 @@
-//! The `coding_agent` tool drives a fake `claude` speaking Claude Code's
-//! stream-json protocol, over a real WebSocket chat with a mock LLM:
-//! a safe run, `--resume`, the child `PATH`,
-//! a hung agent whose process group is killed on timeout, an agent that cannot write outside its project directory, a refused `/`, and a dangerous `Bash`
-//! call: a safe one runs without a question, a dangerous one becomes a question in the chat that
-//! the test allows once and denies once.
-//! Writes the tool results to `$CARGO_TARGET_TMPDIR/coding_agent_runs.json`.
+//! `POST /api/coding-sessions` (what `rushdino session code` calls) drives a fake `claude`
+//! speaking Claude Code's stream-json protocol: a safe run, `--resume`, the child `PATH`, a hung
+//! agent whose process group is killed on timeout, an agent that cannot write outside its
+//! project directory, a refused `/`, a refused Codex and Workflow-session caller, and a
+//! dangerous `Bash` call: a safe one runs without a question where the fence is on, a dangerous
+//! one becomes a question in the desktop chat that the test allows once and denies once. Pi and OpenCode run too, and
+//! a session started from an agent's turn nests under that turn's span.
+//! Writes the results to `$CARGO_TARGET_TMPDIR/coding_agent_runs.json`.
 use crate::support;
 use crate::support::signed::serve;
 
 use std::{
     path::Path,
-    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
-use axum::{extract::State, routing::post, Json, Router};
-use futures::{SinkExt, StreamExt};
 use rushdino_common::{
     config::{AuthMethod, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
 };
 use serde_json::{json, Value};
-use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 const FAKE_CLAUDE: &str = r#"#!/bin/sh
 echo "$@" > args.txt
@@ -107,78 +104,57 @@ echo '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
 cat >/dev/null
 "#;
 
-type Requests = Arc<Mutex<Vec<Value>>>;
-
-async fn mock_completions(State(requests): State<Requests>, Json(body): Json<Value>) -> String {
-    let messages = body["messages"].as_array().cloned().unwrap_or_default();
-    requests.lock().unwrap().push(body);
-    let last = messages.last().cloned().unwrap_or_default();
-    let chunk = if last["role"] == "tool" {
-        json!({"choices": [{"index": 0, "delta": {"content": "coding agent finished"}, "finish_reason": "stop"}]})
-    } else {
-        let call = json!({
-            "index": 0,
-            "id": format!("call_{}", messages.len()),
-            "type": "function",
-            "function": {"name": "coding_agent", "arguments": last["content"].as_str().unwrap_or("{}")},
-        });
-        json!({"choices": [{"index": 0, "delta": {"tool_calls": [call]}, "finish_reason": "tool_calls"}]})
-    };
-    format!("data: {chunk}\n\ndata: [DONE]\n\n")
-}
-
-/// Sends `args` as the chat message (the mock turns it into the tool call), answers any
-/// question with `decision`, waits for the reply and returns the questions asked.
-async fn turn(base: &str, conversation_id: &str, args: Value, decision: &str) -> Vec<Value> {
-    let ws_url = base.replacen("http://", "ws://", 1) + "/api/ws/chat";
-    let (mut socket, _) = connect_async(&ws_url).await.expect("connect websocket");
-    socket
-        .send(Message::Text(
-            json!({"conversation_id": conversation_id, "message": args.to_string()}).to_string(),
-        ))
-        .await
-        .expect("send chat");
-    let mut questions = Vec::new();
-    let finished = tokio::time::timeout(Duration::from_secs(30), async {
-        while let Some(Ok(frame)) = socket.next().await {
-            let Message::Text(text) = frame else { continue };
-            let payload: Value = serde_json::from_str(&text).unwrap_or_default();
-            match payload["type"].as_str() {
-                Some("input_request") => {
-                    let answered = reqwest::Client::new()
-                        .post(format!(
-                            "{base}/api/input-requests/{}",
-                            payload["request_id"].as_str().unwrap_or_default()
-                        ))
-                        .json(&json!({"status": "submitted", "values": {"decision": decision}}))
-                        .send()
-                        .await
-                        .expect("answer the question");
-                    assert!(answered.status().is_success(), "{answered:?}");
-                    questions.push(payload);
-                }
-                Some("assistant_message") => return,
-                Some("error") => panic!("chat failed: {payload}"),
-                _ => {}
+/// Posts one coding session as `caller` (the operator when none), answers any question with
+/// `decision`, and returns the HTTP status, the response body and the questions asked.
+async fn session(
+    base: &str,
+    body: Value,
+    caller: Option<Value>,
+    decision: &str,
+) -> (u16, Value, Vec<Value>) {
+    let client = reqwest::Client::new();
+    let mut request = client
+        .post(format!("{base}/api/coding-sessions"))
+        .json(&body);
+    if let Some(caller) = caller {
+        request = request.header("x-rushdino-caller", caller.to_string());
+    }
+    let call = tokio::spawn(request.send());
+    let mut questions: Vec<Value> = Vec::new();
+    let response = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            if call.is_finished() {
+                return call.await.expect("join").expect("coding session response");
             }
+            let pending: Value = client
+                .get(format!("{base}/api/input-requests"))
+                .send()
+                .await
+                .expect("list questions")
+                .json()
+                .await
+                .expect("questions json");
+            for question in pending["items"].as_array().cloned().unwrap_or_default() {
+                let id = question["requestId"].as_str().unwrap_or_default();
+                if questions.iter().any(|seen| seen["requestId"] == id) {
+                    continue;
+                }
+                let answered = client
+                    .post(format!("{base}/api/input-requests/{id}"))
+                    .json(&json!({"status": "submitted", "values": {"decision": decision}}))
+                    .send()
+                    .await
+                    .expect("answer the question");
+                assert!(answered.status().is_success(), "{answered:?}");
+                questions.push(question);
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        panic!("socket closed before the reply");
     })
-    .await;
-    finished.expect("reply within timeout");
-    let _ = socket.close(None).await;
-    questions
-}
-
-fn last_tool_result(requests: &Requests) -> String {
-    let requests = requests.lock().unwrap();
-    let messages = requests.last().expect("llm request")["messages"].clone();
-    messages
-        .as_array()
-        .and_then(|all| all.iter().rev().find(|m| m["role"] == "tool"))
-        .and_then(|m| m["content"].as_str())
-        .unwrap_or_else(|| panic!("no tool result in {messages}"))
-        .to_owned()
+    .await
+    .expect("coding session within timeout");
+    let status = response.status().as_u16();
+    (status, response.json().await.expect("json body"), questions)
 }
 
 fn read(dir: &Path, name: &str) -> String {
@@ -196,7 +172,7 @@ fn running(pid: &str) -> bool {
 }
 
 #[tokio::test]
-async fn coding_agent_tool_runs_claude_code_without_asking() {
+async fn coding_sessions_run_claude_code_pi_and_opencode_as_the_caller() {
     let home = tempfile::tempdir().expect("home");
     let bin = tempfile::tempdir().expect("bin");
     let first_dir = tempfile::tempdir().expect("first workdir");
@@ -206,13 +182,6 @@ async fn coding_agent_tool_runs_claude_code_without_asking() {
     support::fake_cli::install(bin.path(), "pi", FAKE_PI);
     support::fake_cli::install(bin.path(), "opencode", FAKE_OPENCODE);
 
-    let requests: Requests = Arc::default();
-    let mock = serve(
-        Router::new()
-            .route("/v1/chat/completions", post(mock_completions))
-            .with_state(requests.clone()),
-    )
-    .await;
     rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("home");
     let mut config = AppConfig::load_from_path(&home.path().join("config.toml")).expect("config");
     config.profiles = vec![ProviderProfile {
@@ -220,7 +189,7 @@ async fn coding_agent_tool_runs_claude_code_without_asking() {
         name: "coding-mock".to_owned(),
         provider_kind: Provider::Ollama,
         auth_method: AuthMethod::None,
-        base_url: Some(mock),
+        base_url: Some("http://127.0.0.1:9".to_owned()),
     }];
     config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
         profile_id: "coding-mock".to_owned(),
@@ -230,20 +199,26 @@ async fn coding_agent_tool_runs_claude_code_without_asking() {
     let app = support::build_test_app(home.path(), config, CredentialsConfig::default()).await;
     let base = serve(app).await;
 
-    let run = |dir: &Path, prompt: &str| json!({"agent": "claude-code", "prompt": prompt, "cwd": dir.display().to_string()});
+    let run = |dir: &Path, task: &str| json!({"agent": "claude-code", "task": task, "dir": dir.display().to_string()});
+    let main = json!({"actor": "main", "conversation": "desktop"});
 
-    let questions = turn(&base, "desktop", run(first_dir.path(), "print 42"), "allow").await;
-    assert!(questions.is_empty(), "{questions:?}");
-    let first = last_tool_result(&requests);
+    // Without the fence every shell call that is not plainly read-only asks (ADR 0018).
+    let unfenced = usize::from(!rushdino_agent::seatbelt::available());
+    let (status, first, questions) = session(
+        &base,
+        run(first_dir.path(), "print 42"),
+        Some(main.clone()),
+        "allow",
+    )
+    .await;
+    assert_eq!(status, 200, "{first}");
+    assert_eq!(questions.len(), unfenced, "{questions:?}");
     assert_eq!(read(first_dir.path(), "ran.txt").trim(), "ran");
-    for expected in [
-        "session_id: fake-session-1",
-        "status: success",
-        "- Bash: python3 -c print(42)",
-        "Command ran: 42",
-    ] {
-        assert!(first.contains(expected), "{expected:?} in {first}");
-    }
+    assert_eq!(first["agent"], "claude-code");
+    assert_eq!(first["sessionId"], "fake-session-1");
+    assert_eq!(first["status"], "succeeded");
+    assert_eq!(first["activity"], json!(["Bash: python3 -c print(42)"]));
+    assert_eq!(first["result"], "Command ran: 42");
     let args = read(first_dir.path(), "args.txt");
     assert!(args.contains("--permission-prompt-tool stdio"), "{args}");
     assert!(args.contains("--permission-mode acceptEdits"), "{args}");
@@ -257,24 +232,34 @@ async fn coding_agent_tool_runs_claude_code_without_asking() {
         child_path.starts_with(&bin.path().display().to_string()),
         "{child_path}"
     );
+    let first_span = coding_agent_spans(&base, 1).await.remove(0);
 
+    // A session started from an agent's turn nests under that turn's span.
     let mut resumed_run = run(resumed_dir.path(), "print 42 again");
-    resumed_run["resume_session_id"] = json!("fake-session-1");
-    turn(&base, "desktop", resumed_run, "allow").await;
-    let resumed = last_tool_result(&requests);
+    resumed_run["resumeSessionId"] = json!("fake-session-1");
+    let mut nested = main.clone();
+    nested["trace"] = first_span["traceId"].clone();
+    nested["span"] = first_span["spanId"].clone();
+    let (status, resumed, _) = session(&base, resumed_run, Some(nested), "allow").await;
+    assert_eq!(status, 200, "{resumed}");
     assert_eq!(read(resumed_dir.path(), "ran.txt").trim(), "ran");
-    assert!(resumed.contains("Command ran: 42"), "{resumed}");
+    assert_eq!(resumed["result"], "Command ran: 42");
     let args = read(resumed_dir.path(), "args.txt");
     assert!(args.contains("--resume fake-session-1"), "{args}");
 
     let mut hang = run(hang_dir.path(), "HANG");
-    hang["timeout_secs"] = json!(2);
+    hang["timeoutSecs"] = json!(2);
     let started = Instant::now();
-    turn(&base, "desktop", hang, "allow").await;
-    let timed_out = last_tool_result(&requests);
+    let (status, timed_out, _) = session(&base, hang, None, "allow").await;
+    assert_eq!(status, 200, "{timed_out}");
     assert!(started.elapsed() < Duration::from_secs(20));
-    assert!(timed_out.contains("status: error"), "{timed_out}");
-    assert!(timed_out.contains("timed out after 2s"), "{timed_out}");
+    assert_eq!(timed_out["status"], "failed", "{timed_out}");
+    assert!(
+        timed_out["result"]
+            .as_str()
+            .is_some_and(|text| text.contains("timed out after 2s")),
+        "{timed_out}"
+    );
     let orphan = read(hang_dir.path(), "child.pid");
     assert!(
         !orphan.trim().is_empty(),
@@ -285,6 +270,7 @@ async fn coding_agent_tool_runs_claude_code_without_asking() {
         "background child {orphan} outlived the run"
     );
 
+    let mut fenced = Value::Null;
     if rushdino_agent::seatbelt::available() {
         let outside = Path::new(env!("CARGO_TARGET_TMPDIR")).join("coding_agent_fence");
         let _ = std::fs::remove_dir_all(&outside);
@@ -295,38 +281,58 @@ async fn coding_agent_tool_runs_claude_code_without_asking() {
             outside.canonicalize().unwrap().display().to_string(),
         )
         .expect("outside path");
-        turn(&base, "desktop", run(fence_dir.path(), "FENCE"), "allow").await;
-        let fenced = last_tool_result(&requests);
-        assert!(fenced.contains("outside write: no"), "{fenced}");
+        (_, fenced, _) = session(&base, run(fence_dir.path(), "FENCE"), None, "allow").await;
+        assert_eq!(fenced["result"], "outside write: no", "{fenced}");
         assert!(
             !outside.join("leak.txt").exists(),
             "the coding agent wrote outside its project directory"
         );
     }
 
-    turn(
-        &base,
-        "desktop",
-        run(Path::new("/"), "edit everything"),
-        "allow",
-    )
-    .await;
-    let refused = last_tool_result(&requests);
+    let (status, refused, _) =
+        session(&base, run(Path::new("/"), "edit everything"), None, "allow").await;
+    assert_eq!(status, 400, "{refused}");
     assert!(
-        refused.contains("coding agent cwd is not allowed: /"),
+        refused["error"]
+            .as_str()
+            .is_some_and(|text| text.contains("coding agent cwd is not allowed: /")),
         "{refused}"
     );
 
-    let allowed_dir = tempfile::tempdir().expect("allowed workdir");
-    let questions = turn(
+    let codex_dir = tempfile::tempdir().expect("codex workdir");
+    let mut codex = run(codex_dir.path(), "use codex");
+    codex["agent"] = json!("codex");
+    let (status, codex, _) = session(&base, codex, None, "allow").await;
+    assert_eq!(status, 400, "{codex}");
+    assert!(
+        codex["error"]
+            .as_str()
+            .is_some_and(|text| text.contains("'codex' cannot run sessions")),
+        "{codex}"
+    );
+
+    let workflow_session =
+        json!({"actor": "ankylo", "conversation": "workflow-session-a1", "depth": 1});
+    let (status, from_workflow, _) = session(
         &base,
-        "desktop",
-        run(allowed_dir.path(), "DANGER then allow"),
+        run(codex_dir.path(), "from a workflow session"),
+        Some(workflow_session),
         "allow",
     )
     .await;
-    let allowed = last_tool_result(&requests);
+    assert_eq!(status, 400, "{from_workflow}");
+    assert!(!codex_dir.path().join("args.txt").exists());
+
+    let allowed_dir = tempfile::tempdir().expect("allowed workdir");
+    let (_, allowed, questions) = session(
+        &base,
+        run(allowed_dir.path(), "DANGER then allow"),
+        Some(main.clone()),
+        "allow",
+    )
+    .await;
     assert_eq!(questions.len(), 1, "{questions:?}");
+    assert_eq!(questions[0]["conversationId"], "desktop");
     let spec = &questions[0]["payload"]["spec"];
     assert_eq!(spec["title"], "Main wants to run a risky command", "{spec}");
     assert!(
@@ -336,23 +342,22 @@ async fn coding_agent_tool_runs_claude_code_without_asking() {
         "{spec}"
     );
     assert_eq!(read(allowed_dir.path(), "ran.txt").trim(), "ran");
-    assert!(allowed.contains("Command ran: 42"), "{allowed}");
+    assert_eq!(allowed["result"], "Command ran: 42", "{allowed}");
 
     let denied_dir = tempfile::tempdir().expect("denied workdir");
-    let questions = turn(
+    let (_, denied, questions) = session(
         &base,
-        "desktop",
         run(denied_dir.path(), "DANGER then deny"),
+        Some(main.clone()),
         "deny",
     )
     .await;
-    let denied = last_tool_result(&requests);
     assert_eq!(questions.len(), 1, "{questions:?}");
     assert!(!denied_dir.path().join("ran.txt").exists());
-    assert!(denied.contains("The command was denied."), "{denied}");
+    assert_eq!(denied["result"], "The command was denied.", "{denied}");
 
     let fenced_runs = usize::from(rushdino_agent::seatbelt::available());
-    let spans = coding_agent_spans(&base, 6 + fenced_runs).await;
+    let spans = coding_agent_spans(&base, 7 + fenced_runs).await;
     let by_prompt = |prompt: &str| {
         spans
             .iter()
@@ -362,7 +367,10 @@ async fn coding_agent_tool_runs_claude_code_without_asking() {
     let approved_span = by_prompt("print 42");
     assert_eq!(approved_span["status"], "ok", "{approved_span}");
     assert_eq!(approved_span["name"], "claude-code");
-    // Verifies the production tool -> broker -> adapter -> trace API binding.
+    let resumed_span = by_prompt("print 42 again");
+    assert_eq!(resumed_span["traceId"], first_span["traceId"]);
+    assert_eq!(resumed_span["parentSpanId"], first_span["spanId"]);
+    // Verifies the production route -> domain -> broker -> adapter -> trace API binding.
     let detail: Value = reqwest::get(format!(
         "{base}/api/traces/{}",
         approved_span["traceId"].as_str().unwrap()
@@ -400,48 +408,38 @@ async fn coding_agent_tool_runs_claude_code_without_asking() {
     assert_eq!(refused_span["failureClass"], "tool_error", "{refused_span}");
 
     let pi_dir = tempfile::tempdir().unwrap();
-    let pi_questions = turn(
+    let (status, pi_result, pi_questions) = session(
         &base,
-        "desktop",
-        json!({"agent":"pi", "prompt":"inspect with Pi", "cwd":pi_dir.path()}),
+        json!({"agent": "pi", "task": "inspect with Pi", "dir": pi_dir.path()}),
+        None,
         "allow",
     )
     .await;
+    assert_eq!(status, 200, "{pi_result}");
     assert!(pi_questions.is_empty());
-    let pi_result = last_tool_result(&requests);
-    assert!(pi_result.contains("agent: pi"), "{pi_result}");
-    assert!(pi_result.contains("status: success"), "{pi_result}");
-    assert!(
-        pi_result.contains("Pi inspected the project"),
-        "{pi_result}"
-    );
+    assert_eq!(pi_result["agent"], "pi");
+    assert_eq!(pi_result["status"], "succeeded");
+    assert_eq!(pi_result["result"], "Pi inspected the project");
     assert!(
         home.path().join("coding_agents/pi").is_dir(),
         "Pi state must use the configured disposable runtime home"
     );
     let opencode_dir = tempfile::tempdir().unwrap();
-    let opencode_questions = turn(
+    let (status, opencode_result, opencode_questions) = session(
         &base,
-        "desktop",
-        json!({"agent":"opencode", "prompt":"inspect with OpenCode", "cwd":opencode_dir.path()}),
+        json!({"agent": "opencode", "task": "inspect with OpenCode", "dir": opencode_dir.path()}),
+        None,
         "allow",
     )
     .await;
+    assert_eq!(status, 200, "{opencode_result}");
     assert!(opencode_questions.is_empty());
-    let opencode_result = last_tool_result(&requests);
-    for expected in [
-        "agent: opencode",
-        "session_id: ses_integration",
-        "status: success",
-        "- read: README.md",
-        "OpenCode inspected the project",
-    ] {
-        assert!(
-            opencode_result.contains(expected),
-            "{expected:?} in {opencode_result}"
-        );
-    }
-    let all_spans = coding_agent_spans(&base, 8 + fenced_runs).await;
+    assert_eq!(opencode_result["agent"], "opencode");
+    assert_eq!(opencode_result["sessionId"], "ses_integration");
+    assert_eq!(opencode_result["status"], "succeeded");
+    assert_eq!(opencode_result["activity"], json!(["read: README.md"]));
+    assert_eq!(opencode_result["result"], "OpenCode inspected the project");
+    let all_spans = coding_agent_spans(&base, 9 + fenced_runs).await;
     assert!(all_spans
         .iter()
         .any(|span| span["name"] == "pi" && span["status"] == "ok"));
@@ -455,7 +453,9 @@ async fn coding_agent_tool_runs_claude_code_without_asking() {
         "allowed": allowed,
         "denied": denied,
         "timed_out": timed_out,
+        "fenced": fenced,
         "refused": refused,
+        "codex": codex,
         "spans": spans,
         "pi": pi_result,
         "opencode": opencode_result,
@@ -465,7 +465,7 @@ async fn coding_agent_tool_runs_claude_code_without_asking() {
     std::fs::write(&path, serde_json::to_string_pretty(&artifact).unwrap()).expect("artifact");
 }
 
-/// `coding_agent_run` spans from desktop turn traces, each parented to its turn root.
+/// `coding_agent_run` spans of desktop traces, whether a trace's root or nested in one.
 async fn coding_agent_spans(base: &str, expected: usize) -> Vec<Value> {
     tokio::time::timeout(Duration::from_secs(20), async {
         loop {
@@ -487,7 +487,6 @@ async fn coding_agent_spans(base: &str, expected: usize) -> Vec<Value> {
                     .expect("trace json");
                 for span in detail["spans"].as_array().cloned().unwrap_or_default() {
                     if span["kind"] == "coding_agent_run" {
-                        assert_eq!(span["parentSpanId"], root["rootSpanId"], "{span}");
                         spans.push(span);
                     }
                 }

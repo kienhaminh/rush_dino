@@ -52,8 +52,10 @@ const TEAM_CLI: &str = "\nRushDino itself is driven with the `rushdino` CLI in b
     `rushdino session search` (results marked with the same layers) and \
     `rushdino knowledge search` (documents, the source of truth, and derived facts, in the same \
     layers) recall past \
-    work and documents. Add `--json` to read results; `rushdino --help` lists the rest. Report a command done \
-    only when its result succeeded.";
+    work and documents. `rushdino session code --claude-code|--opencode|--pi --task \"...\" --dir \
+    <project>` runs a local coding agent; it takes minutes, so set the bash call's timeoutSeconds. Add \
+    `--json` to read results; `rushdino --help` lists the rest. Report a command done only when its \
+    result succeeded.";
 
 fn new_id() -> String {
     uuid::Uuid::new_v4().to_string()

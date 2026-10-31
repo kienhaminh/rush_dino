@@ -14,7 +14,6 @@ fn workflow_session_tool_policy_preserves_frozen_authority() {
         "delegate".to_owned(),
         "message".to_owned(),
         "request_user_input".to_owned(),
-        "coding_agent".to_owned(),
     ]);
     let cases = [
         (
@@ -25,13 +24,7 @@ fn workflow_session_tool_policy_preserves_frozen_authority() {
         ("an empty frozen allowlist stays empty", vec![], vec![]),
         (
             "frozen delegation and foreground tools remain blocked",
-            vec![
-                "read",
-                "delegate",
-                "message",
-                "request_user_input",
-                "coding_agent",
-            ],
+            vec!["read", "delegate", "message", "request_user_input"],
             vec!["read"],
         ),
         (

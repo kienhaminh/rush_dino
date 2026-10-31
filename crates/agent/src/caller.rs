@@ -36,6 +36,11 @@ pub struct Caller {
     pub project: Option<String>,
     #[serde(default)]
     pub depth: u8,
+    /// The trace and span of the turn that ran the command, so work it starts nests there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trace: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub span: Option<String>,
 }
 
 impl Caller {
@@ -51,6 +56,7 @@ impl Caller {
             .root_chat
             .map(|root| (root.session_id, Some(root.conversation_id)))
             .unwrap_or_default();
+        let turn = crate::tracing::scope::current();
         Some(Self {
             actor: context.actor_id,
             session: context.session_id,
@@ -61,7 +67,14 @@ impl Caller {
             root_conversation,
             project,
             depth: context.delegation_depth,
+            trace: turn.as_ref().map(|turn| turn.trace_id.clone()),
+            span: turn.map(|turn| turn.span_id.clone()),
         })
+    }
+
+    /// The trace and span the caller's command ran under, when it names both.
+    pub fn trace_parent(&self) -> Option<(&str, &str)> {
+        Some((self.trace.as_deref()?, self.span.as_deref()?))
     }
 
     pub fn encode(&self) -> String {

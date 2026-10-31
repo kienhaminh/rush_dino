@@ -8,6 +8,7 @@ pub mod background_model;
 pub mod background_scope;
 pub mod caller;
 pub mod coding_events;
+pub mod coding_sessions;
 pub mod compaction;
 pub mod context;
 pub mod conversation;

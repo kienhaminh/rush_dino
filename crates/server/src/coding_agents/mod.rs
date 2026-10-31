@@ -1,5 +1,5 @@
-//! Local coding-agent CLIs: detection for Settings and headless runs for the
-//! `coding_agent` tool.
+//! Local coding-agent CLIs: detection for Settings and headless runs for coding sessions
+//! (`rushdino session code`) and Workflow scripts (`coding_agent.run`).
 mod claude_code;
 mod claude_hooks;
 mod detect;
@@ -37,6 +37,13 @@ pub async fn run(
     task: &CodingAgentTask,
     runtime_home: &Path,
 ) -> Result<CodingAgentOutcome> {
+    if !RUNNABLE.contains(&task.agent.as_str()) {
+        return Err(AppError::Validation(format!(
+            "coding agent '{}' cannot run sessions; use {}",
+            task.agent,
+            RUNNABLE.join(", ")
+        )));
+    }
     let cwd = allowed_cwd(&task.cwd, &probe.home)?;
     if cwd.starts_with(runtime_home.canonicalize()?) {
         return Err(AppError::Validation(
@@ -44,17 +51,14 @@ pub async fn run(
         ));
     }
     let binary = probe.locate(&task.agent).ok_or_else(|| {
-        AppError::Validation(format!(
-            "coding agent '{}' is not installed or not supported",
-            task.agent
-        ))
+        AppError::Validation(format!("coding agent '{}' is not installed", task.agent))
     })?;
     match task.agent.as_str() {
         "claude-code" => claude_code::run(&binary, probe.child_path(), &cwd, task).await,
         "opencode" => opencode::run(&binary, probe.child_path(), &cwd, task, runtime_home).await,
         "pi" => pi::run(&binary, probe.child_path(), &cwd, task, runtime_home).await,
         other => Err(AppError::Validation(format!(
-            "coding agent '{other}' cannot be run yet"
+            "coding agent '{other}' cannot run sessions"
         ))),
     }
 }

@@ -116,6 +116,9 @@ api_routes! {
     "/api/coding-agents" {
         GET routes::coding_agents::list_coding_agents => "Coding-agent CLIs found on this machine",
     }
+    "/api/coding-sessions" {
+        POST routes::coding_agents::run_coding_session => "Run a coding session as the calling agent and wait for it",
+    }
     "/api/input-requests" {
         GET routes::input_requests::list_input_requests => "Questions waiting for the user",
     }

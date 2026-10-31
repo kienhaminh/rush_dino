@@ -43,7 +43,7 @@ pub struct WorkflowSessionOutput {
     pub content: String,
 }
 
-const BLOCKED_TOOLS: &[&str] = &["coding_agent", "delegate", "message", "request_user_input"];
+const BLOCKED_TOOLS: &[&str] = &["delegate", "message", "request_user_input"];
 
 /// A session attempt's append-only checkpoint. This is separate from any
 /// foreground or Project-PM transcript and deliberately needs no runtime run.

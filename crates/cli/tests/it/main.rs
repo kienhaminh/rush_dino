@@ -6,6 +6,7 @@ mod support;
 
 mod agent_cli_skill;
 mod artifacts;
+mod coding_session_cli;
 mod command_discovery;
 mod contained_process;
 mod desktop_traces;

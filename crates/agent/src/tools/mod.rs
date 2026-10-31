@@ -1,6 +1,5 @@
 pub mod agent_turn;
 pub mod bash;
-pub mod coding_agent;
 pub mod command_task_gate;
 pub mod danger_gate;
 pub mod delegate_to_agent;
