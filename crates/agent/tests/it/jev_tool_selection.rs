@@ -297,10 +297,11 @@ async fn jev_tool_selection_ranks_safely_and_runs_before_model_turns() {
     let registry = registry();
     let configured = context(&registry, Some(jev.clone()));
 
-    assert_eq!(AgentConfig::default().tool_selection, ToolSelection::Jev);
+    // Jev is off by default (ADR 0044); this suite turns it on explicitly.
+    assert_eq!(AgentConfig::default().tool_selection, ToolSelection::Agent);
     assert_eq!(
         AppConfig::default().agent.tool_selection,
-        ToolSelection::Jev
+        ToolSelection::Agent
     );
 
     let (turn_registry, turn_context) = configured.for_turn(&registry);
@@ -505,6 +506,7 @@ async fn jev_tool_selection_ranks_safely_and_runs_before_model_turns() {
     );
     let jev_config = AgentConfig {
         max_iterations: 1,
+        tool_selection: ToolSelection::Jev,
         ..AgentConfig::default()
     };
     run_turn(
@@ -673,6 +675,7 @@ async fn jev_selection_for_a_follow_up_sees_the_earlier_turns() {
         ],
         AgentConfig {
             max_iterations: 1,
+            tool_selection: ToolSelection::Jev,
             ..AgentConfig::default()
         },
     )
