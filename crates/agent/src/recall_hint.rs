@@ -1,7 +1,7 @@
 //! Memory and Knowledge load passively (ADR 0051): nothing from them is imported into a turn up
 //! front. Right after the user's message, a cheap lexical pass (no model call, no folder rescan)
-//! looks for the one most related Memory item and the one most related Library document in the
-//! turn's scope. When either clearly relates, a short hint goes at the tail of the context, just
+//! looks for the one most related Memory item and the one most related piece of Knowledge (a
+//! Document, else a knowledge-graph fact) in the turn's scope. When either clearly relates, a short hint goes at the tail of the context, just
 //! before the user's message (which stays last, so the model answers the user, not the hint),
 //! pointing the agent at it so it searches and reads further itself if the request needs it.
 use std::{fs, path::Path};
@@ -24,6 +24,7 @@ pub(crate) struct RecallSources<'a> {
     pub pool: &'a SqlitePool,
     pub memory: &'a MemoryManager,
     pub library: &'a Library,
+    pub graph: Option<&'a dyn crate::knowledge_graph::KnowledgeGraphAccess>,
 }
 
 /// The words of `text` worth matching on.
@@ -186,24 +187,28 @@ fn collect_md(dir: &Path, files: &mut Vec<std::path::PathBuf>) {
     }
 }
 
-/// The most related Library document of the scope, from the index as it stands.
+/// The most related Knowledge of the scope: a Document from the index as it stands, else a
+/// knowledge-graph fact.
 async fn knowledge_line(
     sources: &RecallSources<'_>,
     terms: &[String],
     scope: &ProjectScope,
     search_terms: &str,
 ) -> Option<String> {
+    let command = format!("`rushdino knowledge search \"{search_terms}\"`");
     let hits = sources
         .library
         .search_indexed(scope, &terms.join(" "), 5)
         .await
-        .ok()?;
-    let hit = hits.into_iter().find(|hit| {
+        .unwrap_or_default();
+    let Some(hit) = hits.into_iter().find(|hit| {
         relates(
             shared(terms, &format!("{} {}", hit.path, hit.snippet)),
             terms,
         )
-    })?;
+    }) else {
+        return fact_line(sources, terms, scope, &command).await;
+    };
     let project = sources
         .library
         .project_name(&hit.project_id)
@@ -212,9 +217,36 @@ async fn knowledge_line(
         .flatten()
         .unwrap_or_else(|| hit.project_id.clone());
     Some(format!(
-        "- Knowledge [Project {project}]: {} — \"{}\" → `read` it, or `rushdino knowledge search \"{search_terms}\"`",
+        "- Knowledge [Project {project}, document]: {} — \"{}\" → `read` it, or {command}",
         hit.path,
         excerpt(&hit.snippet)
+    ))
+}
+
+/// The most related knowledge-graph fact the scope sees, if it clearly relates.
+async fn fact_line(
+    sources: &RecallSources<'_>,
+    terms: &[String],
+    scope: &ProjectScope,
+    command: &str,
+) -> Option<String> {
+    let graph = sources.graph?;
+    let facts = graph
+        .facts_as_json(&terms.join(" "), Some(scope), 5)
+        .await
+        .ok()?;
+    let fact = facts["facts"].as_array()?.iter().find_map(|fact| {
+        let text = format!(
+            "{} {} {}",
+            fact["subject"].as_str()?,
+            fact["predicate"].as_str()?,
+            fact["object"].as_str()?
+        );
+        relates(shared(terms, &text), terms).then_some(text)
+    })?;
+    Some(format!(
+        "- Knowledge [fact, derived]: \"{}\" → {command}",
+        excerpt(&fact)
     ))
 }
 

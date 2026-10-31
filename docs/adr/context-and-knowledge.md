@@ -14,10 +14,19 @@ A conversation's system prompt is an Epoch snapshot, refreshed only at the next 
 
 Why: stable contents preserve the cached system prefix between turns, and prompt changes land alongside the compacted history, which changes anyway. Tool discovery and provider cache policies can still affect reuse independently.
 
+## Knowledge is Documents and facts, in layers; Library is folded in (ADR 0052)
+
+- Knowledge is one object with two kinds: Documents (a Project's managed and linked files, sources of truth) and facts (relations the knowledge graph derives, which may be stale). A Document wins over a fact. Library is no longer a separate concept.
+- It is layered like Memory: a Project layer per Project and a global layer. Documents always belong to a Project, so the global layer holds facts only.
+- `rushdino knowledge search` returns both kinds, labelled: inside a Project, its `project` layer and `global`; outside any Project, `projects` (one layer per Project that matches) and `global`; with a precedence note. An agent inside a Project cannot name another. A Telegram group cannot search Knowledge (ADR 0050).
+- The recall hint takes its Knowledge item from a Document, else from a fact.
+
+Why: "document is also knowledge"; a separate Library name made agents treat the knowledge graph as the only Knowledge and left facts with no CLI, while Documents and facts answer the same question about the work. Accepted cost: code, API, UI and the `library_search` tool keep the Library name until renamed.
+
 ## Memory and Knowledge load passively, with a recall hint (ADR 0051)
 
 - Nothing from Memory, the knowledge graph or a Library is imported into a turn up front. Identity files (`AGENTS.md`, `SOUL.md`, `IDENTITY.md`, `USER.md`) and a Project's instructions and approved Spec criteria stay in the prompt: they are standing instructions, not recall.
-- Right after the user's message, a cheap lexical pass (no model call, no folder rescan, the Library index as it stands) looks in the turn's scope for the one most related Memory item (a distilled record, else a memory-file line) and the one most related Library document. Only one that shares at least two of the message's significant words counts.
+- Right after the user's message, a cheap lexical pass (no model call, no folder rescan, the Document index as it stands) looks in the turn's scope for the one most related Memory item (a distilled record, else a memory-file line) and the one most related piece of Knowledge (a Document, else a fact). Only one that shares at least two of the message's significant words counts.
 - When something counts, a short recall hint (each item cut to 160 characters, with its layer, where it lives and the `rushdino memory search` / `read` / `rushdino knowledge search` command to follow) goes at the tail of the context, just before the user's message, which stays last so the model answers the user. The hint is ephemeral: it is never saved and never reaches a later turn. The agent searches and reads further itself if the request needs it.
 - A Telegram group gets no hint (ADR 0050).
 

@@ -12,7 +12,7 @@ allowed-tools: library_search read glob grep web_search web_fetch write
 
 # Library research
 
-The Library is the Project's source of truth. Knowledge and memory are derived and can be stale; a Document wins over both.
+The Project's Documents are its source of truth. Knowledge facts and memory are derived and can be stale; a Document wins over both.
 
 ## Search first
 

@@ -63,6 +63,7 @@ async fn a_related_message_gets_one_short_pointer_and_an_unrelated_one_none() {
         pool: pool.as_ref(),
         memory: &memory,
         library: &library,
+        graph: None,
     };
     let in_billing = ProjectScope::Project("p1".into());
 

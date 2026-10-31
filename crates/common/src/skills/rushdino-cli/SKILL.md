@@ -79,7 +79,7 @@ Create and start durable Workflows through the `workflow` tool; the CLI is for i
 | `rushdino project spec list\|get --project <id> [<slug>]` | A project's Specs | `rushdino project spec list --project p1 --json` |
 | `rushdino session search <query> [--project <id>]` | Search past conversations. Inside a Project: that Project's and general conversations, never another Project's; outside: all of them. Each result has a `layer` (`project` with `projectName`, or `global`) | `rushdino session search "pricing decision" --json` |
 | `rushdino memory search <query> [--layer all\|project\|global] [--project <id>]` | Search Memory in labelled layers: `project` (inside a Project: that Project only; wins for its work) or `projects` (outside any Project: one layer per Project), and `global` (the user across all work). An agent inside a Project always reads its own Project's layer | `rushdino memory search oolong --layer global --json` |
-| `rushdino knowledge search <query> [--project <id>]` | Search Project Libraries (there is no global Library). Inside a Project: its own Library only; outside: one Project, or every Project when omitted. Each hit names its Project (`projectName`) | `rushdino knowledge search pricing --project p1 --json` |
+| `rushdino knowledge search <query> [--project <id>]` | Search Knowledge: `documents` (a Project's files, sources of truth) and `facts` (derived by the knowledge graph, may be stale; a document wins). Layers: `project` inside a Project, `projects` (one per Project) outside, and `global` (facts only) | `rushdino knowledge search pricing --json` |
 
 - A server error exits 1 with the error on stderr.
 - `projects delete`, `skills remove` and `config set security.*` need the user's OK; the `bash` tool asks before they run.

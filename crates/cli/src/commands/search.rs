@@ -1,5 +1,5 @@
-//! Commands that run an agent tool on the server: `rushdino session search`, `memory search`,
-//! `knowledge search` and `agent message|inbox`. From an agent's shell they run as
+//! Commands that run on the server as the calling agent: `rushdino session search`,
+//! `memory search`, `knowledge search` and `agent message|inbox`. From an agent's shell they run as
 //! that agent; otherwise as trusted Main.
 use clap::Subcommand;
 use colored::Colorize;
@@ -40,11 +40,11 @@ pub struct KnowledgeArgs {
     pub action: KnowledgeAction,
 }
 
-/// Project Libraries: each Project's managed documents, uploads and linked folders. There is no
-/// global Library.
+/// Knowledge: Documents (a Project's files, sources of truth) and facts the knowledge graph
+/// derived, in a global layer and one layer per Project.
 #[derive(Subcommand, Debug)]
 pub enum KnowledgeAction {
-    /// Full-text search Project Libraries; hits are grouped by Project
+    /// Search Knowledge; results come in labelled `project`/`projects` and `global` layers
     Search {
         query: String,
         /// The Project to search; omitted, every Project (an agent inside a Project always
@@ -94,35 +94,45 @@ pub async fn knowledge(args: KnowledgeArgs) -> Result<()> {
     } = args.action;
     let data = client()?
         .post(
-            "/api/agent-tools/library",
+            "/api/agent-tools/knowledge",
             json!({"args": {"query": query, "limit": limit.min(50)}, "projectId": project}),
         )
         .await?;
     if json {
         return print_json(&data);
     }
-    let hits = data["hits"].as_array().cloned().unwrap_or_default();
-    if hits.is_empty() {
-        println!("{} Nothing found.", "i".yellow());
-        return Ok(());
+    let projects: Vec<&serde_json::Value> = data
+        .get("project")
+        .filter(|project| !project.is_null())
+        .into_iter()
+        .chain(data["projects"].as_array().into_iter().flatten())
+        .collect();
+    for project in projects {
+        let name = project["name"]
+            .as_str()
+            .or(project["projectId"].as_str())
+            .unwrap_or("-");
+        println!("{}", format!("## Project Knowledge: {name}").bold());
+        print_knowledge(project);
     }
-    let mut projects: Vec<(String, Vec<&serde_json::Value>)> = Vec::new();
-    for hit in &hits {
-        let heading = format!(
-            "## Project Library: {}",
-            hit["projectName"]
-                .as_str()
-                .or(hit["projectId"].as_str())
-                .unwrap_or("-")
-        );
-        match projects.iter_mut().find(|(known, _)| *known == heading) {
-            Some((_, found)) => found.push(hit),
-            None => projects.push((heading, vec![hit])),
-        }
+    println!("{}", "## Global Knowledge".bold());
+    print_knowledge(&data["global"]);
+    if let Some(precedence) = data["precedence"].as_str() {
+        println!("{}", precedence.dimmed());
     }
-    for (heading, found) in projects {
-        println!("{}", heading.bold());
-        for hit in found {
+    Ok(())
+}
+
+fn print_knowledge(layer: &serde_json::Value) {
+    let documents = layer["documents"].as_array().cloned().unwrap_or_default();
+    let facts = layer["facts"].as_array().cloned().unwrap_or_default();
+    if documents.is_empty() && facts.is_empty() {
+        println!("  {} Nothing found.\n", "i".yellow());
+        return;
+    }
+    if !documents.is_empty() {
+        println!("  Documents:");
+        for hit in documents {
             let outdated = if hit.get("outdated").is_some() {
                 " (outdated)".red().to_string()
             } else {
@@ -135,9 +145,19 @@ pub async fn knowledge(args: KnowledgeArgs) -> Result<()> {
                 hit["snippet"].as_str().unwrap_or("").replace('\n', " ")
             );
         }
-        println!();
     }
-    Ok(())
+    if !facts.is_empty() {
+        println!("  Facts (derived, may be stale):");
+        for fact in facts {
+            println!(
+                "  - {} --{}--> {}",
+                fact["subject"].as_str().unwrap_or("-"),
+                fact["predicate"].as_str().unwrap_or("-"),
+                fact["object"].as_str().unwrap_or("-")
+            );
+        }
+    }
+    println!();
 }
 
 /// Searches past conversations: inside a Project its own and general history, otherwise all of

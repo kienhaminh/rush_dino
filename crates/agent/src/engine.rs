@@ -377,6 +377,7 @@ impl AgentEngine {
             pool: self.pool.as_ref(),
             memory: self.memory.as_ref(),
             library: &library,
+            graph: self.knowledge_graph.as_deref(),
         };
         let scope =
             crate::project_scope::current().unwrap_or(crate::project_scope::ProjectScope::Main);

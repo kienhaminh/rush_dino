@@ -136,8 +136,8 @@ _Avoid_: Change proposal, delta
 An Issue raised when a Run's output departs from an approved Spec revision it touched without a new revision.
 
 **Document**:
-A deliberately written file (Spec, decision, research note, upload) treated as a Project source of truth.
-_Avoid_: Knowledge, note
+A deliberately written file (Spec, decision, research note, upload) in a Project's managed or linked folders, treated as a Project source of truth. The kind of Knowledge that always belongs to a Project and wins over a fact.
+_Avoid_: note
 
 **Glossary**:
 A Project Document defining its canonical terms; it remains an ordinary searchable Library file.
@@ -147,16 +147,16 @@ A Document recording a hard-to-reverse choice, alternatives and reasons. Agents 
 _Avoid_: ADR (inside a Project)
 
 **Library**:
-A Project's Documents in a writable managed folder and read-only linked folders. Managed Documents will be arranged in Parts (planned).
-_Avoid_: Docs store, knowledge base
+Former name for a Project's Documents; folded into Knowledge (ADR 0052). Code, API, UI and the `library_search` tool still use it.
+_Avoid_ in new text: say Documents, or Knowledge
 
 **Part**:
 An ordered Library group of Documents, numbered only for display (planned; ADR 0011).
 _Avoid_: Section, Chapter
 
 **Knowledge**:
-Facts/relations extracted from conversations, Runs and Documents. Derived and potentially stale or wrong; never overrides a Document.
-_Avoid_: Document, memory
+What the workspace knows about its work, in a global layer and one layer per Project (ADR 0052): Documents (a Project's files, sources of truth) and facts (relations the knowledge graph derives from conversations, Runs and Documents, potentially stale or wrong). A Document wins over a fact. The global layer holds facts only.
+_Avoid_: memory (Memory is about the user and past work, not Project sources)
 
 **Memory**:
 The retained connections between past conversations, feedback, Documents and their context that help the agent respond to the present request; it includes source evidence and derived Knowledge. One store for the workspace, shared by Main and every teammate: no member keeps a private Memory, and Project scope narrows what is relevant, not who may read it.

@@ -370,6 +370,76 @@ async fn project_library_and_knowledge_are_isolated_per_project() {
         ["AlphaService", "BetaService", "GlobalService"]
     );
 
+    // `rushdino knowledge search` (ADR 0052): Documents and facts in labelled layers. From Main,
+    // each Project's own Documents and facts sit in its layer and global facts in `global`.
+    let (status, knowledge) = api
+        .call(
+            Method::POST,
+            "/api/agent-tools/knowledge",
+            Some(json!({"args": {"query": "uses"}})),
+        )
+        .await;
+    assert!(status.is_success(), "{knowledge}");
+    evidence.record("knowledge.search", knowledge.clone());
+    let subjects = |facts: &Value| -> Vec<String> {
+        facts
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|fact| fact["subject"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(subjects(&knowledge["global"]["facts"]), ["GlobalService"]);
+    assert_eq!(knowledge["global"]["documents"], json!([]));
+    let layer = |name: &str| {
+        knowledge["projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|layer| layer["name"] == name)
+            .unwrap_or_else(|| panic!("no {name} layer: {knowledge}"))
+            .clone()
+    };
+    assert_eq!(subjects(&layer("Alpha")["facts"]), ["AlphaService"]);
+    assert_eq!(subjects(&layer("Beta")["facts"]), ["BetaService"]);
+    assert!(knowledge["precedence"]
+        .as_str()
+        .unwrap()
+        .contains("document wins"));
+    // Documents land in their own Project's layer.
+    let (_, documents) = api
+        .call(
+            Method::POST,
+            "/api/agent-tools/knowledge",
+            Some(json!({"args": {"query": "zebracorn quokkaline"}})),
+        )
+        .await;
+    let layers = documents["projects"].as_array().unwrap();
+    assert!(!layers.is_empty(), "{documents}");
+    for layer in layers {
+        for hit in layer["documents"].as_array().unwrap() {
+            assert_eq!(hit["projectId"], layer["projectId"], "{documents}");
+        }
+    }
+    let beta = layers.iter().find(|layer| layer["name"] == "Beta").unwrap();
+    assert_eq!(
+        beta["documents"].as_array().unwrap().len(),
+        2,
+        "{documents}"
+    );
+    // Inside Project Alpha, only Alpha's layer and global facts.
+    let (_, inside) = api
+        .call(
+            Method::POST,
+            "/api/agent-tools/knowledge",
+            Some(json!({"args": {"query": "uses"}, "projectId": a})),
+        )
+        .await;
+    assert_eq!(inside["project"]["name"], "Alpha", "{inside}");
+    assert_eq!(subjects(&inside["project"]["facts"]), ["AlphaService"]);
+    assert!(inside.get("projects").is_none(), "{inside}");
+    assert!(!inside.to_string().contains("BetaService"), "{inside}");
+
     // Deleting a Project drops its index rows.
     let (status, _) = api
         .call(Method::DELETE, &format!("/api/projects/{b}"), None)
