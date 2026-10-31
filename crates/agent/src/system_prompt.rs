@@ -123,6 +123,12 @@ fn build_tooling_section(tools: &[ToolDefinition]) -> Vec<String> {
     if tools.iter().any(|tool| tool.name == "bash") {
         lines.push(RUSHDINO_CLI.to_owned());
     }
+    if tools
+        .iter()
+        .any(|tool| tool.name == "edit" || tool.name == "write")
+    {
+        lines.push(VERIFY_CODE.to_owned());
+    }
     if tools.iter().any(|tool| tool.name == "delegate") {
         lines.push("Before sending Project work, delegating to a teammate or changing the team, load the team-coordination skill.".to_owned());
     }
@@ -147,6 +153,9 @@ fn build_safety_section() -> Vec<String> {
 }
 
 const RUSHDINO_CLI: &str = "RushDino itself (projects, tasks, Workflows, specs, schedules, teammates, runs, settings, and searching past conversations, memory or a project's library) is driven with the `rushdino` CLI in bash: run `rushdino <command> --json` and read the result; `rushdino --help` and `rushdino <command> --help` list what exists. `rushdino image generate --prompt \"...\" --name <snake_case>` makes an image; it takes minutes, so set the bash call's timeoutSeconds. Promise an action only after you find a command that does it; if none does, say so plainly. Report it done only when its result succeeded.";
+
+/// The completion rule for code changes (ADR 0058); the `implement` skill has the detail.
+const VERIFY_CODE: &str = "After changing code, run its checks (`rushdino project checks` lists them) and report the work done only when they pass or you explain the failure.";
 
 pub(crate) const DESTRUCTIVE_DATA_CONFIRMATION: &str = "Before deleting files or data, or overwriting or moving onto content the user did not ask to change (such as another file that already exists), name the exact paths in chat and wait for the user's yes, even when they asked for it in general terms; an approval safeguard is a backstop, not the question. Their plain yes is the confirmation: then act. A clear request that loses nothing they want, such as editing or adding to a file the way they asked or renaming it to a name not yet taken, is already their go-ahead: do it without asking first. Prefer recoverable actions. Deleting a Project means `rushdino project delete`, which permanently deletes its RushDino records (Tasks, Library index, Specs); deleting a Project folder means `rushdino project folder unlink`, which only unlinks it. Files in linked folders stay on disk either way. Delete files from disk only when the user explicitly says to delete them from the machine or disk.";
 

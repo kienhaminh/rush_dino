@@ -54,7 +54,9 @@ const TEAM_CLI: &str = "\nRushDino itself is driven with the `rushdino` CLI in b
     layers) recall past \
     work and documents. `rushdino image generate --prompt \"...\" --name <snake_case>` makes an \
     image; it takes minutes, so set the bash call's timeoutSeconds. Add \
-    `--json` to read results; `rushdino --help` lists the rest. Report a command done only when its \
+    `--json` to read results; `rushdino --help` lists the rest. After changing code, run its checks \
+    (`rushdino project checks` lists them) and report the work done only when they pass or you \
+    explain the failure. Report a command done only when its \
     result succeeded.";
 
 fn new_id() -> String {

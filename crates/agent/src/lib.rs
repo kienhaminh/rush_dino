@@ -7,6 +7,8 @@ pub mod audience;
 pub mod background_model;
 pub mod background_scope;
 pub mod caller;
+pub mod code_checks;
+pub mod command_output;
 pub mod compaction;
 pub mod context;
 pub mod conversation;

@@ -13,9 +13,11 @@ allowed-tools: read write edit glob grep bash
 
 1. **Pin the contract.** Read the approved Spec revision and the criteria you were given (`rushdino project spec get --project <id> <slug> --json` in `bash`, or the brief). Each criterion you deliver is your definition of done. Without a Spec or brief, restate the request as checkable criteria and confirm them with whoever assigned the work before writing code.
 2. **Orient.** Read the Glossary terms and the Decisions in the area (`rushdino knowledge search` in `bash`), then the code around the change. Match the surrounding code's naming, idiom and comment density.
-3. **Build in vertical slices.** One criterion at a time through every layer it needs, each slice proven by a test at an agreed seam (`testing`). Run the type check and the tests you touched after each slice; run the full check suite once at the end.
-4. **Review.** Run `code-review` against the starting point, fix what it finds, and re-run the checks.
-5. **Report.** For each criterion: delivered, with the evidence (test name, command output), or not delivered and why. List anything you changed outside the brief.
+3. **Find the checks.** Run `rushdino project checks --dir <folder> --json` in `bash` before the first change. Commands from the repository's own instructions (`origin: instructions`) are the ones to use; otherwise use the detected ones. Each runs in its `cwd`. If nothing is found, look for a CI file or ask whoever assigned the work.
+4. **Build in vertical slices.** One criterion at a time through every layer it needs, each slice proven by a test at an agreed seam (`testing`). After each slice run the `fast` checks (format, type check, lint, focused tests); run the `full` ones once at the end. After a change the runtime names the folder's fast checks once: run them.
+5. **Fix failures from the output.** Read the first error and its `file:line`, fix the cause, and re-run the same check before moving on; a long output keeps its error lines, so look there before re-running with a filter. Do not silence a check (skipping tests, `#[allow]`, `--no-verify`, loosening a lint) unless the brief says so. Give a check a `timeoutSeconds` that fits a full build.
+6. **Review.** Run `code-review` against the starting point, fix what it finds, and re-run the checks.
+7. **Report.** Code work is done only when its checks ran and passed, or a failure is explained (pre-existing, or the environment cannot run it, with the command and the error line). For each criterion: delivered, with the evidence (test name, command and its result), or not delivered and why. Name the checks you ran. List anything you changed outside the brief.
 
 Work that changes a criterion's meaning is a Spec change, not an implementation detail: stop and return it to the PM, who revises the Spec. Commit only to the branch you were told to use, and push or open a PR only when the operator asked.
 

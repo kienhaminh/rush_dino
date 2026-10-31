@@ -88,6 +88,14 @@ Gaps shipped on purpose, one line each. Delete an entry when it is fixed; add th
 - **`StalePolicy` is fixed at its default (read required for edit and overwrite); there is no config key.**
 - **A file with mixed line endings is matched byte for byte, so an LF `oldText` misses its CRLF lines.**
 
+## Code verification (ADR 0058)
+
+- **Checks are never run for the agent.** The runtime only names them; whether they ran and passed rests on the agent and the completion rule. No result is recorded or shown to the operator.
+- **A change made through `bash` (a generator, `sed`, `git apply`) gets no reminder;** only `edit` and `write` are seen.
+- **Detection covers Cargo, JavaScript packages, Python, Go, Make and just.** Gradle, Maven, .NET, Swift packages, CMake and CI files are not read; neither are linters configured without a script (ESLint, Prettier, Biome config files alone).
+- **Instruction commands are taken whole from fenced blocks under a matching heading.** A block mixing setup and checks lists the setup too, and commands written only in prose are missed.
+- **`project_spec_retirement` and `project_workflow_specs` need the confined Supervisor to run their script Workflows,** so they fail on a Linux host like the `script_workflows` tests.
+
 ## Agent runs
 
 - **Some former tool actions have an HTTP route but no CLI command** (ADR 0045): Workflow nodes, attempts, events (`/api/workflows/:id/nodes`, `.../nodes/:node_id/attempts`, `.../events`), start, revise and delete; cron update; Task update; agent resume.

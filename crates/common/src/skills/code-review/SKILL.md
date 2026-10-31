@@ -21,6 +21,7 @@ Use the commit, branch or tag you were given; ask if none was. Check it resolves
 
 - **Spec**: the approved Spec revision and criteria the work covers (`rushdino project spec get --project <id> <slug> --json`), or the brief. If there is none, the Spec axis reports "no spec available".
 - **Standards**: the repository's own documents (AGENTS.md, CONTRIBUTING, coding standards), plus the smell baseline below. A documented standard always overrides the baseline.
+- **Checks**: run the commands `rushdino project checks --dir <folder> --json` lists, fast ones first, each in its `cwd`. A failing check is a Standards finding with its first error line; a check that cannot run is reported as unverified, not passed.
 
 ## 3. Review each axis
 

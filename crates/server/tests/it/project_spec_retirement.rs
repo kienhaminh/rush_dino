@@ -1,7 +1,8 @@
 //! The operator retires a Spec whose area is gone and can reinstate it.
-//! Production `build_app_with_state`, real migrations, HMAC, a recorded LLM at
-//! the HTTP seam for the PM, and schema 4 script Workflows. Evidence goes to
-//! `$CARGO_TARGET_TMPDIR/project_spec_retirement/`.
+//! Production `build_app_with_state`, real migrations, HMAC, the Spec routes behind
+//! `rushdino project spec` (an agent's call carries its caller header), a recorded LLM
+//! at the HTTP seam for the real `write` tool, and schema 4 script Workflows. Evidence
+//! goes to `$CARGO_TARGET_TMPDIR/project_spec_retirement/`.
 //!
 //! Failure modes this guards:
 //! - a Spec is retired while a revision awaits approval, or an agent retires it;
@@ -19,8 +20,22 @@ use crate::support::{
 use reqwest::{Method, StatusCode};
 use serde_json::{json, Value};
 
-fn parse(result: &str) -> Value {
-    serde_json::from_str(result).unwrap_or_else(|_| panic!("not JSON: {result}"))
+/// Opens or replaces the login draft through the route `rushdino project spec draft` calls.
+async fn draft(h: &ToolHarness, project: &str, content: &str) -> (StatusCode, Value) {
+    h.api
+        .call(
+            Method::POST,
+            &format!("/api/projects/{project}/specs/login/draft"),
+            Some(json!({"content": content})),
+        )
+        .await
+}
+
+/// The error text of a refused response, or the body.
+fn error_of(body: &Value) -> String {
+    body["error"]
+        .as_str()
+        .map_or_else(|| body.to_string(), str::to_owned)
 }
 
 async fn project_context(h: &ToolHarness, conversation: &str) -> String {
@@ -50,37 +65,44 @@ async fn retired_specs_stop_binding_until_reinstated() {
     let reinstate = format!("/api/projects/{a}/specs/login/reinstate");
     let bound = json!([{"slug": "login", "revision": 1, "outOfScope": ["AC-3"]}]);
 
-    h.tool(&conv_a, "spec", json!({"action": "list"})).await;
+    // One turn opens the Project Main conversation whose context is checked below.
+    h.tool(&conv_a, "glob", json!({"pattern": "*.md"})).await;
     approve(&h, &a, &conv_a, LOGIN).await;
     let admitted = create_workflow(&h, &conv_a, bound.clone()).await;
     assert!(project_context(&h, &conv_a).await.contains("login r1"));
 
-    let by_agent = h
-        .tool(
-            &conv_a,
-            "spec",
-            json!({"action": "retire", "slug": "login"}),
-        )
+    // Only the operator retires: the same route refuses a call from an agent's shell.
+    let agent = rushdino_agent::caller::Caller {
+        actor: "rex".into(),
+        conversation: Some(conv_a.clone()),
+        project: Some(a.clone()),
+        ..Default::default()
+    };
+    let (status, by_agent) = h
+        .api
+        .call_as(&agent.encode(), Method::POST, &retire, json!({}))
         .await;
-    evidence.record("agent.retire", json!(by_agent));
-    assert!(by_agent.contains("unknown action retire"), "{by_agent}");
+    evidence.record("agent.retire", by_agent.clone());
+    assert!(status.is_client_error(), "{status} {by_agent}");
+    assert!(
+        error_of(&by_agent).contains("is the operator's decision"),
+        "{by_agent}"
+    );
+    assert!(live_file.exists(), "an agent's call retired the Spec");
 
     // A revision awaiting approval is decided before the Spec can retire.
     let changed = LOGIN.replace("30 minutes", "10 minutes");
-    h.tool(
-        &conv_a,
-        "spec",
-        json!({"action": "draft", "slug": "login", "content": changed}),
-    )
-    .await;
-    let submitted = parse(
-        &h.tool(
-            &conv_a,
-            "spec",
-            json!({"action": "submit", "slug": "login"}),
+    let (status, body) = draft(&h, &a, &changed).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, submitted) = h
+        .api
+        .call(
+            Method::POST,
+            &format!("/api/projects/{a}/specs/login/submit"),
+            Some(json!({})),
         )
-        .await,
-    );
+        .await;
+    assert_eq!(status, StatusCode::OK, "{submitted}");
     let (status, refused) = h.api.call(Method::POST, &retire, None).await;
     evidence.record("retire.awaiting_approval", refused.clone());
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
@@ -100,14 +122,8 @@ async fn retired_specs_stop_binding_until_reinstated() {
     assert_eq!(status, StatusCode::OK);
 
     // An open draft is rejected with the Spec.
-    let draft = parse(
-        &h.tool(
-            &conv_a,
-            "spec",
-            json!({"action": "draft", "slug": "login", "content": changed}),
-        )
-        .await,
-    );
+    let (status, open_draft) = draft(&h, &a, &changed).await;
+    assert_eq!(status, StatusCode::OK, "{open_draft}");
     assert!(draft_file.exists());
     let (status, retired) = h.api.call(Method::POST, &retire, None).await;
     evidence.record("retire", retired.clone());
@@ -121,7 +137,7 @@ async fn retired_specs_stop_binding_until_reinstated() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|r| r["id"] == draft["revision"]["id"])
+        .find(|r| r["id"] == open_draft["revision"]["id"])
         .cloned()
         .unwrap_or_default();
     assert_eq!(closed["state"], "rejected", "{retired}");
@@ -141,18 +157,18 @@ async fn retired_specs_stop_binding_until_reinstated() {
         )
         .await;
     let retired_context = project_context(&h, &conv_a).await;
-    let redraft = h
-        .tool(
-            &conv_a,
-            "spec",
-            json!({"action": "draft", "slug": "login", "content": changed}),
-        )
-        .await;
-    let new_workflow = h
-        .tool(
-            &conv_a,
-            "workflow",
-            json!({"action": "create", "projectId": a, "graph": crate::support::spec_flow::graph(bound.clone())}),
+    let (redraft_status, redraft) = draft(&h, &a, &changed).await;
+    let (workflow_status, new_workflow) = h
+        .api
+        .call(
+            Method::POST,
+            "/api/workflows",
+            Some(json!({
+                "commandId": format!("create-retired-{a}"),
+                "expectedVersion": 0,
+                "projectId": a,
+                "graph": crate::support::spec_flow::graph(bound.clone()),
+            })),
         )
         .await;
     let listed = h.api.get(&format!("/api/projects/{a}/specs")).await;
@@ -164,8 +180,13 @@ async fn retired_specs_stop_binding_until_reinstated() {
     assert!(write.contains("read-only"), "{write}");
     assert_eq!(std::fs::read_to_string(&retired_file).unwrap(), LOGIN);
     assert!(!retired_context.contains("login r1"), "{retired_context}");
-    assert!(redraft.contains("is retired"), "{redraft}");
-    assert!(new_workflow.contains("is retired"), "{new_workflow}");
+    assert!(redraft_status.is_client_error(), "{redraft}");
+    assert!(error_of(&redraft).contains("is retired"), "{redraft}");
+    assert!(workflow_status.is_client_error(), "{new_workflow}");
+    assert!(
+        error_of(&new_workflow).contains("is retired"),
+        "{new_workflow}"
+    );
     assert!(listed["items"][0]["retiredAt"].is_string(), "{listed}");
 
     // A Workflow admitted before retirement keeps its revision and still runs.

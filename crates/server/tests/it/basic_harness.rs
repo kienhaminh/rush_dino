@@ -6,7 +6,10 @@
 //! - the prompt still asks Main to discover schemas with `tool_search`;
 //! - switching `agent.tool_scope` through the config API does not reach the next turn;
 //! - Memory is imported into the turn instead of loading passively: a related memory line must
-//!   reach the model only as a short recall hint just before the user's message (ADR 0051).
+//!   reach the model only as a short recall hint just before the user's message (ADR 0051);
+//! - after an `edit` or `write` to code, the next request lacks the folder's fast checks, names
+//!   a folder twice in one turn, reminds after a docs-only change, or keeps the reminder in
+//!   later requests or the saved conversation (ADR 0058).
 
 use crate::support;
 use crate::support::signed::serve;
@@ -157,4 +160,135 @@ async fn main_turns_send_the_basic_tools_and_point_at_the_cli() {
         hint_at + 3 >= messages.len(),
         "the hint sits at the tail: {request}"
     );
+}
+
+fn file(root: &std::path::Path, path: &str, content: &str) {
+    let path = root.join(path);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, content).unwrap();
+}
+
+/// The verification reminders in a request's messages.
+fn verify_notes(request: &Value) -> Vec<String> {
+    request["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|message| support::is_runtime_context(message))
+        .map(support::text_of)
+        .filter(|text| text.contains("## Verify the change"))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn changing_code_reminds_the_next_request_of_the_folders_fast_checks_once() {
+    let home = tempfile::tempdir().expect("home");
+    let h = support::tool_llm::ToolHarness::start(home.path(), |_| {}).await;
+    let code = home.path().join("code");
+    std::fs::create_dir_all(code.join(".git")).unwrap();
+    file(
+        &code,
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"crates/*\"]\n",
+    );
+    file(
+        &code,
+        "crates/core/Cargo.toml",
+        "[package]\nname = \"demo-core\"\n",
+    );
+    file(
+        &code,
+        "crates/core/src/lib.rs",
+        "pub fn answer() -> u32 {\n    41\n}\n",
+    );
+    file(
+        &code,
+        "web/package.json",
+        r#"{"scripts": {"lint": "eslint .", "test": "vitest run"}}"#,
+    );
+    file(&code, "web/bun.lock", "");
+    let start = h.requests.lock().unwrap().len();
+
+    let lib = "code/crates/core/src/lib.rs";
+    let results = h
+        .steps(
+            "desktop",
+            vec![
+                vec![(
+                    "write",
+                    json!({"path": "code/web/src/app.ts", "content": "export const x = 1;\n"}),
+                )],
+                vec![("read", json!({"path": lib}))],
+                vec![(
+                    "edit",
+                    json!({"path": lib, "oldText": "41", "newText": "42"}),
+                )],
+                vec![(
+                    "edit",
+                    json!({"path": lib, "oldText": "42", "newText": "43"}),
+                )],
+                vec![(
+                    "write",
+                    json!({"path": "code/crates/core/NOTES.md", "content": "# Notes\n"}),
+                )],
+            ],
+        )
+        .await;
+    let requests: Vec<Value> = h.requests.lock().unwrap()[start..].to_vec();
+    let notes: Vec<Vec<String>> = requests.iter().map(verify_notes).collect();
+    let saved = h.api.get("/api/conversations/desktop").await.to_string();
+    std::fs::write(
+        std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("basic_harness_verify_notes.json"),
+        serde_json::to_string_pretty(&json!({"notes": notes, "results": results})).unwrap(),
+    )
+    .expect("write evidence");
+
+    assert_eq!(results.len(), 5, "{results:?}");
+    assert!(
+        results
+            .iter()
+            .all(|r| !support::text_of(r).contains("error")),
+        "{results:?}"
+    );
+    // The user's message, then one request after each of the five steps.
+    assert_eq!(requests.len(), 6, "{notes:?}");
+    assert!(notes[0].is_empty() && notes[2].is_empty(), "{notes:?}");
+    let code = code.canonicalize().unwrap();
+    let web = &notes[1];
+    assert_eq!(web.len(), 1, "{notes:?}");
+    assert!(
+        web[0].contains(&format!("Changed code in {}", code.join("web").display())),
+        "{web:?}"
+    );
+    assert!(web[0].contains("- `bun run lint`"), "{web:?}");
+    assert!(
+        !web[0].contains("bun run test"),
+        "only fast checks: {web:?}"
+    );
+    let rust = &notes[3];
+    assert_eq!(rust.len(), 1, "{notes:?}");
+    assert!(
+        rust[0].contains("- `cargo clippy --workspace --all-targets -- -D warnings`"),
+        "{rust:?}"
+    );
+    assert!(rust[0].contains("- `cargo test -p demo-core`"), "{rust:?}");
+    assert!(rust[0].contains("read any failure and fix it"), "{rust:?}");
+    assert!(
+        notes[4].is_empty(),
+        "a folder is named once a turn: {notes:?}"
+    );
+    assert!(
+        notes[5].is_empty(),
+        "a docs-only change gets no reminder: {notes:?}"
+    );
+
+    // The reminder follows the tool result it is about and is never saved.
+    let after_edit = requests[3]["messages"].as_array().unwrap();
+    assert!(
+        support::is_runtime_context(after_edit.last().unwrap()),
+        "{after_edit:?}"
+    );
+    assert_eq!(after_edit[after_edit.len() - 2]["role"], "tool");
+    assert!(!saved.contains("Verify the change"), "{saved}");
+    h.stop().await;
 }

@@ -172,6 +172,8 @@ async fn drive(
     let mut all_timing: Vec<ToolTimingRecord> = Vec::new();
     let mut archived = Vec::new();
     let mut guard = TurnGuard::new(config.repeated_tool_calls);
+    let mut reminders = crate::code_checks::VerifyReminders::default();
+    let mut verify_note: Option<String> = None;
 
     let context_budget = rushdino_providers::catalog::context_budget(
         config.model_override.as_deref().unwrap_or(provider.model()),
@@ -217,7 +219,10 @@ async fn drive(
             );
             messages = compacted;
         }
-        let request = build_chat_request(messages.clone(), &session_ctx, config, &guard);
+        let mut request = build_chat_request(messages.clone(), &session_ctx, config, &guard);
+        if let Some(note) = verify_note.take() {
+            request.messages.push(ephemeral_note(note));
+        }
         let call = crate::tracing::LlmCall::start(
             &request,
             crate::tracing::purpose::of_iteration(iteration),
@@ -255,19 +260,21 @@ async fn drive(
         if let Some(observer) = tool_observer.as_mut() {
             session_ctx.refresh_tool_observer(observer);
         }
-        let outcome = dispatch_tool_calls(
-            response.tool_calls,
-            DispatchContext {
-                registry: registry.clone(),
-                base_taint: compute_base_taint(&messages),
-                events: tool_events,
-                guard: &mut guard,
-                trace,
-                observer: tool_observer.as_ref(),
-                provider: Some(provider.clone()),
-            },
-        )
-        .await;
+        let (outcome, changed) =
+            Box::pin(crate::code_checks::recording_changes(dispatch_tool_calls(
+                response.tool_calls,
+                DispatchContext {
+                    registry: registry.clone(),
+                    base_taint: compute_base_taint(&messages),
+                    events: tool_events,
+                    guard: &mut guard,
+                    trace,
+                    observer: tool_observer.as_ref(),
+                    provider: Some(provider.clone()),
+                },
+            )))
+            .await;
+        verify_note = reminders.note_for(&changed);
         messages.extend(outcome.messages);
         crate::project_checkpoint::flush(&messages).await?;
         crate::engine_workflow_sessions::flush_session_checkpoint(&messages).await?;
@@ -338,16 +345,17 @@ fn wrap_up_notice(stalled: bool, timing: &[ToolTimingRecord]) -> Message {
     } else {
         changes.join(" ")
     };
-    let mut message = Message::new(
-        Uuid::new_v4().to_string(),
-        Role::User,
-        format!(
-            "[runtime context — ephemeral]\n## Tools stopped\n{reason} {changes} \
-             Report only what the tool results above show. Do not say you created, added, \
-             changed or saved anything that no successful tool result shows; say plainly \
-             what is still undone."
-        ),
-    );
+    ephemeral_note(format!(
+        "[runtime context — ephemeral]\n## Tools stopped\n{reason} {changes} \
+         Report only what the tool results above show. Do not say you created, added, \
+         changed or saved anything that no successful tool result shows; say plainly \
+         what is still undone."
+    ))
+}
+
+/// Runtime context for one model request: never saved, never sent again.
+fn ephemeral_note(content: String) -> Message {
+    let mut message = Message::new(Uuid::new_v4().to_string(), Role::User, content);
     message.is_ephemeral = Some(true);
     message
 }

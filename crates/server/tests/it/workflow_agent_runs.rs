@@ -249,3 +249,76 @@ async fn agent_run_stops_at_its_timeout() {
     assert_eq!(status.as_deref(), Some("error"));
     h.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn agent_run_is_reminded_of_its_workspace_checks_after_changing_code() {
+    let home = tempfile::tempdir().expect("home");
+    let root = tempfile::tempdir().expect("workspace root");
+    let workspace = root.path().join("project");
+    std::fs::create_dir_all(workspace.join(".git")).unwrap();
+    std::fs::write(
+        workspace.join("package.json"),
+        r#"{"scripts": {"typecheck": "tsc --noEmit", "test": "vitest run"}}"#,
+    )
+    .unwrap();
+    std::fs::write(workspace.join("pnpm-lock.yaml"), "").unwrap();
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let engine = h.state.engine().expect("engine");
+    let provider = engine
+        .background_overrides("agent run")
+        .await
+        .provider
+        .expect("recorded provider");
+    let prompt = json!({"steps": [
+        [{"tool": "write", "args": {"path": "src/agent-run-check.ts", "content": "export const y = 2;\n"}}],
+        [{"tool": "bash", "args": {"command": "true"}}],
+    ]})
+    .to_string();
+
+    let outcome = engine
+        .run_workflow_agent(request(
+            "workflow-agent-checks",
+            "call-checks",
+            &prompt,
+            &workspace,
+            provider,
+            Duration::from_secs(60),
+        ))
+        .await
+        .expect("agent session");
+
+    let notes: Vec<Vec<String>> = h
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|body| body.to_string().contains("agent-run-check.ts"))
+        .map(|body| {
+            body["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|message| crate::support::is_runtime_context(message))
+                .map(crate::support::text_of)
+                .filter(|text| text.contains("## Verify the change"))
+                .collect()
+        })
+        .collect();
+    evidence(
+        "checks",
+        &json!({"status": outcome.status.as_str(), "notes": notes}),
+    );
+
+    assert_eq!(
+        outcome.status,
+        WorkflowAgentStatus::Succeeded,
+        "{outcome:?}"
+    );
+    // The first request, the one after the write, and the one after `bash`.
+    assert_eq!(notes.len(), 3, "{notes:?}");
+    assert!(notes[0].is_empty(), "{notes:?}");
+    assert_eq!(notes[1].len(), 1, "{notes:?}");
+    assert!(notes[1][0].contains("- `pnpm run typecheck`"), "{notes:?}");
+    assert!(notes[2].is_empty(), "{notes:?}");
+    h.stop().await;
+}

@@ -223,30 +223,13 @@ fn names_an_env_file(cmd: &str) -> bool {
     })
 }
 
-/// Characters of each output stream the model receives; the rest is cut from the middle.
+/// Characters of each output stream the model receives.
 const OUTPUT_MAX_CHARS: usize = 20_000;
 
-/// Keeps the head and tail of `text` within `max` characters, saying how much was cut.
+/// Keeps the head and tail of long output and, from the cut middle, the lines that explain
+/// a failure (ADR 0058).
 fn clip_output(text: &str, max: usize) -> String {
-    let total = text.chars().count();
-    if total <= max {
-        return text.to_owned();
-    }
-    let keep = max / 2;
-    let head_end = text
-        .char_indices()
-        .nth(keep)
-        .map_or(text.len(), |(at, _)| at);
-    let tail_start = text
-        .char_indices()
-        .nth(total - keep)
-        .map_or(text.len(), |(at, _)| at);
-    format!(
-        "{}\n[... {} characters omitted ...]\n{}",
-        &text[..head_end],
-        total - 2 * keep,
-        &text[tail_start..]
-    )
+    crate::command_output::clip(text, max)
 }
 
 #[cfg(test)]

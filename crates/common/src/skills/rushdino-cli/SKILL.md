@@ -72,6 +72,7 @@ Draft a Workflow with `rushdino workflow create` and run durable work as a Task 
 | `rushdino project create --name <n> [...]` | Create a project | `rushdino project create --name Docs --path ~/docs --json` |
 | `rushdino project update <id> [...]` | Change name, description or folder | `rushdino project update p1 --name Notes` |
 | `rushdino project delete <id>` | Delete a project | `rushdino project delete p1` |
+| `rushdino project checks [--dir <path>] [--json]` | The format, type, lint and test commands that verify code in any folder, fast ones first, each with its `cwd`; works without the server | `rushdino project checks --dir crates/api --json` |
 | `rushdino skill list\|catalog [--json]` | Installed or installable skills | `rushdino skill list --json` |
 | `rushdino skill get <name> [--json]` | A skill and its instructions | `rushdino skill get agent-cli` |
 | `rushdino skill install --name <n> --description <d> [--file <path>]` | Install or replace a skill; instructions from the file or stdin | `rushdino skill install --name notes --description "Take notes" --file SKILL.md` |

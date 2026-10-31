@@ -16,6 +16,7 @@ mod kill_switch_cli;
 mod legacy_config;
 mod machine_health;
 mod process_sessions;
+mod project_checks;
 mod project_files;
 mod project_folders;
 mod schema_baseline;

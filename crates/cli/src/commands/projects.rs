@@ -51,6 +51,19 @@ pub enum ProjectsAction {
     },
     /// List and read a project's specs
     Spec(super::specs::SpecsArgs),
+    /// List the format, type, lint and test commands that verify code in a folder
+    ///
+    /// Works for any folder, inside a project or not, and with the server down. Commands named
+    /// in the repository's AGENTS.md, CLAUDE.md or CONTRIBUTING.md under a verification, test or
+    /// check heading come first; otherwise they are detected from Cargo.toml, package.json,
+    /// pyproject.toml, go.mod, a Makefile or a justfile. Fast checks are listed first.
+    Checks {
+        /// Folder to check (default: the current folder)
+        #[arg(long)]
+        dir: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
     /// Delete a project
     Delete {
         id: String,
@@ -60,9 +73,13 @@ pub enum ProjectsAction {
 }
 
 pub async fn run(args: ProjectsArgs) -> Result<()> {
+    if let ProjectsAction::Checks { dir, json } = &args.action {
+        return checks(dir.as_deref(), *json);
+    }
     let client = client()?;
     match args.action {
         ProjectsAction::Spec(specs) => return super::specs::run(specs).await,
+        ProjectsAction::Checks { .. } => unreachable!("answered without the server"),
         ProjectsAction::List { json } => {
             let data = client.get("/api/projects").await?;
             if json {
@@ -139,6 +156,46 @@ pub async fn run(args: ProjectsArgs) -> Result<()> {
             }
             println!("{} deleted project {}", "✔".green(), id.bold());
         }
+    }
+    Ok(())
+}
+
+fn checks(dir: Option<&str>, json: bool) -> Result<()> {
+    let dir = match dir {
+        Some(dir) => std::path::PathBuf::from(dir),
+        None => std::env::current_dir()?,
+    };
+    let found = rushdino_agent::code_checks::detect(&dir)?;
+    if json {
+        return print_json(&serde_json::to_value(&found).unwrap_or_default());
+    }
+    if found.checks.is_empty() {
+        println!(
+            "{} No checks found for {}; look for the project's own test instructions.",
+            "i".yellow(),
+            found.root.display()
+        );
+        return Ok(());
+    }
+    let origin = match found.origin {
+        "instructions" => format!("from {}", found.checks[0].source),
+        _ => "detected from its manifests".to_owned(),
+    };
+    println!(
+        "Checks for {} {}",
+        found.root.display().to_string().bold(),
+        origin.dimmed()
+    );
+    for check in &found.checks {
+        let kind = match check.kind {
+            rushdino_agent::code_checks::CheckKind::Fast => "fast".green(),
+            rushdino_agent::code_checks::CheckKind::Full => "full".yellow(),
+        };
+        println!(
+            "  {kind}  {}  {}",
+            check.command,
+            format!("(in {})", check.cwd.display()).dimmed()
+        );
     }
     Ok(())
 }
