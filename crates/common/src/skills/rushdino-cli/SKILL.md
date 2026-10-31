@@ -73,6 +73,9 @@ Draft a Workflow with `rushdino workflow create` and run durable work as a Task 
 | `rushdino project update <id> [...]` | Change name, description or folder | `rushdino project update p1 --name Notes` |
 | `rushdino project delete <id>` | Delete a project | `rushdino project delete p1` |
 | `rushdino project checks [--dir <path>] [--json]` | The format, type, lint and test commands that verify code in any folder, fast ones first, each with its `cwd`; works without the server | `rushdino project checks --dir crates/api --json` |
+| `rushdino repo map [--dir <path>] [--query <words>] [--budget <tokens>] [--json]` | Outline a code folder within a token budget: folders with file counts, then the most relevant files with their functions, types and methods and line numbers; works without the server | `rushdino repo map --query "billing invoice"` |
+| `rushdino repo symbol <name> [--dir <path>] [--refs] [--json]` | Where a function or type is defined, and with `--refs` every use, as `path:line` | `rushdino repo symbol Config::load --refs` |
+| `rushdino repo status [--dir <path>] [--json]` / `rushdino repo diff [<path>] [--staged]` | Branch, upstream, changed files, diff stat and recent commits; a bounded diff | `rushdino repo diff src/lib.rs` |
 | `rushdino skill list\|catalog [--json]` | Installed or installable skills | `rushdino skill list --json` |
 | `rushdino skill get <name> [--json]` | A skill and its instructions | `rushdino skill get agent-cli` |
 | `rushdino skill install --name <n> --description <d> [--file <path>]` | Install or replace a skill; instructions from the file or stdin | `rushdino skill install --name notes --description "Take notes" --file SKILL.md` |

@@ -15,7 +15,7 @@ Two axes, reported separately: **Standards** (does the code follow this reposito
 
 ## 1. Pin the fixed point
 
-Use the commit, branch or tag you were given; ask if none was. Check it resolves (`git rev-parse`) and that `git diff <fixed-point>...HEAD` is non-empty, and note `git log <fixed-point>..HEAD --oneline`.
+Use the commit, branch or tag you were given; ask if none was. Check it resolves (`git rev-parse`) and that `git diff <fixed-point>...HEAD` is non-empty, and note `git log <fixed-point>..HEAD --oneline`. For work in progress, `rushdino repo status --dir <folder>` lists the staged, unstaged and untracked files with a diff stat, and `rushdino repo diff [<path>] [--staged]` shows a bounded diff. When a hunk changes a function or type, `rushdino repo symbol <name> --refs` lists its callers to check they still fit.
 
 ## 2. Gather both sources
 

@@ -127,6 +127,7 @@ fn build_tooling_section(tools: &[ToolDefinition]) -> Vec<String> {
         .iter()
         .any(|tool| tool.name == "edit" || tool.name == "write")
     {
+        lines.push(REPO_CONTEXT.to_owned());
         lines.push(VERIFY_CODE.to_owned());
     }
     if tools.iter().any(|tool| tool.name == "delegate") {
@@ -153,6 +154,9 @@ fn build_safety_section() -> Vec<String> {
 }
 
 const RUSHDINO_CLI: &str = "RushDino itself (projects, tasks, Workflows, specs, schedules, teammates, runs, settings, and searching past conversations, memory or a project's library) is driven with the `rushdino` CLI in bash: run `rushdino <command> --json` and read the result; `rushdino --help` and `rushdino <command> --help` list what exists. `rushdino image generate --prompt \"...\" --name <snake_case>` makes an image; it takes minutes, so set the bash call's timeoutSeconds. Promise an action only after you find a command that does it; if none does, say so plainly. Report it done only when its result succeeded.";
+
+/// Where repository context comes from (ADR 0059); the `implement` skill has the detail.
+const REPO_CONTEXT: &str = "In a code folder, `rushdino repo map [--query <words>]`, `rushdino repo symbol <name> --refs` and `rushdino repo status` outline the code, find a symbol's definitions and uses, and show the git state; use them before reading many files.";
 
 /// The completion rule for code changes (ADR 0058); the `implement` skill has the detail.
 const VERIFY_CODE: &str = "After changing code, run its checks (`rushdino project checks` lists them) and report the work done only when they pass or you explain the failure.";

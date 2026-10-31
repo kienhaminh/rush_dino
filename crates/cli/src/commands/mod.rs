@@ -12,6 +12,7 @@ pub mod kill_switch;
 pub mod processes;
 pub mod projects;
 pub mod release_updater;
+pub mod repo;
 pub mod reset;
 pub mod runs;
 pub mod scoped;

@@ -19,6 +19,7 @@ mod process_sessions;
 mod project_checks;
 mod project_files;
 mod project_folders;
+mod repo_context;
 mod schema_baseline;
 mod script_worker;
 mod task_admission;

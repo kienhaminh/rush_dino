@@ -76,6 +76,8 @@ enum Command {
     /// Generate images
     #[command(alias = "images")]
     Image(commands::images::ImageArgs),
+    /// Repository context for any folder, without the server: map, symbol, status, diff
+    Repo(commands::repo::RepoArgs),
     /// Search memory files and Observations
     Memory(commands::search::MemoryArgs),
     /// Search a project's library
@@ -139,6 +141,7 @@ async fn run() -> Result<()> {
         Command::Task(args) => commands::tasks::run(args).await,
         Command::Agent(args) => commands::agents::run(args).await,
         Command::Image(args) => commands::images::run(args).await,
+        Command::Repo(args) => commands::repo::run(args),
         Command::Memory(args) => commands::search::memory(args).await,
         Command::Knowledge(args) => commands::search::knowledge(args).await,
         Command::Skill(args) => commands::skills::run(args).await,

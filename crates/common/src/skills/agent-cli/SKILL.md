@@ -35,6 +35,7 @@ Run these through the `bash` tool with `--json` for machine-readable output.
 | List agents | `rushdino agent list --json` |
 | Create, rename or delete a project | `rushdino project create\|update\|delete ... --json` |
 | Find the checks that verify code in a folder | `rushdino project checks [--dir <path>] --json` |
+| Outline a code folder, find a symbol, see git state | `rushdino repo map [--query <words>] --json` / `rushdino repo symbol <name> --refs --json` / `rushdino repo status --json` |
 | Install / remove a skill | `rushdino skill install --name <n> --description <d> --file <path>` / `rushdino skill remove <n>` |
 | Read / change a setting | `rushdino config get <key>` / `rushdino config set <key> <value>` |
 | Check or stop a run | `rushdino run list --json` / `rushdino run wait <id> --json` / `rushdino run abort <id>` |
@@ -117,6 +118,22 @@ rushdino project checks [--dir <path>] [--json]
 ```
 
 `project checks` lists the format, type, lint and test commands for any folder, in a Project or not, without the server: `checks` holds `{name, command, cwd, kind, source}`, `fast` ones first; `origin` says whether they come from the repository's instructions (AGENTS.md, CLAUDE.md, CONTRIBUTING.md) or its manifests. Run each in its `cwd`.
+
+### Repository context
+
+Answered in the CLI process for any folder (default: the current one), without the server:
+
+```
+rushdino repo map [--dir <path>] [--query <words>] [--budget <tokens>] [--json]
+rushdino repo symbol <name> [--dir <path>] [--refs] [--json]
+rushdino repo status [--dir <path>] [--json]
+rushdino repo diff [<path>] [--staged] [--dir <path>] [--json]
+```
+
+- `repo map` outlines the folder within `--budget` tokens (default 2000, at most 32000): `folders` (`{path, files}`), then `files` most relevant first (matching `--query`, changed in the working tree or recent commits, entry points, shallow, not tests), each with `symbols` (`{name, kind, line, signature, parent?}`: functions, types, impls, classes and methods of Rust, TypeScript/JavaScript, Python, Go and Swift). `filesOmitted` and `symbolsOmitted` say what the budget left out. Files come from git (`.gitignore` honored) or a walk outside a repository; build output and dependencies are skipped.
+- `repo symbol` returns `definitions` and, with `--refs`, `references` (whole-word uses, definitions excluded, at most 200 of `referencesTotal`), each `{path, line, text}`; definitions add `kind` and `parent`. `Type::method` or `Type.method` narrows definitions to that type.
+- `repo status` returns `branch` (null when detached), `head`, `upstream`, `ahead`, `behind`, `staged`, `unstaged`, `untracked`, `conflicted` (each `{total, files: [{path, status, from?}]}`, 50 listed), `stagedStat` and `unstagedStat` (`{files, insertions, deletions, perFile}`) and `recentCommits` (`{hash, author, date, subject}`, 10). Paths are relative to `root`, the repository's top folder.
+- `repo diff` returns the unstaged diff (staged with `--staged`) of the repository or one path (relative to `--dir`; an untracked file shows as added) as `text`, cut at 64 KB with `truncated`.
 
 ### Skills
 

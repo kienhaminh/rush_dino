@@ -54,7 +54,9 @@ const TEAM_CLI: &str = "\nRushDino itself is driven with the `rushdino` CLI in b
     layers) recall past \
     work and documents. `rushdino image generate --prompt \"...\" --name <snake_case>` makes an \
     image; it takes minutes, so set the bash call's timeoutSeconds. Add \
-    `--json` to read results; `rushdino --help` lists the rest. After changing code, run its checks \
+    `--json` to read results; `rushdino --help` lists the rest. In a code folder, `rushdino repo \
+    map|symbol|status` outline the code, find definitions and uses, and show the git state. \
+    After changing code, run its checks \
     (`rushdino project checks` lists them) and report the work done only when they pass or you \
     explain the failure. Report a command done only when its \
     result succeeded.";
