@@ -10,7 +10,6 @@ bun run dev
 Open [localhost:3000](http://localhost:3000). Before shipping changes, run `bun run lint` and `bun run build`; `bun run start` serves the production build.
 
 - Main page: `app/page.tsx`; shared styles: `app/globals.css`.
-- Fonts: Bricolage Grotesque for marketing headings, Inter for body text, and JetBrains Mono for machine text, configured in `app/layout.tsx`.
 - Follow [DESIGN.md](../DESIGN.md), especially §6 Marketing surfaces.
-- Capture screenshots from the repository root with `bun scripts/landing-shots.mjs`.
+- Capture screenshots from the repository root with `bun scripts/landing-shots.mjs [url]`; the URL defaults to `http://localhost:3107`, the `.claude/launch.json` port, so pass `http://localhost:3000` for `bun run dev`.
 - Follow [contributor instructions](../AGENTS.md), including the same-task design mock update for UI changes.

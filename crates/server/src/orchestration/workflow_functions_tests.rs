@@ -72,7 +72,7 @@ async fn functions_read_only_the_bound_project_and_reject_path_escape() {
 #[test]
 fn delivery_template_graph_is_refused_as_a_retired_schema() {
     let payload: Value = serde_json::from_str(include_str!(
-        "../../../../docs/workflows/software-factory/02-delivery.template.json"
+        "../../tests/fixtures/software-factory-delivery.v3.json"
     ))
     .unwrap();
     let mut graph: WorkflowGraph = serde_json::from_value(payload["graph"].clone()).unwrap();

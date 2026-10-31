@@ -7,7 +7,7 @@
 - In crates that depend on `common`, use `rushdino_common::Result` / `AppError`; keep `security`'s error types and dependency direction independent. Use runtime `sqlx::query(...)` with bound parameters. Log background-task failures with `tracing` and keep the server running.
 - Keep async cancellation, shutdown, cleanup, and recovery with the owner of the work or child process. Share behavior only when lifecycle and error contracts agree.
 - Keep comments short and limited to contracts or invariants. Put rationale in a commit or ADR. Remove dead code found in the task; remove a feature from routes, aliases, startup wiring, tests, and docs.
-- Do not write docs that restate code. Docs record decisions (ADRs), vision, vocabulary and procedures the code cannot show.
+- Do not write docs that restate code. Docs record decisions (ADRs), vision, vocabulary and procedures the code cannot show. Record a new decision as a section in the matching `docs/adr/<area>.md`, headed with the next ADR number; edit the section in place when a later decision changes it.
 
 ## Schema
 
@@ -27,7 +27,7 @@
 - Keep dialog/sheet close controls and action footers outside their scrolling body, and verify them on short mobile viewports. Present readable labels, summaries and form controls in ordinary user flows; reserve raw JSON, internal identifiers and diagnostic payloads for tracing or logs.
 
 - Use a disposable `RUSHDINO_HOME=<tmpdir>` for manual runs and tests. Store secrets in `credentials.toml`, never `config.toml`; keep secrets out of logs, traces, errors, and evidence artifacts.
-- The desktop app manages Telegram connections and agent questions; a Telegram run asks and is answered in its chat. The CLI handles bootstrap, service control, and hard repair.
+- The macOS app manages Telegram connections; the web and macOS apps answer agent questions in chat; a Telegram run asks and is answered in its chat. The CLI handles bootstrap, service control, and hard repair.
 - Every UI change updates the [RushDino Mock](https://claude.ai/artifact/F5Nvbv3AnkCTgNvWC4iAB5) canvas on Claude Design in the same task, including affected screens, interactions, and states; shared parts live in the [Design System](https://claude.ai/artifact/Sy3N6Ah5z8psCYRYcECtdC).
 - Follow [DESIGN.md](DESIGN.md) for colour, type, components and voice. A token change updates `macos/Sources/RushDinoMac/Theme.swift`, `web/src/styles.css`, `landing/app/globals.css` and the Design System artifact together.
 

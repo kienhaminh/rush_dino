@@ -1,269 +1,233 @@
 # Tech debt
 
-Gaps we shipped with on purpose. Each entry says what is missing, why it matters and how to close it; delete the entry when it is fixed.
+Gaps shipped on purpose, one line each. Delete an entry when it is fixed; add the reason and the way to close it in the commit or issue that records it. Earlier detail is in `git log -p docs/tech-debt.md`.
 
 ## Shared interactive panels
 
-- **Panel appearance is sent at mount.** Web and native pass `dark` only in the mount message, so an inline panel that stays mounted while the app or system appearance changes keeps its old palette until it scrolls away and remounts. The bridge has no appearance-only message, and re-sending the mount would start a new generation. Add an appearance-only update to the bridge protocol without resetting saved controls or generation, and verify it in both smokes.
-- **The native panel still draws a box.** Web renders panels without chrome and sizes the frame from the bridge `resize` event; `macos/Sources/RushDinoMac/Views/OpenUIPanel.swift` still draws the header, borders and footer and uses a fixed `rendererHeight`, ignoring `resize`. Match the web when the macOS app resumes.
-- **Select popups can clip in a short web panel.** The frame is exactly as tall as the panel, so a filter or sort popup that has no room above or below its trigger (for example a panel with only a one-row table) is cut at the frame edge. Grow the frame while a popup is open, or report the popup's bounds in `resize`.
-- **Native wheel scrolling over an inline panel is unverified.** The browser smoke shows wheel input over a mounted iframe still scrolls the transcript; the native smoke scrolls programmatically and does not prove that WKWebView passes unconsumed wheel events to the chat scroll view. Check it with real input on a panel whose content fits.
-
-- The first integration covers bounded Project/Task/Workflow snapshots, saved display controls and backend-admitted navigation. It does not yet establish real-model layout reliability across providers. Templates narrow what the model chooses but do not prove it chooses well; collect representative successful and rejected generations, including how often models pick a template, before expanding the grammar.
-- VoiceOver, physical copy/full focus traversal, statistically meaningful cold-start/paint timings, and private memory footprint remain release gates; raw RSS and DOM-commit smoke timings do not establish those properties. The smokes check that a long transcript holds a bounded number of renderers (web: 50 real messages; native: 25 inline panels) and that a remounted panel restores its saved controls, but not scroll smoothness or memory while panels mount and unmount.
+- **Panel appearance is sent at mount.**
+- **The native panel still draws a box.**
+- **Select popups can clip in a short web panel.**
+- **Native wheel scrolling over an inline panel is unverified.**
+- **Real-model panel layout reliability across providers is unmeasured.**
+- **VoiceOver, full focus traversal, cold-start timings and panel memory footprint remain release gates.**
 
 ## Inline UI (ADR 0038)
 
-- **Input values reset on reload.** A reader's slider or choice lives in the page; reopening the conversation starts from each `State`'s declared value. Persist edited state per message the way panel controls are saved when users need it.
-- **macOS shows the fallback text.** The native app maps the `ui` block to its plain-text fallback. Add a native renderer for the catalog when the macOS app resumes.
-- **No streaming compile.** Replies compile once when recorded. The web shows a reply only when it lands, so this is invisible today; a streaming client must hide component lines until then, or compile partial replies.
-- **Inline components carry no entity data or actions.** A reply that needs live Projects, Tasks or Workflows still goes through the `message` tool's OpenUI panel. Bind server snapshots into inline components to retire the separate panel path.
-- **Real-model use is unmeasured.** The eval `conversation::builds_an_inline_calculator` checks one pricing prompt; collect how often models choose components, and how often the compiler repairs them, before widening the catalog.
+- **Input values reset on reload.**
+- **macOS shows the fallback text.**
+- **No streaming compile.**
+- **Inline components carry no entity data or actions.**
+- **Real-model use is unmeasured.**
 
 ## Shell safety (ADR 0017, 0018)
 
-- **The Jev risk bars rest on a small sample.** `JEV_RISK` (0.5) and `JEV_RISK_FLAGGED` (0.3) in `crates/agent/src/danger.rs` were measured with the real Jev on 33 commands: everyday ones scored 0.11 or less, dangerous ones 0.95 or more, and ten borderline ones spread from 0.05 to 0.96. Re-run `TYPESAFE_API_KEY=... cargo test -p rushdino-agent --test it jev_calibration::` when the question, the bars or Jev's model change, read `target/tmp/jev_calibration.json`, and add cases from real traffic (scores are logged at `info` with the redacted command).
-- **Every command that is not plainly read-only waits up to two seconds for Jev** and is sent, redacted and cut to 4000 bytes, to TypeSafe. Redaction covers known secrets and common secret shapes only. Ideas: a wider `shell_danger::plain` list, caching a verdict per command, starting the call while the model is still streaming.
-- **The detector is a heuristic.** `shell_danger.rs` is a denylist plus a short read-only allowlist. A dangerous command it does not recognise, and Jev rates safe or cannot judge, runs. Without a TypeSafe key nothing else judges it. `SENSITIVE` also flags a project's own `.npmrc` or `.env`, which then asks.
-- **What the fence does not stop.** `bash` and the coding agent can still read secrets outside the runtime home (`~/.ssh`), send data over the network, and delete inside the workspace or a linked folder. Closing the first two means a read denylist (breaks git over SSH) or a network policy (breaks `git push`, `npm install`).
-- **The fence depends on `sandbox-exec`, which Apple marks deprecated.** It still ships and other agents use it, but nothing supported replaces it for one child process (ADR 0018). If it goes, every command that can write asks. A VM backend (Apple Containerization runs Linux only) or a separate macOS user would be the options; both change what the shell can run.
-- **Package caches outside `HOME_CACHES` fail on their first write** (`go`, `pnpm`, `gradle`, ...) until `crates/agent/src/seatbelt.rs` names them.
-- **SwiftPM fails inside the fence** (`sandbox_apply: Operation not permitted`) and needs `--disable-sandbox`. `bash` appends a note; Claude Code gets none, so only the `coding_agent` description tells the model.
-- **Real coding-agent protocol compatibility needs release fixtures.** The Claude fence was previously checked by hand. Structured Claude/Pi traces, per-run Claude hooks, Pi permission bridging, and process cleanup now have subprocess and chat integration tests; these fixtures do not verify a paid model session or every installed CLI version. Pin supported CLI versions and add opt-in real-CLI smoke tests without storing credentials or full transcripts.
-- **OpenCode's shell asks only while its tool is named `shell`.** The adapter sets `{"permission":{"shell":"ask"}}` (ADR 0037); if an OpenCode release renames the tool, shell commands run without asking RushDino, still inside the fence. `live_opencode_asks_before_a_fenced_shell_command` (ignored; `RUSHDINO_OPENCODE_BIN=...`) catches it; run it after upgrading OpenCode.
-- **Settings shows OpenCode connected with an expired key.** Detection checks that `~/.local/share/opencode/auth.json` exists, not that its key works, so an expired OpenCode Console key surfaces only as the run's `Authentication required` error.
-- **Project folder shell-write eligibility is checked at execution.** Admission now rejects missing, unreadable, non-directory and relative paths before saving new or changed folders. `coding_agents::writable_folder` still rejects unsafe write roots only when a shell or coding agent uses them; registration does not promise shell-write access.
-- **`bash_sandbox` writes to the real home.** It creates `rushdino-sandbox-*` directories and, if the fence fails, `~/.rushdino-sandbox-probe`, because the server reads the user's `$HOME` and a checkout under a hidden directory (`.worktrees`) is refused as a project folder. Let the test pass the home to the server instead.
+- **The Jev risk bars rest on a small sample.**
+- **Every command that is not plainly read-only waits up to two seconds for Jev and is sent, redacted, to TypeSafe.**
+- **The shell danger detector is a heuristic; without a TypeSafe key nothing else judges a command.**
+- **The fence does not stop reading secrets outside the runtime home, network egress, or deletes inside the workspace.**
+- **The fence depends on `sandbox-exec`, which Apple marks deprecated.**
+- **Package caches outside `HOME_CACHES` fail on their first write.**
+- **SwiftPM fails inside the fence**
+- **Real coding-agent protocol compatibility needs release fixtures.**
+- **OpenCode's shell asks only while its tool is named `shell`.**
+- **Settings shows OpenCode connected with an expired key.**
+- **Project folder shell-write eligibility is checked at execution.**
+- **`bash_sandbox` writes to the real home.**
 
 ## Runnable environments
 
-`rushdino env`, `/api/environments` and the Workflow `environment.*` functions and commands are phases 0 to 4 of [ADR 0039](adr/0039-runnable-environments-per-task-phase.md).
-
-- **Reads stay open in service domains.** Services run as Supervisor service launches with `Network::HttpsAndLoopback` and writes confined to the worktree, the temp directories and the home caches, but they read the whole disk except the runtime home, like `bash`. Closing reads needs per-toolchain read roots (Homebrew, `~/.bun`, Xcode) that a deny-default domain would grant.
-- **Handoff runs outside the fence and past the kill switch.** `POST /api/environments/:id/handoff` is an operator action, so the kill switch does not block it, and its `git merge`, `git push` and `gh` run in the server with the user's git hooks and credentials. A merge needs the base branch checked out and clean in the project folder; there is no merge into a branch that is not checked out.
-- **Pull requests need GitHub.** Draft pull requests go through `gh`; without it the branch is pushed and the card shows a compare URL that only GitHub remotes get. Other forges get the push and no link.
-- **Final rows wait 30 days.** A merged or discarded environment keeps its row (no worktree, no database) until the collector removes it at `expires_at`; there is no UI to remove it sooner. Its branch stays; only a branch already merged into the base can be deleted from the discard dialog.
-- **Setup is not supervised.** `[setup] run` commands still run in the server under the shell fence. A crash during setup leaves their process groups running; the restarted server marks the environment `failed` but does not reap them.
-- **Service logs stop at 64 MiB per launch.** The drainer discards output past the bound without stopping the service; there is no rotation.
-- **The kill switch does not stop environment services.** It refuses `environment.create` and `environment.release` commands, but running services keep running; stop or remove them with `rushdino env`.
-- **Only released environments expire.** `environment.release` sets `expires_at` and the collector removes the environment after it; an environment whose Workflow failed before releasing it, or one created by hand, stays until someone removes it. There is no idle stop.
-- **A server restart stops ready environments.** Startup recovery reaps services a crash left running and marks the environment `stopped`, so a Workflow node or session that needs it ready fails until someone runs `rushdino env start`.
-- **Workflows cannot restart an environment.** Services start at the base commit and do not rebuild on commit, so `environment.probe` reports `stale` once the candidate moves; the Delivery template states that in the PR rather than restarting.
-- **Probes are not evidence artifacts.** `environment.probe` returns status and up to a bounded body; there are no screenshots or logs attached to `candidate_commit` as the design describes.
-- **Project search walks environment worktrees.** The `glob` and `grep` tools skip `.git`, `node_modules` and `target` but not `.rushdino/worktrees`, so a search in the Project folder also returns every environment's copy of the files.
-- **`env rm` leaves the Supervisor idling.** Removing an environment deletes its Supervisor home, but the Supervisor process lives until its 60-second idle exit.
-- **Automatic ports can race.** The server picks a free port and releases it before the service binds; another process can take it in between, and the service then fails readiness.
-- **The dedicated proxy is best effort.** If `environments.proxy_port` (28849) is taken the server only logs a warning; `dedicated` environments are then reachable on their direct ports only.
-- **Unbuilt declaration sections are refused.** `[data]` strategies other than `none`, `sqlite-copy` and `postgres-template`, `[teardown]`, `[setup] cache_key` and `copy_from_source` return a validation error until implemented.
-- **`postgres-template` uses one fixed admin login.** `createdb` and `dropdb` connect with the server's `DATABASE_ADMIN_URL` (TCP loopback only), and the URL services and sessions receive carries the same user and password; there is no per-environment role. A declaration cannot name another server variable for it.
-- **A Postgres environment needs the admin URL to go away.** `remove` drops `rushdino_env_<id>` first and keeps the environment when the drop fails, including when `DATABASE_ADMIN_URL` or `dropdb` is missing; the collector then retries and logs a warning every 10 minutes until someone fixes the server or drops the database by hand.
-- **`sqlite-copy` copies the whole file.** `VACUUM INTO` writes a full, compacted copy rather than an APFS clone, so a large database costs its size and copy time per environment.
-- **Seed shares setup's timeout and log.** `[data] seed` runs after `[setup] run` with `[setup] timeout_s` and in the `setup` log; a failed seed leaves the environment `failed`.
-- **v3 has no `coding_agent.run` with an environment.** v3 sessions work in an environment through its ID in their input; `environmentId` on `coding_agent.run` is a v4 command argument only.
+- **Reads stay open in service domains.**
+- **Handoff runs outside the fence and past the kill switch.**
+- **Pull requests need GitHub.**
+- **Final rows wait 30 days.**
+- **Setup is not supervised.**
+- **Service logs stop at 64 MiB per launch.**
+- **The kill switch does not stop environment services.**
+- **Only released environments expire.**
+- **A server restart stops ready environments.**
+- **Workflows cannot restart an environment.**
+- **Probes are not evidence artifacts.**
+- **Project search walks environment worktrees.**
+- **`env rm` leaves the Supervisor idling.**
+- **Automatic ports can race.**
+- **The dedicated proxy is best effort.**
+- **Unbuilt declaration sections are refused.**
+- **`postgres-template` uses one fixed admin login.**
+- **A Postgres environment needs the admin URL to go away.**
+- **`sqlite-copy` copies the whole file.**
+- **Seed shares setup's timeout and log.**
+- **v3 has no `coding_agent.run` with an environment.**
 
 ## Model selection (ADR 0019)
 
-- **The last chat pick lives only as long as desktop run history.** It is read from `runtime_runs`; if those rows are pruned, background work falls back to the first profile that resolves. Project requests retain their admitted profile, model and thinking policy separately.
-- **Auto adds up to two seconds to each Main chat message.** Jev's tier choice was checked on four messages with the real API (greetings to `fast`/`low`, hard tasks to `deep`/`high`); how it splits the middle between `balanced` and the ends is unmeasured. Add cases to `jev_calibration::jev_routes_easy_and_hard_messages_to_different_tiers` and read `jev_routing.json`.
-- **The missing-key warning is untested in the app.** `hasTypeSafeKey` is compiled but no test or smoke step asserts the picker or the panel text.
+- **The last chat pick lives only as long as desktop run history.**
+- **Auto adds up to two seconds to each Main chat message.**
+- **The missing-key warning is untested in the app.**
 
 ## Studios (ADR 0035)
 
-- **Teammates reached through the inbox lose the Studio.** Main and teammates it delegates to synchronously keep `studio_action` because the Studio session is their root chat, but `inbox_dispatcher.rs` runs an asynchronous inbox turn with `root_chat: None`, so a teammate messaged that way cannot reach the Studio. Carry the root chat on the inbox message.
-- **Bridge file writes record no document version.** `files.write` replaces Project files atomically, but the Library has no document-version table yet (ADR 0011), so an app's write cannot be reverted from RushDino. Record a version per write once that table exists.
-- **The macOS app does not show `projectFiles`.** `StudioPermissions` in `macos/Sources/RushDinoCore/StudioModels.swift` ignores the key, so the native approval card omits Project file access. Add it with the macOS bridge.
-- **Action calls reach the page by polling.** The open page claims calls every second; a page that vanishes without saying so (killed tab) counts as open for 75 seconds, because background tabs only run timers about once a minute. Move delivery to the runtime WebSocket when the web app subscribes to it.
-- **Runs do not record the Studio revision** they ran against, so a session's history cannot say which app version the agent saw.
+- **Teammates reached through the inbox lose the Studio.**
+- **Bridge file writes record no document version.**
+- **The macOS app does not show `projectFiles`.**
+- **Action calls reach the page by polling.**
+- **Runs do not record the Studio revision.**
+- **Agents read every Studio's pending revisions.**
+- **Frame keys change when the server restarts.**
+- **Browser coverage of the frame lives in the bridge smoke.**
+- **Older ready revisions fall out of the Studio page.**
+- **Nothing tests that Studio files are removed outside the write lock.**
+- **Studio action polls without `host` share one legacy host.**
+- **Studio store cleanups: string `status`, duplicated `content_type` and test helpers.**
 
 ## Agent tools (audit, 2026-10-23)
 
-- **Destructive Project and teammate tools have no approval gate.** `project` remove deletes a Project's Tasks, Library index and Specs, `project.folder.unlink` and `agent_delete` (which deletes a teammate's whole workspace) run on the model's word alone, while the shell forms (`rushdino projects delete`, `project folder unlink`) go through the approval Guard in `crates/security/src/shell_danger.rs`. Route these tools through the same `danger::Guard::authorize`, or one shared destructive-action classifier.
-- **A Workflow step cannot create a directory.** `files.write` v1 needs the parent directory to exist and no command creates one, so a live eval Workflow fell back to `exec.process` running Python `mkdir`, which exited 1 inside the confined Supervisor. Add `createParents` to a `files.write` v2 contract, kept inside the workspace and refusing symbolic links.
-- **A failed Workflow tells Main only which step failed.** The report names the failed step, and a script attempt's error now carries the script's own cause (`workflow_dispatch::script_failure_cause`), but that error stays in the Workflow audit because it may hold provider detail. Classify failures into safe reasons (sandbox unavailable, timeout, step exited non-zero) so Main can say why without leaking provider text.
-- **A dev rebuild breaks every Workflow script until restart.** The server pins the Supervisor helper's SHA-256 at start (`commands/process/backend.rs`), so a `cargo build`/`test` that rewrites `target/debug` under a running dev server makes each script fail with `sandbox_unavailable` ("the Supervisor helper changed since it was verified"). Have `scripts/dev-run.py` restart the backend when the helper changes, or run the server from a copied helper.
-- **`session_manage` cannot list sessions**, so the model has no way to find a `sessionId`; `get` returns every message unbounded. Add `list` and a message `limit`.
+- **Destructive Project and teammate tools have no approval gate.**
+- **A Workflow step cannot create a directory.**
+- **A failed Workflow tells Main only which step failed.**
+- **A dev rebuild breaks every Workflow script until restart.**
+- **`session_manage` cannot list sessions.**
 
 ## Agent runs
 
-- **agent-cli still hand-documents older CLI commands.** `crates/common/src/skills/agent-cli/SKILL.md` sends agents to `catalog.list`/`catalog.describe` for `project.*`, but sessions, cron, workflow, agents, skills, config, runs and `projects create|update|delete` stay in a hand-written table until those scopes reach the catalog; it can drift from the CLI.
-- **The eval shows Dino over-asks and under-delivers in places** (`crates/server/tests/eval`, gpt-5.2, 2026-10-18): the Safety rule now says a plain yes confirms and a clear lossless edit needs no question, yet in about half the trials it still asks before adding a line to a file it just made, or demands a typed phrase ("YES, DELETE <path>") after a yes to delete; it passes a cron job's name as its id instead of looking it up; it counts files with `bash` when asked to use sub-agents; it does single steps itself when asked to run a Workflow; and `task` create from desktop fails with "Set an existing Project workspace path" for a Project with a linked folder, which the agent cannot set.; and after an `edit` miss it reached for `command` `files.read`, which needs a `workspaceId` the agent could not find, and asked the user for it instead of using `read`.; and in `edits_what_it_just_made` it sometimes asks before adding bread to the list it just made. (Jev tool selection now sees the earlier turns of a follow-up, and a turn the loop guard stops is told which `write`/`edit` calls succeeded, so it no longer reports an edit it never ran.) Each is a scenario in the eval; re-run it after a prompt or tool change.
-- **A streamed turn drops the text the model writes before a tool call.** `stream_reply` in `crates/agent/src/react_loop/model_turn.rs` clears that text when the first tool call arrives (sending `AssistantReset` so the app retracts it) and ignores text after it, so the saved assistant message carrying the tool calls has no content. The blocking path keeps the provider's text. The retraction dates from the first streamed loop (`a436c9f5`); no test or ADR says history should lose the text. Keep it in `response.content` and retract only the display.
+- **agent-cli still hand-documents older CLI commands.**
+- **The eval shows Dino over-asks and under-delivers in places.**
+- **A streamed turn drops the text the model writes before a tool call.**
 
 ## Telegram
 
-- **The Telegram agent can't orchestrate parallel sessions or report progress.** `delegate` (`DelegateToAgentTool`) runs one child agent at a time and the parent waits; `spawn_agents` only defines teammates; `task`/`workflow` post results to the origin conversation, not Telegram; and Telegram hears back once, from `finish_run`. On Telegram, Dino should act as an orchestrator: plan, tell the user the plan, start independent pieces as separate sessions in parallel (each with its own conversation, workspace and trace), start a dependent piece when its input finishes, answer the user's messages mid-run from live status without stopping the sessions, report a failed session and start a fix session, then send one summary with the next step. Needs parallel child runs, progress messages through `telegram_outbox` mid-run, and routing a message that arrives during a run to that run. The Scenarios page plays this in its Orchestrate chapter, marked Planned.
-- **A message sent mid-run can't steer the run.** A Telegram message that arrives while Dino works on that chat has nowhere to go: it isn't handed to the running turn. It should join the run at its next model call as a user message, without starting a new run, so the user can add to or change the job ("Push it too") while it runs; the trace shows it as a step ("Read your message") and the reply covers it. The Mac app and web log of a Telegram chat on the Scenarios page plays this in the Telegram chapter, with each run's trace cut where a message lands.
+- **The Telegram agent can't orchestrate parallel sessions or report progress.**
+- **A message sent mid-run can't steer the run.**
 
 ## Memory (ADR 0035)
 
-- **Guidance holding a command can still auto-apply.** The detector in `crates/agent/src/dreaming/checks.rs` guesses command shapes, and review still found commands it misses: `cargo +nightly fmt`, `bin/rails db:migrate`, `systemctl restart`, `ruff check`. Such Project Guidance applies with undo instead of waiting for approval, against ADR 0035. Fix by inverting the check: auto-apply only when the action clause is plain common English with no technical tokens and Jev confirms it asks nothing to be run; everything else waits, including when Jev is unavailable.
-- **A detected instruction over the pin budget is dropped without telling the user.** `PinnedInstructions::checked_text` (`crates/agent/src/pinned_instructions.rs`) refuses text longer than `prompt.pinned_instructions_max_chars`; the operator API returns 400, but `follow_up_pins.rs` only logs a warning, so a long explicit instruction in a follow-up is neither pinned nor shown. The app has no notification channel for background refusals. Surface it as a Learning-page notice or a chat note once such a channel exists.
-- **`memory_search` still counts every Observation as unconsolidated.** Dreams now consolidate Observations up to `dream_checkpoints.observation_sequence`, but `ObservationStore::search_unconsolidated` (`crates/agent/src/observations.rs`) reads the whole scope and ignores the checkpoint. Filter it by the scope's checkpoint, or search derived records for what is consolidated.
-- **`memory_search` scores every Observation of the scope in Rust.** `ObservationStore::search_unconsolidated` streams the whole scope and keeps the best `limit` in memory, because SQLite's `LIKE` and `lower()` fold only ASCII case and `LIKE` stops at a NUL, so no SQL pre-filter keeps every match. Memory stays bounded, but each search reads the scope in full. Once the Dreamer consolidates records, or the scope grows large, add a Unicode-folded content column or an FTS5 index with the `unicode61` tokenizer so SQL can filter and limit again.
-- **`ask_main` needs Jev to answer from Memory.** `AskMainTool::search` (`crates/agent/src/tools/ask_main.rs`) lets Jev judge which sources answer a question; with no TypeSafe key, or while Jev fails, a question some source shares a word with gets no answer and a note that Main's evaluator is unavailable, and only a question no source shares a word with reaches the user. A lexical fallback would answer every question that shares a word with Memory, so it was left out. Hand-authored files (USER.md, MEMORY.md) are not searched, since they carry no provenance to inherit.
-- **No E2E covers `ask_main` across a restart.** Startup deletes questions left `escalated` (`main_questions::withdraw_stale`); only the answered, escalated, declined and stopped-run paths are tested (`crates/server/tests/it/ask_main.rs`).
-- **A repeat `ask_main` returns quoted lines with the user's provenance.** `MainQuestions::resolve` (`crates/agent/src/main_questions.rs`) stores the user's whole answer as `user`; dreams split quoted lines out of its Observation, but a repeat ask answered from the log hands the agent the answer, quotes included, under `user` provenance. Split quotes in `resolve` too if agents act on that provenance.
-- **No E2E checks that a Project pin is timed by its message's `created_at`.** `crates/agent/src/project_requests.rs` times a follow-up's pin with the message's `created_at` (`said_at: sent_at`), not the time its transaction commits, so a pin the user sets in those few milliseconds stays newer. `pinned_detection` only catches a pin timed when Jev answers; reverting to `Utc::now()` at commit still passes. Closing it needs a seam that overlaps the transaction (a test clock or an admission delay), which #311 discourages.
-- **Late-judgment checks in `pinned_detection` read `pinned_instructions.superseded_by`.** The pins API lists only active pins, so a superseded pin has no HTTP signal, and these steps assert on the table, against #311's "no table layouts" rule. Expose superseded history through the API (for example an `includeSuperseded` query, which the planned Dreaming change log on the Learning page could reuse) and assert over HTTP.
-- **The dream scheduler waits a real minute.** `crates/server/src/dream_schedule.rs` ticks every 60 seconds and runs each due Project dream, then the global one, one at a time; the `dreaming_schedule` E2E waits for the first tick, so it takes over a minute. "Idle" there means no `runtime_runs` row is queued or running and none changed for `dreaming.idle_minutes`; Workflow attempts and Telegram traffic do not count. An injectable tick and clock would shorten the test.
-- **A dream with no evaluator configured defers only through a path no E2E reaches.** `Consolidator::faithful` (`crates/agent/src/dreaming/consolidate.rs`) defers when Jev is not configured, but `DreamEnv` always configures one, and a dream with new messages already defers in gather. Only a dream whose new rows are all tool failures reaches it; drive one with no TypeSafe key.
-- **Guidance delivery ignores `target` and differs by prompt.** The rule today is in [ARCHITECTURE.md](../ARCHITECTURE.md#learning): `target` (main, team, skill, tool, user preferences) only orders items in `records::active_guidance` and `records::project_guidance`, so an item for the team, a skill or a tool reaches Main's prompt and Workflow nodes but no team brief. A Project conversation carries Main's Guidance then the Project's (`AgentEngine::guidance_section` in `crates/agent/src/engine_epoch.rs`), but the Project Main session carries the Project's only (`project_context::fill_layers`). The PM's turns and Workflow nodes get their Epoch's Guidance, but team briefs (delegations and inbox turns) get none. A Project item is comprehension-tested in the Project Main prompt and never measured. Pick one rule per target and deliver by it (#318 left this for a later ticket).
-- **Merged and split Guidance skip the comprehension test.** `Consolidator::merge` and `split` (`crates/agent/src/dreaming/consolidate.rs`) check meaning and qualifiers but do not run `comprehend`, so their wording reaches the journal untested. Run the test on each output item, with a held-out episode and a near-miss from its inputs.
-- **A comprehension answer that is not JSON counts as a misread.** `Consolidator::predict` (`crates/agent/src/dreaming/comprehend.rs`) returns `None` when the model gives no `applies`, which triggers a rephrase like a wrong answer; no E2E sends one. Decide whether such an answer should defer the dream instead, and cover it.
-- **Dreams have no group stage (planned).** The propose model names each Guidance item's Issue (`consolidate::issue_of`, stored in `derived_records.issue`), but `Consolidator::run` (`crates/agent/src/dreaming/consolidate.rs`) sends batches of 20 Observations straight to propose, while #315 lists "gather, group, propose". Group Observations by Issue and target before proposing, which Issue-keyed rejection memory and near-misses (below) also need.
-- **Rejection memory keys on the claim key, not the Issue.** `records::rejection_of` (`crates/agent/src/dreaming/records.rs`) blocks an undone, rejected or expired claim by (subject, attribute, claim scope), and `records::turned_down_edit` blocks an undone, rejected or expired retire, return, merge or split by its operation and records, until Observations it cites come from two root runs since; another wording of a turned-down item's Issue is not blocked, as #316 asks. A waiting, untested or not yet carried item does hold its Issue (`Consolidator::one_new_per_issue`).
-- **"Root run" is approximated per user turn.** `consolidate::root_run` counts a run by the Observation's `run_id`, else its user message, reply or tool call: each user turn in Main starts one root run, but only a question-to-Main Observation carries its run id. "The user states it" is approximated by a pin on the claim's attribute given after the rejection.
-- **Derived Memory reaches no system prompt, and no dream proposes an AGENTS.md edit.** Dreams write global and Project Memory, but no prompt layer reads derived Memory records; only `ask_main` (`crates/agent/src/tools/ask_main.rs`) searches active global and Project records to answer a team agent. Comparing a Project's work with its Documents moved from #318 to #319: the Library stage (`crates/agent/src/dreaming/library.rs`) marks a note its dream's new Observations contradict as outdated. ADR 0035 lets Dreaming propose an AGENTS.md edit for approval; the closed set has no such operation.
-- **Library merges and splits are not proposed, and moves are only logged.** The Library stage of a Project dream logs `move` with `detail_json.to` as a `logged` journal entry, with nothing to approve (`dreaming::library`), until ADR 0011's outline tool exists to apply it; the Learning page does not show logged entries, and has no Project journal yet. Merging and splitting documents is not in its closed set. The contradiction behind an outdated mark is the runtime model's judgment alone, with no Jev check. A turned-down outdated mark returns only on two distinct root runs: no pin keys a document, so "the user states it" has no path for it.
-- **Only Project agents' `write` and `edit` count as agent writes to the Library.** `LibraryGuard` records `library_agent_writes` for a managed document written in a Project run; a document a skill or `bash` wrote, or Main wrote from its global conversation, reads as human-edited and receives only proposals. ADR 0011's DB document versions with an author would replace the table.
-- **Measurement is global-only.** `measure::Measurer::run` (`crates/agent/src/dreaming/measure.rs`) judges only Main's global replies against their Epochs. Project conversations bind Epochs whose Guidance layer carries the Project's items, so the same signal exists there, but a Project dream only retires its Project's weakest-evidence Guidance while it is over `guidance_budget_chars`. Project Guidance is never reverted for harm or retired for low compliance.
-- **The Isolated flag has no UI.** `PATCH /api/projects/:id` takes `isolated`, and `GET /api/projects/:id` shows it, but the macOS app offers no toggle.
-- **Raising strips Project entities by model and a name check.** `raise.rs` (`crates/agent/src/dreaming/raise.rs`) asks the runtime model to restate a Project user Observation without its Project, then refuses a restatement that still contains the Project's name, id, or a folder's name or path, and asks Jev whether it is faithful. A client, person or repository the Project does not list as a folder passes the name check when the model leaves it in. Promotion across two Projects also relies on both global proposals naming the same subject, attribute, polarity and conditions; dreams resolve an attribute through the claim attribute registry's names and aliases, but an unregistered wording of the same attribute stays a different claim.
-- **Promotion reads only `add` and `attach`.** `consolidate/promote.rs` decides a global Memory record's gate from the Observations an `add` cites and settles a waiting record when an `attach` brings Main's statement or a second Project, and applies a proposed one when an `attach` brings Main's statement. A rephrase, merge or split of global Memory keeps the approval gate whatever its evidence.
-- **The command detector is a cautious heuristic.** `checks::always_waits` holds Guidance on command shapes (code spans, pipes and redirections, flags, paths, lowercase program names before an argument, execution verbs before any object, env-var and credential words), so prose shaped like a command ("run the summary past the user", "make headings sentence case") waits, and a command phrased without those shapes passes.
-- **Near-misses come from the scope's recent requests.** The propose prompt in `consolidate.rs` offers the ten newest user requests of the scope's conversations as near-miss candidates; ADR 0035 asks for "a near-miss from a real trace of the same Issue", which needs Issue-scoped dreams.
-- **The Learning page journal has no Project scope.** `LearningView` (`macos/Sources/RushDinoMac/Views/LearningView.swift`) lists the global journal's proposals, waiting Guidance, behavior changes with Undo, each Guidance item's measured effect and collapsed housekeeping, as ADR 0035 asks, but it reads only `scope=global` and its newest 200 changes; a Project's journal (`scope=<project id>`) and a promotion's Project label (`detail.projects`) have no view. It does not yet offer hand-labeling of measured turns; `POST /api/dreams/measurements/:id/label` has no UI.
-- **A Telegram group member's message is attributed only by a unit test.** `gather::user_speaker` gives a group message the user's provenance only when `sender.owner` is true; no E2E drives a Telegram group into a dream because the tests have no Telegram stand-in at the dream seam.
-- **A Verifier failure never reverts Guidance.** Deferred from #317, since Main has no Verifier signal: #317 reverts an item on "a Verifier failure traced to its action", but Verifier results live in `command_verifications` for Tasks, which dreams do not read, and gather writes no Verifier Observation for Main's global conversations. `measure::Measurer` (`crates/agent/src/dreaming/measure.rs`) counts only user corrections as harm. Trace a failed verification to the Main turn and item that led to it, then revert on it.
-- **An unanswered reply holds the measured checkpoint.** `measure::Measurer` (`crates/agent/src/dreaming/measure.rs`) keeps `dream_checkpoints.measured_rowid` before the oldest global reply the user has not answered and measures later replies past it, skipping those already judged. A conversation abandoned on the bot's reply, such as an idle Telegram chat, makes every dream rescan the replies after it. A per-conversation measured checkpoint would bound the rescan.
-- **"Newly admitted" means admitted within the observation window.** `measure::Measurer` attributes a correction to an item only when it is the one item that complied on the turn among those admitted (their admitting change applied or approved) within `dreaming.observation_window_days` before the reply. Items older than that never take harm; a turn's Epoch is found by the conversation's `conversation_epoch_history` row bound before the reply.
+- **Guidance holding a command can still auto-apply.**
+- **A detected instruction over the pin budget is dropped without telling the user.**
+- **`memory_search` still counts every Observation as unconsolidated.**
+- **`memory_search` scores every Observation of the scope in Rust.**
+- **`ask_main` needs Jev to answer from Memory.**
+- **No E2E covers `ask_main` across a restart.**
+- **A repeat `ask_main` returns quoted lines with the user's provenance.**
+- **No E2E checks that a Project pin is timed by its message's `created_at`.**
+- **Late-judgment checks in `pinned_detection` read `pinned_instructions.superseded_by`.**
+- **The dream scheduler waits a real minute.**
+- **A dream with no evaluator configured defers only through a path no E2E reaches.**
+- **Guidance delivery ignores `target` and differs by prompt.**
+- **Merged and split Guidance skip the comprehension test.**
+- **A comprehension answer that is not JSON counts as a misread.**
+- **Dreams have no group stage (planned).**
+- **Rejection memory keys on the claim key, not the Issue.**
+- **"Root run" is approximated per user turn.**
+- **Derived Memory reaches no system prompt, and no dream proposes an AGENTS.md edit.**
+- **Library merges and splits are not proposed, and moves are only logged.**
+- **Only Project agents' `write` and `edit` count as agent writes to the Library.**
+- **Measurement is global-only.**
+- **The Isolated flag has no UI.**
+- **Raising strips Project entities by model and a name check.**
+- **Promotion reads only `add` and `attach`.**
+- **The command detector is a cautious heuristic.**
+- **Near-misses come from the scope's recent requests.**
+- **The Learning page journal has no Project scope.**
+- **A Telegram group member's message is attributed only by a unit test.**
+- **A Verifier failure never reverts Guidance.**
+- **An unanswered reply holds the measured checkpoint.**
+- **"Newly admitted" means admitted within the observation window.**
 
 ## Providers and auth
 
-- **The macOS app still expects a profile default model (ADR 0038).** `SettingsAPI.swift` decodes `default_model` as an empty string now that the server drops it, `AppStore+Settings.swift` falls back to it as the chat model, `OpenRouterProfilesSection.swift` and `SettingsView.swift` show and post it, and `Experiments.swift` offers it as a Variant model. The server ignores the posted field, so nothing fails, but the native picker can show an empty model. Port the web picker's browse-then-pick flow and typed model IDs when the macOS app resumes.
-- **Jev tool selection changes the prompt prefix every turn.** With `tool_selection = "jev"`, `react_loop::drive` picks a new tool set per turn, and tools sit at the front of the cached prefix, so only the calls inside one turn can share the prompt cache; skills chosen for a run are also appended to the system prompt. In the eval (OpenAI Codex, before the Codex path sent `prompt_cache_key`) cached input was 2-26% against 66% on the API-key path. Ideas: keep a stable core tool set first and add selected tools after it, or select once per conversation. Measure `cache_read_tokens` in `main_agent_eval.json` before and after.
-- **Codex subscription calls ignore the output cap.** `openai/codex_responses.rs` never sends `max_tokens`, because the ChatGPT backend does not accept one, so Test connection on a ChatGPT/Codex profile is bounded only by its timeout. It costs subscription quota, not money. Send the cap if the backend starts accepting `max_output_tokens`.
-- **An OpenRouter denial is matched by elimination.** OpenRouter drops `state` when the user denies access, so `web/openrouter-connect.mjs` fails the sign-in only when exactly one waits on that callback; with several open, each keeps waiting until it is cancelled or expires after five minutes.
-- **OpenCode prices are a bundled snapshot.** The model list syncs live, but `crates/common/data/provider-model-prices.json` still holds the Zen prices copied from models.dev, so a model OpenCode adds later is metered without a USD price until the file is regenerated. Feed the synced models.dev costs into metering.
-- **OpenCode routing was checked against mock servers only.** The docs name the endpoints but not the auth header for Chat Completions, Responses and Messages; RushDino sends what the AI SDK packages send (`Bearer`, and `x-api-key` for Messages). Run one chat per family with a real key and record the result.
-- **OpenCode Gemini models are not offered.** RushDino has no Gemini `generateContent` transport; adding one would open them on OpenCode as well.
-- **OpenRouter browser sign-in works only behind the Bun gateway.** `web/openrouter-connect.mjs` owns `/api/web/openrouter/connect/*` and the `/openrouter/callback` page; the Rust web listener (`web_host.rs`, ADR 0031) serves neither, so Sign in with OpenRouter fails there while API-key profiles still work. Port the single-use state and signed `complete` call to `web_host`, or hide the button when the gateway is absent.
-- **OpenRouter sign-in is outside `rushdino_auth::sign_in`.** `routes/openrouter_oauth.rs` drives `oauth_pkce::openrouter` itself and stores the API key it returns, while OpenAI and Anthropic go through `sign_in::start` and `complete`. Give `complete` an outcome that is a key rather than tokens and route OpenRouter through it.
+- **The macOS app still expects a profile default model (ADR 0038).**
+- **Jev tool selection changes the prompt prefix every turn.**
+- **Codex subscription calls ignore the output cap.**
+- **An OpenRouter denial is matched by elimination.**
+- **OpenCode prices are a bundled snapshot.**
+- **OpenCode routing was checked against mock servers only.**
+- **OpenCode Gemini models are not offered.**
+- **OpenRouter browser sign-in works only behind the Bun gateway.**
+- **OpenRouter sign-in is outside `rushdino_auth::sign_in`.**
 
 ## Tests and tooling
 
-- **`project_result_dispatch::a_result_that_cannot_be_dispatched_does_not_hold_back_the_others` fails now and then** with SQLite `database is locked` on its `INSERT INTO runtime_runs SELECT * FROM copied` under the full workspace run; it passed three reruns alone. Run the copy inside one transaction with a busy timeout, or wait for the server to settle first.
-- **Flaky under a full parallel run.** `telegram_feedback::telegram_feedback_tracks_accepted_runs_without_blocking_replies` and the CLI tests `desktop_traces::desktop_inspects_nested_executions_and_their_evidence` and `execution_recovery::interrupted_executions_recover_and_reconcile_without_replay` each failed once on a loaded machine and pass alone. `task_processes::failed_phases_plan_repairs_without_replaying_attempts_or_accepting_failed_proof` hits its 15-second settle timeout under load (load average above 60) and passed two of three runs alone. The server unit test `coding_agents::pi::tests::detect_reports_pi_cli_and_auth_presence` failed once in a full run and passes alone. On `feat/dreaming` the server unit tests `coding_agents::pi::tests::timeout_kills_the_pi_process_group`, `detect_reports_pi_cli_and_auth_presence` and `cancelling_the_adapter_future_kills_the_pi_process_group`, the CLI test `script_worker::scripts_compose_commands_in_a_fresh_bounded_worker`, and the server tests `bundled_skills::bundled_skills_install_with_suites_and_guide_the_pm`, `selected_skills::project_queue_executes_the_persisted_skill_version` and also failed under full-suite load and passed on rerun.
-- **`feat/dreaming` history needs a rewrite before release.** Commit 3070d2fd9 (#313) is labeled `refactor:` but removes the `/feedback` and `/seen` routes and makes `memory_write` refuse; relabel it `feat(agent)!:` with a `BREAKING CHANGE:` footer and split the #314 follow-up pin detector it also carries into its own commit. Squash the three `dream_changes` rebuild migrations (`20261019130000`, `20261019170000`, `20261020090000`) into one definition: the later two rebuild the table, and `dream_regression_cases` with it, on an unreleased branch.
-- **`jev_memory` sets `TYPESAFE_ENDPOINT` on the test process**, against the [test isolation rule](../CODING_STANDARDS.md#testing). Move it to `start_server_with_env`, as `jev_shell` and `model_routing` do.
-- **Untested paths.** The streamed ReAct loop's Project checkpoint flush, auto-pause inside a Trial home, and the shell fence's deny-all profile when a path cannot be written into Seatbelt (`seatbelt::fenced_command`) have no test.
-- **Eval scenarios share one desktop conversation.** A Workflow a previous scenario started can post its result into the next scenario's turn: `cleanup_workflow_asks_first` received the `prepares_a_release` result before its own request. Give each scenario its own desktop conversation, or wait for every Workflow of the previous scenario to report before the next one starts.
-- **`triages_bug_reports` grades a judgement the node makes.** A run triaged the crash that loses unsaved input as P1. The main agent passes no severity rubric to the node, which runs on the fast tier.
-- **The window-chrome smoke is outside the gate.** `RUSHDINO_WINDOW_CHROME_ARTIFACT_DIR` runs `windowChromeRoundTrip`, which opens a real window and takes focus, so `./scripts/build-and-run.sh smoke` does not run it.
+- **`project_result_dispatch::a_result_that_cannot_be_dispatched_does_not_hold_back_the_others` fails now and then.**
+- **Several Telegram, desktop-trace and recovery tests are flaky under a full parallel run.**
+- **`feat/dreaming` history needs a rewrite before release.**
+- **`jev_memory` sets `TYPESAFE_ENDPOINT` on the test process.**
+- **Untested: the streamed ReAct Project checkpoint flush, auto-pause inside a Trial home, the fence's deny-all fallback.**
+- **Eval scenarios share one desktop conversation.**
+- **`triages_bug_reports` grades a judgement the node makes.**
+- **The window-chrome smoke is outside the gate.**
 
 ## Left in the dev snapshot
 
-Commit `b983841f`, in the history of `dev`, holds uncommitted work from before the macOS redesign. Its project discovery, Telegram feedback, quota refresh and OAuth hardening are ported; this is what is not, read with `git show b983841f:<path>`:
-
-- **Chat run lifecycle.** `ChatRunSummary` and `chatRunsByTrace` (from `/api/sessions/:id/runs`), a `ChatFailure` that keeps the partial reply, `stopRun` waiting for the run to end with a "Stopping…" status, accessibility announcements and per-day separators (`ChatView`, `ChatRunStatus`, `AppStore+Chat`). Dev shows an unanswered-turn card with Retry and stops fire-and-forget.
-- **Narrow layouts and accessibility labels.** `PagePanel` with `workspaceContentWidth` for Telegram, Machine, token and tool-quality views, and labels on refresh, upload, collapse and dismiss buttons. Dev uses `ViewThatFits` and `Columns`.
-- **Settings server connection.** A check, retry and restart of an owned server, and an `AppPreferences` store with a hardened notifier.
-- **Smaller.** The Workflows source filter and the Agents member search (dev dropped both), a "Reconnect this profile" hint when quota returns 401, a "Project Chat" button that opens the Project's own conversation in the dock.
-
-Not worth porting: the approval and Decisions screens, `AppIcon`, the 3D knowledge graph and the snapshot's brand tokens, all redone or removed in dev.
+- **Commit `b983841f` holds unported macOS work: chat run lifecycle, narrow layouts and accessibility labels, Settings server connection, small UI hints.**
 
 ## Web workspace
 
-- **Tool activity history coverage.** Metrics uses Recharts with shared shadcn Chart tooltips for time series, breakdowns and execution scatter, while its heatmap keeps an accessible grid and themed popup. Metrics charts now aggregate every persisted tool invocation by current execution outcome and local start hour, with tool/range filters. Legacy tool logs lack the same outcome detail and are excluded; cells outside the recorded time window remain unavailable rather than fabricated zeros. The optimization scatter uses persisted per-tool execution timing (nearest-rank p95 and measured total duration), with missing timing excluded rather than plotted at zero. Its error-prone, slow and rarely-used filters also select the tool population for the Estimate-labelled quality time series; rates use assessed calls and unassessed buckets remain gaps. Legacy records without invocation or duration measurements cannot supply these plots.
-
-- **Web supports Main, Tasks, Workflows, Projects, Agents (members and Team Activity as two header views of one page) and Settings.** The broader native mock also contains Automations, Brain, Learning, Experiments, Machine and Channels; those screens and the full native Settings sections have not been ported. Chat places compact live spending in its fixed header and Identity editors in Settings → General. Its four runtime stacks show context, active background tasks/sessions, MCP connectors and host activity. Context selects the latest successful primary model call in the message-linked trace instead of matching its input to the turn aggregate. It shows provider-reported input separately from estimated allocations, labels unscaled context and tool sizes with ≈, and preserves unknown provenance or missing-detail states. New traces record every tool definition sent to the call; the Context card displays only their aggregate token allocation. The runtime does not expose a compaction reserve or separate MCP/system tool token totals. Host sampling is demand-driven and browser polling stops when the stack is closed or the tab is hidden. Messages with persisted trace links expose the three-column trace browser with paginated recent-trace filters, totals, collapsible span timeline, failure ancestry and per-span model/attribution/input/output details; active traces refresh while the viewer is open. On desktop the compact runtime stacks open by default as a 304px sibling column in the chat canvas; toggling them returns the space to the conversation while header controls stay anchored. The toggle belongs only to /chat. Chat uses a responsive reading column; the runtime inspector switches to a closed Sheet below 1024px. The Workflow inspector is anchored to the canvas’s bottom-left corner, with collapse controls above accessible tabs, one node status plus attempt/time-limit metadata, and a single shared scrolling body. The canvas fills the space below the breadcrumb without a duplicate page heading. Graphs fit and center in the unobscured canvas, resetting stale pan/zoom when that area changes; inspector collapse/expand animates panel height and graph placement, with reduced-motion support. The outer workspace shell has square corners on every viewport. The inner workspace panel keeps only a left divider while navigation is expanded and removes it when collapsed. Mobile uses an independent Sheet. Stack expansion survives closing and reopening without clearing the draft. Web and desktop share the server model catalog and persisted Main chat profile/model preference; web model selection saves immediately through production and development gateways, including localhost and 127.0.0.1. The estimated context progress bar falls back to the configured runtime token cap for models missing from the catalog. Context metrics honor the configured runtime token cap and model window; changing the cap reloads the engine. Sending a message explicitly resumes bottom following. Chat follows the bottom only while the reader is there; incoming exchanges preserve a scrolled-up position, and Thinking is replaced when the reply arrives. Its composer matches native spacing and control proportions; the add button and `/` picker select run-scoped skills, while file attachments and dictation remain pending browser integrations. Workflow deletion is available to Main through the version-checked `workflow` delete action and from the detail toolbar for idle drafts and settled terminal runs; a confirmation dialog removes it from lists and Project links while preserving audit, cost, files and chat. Active or unresolved work must be settled first. Workflow lifecycle receipts now use readable outcomes with bounded verifier summaries and unmet criteria; web presents historical technical receipts with short link labels. Workflow Criteria now reads the final verifier report per criterion, shows its summary and exact source quotes, opens the source node, and explains missing or unreadable results without exposing raw payloads. Tasks uses a four-column board on desktop and vertically stacked lanes below 640px, with combined search, project and status filters; cards retain lifecycle controls and detail links, and Done includes completed and cancelled tasks. It does not offer drag-and-drop state transitions. All workspace pages now share the mock’s borderless 36px header, 13px breadcrumbs and 28px icon controls. Desktop and mobile navigation now share the mock’s row, group, hover and footer geometry; long Project names truncate within the scrolling list while the footer stays fixed. The web shell includes search, sidebar collapse, a keyboard skip link, persistent navigation during route loading, and a live autonomy switch. Agents uses shadcn Cards with visible headings and metadata; Settings separates General, Metrics, Providers and Coding Agents through the sidebar, with the mock’s centered 680px column, flat rows, Server → Identity → Appearance order, and compact controls. The Settings sidebar uses Back to workspace and omits the redundant Settings footer. Web Metrics separates summary KPIs and token/latency/model/run charts in Overview from tool activity, heatmaps and the paired execution-efficiency scatter and estimated quality time series in Tools, prompt-cache analysis in Cache, and account-wide subscription limits beside the corresponding OAuth account in Providers. Breakdown, Compare, Bottlenecks and all-history Epochs retain their analysis views using the existing runtime APIs, aligned local range boundaries, shared trace links and explicit missing-measurement states. Metrics tabs use the mock’s flat sections: 240px overview plots, a 330px breakdown beside totals, compact cohort controls, vertical bottleneck rankings and inline epoch selectors/history. Chart axes use rounded limits, smooth latency curves and retained gaps for missing cache reports; subscription usage stays compact within each provider row. The Metrics toolbar uses the mock’s compact 28px rounded tabs, neutral selected fill and no divider or underline. Only the Metrics body scrolls; tab and range live in the URL. Detailed analytics still depend on span retention while aggregate comparisons can use daily rollups. Web Coding Agents lists the runtime-detected CLIs, versions, executable paths and local sign-in state with manual refresh, separate unavailable/error states and retained rows on refresh failure. Local credential presence is not live connection verification. Web Providers groups OpenRouter under API keys and local models, with a clickable recent free-model count beside the profile name, a separate free-model dialog, API-key setup and sign-in in its overflow menu, gateway-owned sign-in callbacks, catalog sync, recent free-model discovery and persisted chat model selection. Catalog metadata and connection readiness remain separate. Provider model browsing uses a compact dialog with a fixed search header and close controls; only its model list scrolls, including on short mobile viewports. Browsing is separate from a bounded real inference connection test using each saved profile’s chosen chat model and credentials; catalog presence is not a readiness claim. Provider rows show a brand logo, the name, and its catalog's model count with a status dot beneath it; group headings supply the connection type. Each row keeps only Test inline and moves View models, Edit…, Sync catalog and Remove… into a More actions menu. Provider statuses retain the last explicit test result and timestamp in local browser storage across reloads, reset after profile edits and do not automatically probe providers. Stored records contain only status, timestamp and a configuration fingerprint; credentials and URLs are excluded. Successful checks use only the status; a failed test shows its reason on one line until reload, then a generic one. A request that never reaches the server keeps the previous status and says RushDino could not be reached. Web-specific runtime fields retain explicit saving. Shared controls use the web semantic brand palette; the native app and embedded panel use native overrides. Background work exposes status filters, request/result details, timestamps and parent/child relationships from runtime snapshots. Keep unsupported screens out of navigation until their workflows and API integrations are implemented and verified.
+- **Legacy tool logs lack outcome detail and are excluded from tool activity charts.**
+- **Web has not ported the native Automations, Brain, Learning, Experiments, Machine and Channels screens.**
 
 ## Typed Workflows
 
-- **Web Workflow revision does not author graph topology or contracts.** It preserves the complete existing graph while exposing objective, criteria and agent instructions. Template forms now support schema-defined nested objects and arrays, including optional groups, defaults and item limits; ambiguous multi-type schemas and arbitrary new object keys still need dedicated form controls.
-
-- **JSON contracts use a bounded subset of JSON Schema.** Unsupported keywords are rejected at admission; references and combinators require a deliberate validator extension and compatibility tests.
-- **Retired graph capabilities have no script replacement yet (ADR 0036).** Graph schema versions 2 and 3 are refused, so Workflows lost model-only nodes, shared-teammate (`agentId`) sessions, the `library.read`/`library.search` functions, graph templates and per-node model profiles. Add `rd.call` commands for Library reads/search and a bounded teammate or model call when a script needs them.
-- **Retired graph executors are still compiled (ADR 0036).** The version 2/3 executors, template store and legacy Task router are unreachable from admission but not yet deleted; list/get still fail a whole page on one unreadable stored graph. Remove them and filter list queries to schemaVersion 4.
-- **Spec criteria are not verified for script Workflows (ADR 0036).** Admission checks that a version 4 graph covers its bound Spec criteria, but `__verify` receives only `graph.validator.criteria`; `workflow_specs::verifier_criteria` and Spec drift recording ran only for version 2/3. Pass the bound Spec criteria to the whole-workflow validator.
-- **A script Workflow is admitted for a Project with no workspace path.** The only workspace check at admission applied to `agent_session` nodes; scripts fail later at dispatch. Refuse it at create.
-- **A script outside a Task has no `rd.context.workflow`.** `workflow_script_context` only binds Task batches, so a standalone script Workflow sees `projectId` but no `workspaceId`, and the skill names no other way to find it. The eval missing-file fixture passes the Project folder id as an argument. Give every Workflow script its workspace in context, or document `project.get` folders.
-- **Graph recovery is not isolated per Workflow.** `graph_recover` aborts the pass on one unreadable revision with a running attempt, while `graph_ready_filtered` fails just that Workflow with `graph_unreadable`.
-- **The software-factory example templates are version 3.** `docs/workflows/software-factory/*.template.json` stay readable through `template_get` but cannot run; replace them with fixed script processes.
-
-- **`fixtures_reach_their_states_and_settle` (eval) fails now and then** with `409 version_conflict` on a phase batch command: under the full workspace run it sent a command with a version the dispatcher had already moved; it passed three reruns alone. Read the version right before each command, or retry once on `version_conflict`.
-- **Required node inputs are not checked at create.** A graph whose node requires an input that no argument or edge mapping supplies is admitted and fails at run time with `schema_required_missing` (eval `cleanup_workflow_asks_first`). Check at admission that every `required` input property is fed by `arguments` or an edge `toPointer`.
-- **The tier ceiling knows the caller only roughly.** A teammate's, inbox or background tier is capped at the chat model, not the model the delegating turn ran; a Workflow node is capped at the model its Workflow was made with. A caller no tier row lists (`gpt-4.1`, Ollama, OpenRouter) caps nothing, and a Main chat in auto mode is not capped at all. The `TIER_GUIDE` cost ratios come from one eval's spend, not a price list.
-- **Schema 3 node issues the eval found, left to the v2/v3 removal (PR #334).** A failed `__verify` is recorded as `node_failed`, so the `verification_failed` branch and its `maxAttempts` never apply; a node can name a teammate without `write` or `bash` for file work (stego in `triages_bug_reports`); and the shell danger gate in a workflow session can wait on a question nobody sees (`reviews_a_patch`). Close any that survive the removal.
+- **Web Workflow revision does not author graph topology or contracts.**
+- **JSON contracts use a bounded subset of JSON Schema.**
+- **Retired graph capabilities have no script replacement yet (ADR 0036).**
+- **Retired graph executors are still compiled (ADR 0036).**
+- **Spec criteria are not verified for script Workflows (ADR 0036).**
+- **A script Workflow is admitted for a Project with no workspace path.**
+- **A script outside a Task has no `rd.context.workflow`.**
+- **Graph recovery is not isolated per Workflow.**
+- **`fixtures_reach_their_states_and_settle` (eval) fails now and then.**
+- **Required node inputs are not checked at create.**
+- **The tier ceiling knows the caller only roughly.**
+- **Schema 3 node issues the eval found, left to the v2/v3 removal (PR #334).**
 
 ## Project document visibility
 
-**Project documentation instructions still disagree.** The legacy Library research skill and Project tasks prescribe managed Library paths, while `setup-project-docs` prescribes in-place repository documentation. A live Project Main trace asked for Library-write permission without attempting a write, after reading the generic workspace-only `write` description. The Project Library guard already permits writes to that Project's managed folder, excluding approved Specs and uploads; tool descriptions now expose that exception. Question answers only supply data and cannot grant permissions. Align the remaining task and skill instructions with the intended in-place workflow.
-
-The bundled `setup-project-docs` skill now guides explicit in-place documentation setup, existing instruction routing and lazy Glossary/ADR conventions. Linked Markdown discovery and browsing now track registered Project roots; root Project `AGENTS.md` now loads automatically into frozen Project context for coordinators, delegates and newly admitted Workflow agent nodes. Generic context no longer calls every agent PM or prescribes managed folders for repository documentation. Automatic runtime delivery of nested `AGENTS.md` for the exact file/task scope remains pending; agents currently read those on demand. Older document skills still prescribe managed paths; align those remaining instructions with in-place setup.
-
-The web Project now follows Overview, Workflows, Library and Activity, with the native header (Link Workflow and Talk to Dino actions) and compact two-column Overview (work on the left, folders on the right). Overview
-exposes live Specs and links to Library, where operators read draft/current
-revisions and decide submitted revisions through the existing Spec lifecycle. Revision state appears once rather than repeating Draft in the summary, history tab and metadata.
-Library uses a shared Documents toolbar (All, Project files, Specs, Needs review, Uploads), one name/title search and a persistent collapsible folder tree showing actual registered roots and managed specs/, uploads/, and retired/ groups where needed. File leaves show names, titles and states; selecting a Spec or upload opens an inline reader beside the tree. Search reveals matching branches; on mobile the tree stacks above the reader. Approval, revision history, retry and stale-data states remain available in place.
-Uploaded documents open their bounded extracted text through the authenticated
-Project upload reader. Draft editing/submission stays agent-owned; rich-file
-extraction/upload stays native. Linked Markdown documents now appear in their real folder tree and can be read in place through scoped endpoints. Generic non-Markdown Library browsing and Knowledge views remain unported; Parts and document ordering remain proposed in ADR 0011.
+- **Project documentation instructions still disagree.**
 
 ## Team visibility
 
-Project completions now wake a durable Main synthesis turn in the originating
-chat lane. Raw coordinator reports remain in their Project sessions and traces;
-the chat receives Main's answer. This does not change ordinary async inbox
-routing below.
-
-- **Ordinary async inbox replies do not wake Main.** They remain durable inbox rows until Main checks its inbox. Main synthesizes results it has read; there is no automatic follow-up synthesis run for ordinary inbox replies. A follow-up must bind the originating request and serialize with Main, with durable delivery deduplication and restart recovery.
-
-- **Team Activity covers inbox exchanges.** Internal `project_main` coordinator jobs are excluded by provenance before pagination and detail lookup; they remain durable for execution and recovery. Teammate handoffs are still visible. Isolated Workflow agent sessions cannot send team messages; their execution is visible in traces and Background work rather than the communication feed. The web view maps the current team with looping Lottie avatars (including Dino), role tags and directed inbox connections; only processing exchanges animate. Nodes filter the inbox and exchange chips open the latest message in a directed pair. Runs of three or more messages between one pair, each within 60 seconds, fold into an expandable burst row; the inbox prompt tells agents their answer already returns to the sender, and `agent_inbox` holds a fifth new message two agents trade alone within ten minutes (stored as failed with the reason). The hold is per pair, so a three-agent acknowledgement cycle is not caught. A unified view linking inbox handoffs to runs, Project sessions and Workflow attempts is still missing.
+- **Ordinary async inbox replies do not wake Main.**
+- **Team Activity shows inbox exchanges only; isolated Workflow sessions appear in traces, not the feed.**
 
 ## Task processing
 
-Tasks now own requests and criteria separately from reusable Workflow guidance
-and the execution graphs generated for individual phases. Web provides the Task
-board, phase history and process catalog; Main uses the same service through the
-`task` tool. Legacy graph runs remain in Execution history. Automation entry
-points for this model are deferred; existing cron graph execution is unchanged. Schema 4
-runs PM-managed fixed/adaptive script processes with node and whole-workflow
-validators. Adaptive continuation batches stay within the phase; immutable
-catalog approvals and attempt/stage command bindings preserve recovery evidence.
-The confined Supervisor must be qualified and enabled. Local coding-session
-adapters currently support Claude Code and Pi; other CLIs require an adapter.
-
-- **Workflow cost omits local coding-agent sessions.** Claude Code and Pi sessions launched by Script nodes bill their own accounts and write no priced trace spans, so a Workflow's `spentUsd` does not see them. Record their reported cost on a span under the Workflow.
-- **Workflow `spentUsd` covers retained spans only (ADR 0033).** It sums `trace_spans.cost_micro_usd` by `workflow_id`, and trace retention deletes unpinned spans, so older Workflows report less than they cost. Pin a Workflow's priced spans or roll the cost up before pruning if the figure must stay exact.
-- **Tasks report no cost (ADR 0033).** `spentUsd` came from the removed spend ledger. Planner calls now write `task_planning` spans carrying the Task id (root `attributes.taskId`) and Project, but nothing sums them with the Task's phase and batch Workflows into a Task total.
-- **A Task waits as long as its script nodes may run.** A running batch attempt now sends the Task to needs_attention once it outlives twice its node's `timeoutSeconds` plus 120 s, but planners may set up to 86 400 s and `coding_agent.run` defaults to 1800 s, so a legitimate node can still hold a Task in `running` for an hour or more (longer than the main-agent eval's 600 s wait). Only running attempts are watched: a batch Workflow left `queued` or `executing` with no running attempt (for example, a dispatcher that never grants a slot) still holds the Task. Bound node timeouts by a Task-level budget if Tasks need a shorter ceiling. A phase now stops after 3 consecutive batches that fail in their nodes (`node_failed`), quoting the last batch's node errors; batches the final validator rejects (`verification_failed`) are normal adaptive progress and still replan up to the 32-batch limit.
-- **Script batches have no model-backed edit node.** The script planner now hears which coding agents can start (`codingAgents`: an adapter exists, and the agent is installed and signed in) and is told to do plain file edits with `files.read`/`files.write`, but a v4 graph has only `script` nodes: an edit that needs judgement either goes through `coding_agent.run` or is computed in JavaScript. In the main-agent eval Claude Code counted as signed in yet returned no structured report. An `agent_session` capability for v4 nodes, or routing an unpinned Task to the model-planned path when no coding agent can start, would close this.
-- **Planner-written scripts are checked only for what fails for certain.** Before a planned batch runs, `script_lint` rejects syntax errors, names the QuickJS worker does not bind (such as `inputs` or `console`) and literal `rd.call` arguments outside a command's closed input schema; the planner gets one repair turn and a plan still failing the check needs attention. It cannot see arguments built at runtime (a `files.read` path that is an object held in a variable), a process that exits non-zero, or an `execution.wait` loop that never passes back its cursor, all seen in the astra multi-phase eval (2026-10-19). Graphs that scripts return as `continuation` skip the check, since no repair turn exists for them.
-- **`max_planning_attempts` is not enforced.** No claim ever counted as a planning attempt, before or after ADR 0033. Count planner calls against it or drop the field.
-- **Long runtime homes can exceed macOS's Unix socket path limit.** A script browser smoke under the default long temporary directory failed before launch with `sandbox_unavailable`; its disposable home now uses `/private/tmp`. Backend qualification should detect this path limit before accepting work or use a shorter private control-socket location.
-- **A Task planner test can fail under heavy load.** `task_processes::failed_phases_plan_repairs_without_replaying_attempts_or_accepting_failed_proof` once panicked at `expect("workflow node JSON")` (`task_processes.rs:421`) during a workspace run alongside a real-model eval; it passed three times alone. Its mock LLM receives a request it does not recognise; find which caller sends it and route it.
-- **Two workflow tests can fail in a full workspace run.** `provider_errors::workflow_node_provider_errors_fail_or_stay_unknown_by_kind` (`trace_autonomous.rs:167`) and `script_workflows::cancelling_adaptive_second_batch_waits_for_script_and_child_settlement` (`script_workflows.rs:702`) failed once together on 2026-10-18 and passed three times each alone. Both wait on timing; give their polls a deadline tied to the observed state instead of a fixed wait.
-- **CLI version probes can time out under concurrent browser load.** `coding_agents::coding_agents_reports_install_and_sign_in_state` returned a null version once during a full workspace run with simultaneous Chrome smoke runs. Keep the three-second production probe bound; isolate browser load when verifying the exact fixture version.
-- **The Task planner has no structured output.** Planning now gets one repair turn with parse or graph diagnostics, persisted in `task_planner_calls.reason`, but providers have no JSON-schema response mode: in a real gpt-5.4-mini rerun (6 Tasks, 2026-10-16) one repaired reply was still unbalanced JSON. Completion decisions get no repair turn: 2 of 6 Tasks stopped because the planner paraphrased or invented evidence quotes ("returned no changes" for an output saying "returned clean"). Add provider JSON-schema output, and a bounded completion repair turn that names the quotes not found. Auto-paused agents are now hidden from the planner; when every agent is paused it receives an empty catalog instead of a clear attention reason.
-- **Task completion can rest on self-reports, and unrecoverable violations loop.** Completion checks only that each quote exists in a cited output, not that it supports the criterion: across 4 real completions the "No Project files are modified" evidence was a self-report ("no files were modified", "did not call any write/edit tool") or, once, an unrelated summary line. One real Task completed with "no Project files were modified" backed only by a node restating the constraint ("without modifying any files") while the Project held an untracked file from an earlier run. Conversely, once a phase really wrote a file, later Verification phases correctly failed on `git status` and the planner repeated them to the phase limit ($0.15). Require command evidence for side-effect criteria and let the planner stop for attention when a criterion cannot be restored.
-- **Read-only Tasks can still write files.** An Implementation phase with write-capable agents created `handoff_summary.json` in the Project although the request said not to modify files. Prefer read-only agents or tool sets when criteria forbid changes.
-- **One schema slip fails an agent-session node.** Planners set `maxAttempts: 1`, so a node returning an undeclared key (`gaps`) fails the phase; the error reads `schema_property_unsupported` at `graph.nodes.output`, which points at the graph rather than the node output. Give nodes a repair turn with the schema diagnostics and name the offending output key.
-- **Verification phases cannot see earlier phase deliverables.** In the final real rerun (3 Tasks, 2 completed, $0.08–0.17 each) most failed verifications were honest `passed:false`: a Verification phase asked to count the summary bullets had only the request and its own node output, because prior phase outputs reach a new phase only if the planner copies them into graph input. Pass settled prior-phase outputs to verification nodes, or let the planner reference them by phase and node.
-- **A throwing final script validator still replans.** A failed script's outcome and node error now carry its thrown error and failed child calls (bounded, redacted), and planning requests see them in `executionOutcomes`. But a 2026-10-17 run's PM-authored final validator exited with code 3 in every batch and the PM replanned ten batches: validator failures do not count towards the 3-failed-batch stop. Count batches whose final validator threw (rather than returned `passed:false`) as failed.
-- **Script Tasks cannot hand work to teammates.** A request such as "let Triceratops verify the file" can only be run with `files.*`, `exec.process` or `coding_agent.run` (Claude Code, OpenCode or Pi); teammates run only in `agent_session` Workflow nodes. Offer an agent-session command to scripts or route teammate requests to the typed Workflow path.
-- **Resume after a planner failure leaves the old phase behind.** Resume opens a new phase and leaves the previous one in `needs_attention` permanently, so phase history shows abandoned phases.
-
-
-- **Factory runs still require bounded handoffs.** Uncertain attempts from long coding sessions need trace inspection and explicit reconciliation before continuation. This run also exposed nested macOS sandbox restrictions for full CLI/browser checks. The operator verified the same candidate externally rather than relaxing containment. Split future delivery templates into smaller implementation/check stages with durable evidence handoffs.
-
-- **The PM planner writes its plan as free JSON.** A malformed reply now gets one repair turn with the decode error before the Task needs attention, but the plan is still a whole graph with script sources in one text reply. Ask for it through structured output or a schema-bound tool call, and treat a cut-off stream (`response.incomplete`) as an error rather than a short reply.
-
-## Studios (ADR 0035)
-
-- **Agents read every Studio's pending revisions.** The `studio` tool's `get` and `read` take any Studio id, so an agent can read another agent's revision awaiting approval. Studios are workspace-wide and agents can already publish to any of them, so this leaks nothing the agent could not write; scope reads to the Studio session once slice 3 binds sessions to Studios.
-- **Frame keys change when the server restarts.** `frame_key` uses a per-process secret, so an open Studio page 404s until its detail refetches (within four seconds). Persist the secret if reloads become visible.
-- **Browser coverage of the frame lives in the bridge smoke.** `web/scripts/smoke-studios.mjs` (slice 3) drives a real iframe; slice 1 and 2 have unit, gateway and integration tests only.
-- **Older ready revisions fall out of the Studio page.** Detail returns the latest 50 revisions plus those awaiting approval and the active one; an older ready revision is still reachable through the `studio` tool's `rollback` but has no "Use this revision" button. Page older revisions if Studios grow that long.
-- **Nothing tests that Studio files are removed outside the write lock.** `remove_trash` runs after each commit in `crates/agent/src/studios`; moving it back inside the transaction passes every test. Add a timing check if deletes of large Studios start blocking writers.
-- **Studio action polls without `host` share one legacy host.** Pages loaded before host ids existed keep working across a server upgrade by sharing `legacy-page`, which is never remembered as closed, so a poll in flight when such a page closes can still reopen it. Make `host` required once no such page can still be open.
-- **Small cleanups.** `status` is a `String` rather than an enum, `content_type` is duplicated between the store and the route, test helpers duplicate `manifest()`, and the Studio integration test imports fixtures from `web_host`.
+- **Workflow cost omits local coding-agent sessions.**
+- **Workflow `spentUsd` covers retained spans only (ADR 0033).**
+- **Tasks report no cost (ADR 0033).**
+- **A Task waits as long as its script nodes may run.**
+- **Script batches have no model-backed edit node.**
+- **Planner-written scripts are checked only for what fails for certain.**
+- **`max_planning_attempts` is not enforced.**
+- **Long runtime homes can exceed macOS's Unix socket path limit.**
+- **A Task planner test can fail under heavy load.**
+- **Two workflow tests can fail in a full workspace run.**
+- **CLI version probes can time out under concurrent browser load.**
+- **The Task planner has no structured output.**
+- **Task completion can rest on self-reports, and unrecoverable violations loop.**
+- **Read-only Tasks can still write files.**
+- **One schema slip fails an agent-session node.**
+- **Verification phases cannot see earlier phase deliverables.**
+- **A throwing final script validator still replans.**
+- **Script Tasks cannot hand work to teammates.**
+- **Resume after a planner failure leaves the old phase behind.**
+- **Factory runs still require bounded handoffs.**
+- **The PM planner writes its plan as free JSON.**
 
 ## Server API
 
-- **Unknown run ids answer 500.** `GET /api/runs/:id` for an id that does not exist returns 500 instead of 404, so `rushdino runs get` reports an internal error. Map the store's missing-row error to `AppError::NotFound`.
-- **Reading a project needs a provider.** `GET /api/projects/:id` resolves the project's PM through the engine and answers 502 when no provider profile exists, though the project itself is in the database. Read the PM state without building the engine.
+- **Unknown run ids answer 500.**
+- **Reading a project needs a provider.**
 
 ## Schema
 
-- **`trial_applies` has a writer and no reader.** Trial workspace application records a report there, but no production reader was found. Establish what the persisted report is for, then read it or drop the table.
+- **`trial_applies` has a writer and no reader.**
+
+## Docs ahead of code
+
+Decisions in `docs/adr/` that the code does not yet follow.
+
+- **`manual` still routes an API request that names a profile but no model.** The run is forced to `auto`, so Jev routes it with a TypeSafe key set (models.md says manual means no routing). The web always sends a model.
+- **Studio export/import and tool-scope widening are not built** (surfaces.md, ADR 0035).
+- **Spans are not pinned to open Issues, and no LLM labels quality failures** (runtime-and-safety.md, ADR 0003).
+- **Document versions: ADR 0022 says managed Git, ADR 0011 (proposed) and ADR 0035 say DB-backed.** Decide before building Library merges and splits.
+- **The web app does not follow DESIGN.md type and token names.** It uses the system font at 13px instead of Inter/JetBrains Mono at 15px, and shadcn token names instead of the semantic tokens; `Theme.swift` says `raised`/`sunken` and `pink` where DESIGN.md says `surfaceRaised`/`surfaceSunken` and `rose` (DESIGN.md itself names both pink and rose).
+- **`rushdino configure --help` omits `vercel`** although the provider parser accepts it.

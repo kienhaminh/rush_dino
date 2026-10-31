@@ -11,7 +11,7 @@ RushDino is a local AI workspace. A persistent agent team with one outward ident
 - **Web app** (`web/`): the primary development interface, served by the local Rust backend.
 - **macOS app** (`macos/`): the optional native SwiftUI client. It launches its own local Rust server and manages Telegram connections.
 - **Local server** (`rushdino-server`): serves the API and chat WebSocket. The app starts it on a free loopback port with a secret made for that launch; `rushdino start` runs it headless on port `28847`.
-- **Telegram**: an optional chat with your main assistant, in a private chat or in allowed groups. Connect it in the app's Channels settings.
+- **Telegram**: an optional chat with your main assistant, in a private chat or in allowed groups. Connect it under Channels in the macOS app.
 - **CLI** (`rushdino`): bootstrap, service control and recovery, with Workflow, agent and cron commands for when the app is unavailable.
 
 Runtime data lives in `~/.rushdino` (`config.toml`, `credentials.toml` and the SQLite database). Set `RUSHDINO_HOME` to use another directory.
@@ -63,7 +63,7 @@ rushdino configure --typesafe-key <key> --model-selection auto   # optional: Jev
 rushdino start              # add --foreground to stay attached
 ```
 
-`rushdino configure` with no arguments asks for a provider and the model selection on a terminal; `--provider ollama --model <name>` needs no key. Runs that name no model use the model picked in Main chat; `auto` lets Jev pick instead and needs a TypeSafe key ([ADR 0032](docs/adr/0032-runs-default-to-the-main-chat-model.md)). `--web` serves the browser workspace on `127.0.0.1:28848` and publishes it to your tailnet as `https://<machine>.<tailnet>.ts.net/` through `tailscale serve`. It requires [Tailscale](https://tailscale.com/download) installed and connected (`tailscale up`), with MagicDNS and HTTPS certificates enabled for the tailnet; without Tailscale, init refuses to turn the web UI on. The workspace has no login of its own, so restrict who reaches the machine with Tailscale ACLs; Funnel requests are refused ([ADR 0031](docs/adr/0031-server-hosts-the-browser-workspace.md)). On Linux, `rushdino start` installs a systemd user service and enables lingering so it keeps running after you log out.
+`rushdino configure` with no arguments asks for a provider and the model selection on a terminal; `--provider ollama --model <name>` needs no key. Runs that name no model use the model picked in Main chat; `auto` lets Jev pick instead and needs a TypeSafe key ([ADR 0032](docs/adr/models.md)). `--web` serves the browser workspace on `127.0.0.1:28848` and publishes it to your tailnet as `https://<machine>.<tailnet>.ts.net/` through `tailscale serve`. It requires [Tailscale](https://tailscale.com/download) installed and connected (`tailscale up`), with MagicDNS and HTTPS certificates enabled for the tailnet; without Tailscale, init refuses to turn the web UI on. The workspace has no login of its own, so restrict who reaches the machine with Tailscale ACLs; Funnel requests are refused ([ADR 0031](docs/adr/surfaces.md)). On Linux, `rushdino start` installs a systemd user service and enables lingering so it keeps running after you log out.
 
 ## CLI
 
@@ -75,7 +75,7 @@ Follow [AGENTS.md](./AGENTS.md) and [CODING_STANDARDS.md](./CODING_STANDARDS.md)
 
 ## Docs
 
-Docs keep only what code cannot show: decisions, vision and vocabulary.
+Docs keep only what code cannot show: decisions, vision, vocabulary and procedures.
 
 - [Architecture](./ARCHITECTURE.md): boundaries, rules and an index of decisions
 - [Architecture decisions](./docs/adr/)

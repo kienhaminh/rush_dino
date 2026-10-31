@@ -3,7 +3,7 @@
 RushDino is a local AI workspace: Main (Dino) presents one outward identity while
 shared teammates selected by role carry out the user's work on the user's own
 machine. [GLOSSARY.md](GLOSSARY.md) defines the vocabulary; the
-[ADRs](docs/adr/) record why things are the way they are. The code is the
+[decisions](docs/adr/) record why things are the way they are. The code is the
 implementation reference, so this file keeps only the shape and the rules.
 
 ## Boundaries
@@ -19,6 +19,8 @@ replace those sources of truth.
 | Server | HTTP/WebSocket adapters, provider resolution, Workflow dispatch, Telegram gateway, runnable environments |
 | Agent runtime | Turns, conversation completion, queues, cron, Epochs, kill switch, tools, Library, Specs, Trials, Dreaming |
 | Providers | LLM transports, model catalog/tiers and subscription quotas |
+| Auth | Provider subscription sign-in (OAuth) and token refresh |
+| Knowledge graph | Facts extracted from sources, with their evidence |
 | Security | Authentication, policy, path confinement and task grants |
 | Supervisor | Confined process execution, journaling and recovery |
 | Common | Shared contracts, configuration, migrations, Jev and bundled assets |
@@ -38,29 +40,20 @@ web app / macOS app / Telegram / rushdino CLI
        SQLite + RUSHDINO_HOME files
 ```
 
-## Key decisions
+## Decisions
 
-| Area | Decision | ADR |
-| --- | --- | --- |
-| Team | Main selects shared teammates by role per request; no permanent Project PM | [0026](docs/adr/0026-main-selects-teammates-by-role.md) |
-| Conversations | One writable Main conversation; UI actions run in background sessions | [0010](docs/adr/0010-persistent-project-pm-and-single-main-chat.md), [0013](docs/adr/0013-ui-actions-run-in-background-sessions.md) |
-| Tasks | Tasks own request, criteria and phase history; each phase runs one Workflow | [0028](docs/adr/0028-task-process-phases.md) |
-| Workflows | Script nodes with mandatory validators; fixed or adaptive graphs | [0029](docs/adr/0029-script-workflow-runtime.md), [0036](docs/adr/0036-retire-graph-schema-v2-v3.md) |
-| Environments | A Task phase can run its candidate in an isolated worktree with services | [0039](docs/adr/0039-runnable-environments-per-task-phase.md) |
-| Commands | CLI, HTTP and agent `command` share one documented catalog | [0006](docs/adr/0006-headless-runtime-and-agent-command-interface.md) |
-| Prompts | Cache-stable prompts refreshed only at Epoch boundaries | [0005](docs/adr/0005-cache-stable-prompts-and-epoch-updates.md), [0023](docs/adr/0023-project-context-snapshots-replace-document-pins.md) |
-| Specs and Library | Living Specs with DB-owned approval; per-Project FTS5 search | [0008](docs/adr/0008-living-specs-with-approved-revisions.md), [0009](docs/adr/0009-project-library-search-with-fts5.md) |
-| Memory | Dreaming is the single writer of derived Memory and Guidance | [0022](docs/adr/0022-memory-retains-evidence-in-one-graph.md), [0035](docs/adr/0035-dreaming-is-the-single-memory-writer.md) |
-| Self-improvement | Risk-tiered changes; side-by-side Trials before promotion | [0004](docs/adr/0004-risk-tiered-self-improvement.md), [0007](docs/adr/0007-operator-side-by-side-trials.md) |
-| Asking | Agents decide when to ask; Jev rates shell commands | [0016](docs/adr/0016-agents-decide-when-to-ask.md), [0017](docs/adr/0017-jev-rates-shell-commands.md) |
-| Confinement | Shell and coding agents run in a Seatbelt fence | [0018](docs/adr/0018-shell-commands-run-in-a-seatbelt-fence.md), [0037](docs/adr/0037-opencode-runs-as-a-coding-agent-over-acp.md) |
-| Models | Runs default to the Main chat model; Jev may pick per message | [0019](docs/adr/0019-jev-picks-the-model-per-message.md), [0021](docs/adr/0021-background-runs-derive-their-model.md), [0032](docs/adr/0032-runs-default-to-the-main-chat-model.md) |
-| Spend | Cost is metered and traced, never capped | [0033](docs/adr/0033-remove-resource-budgets.md) |
-| Tracing | Local span store | [0003](docs/adr/0003-local-span-store-for-tracing.md) |
-| Skills | Run-scoped skill snapshots and live discovery | [0027](docs/adr/0027-run-scoped-skills-and-live-discovery.md) |
-| UI in replies | Inline components compiled from replies; shared OpenUI panels for live entities | [0038](docs/adr/0038-inline-intelligent-ui.md), [0034](docs/adr/0034-shared-openui-panels.md) |
-| Headless web | The server hosts the browser workspace on loopback or the tailnet | [0031](docs/adr/0031-server-hosts-the-browser-workspace.md) |
-| Studios | Sandboxed apps that agents build and operators permit | [0035](docs/adr/0035-studios-are-sandboxed-agent-built-apps.md) |
+The current decisions live in [docs/adr/](docs/adr/), one file per area. Each section
+keeps its original ADR number, so code that cites "ADR 00xx" still resolves.
+
+| File | Covers |
+| --- | --- |
+| [team.md](docs/adr/team.md) | Main and shared teammates, the Main conversation, background sessions, when agents ask |
+| [workflows.md](docs/adr/workflows.md) | Tasks and phases, fixed and adaptive script Workflows, runnable environments |
+| [runtime-and-safety.md](docs/adr/runtime-and-safety.md) | Command interface, tracing, shell risk rating, the Seatbelt fence, coding agents, no budgets |
+| [context-and-knowledge.md](docs/adr/context-and-knowledge.md) | Epoch prompts, Project context, Specs, Library search, skills |
+| [memory-and-improvement.md](docs/adr/memory-and-improvement.md) | Memory, Dreaming and Guidance, risk tiers, Trials |
+| [models.md](docs/adr/models.md) | Which model and effort each run uses |
+| [surfaces.md](docs/adr/surfaces.md) | Headless web workspace, inline UI, OpenUI panels, Studios |
 
 ## Architectural rules
 

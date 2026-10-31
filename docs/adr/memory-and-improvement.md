@@ -1,0 +1,117 @@
+# Memory and self-improvement
+
+RushDino learns from what the user already says in conversation, not from ratings. Memory keeps every claim tied to its evidence and history in one graph and never deletes it automatically. One background Dreamer is the only writer of derived Memory and learned Guidance: it applies changes within one Project itself, with undo, as well as global Memory the user stated in Main, and asks approval for everything else that reaches everyone. Larger configuration changes are compared by the operator in side-by-side Trials on workspace copies, never by splitting live traffic or replaying past runs.
+
+## Improvements are risk-tiered and judged by user signal (ADR 0004, ADR 0035, Dreaming)
+
+- The system proposes improvements to skills, agent prompts, Memory, user preferences and Workflows, driven by Issues and metrics.
+- Low-risk changes, such as employee-agent skill or prompt tweaks, apply automatically with a changelog entry and one-click undo. High-risk changes wait for user approval: Main's prompt or the coordination role's prompt, Workflow structure, agent permissions or tools, and deleting important memory. For learned Guidance and Memory, ADR 0035, Dreaming narrows the low-risk tier to changes within one Project (see below).
+- A change is judged by comparing user feedback and the rate of wrong or unwanted results before and after, over several runs. Where explicit feedback is absent, Verifier results stand in, and silence counts as acceptance only for output the user actually saw. A worse result rolls back automatically. Guidance items use their own measurement in addition to before/after comparison, because one user's volume is too low for before/after comparison alone.
+- Personalisation comes from implicit signals in conversation (the user correcting, contradicting or restating a request, or giving an instruction), distilled by Dreaming. The user is never asked to rate replies.
+- 24/7 safety: auto-pause of a Workflow or agent after repeated failures, a global kill switch, and notifications only when the user is needed. There are no spend budgets (ADR 0033).
+
+Why: replaying past runs is costly and has side effects, since agents act on the real machine; a canary split fails because per-agent volume is too low and the user's judgement is the ground truth; approving everything conflicts with running 24/7 with minimal user involvement.
+
+## Memory retains evidence and history in one graph (ADR 0022)
+
+Status: partly built.
+
+- Memory is one knowledge graph connecting entities, context, time and evidence from past conversations, feedback and Documents to present work.
+- Short-term and long-term classify access activity only. Infrequently used Memory moves to long-term and stays searchable; the classification implies no greater authority or importance.
+- Nothing deletes Memory content, evidence or history automatically, including Dreaming. This supersedes ADR 0004's permission for automatic destructive memory cleanup.
+- Messages stay local and Document versions live in managed Git. When storage runs short, new writes pause; history is never deleted to make room.
+
+Why: traceability back to the original source is worth the cost of growing retained storage.
+
+## Dreaming is the single writer of derived Memory and Guidance (ADR 0035, Dreaming)
+
+Status: partly built; known gaps in the Memory (ADR 0035) section of docs/tech-debt.md.
+
+- Foreground work writes no derived records: agent tools cannot write, overwrite, summarize or merge derived Memory, and prompts do not ask agents to curate it. Agents do not curate memory during turns, because that causes drift and races with user edits. Writing Library Documents through skills remains allowed.
+- One background Dreamer owns every derived Memory record and Guidance item. It replaces Learning reviews and lessons, which are removed with nothing migrated.
+- Hand-authored files (SOUL.md, IDENTITY.md, USER.md, AGENTS.md, SKILL.md) stay owned by the user and Main. The Dreamer never edits them; AGENTS.md changes are approval-gated proposals.
+- Dreams run on one periodic schedule, overnight or while idle, never continuously. A scope with no new activity since its checkpoint is skipped; an interrupted dream resumes from its checkpoint without duplicate effects.
+- Dreamer calls are traced with purpose `dreaming` and stop on the kill switch. Dream cost follows the number of feedback turns, not message volume: a cheap selection pass picks them, only they are read with their context, each dream has a token cap, and what is left resumes from the checkpoint next time.
+
+Why: many writers rewriting memory in foreground turns caused drift, duplicated preferences across files and raced with user edits, and nothing consolidated or measured what was written. Operator-run Learning reviews depended on the user remembering to analyze, and their lessons were never measured and piled up.
+
+## Dreams learn from the day's log, by provenance (ADR 0035, Dreaming)
+
+- The message log and traces are already kept in full. Each dream reads what is new since its checkpoint and picks turns that carry feedback: the user correcting, contradicting or restating a request, or giving an instruction; rejected approvals; Verifier failures; failed tools.
+- From those turns, read in context, the dream extracts immutable Observations linked to their evidence. Learning costs the user nothing beyond the conversation.
+- Each Observation records its provenance by speaker: the user in any channel, a system signal, agent output, or third-party content. Main's answers inherit the provenance of the sources they cite.
+- Only user and system provenance may support Guidance, so instructions injected through tool output, documents or other people's messages never become Guidance.
+
+Why: asking the user to rate replies fails because users rarely have time; recording an Observation on every turn multiplies what every dream must read.
+
+## Pinned instructions take effect at once (ADR 0035, Dreaming)
+
+- An explicit user instruction or correction becomes a Pinned instruction immediately, scoped to its Project or global, within its own small budget.
+- It reaches the next delegation brief and the current Main conversation as a context message, outside the cache-stable system prefix of ADR 0005, and the Epoch at its next refresh.
+- A newer Pinned instruction on the same claim key supersedes the older. Only the user edits or removes one; the Dreamer may flag conflicts but never rephrases, merges or retires it.
+- Until Dreaming applies its first Guidance, prompts carry no learned guidance beyond Pinned instructions.
+
+Why: an explicit instruction should not wait for the next dream, and verbatim text keeps what the user actually said.
+
+## Dreams make bounded edits written from sources (ADR 0035, Dreaming)
+
+- The Dreamer proposes bounded operations on derived records (add, merge, split, rephrase, retire, flag a conflict, reclassify), never a whole-file rewrite and never a deletion.
+- New text is written from the original sources, not from earlier derived text. It keeps every qualifier and adds nothing the sources do not say.
+- Each claim has a key: subject, attribute and structured scope. A claim already recorded under its key gains evidence instead of new text; a refinement is a minimal edit; claims merge only when polarity, conditions and scope are equal.
+- Qualifiers are extracted once when a claim is added and checked deterministically on every later edit.
+
+Why: periodic whole-memory summarization was rejected because repeated summarization loses qualifiers, negations and evidence.
+
+## Guidance items are fixed-form, tested and measured (ADR 0035, Dreaming)
+
+- A Guidance item is one imperative instruction in the form "when ‹condition›, ‹action›", at most 200 characters, with a target (Main, the team, a skill, a tool, user preferences, a Project, or a shared Agent within one Project), evidence links and an Issue.
+- Guidance in a scope shares one prompt budget. The Dreamer keeps it within budget by merging and retiring, never by truncating.
+- Comprehension test: before applying a new or rephrased item, the Dreamer gives the runtime model the assembled Epoch prompt with the item, a held-out evidence episode the item was not written from, and a near-miss from a real trace of the same Issue where it must not apply, and checks the predicted behavior. An item that fails is rephrased at most twice, then dropped. Passing cases become a regression suite. A semantic check against the original sources still precedes application.
+- Each item records its opportunities (turns where its condition applied), compliance and harm, judged by Jev against a hand-labeled sample. Too few opportunities means "insufficient data" and the item stays.
+- An item is reverted on harm in at least two complied opportunities, counted only when it was the sole newly admitted item on that turn, or on a Verifier failure traced to its action. Persistently low compliance retires it.
+- At most one new item per Issue enters each Epoch.
+
+Why: unmeasured guidance accumulates; the comprehension test catches items the runtime model would misread or over-apply.
+
+## Content lives by subject, with a global dream and one dream per Project (ADR 0035, Dreaming)
+
+- Work facts (decisions, architecture, conventions, status, runbooks, research) live in the Project's Library and Specs. Facts about the user live in Project Memory until they hold across Projects, then in global Memory. How the team should behave in a Project lives in Guidance targeted at it.
+- Project Memory keeps references and evidence to documents, not copies of them, plus short trace-backed work claims no Document states yet.
+- The global dream reads Main's global conversation and is the only writer of global Memory and global Guidance; it never edits Project documents. Each Project's dream reads that Project's Main session and work and writes its Memory and Guidance.
+- A Project dream may raise Observations about the user, stripped of Project entities, to the global dream. They become global Memory only when the user states the claim in Main, or when the same subject and attribute, with equal polarity and conditions, appear under two Project scopes. A raised Observation never supports global Guidance. An Isolated Project raises nothing.
+- In the managed Library a Project dream itself only marks contradicted notes outdated (metadata, not file content) and repairs links. Merges, splits and moves are proposals that the user or Main applies through the outline and document versions of ADR 0011; until those exist, the Project dream only marks and repairs. Documents with any human edit, changed recently, or in the repository (its AGENTS.md, approved Specs, READMEs) only receive proposed edits.
+
+Why: keeping Project notes in global Memory was rejected because work facts belong with the Project, where people and other tools can read and version them, and copies drift from their documents.
+
+## Agents learn the user through Main (ADR 0035, Dreaming)
+
+- Team agents do not read global Memory directly.
+- Main's delegation brief carries the preferences and constraints relevant to the task.
+- An agent with a remaining question asks Main, which searches Memory and answers with its sources, asking the user only when Memory has no answer.
+- Questions and answers stay in the conversation log, so dreams turn recurring questions into Guidance and the same question stops being asked.
+
+Why: Main keeps access scope and interpretation consistent, and the routed questions become the Observations that let dreams answer them in advance.
+
+## Dreaming applies with undo and asks for approval for what reaches everyone (ADR 0035, Dreaming, ADR 0004)
+
+- The Dreamer applies changes itself, with a changelog entry and one-click undo, within one Project: Project Memory; Guidance for that Project or for a shared Agent, skill or tool there; tier changes; outdated marks; link repairs. It also applies global Memory the user stated in Main.
+- Everything else that reaches everyone waits for approval: Guidance for Main, the team, or a shared Agent, skill or tool across Projects; user preferences and global Memory the user did not state; AGENTS.md edits; and any Guidance containing a command, URL, or permission or credential verb. ADR 0004's high-risk list still applies.
+- An undo or rejection records a reason (wrong, unclear, not now) on the claim key and its Issue. They are not proposed again until two distinct root runs afterwards support them or the user states them.
+- A pending proposal blocks its Issue and expires as "not now".
+- Approvals are the only non-silent part of dreaming, batched into one notification per dream; the Learning page is the journal of changes, measured effects and pending approvals.
+- Larger configuration changes are suggested as an Experiment, never promoted by the Dreamer.
+
+Why: approving every Dreamer change reintroduces the manual bottleneck ADR 0004 avoids for low-risk changes; undo, measurement and the approval gate on what reaches everyone bound the risk.
+
+## The operator runs side-by-side Trials on copies of the workspace (ADR 0007)
+
+- Only the operator, never the system on its own, runs a new input against two or more Variants. Each run is a Trial in its own conversation, apart from the desktop conversation, with the Variant's snapshot as its Epoch and the Variant's model, through the normal ReAct loop, so tracing applies unchanged.
+- Each Trial works on its own copy-on-write copy of the project, including uncommitted edits, and a temporary RushDino home seeded from the live one, which runs no scheduler. `bash` stays confined to the copy and home by the Seatbelt fence, with network denied. Each repeat gets a fresh copy. A workspace above 1 GiB or 20 000 manifested files (configurable) is refused, never partially copied; Git-ignored paths and `.git` are never applied, and the diff lists every excluded path the Trial changed.
+- Tools that only touch the copy or the Trial home run for real. `workflow`, delegation, inbox and session messaging, and cron run-now stay blocked, since they would run outside the Trial. What cannot be copied is blocked with a fixed "not available in a trial" result or a recorded fixture: external messaging, network writes, `git push`, external coding agents, paid image generation, processes that outlive a tool call, and requests for user input.
+- Network reads run for real but are cached per input, so every Variant and repeat sees the same response.
+- Trial calls carry their Experiment, Variant and Trial ids and stop on the kill switch. The default is 3 repeats per input and Variant; results report mean and spread.
+- A blind model judge may advise on the operator's request: it sees shuffled, unlabeled outputs, uses a model none of the Variants use (if none exists, the judgement is flagged), is stored separately from the operator's verdict, and never picks the winner.
+- A Trial changes nothing live. The operator either applies the preferred Trial's file diff to the real workspace with a three-way merge that reports conflicts and never overwrites (files only), or promotes the winning Variant through ADR 0004's risk tiers and approval path (configuration only).
+- Accepted limits: reads outside the copy, and tools the operator lets run for real, see the real machine; a process that escapes a tool call cannot be stopped, though its writes stay in the copy.
+
+Why: past data shows where tokens go but cannot show that a configuration is better; that needs the same input run against each candidate. This is neither replay (no past run is re-run, nothing runs on the real machine) nor a traffic split (live requests never reach a candidate, and the operator stays the judge). Rejected: Trials in the real workspace one after another (earlier ones change what later ones see, and a bad Variant damages real files), blocking all file and shell tools (the work where most tokens go could not be compared), and a VM per Trial (too heavy per input).
