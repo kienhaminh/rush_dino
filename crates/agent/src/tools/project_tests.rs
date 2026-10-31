@@ -41,7 +41,9 @@ async fn a_created_project_can_be_renamed() {
         .unwrap();
 
     assert_eq!(renamed["name"], "eval-sandbox-2");
-    let listed = project_summaries(&pool, Some("eval-sandbox-2")).await.unwrap();
+    let listed = project_summaries(&pool, Some("eval-sandbox-2"))
+        .await
+        .unwrap();
     assert_eq!(listed[0]["id"], id);
     assert!(update_project(&pool, "proj_missing", Some("x"), None)
         .await

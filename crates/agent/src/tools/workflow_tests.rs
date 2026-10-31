@@ -21,7 +21,10 @@ fn an_unknown_argument_names_what_the_action_accepts() {
     let error = validate_arguments(&json!({"action": "list", "projectId": "project-1"}))
         .unwrap_err()
         .to_string();
-    assert!(error.contains("unknown workflow argument: projectId"), "{error}");
+    assert!(
+        error.contains("unknown workflow argument: projectId"),
+        "{error}"
+    );
     assert!(error.contains("list accepts action, limit"), "{error}");
 }
 

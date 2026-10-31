@@ -25,11 +25,7 @@ const DESCRIPTION: &str = "Find Projects with search (query matches name, descri
 
 /// A new Project with no folders; folders are linked afterwards with the
 /// `project.folder.link` command, which also indexes them.
-async fn create_project(
-    pool: &sqlx::SqlitePool,
-    name: &str,
-    description: &str,
-) -> Result<Value> {
+async fn create_project(pool: &sqlx::SqlitePool, name: &str, description: &str) -> Result<Value> {
     let id = format!("proj_{}", &uuid::Uuid::new_v4().simple().to_string()[..16]);
     let now = chrono::Utc::now().to_rfc3339();
     sqlx::query(
@@ -43,7 +39,9 @@ async fn create_project(
     .bind(&now)
     .execute(pool)
     .await?;
-    Ok(json!({"status":"created","projectId":id,"name":name,"description":description,"folders":[]}))
+    Ok(
+        json!({"status":"created","projectId":id,"name":name,"description":description,"folders":[]}),
+    )
 }
 
 /// Renames a Project or changes its description; omitted fields stay.
@@ -144,11 +142,9 @@ impl Tool for ProjectTool {
         }
         let description = args["description"].as_str().map(str::trim);
         if action == "create" {
-            let name =
-                name.ok_or_else(|| AppError::Validation("create requires a name".into()))?;
+            let name = name.ok_or_else(|| AppError::Validation("create requires a name".into()))?;
             let created =
-                create_project(self.0.pool.as_ref(), name, description.unwrap_or_default())
-                    .await?;
+                create_project(self.0.pool.as_ref(), name, description.unwrap_or_default()).await?;
             return Ok(created.to_string());
         }
         if matches!(action, "list" | "search") {
@@ -180,9 +176,11 @@ impl Tool for ProjectTool {
                         "update requires name or description".into(),
                     ));
                 }
-                Ok(update_project(self.0.pool.as_ref(), project, name, description)
-                    .await?
-                    .to_string())
+                Ok(
+                    update_project(self.0.pool.as_ref(), project, name, description)
+                        .await?
+                        .to_string(),
+                )
             }
             Some("dispatch") => {
                 let task = args["task"]

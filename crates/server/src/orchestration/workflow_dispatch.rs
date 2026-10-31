@@ -831,7 +831,10 @@ fn script_failure_cause(error: &Value) -> Option<String> {
                 .get("details")
                 .and_then(|details| details.get("reason"))
                 .and_then(Value::as_str);
-            let code = error.get("code").and_then(Value::as_str).unwrap_or("failed");
+            let code = error
+                .get("code")
+                .and_then(Value::as_str)
+                .unwrap_or("failed");
             Some(match reason {
                 Some(reason) => format!("{code}: {message} ({reason})"),
                 None => format!("{code}: {message}"),
@@ -844,12 +847,12 @@ fn script_failure_cause(error: &Value) -> Option<String> {
 fn script_outcome(outcome: &Value) -> Result<()> {
     match outcome["status"].as_str() {
         Some("succeeded") => Ok(()),
-        Some("failed" | "cancelled") => {
-            Err(AppError::Validation(match script_failure_cause(&outcome["error"]) {
+        Some("failed" | "cancelled") => Err(AppError::Validation(
+            match script_failure_cause(&outcome["error"]) {
                 Some(cause) => format!("Script or a required child failed: {cause}"),
                 None => "Script or a required child failed. Inspect the execution audit.".into(),
-            }))
-        }
+            },
+        )),
         _ => Err(AppError::Conflict(
             "Script effects are uncertain. Reconcile the execution before retrying.".into(),
         )),
