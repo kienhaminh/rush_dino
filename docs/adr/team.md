@@ -28,6 +28,7 @@ Why: UI actions in Main blocked typed messages and mixed machine-made prompts in
 - Session identity, transcript, workspace, queue and authority are independent of the definition. Project A never inherits Project B's conversation or permissions because both use the same agent.
 - Of agents, only Main creates or changes a lasting definition, and only on an explicit user team-management request. Project-scoped sessions may inspect definitions but cannot create or change the shared team, control another Project, or control Main's global team.
 - A specialist inherits its Project scope and parent run while delegated. It cannot manage the team or Workflows.
+- Delegations a turn makes in one step run side by side, up to four top-level delegations at once; two delegations to the same teammate take turns, since each teammate has one session.
 - Deleting a Project never deletes a shared definition. Migration kept existing Project-specific definitions, with their customizations, as reusable definitions; agents are never merged by similar names or prose.
 - Project-scoped sessions receive the installed skill index, Workflow guidance and the Project context snapshot: Project instructions, approved Spec criteria and changed sections, refreshed at Epoch boundaries (ADR 0023). Their file tools edit drafts and working documents in their own managed Library; approved Specs and uploads stay read-only.
 - Existing security, tool fencing and kill-switch contracts apply to every session. A worktree or session is not itself an OS sandbox.

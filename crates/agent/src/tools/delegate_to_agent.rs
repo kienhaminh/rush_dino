@@ -67,6 +67,29 @@ pub(crate) fn parse_tool_list(tools: &Option<String>) -> Vec<String> {
     names
 }
 
+/// Delegations running at once across the process; more wait for a slot.
+const MAX_PARALLEL_DELEGATIONS: usize = 4;
+static DELEGATION_SLOTS: tokio::sync::Semaphore =
+    tokio::sync::Semaphore::const_new(MAX_PARALLEL_DELEGATIONS);
+
+/// One lock per teammate session: delegations to different teammates run side by side, while
+/// two to the same teammate take turns in its one transcript.
+fn session_lock(session_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+    static LOCKS: std::sync::LazyLock<
+        std::sync::Mutex<
+            std::collections::HashMap<String, std::sync::Weak<tokio::sync::Mutex<()>>>,
+        >,
+    > = std::sync::LazyLock::new(Default::default);
+    let mut locks = LOCKS.lock().unwrap_or_else(|error| error.into_inner());
+    if let Some(lock) = locks.get(session_id).and_then(std::sync::Weak::upgrade) {
+        return lock;
+    }
+    locks.retain(|_, lock| lock.strong_count() > 0);
+    let lock = Arc::new(tokio::sync::Mutex::new(()));
+    locks.insert(session_id.to_owned(), Arc::downgrade(&lock));
+    lock
+}
+
 pub struct DelegateToAgentTool {
     pub project_team: Arc<crate::project_team::ProjectTeam>,
     pub agent_manager: Arc<AgentManager>,
@@ -91,6 +114,11 @@ pub struct DelegateToAgentTool {
 impl Tool for DelegateToAgentTool {
     fn name(&self) -> &str {
         "delegate"
+    }
+
+    /// Several delegations in one step run side by side; see `session_lock`.
+    fn concurrency_safe(&self) -> bool {
+        true
     }
 
     fn description(&self) -> &str {
@@ -286,6 +314,24 @@ impl Tool for DelegateToAgentTool {
             .as_ref()
             .map(|member| member.session_id.clone())
             .unwrap_or_else(|| agent_name.to_lowercase().replace(' ', "-"));
+        // Only top-level delegations wait: a nested one waiting on a slot or on a session its
+        // own ancestor holds would never be served.
+        let _slot = if current_depth == 0 {
+            Some(
+                DELEGATION_SLOTS
+                    .acquire()
+                    .await
+                    .map_err(|_| AppError::Agent("delegation slots are closed".into()))?,
+            )
+        } else {
+            None
+        };
+        let session_guard = session_lock(&conv_id_str);
+        let _session = if current_depth == 0 {
+            Some(session_guard.lock().await)
+        } else {
+            session_guard.try_lock().ok()
+        };
         self.conversation
             .create_agent_conversation_with_id(
                 &conv_id_str,

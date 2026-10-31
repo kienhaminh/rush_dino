@@ -72,6 +72,7 @@ mod openrouter;
 mod openrouter_discovery;
 mod openrouter_oauth;
 mod openui_panels;
+mod parallel_delegation;
 mod pause_deadline;
 mod per_run_models;
 mod pinned_delivery;
