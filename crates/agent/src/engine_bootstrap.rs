@@ -1,6 +1,8 @@
 use uuid::Uuid;
 
+use rushdino_common::core_files;
 use rushdino_common::models::{Message, Role, DESKTOP_CONVERSATION_ID};
+use rushdino_common::templates::{self, get_template};
 use rushdino_providers::types::ToolDefinition;
 
 use crate::{
@@ -90,6 +92,14 @@ pub fn system_prompt_layers(
     ))
 }
 
+/// Onboarding ends once IDENTITY.md differs from its template; until then BOOTSTRAP.md leads the prompt.
+pub fn onboarding_done(memory: &MemoryManager) -> bool {
+    let template = get_template(templates::IDENTITY_MD).trim();
+    memory
+        .read_named("IDENTITY.md")
+        .is_ok_and(|identity| identity.trim() != template)
+}
+
 pub fn system_prompt_params(
     config: &AgentConfig,
     memory: &MemoryManager,
@@ -97,15 +107,24 @@ pub fn system_prompt_params(
     tool_defs: Vec<ToolDefinition>,
     agents: &[crate::agent_manager::AgentTemplate],
 ) -> SystemPromptParams {
-    let mut agent_prompt = memory
-        .read_named("BOOTSTRAP.md")
-        .or_else(|_| memory.read_named("AGENTS.md"))
-        .unwrap_or_else(|_| config.system_prompt.clone());
+    let lead = if onboarding_done(memory) {
+        "AGENTS.md"
+    } else {
+        "BOOTSTRAP.md"
+    };
+    let mut agent_prompt = [lead, "AGENTS.md"]
+        .into_iter()
+        .find_map(|name| {
+            let content = memory.read_named(name).ok()?;
+            Some(core_files::fit(name, &content))
+        })
+        .unwrap_or_else(|| config.system_prompt.clone());
 
     for name in ["SOUL.md", "IDENTITY.md"] {
         if let Ok(content) = memory.read_named(name) {
             if !content.trim().is_empty() {
-                agent_prompt.push_str(&format!("\n\n## {name}\n\n{}", content.trim()));
+                let content = core_files::fit(name, content.trim());
+                agent_prompt.push_str(&format!("\n\n## {name}\n\n{content}"));
             }
         }
     }
@@ -121,7 +140,10 @@ pub fn system_prompt_params(
         })
         .collect();
 
-    let user_preference_summary = memory.read_named("USER.md").ok();
+    let user_preference_summary = memory
+        .read_named("USER.md")
+        .ok()
+        .map(|content| core_files::fit("USER.md", &content));
 
     SystemPromptParams {
         agent_prompt,
@@ -166,6 +188,37 @@ mod tests {
         assert!(result.len() <= 60);
         // Must still be valid UTF-8 (not truncated mid-codepoint).
         assert!(std::str::from_utf8(result.as_bytes()).is_ok());
+    }
+
+    fn prompt_in(home: &std::path::Path) -> String {
+        let memory = MemoryManager::new(home.to_path_buf());
+        system_prompt_params(&AgentConfig::default(), &memory, vec![], vec![], &[]).agent_prompt
+    }
+
+    #[test]
+    fn bootstrap_leads_the_prompt_only_until_the_identity_is_written() {
+        let home = tempfile::tempdir().unwrap();
+        rushdino_common::init::ensure_rushdino_dir_at(home.path()).unwrap();
+        assert!(prompt_in(home.path()).starts_with("# BOOTSTRAP.md"));
+
+        std::fs::write(home.path().join("IDENTITY.md"), "# Identity\n\nI am Rex.").unwrap();
+        let prompt = prompt_in(home.path());
+        assert!(!prompt.contains("# BOOTSTRAP.md"), "{prompt}");
+        assert!(prompt.contains("I am Rex."));
+        assert!(
+            home.path().join("BOOTSTRAP.md").exists(),
+            "choosing a prompt deletes nothing"
+        );
+    }
+
+    #[test]
+    fn an_oversized_soul_reaches_the_prompt_cut_to_its_limit() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(home.path().join("AGENTS.md"), "# Agents").unwrap();
+        std::fs::write(home.path().join("SOUL.md"), "s".repeat(5_000)).unwrap();
+        let prompt = prompt_in(home.path());
+        assert!(prompt.contains("SOUL.md is cut at 4000 characters"));
+        assert!(!prompt.contains(&"s".repeat(4_001)));
     }
 
     #[tokio::test]

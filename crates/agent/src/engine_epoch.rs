@@ -198,10 +198,18 @@ impl crate::engine::AgentEngine {
                 return Ok(binding.epoch);
             }
         }
+        self.retire_bootstrap();
         let fresh = self.conversation_snapshot(conversation_id, variant).await;
         self.epochs
             .conversation_epoch(conversation_id, variant, fresh)
             .await
+    }
+
+    /// BOOTSTRAP.md leaves the home only when a new Epoch is frozen, so a bound prompt never changes under a conversation.
+    fn retire_bootstrap(&self) {
+        if crate::engine_bootstrap::onboarding_done(&self.memory) {
+            self.memory.delete_named("BOOTSTRAP.md");
+        }
     }
 
     pub(crate) async fn complete_conversation_turn(
@@ -215,6 +223,7 @@ impl crate::engine::AgentEngine {
                 if !refresh_prompt {
                     return Ok(None);
                 }
+                self.retire_bootstrap();
                 Ok(Some((
                     PromptVariant::Operator,
                     self.conversation_snapshot(conversation_id, PromptVariant::Operator)

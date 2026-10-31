@@ -78,3 +78,10 @@ Why: a frozen catalog in the Epoch goes stale until the next compaction, while a
 - A turn's context budget is the running model's catalog context window, never above `agent.max_context_tokens` (default 272,000). A model with a smaller window uses its window; a larger or uncatalogued model uses the cap. Compaction and the context meter use the same budget.
 
 Why: one fixed budget compacted large-window models far too early and let small-window models overflow. The cap keeps prompt cost and latency bounded on very large windows.
+
+## Core prompt files are bounded, and onboarding ends at an Epoch boundary (ADR 0041)
+
+- `AGENTS.md` and `BOOTSTRAP.md` carry at most 8,000 characters into Main's prompt, `SOUL.md` and `USER.md` 4,000, `IDENTITY.md` 2,000. Saving a longer file through RushDino is refused with both sizes; a file edited longer outside RushDino reaches the prompt cut and marked.
+- `BOOTSTRAP.md` leads the prompt until `IDENTITY.md` differs from its template. The switch to `AGENTS.md`, and the deletion of `BOOTSTRAP.md`, happen only when a new Epoch is frozen (a conversation's first turn, a compaction or a reset), so a bound prompt never changes mid-conversation.
+
+Why: unbounded hand-written files grew every request, and the old rule deleted `BOOTSTRAP.md` only on the cron path, leaving Main's chat on the onboarding prompt.

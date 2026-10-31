@@ -154,14 +154,6 @@ impl crate::engine::AgentEngine {
         }
         let (response, all_messages, timing_records) = loop_result?;
 
-        // Delete BOOTSTRAP.md once onboarding is complete, indicated by the presence
-        // of IDENTITY.md (written by the agent during the onboarding ritual).
-        // This keeps BOOTSTRAP.md injected across the full multi-turn onboarding
-        // conversation rather than removing it after just the first response.
-        if self.memory.read_named("IDENTITY.md").is_ok() {
-            self.memory.delete_named("BOOTSTRAP.md");
-        }
-
         let stored = self
             .complete_conversation_turn(
                 conversation_id,

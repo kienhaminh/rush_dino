@@ -2,6 +2,7 @@ pub mod asset_sync;
 pub mod cleanup_manifests;
 pub mod commands;
 pub mod config;
+pub mod core_files;
 pub mod db;
 pub mod digest;
 pub mod error;

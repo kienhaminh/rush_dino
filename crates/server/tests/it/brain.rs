@@ -52,6 +52,18 @@ async fn brain_memory_and_fact_management_e2e() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(saved["content"], "# Preferences\nConcise answers\n");
+    let (status, refused) = send(
+        &app,
+        Method::PATCH,
+        "/api/system/soul-memory/file",
+        json!({"filename": "IDENTITY.md", "content": "x".repeat(2_001)}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        refused.to_string().contains("the limit is 2000"),
+        "{refused}"
+    );
 
     let note_path = "/api/system/soul-memory/daily/2024-02-29";
     let (status, note) = send(

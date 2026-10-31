@@ -258,6 +258,7 @@ pub async fn patch_core_file(
         )));
     }
 
+    rushdino_common::core_files::check_size(&req.filename, &req.content)?;
     let data_dir = state.config().data_dir.clone();
     let path = data_dir.join(&req.filename);
 

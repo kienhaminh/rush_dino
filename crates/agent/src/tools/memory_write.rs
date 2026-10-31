@@ -43,6 +43,7 @@ impl MemoryWriteTool {
         else {
             return Err(AppError::Validation(NO_MEMORY_WRITES.to_owned()));
         };
+        rushdino_common::core_files::check_size(name, content)?;
         let path = self.memory.write_named(name, content)?;
         if let Some(graph) = &self.graph {
             graph
