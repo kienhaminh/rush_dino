@@ -15,7 +15,7 @@
 
 ## Testing
 
-- Unit tests guard deterministic contracts: logic, functions, schemas, APIs. Write, update, and run them when a change touches one. A change limited to prompts or agent behavior writes and runs no unit tests, Verification's `cargo test --workspace` included; [evals](docs/agents/development.md) check that behavior.
+- Unit tests guard deterministic contracts: logic, functions, schemas, APIs. Write, update, and run them when a change touches one. A change limited to prompts or agent behavior writes and runs no unit tests; [evals](docs/agents/development.md) check that behavior.
 - Write unit tests before the implementation they cover. Highly prefer E2E tests as the sole testing mechanism; use them for complex behavior and save a verifiable, repeatable artifact at the end of each E2E run. When isolation is necessary, enumerate failure modes before writing the test and implementation.
 - Assert observable behavior and cover distinct failure modes; keep meaningful checks intact.
 - Put Rust unit tests in sibling `foo_tests.rs` files wired from `foo.rs` with `#[cfg(test)]` and `#[path = "foo_tests.rs"]`. Register integration modules in `crates/<crate>/tests/it/main.rs`; use `tests/support/` for shared fixtures. Real-model evals are the exception: they live in the ignored `crates/server/tests/eval` target.
@@ -33,14 +33,15 @@
 
 ## Verification
 
-- Before calling work done and before every push, all three workspace checks must pass:
+- Before calling work done and before every push, these must pass:
 
   ```sh
   cargo check --workspace
   cargo clippy --workspace --all-targets -- -D warnings
-  cargo test --workspace
   ```
 
+  plus the tests of what the change touches: the affected crates' unit tests and the integration test modules for the changed area (`cargo test -p <crate> --lib`, `cargo test -p <crate> --test it <module>`).
+- Run the full `cargo test --workspace` only when the user asks, or before a release; CI runs it on pushes and pull requests to `main`.
 - Run focused checks while iterating. Format touched Rust files with `cargo fmt -p <crate>` or `rustfmt <file>`.
 - For macOS, use `./scripts/build-and-run.sh --macos [smoke|release]` and `cd macos && swift test`. For TypeScript workspaces, use Bun and the committed `bun.lock` with `bun install --frozen-lockfile`. For landing, use `landing/package.json`; capture screenshots with `bun scripts/landing-shots.mjs`.
 
