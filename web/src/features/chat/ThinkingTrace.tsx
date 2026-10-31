@@ -59,12 +59,28 @@ const fileName = (span: Span) =>
 
 const lineCount = (text: string | null) => (text ? text.split("\n").length : 0);
 
+/** The replacements of an edit call: its `edits` list, or its single oldText/newText. */
+function editPairs(span: Span): { oldText?: unknown; newText?: unknown }[] {
+  try {
+    const input: unknown = JSON.parse(span.inputExcerpt ?? "");
+    if (!input || typeof input !== "object") return [];
+    const edits = (input as { edits?: unknown }).edits;
+    return Array.isArray(edits) ? edits : [input];
+  } catch {
+    return [];
+  }
+}
+
+const textLines = (value: unknown) =>
+  lineCount(typeof value === "string" ? value : null);
+
 /** "guide.md +3 −1": the file an edit touched and the lines it changed. */
 const editChip = (span: Span) => {
   const file = fileName(span);
   if (!file) return null;
-  const added = lineCount(inputField(span, "newText"));
-  const removed = lineCount(inputField(span, "oldText"));
+  const pairs = editPairs(span);
+  const added = pairs.reduce((sum, pair) => sum + textLines(pair.newText), 0);
+  const removed = pairs.reduce((sum, pair) => sum + textLines(pair.oldText), 0);
   return added || removed ? `${file} +${added} −${removed}` : file;
 };
 

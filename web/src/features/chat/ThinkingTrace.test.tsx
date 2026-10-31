@@ -71,6 +71,13 @@ test("turns each tool into a step, and leaves the reply's panels to the answer",
       oldText: "Replay the journal.",
       newText: "Take the journal lock.\nReplay the journal.\nRelease the lock.",
     }),
+    span("s5b", "tool_call", "edit", "ok", {
+      path: "src/journal.rs",
+      edits: [
+        { oldText: "lock()", newText: "lock()?;\nreplay()" },
+        { oldText: "TODO", newText: "done" },
+      ],
+    }),
     span("s6", "tool_call", "image", "ok", {
       prompt: "Diagram of the journal lock",
       filename: "journal-lock",
@@ -105,7 +112,7 @@ test("turns each tool into a step, and leaves the reply's panels to the answer",
     "Searched the web 2 times",
     "Fetched 1 page",
     "Searched the code",
-    "Edited 1 file",
+    "Edited 2 files",
     "Created an image",
     "Calling GitHub",
   ]);
@@ -120,9 +127,11 @@ test("turns each tool into a step, and leaves the reply's panels to the answer",
   expect(steps[2]!.querySelector("code.thinking-detail")?.textContent).toBe(
     "pool_idle_timeout",
   );
-  expect(steps[3]!.querySelector(".thinking-source")?.textContent).toBe(
-    "recovery-guide.md +3 −1",
-  );
+  expect(
+    [...steps[3]!.querySelectorAll(".thinking-source")].map(
+      (chip) => chip.textContent,
+    ),
+  ).toEqual(["recovery-guide.md +3 −1", "journal.rs +3 −2"]);
   expect(steps[4]!.querySelector("q.thinking-detail")?.textContent).toBe(
     "Diagram of the journal lock",
   );

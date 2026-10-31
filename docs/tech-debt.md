@@ -81,6 +81,13 @@ Gaps shipped on purpose, one line each. Delete an entry when it is fixed; add th
 - **A failed Workflow tells Main only which step failed.**
 - **A dev rebuild breaks every Workflow script until restart.**
 
+## File tools (ADR 0057)
+
+- **Read records are in memory only; a restart makes every agent re-read before it edits.**
+- **A change through `bash` (or the `files` commands) is not recorded, so the next `edit` of that file asks for a re-read.**
+- **`StalePolicy` is fixed at its default (read required for edit and overwrite); there is no config key.**
+- **A file with mixed line endings is matched byte for byte, so an LF `oldText` misses its CRLF lines.**
+
 ## Agent runs
 
 - **Some former tool actions have an HTTP route but no CLI command** (ADR 0045): Workflow nodes, attempts, events (`/api/workflows/:id/nodes`, `.../nodes/:node_id/attempts`, `.../events`), start, revise and delete; cron update; Task update; agent resume.

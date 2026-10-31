@@ -102,12 +102,22 @@ async fn completions(State(mock): State<Shared>, Json(body): Json<Value>) -> Str
             r#"{"preferred": 1, "reason": "candidate 1 is clearer"}"#.to_owned(),
         )
     } else if !after_tools {
-        let write = if model == MODEL_A {
-            json!({"path": "README.md", "content": "line1\nLINE2\nline3\n"})
+        let calls = if model == MODEL_A {
+            // `write` overwrites only a file the Trial has read.
+            vec![
+                tool_call("read", json!({"path": "README.md"})),
+                tool_call(
+                    "write",
+                    json!({"path": "README.md", "content": "line1\nLINE2\nline3\n"}),
+                ),
+            ]
         } else {
-            json!({"path": "notes.md", "content": "a\nb\nc\n"})
+            vec![tool_call(
+                "write",
+                json!({"path": "notes.md", "content": "a\nb\nc\n"}),
+            )]
         };
-        (vec![tool_call("write", write)], String::new())
+        (calls, String::new())
     } else {
         if first_user.starts_with("repeat") {
             let mut answers = mock.repeat_answers.lock().unwrap();
@@ -217,12 +227,14 @@ async fn cost_of(pool: &sqlx::SqlitePool, conversation: &str) -> i64 {
     .expect("span cost")
 }
 
-/// Figures of one Trial of `model`: a `write` call, then the answer.
+/// Figures of one Trial of `model`: one response of tool calls (A reads before
+/// it overwrites; B creates a file), then the answer.
 async fn assert_trial_figures(pool: &sqlx::SqlitePool, trial: &Value, model: &str) {
     let (prompt, cached, completion) = usage(model);
     let figures = &trial["figures"];
     assert_eq!(figures["calls"], 2, "{trial}");
-    assert_eq!(figures["toolCalls"], 1, "{trial}");
+    let tool_calls = if model == MODEL_A { 2 } else { 1 };
+    assert_eq!(figures["toolCalls"], tool_calls, "{trial}");
     assert_eq!(figures["failures"], 0, "{trial}");
     assert_eq!(figures["turns"], 1, "{trial}");
     assert_eq!(figures["tokens"]["prompt"], 2 * prompt, "{trial}");
@@ -504,7 +516,7 @@ async fn trial_results_verdicts_and_blind_comparison() {
         exact("promptTokens", 2 * prompt);
         exact("cacheReadTokens", 2 * cached);
         exact("llmCalls", 2);
-        exact("toolCalls", 1);
+        exact("toolCalls", if model == MODEL_A { 2 } else { 1 });
         exact("failures", 0);
         exact("filesChanged", 1);
         let completions = &spread["completionTokens"];

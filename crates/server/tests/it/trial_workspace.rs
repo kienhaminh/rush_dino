@@ -92,7 +92,9 @@ async fn completions(State(mock): State<Shared>, Json(body): Json<Value>) -> Str
         model.as_str(),
         tool_messages,
     ) {
+        // `write` overwrites only a file the Trial has read; `.env` cannot be read.
         (true, MODEL_A, 0) => vec![
+            tool_call("read", json!({"path": "app.txt"})),
             tool_call("write", json!({"path": "app.txt", "content": "from A\n"})),
             tool_call(
                 "bash",
@@ -105,6 +107,8 @@ async fn completions(State(mock): State<Shared>, Json(body): Json<Value>) -> Str
             let project = mock.project.lock().unwrap().clone();
             std::fs::write(project.join("notes.txt"), "operator edit\n").expect("operator edit");
             vec![
+                tool_call("read", json!({"path": "app.txt"})),
+                tool_call("read", json!({"path": "notes.txt"})),
                 tool_call("write", json!({"path": "app.txt", "content": "from B\n"})),
                 tool_call(
                     "write",

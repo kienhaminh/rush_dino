@@ -15,13 +15,24 @@ use crate::{
 /// A file tool that refuses paths reaching another Project's Library.
 pub struct LibraryGuard {
     inner: Arc<dyn Tool>,
+    description: String,
     library: Arc<Library>,
     home: PathBuf,
 }
 
 impl LibraryGuard {
     pub fn wrap(inner: impl Tool + 'static, library: Arc<Library>, home: PathBuf) -> Self {
+        let description = if matches!(inner.name(), "write" | "edit") {
+            format!(
+                "{} In a Project run, absolute paths inside that Project's managed Library are \
+                 also allowed. Approved Spec files and Library uploads are read-only.",
+                inner.description()
+            )
+        } else {
+            inner.description().to_owned()
+        };
         Self {
+            description,
             inner: Arc::new(inner),
             library,
             home,
@@ -42,6 +53,9 @@ impl LibraryGuard {
         };
         match args.get("path").and_then(Value::as_str) {
             Some(path) if PathBuf::from(path).is_absolute() => PathBuf::from(path),
+            Some(path) if self.inner.name() == "read" => {
+                crate::tools::file_read::read_root(&self.home, path).join(path)
+            }
             Some(path) => base.join(path),
             None => base,
         }
@@ -55,14 +69,7 @@ impl Tool for LibraryGuard {
     }
 
     fn description(&self) -> &str {
-        if self.inner.name() == "write" {
-            "Create or overwrite a file. Relative paths resolve from the execution workspace. \
-             In a Project run, absolute paths inside that Project's managed Library are also \
-             allowed without an extra permission request. Approved Spec files and Library \
-             uploads are read-only; use the spec tool for Spec revisions."
-        } else {
-            self.inner.description()
-        }
+        &self.description
     }
 
     fn parameters(&self) -> Value {

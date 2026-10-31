@@ -188,6 +188,7 @@ pub fn build_engine_deps(
     // NOT registered here because it also needs Weak<SessionToolContext>, which
     // is only available in the second Arc::new_cyclic below. It is registered
     // there.
+    let file_states = Arc::new(crate::file_state::FileStateStore::default());
     let registry = Arc::new_cyclic(|_| {
         let shell_exec = DangerGate::wrap(
             ShellExecTool::new(
@@ -208,7 +209,7 @@ pub fn build_engine_deps(
         let broker = &system_broker_c;
         r.register(CommandTaskGate::wrap(
             LibraryGuard::wrap(
-                FileReadTool::new(home_c.clone()),
+                FileReadTool::new(home_c.clone(), file_states.clone()),
                 library.clone(),
                 home_c.clone(),
             ),
@@ -216,7 +217,7 @@ pub fn build_engine_deps(
         ));
         r.register(CommandTaskGate::wrap(
             LibraryGuard::wrap(
-                FileWriteTool::new(home_c.clone()),
+                FileWriteTool::new(home_c.clone(), file_states.clone()),
                 library.clone(),
                 home_c.clone(),
             ),
@@ -224,7 +225,7 @@ pub fn build_engine_deps(
         ));
         r.register(CommandTaskGate::wrap(
             LibraryGuard::wrap(
-                FileEditTool::new(home_c.clone()),
+                FileEditTool::new(home_c.clone(), file_states.clone()),
                 library.clone(),
                 home_c.clone(),
             ),

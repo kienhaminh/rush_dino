@@ -117,7 +117,13 @@ async fn specs_change_only_through_approved_revisions() {
         "{refused}"
     );
 
-    // The draft file is editable; the edit is what gets submitted.
+    // The draft file is editable once read; the edit is what gets submitted.
+    h.tool(
+        &conv_a,
+        "read",
+        json!({"path": draft_file.to_str().unwrap()}),
+    )
+    .await;
     let edited = h
         .tool(
             &conv_a,

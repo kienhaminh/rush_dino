@@ -107,6 +107,17 @@ fn history_of(body: &Value) -> Vec<Value> {
         .collect()
 }
 
+/// Name of the tool the latest assistant message called.
+fn last_tool_call(messages: &[Value]) -> String {
+    messages
+        .iter()
+        .rev()
+        .find(|m| m["role"] == "assistant")
+        .and_then(|m| m["tool_calls"][0]["function"]["name"].as_str())
+        .unwrap_or_default()
+        .to_owned()
+}
+
 async fn mock_completions(State(mock): State<Mock>, Json(body): Json<Value>) -> Response {
     let messages = body["messages"].as_array().cloned().unwrap_or_default();
     let last = messages.last().cloned().unwrap_or_default();
@@ -133,9 +144,11 @@ async fn mock_completions(State(mock): State<Mock>, Json(body): Json<Value>) -> 
             "Earlier: the user sent a long note.".to_owned(),
             None,
         )
-    } else if last["role"] == "tool" {
-        ("chat", "Done.".to_owned(), None)
-    } else if last_user.contains("remember my preference") {
+    } else if last["role"] == "tool"
+        && last_user.contains("remember my preference")
+        && last_tool_call(&messages) == "read"
+    {
+        // `write` overwrites only a file this conversation has read.
         (
             "chat",
             String::new(),
@@ -143,6 +156,14 @@ async fn mock_completions(State(mock): State<Mock>, Json(body): Json<Value>) -> 
                 "write",
                 json!({"path": "USER.md", "content": format!("{PREFERENCE_MARKER}: likes terse answers.")}),
             )),
+        )
+    } else if last["role"] == "tool" {
+        ("chat", "Done.".to_owned(), None)
+    } else if last_user.contains("remember my preference") {
+        (
+            "chat",
+            String::new(),
+            Some(("read", json!({"path": "USER.md"}))),
         )
     } else if last["role"] == "user" && last_user == "read large file" {
         (

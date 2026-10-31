@@ -43,6 +43,8 @@ mod engine_workflow_nodes;
 mod engine_workflow_sessions;
 pub mod epoch;
 pub mod experiments;
+pub mod file_edit_ops;
+pub mod file_state;
 mod follow_up_pins;
 pub mod images;
 pub mod inbox_dispatcher;
