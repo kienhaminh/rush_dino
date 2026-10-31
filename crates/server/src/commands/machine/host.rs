@@ -43,7 +43,7 @@ pub(super) fn processes() -> Value {
     let mut rows = list_processes();
     rows.sort_by(|a, b| b.cpu.total_cmp(&a.cpu));
     let top_cpu: Vec<Value> = rows.iter().take(TOP_PROCESSES).map(Process::json).collect();
-    rows.sort_by(|a, b| b.memory.cmp(&a.memory));
+    rows.sort_by_key(|b| std::cmp::Reverse(b.memory));
     let top_memory: Vec<Value> = rows.iter().take(TOP_PROCESSES).map(Process::json).collect();
     json!({"topCpu": top_cpu, "topMemory": top_memory})
 }

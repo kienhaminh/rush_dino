@@ -218,10 +218,7 @@ impl Parser {
             return self.unary();
         };
         let mut left = self.binary(level + 1)?;
-        loop {
-            let Some(Token::Punct(punct)) = self.peek() else {
-                break;
-            };
+        while let Some(Token::Punct(punct)) = self.peek() {
             let Some(operator) = operators.iter().find(|op| *op == punct) else {
                 break;
             };

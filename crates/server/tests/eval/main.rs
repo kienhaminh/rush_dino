@@ -146,7 +146,7 @@ async fn main_agent() {
             by_model.entry(model).or_default().add(usage);
         }
     }
-    records.sort_by(|a, b| (a.index, a.trial).cmp(&(b.index, b.trial)));
+    records.sort_by_key(|a| (a.index, a.trial));
     // A credential the agent printed stays out of the files and the log.
     let redact = |text: String| {
         secrets.iter().fold(text, |text, secret| {

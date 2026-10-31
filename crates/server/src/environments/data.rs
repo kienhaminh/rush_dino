@@ -250,7 +250,7 @@ pub(crate) fn well_known_bin_dirs() -> Vec<PathBuf> {
                 Some((u32::from_str(version).ok()?, entry.path().join("bin")))
             })
             .collect();
-        kegs.sort_by(|a, b| b.0.cmp(&a.0));
+        kegs.sort_by_key(|b| std::cmp::Reverse(b.0));
         dirs.extend(kegs.into_iter().map(|(_, dir)| dir));
     }
     dirs.extend(

@@ -554,15 +554,14 @@ fn is_directly_addressed(
                     return true;
                 }
             }
-            "bot_command" => {
+            "bot_command"
                 if message
                     .text
                     .as_deref()
                     .and_then(|text| entity_text(text, entity))
-                    .is_some_and(|command| command_mentions_bot(command, bot_username))
-                {
-                    return true;
-                }
+                    .is_some_and(|command| command_mentions_bot(command, bot_username)) =>
+            {
+                return true;
             }
             _ => {}
         }

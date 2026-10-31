@@ -101,7 +101,7 @@ impl AskMainTool {
             .map(|(created, record)| (shared(&record.text), created, record))
             .filter(|(shared, _, _)| *shared > 0)
             .collect();
-        memory.sort_by(|a, b| (b.0, b.1).cmp(&(a.0, a.1)));
+        memory.sort_by_key(|b| std::cmp::Reverse((b.0, b.1)));
         for (_, _, record) in memory.into_iter().take(CANDIDATES) {
             let evidence = self.observations.by_ids(&record.evidence).await?;
             candidates.push(Source {

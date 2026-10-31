@@ -11,6 +11,7 @@ fn grant(root: &Path) -> ServiceGrant {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn run(profile: &str, script: &str) -> std::process::Output {
     sandbox_command(profile, Path::new("/bin/sh"))
         .arg("-c")
