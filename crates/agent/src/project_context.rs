@@ -112,10 +112,6 @@ const INSTRUCTION_MARKER: &str = "## Repository instructions (project-agents-v1)
 const MAX_SOURCE_BYTES: usize = 32 * 1024;
 const MAX_INSTRUCTION_BYTES: usize = 64 * 1024;
 
-pub(crate) fn needs_instruction_upgrade(context: &str) -> bool {
-    !context.is_empty() && !context.contains(INSTRUCTION_MARKER)
-}
-
 fn repository_instructions(roots: &[String]) -> String {
     let mut sections = vec![format!(
         "{INSTRUCTION_MARKER}\nRoot AGENTS.md instructions below apply only within the named \

@@ -74,6 +74,7 @@ pub const EMBEDDED_SKILL_FILES: &[(&str, &str)] = embedded![
     "spec-grilling/evals/suite.json",
     "spec-verification/SKILL.md",
     "spec-verification/evals/suite.json",
+    "team-coordination/SKILL.md",
     "testing/SKILL.md",
     "testing/evals/suite.json",
     "triage/SKILL.md",

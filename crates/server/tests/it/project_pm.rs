@@ -846,30 +846,6 @@ async fn project_main_delegate_calls_reach_shared_specialist_roles_and_return_re
         .create_agent_conversation_with_id(&_session, "Project Main")
         .await
         .unwrap();
-    h.state
-        .engine_opt()
-        .expect("engine")
-        .pin_conversation_epoch(&_session)
-        .await
-        .unwrap();
-    let epochs = rushdino_agent::epoch::EpochStore::new(h.state.pool().clone());
-    let mut old_snapshot = epochs
-        .conversation_binding(&_session)
-        .await
-        .unwrap()
-        .unwrap()
-        .epoch
-        .snapshot;
-    old_snapshot.layers.l1_static = "Main coordinates Project work directly.".into();
-    let old_epoch = epochs
-        .rebind_conversation(
-            &_session,
-            rushdino_agent::epoch::PromptVariant::Operator,
-            old_snapshot,
-        )
-        .await
-        .unwrap();
-
     let input = json!({"steps": [[
         {"tool": "delegate", "args": {
             "agent_name": "stego", "task": "Research how the Project can validate demand."
@@ -1121,18 +1097,6 @@ async fn project_main_delegate_calls_reach_shared_specialist_roles_and_return_re
     assert!(!returned_results
         .values()
         .any(|raw| visible[0].ends_with(raw)));
-    let upgraded = epochs
-        .conversation_binding(&_session)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_ne!(upgraded.epoch.id, old_epoch.id);
-    assert!(upgraded
-        .epoch
-        .snapshot
-        .layers
-        .l1_static
-        .contains("## Main response synthesis"));
     evidence.record(
         "team.main_synthesis",
         json!({"visible":visible,"summary":summary}),

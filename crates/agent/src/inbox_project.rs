@@ -274,46 +274,27 @@ impl InboxDispatcher {
             .conversation
             .context_messages(&binding.session_id, &format!("{}/{}", run.provider, model))
             .await?;
-        let fresh = self
-            .project_main_snapshot(requests, binding, &scoped)
-            .await?;
-        let old = self
+        // A bound prompt changes only at compaction or reset; the snapshot is built only when none is bound.
+        let epoch = match self
             .turn
             .epochs
             .conversation_binding(&binding.session_id)
-            .await?;
-        let started: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM messages WHERE id=? AND conversation_id=?)",
-        )
-        .bind(format!("project-input-{}-task", binding.run_id))
-        .bind(&binding.session_id)
-        .fetch_one(requests.pool.as_ref())
-        .await?;
-        let epoch = if !started
-            && old.as_ref().is_some_and(|binding| {
-                crate::system_prompt::needs_main_response_upgrade(&binding.epoch.snapshot.layers)
-                    || crate::system_prompt::needs_safety_upgrade(&binding.epoch.snapshot.layers)
-                    || crate::project_context::needs_instruction_upgrade(
-                        &binding.epoch.snapshot.layers.project_context,
+            .await?
+        {
+            Some(bound) => bound.epoch,
+            None => {
+                let fresh = self
+                    .project_main_snapshot(requests, binding, &scoped)
+                    .await?;
+                self.turn
+                    .epochs
+                    .conversation_epoch(
+                        &binding.session_id,
+                        crate::epoch::PromptVariant::Operator,
+                        fresh,
                     )
-            }) {
-            self.turn
-                .epochs
-                .rebind_conversation(
-                    &binding.session_id,
-                    crate::epoch::PromptVariant::Operator,
-                    fresh,
-                )
-                .await?
-        } else {
-            self.turn
-                .epochs
-                .conversation_epoch(
-                    &binding.session_id,
-                    crate::epoch::PromptVariant::Operator,
-                    fresh,
-                )
-                .await?
+                    .await?
+            }
         };
         let row = sqlx::query("SELECT name,description,path FROM projects WHERE id=?")
             .bind(&binding.project_id)
@@ -349,11 +330,10 @@ impl InboxDispatcher {
             crate::engine_assistant_runs::selected_skills_prompt(&selected_skills)
                 .unwrap_or_default();
         let main_prompt = format!(
-            "{}\n\n{}\n\n{}\n\n{}",
+            "{}\n\n{}\n\n{}",
             epoch.snapshot.layers.full_prompt(),
             skill_guidance,
             selected_skills,
-            rushdino_common::skills::WORKFLOW_ORCHESTRATION_SKILL,
         );
         let pins = crate::pinned_instructions::PinnedInstructions::new(
             requests.pool.clone(),
@@ -698,42 +678,15 @@ impl InboxDispatcher {
             &mut fresh.layers,
         )
         .await?;
-        let old = self
+        let epoch = self
             .turn
             .epochs
-            .conversation_binding(&binding.session_id)
+            .conversation_epoch(
+                &binding.session_id,
+                crate::epoch::PromptVariant::AgentTurn,
+                fresh,
+            )
             .await?;
-        let started: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM messages WHERE id=? AND conversation_id=?)",
-        )
-        .bind(format!("project-input-{}-{phase}", binding.run_id))
-        .bind(&binding.session_id)
-        .fetch_one(requests.pool.as_ref())
-        .await?;
-        let epoch = if !started
-            && old.as_ref().is_some_and(|binding| {
-                crate::project_context::needs_instruction_upgrade(
-                    &binding.epoch.snapshot.layers.project_context,
-                )
-            }) {
-            self.turn
-                .epochs
-                .rebind_conversation(
-                    &binding.session_id,
-                    crate::epoch::PromptVariant::AgentTurn,
-                    fresh,
-                )
-                .await?
-        } else {
-            self.turn
-                .epochs
-                .conversation_epoch(
-                    &binding.session_id,
-                    crate::epoch::PromptVariant::AgentTurn,
-                    fresh,
-                )
-                .await?
-        };
         let row = sqlx::query("SELECT name,description,path FROM projects WHERE id=?")
             .bind(&binding.project_id)
             .fetch_one(requests.pool.as_ref())
@@ -757,7 +710,6 @@ impl InboxDispatcher {
             epoch.require_agent_prompt(&binding.agent_id)?,
             epoch.snapshot.layers.guidance.as_str(),
             &skill_guidance,
-            rushdino_common::skills::WORKFLOW_ORCHESTRATION_SKILL,
         ]
         .into_iter()
         .filter(|part| !part.trim().is_empty())

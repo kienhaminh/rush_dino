@@ -158,43 +158,6 @@ impl crate::engine::AgentEngine {
         let variant = PromptVariant::Operator;
         if let Some(binding) = self.epochs.conversation_binding(conversation_id).await? {
             if binding.variant == variant {
-                // Upgrade changed prompt contracts once without clearing history.
-                if crate::project_context::needs_instruction_upgrade(
-                    &binding.epoch.snapshot.layers.project_context,
-                ) || crate::system_prompt::needs_main_response_upgrade(
-                    &binding.epoch.snapshot.layers,
-                ) || crate::system_prompt::needs_safety_upgrade(&binding.epoch.snapshot.layers)
-                    || (self.background_kind(conversation_id).await?.is_none()
-                        && self
-                            .session_ctx
-                            .active_definitions()
-                            .iter()
-                            .any(|tool| tool.name == "task")
-                        && !binding
-                            .epoch
-                            .snapshot
-                            .layers
-                            .l1_static
-                            .contains("## Task processing"))
-                    || (self.background_kind(conversation_id).await?.is_none()
-                        && self
-                            .session_ctx
-                            .active_definitions()
-                            .iter()
-                            .any(|tool| tool.name == "skill_search")
-                        && !binding
-                            .epoch
-                            .snapshot
-                            .layers
-                            .l2_slow
-                            .contains("## Skill discovery"))
-                {
-                    let fresh = self.conversation_snapshot(conversation_id, variant).await;
-                    return self
-                        .epochs
-                        .rebind_conversation(conversation_id, variant, fresh)
-                        .await;
-                }
                 return Ok(binding.epoch);
             }
         }

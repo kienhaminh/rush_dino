@@ -1,12 +1,12 @@
 # Prompt context, Specs, Library and skills
 
-A conversation's system prompt is an Epoch snapshot, refreshed at the next successful compaction or context reset (with two narrow exceptions: a prompt contract change and Pinned instructions), so the prefix stays cache-stable and a running turn never sees its instructions change. Its Project context is Project instructions plus approved Spec criteria; nothing else from the Library is injected. Specs change only through operator-approved immutable revisions and bind Workflows and Verifier scoring. Other Documents are found on demand through per-Project full-text search that is never stale. Skills are discovered live, and a skill selected for a run is frozen with that run.
+A conversation's system prompt is an Epoch snapshot, refreshed only at the next successful compaction or context reset (Pinned instructions are the one exception), so the prefix stays cache-stable and a running turn never sees its instructions change. Its Project context is Project instructions plus approved Spec criteria; nothing else from the Library is injected. Specs change only through operator-approved immutable revisions and bind Workflows and Verifier scoring. Other Documents are found on demand through per-Project full-text search that is never stale. Skills are discovered live, and a skill selected for a run is frozen with that run.
 
 ## Prompts are Epoch snapshots refreshed at compaction (ADR 0005, ADR 0023)
 
 - A conversation captures its system prompt when its context starts and keeps it across turns and server restarts.
 - Changes to instruction files, user preferences, skill and agent indexes, Project context, Dreamer Guidance items and Pinned instructions reach the prompt at the next successful compaction or context reset. The next turn uses the refreshed prompt; the current turn keeps its original one. Failed compaction keeps the existing prompt. In Project prompts, the Project's Guidance replaces Main's.
-- Exception: when the prompt contract itself changes (for example new discovery or safety sections), an existing binding rebinds once at the next new-turn boundary without clearing history; a running turn keeps its prompt.
+- No code-side contract check rebinds a bound prompt: when RushDino's own prompt text changes, a conversation takes it up at its next compaction or reset (ADR 0042).
 - Exception: Pinned instructions (ADR 0035) reach the current Main conversation at once as a context message outside the cache-stable prefix, and the Epoch at its next refresh.
 - Starting a conversation, resetting its context or switching its provider or model loads the current files. Main loads `AGENTS.md` (or the onboarding `BOOTSTRAP.md`), `SOUL.md`, `IDENTITY.md` and `USER.md`.
 - `MEMORY.md` and daily notes are read from their current contents through memory tools, independently of prompt refresh.
@@ -68,7 +68,7 @@ Why: the operator wants a numbered structure arranged with the PM. Rejected: num
 - Each run retains the exact loaded `SKILL.md` with its source path and hash, and executes on that snapshot even if the file changes while queued. Selection does not change the conversation's Epoch; the skill body is injected into that run only. Run records expose skill provenance without duplicating instruction bodies.
 - Agents discover skills through live lexical name and description search and explicitly load what is relevant. Search and load read the installed files, not a catalog frozen in the Epoch. Loaded results stay in the run's tool trace; a later explicit load can get a newer version. Resource files a skill references are read through scoped file tools and are not frozen with it.
 - Selecting or loading a skill never registers or authorizes tools. Disabled skills and tools, agent allowlists and Project scope remain authoritative.
-- Sessions without discovery tools keep the static skill index in the Epoch. The bundled Workflow orchestration guidance stays preloaded.
+- Sessions without discovery tools keep the static skill index in the Epoch and the bundled Workflow orchestration guidance preloaded. Sessions with discovery load it on demand (ADR 0043).
 - Experiments keep their frozen skill subsets and static index; Trials cannot search or load live skills, which would bypass the Variant subset and read the mutable live home.
 
 Why: a frozen catalog in the Epoch goes stale until the next compaction, while a run must execute exactly what was admitted. Lexical search avoids a graph service or model-backed ranker.
@@ -85,3 +85,17 @@ Why: one fixed budget compacted large-window models far too early and let small-
 - `BOOTSTRAP.md` leads the prompt until `IDENTITY.md` differs from its template. The switch to `AGENTS.md`, and the deletion of `BOOTSTRAP.md`, happen only when a new Epoch is frozen (a conversation's first turn, a compaction or a reset), so a bound prompt never changes mid-conversation.
 
 Why: unbounded hand-written files grew every request, and the old rule deleted `BOOTSTRAP.md` only on the cron path, leaving Main's chat on the onboarding prompt.
+
+## A bound prompt changes only at compaction or reset (ADR 0042)
+
+- Once a conversation is bound to an Epoch, nothing rebinds it before its next successful compaction or reset: no per-turn checks for missing prompt sections or retired wording. A Project coordinator session builds its prompt snapshot only when it has no binding.
+
+Why: the contract checks multiplied with every prompt change, each a hidden rebind that broke the cache and made prompt behavior hard to predict. The cost is that a long-lived conversation runs on older prompt text until it compacts.
+
+## Main's prompt keeps identity and rules; specialist guidance lives in skills (ADR 0043)
+
+- Main's system prompt carries its identity files, language, safety, the short tool and reply rules, response synthesis, the teammate list, Guidance, user preferences and Pinned instructions.
+- Project coordination and team management (the `team-coordination` skill) and Task and Workflow orchestration (the `workflow-orchestration` skill) are loaded on demand; the prompt keeps a one-line pointer to each. Sessions without skill discovery keep the orchestration guidance preloaded.
+
+Why: the operational guidance cost several thousand tokens on every turn, most of which never coordinate anything. The cost is one extra `skill_load` call on turns that do.
+
