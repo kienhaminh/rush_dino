@@ -28,7 +28,7 @@ impl AnthropicProvider {
             },
         };
         Self {
-            client: Client::new(),
+            client: crate::http::client(),
             model: model.trim().to_owned(),
             auth,
             base_url: None,
@@ -77,19 +77,20 @@ impl AnthropicProvider {
         tracing::debug!(model = %body["model"].as_str().unwrap_or("unknown"), "anthropic chat request");
 
         let call_start = std::time::Instant::now();
-        let response = self
-            .authenticate(self.client.post(self.endpoint()))
-            .header("anthropic-version", "2023-06-01")
-            .json(&body)
-            .timeout(std::time::Duration::from_secs(60))
-            .send()
-            .await
-            .map_err(|e| {
-                AppError::ProviderFailed(ProviderFailure::request(
-                    &e,
-                    std::time::Duration::from_secs(60),
-                ))
-            })?;
+        // A whole reply arrives at once, so this call keeps a total limit.
+        let response = crate::http::send(
+            self.authenticate(self.client.post(self.endpoint()))
+                .header("anthropic-version", "2023-06-01")
+                .json(&body)
+                .timeout(std::time::Duration::from_secs(300)),
+        )
+        .await
+        .map_err(|e| {
+            AppError::ProviderFailed(ProviderFailure::request(
+                &e,
+                std::time::Duration::from_secs(300),
+            ))
+        })?;
 
         if !response.status().is_success() {
             let status = response.status();
@@ -164,19 +165,15 @@ impl AnthropicProvider {
         tracing::debug!(model = %body["model"].as_str().unwrap_or("unknown"), "anthropic stream_chat request");
 
         let call_start = std::time::Instant::now();
-        let response = self
-            .authenticate(self.client.post(self.endpoint()))
-            .header("anthropic-version", "2023-06-01")
-            .json(&body)
-            .timeout(std::time::Duration::from_secs(60))
-            .send()
-            .await
-            .map_err(|e| {
-                AppError::ProviderFailed(ProviderFailure::request(
-                    &e,
-                    std::time::Duration::from_secs(60),
-                ))
-            })?;
+        let response = crate::http::send(
+            self.authenticate(self.client.post(self.endpoint()))
+                .header("anthropic-version", "2023-06-01")
+                .json(&body),
+        )
+        .await
+        .map_err(|e| {
+            AppError::ProviderFailed(ProviderFailure::request(&e, crate::http::READ_TIMEOUT))
+        })?;
 
         if !response.status().is_success() {
             let status = response.status();

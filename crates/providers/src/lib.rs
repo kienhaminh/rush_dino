@@ -1,5 +1,6 @@
 mod anthropic;
 pub mod catalog;
+mod http;
 mod openai;
 pub mod opencode;
 pub mod subscription_quota;

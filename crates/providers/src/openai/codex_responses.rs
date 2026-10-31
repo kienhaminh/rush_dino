@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use std::time::Duration;
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -60,7 +59,7 @@ pub struct CodexResponsesProvider {
 impl CodexResponsesProvider {
     pub fn new(model: String, access_token: String) -> Self {
         Self {
-            client: Client::new(),
+            client: crate::http::client(),
             url: CODEX_URL.to_owned(),
             model: model.trim().to_owned(),
             access_token: access_token.trim().to_owned(),
@@ -177,17 +176,15 @@ impl CodexResponsesProvider {
                 Some(key) => request.header("session_id", key),
                 None => request,
             };
-            let response = match request
-                .json(&body)
-                .timeout(Duration::from_secs(300))
-                .send()
-                .await
-            {
+            let response = match crate::http::send(request.json(&body)).await {
                 Ok(r) => r,
                 Err(e) => {
                     let _ = tx
                         .send(ChatChunk::failed(
-                            rushdino_common::ProviderFailure::request(&e, Duration::from_secs(300)),
+                            rushdino_common::ProviderFailure::request(
+                                &e,
+                                crate::http::READ_TIMEOUT,
+                            ),
                         ))
                         .await;
                     return;

@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use std::time::Duration;
 
 use reqwest::Client;
 use serde_json::json;
@@ -105,7 +104,7 @@ impl ResponsesProvider {
         is_reasoning_model: bool,
     ) -> Self {
         Self {
-            client: Client::new(),
+            client: crate::http::client(),
             base_url: base_url.trim().to_owned(),
             model: model.trim().to_owned(),
             api_key: api_key.map(|k| k.trim().to_owned()),
@@ -300,22 +299,21 @@ impl ResponsesProvider {
         headers.insert("accept", "text/event-stream".parse().unwrap());
 
         crate::spawn_stream(tx.clone(), async move {
-            let mut req = client
-                .post(&url)
-                .headers(headers)
-                .json(&body)
-                .timeout(Duration::from_secs(300));
+            let mut req = client.post(&url).headers(headers).json(&body);
 
             if !api_key.is_empty() {
                 req = req.bearer_auth(&api_key);
             }
 
-            let response = match req.send().await {
+            let response = match crate::http::send(req).await {
                 Ok(r) => r,
                 Err(e) => {
                     let _ = tx
                         .send(ChatChunk::failed(
-                            rushdino_common::ProviderFailure::request(&e, Duration::from_secs(300)),
+                            rushdino_common::ProviderFailure::request(
+                                &e,
+                                crate::http::READ_TIMEOUT,
+                            ),
                         ))
                         .await;
                     return;
