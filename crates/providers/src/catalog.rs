@@ -579,6 +579,14 @@ pub fn context_window_for_model(model_id: &str) -> Option<u32> {
         .and_then(|info| info.context_window)
 }
 
+/// Context budget, in tokens, when the operator sets no `agent.max_context_tokens`.
+pub const DEFAULT_CONTEXT_CAP: usize = 272_000;
+
+/// The model's catalog window, never above `cap`; `cap` when the model is not in the catalog.
+pub fn context_budget(model_id: &str, cap: usize) -> usize {
+    context_window_for_model(model_id).map_or(cap, |window| (window as usize).min(cap))
+}
+
 pub fn get_static_models(kind: Provider) -> Vec<ModelInfo> {
     match kind {
         Provider::OpenAI => {
@@ -597,3 +605,7 @@ pub fn get_static_models(kind: Provider) -> Vec<ModelInfo> {
         _ => Vec::new(),
     }
 }
+
+#[cfg(test)]
+#[path = "catalog_tests.rs"]
+mod tests;

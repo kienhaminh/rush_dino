@@ -62,7 +62,7 @@ impl Default for AgentConfig {
             tool_selection: Default::default(),
             model_selection: Default::default(),
             max_iterations: 10,
-            max_context_tokens: 200_000,
+            max_context_tokens: rushdino_providers::catalog::DEFAULT_CONTEXT_CAP,
             tool_timeout_secs: 30,
             model_override: None,
             system_prompt: "You are RushDino, a local-first AI agent.".to_owned(),

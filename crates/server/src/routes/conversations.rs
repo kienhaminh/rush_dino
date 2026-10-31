@@ -8,7 +8,7 @@ use rushdino_common::{
     models::{Conversation, LOCAL_CONVERSATION_OWNER_ID},
     AppError, Result,
 };
-use rushdino_providers::catalog::context_window_for_model;
+use rushdino_providers::catalog::context_budget;
 
 use crate::{state::AppState, usage_pricing::compute_usage_costs};
 
@@ -158,11 +158,8 @@ async fn build_latest_metrics(
     let Some(usage) = engine.latest_usage_metric(conversation_id).await? else {
         return Ok(None);
     };
-    let budget = engine.config().max_context_tokens;
-    let limit_tokens = Some(
-        context_window_for_model(&usage.model)
-            .map_or(budget, |window| (window as usize).min(budget)) as i64,
-    );
+    let limit_tokens =
+        Some(context_budget(&usage.model, engine.config().max_context_tokens) as i64);
     let (input_cost, output_cost) = compute_usage_costs(
         &usage.provider,
         &usage.model,

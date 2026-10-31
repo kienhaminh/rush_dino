@@ -6,7 +6,7 @@ use chrono::{Duration, Utc};
 use serde::Serialize;
 
 use rushdino_common::Result;
-use rushdino_providers::catalog::context_window_for_model;
+use rushdino_providers::catalog::context_budget;
 
 use crate::state::AppState;
 
@@ -138,8 +138,7 @@ async fn build_session_summary(state: AppState, conversation_id: &str) -> Result
         .or_else(|| latest_run.map(|run| run.provider.clone()));
     let limit_tokens = model
         .as_deref()
-        .and_then(context_window_for_model)
-        .map(|window| (window as usize).min(engine.config().max_context_tokens) as u32);
+        .map(|model| context_budget(model, engine.config().max_context_tokens) as u32);
     let prompt_tokens = latest_usage.as_ref().map(|usage| usage.prompt_tokens);
     let completion_tokens = latest_usage.as_ref().map(|usage| usage.completion_tokens);
     let total_tokens = latest_usage.as_ref().map(|usage| usage.total_tokens);

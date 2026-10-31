@@ -178,14 +178,19 @@ async fn drive(
     let mut archived = Vec::new();
     let mut guard = TurnGuard::new(config.repeated_tool_calls);
 
+    let context_budget = rushdino_providers::catalog::context_budget(
+        config.model_override.as_deref().unwrap_or(provider.model()),
+        config.max_context_tokens,
+    );
+
     for iteration in 0..config.max_iterations {
-        if needs_compaction(&messages, config.max_context_tokens, &config.compaction) {
+        if needs_compaction(&messages, context_budget, &config.compaction) {
             let compacted = crate::tracing::scope::within(
                 trace,
                 compact_messages(
                     provider,
                     messages.clone(),
-                    config.max_context_tokens,
+                    context_budget,
                     &config.compaction,
                 ),
             )

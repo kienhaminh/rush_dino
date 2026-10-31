@@ -89,6 +89,7 @@ Gaps shipped on purpose, one line each. Delete an entry when it is fixed; add th
 
 ## Agent runs
 
+- **The context budget reads only the static OpenAI and Anthropic catalog.** OpenRouter, OpenCode and Vercel models, whose catalogs carry a context window, fall back to the 272k cap (ADR 0040). The token estimate (characters / 4) also leaves out tool schemas.
 - **agent-cli still hand-documents older CLI commands.**
 - **The eval shows Dino over-asks and under-delivers in places.**
 - **A streamed turn drops the text the model writes before a tool call.**

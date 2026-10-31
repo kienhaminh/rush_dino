@@ -72,3 +72,9 @@ Why: the operator wants a numbered structure arranged with the PM. Rejected: num
 - Experiments keep their frozen skill subsets and static index; Trials cannot search or load live skills, which would bypass the Variant subset and read the mutable live home.
 
 Why: a frozen catalog in the Epoch goes stale until the next compaction, while a run must execute exactly what was admitted. Lexical search avoids a graph service or model-backed ranker.
+
+## The context budget follows the model, capped at 272k (ADR 0040)
+
+- A turn's context budget is the running model's catalog context window, never above `agent.max_context_tokens` (default 272,000). A model with a smaller window uses its window; a larger or uncatalogued model uses the cap. Compaction and the context meter use the same budget.
+
+Why: one fixed budget compacted large-window models far too early and let small-window models overflow. The cap keeps prompt cost and latency bounded on very large windows.
