@@ -976,8 +976,18 @@ impl crate::engine::AgentEngine {
         let user_msg_id = user_msg.id.clone();
         // Memory and Knowledge load passively: at most a pointer at the tail of the context,
         // just before the user's message, so the agent notices it and searches itself
-        // (ADR 0051). A Telegram group gets none (ADR 0050).
-        if !is_telegram_group {
+        // (ADR 0051). A Telegram group gets none; it recalls only its own history (ADR 0050).
+        if is_telegram_group {
+            let loaded: Vec<&str> = messages
+                .iter()
+                .map(|message| message.id.as_str())
+                .chain([user_msg_id.as_str()])
+                .collect();
+            messages.extend(
+                self.telegram_group_recall_message(conversation_id, spoken, &loaded)
+                    .await,
+            );
+        } else {
             messages.extend(self.recall_hint_message(spoken).await);
         }
         messages.push(user_msg);

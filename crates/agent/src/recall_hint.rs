@@ -28,7 +28,7 @@ pub(crate) struct RecallSources<'a> {
 }
 
 /// The words of `text` worth matching on.
-fn terms(text: &str) -> Vec<String> {
+pub(crate) fn terms(text: &str) -> Vec<String> {
     let mut terms: Vec<String> = text
         .to_lowercase()
         .split(|ch: char| !ch.is_alphanumeric())
@@ -41,7 +41,7 @@ fn terms(text: &str) -> Vec<String> {
 }
 
 /// How many of `terms` `text` contains.
-fn shared(terms: &[String], text: &str) -> usize {
+pub(crate) fn shared(terms: &[String], text: &str) -> usize {
     let text = text.to_lowercase();
     terms
         .iter()
@@ -50,11 +50,11 @@ fn shared(terms: &[String], text: &str) -> usize {
 }
 
 /// Whether `count` shared terms clearly relate a source to a message with `terms`.
-fn relates(count: usize, terms: &[String]) -> bool {
+pub(crate) fn relates(count: usize, terms: &[String]) -> bool {
     count >= terms.len().min(2) && count > 0
 }
 
-fn excerpt(text: &str) -> String {
+pub(crate) fn excerpt(text: &str) -> String {
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let cut = truncate_chars(&line, EXCERPT_CHARS);
     if cut.len() < line.len() {

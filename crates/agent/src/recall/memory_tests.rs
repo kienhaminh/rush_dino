@@ -13,15 +13,12 @@ async fn file_results_survive_an_unreadable_observation_store() {
     std::fs::write(home.path().join("MEMORY.md"), "The user prefers tabs.\n").unwrap();
     // No migrations: the observations table does not exist, so its query fails.
     let pool = SqlitePool::connect(":memory:").await.expect("sqlite");
-    let tool = MemorySearchTool::new(
+    let tool = MemoryRecall::new(
         Arc::new(MemoryManager::new(home.path().to_path_buf())),
         ObservationStore::new(Arc::new(pool)),
         None,
     );
-    let output = tool
-        .execute(json!({"query": "tabs"}))
-        .await
-        .expect("search");
+    let output = tool.run(json!({"query": "tabs"})).await.expect("search");
     let output: Value = serde_json::from_str(&output).unwrap();
     assert_eq!(
         output["global"]["files"][0]["path"], "MEMORY.md",
@@ -68,7 +65,7 @@ async fn memory_comes_in_separate_project_and_global_layers() {
         .await
         .unwrap();
     }
-    let tool = MemorySearchTool::new(
+    let tool = MemoryRecall::new(
         Arc::new(MemoryManager::new(home.path().to_path_buf())),
         ObservationStore::new(pool),
         None,
@@ -76,7 +73,7 @@ async fn memory_comes_in_separate_project_and_global_layers() {
     let in_project = |args: Value| {
         project_scope::within(
             Some(project_scope::ProjectScope::Project("p1".into())),
-            tool.execute(args),
+            tool.run(args),
         )
     };
 
@@ -102,7 +99,7 @@ async fn memory_comes_in_separate_project_and_global_layers() {
     assert!(project_only.get("global").is_none(), "{project_only}");
 
     let outside: Value =
-        serde_json::from_str(&tool.execute(json!({"query": "prices"})).await.unwrap()).unwrap();
+        serde_json::from_str(&tool.run(json!({"query": "prices"})).await.unwrap()).unwrap();
     // Outside any Project the harness finds every Project's Memory, each in its own layer.
     assert!(outside.get("project").is_none(), "{outside}");
     assert_eq!(outside["global"]["memory"][0]["id"], "g");
@@ -130,7 +127,7 @@ async fn memory_comes_in_separate_project_and_global_layers() {
     assert!(outside["precedence"].is_string());
     let projects_only: Value = serde_json::from_str(
         &tool
-            .execute(json!({"query": "prices", "layer": "project"}))
+            .run(json!({"query": "prices", "layer": "project"}))
             .await
             .unwrap(),
     )
@@ -163,7 +160,7 @@ async fn memory_comes_in_separate_project_and_global_layers() {
     let group: Value = serde_json::from_str(
         &crate::tools::bash::with_tool_execution_context(
             in_group,
-            tool.execute(json!({"query": "prices"})),
+            tool.run(json!({"query": "prices"})),
         )
         .await
         .unwrap(),

@@ -76,10 +76,10 @@ async fn recall_is_read_only_attributed_shared_by_members_and_external_sources_a
     ] {
         sqlx::query("INSERT INTO messages (id,conversation_id,role,content,created_at) VALUES (?,?,'assistant',?,'2026-09-25T00:00:00Z')").bind(id).bind(conversation).bind(content).execute(pool.as_ref()).await.unwrap();
     }
-    let tool = ConversationHistoryTool::new(pool.clone());
+    let tool = HistoryRecall::new(pool.clone());
     let local = with_tool_execution_context(
         context("desktop"),
-        tool.execute(json!({"action":"search","query":"Research result"})),
+        tool.run(json!({"action":"search","query":"Research result"})),
     )
     .await
     .unwrap();
@@ -97,7 +97,7 @@ async fn recall_is_read_only_attributed_shared_by_members_and_external_sources_a
         .any(|v| v["source"] == "agent" && v["kind"] == "agent" && v["messageId"] == "m3"));
     let read_agent = with_tool_execution_context(
         context("desktop"),
-        tool.execute(json!({"action":"read","conversationId":"agent-session"})),
+        tool.run(json!({"action":"read","conversationId":"agent-session"})),
     )
     .await
     .unwrap();
@@ -113,7 +113,7 @@ async fn recall_is_read_only_attributed_shared_by_members_and_external_sources_a
     for member in [teammate, delegated] {
         let results = with_tool_execution_context(
             member,
-            tool.execute(json!({"action":"search","query":"Research result"})),
+            tool.run(json!({"action":"search","query":"Research result"})),
         )
         .await
         .unwrap();
@@ -122,7 +122,7 @@ async fn recall_is_read_only_attributed_shared_by_members_and_external_sources_a
     }
     let external = with_tool_execution_context(
         context("telegram-chat"),
-        tool.execute(json!({"action":"search","query":"Research result"})),
+        tool.run(json!({"action":"search","query":"Research result"})),
     )
     .await
     .unwrap();
@@ -130,26 +130,26 @@ async fn recall_is_read_only_attributed_shared_by_members_and_external_sources_a
     assert_eq!(external["items"].as_array().unwrap().len(), 1);
     assert!(with_tool_execution_context(
         context("telegram-chat"),
-        tool.execute(json!({"action":"read","conversationId":"desktop"}))
+        tool.run(json!({"action":"read","conversationId":"desktop"}))
     )
     .await
     .is_err());
     assert!(with_tool_execution_context(
         context("telegram-chat"),
-        tool.execute(json!({"action":"read","conversationId":"agent-session"}))
+        tool.run(json!({"action":"read","conversationId":"agent-session"}))
     )
     .await
     .is_err());
     let page = with_tool_execution_context(
         context("desktop"),
-        tool.execute(json!({"action":"search","query":"Research result","limit":1})),
+        tool.run(json!({"action":"search","query":"Research result","limit":1})),
     )
     .await
     .unwrap();
     let page: Value = serde_json::from_str(&page).unwrap();
     let next = with_tool_execution_context(
         context("desktop"),
-        tool.execute(json!({"action":"search","query":"Research result","limit":1,"before":page["nextBefore"]})),
+        tool.run(json!({"action":"search","query":"Research result","limit":1,"before":page["nextBefore"]})),
     ).await.unwrap();
     let next: Value = serde_json::from_str(&next).unwrap();
     assert_eq!(next["items"].as_array().unwrap().len(), 1);
@@ -186,8 +186,8 @@ async fn search_ranks_older_multi_term_match_ahead_of_newer_weak_match() {
 
     let result = with_tool_execution_context(
         context("desktop"),
-        ConversationHistoryTool::new(pool.clone())
-            .execute(json!({"action":"search","query":"amber violet silver"})),
+        HistoryRecall::new(pool.clone())
+            .run(json!({"action":"search","query":"amber violet silver"})),
     )
     .await
     .unwrap();
@@ -210,8 +210,7 @@ async fn search_recalls_vietnamese_text_without_diacritics() {
 
     let result = with_tool_execution_context(
         context("desktop"),
-        ConversationHistoryTool::new(pool.clone())
-            .execute(json!({"action":"search","query":"nguoi"})),
+        HistoryRecall::new(pool.clone()).run(json!({"action":"search","query":"nguoi"})),
     )
     .await
     .unwrap();
@@ -234,8 +233,7 @@ async fn search_snippet_keeps_late_match_within_a_bounded_excerpt() {
 
     let result = with_tool_execution_context(
         context("desktop"),
-        ConversationHistoryTool::new(pool.clone())
-            .execute(json!({"action":"search","query":"late-match"})),
+        HistoryRecall::new(pool.clone()).run(json!({"action":"search","query":"late-match"})),
     )
     .await
     .unwrap();
@@ -261,8 +259,7 @@ async fn search_snippet_keeps_late_match_within_a_bounded_excerpt() {
     .await;
     let result = with_tool_execution_context(
         context("desktop"),
-        ConversationHistoryTool::new(pool.clone())
-            .execute(json!({"action":"search","query":long_term})),
+        HistoryRecall::new(pool.clone()).run(json!({"action":"search","query":long_term})),
     )
     .await
     .unwrap();
@@ -291,7 +288,7 @@ async fn ranked_pages_exhaust_equal_rank_matches_without_duplicates() {
         "2026-10-01T00:00:00Z",
     )
     .await;
-    let tool = ConversationHistoryTool::new(pool.clone());
+    let tool = HistoryRecall::new(pool.clone());
     let mut before = Value::Null;
     let mut found = Vec::new();
     for _ in 0..5 {
@@ -299,7 +296,7 @@ async fn ranked_pages_exhaust_equal_rank_matches_without_duplicates() {
         if !before.is_null() {
             args["before"] = before;
         }
-        let result = with_tool_execution_context(context("desktop"), tool.execute(args))
+        let result = with_tool_execution_context(context("desktop"), tool.run(args))
             .await
             .unwrap();
         let result: Value = serde_json::from_str(&result).unwrap();
@@ -367,7 +364,7 @@ async fn scope_decides_what_history_every_member_finds() {
         "2026-09-23T00:00:00Z",
     )
     .await;
-    let tool = ConversationHistoryTool::new(pool.clone());
+    let tool = HistoryRecall::new(pool.clone());
     let search_as = |context: ToolExecutionContext, scope: Option<ProjectScope>| {
         let tool = &tool;
         async move {
@@ -375,7 +372,7 @@ async fn scope_decides_what_history_every_member_finds() {
                 scope,
                 with_tool_execution_context(
                     context,
-                    tool.execute(json!({"action":"search","query":"scope-token"})),
+                    tool.run(json!({"action":"search","query":"scope-token"})),
                 ),
             )
             .await
@@ -424,7 +421,7 @@ async fn scope_decides_what_history_every_member_finds() {
             in_a.clone(),
             with_tool_execution_context(
                 member,
-                tool.execute(json!({"action":"read","conversationId":"project-b-chat"})),
+                tool.run(json!({"action":"read","conversationId":"project-b-chat"})),
             ),
         )
         .await
@@ -444,7 +441,7 @@ async fn scope_decides_what_history_every_member_finds() {
         Some(ProjectScope::Main),
         with_tool_execution_context(
             context("general-chat"),
-            tool.execute(json!({"action":"read","conversationId":"project-b-chat"})),
+            tool.run(json!({"action":"read","conversationId":"project-b-chat"})),
         ),
     )
     .await
@@ -464,10 +461,10 @@ async fn search_quotes_fts_syntax_and_rejects_punctuation_only_input() {
         "2026-09-25T00:00:00Z",
     )
     .await;
-    let tool = ConversationHistoryTool::new(pool.clone());
+    let tool = HistoryRecall::new(pool.clone());
     let result = with_tool_execution_context(
         context("desktop"),
-        tool.execute(json!({"action":"search","query":"alpha\" OR * NEAR/2"})),
+        tool.run(json!({"action":"search","query":"alpha\" OR * NEAR/2"})),
     )
     .await
     .unwrap();
@@ -475,7 +472,7 @@ async fn search_quotes_fts_syntax_and_rejects_punctuation_only_input() {
     assert_eq!(result["items"][0]["messageId"], "syntax-safe");
     assert!(with_tool_execution_context(
         context("desktop"),
-        tool.execute(json!({"action":"search","query":"... ***"})),
+        tool.run(json!({"action":"search","query":"... ***"})),
     )
     .await
     .is_err());
@@ -495,13 +492,13 @@ async fn get_reads_entire_long_message_in_unicode_pages_without_widening_authori
         "2026-09-25T00:00:00Z",
     )
     .await;
-    let tool = ConversationHistoryTool::new(pool.clone());
+    let tool = HistoryRecall::new(pool.clone());
     let mut offset = 0;
     let mut reconstructed = String::new();
     loop {
         let result = with_tool_execution_context(
             context("desktop"),
-            tool.execute(json!({
+            tool.run(json!({
                 "action":"get", "messageId":"long-evidence", "offset":offset
             })),
         )
@@ -525,7 +522,7 @@ async fn get_reads_entire_long_message_in_unicode_pages_without_widening_authori
     assert_eq!(reconstructed, body);
     assert!(with_tool_execution_context(
         context("external"),
-        tool.execute(json!({
+        tool.run(json!({
             "action":"get", "messageId":"long-evidence"
         }))
     )
@@ -533,7 +530,7 @@ async fn get_reads_entire_long_message_in_unicode_pages_without_widening_authori
     .is_err());
     assert!(with_tool_execution_context(
         context("desktop"),
-        tool.execute(json!({
+        tool.run(json!({
             "action":"get", "messageId":"long-evidence", "conversationId":"desktop"
         }))
     )

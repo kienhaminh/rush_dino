@@ -117,6 +117,29 @@ impl AgentEngine {
         (registry, session)
     }
 
+    /// Excerpts of this group's own earlier messages related to `spoken` and not among the
+    /// `loaded` context, as an ephemeral message (ADR 0050). A failed search only skips it.
+    pub(crate) async fn telegram_group_recall_message(
+        &self,
+        conversation_id: &str,
+        spoken: &str,
+        loaded: &[&str],
+    ) -> Option<rushdino_common::models::Message> {
+        let recall = crate::recall::group::recall(&self.pool, conversation_id, spoken, loaded)
+            .await
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, "group history recall failed");
+                None
+            })?;
+        let mut message = rushdino_common::models::Message::new(
+            uuid::Uuid::new_v4().to_string(),
+            Role::User,
+            recall,
+        );
+        message.is_ephemeral = Some(true);
+        Some(message)
+    }
+
     /// The group's system prompt carries no shared memory files (ADR 0050).
     pub(crate) fn telegram_group_system_message(&self) -> rushdino_common::models::Message {
         let prompt = group_system_prompt();
