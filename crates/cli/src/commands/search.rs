@@ -98,15 +98,56 @@ pub async fn knowledge(args: KnowledgeArgs) -> Result<()> {
     .await
 }
 
-/// Searches past conversations, optionally within one project.
+/// Searches past conversations: inside a Project its own and general history, otherwise all of
+/// it, printed per layer.
 pub async fn history(query: String, project: Option<String>, limit: u32, json: bool) -> Result<()> {
-    agent_tool(
-        "history",
-        json!({"action": "search", "query": query, "limit": limit.min(30)}),
-        project,
-        json,
-    )
-    .await
+    let data = client()?
+        .post(
+            "/api/agent-tools/history",
+            json!({
+                "args": {"action": "search", "query": query, "limit": limit.min(30)},
+                "projectId": project,
+            }),
+        )
+        .await?;
+    if json {
+        return print_json(&data);
+    }
+    let items = data["items"].as_array().cloned().unwrap_or_default();
+    if items.is_empty() {
+        println!("{} Nothing found.", "i".yellow());
+        return Ok(());
+    }
+    let mut layers: Vec<(String, Vec<&serde_json::Value>)> = Vec::new();
+    for item in &items {
+        let heading = match item["layer"].as_str() {
+            Some("project") => format!(
+                "## Project: {}",
+                item["projectName"]
+                    .as_str()
+                    .or(item["projectId"].as_str())
+                    .unwrap_or("-")
+            ),
+            _ => "## General conversations".to_owned(),
+        };
+        match layers.iter_mut().find(|(known, _)| *known == heading) {
+            Some((_, found)) => found.push(item),
+            None => layers.push((heading, vec![item])),
+        }
+    }
+    for (heading, found) in layers {
+        println!("{}", heading.bold());
+        for item in found {
+            println!(
+                "  - {} [{}] {}",
+                item["title"].as_str().unwrap_or("-"),
+                item["conversationId"].as_str().unwrap_or("-").dimmed(),
+                item["content"].as_str().unwrap_or("").replace('\n', " ")
+            );
+        }
+        println!();
+    }
+    Ok(())
 }
 
 /// Prints each Memory layer under its own heading, so the two are never read as one.

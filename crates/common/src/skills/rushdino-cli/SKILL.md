@@ -77,7 +77,7 @@ Create and start durable Workflows through the `workflow` tool; the CLI is for i
 | `rushdino workflow catalog [--json]` | The Workflow catalog | `rushdino workflow catalog --json` |
 | `rushdino workflow create\|update [<id>] --file <json>` | Draft a Workflow; the operator approves it in the app | `rushdino workflow create --file review.json --json` |
 | `rushdino project spec list\|get --project <id> [<slug>]` | A project's Specs | `rushdino project spec list --project p1 --json` |
-| `rushdino session search <query> [--project <id>]` | Search past conversations | `rushdino session search "pricing decision" --json` |
+| `rushdino session search <query> [--project <id>]` | Search past conversations. Inside a Project: that Project's and general conversations, never another Project's; outside: all of them. Each result has a `layer` (`project` with `projectName`, or `global`) | `rushdino session search "pricing decision" --json` |
 | `rushdino memory search <query> [--layer all\|project\|global] [--project <id>]` | Search Memory in two labelled layers: `project` (that Project only; wins for its work) and `global` (the user across all work). An agent inside a Project always reads its own Project's layer | `rushdino memory search oolong --layer global --json` |
 | `rushdino knowledge search <query> --project <id>` | Search a project's library | `rushdino knowledge search pricing --project p1 --json` |
 

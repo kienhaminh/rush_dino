@@ -313,7 +313,7 @@ async fn ranked_pages_exhaust_equal_rank_matches_without_duplicates() {
 }
 
 #[tokio::test]
-async fn every_member_recalls_what_main_recalls_from_the_same_conversation() {
+async fn scope_decides_what_history_every_member_finds() {
     let pool = test_pool().await;
     for project in ["project-a", "project-b"] {
         sqlx::query(
@@ -358,63 +358,99 @@ async fn every_member_recalls_what_main_recalls_from_the_same_conversation() {
     )
     .await;
 
-    let tool = ConversationHistoryTool::new(pool.clone());
-    let search = crate::project_scope::within(
-        Some(crate::project_scope::ProjectScope::Project(
-            "project-a".into(),
-        )),
-        with_tool_execution_context(
-            context("project-a-chat"),
-            tool.execute(json!({"action":"search","query":"scope-token"})),
-        ),
-    )
-    .await
-    .unwrap();
-    let search: Value = serde_json::from_str(&search).unwrap();
-    assert_eq!(search["items"].as_array().unwrap().len(), 2);
-
-    let read = crate::project_scope::within(
-        Some(crate::project_scope::ProjectScope::Project(
-            "project-a".into(),
-        )),
-        with_tool_execution_context(
-            context("project-a-chat"),
-            tool.execute(json!({"action":"read","conversationId":"project-b-chat"})),
-        ),
+    insert_conversation(pool.as_ref(), "general-chat", "user", "desktop", None).await;
+    insert_message(
+        pool.as_ref(),
+        "in-general",
+        "general-chat",
+        "scope-token",
+        "2026-09-23T00:00:00Z",
     )
     .await;
-    let read: Value = serde_json::from_str(&read.unwrap()).unwrap();
-    assert_eq!(read["items"][0]["messageId"], "in-b");
-
-    let mut worker = context("project-a-chat");
-    worker.actor_id = "project-worker".into();
-    let result = crate::project_scope::within(
-        Some(ProjectScope::Project("project-a".into())),
-        with_tool_execution_context(
-            worker.clone(),
-            tool.execute(json!({"action":"search","query":"scope-token"})),
-        ),
-    )
-    .await
-    .unwrap();
-    let result: Value = serde_json::from_str(&result).unwrap();
-    assert_eq!(result["items"].as_array().unwrap().len(), 2, "{result}");
-
-    // A teammate answering an inbox message recalls from the conversation it works for.
+    let tool = ConversationHistoryTool::new(pool.clone());
+    let search_as = |context: ToolExecutionContext, scope: Option<ProjectScope>| {
+        let tool = &tool;
+        async move {
+            let output = crate::project_scope::within(
+                scope,
+                with_tool_execution_context(
+                    context,
+                    tool.execute(json!({"action":"search","query":"scope-token"})),
+                ),
+            )
+            .await
+            .unwrap();
+            let output: Value = serde_json::from_str(&output).unwrap();
+            let mut found: Vec<(String, String)> = output["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|item| {
+                    (
+                        item["messageId"].as_str().unwrap().to_owned(),
+                        item["layer"].as_str().unwrap().to_owned(),
+                    )
+                })
+                .collect();
+            found.sort();
+            found
+        }
+    };
+    let in_a = Some(ProjectScope::Project("project-a".into()));
+    let mut teammate = context("project-a-chat");
+    teammate.actor_id = "bronto".into();
+    teammate.delegation_depth = 1;
+    let expected = vec![
+        ("in-a".to_owned(), "project".to_owned()),
+        ("in-general".to_owned(), "global".to_owned()),
+    ];
+    // Scope, not the interface or who asks, decides what is found (ADR 0049): inside Project A,
+    // Main and a teammate find A's history and general history, never Project B's.
+    assert_eq!(
+        search_as(context("project-a-chat"), in_a.clone()).await,
+        expected
+    );
+    assert_eq!(search_as(teammate.clone(), in_a.clone()).await, expected);
+    // A teammate delegated into Project A from a general conversation reaches the same.
+    let mut delegated = context("general-chat");
+    delegated.actor_id = "bronto".into();
+    assert_eq!(search_as(delegated, in_a.clone()).await, expected);
+    // So does one answering an inbox message that came from a Project A conversation.
     let mut inbox = context("inbox-bronto@project-a-chat");
     inbox.actor_id = "bronto".into();
-    inbox.delegation_depth = 1;
-    let read = crate::project_scope::within(
-        Some(ProjectScope::Project("project-a".into())),
+    assert_eq!(search_as(inbox, in_a.clone()).await, expected);
+    for member in [context("project-a-chat"), teammate] {
+        assert!(crate::project_scope::within(
+            in_a.clone(),
+            with_tool_execution_context(
+                member,
+                tool.execute(json!({"action":"read","conversationId":"project-b-chat"})),
+            ),
+        )
+        .await
+        .is_err());
+    }
+
+    // Outside any Project the harness finds everything, each item labelled with its layer.
+    assert_eq!(
+        search_as(context("general-chat"), Some(ProjectScope::Main)).await,
+        vec![
+            ("in-a".to_owned(), "project".to_owned()),
+            ("in-b".to_owned(), "project".to_owned()),
+            ("in-general".to_owned(), "global".to_owned()),
+        ]
+    );
+    let named = crate::project_scope::within(
+        Some(ProjectScope::Main),
         with_tool_execution_context(
-            inbox,
+            context("general-chat"),
             tool.execute(json!({"action":"read","conversationId":"project-b-chat"})),
         ),
     )
     .await
     .unwrap();
-    let read: Value = serde_json::from_str(&read).unwrap();
-    assert_eq!(read["items"][0]["messageId"], "in-b");
+    let named: Value = serde_json::from_str(&named).unwrap();
+    assert_eq!(named["items"][0]["projectName"], "project-b");
 }
 
 #[tokio::test]

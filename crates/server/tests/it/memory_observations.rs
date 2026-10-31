@@ -261,7 +261,10 @@ async fn memory_write_writes_no_memory_and_search_reads_observations() {
     )
     .await;
     let leaked: Value = serde_json::from_str(&last_tool_result(&mock)).unwrap();
-    assert!(!leaked["global"].to_string().contains("PROJECT_MARKER"), "{leaked}");
+    assert!(
+        !leaked["global"].to_string().contains("PROJECT_MARKER"),
+        "{leaked}"
+    );
     assert!(leaked.get("project").is_none(), "{leaked}");
     project_turn(
         &api,

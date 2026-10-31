@@ -57,6 +57,37 @@ impl ConversationHistoryTool {
         }
     }
 
+    /// Marks each item with its layer, `project` (with the Project's name) or `global`, so a
+    /// recall never mixes one Project's history with another's or with general conversations.
+    /// Inside a Project, `project` is that Project.
+    async fn label_layers(&self, mut items: Vec<Value>, scope: Option<&str>) -> Result<Vec<Value>> {
+        let mut ids: Vec<String> = items
+            .iter()
+            .filter_map(|item| item["projectId"].as_str().map(str::to_owned))
+            .collect();
+        ids.sort();
+        ids.dedup();
+        let mut names = std::collections::HashMap::new();
+        for id in ids {
+            let name: Option<String> = sqlx::query_scalar("SELECT name FROM projects WHERE id=?")
+                .bind(&id)
+                .fetch_optional(self.pool.as_ref())
+                .await?;
+            names.insert(id, name);
+        }
+        for item in &mut items {
+            match item["projectId"].as_str().map(str::to_owned) {
+                Some(id) => {
+                    debug_assert!(scope.is_none_or(|scope| scope == id));
+                    item["layer"] = json!("project");
+                    item["projectName"] = json!(names.get(&id).cloned().flatten());
+                }
+                None => item["layer"] = json!("global"),
+            }
+        }
+        Ok(items)
+    }
+
     pub fn new(pool: Arc<SqlitePool>) -> Self {
         Self { pool }
     }
@@ -192,7 +223,7 @@ impl Tool for ConversationHistoryTool {
         .ok_or_else(|| AppError::Validation("user conversation required".into()))?;
         let current_source: String = current_row.get("source");
         let current_project: Option<String> = current_row.get("project_id");
-        let mut project_filter = authorized_project(&current_project)?;
+        let project_filter = authorized_project(&current_project)?;
 
         let linked_telegram = if current_source == "telegram" {
             sqlx::query_scalar::<_, bool>(
@@ -214,11 +245,12 @@ impl Tool for ConversationHistoryTool {
         } else {
             false
         };
+        // Who reads the answer decides the reach, not the interface: the operator's own app
+        // (desktop or web, both `desktop` conversations) or linked private Telegram chat may recall
+        // everything in scope; a shared Telegram group or unlinked chat, read by other people,
+        // stays in its own conversation.
         let cross = current_source == "desktop" || (linked_telegram && !telegram_group);
         let allow_agent_sessions = cross;
-        if allow_agent_sessions {
-            project_filter = None;
-        }
         if !cross
             && query
                 .conversation_id
@@ -239,7 +271,7 @@ impl Tool for ConversationHistoryTool {
                 "SELECT EXISTS(SELECT 1 FROM conversations c \
                  WHERE c.id=? AND c.owner_id='local' \
                    AND (c.kind='user' OR (? AND c.kind='agent')) \
-                   AND (? IS NULL OR c.project_id=?))",
+                   AND (? IS NULL OR c.project_id=? OR c.project_id IS NULL))",
             )
             .bind(target)
             .bind(allow_agent_sessions)
@@ -301,7 +333,7 @@ impl Tool for ConversationHistoryTool {
                    AND (c.kind='user' OR (? AND c.kind='agent')) \
                    AND (? IS NULL OR c.id=?) \
                    AND (? IS NULL OR c.source=?) \
-                   AND (? IS NULL OR c.project_id=?) \
+                   AND (? IS NULL OR c.project_id=? OR c.project_id IS NULL) \
                    AND (? IS NULL OR bm25(messages_fts)>? \
                         OR (bm25(messages_fts)=? AND \
                             (m.created_at<? OR (m.created_at=? AND m.id<?)))) \
@@ -336,7 +368,7 @@ impl Tool for ConversationHistoryTool {
                    AND (c.kind='user' OR (? AND c.kind='agent')) \
                    AND (? IS NULL OR c.id=?) \
                    AND (? IS NULL OR c.source=?) \
-                   AND (? IS NULL OR c.project_id=?) \
+                   AND (? IS NULL OR c.project_id=? OR c.project_id IS NULL) \
                    AND (? IS NULL OR m.id=?) \
                    AND (? IS NULL OR m.content LIKE ? ESCAPE '#') \
                    AND (? IS NULL OR m.created_at<? OR (m.created_at=? AND m.id<?)) \
@@ -405,6 +437,7 @@ impl Tool for ConversationHistoryTool {
                 })
             })
             .collect();
+        let items = self.label_layers(items, project_filter.as_deref()).await?;
         let next = rows.last().map(|row| {
             let mut cursor = json!({
                 "createdAt": row.get::<String, _>("created_at"),
@@ -427,8 +460,12 @@ impl Tool for ConversationHistoryTool {
 
 fn authorized_project(current_project: &Option<String>) -> Result<Option<String>> {
     match project_scope::current() {
+        // A run in a Project recalls that Project and global history, whether its conversation
+        // is the Project's own or a general one that delegated into the Project.
         Some(ProjectScope::Project(project_id))
-            if current_project.as_deref() == Some(&project_id) =>
+            if current_project
+                .as_deref()
+                .is_none_or(|current| current == project_id) =>
         {
             Ok(Some(project_id))
         }
@@ -513,7 +550,7 @@ async fn lookup_search_cursor_rank(
            AND (c.kind='user' OR (? AND c.kind='agent')) \
            AND (? IS NULL OR c.id=?) \
            AND (? IS NULL OR c.source=?) \
-           AND (? IS NULL OR c.project_id=?)",
+           AND (? IS NULL OR c.project_id=? OR c.project_id IS NULL)",
     )
     .bind(expression)
     .bind(&cursor.message_id)

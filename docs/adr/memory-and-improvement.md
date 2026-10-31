@@ -94,7 +94,11 @@ Why: keeping Project notes in global Memory was rejected because work facts belo
 
 Why (ADR 0048): one flat result list mixed a Project's facts with the user's general preferences and gave no sign which was which, so agents applied Project facts globally or across Projects. Labelled layers and a stated precedence make the scope part of every answer.
 
-Why (ADR 0047): members of one workspace work for the same user, so splitting what they may remember only made teammates re-ask what Main already knew. Accepted cost: a teammate in a desktop conversation can recall across Projects as Main can; Project isolation of a run still comes from its Project scope.
+- **Scope decides what recall finds, never the interface (ADR 0049).** Desktop, web and a linked Telegram chat are interfaces to the same harness. A run outside any Project finds all history; a run in a Project finds that Project's and general history and never another Project's, also when it reads a conversation by id. Every history result carries its `layer` (`project` with the Project's name, or `global`), like a Memory search. The only other limit is the audience: a shared Telegram group or an unlinked chat, read by other people, recalls only its own conversation.
+
+Why (ADR 0047): members of one workspace work for the same user, so splitting what they may remember only made teammates re-ask what Main already knew.
+
+Why (ADR 0049): the reach used to hinge on the conversation's source being `desktop`, which also dropped the Project filter, so a run in one Project read every other Project's history unlabelled. Tying reach to scope keeps Project work inside its Project while the global scope still finds everything.
 
 Why (ADR 0046): routing every question through Main cost a model turn and a tool per question, needed Jev to answer, and fit badly with team agents that drive RushDino through the CLI. Memory is the same for Main and the team, so reading it directly keeps one source. Rejected: keeping `ask_main` beside direct reads (two paths to one store). Accepted costs: interpretation is no longer centralized in Main, and dreams lose the routed questions as Observations; recurring needs show up only through the conversations themselves.
 
