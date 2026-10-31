@@ -24,20 +24,20 @@ Run these through the `bash` tool with `--json` for machine-readable output.
 
 | Need | How |
 |---|---|
-| Spawn a session with an agent | `rushdino sessions spawn --agent <id> --prompt <text> --json` |
-| Check session run history | `rushdino sessions history <id> --json` |
+| Spawn a session with an agent | `rushdino session spawn --agent <id> --prompt <text> --json` |
+| Check session run history | `rushdino session history <id> --json` |
 | Schedule recurring work | `rushdino cron create --schedule <expr> --prompt <text> --json` |
 | Pause / resume a cron job | `rushdino cron pause <id>` / `rushdino cron resume <id>` |
 | Trigger a cron job now | `rushdino cron trigger <id> --json` |
 | List cron jobs | `rushdino cron list --json` |
 | Inspect workflows | `rushdino workflow list --json` / `rushdino workflow get <id> --json` |
 | Recover a workflow | `rushdino workflow pause|resume|cancel|retry <id> --json` |
-| List agents | `rushdino agents list --json` |
-| Create, rename or delete a project | `rushdino projects create\|update\|delete ... --json` |
-| Install / remove a skill | `rushdino skills install --name <n> --description <d> --file <path>` / `rushdino skills remove <n>` |
+| List agents | `rushdino agent list --json` |
+| Create, rename or delete a project | `rushdino project create\|update\|delete ... --json` |
+| Install / remove a skill | `rushdino skill install --name <n> --description <d> --file <path>` / `rushdino skill remove <n>` |
 | Read / change a setting | `rushdino config get <key>` / `rushdino config set <key> <value>` |
-| Check or stop a run | `rushdino runs list --json` / `rushdino runs wait <id> --json` / `rushdino runs abort <id>` |
-| Search memory | use `memory_search`; `memory_write` only rewrites SOUL.md or IDENTITY.md, and Dreaming learns the rest |
+| Check or stop a run | `rushdino run list --json` / `rushdino run wait <id> --json` / `rushdino run abort <id>` |
+| Search memory, past conversations or a library | `rushdino memory search <q>`, `rushdino session search <q>`, `rushdino knowledge search <q> --project <id>`; Dreaming learns the rest |
 | Read / write / edit files | use `read`, `write`, `edit` tools |
 | Web search / fetch | use `web_search`, `web_fetch` tools |
 
@@ -46,14 +46,14 @@ Run these through the `bash` tool with `--json` for machine-readable output.
 ### Sessions
 
 ```
-rushdino sessions list [--json]
-rushdino sessions create --title <title> [--json]
-rushdino sessions get <id> [--json]
-rushdino sessions message <id> <text> [--json]
-rushdino sessions spawn --agent <id> --prompt <text> [--json]
-rushdino sessions history <id> [--limit N] [--json]
-rushdino sessions archive <id>
-rushdino sessions delete <id>
+rushdino session list [--json]
+rushdino session create --title <title> [--json]
+rushdino session get <id> [--json]
+rushdino session message <id> <text> [--json]
+rushdino session spawn --agent <id> --prompt <text> [--json]
+rushdino session history <id> [--limit N] [--json]
+rushdino session archive <id>
+rushdino session delete <id>
 ```
 
 ### Cron
@@ -87,11 +87,11 @@ Create and start durable Workflows through the `workflow` tool. Use the CLI only
 ### Agents
 
 ```
-rushdino agents list [--json]
-rushdino agents get <id> [--json]
-rushdino agents create --name <name> --description <text> [--prompt <text>] [--tools <list>] [--json]
-rushdino agents assign <id> --message <text> [--json]
-rushdino agents handoff --from <id> --to <id> --message <text> [--json]
+rushdino agent list [--json]
+rushdino agent get <id> [--json]
+rushdino agent create --name <name> --description <text> [--prompt <text>] [--tools <list>] [--json]
+rushdino agent assign <id> --message <text> [--json]
+rushdino agent handoff --from <id> --to <id> --message <text> [--json]
 ```
 
 ### Projects
@@ -99,19 +99,19 @@ rushdino agents handoff --from <id> --to <id> --message <text> [--json]
 List and read projects, and link or unlink their folders, with the `project.*` commands from the catalog.
 
 ```
-rushdino projects create --name <name> [--description <text>] [--path <dir>] [--json]
-rushdino projects update <id> [--name <name>] [--description <text>] [--path <dir>] [--json]
-rushdino projects delete <id> [--json]
+rushdino project create --name <name> [--description <text>] [--path <dir>] [--json]
+rushdino project update <id> [--name <name>] [--description <text>] [--path <dir>] [--json]
+rushdino project delete <id> [--json]
 ```
 
 ### Skills
 
 ```
-rushdino skills list [--json]
-rushdino skills get <name> [--json]
-rushdino skills catalog [--json]
-rushdino skills install --name <name> --description <text> [--file <path>] [--tools a,b] [--json]
-rushdino skills remove <name> [--json]
+rushdino skill list [--json]
+rushdino skill get <name> [--json]
+rushdino skill catalog [--json]
+rushdino skill install --name <name> --description <text> [--file <path>] [--tools a,b] [--json]
+rushdino skill remove <name> [--json]
 ```
 
 `skills install` reads the instructions from `--file`, or from stdin when it is omitted.
@@ -128,14 +128,14 @@ Keys are dotted paths into `config.toml`, such as `agent.model_selection`. `conf
 ### Runs
 
 ```
-rushdino runs list [--state <state>] [--limit N] [--json]
-rushdino runs get <id> [--json]
-rushdino runs start --message <text> [--project <id>] [--session <id>] [--profile <id>] [--model <name>] [--json]
-rushdino runs wait <id> [--timeout-ms N] [--finished] [--json]
-rushdino runs abort <id> [--json]
+rushdino run list [--state <state>] [--limit N] [--json]
+rushdino run get <id> [--json]
+rushdino run start --message <text> [--project <id>] [--session <id>] [--profile <id>] [--model <name>] [--json]
+rushdino run wait <id> [--timeout-ms N] [--finished] [--json]
+rushdino run abort <id> [--json]
 ```
 
 ### Errors and approval
 
 - A server error exits 1 with the error on stderr.
-- `rushdino projects delete`, `rushdino project folder unlink`, `rushdino skills remove`, `rushdino config set security.*`, `rushdino kill-switch release`, `rushdino reset` and `rushdino uninstall` need the user's OK: the `bash` tool asks before the command runs. Run them only when the user asked for that change.
+- `rushdino project delete`, `rushdino project folder unlink`, `rushdino skill remove`, `rushdino config set security.*`, `rushdino kill-switch release`, `rushdino reset` and `rushdino uninstall` need the user's OK: the `bash` tool asks before the command runs. Run them only when the user asked for that change.

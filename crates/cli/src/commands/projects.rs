@@ -49,6 +49,8 @@ pub enum ProjectsAction {
         #[arg(long)]
         json: bool,
     },
+    /// List and read a project's specs
+    Spec(super::specs::SpecsArgs),
     /// Delete a project
     Delete {
         id: String,
@@ -60,6 +62,7 @@ pub enum ProjectsAction {
 pub async fn run(args: ProjectsArgs) -> Result<()> {
     let client = client()?;
     match args.action {
+        ProjectsAction::Spec(specs) => return super::specs::run(specs).await,
         ProjectsAction::List { json } => {
             let data = client.get("/api/projects").await?;
             if json {

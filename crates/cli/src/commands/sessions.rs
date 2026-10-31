@@ -14,6 +14,16 @@ pub struct SessionsArgs {
 
 #[derive(Subcommand, Debug)]
 pub enum SessionsAction {
+    /// Search past conversations, optionally within one project
+    Search {
+        query: String,
+        #[arg(long)]
+        project: Option<String>,
+        #[arg(long, default_value_t = 10)]
+        limit: u32,
+        #[arg(long)]
+        json: bool,
+    },
     /// List all sessions
     List {
         #[arg(long)]
@@ -69,6 +79,12 @@ pub async fn run(args: SessionsArgs) -> Result<()> {
     })?;
 
     match args.action {
+        SessionsAction::Search {
+            query,
+            project,
+            limit,
+            json,
+        } => return super::search::history(query, project, limit, json).await,
         SessionsAction::List { json } => {
             let data = client.get("/api/sessions").await?;
             if json {

@@ -11,7 +11,7 @@ pub struct SpecsArgs {
     pub action: SpecsAction,
 }
 
-/// A project's living Specs. Drafts are Markdown files in the project's managed library; revisions
+/// A project's living Specs (`rushdino project spec`). Drafts are Markdown files in the project's managed library; revisions
 /// are approved by the operator in the app.
 #[derive(Subcommand, Debug)]
 pub enum SpecsAction {

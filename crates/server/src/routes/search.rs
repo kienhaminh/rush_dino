@@ -1,4 +1,4 @@
-//! Read-only recall for the operator and the `rushdino search` CLI.
+//! Read-only recall for the operator and the `rushdino session|memory|knowledge search` CLI.
 use axum::{extract::Path, extract::State, Json};
 use rushdino_common::Result;
 use serde::Deserialize;

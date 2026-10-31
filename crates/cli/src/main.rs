@@ -59,32 +59,36 @@ enum Command {
     Reset,
     /// Stop the service and delete ~/.rushdino
     Uninstall,
-    /// List, create, message and spawn chat sessions
-    Sessions(commands::sessions::SessionsArgs),
-    /// List, create and assign work to agents
-    Agents(commands::agents::AgentsArgs),
-    /// Inspect and recover durable Workflows
+    /// Chat sessions: list, create, message, spawn and search past conversations
+    #[command(alias = "sessions")]
+    Session(commands::sessions::SessionsArgs),
+    /// Projects and their specs; `list`, `get` and `folder` come from the command catalog
+    #[command(alias = "projects")]
+    Project(commands::projects::ProjectsArgs),
+    /// The Workflow catalog and durable Workflow runs
     Workflow(commands::workflow::WorkflowArgs),
+    /// Durable tasks: list, create and start, pause, resume or cancel
+    #[command(alias = "tasks")]
+    Task(commands::tasks::TasksArgs),
+    /// Teammates: list, create and assign work
+    #[command(alias = "agents")]
+    Agent(commands::agents::AgentsArgs),
+    /// Search memory files and Observations
+    Memory(commands::search::MemoryArgs),
+    /// Search a project's library
+    Knowledge(commands::search::KnowledgeArgs),
+    /// Skills: list, install and remove
+    #[command(alias = "skills")]
+    Skill(commands::skills::SkillsArgs),
+    /// Runs: list, start, wait for and abort
+    #[command(alias = "runs")]
+    Run(commands::runs::RunsArgs),
     /// Schedule recurring work
     Cron(commands::cron::CronArgs),
-    /// List, create, change and delete projects
-    Projects(commands::projects::ProjectsArgs),
-    /// List, create and start durable tasks
-    Tasks(commands::tasks::TasksArgs),
-    /// List and draft the Workflows a task phase runs
-    Processes(commands::processes::ProcessesArgs),
-    /// List and read a project's specs
-    Specs(commands::specs::SpecsArgs),
-    /// Search conversation history, memory or a project's library
-    Search(commands::search::SearchArgs),
     /// Run a project branch in its own worktree and reach it at a *.localhost URL
     Env(commands::env::EnvArgs),
-    /// List, install and remove skills
-    Skills(commands::skills::SkillsArgs),
     /// Read or change one config.toml value on the running server
     Config(commands::config::ConfigArgs),
-    /// List, start, wait for and abort runs
-    Runs(commands::runs::RunsArgs),
     /// Halt or resume all autonomous work; works while the server is down
     KillSwitch(commands::kill_switch::KillSwitchArgs),
 }
@@ -92,10 +96,7 @@ enum Command {
 #[tokio::main]
 async fn main() {
     let args: Vec<String> = std::env::args().collect();
-    if args
-        .get(1)
-        .is_some_and(|word| commands::scoped::handles(word))
-    {
+    if commands::scoped::handles(&args) {
         std::process::exit(commands::scoped::run(args).await);
     }
     if let Err(err) = run().await {
@@ -123,19 +124,18 @@ async fn run() -> Result<()> {
         Command::Doctor(args) => commands::doctor::run(args).await,
         Command::Reset => commands::reset::run().await,
         Command::Uninstall => commands::uninstall::run().await,
-        Command::Sessions(args) => commands::sessions::run(args).await,
-        Command::Agents(args) => commands::agents::run(args).await,
+        Command::Session(args) => commands::sessions::run(args).await,
+        Command::Project(args) => commands::projects::run(args).await,
         Command::Workflow(args) => commands::workflow::run(args).await,
+        Command::Task(args) => commands::tasks::run(args).await,
+        Command::Agent(args) => commands::agents::run(args).await,
+        Command::Memory(args) => commands::search::memory(args).await,
+        Command::Knowledge(args) => commands::search::knowledge(args).await,
+        Command::Skill(args) => commands::skills::run(args).await,
+        Command::Run(args) => commands::runs::run(args).await,
         Command::Cron(args) => commands::cron::run(args).await,
-        Command::Projects(args) => commands::projects::run(args).await,
-        Command::Tasks(args) => commands::tasks::run(args).await,
-        Command::Processes(args) => commands::processes::run(args).await,
-        Command::Specs(args) => commands::specs::run(args).await,
-        Command::Search(args) => commands::search::run(args).await,
         Command::Env(args) => commands::env::run(args).await,
-        Command::Skills(args) => commands::skills::run(args).await,
         Command::Config(args) => commands::config::run(args).await,
-        Command::Runs(args) => commands::runs::run(args).await,
         Command::KillSwitch(args) => commands::kill_switch::run(args).await,
     }
 }

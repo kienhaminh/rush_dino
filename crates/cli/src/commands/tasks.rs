@@ -30,7 +30,7 @@ pub enum TasksAction {
         #[arg(long)]
         json: bool,
     },
-    /// Create a draft task; start it with `rushdino tasks command <id> start`
+    /// Create a draft task; start it with `rushdino task command <id> start`
     Create {
         #[arg(long)]
         project: String,

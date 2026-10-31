@@ -67,7 +67,7 @@ rushdino start              # add --foreground to stay attached
 
 ## CLI
 
-Run `rushdino --help` for commands: service control, health, projects, tasks, Workflows (`processes`, `workflow`), specs, search (`rushdino search history|memory|library`), skills, runs, runnable environments (`rushdino env`), config, the kill switch and upgrades.
+Run `rushdino --help` for commands. Service control (`init`, `start`, `stop`, `status`, `health`, `doctor`, `upgrade`) sits beside one command per object: `session`, `project`, `workflow`, `task`, `agent`, `memory`, `knowledge`, `skill`, `run`, `cron`, `env`, `config` and `kill-switch`, each with actions such as `list`, `get`, `create` and `search`.
 
 ## Development
 

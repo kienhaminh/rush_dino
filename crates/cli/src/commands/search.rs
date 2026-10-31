@@ -1,3 +1,6 @@
+//! Recall commands: `rushdino session search`, `memory search` and `knowledge search` run
+//! the history, memory and library tools as trusted Main.
+use clap::Subcommand;
 use colored::Colorize;
 use serde_json::json;
 
@@ -5,36 +8,97 @@ use rushdino_common::Result;
 
 use super::{client, print_json};
 
-const KINDS: &[&str] = &["history", "memory", "library"];
-
-/// Search conversation history, memory files or a project's library, as trusted Main.
 #[derive(clap::Args, Debug)]
-pub struct SearchArgs {
-    #[arg(value_parser = clap::builder::PossibleValuesParser::new(KINDS))]
-    pub kind: String,
-    pub query: String,
-    /// Project ID; required for library, narrows history
-    #[arg(long)]
-    pub project: Option<String>,
-    #[arg(long, default_value_t = 10)]
-    pub limit: u32,
-    #[arg(long)]
-    pub json: bool,
+pub struct MemoryArgs {
+    #[command(subcommand)]
+    pub action: MemoryAction,
 }
 
-pub async fn run(args: SearchArgs) -> Result<()> {
-    let tool_args = match args.kind.as_str() {
-        "history" => json!({"action": "search", "query": args.query, "limit": args.limit.min(30)}),
-        "memory" => json!({"query": args.query, "maxResults": args.limit}),
-        _ => json!({"query": args.query, "limit": args.limit.min(50)}),
-    };
+/// Memory files and the Observations dreams keep.
+#[derive(Subcommand, Debug)]
+pub enum MemoryAction {
+    /// Search memory files and Observations
+    Search {
+        query: String,
+        #[arg(long, default_value_t = 10)]
+        limit: u32,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(clap::Args, Debug)]
+pub struct KnowledgeArgs {
+    #[command(subcommand)]
+    pub action: KnowledgeAction,
+}
+
+/// A project's library: its managed documents, uploads and linked folders.
+#[derive(Subcommand, Debug)]
+pub enum KnowledgeAction {
+    /// Full-text search a project's library
+    Search {
+        query: String,
+        #[arg(long)]
+        project: String,
+        #[arg(long, default_value_t = 10)]
+        limit: u32,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+pub async fn memory(args: MemoryArgs) -> Result<()> {
+    let MemoryAction::Search { query, limit, json } = args.action;
+    search(
+        "memory",
+        json!({"query": query, "maxResults": limit}),
+        None,
+        json,
+    )
+    .await
+}
+
+pub async fn knowledge(args: KnowledgeArgs) -> Result<()> {
+    let KnowledgeAction::Search {
+        query,
+        project,
+        limit,
+        json,
+    } = args.action;
+    search(
+        "library",
+        json!({"query": query, "limit": limit.min(50)}),
+        Some(project),
+        json,
+    )
+    .await
+}
+
+/// Searches past conversations, optionally within one project.
+pub async fn history(query: String, project: Option<String>, limit: u32, json: bool) -> Result<()> {
+    search(
+        "history",
+        json!({"action": "search", "query": query, "limit": limit.min(30)}),
+        project,
+        json,
+    )
+    .await
+}
+
+async fn search(
+    kind: &str,
+    tool_args: serde_json::Value,
+    project: Option<String>,
+    json: bool,
+) -> Result<()> {
     let data = client()?
         .post(
-            &format!("/api/search/{}", args.kind),
-            json!({"args": tool_args, "projectId": args.project}),
+            &format!("/api/search/{kind}"),
+            json!({"args": tool_args, "projectId": project}),
         )
         .await?;
-    if args.json {
+    if json {
         return print_json(&data);
     }
     if data.is_null() || data.as_array().is_some_and(Vec::is_empty) {

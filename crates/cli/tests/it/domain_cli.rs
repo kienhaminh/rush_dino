@@ -276,7 +276,7 @@ async fn domain_commands_drive_projects_skills_config_and_runs() {
 
     // Tasks, Workflow drafts, Specs and recall reach the same routes the app uses.
     let draft = call!(&[
-        "tasks",
+        "task",
         "create",
         "--project",
         &runs_id,
@@ -291,14 +291,14 @@ async fn domain_commands_drive_projects_skills_config_and_runs() {
     .json();
     let task_id = draft["id"].as_str().expect("task id").to_owned();
     assert_eq!(draft["state"], "draft", "{draft}");
-    let tasks = call!(&["tasks", "list", "--project", &runs_id, "--json"]).json();
+    let tasks = call!(&["task", "list", "--project", &runs_id, "--json"]).json();
     assert!(
         tasks["items"]
             .as_array()
             .is_some_and(|items| items.iter().any(|t| t["id"] == task_id.as_str())),
         "{tasks}"
     );
-    let cancelled = call!(&["tasks", "command", &task_id, "cancel", "--json"]).json();
+    let cancelled = call!(&["task", "command", &task_id, "cancel", "--json"]).json();
     assert_eq!(cancelled["state"], "cancelled", "{cancelled}");
 
     let process_file = home.join("process.json");
@@ -313,10 +313,10 @@ async fn domain_commands_drive_projects_skills_config_and_runs() {
     )
     .expect("process file");
     let process_file = process_file.to_str().expect("utf-8 path");
-    let process = call!(&["processes", "create", "--file", process_file, "--json"]).json();
+    let process = call!(&["workflow", "create", "--file", process_file, "--json"]).json();
     let process_id = process["id"].as_str().expect("process id").to_owned();
-    call!(&["processes", "update", &process_id, "--file", process_file]);
-    let processes = call!(&["processes", "list", "--json"]).json();
+    call!(&["workflow", "update", &process_id, "--file", process_file]);
+    let processes = call!(&["workflow", "catalog", "--json"]).json();
     assert!(
         processes["items"].as_array().is_some_and(|items| items
             .iter()
@@ -324,7 +324,7 @@ async fn domain_commands_drive_projects_skills_config_and_runs() {
         "{processes}"
     );
 
-    let specs = call!(&["specs", "list", "--project", &runs_id, "--json"]).json();
+    let specs = call!(&["project", "spec", "list", "--project", &runs_id, "--json"]).json();
     assert!(specs["items"].is_array(), "{specs}");
 
     std::fs::write(
@@ -332,12 +332,24 @@ async fn domain_commands_drive_projects_skills_config_and_runs() {
         "# Preferences\nThe user drinks oolong tea.\n",
     )
     .expect("memory file");
-    let recalled = call!(&["search", "memory", "oolong", "--json"]);
+    let recalled = call!(&["memory", "search", "oolong", "--json"]);
     assert!(recalled.stdout.contains("oolong"), "{}", recalled.stdout);
-    let history = call!(&["search", "history", "price", "--json"]).json();
+    let history = call!(&["session", "search", "price", "--json"]).json();
     assert!(history.is_object() || history.is_array(), "{history}");
-    let bogus = rushdino(home, &["search", "everything", "x"], None).await;
-    assert_ne!(bogus.code, 0, "{}", bogus.stdout);
+    let library = call!(&[
+        "knowledge",
+        "search",
+        "price",
+        "--project",
+        &runs_id,
+        "--json"
+    ]);
+    assert!(!library.stdout.trim().is_empty());
+    // `project` is shared: catalog actions answer with an envelope, the rest are domain commands.
+    let renamed = call!(&["project", "update", &runs_id, "--name", "Runs2", "--json"]).json();
+    assert!(renamed.is_object(), "{renamed}");
+    let listed = call!(&["project", "list", "--json"]).json();
+    assert_eq!(listed["status"], "succeeded", "{listed}");
 
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("domain_cli.json");
     std::fs::write(&path, serde_json::to_string_pretty(&transcript).unwrap())

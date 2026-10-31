@@ -120,6 +120,9 @@ fn flags_dangerous_commands_with_a_reason() {
         ),
         ("rushdino projects delete p1 --json", "deletes data"),
         ("rushdino skills remove my-skill", "deletes data"),
+        ("rushdino project delete p1", "deletes data"),
+        ("rushdino skill remove my-skill", "deletes data"),
+        ("rushdino session delete s1 --json", "deletes data"),
         (
             "rushdino project folder unlink --project-id p1 --path /tmp/site --json",
             "unlinks a Project folder",
@@ -183,6 +186,8 @@ fn leaves_safe_commands_alone() {
         "2>&1 cargo build",
         "cargo build 2>&1 | tail -5",
         "rushdino projects list --json",
+        "rushdino task list --json",
+        "rushdino session search pricing --json",
         "rushdino projects create --name x",
         "rushdino skills list",
         "rushdino config get security.hmac_auth_enabled",

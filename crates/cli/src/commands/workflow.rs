@@ -13,6 +13,27 @@ pub struct WorkflowArgs {
 
 #[derive(Subcommand, Debug)]
 pub enum WorkflowAction {
+    /// List the Workflow catalog a task phase can run
+    Catalog {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Draft a Workflow from a JSON file (name, purpose, instructions, completionCriteria,
+    /// enabled, maxNodes, mode, validator, graph); the operator approves it in the app
+    Create {
+        #[arg(long)]
+        file: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Replace a Workflow draft from a JSON file
+    Update {
+        id: String,
+        #[arg(long)]
+        file: String,
+        #[arg(long)]
+        json: bool,
+    },
     /// List durable plan graphs
     List {
         #[arg(long)]
@@ -57,6 +78,18 @@ pub async fn run(args: WorkflowArgs) -> Result<()> {
     })?;
 
     match args.action {
+        WorkflowAction::Catalog { json } => {
+            let action = super::processes::ProcessesAction::List { json };
+            return super::processes::run(super::processes::ProcessesArgs { action }).await;
+        }
+        WorkflowAction::Create { file, json } => {
+            let action = super::processes::ProcessesAction::Create { file, json };
+            return super::processes::run(super::processes::ProcessesArgs { action }).await;
+        }
+        WorkflowAction::Update { id, file, json } => {
+            let action = super::processes::ProcessesAction::Update { id, file, json };
+            return super::processes::run(super::processes::ProcessesArgs { action }).await;
+        }
         WorkflowAction::List { json: as_json } => {
             let data = client.get("/api/workflows").await?;
             if as_json {

@@ -18,12 +18,12 @@ If the server is not running, commands exit non-zero with a clear error on stder
 
 | Command | Purpose | Example |
 |---------|---------|---------|
-| `rushdino sessions list [--json]` | List all sessions | `rushdino sessions list --json` |
-| `rushdino sessions create --title <title> [--json]` | Create a new session | `rushdino sessions create --title "Research task" --json` |
-| `rushdino sessions get <id> [--json]` | Get session details | `rushdino sessions get abc123 --json` |
-| `rushdino sessions message <id> <message> [--json]` | Send a message to a session | `rushdino sessions message abc123 "Start analysis" --json` |
-| `rushdino sessions archive <id>` | Archive a session | `rushdino sessions archive abc123` |
-| `rushdino sessions delete <id>` | Delete a session | `rushdino sessions delete abc123` |
+| `rushdino session list [--json]` | List all sessions | `rushdino session list --json` |
+| `rushdino session create --title <title> [--json]` | Create a new session | `rushdino session create --title "Research task" --json` |
+| `rushdino session get <id> [--json]` | Get session details | `rushdino session get abc123 --json` |
+| `rushdino session message <id> <message> [--json]` | Send a message to a session | `rushdino session message abc123 "Start analysis" --json` |
+| `rushdino session archive <id>` | Archive a session | `rushdino session archive abc123` |
+| `rushdino session delete <id>` | Delete a session | `rushdino session delete abc123` |
 
 ---
 
@@ -31,8 +31,8 @@ If the server is not running, commands exit non-zero with a clear error on stder
 
 | Command | Purpose | Example |
 |---------|---------|---------|
-| `rushdino agents list [--json]` | List all available agents | `rushdino agents list --json` |
-| `rushdino agents get <id> [--json]` | Get details for a specific agent | `rushdino agents get agent-id --json` |
+| `rushdino agent list [--json]` | List all available agents | `rushdino agent list --json` |
+| `rushdino agent get <id> [--json]` | Get details for a specific agent | `rushdino agent get agent-id --json` |
 
 ---
 
@@ -55,27 +55,29 @@ Create and start durable Workflows through the `workflow` tool; the CLI is for i
 
 | Command | Purpose | Example |
 |---------|---------|---------|
-| `rushdino projects list\|get <id> [--json]` | List or show projects | `rushdino projects list --json` |
-| `rushdino projects create --name <n> [...]` | Create a project | `rushdino projects create --name Docs --path ~/docs --json` |
-| `rushdino projects update <id> [...]` | Change name, description or folder | `rushdino projects update p1 --name Notes` |
-| `rushdino projects delete <id>` | Delete a project | `rushdino projects delete p1` |
-| `rushdino skills list\|catalog [--json]` | Installed or installable skills | `rushdino skills list --json` |
-| `rushdino skills get <name> [--json]` | A skill and its instructions | `rushdino skills get agent-cli` |
-| `rushdino skills install --name <n> --description <d> [--file <path>]` | Install or replace a skill; instructions from the file or stdin | `rushdino skills install --name notes --description "Take notes" --file SKILL.md` |
-| `rushdino skills remove <name>` | Remove a skill | `rushdino skills remove notes` |
+| `rushdino project list\|get <id> [--json]` | List or show projects | `rushdino project list --json` |
+| `rushdino project create --name <n> [...]` | Create a project | `rushdino project create --name Docs --path ~/docs --json` |
+| `rushdino project update <id> [...]` | Change name, description or folder | `rushdino project update p1 --name Notes` |
+| `rushdino project delete <id>` | Delete a project | `rushdino project delete p1` |
+| `rushdino skill list\|catalog [--json]` | Installed or installable skills | `rushdino skill list --json` |
+| `rushdino skill get <name> [--json]` | A skill and its instructions | `rushdino skill get agent-cli` |
+| `rushdino skill install --name <n> --description <d> [--file <path>]` | Install or replace a skill; instructions from the file or stdin | `rushdino skill install --name notes --description "Take notes" --file SKILL.md` |
+| `rushdino skill remove <name>` | Remove a skill | `rushdino skill remove notes` |
 | `rushdino config get [<key>]` | All of `config.toml`, or one dotted key | `rushdino config get agent.model_selection` |
 | `rushdino config set <key> <value>` | Change one key; the value is JSON, else text | `rushdino config set agent.tool_evaluation true` |
-| `rushdino runs list [--state <s>] [--limit N] [--json]` | Recent runs | `rushdino runs list --state failed --json` |
-| `rushdino runs get\|wait\|abort <id> [--json]` | Inspect, wait for or abort a run | `rushdino runs wait r1 --finished --json` |
-| `rushdino runs start --message <text> [...]` | Start a run | `rushdino runs start --message "Summarize today" --json` |
-| `rushdino tasks list [--project <id>] [--json]` | Tasks, optionally for one project | `rushdino tasks list --project p1 --json` |
-| `rushdino tasks get <id> [--json]` | A task with its phases and batches | `rushdino tasks get t1 --json` |
-| `rushdino tasks create --project <id> --title <t> --request <r> --criterion <c> [...]` | Draft a task; repeat `--criterion`; `--selection auto\|pinned\|adaptive`, `--process <id>` | `rushdino tasks create --project p1 --title "Price page" --request "..." --criterion "Lists three plans" --json` |
-| `rushdino tasks command <id> start\|pause\|resume\|cancel` | Drive a task | `rushdino tasks command t1 start` |
-| `rushdino processes list [--json]` | The Workflow catalog | `rushdino processes list --json` |
-| `rushdino processes create\|update [<id>] --file <json>` | Draft a Workflow; the operator approves it in the app | `rushdino processes create --file review.json --json` |
-| `rushdino specs list\|get --project <id> [<slug>]` | A project's Specs | `rushdino specs list --project p1 --json` |
-| `rushdino search history\|memory\|library <query> [--project <id>]` | Search past conversations, memory files or a project's library | `rushdino search history "pricing decision" --json` |
+| `rushdino run list [--state <s>] [--limit N] [--json]` | Recent runs | `rushdino run list --state failed --json` |
+| `rushdino run get\|wait\|abort <id> [--json]` | Inspect, wait for or abort a run | `rushdino run wait r1 --finished --json` |
+| `rushdino run start --message <text> [...]` | Start a run | `rushdino run start --message "Summarize today" --json` |
+| `rushdino task list [--project <id>] [--json]` | Tasks, optionally for one project | `rushdino task list --project p1 --json` |
+| `rushdino task get <id> [--json]` | A task with its phases and batches | `rushdino task get t1 --json` |
+| `rushdino task create --project <id> --title <t> --request <r> --criterion <c> [...]` | Draft a task; repeat `--criterion`; `--selection auto\|pinned\|adaptive`, `--process <id>` | `rushdino task create --project p1 --title "Price page" --request "..." --criterion "Lists three plans" --json` |
+| `rushdino task command <id> start\|pause\|resume\|cancel` | Drive a task | `rushdino task command t1 start` |
+| `rushdino workflow catalog [--json]` | The Workflow catalog | `rushdino workflow catalog --json` |
+| `rushdino workflow create\|update [<id>] --file <json>` | Draft a Workflow; the operator approves it in the app | `rushdino workflow create --file review.json --json` |
+| `rushdino project spec list\|get --project <id> [<slug>]` | A project's Specs | `rushdino project spec list --project p1 --json` |
+| `rushdino session search <query> [--project <id>]` | Search past conversations | `rushdino session search "pricing decision" --json` |
+| `rushdino memory search <query>` | Search memory files and Observations | `rushdino memory search oolong --json` |
+| `rushdino knowledge search <query> --project <id>` | Search a project's library | `rushdino knowledge search pricing --project p1 --json` |
 
 - A server error exits 1 with the error on stderr.
 - `projects delete`, `skills remove` and `config set security.*` need the user's OK; the `bash` tool asks before they run.
