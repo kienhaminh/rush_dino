@@ -32,7 +32,7 @@ async fn file_results_survive_an_unreadable_observation_store() {
 }
 
 /// Failure modes: a Project's Memory read as global Memory, another Project's Memory leaking
-/// into this one, or a `project` search outside a Project silently returning global results.
+/// into this one, or a search outside any Project missing Project Memory or merging Projects.
 #[tokio::test]
 async fn memory_comes_in_separate_project_and_global_layers() {
     let home = tempfile::tempdir().expect("home");
@@ -45,7 +45,8 @@ async fn memory_comes_in_separate_project_and_global_layers() {
     );
     rushdino_common::db::run_migrations(&pool).await.unwrap();
     sqlx::query(
-        "INSERT INTO projects (id,name,created_at,updated_at) VALUES ('p1','Billing','now','now')",
+        "INSERT INTO projects (id,name,created_at,updated_at) \
+         VALUES ('p1','Billing','now','now'), ('p2','Shop','now','now')",
     )
     .execute(pool.as_ref())
     .await
@@ -102,10 +103,72 @@ async fn memory_comes_in_separate_project_and_global_layers() {
 
     let outside: Value =
         serde_json::from_str(&tool.execute(json!({"query": "prices"})).await.unwrap()).unwrap();
+    // Outside any Project the harness finds every Project's Memory, each in its own layer.
     assert!(outside.get("project").is_none(), "{outside}");
     assert_eq!(outside["global"]["memory"][0]["id"], "g");
-    assert!(tool
-        .execute(json!({"query": "prices", "layer": "project"}))
+    let projects: Vec<(String, String)> = outside["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|layer| {
+            assert_eq!(layer["memory"].as_array().unwrap().len(), 1, "{layer}");
+            (
+                layer["projectId"].as_str().unwrap().to_owned(),
+                layer["memory"][0]["id"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        projects,
+        [
+            ("p1".to_owned(), "a".to_owned()),
+            ("p2".to_owned(), "b".to_owned())
+        ],
+        "{outside}"
+    );
+    assert_eq!(outside["projects"][0]["name"], "Billing");
+    assert!(outside["precedence"].is_string());
+    let projects_only: Value = serde_json::from_str(
+        &tool
+            .execute(json!({"query": "prices", "layer": "project"}))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(projects_only.get("global").is_none(), "{projects_only}");
+    assert_eq!(projects_only["projects"].as_array().unwrap().len(), 2);
+
+    // A shared Telegram group is read by other people: it gets no Project Memory.
+    let pool = tool.observations.pool().clone();
+    sqlx::query("INSERT INTO conversations (id,title,created_at,updated_at,kind,owner_id,source) VALUES ('group','Group','now','now','user','local','telegram')")
+        .execute(pool.as_ref())
         .await
-        .is_err());
+        .unwrap();
+    sqlx::query("INSERT INTO telegram_group_bindings (bot_id,chat_id,conversation_id,title,created_at) VALUES (1,2,'group','Group','now')")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    let in_group = crate::tools::bash::ToolExecutionContext {
+        actor_id: "main".into(),
+        session_id: None,
+        conversation_id: Some("group".into()),
+        run_id: None,
+        delegation_depth: 0,
+        workspace_override: None,
+        root_run_id: None,
+        root_chat: None,
+        parent_context: None,
+        ws_event_tx: None,
+    };
+    let group: Value = serde_json::from_str(
+        &crate::tools::bash::with_tool_execution_context(
+            in_group,
+            tool.execute(json!({"query": "prices"})),
+        )
+        .await
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(group.get("projects").is_none(), "{group}");
+    assert!(!group.to_string().contains("dollars"), "{group}");
 }

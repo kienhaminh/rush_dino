@@ -194,16 +194,22 @@ pub async fn history(query: String, project: Option<String>, limit: u32, json: b
 
 /// Prints each Memory layer under its own heading, so the two are never read as one.
 fn print_layers(data: &serde_json::Value) {
-    if let Some(project) = data.get("project") {
+    // Inside a Project its one layer; outside, every Project that has a match.
+    let projects: Vec<&serde_json::Value> = data
+        .get("project")
+        .into_iter()
+        .chain(data["projects"].as_array().into_iter().flatten())
+        .collect();
+    for project in &projects {
         let name = project["name"]
             .as_str()
             .or(project["projectId"].as_str())
             .unwrap_or("-");
         println!("{}", format!("## Project Memory: {name}").bold());
         print_layer(project);
-        if let Some(precedence) = data["precedence"].as_str() {
-            println!("{}\n", precedence.dimmed());
-        }
+    }
+    if let Some(precedence) = data["precedence"].as_str() {
+        println!("{}\n", precedence.dimmed());
     }
     if let Some(global) = data.get("global") {
         println!("{}", "## Global Memory (the user, across all work)".bold());

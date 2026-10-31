@@ -266,6 +266,14 @@ async fn memory_write_writes_no_memory_and_search_reads_observations() {
         "{leaked}"
     );
     assert!(leaked.get("project").is_none(), "{leaked}");
+    // Outside any Project the Project's Observation is found, but only in its own labelled layer.
+    assert!(
+        leaked["projects"][0]["observations"]
+            .to_string()
+            .contains("PROJECT_MARKER"),
+        "{leaked}"
+    );
+    assert_eq!(leaked["projects"][0]["projectId"], project_id.as_str());
     project_turn(
         &api,
         &project_id,

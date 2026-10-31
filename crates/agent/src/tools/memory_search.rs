@@ -1,5 +1,5 @@
-//! Memory search in two labelled layers: the running Project's Memory, and the workspace's
-//! global Memory (ADR 0048). Each layer carries the Memory records dreams distilled and the
+//! Memory search in labelled layers: the running Project's Memory (or, outside any Project,
+//! every Project's, each in its own layer) and the workspace's global Memory (ADR 0048, 0049). Each layer carries the Memory records dreams distilled and the
 //! Observations they have not consolidated yet; the global layer also carries matching excerpts
 //! of the memory files. Keeping the layers apart stops one Project's facts being read as the
 //! user's general preferences, or as another Project's.
@@ -24,6 +24,12 @@ const SNIPPET_CONTEXT_LINES: usize = 2;
 pub const PRECEDENCE: &str = "Project Memory is about this Project only; for its work it wins \
     where it conflicts with global Memory. Global Memory is about the user across all work. \
     Never apply one Project's Memory to another.";
+
+/// How the layers relate when a search outside any Project returns several Projects.
+pub const PRECEDENCE_ACROSS: &str =
+    "Each entry under `projects` is about that Project only: use it \
+    for that Project's work and never apply it to another Project or to the user in general. \
+    Global Memory is about the user across all work.";
 
 pub struct MemorySearchTool {
     memory: Arc<MemoryManager>,
@@ -103,6 +109,57 @@ impl MemorySearchTool {
             tracing::warn!(%error, part, "memory_search could not read a layer part");
             Vec::new()
         })
+    }
+
+    /// One Project's layer: its Memory records and Observations, with its id and name.
+    async fn project_layer(&self, project_id: &str, query: &str, max_results: usize) -> Value {
+        json!({
+            "projectId": project_id,
+            "name": self.project_name(project_id).await,
+            "memory": Self::or_empty("project memory", self.records(project_id, query, max_results).await),
+            "observations": Self::or_empty(
+                "project observations",
+                self.observations(Some(project_id), query, max_results).await,
+            ),
+        })
+    }
+
+    /// Whether only the operator reads this run's answer: the chat it serves is not a Telegram
+    /// conversation, or is a linked private Telegram chat.
+    async fn operator_reads(&self) -> bool {
+        // A delegate or inbox run answers for the chat it serves.
+        let Some(conversation) =
+            crate::tools::bash::current_tool_execution_context().and_then(|context| {
+                context
+                    .root_chat
+                    .map(|root| root.conversation_id)
+                    .or_else(|| {
+                        crate::agent_message_store::origin_of_conversation(
+                            context.conversation_id.as_deref(),
+                        )
+                        .map(str::to_owned)
+                    })
+            })
+        else {
+            return true;
+        };
+        sqlx::query_scalar::<_, bool>(
+            "SELECT NOT EXISTS(SELECT 1 FROM conversations WHERE id=?1 AND source='telegram') \
+             OR (EXISTS(SELECT 1 FROM telegram_chat_bindings WHERE conversation_id=?1) \
+                 AND NOT EXISTS(SELECT 1 FROM telegram_group_bindings WHERE conversation_id=?1))",
+        )
+        .bind(&conversation)
+        .fetch_one(self.observations.pool().as_ref())
+        .await
+        .unwrap_or(false)
+    }
+
+    async fn project_ids(&self) -> Result<Vec<String>> {
+        Ok(
+            sqlx::query_scalar("SELECT id FROM projects ORDER BY name, id")
+                .fetch_all(self.observations.pool().as_ref())
+                .await?,
+        )
     }
 
     async fn project_name(&self, project_id: &str) -> Option<String> {
@@ -250,9 +307,9 @@ impl Tool for MemorySearchTool {
 
     fn description(&self) -> &str {
         "Search memory before answering questions about prior work, decisions, preferences, or \
-         todos. Results come in two labelled layers: `project` (this Project's Memory, only inside \
-         a Project) and `global` (the user's Memory across all work, with matching memory-file \
-         excerpts). Each layer has distilled Memory records and Observations not yet consolidated. \
+         todos. Results come in labelled layers: `project` (this Project's Memory, inside a \
+         Project) or `projects` (each Project's Memory, outside any Project), and `global` (the \
+         user's Memory across all work, with matching memory-file excerpts). Each layer has distilled Memory records and Observations not yet consolidated. \
          For Project work, Project Memory wins where the layers conflict; never carry one \
          Project's Memory into another."
     }
@@ -268,7 +325,7 @@ impl Tool for MemorySearchTool {
                 "layer": {
                     "type": "string",
                     "enum": ["all", "project", "global"],
-                    "description": "Which layers to search (default all). `project` needs a Project."
+                    "description": "Which layers to search (default all). Outside a Project, `project` searches every Project."
                 },
                 "maxResults": {
                     "type": "number",
@@ -303,26 +360,36 @@ impl Tool for MemorySearchTool {
             .clamp(1, 50);
         let scope = project_scope::current();
         let project_id = scope.as_ref().and_then(|scope| scope.project_id());
-        if layers == Layers::Project && project_id.is_none() {
-            return Err(AppError::Validation(
-                "this run is not in a Project, so there is no Project Memory layer; search the \
-                 global layer, or run inside the Project"
-                    .to_owned(),
-            ));
-        }
 
         let mut result = json!({"query": query});
-        if let (Some(project_id), true) = (project_id, layers != Layers::Global) {
-            result["project"] = json!({
-                "projectId": project_id,
-                "name": self.project_name(project_id).await,
-                "memory": Self::or_empty("project memory", self.records(project_id, query, max_results).await),
-                "observations": Self::or_empty(
-                    "project observations",
-                    self.observations(Some(project_id), query, max_results).await,
-                ),
-            });
-            result["precedence"] = json!(PRECEDENCE);
+        if layers != Layers::Global {
+            match project_id {
+                Some(project_id) => {
+                    result["project"] = self.project_layer(project_id, query, max_results).await;
+                    result["precedence"] = json!(PRECEDENCE);
+                }
+                // Outside any Project the harness finds every Project's Memory, each in its own
+                // labelled layer, as history and Library search do (ADR 0049).
+                // A conversation other people read (a shared Telegram group, an unlinked chat)
+                // gets no Project Memory.
+                None if !self.operator_reads().await => {}
+                None => {
+                    let mut projects = Vec::new();
+                    let ids = self.project_ids().await.unwrap_or_else(|error| {
+                        tracing::warn!(%error, "memory_search could not list Projects");
+                        Vec::new()
+                    });
+                    for id in ids {
+                        let layer = self.project_layer(&id, query, max_results).await;
+                        let empty = |key: &str| layer[key].as_array().is_none_or(Vec::is_empty);
+                        if !empty("memory") || !empty("observations") {
+                            projects.push(layer);
+                        }
+                    }
+                    result["projects"] = json!(projects);
+                    result["precedence"] = json!(PRECEDENCE_ACROSS);
+                }
+            }
         }
         if layers != Layers::Project {
             result["global"] = json!({
