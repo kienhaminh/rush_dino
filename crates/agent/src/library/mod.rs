@@ -136,6 +136,18 @@ impl Library {
     }
 
     /// Projects `scope` may search: its own, or every Project for Main.
+    /// Searches the index as it stands, without rescanning folders: cheap enough to run on every
+    /// turn for a recall hint, at the cost of missing edits since the last full search.
+    pub(crate) async fn search_indexed(
+        &self,
+        scope: &ProjectScope,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<Hit>> {
+        let projects = self.visible_projects(scope).await?;
+        index::search(&self.pool, &projects, query, limit).await
+    }
+
     /// The name of Project `id`, if it exists.
     pub async fn project_name(&self, id: &str) -> Result<Option<String>> {
         Ok(sqlx::query_scalar("SELECT name FROM projects WHERE id=?")

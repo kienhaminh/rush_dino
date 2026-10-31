@@ -1,7 +1,4 @@
-use rushdino_common::{
-    models::{Message, Role, DESKTOP_CONVERSATION_ID},
-    AppError, Result,
-};
+use rushdino_common::{models::DESKTOP_CONVERSATION_ID, AppError, Result};
 use rushdino_providers::types::ChatResponse;
 
 use crate::{
@@ -55,32 +52,6 @@ impl crate::engine::AgentEngine {
         let epoch = self.conversation_epoch(conversation_id).await?;
         messages.insert(0, epoch.system_message());
 
-        let (graph_context, memory_context) = tokio::join!(
-            self.build_graph_context_message(user_input),
-            self.build_memory_context_message(user_input)
-        );
-
-        let mut ephemeral_parts = Vec::new();
-        if let Some(graph_message) = graph_context {
-            if !graph_message.content.trim().is_empty() {
-                ephemeral_parts.push(graph_message.content);
-            }
-        }
-        if let Some(memory_message) = memory_context {
-            if !memory_message.content.trim().is_empty() {
-                ephemeral_parts.push(memory_message.content);
-            }
-        }
-        if !ephemeral_parts.is_empty() {
-            let mut ephem_msg = Message::new(
-                uuid::Uuid::new_v4().to_string(),
-                Role::User,
-                ephemeral_parts.join("\n\n"),
-            );
-            ephem_msg.is_ephemeral = Some(true);
-            messages.push(ephem_msg);
-        }
-
         let user_msg = user_message(user_input);
         self.conversation
             .save_message(conversation_id, &user_msg)
@@ -90,6 +61,9 @@ impl crate::engine::AgentEngine {
             self.maybe_ingest_message("conversation_message", &user_msg),
         )
         .await;
+        // Memory and Knowledge load passively: at most a pointer just before the message
+        // (ADR 0051).
+        messages.extend(self.recall_hint_message(user_input).await);
         messages.push(user_msg);
 
         let opening_ids = crate::epoch::history_ids(&messages);

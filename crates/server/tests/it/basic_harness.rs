@@ -4,7 +4,9 @@
 //! Failure modes this guards:
 //! - Main still receives `task`, `project`, `command` or `tool_search` schemas;
 //! - the prompt still asks Main to discover schemas with `tool_search`;
-//! - switching `agent.tool_scope` through the config API does not reach the next turn.
+//! - switching `agent.tool_scope` through the config API does not reach the next turn;
+//! - Memory is imported into the turn instead of loading passively: a related memory line must
+//!   reach the model only as a short recall hint just before the user's message (ADR 0051).
 
 use crate::support;
 use crate::support::signed::serve;
@@ -67,6 +69,11 @@ async fn main_turns_send_the_basic_tools_and_point_at_the_cli() {
         base_url: Some(mock.clone()),
     };
     let app = support::create_test_app(home.path(), vec![profile], "basic-model").await;
+    std::fs::write(
+        home.path().join("MEMORY.md"),
+        "The price page lists every plan in euros. PRIVATE_TAIL_MARKER\n",
+    )
+    .unwrap();
     let base = serve(app).await;
     let client = reqwest::Client::new();
     let patched = client
@@ -126,4 +133,28 @@ async fn main_turns_send_the_basic_tools_and_point_at_the_cli() {
     let system = system_text(&request);
     assert!(system.contains("`rushdino` CLI in bash"), "{system}");
     assert!(!system.contains("Use tool_search"), "{system}");
+
+    // Memory loads passively: only a recall hint, right before the user's message.
+    assert!(
+        !system.contains("PRIVATE_TAIL_MARKER"),
+        "Memory was imported: {system}"
+    );
+    let messages = request["messages"].as_array().unwrap();
+    let text = |message: &Value| message["content"].as_str().unwrap_or_default().to_owned();
+    let last = messages.last().unwrap();
+    assert!(
+        text(last).contains("price page"),
+        "the user's message stays last: {last}"
+    );
+    let hint = messages
+        .iter()
+        .find(|message| text(message).contains("## Recall hint"))
+        .unwrap_or_else(|| panic!("no recall hint: {request}"));
+    assert!(text(hint).contains("MEMORY.md"), "{hint}");
+    assert!(text(hint).contains("rushdino memory search"), "{hint}");
+    let hint_at = messages.iter().position(|message| message == hint).unwrap();
+    assert!(
+        hint_at + 3 >= messages.len(),
+        "the hint sits at the tail: {request}"
+    );
 }

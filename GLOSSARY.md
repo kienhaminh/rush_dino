@@ -176,8 +176,8 @@ Less frequently used Memory retained with its context and evidence and available
 **Memory context**:
 The user and agent environment in which information applies, including its Project, interaction and feedback relationships; changes to that context remain part of its history.
 
-**Memory snapshot**:
-The short-term Memory supplied for the current conversation scope, retained until compaction or reset; global Memory is always included and Project Memory follows the active or requested Project (planned).
+**Recall hint**:
+A short, ephemeral pointer placed just before the user's message when Memory or a Library clearly relates to it: at most one Memory item and one Library document, each cut short, with the command to read further. Memory and Knowledge are never imported up front (ADR 0051).
 
 **Dreaming**:
 Periodic overnight or idle background pass, the only writer of derived Memory and Guidance items: it distills Observations, organizes Memory and its short-term or long-term classification, preserves evidence and history, and measures, retires or reverts its own changes. It applies changes within one Project itself, with undo, and asks approval for what reaches everyone. A global dream owns global Memory and Guidance; each Project's dream owns its Project Memory and Guidance, marks outdated Library notes and repairs links. Replaces Learning reviews and lessons, which are removed.

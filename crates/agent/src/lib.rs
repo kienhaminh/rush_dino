@@ -64,6 +64,7 @@ pub mod project_team;
 pub mod prompt_cache;
 pub mod react_loop;
 mod react_loop_guard;
+mod recall_hint;
 pub mod reply_surface;
 mod run_titles;
 pub mod runtime;

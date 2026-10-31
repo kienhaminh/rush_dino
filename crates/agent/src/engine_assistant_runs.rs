@@ -945,44 +945,16 @@ impl crate::engine::AgentEngine {
             .as_ref()
             .and_then(|value| value["text"].as_str())
             .unwrap_or(user_input);
-        {
-            let recall_query = spoken;
-            // A Telegram group gets no recalled Memory or graph facts: other people read it
-            // (ADR 0050).
-            let (graph_context, memory_context) = if is_telegram_group {
-                (None, None)
-            } else {
-                tokio::join!(
-                    self.build_graph_context_message(recall_query),
-                    self.build_memory_context_message(recall_query)
-                )
-            };
-            let mut ephemeral_parts = Vec::new();
-            if let Some(frozen) = &frozen_pins {
-                ephemeral_parts.extend(
-                    self.changed_pins(conversation_id, frozen)
-                        .await
-                        .map(|body| crate::pinned_instructions::titled(&body)),
-                );
-            }
-            if let Some(graph_message) = graph_context {
-                if !graph_message.content.trim().is_empty() {
-                    ephemeral_parts.push(graph_message.content);
-                }
-            }
-            if let Some(memory_message) = memory_context {
-                if !memory_message.content.trim().is_empty() {
-                    ephemeral_parts.push(memory_message.content);
-                }
-            }
-            if !ephemeral_parts.is_empty() {
-                let mut ephem_msg = Message::new(
+        // Changed pins reach the turn ahead of the user's message.
+        if let Some(frozen) = &frozen_pins {
+            if let Some(body) = self.changed_pins(conversation_id, frozen).await {
+                let mut pins = Message::new(
                     uuid::Uuid::new_v4().to_string(),
                     Role::User,
-                    ephemeral_parts.join("\n\n"),
+                    crate::pinned_instructions::titled(&body),
                 );
-                ephem_msg.is_ephemeral = Some(true);
-                messages.push(ephem_msg);
+                pins.is_ephemeral = Some(true);
+                messages.push(pins);
             }
         }
 
@@ -1002,6 +974,12 @@ impl crate::engine::AgentEngine {
         self.maybe_ingest_message("conversation_message", &user_msg)
             .await;
         let user_msg_id = user_msg.id.clone();
+        // Memory and Knowledge load passively: at most a pointer at the tail of the context,
+        // just before the user's message, so the agent notices it and searches itself
+        // (ADR 0051). A Telegram group gets none (ADR 0050).
+        if !is_telegram_group {
+            messages.extend(self.recall_hint_message(spoken).await);
+        }
         messages.push(user_msg);
         Ok(PreparedTurn {
             messages,

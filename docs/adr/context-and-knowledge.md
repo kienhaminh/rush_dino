@@ -14,6 +14,15 @@ A conversation's system prompt is an Epoch snapshot, refreshed only at the next 
 
 Why: stable contents preserve the cached system prefix between turns, and prompt changes land alongside the compacted history, which changes anyway. Tool discovery and provider cache policies can still affect reuse independently.
 
+## Memory and Knowledge load passively, with a recall hint (ADR 0051)
+
+- Nothing from Memory, the knowledge graph or a Library is imported into a turn up front. Identity files (`AGENTS.md`, `SOUL.md`, `IDENTITY.md`, `USER.md`) and a Project's instructions and approved Spec criteria stay in the prompt: they are standing instructions, not recall.
+- Right after the user's message, a cheap lexical pass (no model call, no folder rescan, the Library index as it stands) looks in the turn's scope for the one most related Memory item (a distilled record, else a memory-file line) and the one most related Library document. Only one that shares at least two of the message's significant words counts.
+- When something counts, a short recall hint (each item cut to 160 characters, with its layer, where it lives and the `rushdino memory search` / `read` / `rushdino knowledge search` command to follow) goes at the tail of the context, just before the user's message, which stays last so the model answers the user. The hint is ephemeral: it is never saved and never reaches a later turn. The agent searches and reads further itself if the request needs it.
+- A Telegram group gets no hint (ADR 0050).
+
+Why: importing the top Memory snippets and graph facts on every turn spent tokens on material most turns never used, and presented it as if read and confirmed. A pointer costs a few dozen tokens, keeps the agent aware of what exists, and leaves the reading, and the judgment of what applies, to the agent. Rejected: a model call to pick or summarize candidates (latency and cost on every message). Accepted costs: lexical matching misses paraphrases, and an edit not yet indexed is not hinted until the next full Library search.
+
 ## Project context is Project instructions plus approved Spec criteria (ADR 0023, ADR 0005, ADR 0008)
 
 - A Project Epoch's Project context is composed from the Project instructions and the approved Spec criteria plus changed sections. It is captured when the Epoch is created and refreshed after successful compaction or a context reset. The running turn keeps the context of its bound Epoch, so editing Project instructions or approving a new Spec revision affects only later boundaries.

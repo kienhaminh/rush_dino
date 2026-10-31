@@ -112,6 +112,8 @@ Gaps shipped on purpose, one line each. Delete an entry when it is fixed; add th
 - **`memory_search` scores every Observation of the scope in Rust.**
 - **The `main_questions` log outlives `ask_main`.** Nothing writes it any more; dreams still read it and the startup still clears it. Drop the table, the question dream stage and the `QuestionAnswer` Observation kind once old logs are drained.
 - **No test covers how a teammate inside an Isolated Project sees global Memory** through `rushdino memory search`.
+- **`knowledge_graph.auto_context` no longer does anything** (ADR 0051): graph facts are not injected and are not a recall-hint source, and the basic harness has no CLI for the knowledge graph, so graph facts reach only agents holding the `knowledge_graph` tool.
+- **The recall hint matches words, not meaning**, and reads every memory file and active record on each turn; it misses paraphrases and grows with Memory.
 - **`memory_search` matches Memory records by shared words in Rust**, reading every active record of the scope; no ranking by relevance or tier.
 - **No E2E checks that a Project pin is timed by its message's `created_at`.**
 - **Late-judgment checks in `pinned_detection` read `pinned_instructions.superseded_by`.**

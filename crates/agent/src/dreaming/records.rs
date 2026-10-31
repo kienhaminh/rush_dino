@@ -319,6 +319,16 @@ pub(crate) async fn search_memory(
     query: &str,
     limit: usize,
 ) -> Result<Vec<DerivedRecord>> {
+    search_memory_in(pool, Some(&[scope]), query, limit).await
+}
+
+/// Like [`search_memory`] over several scopes, or every scope when `scopes` is `None`.
+pub(crate) async fn search_memory_in(
+    pool: &SqlitePool,
+    scopes: Option<&[&str]>,
+    query: &str,
+    limit: usize,
+) -> Result<Vec<DerivedRecord>> {
     let terms: Vec<String> = query
         .to_lowercase()
         .split(|ch: char| !ch.is_alphanumeric())
@@ -330,9 +340,10 @@ pub(crate) async fn search_memory(
     }
     let records = sqlx::query(&format!(
         "SELECT {RECORD_COLUMNS} FROM derived_records WHERE kind='memory' AND status='active' \
-         AND scope=?1 ORDER BY updated_at DESC, id"
+         AND (?1 IS NULL OR scope IN (SELECT value FROM json_each(?1))) \
+         ORDER BY updated_at DESC, id"
     ))
-    .bind(scope)
+    .bind(scopes.map(|scopes| serde_json::to_string(scopes).unwrap_or_else(|_| "[]".to_owned())))
     .fetch_all(pool)
     .await?
     .iter()
