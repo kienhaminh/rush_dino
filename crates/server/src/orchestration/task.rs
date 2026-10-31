@@ -5,13 +5,11 @@ use super::{
 use crate::state::AppState;
 use axum::{
     extract::{Path, Query, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     Extension, Json,
 };
-use rushdino_agent::WorkflowToolContext;
-use rushdino_common::{
-    models::DESKTOP_CONVERSATION_ID, orchestration::command_digest, AppError, Result,
-};
+use rushdino_agent::caller::{self, Caller};
+use rushdino_common::{orchestration::command_digest, AppError, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::{Row, Sqlite, Transaction};
@@ -117,39 +115,48 @@ fn validate_command_id(id: &str) -> Result<()> {
 pub(crate) async fn list(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
+    headers: HeaderMap,
     Query(query): Query<TaskListQuery>,
 ) -> std::result::Result<Json<Value>, PilotApiError> {
     let owner = state.orchestration.owner(principal)?;
-    Ok(Json(
-        json!({"items": state.orchestration.task_list(&owner, query.project_id.as_deref()).await?}),
-    ))
+    let caller = crate::routes::caller(&headers);
+    let items = state
+        .orchestration
+        .list_tasks(&owner, caller.as_ref(), query.project_id.as_deref())
+        .await
+        .map_err(api_error)?;
+    Ok(Json(json!({ "items": items })))
 }
 
 pub(crate) async fn create(
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
-    Json(mut input): Json<TaskInput>,
+    headers: HeaderMap,
+    Json(input): Json<TaskInput>,
 ) -> std::result::Result<Json<Value>, PilotApiError> {
     let owner = state.orchestration.owner(principal)?;
-    input.validate().map_err(api_error)?;
-    let task = state
-        .orchestration
-        .task_create(&owner, input)
-        .await
-        .map_err(api_error)?;
-    Ok(Json(task))
+    let caller = crate::routes::caller(&headers);
+    Ok(Json(
+        state
+            .orchestration
+            .create_task(&owner, caller.as_ref(), input)
+            .await
+            .map_err(api_error)?,
+    ))
 }
 
 pub(crate) async fn get(
     Path(id): Path<String>,
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
+    headers: HeaderMap,
 ) -> std::result::Result<Json<Value>, PilotApiError> {
     let owner = state.orchestration.owner(principal)?;
+    let caller = crate::routes::caller(&headers);
     Ok(Json(
         state
             .orchestration
-            .task_get(&owner, &id)
+            .get_task(&owner, caller.as_ref(), &id)
             .await
             .map_err(api_error)?,
     ))
@@ -159,14 +166,15 @@ pub(crate) async fn update(
     Path(id): Path<String>,
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
-    Json(mut input): Json<TaskInput>,
+    headers: HeaderMap,
+    Json(input): Json<TaskInput>,
 ) -> std::result::Result<Json<Value>, PilotApiError> {
     let owner = state.orchestration.owner(principal)?;
-    input.validate().map_err(api_error)?;
+    let caller = crate::routes::caller(&headers);
     Ok(Json(
         state
             .orchestration
-            .task_update(&owner, &id, input)
+            .update_task(&owner, caller.as_ref(), &id, input)
             .await
             .map_err(api_error)?,
     ))
@@ -176,14 +184,15 @@ pub(crate) async fn command(
     Path(id): Path<String>,
     State(state): State<AppState>,
     principal: Option<Extension<AuthenticatedOperator>>,
+    headers: HeaderMap,
     Json(request): Json<TaskCommand>,
 ) -> std::result::Result<Json<Value>, PilotApiError> {
     let owner = state.orchestration.owner(principal)?;
-    validate_command_id(&request.command_id).map_err(api_error)?;
+    let caller = crate::routes::caller(&headers);
     Ok(Json(
         state
             .orchestration
-            .task_command(&owner, &id, &request)
+            .command_task(&owner, caller.as_ref(), &id, &request)
             .await
             .map_err(api_error)?,
     ))
@@ -209,6 +218,72 @@ fn api_error(error: AppError) -> PilotApiError {
 }
 
 impl OrchestrationService {
+    /// The Tasks of a Project, or all; an agent working in a Project sees only that Project's.
+    pub(crate) async fn list_tasks(
+        &self,
+        owner: &str,
+        caller: Option<&Caller>,
+        project: Option<&str>,
+    ) -> Result<Vec<Value>> {
+        let project = caller::bind_project(caller, project)?;
+        self.task_list(owner, project.as_deref()).await
+    }
+
+    pub(crate) async fn get_task(
+        &self,
+        owner: &str,
+        caller: Option<&Caller>,
+        id: &str,
+    ) -> Result<Value> {
+        self.ensure_task_project(owner, id, caller.and_then(|c| c.project.as_deref()))
+            .await?;
+        self.task_get(owner, id).await
+    }
+
+    /// Creates a draft Task in a Project; the same command identity replays its receipt.
+    pub(crate) async fn create_task(
+        &self,
+        owner: &str,
+        caller: Option<&Caller>,
+        mut input: TaskInput,
+    ) -> Result<Value> {
+        caller::may_control(caller, "Tasks")?;
+        input.validate()?;
+        caller::bind_project(caller, Some(&input.project_id))?;
+        self.task_create(owner, input).await
+    }
+
+    /// Replaces a draft Task; it cannot move to another Project than the caller's.
+    pub(crate) async fn update_task(
+        &self,
+        owner: &str,
+        caller: Option<&Caller>,
+        id: &str,
+        mut input: TaskInput,
+    ) -> Result<Value> {
+        caller::may_control(caller, "Tasks")?;
+        input.validate()?;
+        caller::bind_project(caller, Some(&input.project_id))?;
+        self.ensure_task_project(owner, id, caller.and_then(|c| c.project.as_deref()))
+            .await?;
+        self.task_update(owner, id, input).await
+    }
+
+    /// Starts, pauses, resumes or cancels a Task.
+    pub(crate) async fn command_task(
+        &self,
+        owner: &str,
+        caller: Option<&Caller>,
+        id: &str,
+        request: &TaskCommand,
+    ) -> Result<Value> {
+        caller::may_control(caller, "Tasks")?;
+        validate_command_id(&request.command_id)?;
+        self.ensure_task_project(owner, id, caller.and_then(|c| c.project.as_deref()))
+            .await?;
+        self.task_command(owner, id, request).await
+    }
+
     pub(super) async fn task_list(&self, owner: &str, project: Option<&str>) -> Result<Vec<Value>> {
         let ids: Vec<String> = sqlx::query_scalar(
             "SELECT task_id FROM tasks WHERE owner_id=? AND (? IS NULL OR project_id=?) ORDER BY updated_at DESC,task_id LIMIT 200",
@@ -614,153 +689,6 @@ impl OrchestrationService {
         self.task_get(owner, id).await
     }
 
-    pub(crate) async fn task_tool(
-        &self,
-        context: WorkflowToolContext,
-        args: Value,
-    ) -> Result<Value> {
-        let owner = self.graph_owner()?;
-        let project_run = self.project_run_authority(&context).await?;
-        let run = sqlx::query("SELECT source,state,conversation_id FROM runtime_runs WHERE id=?")
-            .bind(&context.run_id)
-            .fetch_optional(self.store.pool())
-            .await?
-            .ok_or_else(|| {
-                AppError::Validation(
-                    "task requires a persisted foreground or Project Main run".into(),
-                )
-            })?;
-        let source: Option<String> = run.get("source");
-        let state: String = run.get("state");
-        let conversation: Option<String> = run.get("conversation_id");
-        let foreground = source.is_none()
-            && state == "running"
-            && conversation.as_deref() == Some(DESKTOP_CONVERSATION_ID)
-            && context.conversation_id == DESKTOP_CONVERSATION_ID;
-        if !foreground && project_run.is_none() {
-            return Err(AppError::Validation(
-                "task requires a trusted foreground Main or active Project Main run".into(),
-            ));
-        }
-        let project = project_run.as_ref().map(|run| run.project_id.as_str());
-        let requested_project = args.get("projectId").and_then(Value::as_str);
-        if let (Some(bound), Some(requested)) = (project, requested_project) {
-            if bound != requested {
-                return Err(AppError::Validation(
-                    "projectId does not match the trusted Project context".into(),
-                ));
-            }
-        }
-        let action = args
-            .get("action")
-            .and_then(Value::as_str)
-            .ok_or_else(|| AppError::Validation("action is required".into()))?
-            .to_owned();
-        if action == "process_list" {
-            return Ok(json!({"items": self.process_list(owner).await?}));
-        }
-        if matches!(action.as_str(), "process_create" | "process_update") {
-            let input: super::process::ProcessInput =
-                serde_json::from_value(args["definition"].clone()).map_err(|error| {
-                    AppError::Validation(format!(
-                        "definition must be a Workflow definition with expectedVersion, name, \
-                         purpose, instructions, completionCriteria, enabled and maxNodes: {error}"
-                    ))
-                })?;
-            let id = if action == "process_update" {
-                Some(
-                    args["processId"]
-                        .as_str()
-                        .ok_or_else(|| AppError::Validation("processId is required.".into()))?,
-                )
-            } else {
-                None
-            };
-            return serde_json::to_value(self.process_save(owner, id, input).await?)
-                .map_err(|_| AppError::Agent("Workflow cannot be encoded.".into()));
-        }
-        if action == "list" {
-            return Ok(
-                json!({"items": self.task_list(owner, project.or(requested_project)).await?}),
-            );
-        }
-        let command_id = tool_command_id(&context)?;
-        match action.as_str() {
-            "create" => {
-                let project_id = project.or(requested_project).ok_or_else(|| {
-                    AppError::Validation("projectId is required to create a Task".into())
-                })?;
-                if let (Some(bound), Some(requested)) = (project, Some(project_id)) {
-                    if bound != requested {
-                        return Err(AppError::Validation(
-                            "projectId does not match the trusted Project context".into(),
-                        ));
-                    }
-                }
-                let mut input = tool_task_input(&args, &command_id, 0, project_id)?;
-                input.validate()?;
-                self.task_create(owner, input).await
-            }
-            "get" | "update" | "start" | "cancel" | "resume" => {
-                let id = args
-                    .get("taskId")
-                    .and_then(Value::as_str)
-                    .filter(|id| !id.trim().is_empty())
-                    .ok_or_else(|| AppError::Validation("taskId is required".into()))?;
-                self.ensure_task_project(
-                    owner,
-                    id,
-                    project.or(requested_project.filter(|_| action != "update")),
-                )
-                .await?;
-                match action.as_str() {
-                    "get" => self.task_get(owner, id).await,
-                    "update" => {
-                        let expected = args
-                            .get("expectedVersion")
-                            .and_then(Value::as_u64)
-                            .ok_or_else(|| {
-                                AppError::Validation("expectedVersion is required".into())
-                            })?;
-                        let bound = match project.or(requested_project) {
-                            Some(project) => project.to_owned(),
-                            None => sqlx::query_scalar::<_, String>(
-                                "SELECT project_id FROM tasks WHERE owner_id=? AND task_id=?",
-                            )
-                            .bind(owner)
-                            .bind(id)
-                            .fetch_optional(self.store.pool())
-                            .await?
-                            .ok_or_else(|| AppError::NotFound("Task".into()))?,
-                        };
-                        let mut input = tool_task_input(&args, &command_id, expected, &bound)?;
-                        input.validate()?;
-                        self.task_update(owner, id, input).await
-                    }
-                    _ => {
-                        let expected_version = args
-                            .get("expectedVersion")
-                            .and_then(Value::as_u64)
-                            .ok_or_else(|| {
-                                AppError::Validation("expectedVersion is required".into())
-                            })?;
-                        self.task_command(
-                            owner,
-                            id,
-                            &TaskCommand {
-                                command_id,
-                                expected_version,
-                                action,
-                            },
-                        )
-                        .await
-                    }
-                }
-            }
-            _ => Err(AppError::Validation("unsupported Task action".into())),
-        }
-    }
-
     async fn ensure_task_project(
         &self,
         owner: &str,
@@ -781,34 +709,6 @@ impl OrchestrationService {
             _ => Ok(()),
         }
     }
-}
-
-fn tool_task_input(
-    args: &Value,
-    command_id: &str,
-    expected_version: u64,
-    project_id: &str,
-) -> Result<TaskInput> {
-    serde_json::from_value(json!({
-        "commandId": command_id,
-        "expectedVersion": expected_version,
-        "title": args.get("title").cloned().unwrap_or(Value::Null),
-        "request": args.get("request").cloned().unwrap_or(Value::Null),
-        "criteria": args.get("criteria").cloned().unwrap_or(Value::Null),
-        "projectId": project_id,
-        "preferredProcessId": args.get("preferredProcessId").cloned().unwrap_or(Value::Null),
-        "workflowSelection": args.get("workflowSelection").cloned().unwrap_or(json!("auto")),
-    }))
-    .map_err(|error| AppError::Validation(format!("invalid Task arguments: {error}")))
-}
-
-fn tool_command_id(context: &WorkflowToolContext) -> Result<String> {
-    let digest = command_digest(
-        "task_tool",
-        &(context.run_id.as_str(), context.tool_call_id.as_str()),
-    )
-    .map_err(|_| AppError::Validation("invalid Task tool identity".into()))?;
-    Ok(format!("tool-{}", &digest[..48]))
 }
 
 async fn validate_project_and_process(
@@ -1016,3 +916,7 @@ async fn recover_settled_prior_children(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "task_tests.rs"]
+mod tests;

@@ -204,32 +204,39 @@ impl CommandService {
         });
     }
 
-    /// The agent principal, attributed to its persisted run Project when
-    /// present, with conversation ownership retained for legacy runs.
-    pub async fn agent_caller(
+    /// The principal of a CLI call an agent makes (ADR 0045): attributed to its run's persisted
+    /// Project binding when present, which must be the run's conversation, else to its
+    /// conversation's Project, else to the Project it names. A non-delegated agent in a Project works inside its run's command
+    /// task; a delegated one holds only catalog and system reads.
+    pub async fn agent_principal(
         &self,
-        context: rushdino_agent::CommandCallContext,
+        agent: &rushdino_agent::caller::Caller,
     ) -> rushdino_common::Result<Caller> {
-        let run_project = sqlx::query(
-            "SELECT p.project_id,p.origin_conversation_id,r.conversation_id AS run_conversation_id,r.source \
-             FROM runtime_runs r LEFT JOIN runtime_run_projects p ON p.run_id=r.id WHERE r.id=?",
-        )
-        .bind(&context.run_id)
-        .fetch_optional(self.tasks.pool())
-        .await?;
-        let project_id: Option<String> = match run_project {
+        let run_id = agent.run.clone().unwrap_or_default();
+        let conversation = agent.conversation.as_deref();
+        let run_project = match agent.run.as_deref() {
+            Some(run_id) => sqlx::query(
+                "SELECT p.project_id,p.origin_conversation_id,r.conversation_id AS run_conversation_id,r.source \
+                 FROM runtime_runs r LEFT JOIN runtime_run_projects p ON p.run_id=r.id WHERE r.id=?",
+            )
+            .bind(run_id)
+            .fetch_optional(self.tasks.pool())
+            .await?,
+            None => None,
+        };
+        let bound = match &run_project {
             Some(row) => match row.get::<Option<String>, _>("project_id") {
                 Some(project) => {
                     let origin: Option<String> = row.get("origin_conversation_id");
                     let run_conversation: Option<String> = row.get("run_conversation_id");
-                    let matches = origin.as_deref() == context.conversation_id.as_deref()
-                        || run_conversation.as_deref() == context.conversation_id.as_deref();
-                    if !matches {
+                    if origin.as_deref() != conversation
+                        && run_conversation.as_deref() != conversation
+                    {
                         return Err(rushdino_common::AppError::Validation(
                             "command requires the bound Project run conversation".into(),
                         ));
                     }
-                    Some(project)
+                    Some(Some(project))
                 }
                 None if matches!(
                     row.get::<Option<String>, _>("source").as_deref(),
@@ -240,18 +247,13 @@ impl CommandService {
                         "Project run has no persisted Project binding".into(),
                     ));
                 }
-                None => match &context.conversation_id {
-                    Some(conversation) => {
-                        sqlx::query_scalar("SELECT project_id FROM conversations WHERE id = ?")
-                            .bind(conversation)
-                            .fetch_optional(self.tasks.pool())
-                            .await?
-                            .flatten()
-                    }
-                    None => None,
-                },
+                None => None,
             },
-            None => match &context.conversation_id {
+            None => None,
+        };
+        let project_id = match bound {
+            Some(project) => project,
+            None => match conversation {
                 Some(conversation) => {
                     sqlx::query_scalar("SELECT project_id FROM conversations WHERE id = ?")
                         .bind(conversation)
@@ -260,15 +262,17 @@ impl CommandService {
                         .flatten()
                 }
                 None => None,
-            },
+            }
+            .or_else(|| agent.project.clone()),
         };
-        let task = match (&project_id, &context.conversation_id, context.delegated) {
-            (Some(project), Some(conversation), false) => {
+        let delegated = agent.delegated();
+        let task = match (&project_id, conversation, &agent.run, delegated) {
+            (Some(project), Some(conversation), Some(run_id), false) => {
                 let catalog = self.registry.catalog();
                 Some(
                     self.tasks
                         .for_run(
-                            &context.run_id,
+                            run_id,
                             conversation,
                             project,
                             &AGENT_CAPABILITIES,
@@ -280,12 +284,12 @@ impl CommandService {
             _ => None,
         };
         Ok(Caller::AgentRun {
-            run_id: context.run_id,
-            tool_call_id: context.tool_call_id,
-            delegated: context.delegated,
+            run_id,
+            tool_call_id: "cli".to_owned(),
+            delegated,
             project_id,
             task,
-            trace: context.trace,
+            trace: None,
         })
     }
 }

@@ -36,8 +36,8 @@ fn operator(
     }
 }
 
-/// A task credential or the signed operator; a failing task credential
-/// never falls back to operator authority.
+/// A task credential, or the signed operator narrowed to the agent its caller header names; a
+/// failing task credential never falls back to operator authority.
 async fn caller(
     state: &AppState,
     principal: &Option<Extension<AuthenticatedOperator>>,
@@ -50,9 +50,16 @@ async fn caller(
             Err(error) => Err(rejected(error)),
         };
     }
-    match operator(state, principal) {
-        Some(_) => Ok(Caller::Operator),
-        None => Err(unauthenticated()),
+    if operator(state, principal).is_none() {
+        return Err(unauthenticated());
+    }
+    match crate::routes::caller(headers) {
+        Some(agent) => state
+            .commands
+            .agent_principal(&agent)
+            .await
+            .map_err(|error| rejected(CommandError::invalid(error.to_string()))),
+        None => Ok(Caller::Operator),
     }
 }
 

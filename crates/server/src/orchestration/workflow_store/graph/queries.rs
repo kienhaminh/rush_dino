@@ -4,15 +4,6 @@ use serde_json::json;
 use sqlx::Row;
 
 impl WorkflowStore {
-    pub(crate) async fn graph_list(
-        &self,
-        owner: &str,
-        conversation: Option<&str>,
-    ) -> Result<Value, StoreError> {
-        self.graph_list_filtered(owner, conversation, None, None)
-            .await
-    }
-
     pub(crate) async fn graph_list_filtered(
         &self,
         owner: &str,

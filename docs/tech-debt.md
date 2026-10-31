@@ -86,20 +86,32 @@ Gaps shipped on purpose, one line each. Delete an entry when it is fixed; add th
 
 ## Agent runs
 
-- **Some former tool actions have an HTTP route but no CLI command** (ADR 0045): Workflow nodes, attempts, events, start, revise and delete; cron update; Task update; agent resume.
+- **Some former tool actions have an HTTP route but no CLI command** (ADR 0045): Workflow nodes, attempts, events (`/api/workflows/:id/nodes`, `.../nodes/:node_id/attempts`, `.../events`), start, revise and delete; cron update; Task update; agent resume.
 - **A reasoning command task's agent cannot act** (ADR 0045): it acted only through the removed `command` tool, and `bash` and the file tools refuse a command task; its admission and the operator's catalog routes still work.
 - **Project coordinators cannot ask the operator a question**: `request_user_input` is Main's alone under the basic harness.
 - **Background sessions are read-only by instruction, not by tool** (ADR 0013): every kind holds `bash` and `read`, so only the danger detector stands before a write.
-- **A Workflow an agent creates through the CLI is not attributed to it**: `POST /api/workflows` ignores the caller header, so the Project binding records no agent.
-- **The broker's `workflow`, `task` and `command` entry points are unreachable** (ADR 0045): only the removed tools called them; their server adapters (`graph_tool`, `task_tool`, `agent_caller`) still hold rules the HTTP routes do not share. Move those rules into the domain functions the routes call, then delete the entry points.
 - **Bundled skills still name removed tools**: `agent-generator`, `avatar`, `retro`, `spec-grilling` and `spec-bootstrap` (bodies, `allowed-tools` and evals) describe `spawn_agents`, `agent_team`, `spec`, `library_search`, `conversation_history` and similar; rewrite them for the CLI.
-- **A team agent's CLI call runs with operator authority** (ADR 0045): the caller header only attributes it, so a teammate's `bash` can run any `rushdino` command the operator could; only the danger detector stands in front of destructive ones. Also, with `security.hmac_auth_enabled` on, the CLI cannot sign requests from inside the macOS fence, which keeps `credentials.toml` closed; a per-run token in `RUSHDINO_CALLER` would fix both.
+- **A team agent's caller header is self-reported** (ADR 0045, 0053): routes and the catalog narrow a call to the agent's Project, delegation and non-operator decisions, but a teammate's `bash` can drop or rewrite `RUSHDINO_CALLER` and run any `rushdino` command as the operator; only the danger detector stands in front of destructive ones. Also, with `security.hmac_auth_enabled` on, the CLI cannot sign requests from inside the macOS fence, which keeps `credentials.toml` closed; a per-run token in `RUSHDINO_CALLER` would fix both.
 - **Main writes `IDENTITY.md` and `SOUL.md` with `write`**, which skips the core-file size check; an oversized file is only cut in the prompt.
 - **The web chat poll still returns the whole message history every second** while a run is active; add a `since` cursor or push updates.
 - **The context budget reads only the static OpenAI and Anthropic catalog.** OpenRouter, OpenCode and Vercel models, whose catalogs carry a context window, fall back to the 272k cap (ADR 0040). The token estimate (characters / 4) also leaves out tool schemas.
 - **agent-cli still hand-documents older CLI commands.**
 - **The eval shows Dino over-asks and under-delivers in places.**
 - **A streamed turn drops the text the model writes before a tool call.**
+
+## Domain functions and adapters (ADR 0053)
+
+Adapters that still hold rules; move each into the named domain function.
+
+- **`routes/agents.rs` reads and writes agent definition and workspace files**, validates ids and file names and builds file records in the handler; move into `AgentManager`.
+- **`routes/agent_view.rs` and `routes/agent_runtime_view.rs` query `project_pm` and assemble tool sections**; move into the agent crate next to `ProjectTeam` and the tool registry.
+- **`routes/soul_memory.rs` checks core-file names and daily-memory dates and writes the files**; move into the `memory` module.
+- **`routes/runs.rs` `create_run` chooses the run overrides and the Project relay branch**; move into one engine function that submits a run.
+- **`POST /api/cron` neither refuses a delegated agent scheduling a Workflow nor binds a job to the caller's Project**, which the removed cron tool did; take the caller in `cron_manager`.
+- **SQL runs in handlers** in `routes/panels.rs`, `routes/metrics*.rs`, `routes/conversations.rs`, `routes/pinned_instructions.rs`, `routes/trials.rs` and `routes/agent_view.rs`; move each query into its store.
+- **Catalog handlers query tables directly** (`commands/project.rs` `project.list`) instead of `project_store`.
+- **`routes/library.rs` refreshes Documents and swallows the error in the handler**; move into `Library`.
+- **The Telegram gateway (`crates/server/src/telegram/`) and the WebSocket handler (`ws.rs`) were not audited.**
 
 ## Telegram
 

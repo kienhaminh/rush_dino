@@ -10,6 +10,7 @@ mod task_scripts;
 mod workflow_dispatch;
 pub(crate) mod workflow_environment_functions;
 mod workflow_functions;
+mod workflow_operations;
 mod workflow_reports;
 mod workflow_service;
 mod workflow_specs;

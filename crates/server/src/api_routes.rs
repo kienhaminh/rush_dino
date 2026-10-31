@@ -332,6 +332,15 @@ api_routes! {
     "/api/workflows/:id/commands" {
         POST orchestration::workflows_api::command => "Pause, resume, cancel or retry a workflow",
     }
+    "/api/workflows/:id/nodes" {
+        GET orchestration::workflows_api::nodes => "List a workflow's nodes",
+    }
+    "/api/workflows/:id/nodes/:node_id/attempts" {
+        GET orchestration::workflows_api::node_attempts => "List a workflow node's attempts",
+    }
+    "/api/workflows/:id/events" {
+        GET orchestration::workflows_api::events => "List a workflow's events",
+    }
     "/api/conversations/:id" {
         GET routes::conversations::get_conversation => "Get a conversation",
     }

@@ -428,6 +428,59 @@ async fn domain_commands_drive_projects_skills_config_and_runs() {
             .is_some_and(|items| items.iter().any(|agent| agent["id"] == "probe")),
         "{agents}"
     );
+    // An agent's CLI call is narrowed to its Project, and a delegated one controls no Tasks
+    // (ADR 0053): the routes and the catalog apply the same rules for every caller.
+    let as_agent = |caller: &'static str, args: &[&str]| {
+        let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        let home = home.to_path_buf();
+        tokio::task::spawn_blocking(move || run_as(&home, &args, None, Some(caller)))
+    };
+    let elsewhere = r#"{"actor":"probe","conversation":"desktop","project":"elsewhere"}"#;
+    let listed = as_agent(
+        elsewhere,
+        &["task", "list", "--project", &runs_id, "--json"],
+    )
+    .await
+    .expect("run rushdino");
+    assert_ne!(listed.code, 0, "{}", listed.stdout);
+    let own = as_agent(elsewhere, &["task", "list", "--json"])
+        .await
+        .expect("run rushdino");
+    assert_eq!(own.code, 0, "{}", own.stderr);
+    assert_eq!(own.json()["items"], json!([]), "{}", own.stdout);
+    let foreign = as_agent(
+        elsewhere,
+        &["project", "get", "--project-id", &runs_id, "--json"],
+    )
+    .await
+    .expect("run rushdino");
+    assert!(
+        foreign.stdout.contains("project_mismatch") || foreign.stdout.contains("another Project"),
+        "{} {}",
+        foreign.stdout,
+        foreign.stderr
+    );
+    let delegated = r#"{"actor":"probe","conversation":"desktop","depth":1}"#;
+    let refused = as_agent(
+        delegated,
+        &[
+            "task",
+            "create",
+            "--project",
+            &runs_id,
+            "--title",
+            "Nope",
+            "--request",
+            "Nope",
+            "--criterion",
+            "Never",
+            "--json",
+        ],
+    )
+    .await
+    .expect("run rushdino");
+    assert_ne!(refused.code, 0, "{}", refused.stdout);
+    assert!(refused.stderr.contains("delegated"), "{}", refused.stderr);
     // `project` is shared: catalog actions answer with an envelope, the rest are domain commands.
     let renamed = call!(&["project", "update", &runs_id, "--name", "Runs2", "--json"]).json();
     assert!(renamed.is_object(), "{renamed}");

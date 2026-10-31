@@ -4,6 +4,7 @@
 
 - Preserve observable contracts across HTTP, CLI, and agent tools: response shapes, refusal codes, ordering, persistence, cancellation, and recovery. Coordinate intentional breaking changes with every consumer.
 - Enforce required files, schema, scope, and workspace invariants in code at request admission.
+- Put every rule in a domain function (service, store, catalog handler). Tools, CLI commands, routes and gateways only parse input, resolve the caller, call one domain function and format the result; an adapter never calls another adapter (ADR 0053).
 - In crates that depend on `common`, use `rushdino_common::Result` / `AppError`; keep `security`'s error types and dependency direction independent. Use runtime `sqlx::query(...)` with bound parameters. Log background-task failures with `tracing` and keep the server running.
 - Keep async cancellation, shutdown, cleanup, and recovery with the owner of the work or child process. Share behavior only when lifecycle and error contracts agree.
 - Keep comments short and limited to contracts or invariants. Put rationale in a commit or ADR. Remove dead code found in the task; remove a feature from routes, aliases, startup wiring, tests, and docs.

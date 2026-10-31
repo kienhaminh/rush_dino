@@ -118,10 +118,10 @@ pub use runtime::{
 pub use session_hook::{ChildRunStartParams, RuntimeSessionHook, ToolSessionHook};
 pub use skill_manager::{Skill, SkillManager};
 pub use system_broker::{
-    CodingAgentOutcome, CodingAgentTask, CommandCallContext, InputFieldCondition, InputFieldOption,
-    InputFieldSpec, InputFieldType, InputFormSection, InputRequest, InputRequestKind,
-    InputRequestPayload, InputRequestResult, InputRequestSpec, InputRequestStatus,
-    SharedSystemBroker, ShellExecRequest, ShellExecResult, SystemBroker, WorkflowToolContext,
+    CodingAgentOutcome, CodingAgentTask, InputFieldCondition, InputFieldOption, InputFieldSpec,
+    InputFieldType, InputFormSection, InputRequest, InputRequestKind, InputRequestPayload,
+    InputRequestResult, InputRequestSpec, InputRequestStatus, SharedSystemBroker, ShellExecRequest,
+    ShellExecResult, SystemBroker,
 };
 pub use tool_registry::{Tool, ToolRegistry};
 pub use usage_metrics_store::{UsageMetricRow, UsageMetricSnapshot, UsageMetricsStore};

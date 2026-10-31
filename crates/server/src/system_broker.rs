@@ -128,41 +128,6 @@ impl SystemBroker for LocalSystemBroker {
             .start_scheduled_workflow(workflow_id, cron_run_id, input)
             .await
     }
-    async fn workflow(
-        &self,
-        context: rushdino_agent::WorkflowToolContext,
-        args: serde_json::Value,
-    ) -> Result<serde_json::Value> {
-        self.work
-            .as_ref()
-            .ok_or_else(|| AppError::Agent("workflow service unavailable".into()))?
-            .graph_tool(context, args)
-            .await
-    }
-    async fn task(
-        &self,
-        context: rushdino_agent::WorkflowToolContext,
-        args: serde_json::Value,
-    ) -> Result<serde_json::Value> {
-        self.work
-            .as_ref()
-            .ok_or_else(|| AppError::Agent("task service unavailable".into()))?
-            .task_tool(context, args)
-            .await
-    }
-    async fn command(
-        &self,
-        context: rushdino_agent::CommandCallContext,
-        request: serde_json::Value,
-    ) -> Result<serde_json::Value> {
-        let commands = self
-            .commands
-            .as_ref()
-            .ok_or_else(|| AppError::Agent("command service unavailable".into()))?;
-        let caller = commands.agent_caller(context).await?;
-        serde_json::to_value(commands.invoke(&caller, request).await)
-            .map_err(|error| AppError::Agent(error.to_string()))
-    }
     async fn runs_command_task(&self, run_id: &str) -> Result<bool> {
         match &self.commands {
             Some(commands) => commands.tasks().runs_command_task(run_id).await,

@@ -1,16 +1,14 @@
 //! Immutable, scoped Workflow templates and independent template Runs.
 
 use super::OrchestrationService;
-use rushdino_agent::WorkflowToolContext;
 use rushdino_common::{AppError, Result};
 use serde_json::{json, Value};
 use sqlx::Row;
 
-/// Scope already resolved by the graph tool's conversation and Project authority checks.
+/// Scope already resolved from the caller and the Project it names.
 #[derive(Debug, Clone)]
 pub(crate) enum WorkflowTemplateScope {
     Operator,
-    Conversation(String),
     Project { project_id: String },
 }
 
@@ -18,7 +16,6 @@ impl WorkflowTemplateScope {
     fn key(&self, owner: &str) -> (&'static str, String) {
         match self {
             Self::Operator => ("operator", owner.to_owned()),
-            Self::Conversation(conversation) => ("conversation", conversation.clone()),
             Self::Project { project_id } => ("project", project_id.clone()),
         }
     }
@@ -27,10 +24,9 @@ impl WorkflowTemplateScope {
 const TEMPLATES_RETIRED: &str = "Workflow templates ran schemaVersion 3 graphs, which are retired (ADR 0036). Use a fixed script Workflow process instead; saved templates stay readable.";
 
 impl OrchestrationService {
-    /// Dispatches template actions after `graph_tool` has resolved caller scope.
-    pub(crate) async fn workflow_template_tool(
+    /// Dispatches template actions in an already resolved scope.
+    pub(crate) async fn workflow_template_action(
         &self,
-        _context: WorkflowToolContext,
         scope: WorkflowTemplateScope,
         args: Value,
     ) -> Result<Value> {

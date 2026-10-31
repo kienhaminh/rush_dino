@@ -49,7 +49,7 @@ keeps its original ADR number, so code that cites "ADR 00xx" still resolves.
 | --- | --- |
 | [team.md](docs/adr/team.md) | Main and shared teammates, the Main conversation, background sessions, when agents ask |
 | [workflows.md](docs/adr/workflows.md) | Tasks and phases, fixed and adaptive script Workflows, runnable environments |
-| [runtime-and-safety.md](docs/adr/runtime-and-safety.md) | Command interface, tracing, shell risk rating, the Seatbelt fence, coding agents, no budgets |
+| [runtime-and-safety.md](docs/adr/runtime-and-safety.md) | Command interface, domain functions and adapters, tracing, shell risk rating, the Seatbelt fence, coding agents, no budgets |
 | [context-and-knowledge.md](docs/adr/context-and-knowledge.md) | Epoch prompts, Project context, Specs, Library search, skills |
 | [memory-and-improvement.md](docs/adr/memory-and-improvement.md) | Memory, Dreaming and Guidance, risk tiers, Trials |
 | [models.md](docs/adr/models.md) | Which model and effort each run uses |
@@ -67,6 +67,10 @@ keeps its original ADR number, so code that cites "ADR 00xx" still resolves.
   execution contracts, not in prompts.
 - **Lean core.** Core owns continuity, orchestration, safety and operability.
   Optional capability goes to teammates, skills, workspace assets or extensions.
+- **Logic lives in domain functions.** Tools, CLI commands, HTTP routes and the
+  Telegram gateway are adapters: they parse input, resolve the caller, call one
+  domain function and format its result. Adapters hold no rules and never call
+  another adapter (ADR 0053).
 
 ## Direction
 

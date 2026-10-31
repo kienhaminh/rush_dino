@@ -36,27 +36,6 @@ pub struct ShellExecResult {
     pub source_tag: SourceTag,
 }
 
-/// Trusted provenance for a command issued by the main agent's `work` tool.
-/// These values come from the persisted chat/run and provider tool call, never
-/// from model supplied tool arguments.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WorkflowToolContext {
-    pub conversation_id: String,
-    pub run_id: String,
-    pub tool_call_id: String,
-}
-
-/// Trusted caller identity for a `command` tool call, taken from the run.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CommandCallContext {
-    pub run_id: String,
-    pub conversation_id: Option<String>,
-    pub tool_call_id: String,
-    pub delegated: bool,
-    /// The trace and span the tool call runs under.
-    pub trace: Option<(String, String)>,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum InputRequestKind {
@@ -265,21 +244,6 @@ pub trait SystemBroker: Send + Sync {
     async fn withdraw_user_input(&self, _request_id: &str) -> Result<()> {
         Ok(())
     }
-    /// Execute a Workflow command through the orchestration authority.
-    ///
-    /// The default keeps broker mocks and non-server embeddings source
-    /// compatible while ensuring an unwired broker fails explicitly.
-    async fn workflow(&self, _context: WorkflowToolContext, _args: Value) -> Result<Value> {
-        Err(rushdino_common::AppError::Agent(
-            "work commands are unavailable through this broker".to_owned(),
-        ))
-    }
-    /// Manage a request and its dynamically planned processing phases.
-    async fn task(&self, _context: WorkflowToolContext, _args: Value) -> Result<Value> {
-        Err(rushdino_common::AppError::Agent(
-            "task processing is unavailable through this broker".to_owned(),
-        ))
-    }
     /// Read a durable Workflow record through the orchestration authority.
     ///
     /// Cron jobs use this to inspect their referenced Workflow without depending
@@ -298,12 +262,6 @@ pub trait SystemBroker: Send + Sync {
     ) -> Result<Value> {
         Err(rushdino_common::AppError::Agent(
             "scheduled work is unavailable through this broker".to_owned(),
-        ))
-    }
-    /// Admit a documented command envelope; failures are envelopes too.
-    async fn command(&self, _context: CommandCallContext, _request: Value) -> Result<Value> {
-        Err(rushdino_common::AppError::Agent(
-            "commands are unavailable through this broker".to_owned(),
         ))
     }
     /// Whether `run_id` executes under a command task, whose file access

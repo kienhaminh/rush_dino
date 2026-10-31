@@ -479,13 +479,19 @@ async fn graph_get_is_owner_scoped_and_list_does_not_leak_other_owners() {
         "not_found"
     );
     assert_eq!(
-        store.graph_list("owner-a", None).await.unwrap()["items"]
+        store
+            .graph_list_filtered("owner-a", None, None, None)
+            .await
+            .unwrap()["items"]
             .as_array()
             .unwrap()
             .len(),
         1
     );
-    assert!(store.graph_list("owner-b", None).await.unwrap()["items"]
+    assert!(store
+        .graph_list_filtered("owner-b", None, None, None)
+        .await
+        .unwrap()["items"]
         .as_array()
         .unwrap()
         .is_empty());
@@ -890,7 +896,10 @@ async fn workflow_delete_hides_terminal_work_and_preserves_accounting_and_chat_h
         store.graph_get("owner-a", &work).await.unwrap_err().code(),
         "not_found"
     );
-    assert!(store.graph_list("owner-a", None).await.unwrap()["items"]
+    assert!(store
+        .graph_list_filtered("owner-a", None, None, None)
+        .await
+        .unwrap()["items"]
         .as_array()
         .unwrap()
         .is_empty());
@@ -1442,7 +1451,10 @@ async fn task_filters_precede_limit_and_use_the_current_revision() {
     for _ in 0..205 {
         create_graph(&store, graph()).await;
     }
-    let all = store.graph_list("owner-a", None).await.unwrap();
+    let all = store
+        .graph_list_filtered("owner-a", None, None, None)
+        .await
+        .unwrap();
     assert_eq!(all["items"].as_array().unwrap().len(), 200);
     let filtered = store
         .graph_list_filtered("owner-a", None, Some("project-a"), None)
