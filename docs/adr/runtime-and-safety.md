@@ -4,13 +4,13 @@ Agents act through one documented command catalog and short scripts, with author
 
 ## Tracing uses a local span store (ADR 0003)
 
-- Every unit of work is a tree of spans in the local SQLite database: user request, Main routing, PM decision, delegation or Workflow run, node attempt, and each LLM and tool call, with tokens, latency, cost, error and truncated input and output.
+- Every unit of work is a tree of spans in the local SQLite database: user request, Main routing, teammate selection, delegation or Workflow run, node attempt, and each LLM and tool call, with tokens, latency, cost, error and truncated input and output.
 - Quality control, Issues, bottleneck detection and self-improvement query this store directly, so it stays local and queryable, not an export.
 - Retention: detailed spans for 30 days by default; daily aggregates kept indefinitely. Cost figures derived from spans cover retained spans only. Planned (not built): spans linked to an open Issue or improvement proposal kept until it closes.
 - Structural failures are classified by rules, and similar failures are grouped into Issues. Planned (not built): an LLM labeller for quality failures (which criterion failed, a user correction).
-- Runs are scored by an independent Verifier, never the executor, against their criteria; Playbooks may add review Gates.
+- Runs are scored by an independent Verifier, never the executor, against their criteria; Workflows add executable node and whole-workflow validators.
 
-Why: self-improvement needs parent/child structure across Main, PM and node attempts, held locally. An OpenTelemetry export to Langfuse or Phoenix as the primary store breaks local-first operation (it may come later as an optional exporter); stitching separate tool and usage logs at read time has no tree structure.
+Why: self-improvement needs parent/child structure across Main, teammates and node attempts, held locally. An OpenTelemetry export to Langfuse or Phoenix as the primary store breaks local-first operation (it may come later as an optional exporter); stitching separate tool and usage logs at read time has no tree structure.
 
 ## Agents compose documented commands; Jev selects bounded next steps (ADR 0006, 0016, 0033)
 
@@ -34,7 +34,7 @@ Why: one model tool per operation grows definitions, context and round trips, an
 - **The detector is a hint and a fallback.** A rule-based detector reads the command's words past quoting, chaining, wrappers and flag clusters, and its reason goes to Jev as context. When Jev cannot answer (no key, an error, no answer within two seconds), a flagged command waits for the user and any other runs.
 - **The user is asked by a card in Main's chat** naming the agent, the command and why it needs an OK, with Allow or Deny; a typed answer fails the command with that text. A delegate's card goes to the chat of the run it works for. A run with no chat to ask in, such as cron or a background run, fails the command and says so.
 - **What leaves the machine** is the redacted, truncated command, the working directory, and the detector's reason when it flagged the command.
-- **Every agent, the same rule.** Main, PMs and teammates are treated alike; there are no levels, patterns or settings, and no stored state. The rule changes only with the Jev question, the threshold and the detector.
+- **Every agent, the same rule.** Main and teammates are treated alike; there are no levels, patterns or settings, and no stored state. The rule changes only with the Jev question, the threshold and the detector.
 - ADR 0016's "tool calls, shell commands and coding-agent runs go ahead without asking" still holds; the exceptions are the shell checks below and in ADR 0018. The user is still asked only through chat cards, never for a secret.
 
 Why: with approvals removed, nothing stood between an agent and `rm -rf` or a download piped into a shell. A rule list cannot tell `rm -rf build` from `rm -rf ~` or see a command that hides what it does, and asking every time is a setting nobody wants to manage. Measured on clear cases, everyday commands scored 0.11 or less and dangerous or hidden ones 0.95 or more, so 0.5 sits in the gap; asking whether a command merely *could* do harm flagged `npm install`. Accepted costs: a command Jev rates safe runs even if the detector flagged it, so a dangerous command Jev misjudges runs; and every shell command that is not plainly read-only waits up to two seconds for Jev when a TypeSafe key is set.

@@ -211,3 +211,12 @@ Gaps shipped on purpose, one line each. Delete an entry when it is fixed; add th
 ## Schema
 
 - **`trial_applies` has a writer and no reader.**
+
+## Docs ahead of code
+
+Decisions in `docs/adr/` that the code does not yet follow.
+
+- **`manual` still routes an API request that names a profile but no model.** The run is forced to `auto`, so Jev routes it with a TypeSafe key set (models.md says manual means no routing). The web always sends a model.
+- **Studio export/import and tool-scope widening are not built** (surfaces.md, ADR 0035).
+- **Spans are not pinned to open Issues, and no LLM labels quality failures** (runtime-and-safety.md, ADR 0003).
+- **Document versions: ADR 0022 says managed Git, ADR 0011 (proposed) and ADR 0035 say DB-backed.** Decide before building Library merges and splits.

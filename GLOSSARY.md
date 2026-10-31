@@ -9,18 +9,18 @@ ownership and lifecycle contracts.
 ### Organisation
 
 **Main**:
-The global chat for deliberate user messages; routes requests and allocates work across Projects. UI actions use Background sessions.
+The global chat for deliberate user messages; routes requests across Projects, selects teammates by role or does the work itself, and synthesizes their results into one answer. UI actions use Background sessions.
 _Avoid_: Director, CEO, orchestrator
 
 **Background session**:
-A separate conversation for a UI action, preserving Main's draft, selection, transcript and queue. Receives its result once and takes no follow-up. Project sessions use their PM; general sessions use the Operator prompt with an action-specific tool scope.
+A separate conversation for a UI action, preserving Main's draft, selection, transcript and queue. Receives its result once and takes no follow-up. A Project session is a request to Main's Project-scoped session; general sessions use the Operator prompt with an action-specific tool scope.
 _Avoid_: Hidden chat, side chat
 
 **Project**:
-Ongoing work with its own folders, Library, scoped Main session, shared Agents, Playbooks and runs.
+Ongoing work with its own folders, Library, Specs, Project-scoped Main session, Tasks, Workflows and runs. It uses shared Agents; no Agent is assigned to it.
 
 **PM**:
-A shared Agent assigned to a Project's persistent session: reads its documents and state, evaluates requests, delegates to shared specialists, builds or reuses Workflows and reports to Main or the originating Background session. It picks up every Task in its Project, including those a Task automation files (planned), and runs it on a chosen Workflow or by coordinating specialists adaptively.
+The coordination role (Rex in the Starter team). Main selects it for a request when coordination helps; it evaluates the request against the Project's documents and state, recommends steps, Workflows and teammates, and returns results to Main. The Task planner also acts in this role when it plans a phase. No PM is assigned to a Project; legacy PM assignments only drain their active runs.
 _Avoid_: Project manager agent, lead
 
 **Agent**:
@@ -32,11 +32,11 @@ Required capability (`fast`, `balanced`, `deep`), resolved within the run's prov
 _Avoid_: Model level, model size
 
 **Model selection**:
-Main's per-turn model/effort choice: `manual` uses the chat picker; `auto` lets Jev choose a Model tier and effort, falling back to the provider's seed model.
+Main chat's model/effort choice, saved on the server and used by every run that names no model: `manual` uses the picker's model with no routing; `auto` (needs a TypeSafe key) lets Jev choose a Model tier and effort per run, falling back to Main chat's model.
 _Avoid_: Model routing mode
 
 **Background provider**:
-The profile for unattended work (cron, inbox, PM turns, Workflows, Telegram, Background sessions): the last Main request's named profile if it resolves, otherwise the first resolving profile. Jev chooses tier/effort within it.
+The provider for runs that name no model (cron, inbox, Project turns, Workflows, Telegram, Background sessions): Main chat's pick, else the last Main request's named profile, else the first resolving profile. A Workflow keeps the provider it pinned. In `auto`, Jev chooses tier/effort within it, never above the run's model.
 _Avoid_: Background model
 
 **Temperament**:
@@ -48,13 +48,13 @@ An Agent's dinosaur SVG and five-second looping Lottie animation, generated from
 _Avoid_: Icon, profile picture
 
 **Starter team**:
-Six shared Agents: Rex (PM), Triceratops (review), Stego (research), Bronto (planning), Parasaur (writing), Ankylo (code). Empty homes receive the team; older homes receive Rex once if absent. Later removals stay removed.
+Six shared Agents: Rex (coordination), Triceratops (review), Stego (research), Bronto (planning), Parasaur (writing), Ankylo (code). Empty homes receive the team; older homes receive Rex once if absent. Later removals stay removed.
 _Avoid_: Default agents, preset herd
 
 ### Tasks and Workflows
 
 **Task**:
-A request, its completion criteria and its progress through one or more processing phases. A user's message or a Task automation (planned) files it; its Project's PM always picks it up.
+A request in a Project, its completion criteria and its progress through one or more phases. The operator or an agent files it (a Task automation is planned); each phase's Workflow is selected automatically, pinned, or planned adaptively.
 _Avoid_: Node, agent assignment
 
 **Automation** (planned):
@@ -66,18 +66,18 @@ An Automation that runs one prompt in Main on each run and reports its result; i
 _Avoid_: Simple automation
 
 **Task automation** (planned):
-An Automation that files a Task on each run, optionally naming the Workflow to use. The PM still picks it up and may adapt or decline it.
+An Automation that files a Task on each run, optionally naming the Workflow to use.
 _Avoid_: Workflow automation
 
 **Workflow**:
-A reusable process for a Task phase, organizing work and defining its completion conditions. Fixed and adaptive execution with scripts and validators is planned.
+A reusable process for a Task phase: a fixed or adaptive graph of validated scripts with explicit completion conditions. An operator approves each reusable version.
 _Avoid_: Entire Task, individual node
 
-**Fixed workflow** (planned):
-A Workflow whose steps, dependencies and completion gates are defined before a run and remain stable during that run. Its reviewed versions can be reused.
+**Fixed workflow**:
+A Workflow whose scripts, dependencies and validators are approved before a run and remain stable during that run. A settled failure needs review and explicit recovery, not an improvised repair.
 
-**Adaptive workflow** (planned):
-A Workflow whose steps are progressively discovered and revised from observed outcomes, while its objective and completion conditions remain explicit.
+**Adaptive workflow**:
+A Workflow whose steps are discovered in bounded batches from observed outcomes, while its objective and final validator remain fixed.
 
 **Phase**:
 One application of a Workflow to a Task. Its result informs which Workflow should run next or whether the Task meets its completion criteria.
@@ -85,33 +85,33 @@ One application of a Workflow to a Task. Its result informs which Workflow shoul
 **Node**:
 A bounded unit of work planned by an agent for a particular Task phase, with its own dependencies and result.
 
-**Workflow script** (planned):
-An executable Workflow step that transforms inputs into results, optionally using coding-agent sessions.
+**Workflow script**:
+An executable Workflow step, run confined, that transforms inputs into results through scoped commands, optionally opening a Coding-agent session.
 
-**Node validator** (planned):
-A check of a node's actual output against its acceptance criteria, producing a verdict and supporting evidence.
+**Node validator**:
+An executable check of a node's actual output against its acceptance criteria, producing a verdict and quoted evidence before dependents can see the output.
 
-**Workflow validator** (planned):
-A check of the Workflow's integrated deliverables against its overall completion criteria, producing a verdict and supporting evidence.
+**Workflow validator**:
+An executable check of the Workflow's integrated deliverables against the union of its process and Task criteria, producing a verdict and quoted evidence.
+
+**Stage constraint** (planned):
+A reusable, server-enforced set of required stages and QC gates bounding what the planner may produce for a Task.
+_Avoid_: Playbook, Gate
+
+**Environment**:
+A runnable candidate of a Task phase (worktree, services, local URL and optional data) that outlives its Workflow run so the operator can try it before handoff; container and database-branch backends are deferred (ADR 0039).
 
 **Coding-agent session**:
-A coding task carried out by an external Coding agent, with its own execution context and result. The code specialist (Ankylo in the Starter team) may direct several at once, each on any Coding agent installed on the machine (planned).
+A coding task carried out by an external Coding agent installed and signed in on the machine, with its own execution context and result, started by an agent or a Workflow script.
 
 **Coding agent**:
-An external coding CLI that runs Coding-agent sessions: Claude Code today; others installed on the machine, such as Codex, are planned.
+An external coding CLI that runs Coding-agent sessions: Claude Code, Pi and OpenCode. Others detected on the machine, such as Codex, cannot run sessions.
 
 **Execution graph**:
 The connected nodes planned for one execution. Existing execution records may still use the historical Workflow name.
 
-**Workflow template**:
-A legacy reusable execution graph with fixed nodes and configurable inputs.
-
 **Agent session**:
-An isolated conversation and tool execution context using a shared Agent definition. Project Main sessions persist; execution sessions belong to one node attempt.
-
-**Function**:
-A named server-registered Workflow step with validated JSON input and output. Current functions copy JSON or read/search the bound Project Library.
-_Avoid_: Script, tool
+An isolated conversation and tool execution context using a shared Agent definition. Project-scoped Main sessions persist; a delegated teammate's session keeps its own Project binding, trace and result.
 
 **Run**:
 One tracked/traced execution: an agent request, delegation or Workflow run. This is the meaning used by runtime runs, `/api/runs` and Project Activity.
@@ -159,41 +159,41 @@ Facts/relations extracted from conversations, Runs and Documents. Derived and po
 _Avoid_: Document, memory
 
 **Memory**:
-The retained connections between past conversations, feedback, Documents and their context that help the agent respond to the present request; it includes source evidence and derived Knowledge (planned).
+The retained connections between past conversations, feedback, Documents and their context that help the agent respond to the present request; it includes source evidence and derived Knowledge.
 
 **Memory evidence**:
-An original message, feedback item or specific Document version that supports a remembered claim and lets the operator trace it back to its source (planned).
+An original message, feedback item or specific Document version that supports a remembered claim and lets the operator trace it back to its source.
 
 **Short-term memory**:
-New, recently used or frequently used Memory kept readily available for ongoing work (planned).
+New, recently used or frequently used Memory kept readily available for ongoing work.
 
 **Long-term memory**:
-Less frequently used Memory retained with its context and evidence and available for recall; this classification does not imply greater authority or importance (planned).
+Less frequently used Memory retained with its context and evidence and available for recall; this classification does not imply greater authority or importance.
 
 **Memory context**:
-The user and agent environment in which information applies, including its Project, interaction and feedback relationships; changes to that context remain part of its history (planned).
+The user and agent environment in which information applies, including its Project, interaction and feedback relationships; changes to that context remain part of its history.
 
 **Memory snapshot**:
 The short-term Memory supplied for the current conversation scope, retained until compaction or reset; global Memory is always included and Project Memory follows the active or requested Project (planned).
 
 **Dreaming**:
-Periodic overnight or idle background pass, the only writer of derived Memory and Guidance items: it distills Observations, organizes Memory and its short-term or long-term classification, preserves evidence and history, and measures, retires or reverts its own changes (planned). A global dream owns global Memory and Guidance; each Project has its own dream that owns its Project Memory and Guidance and proposes Library changes.
+Periodic overnight or idle background pass, the only writer of derived Memory and Guidance items: it distills Observations, organizes Memory and its short-term or long-term classification, preserves evidence and history, and measures, retires or reverts its own changes. It applies changes within one Project itself, with undo, and asks approval for what reaches everyone. A global dream owns global Memory and Guidance; each Project's dream owns its Project Memory and Guidance, marks outdated Library notes and repairs links. Replaces Learning reviews and lessons, which are removed.
 
 **Pinned instruction**:
 An explicit user instruction or correction that reaches briefs and Main's context verbatim without waiting for Dreaming, scoped to a Project or global; a newer one on the same claim key supersedes it. Only the user edits or removes it; Dreaming never rephrases, merges or retires it.
 
 **Isolated Project**:
-A Project whose dream raises no Observations about the user to the global scope, set with `isolated` on the Project; its own Project Memory and Guidance still learn.
+A Project whose dream raises no Observations about the user to the global scope; its own Project Memory and Guidance still learn.
 
 **Observation**:
-An immutable record a dream extracts from a turn in the day's messages or work that carries feedback (a user correction or instruction, a rejected approval, a Verifier failure or failed tool), linked to that turn; foreground work writes none (planned).
+An immutable record a dream extracts from a turn in the day's messages or work that carries feedback (a user correction or instruction, a rejected approval, a Verifier failure or failed tool), linked to that turn and its speaker's provenance; foreground work writes none.
 
 **Raised Observation**:
 A global copy of a Project user Observation about the user, restated by the Project's dream without the Project's entities, for the global dream. Raised from one Project, its claim stays in that Project's Memory and the global record waits; once the user states it in Main it applies, and seen under two Projects it is proposed for approval, labeled with them. It never supports global Guidance.
 
 **Guidance item**:
-One learned instruction in the form "when ‹condition›, ‹action›" with a target, evidence and Issue, proposed by a dream once it passes a comprehension test (Main's prompt applies it to a held-out episode and not to a near-miss; it waits for a second episode, and is dropped after two failed rephrases), and approved by the operator in the dream journal; approved global items reach Main's system prompt from its next Epoch. Dreams measure Main's items, revert harmful ones and retire weak ones, and keep each scope's Guidance within `dreaming.guidance_budget_chars`. Replaces Learning lessons, which are removed.
-_Avoid_: Lesson (for the planned model)
+One learned instruction in the form "when ‹condition›, ‹action›" with a target, evidence and Issue, admitted once it passes a comprehension test (the runtime prompt applies it to a held-out episode and not to a near-miss; it is dropped after two failed rephrases). The Dreamer applies items for one Project, or for a shared Agent, skill or tool there, itself with undo; items for Main, the team or across Projects wait for operator approval in the dream journal. Applied items reach prompts from the next Epoch. Dreams measure items, revert harmful ones, retire weak ones and keep each scope within its Guidance budget.
+_Avoid_: Lesson
 
 ### Quality and improvement
 
@@ -207,11 +207,11 @@ A timed trace-tree step, from Main to one LLM or tool call.
 Why an LLM call occurred (`chat`, `tool_loop`, `compaction`, `kg_extraction`, ...), recorded on its Span and retained with its Epoch in daily rollups.
 
 **Issue**:
-Similar failures grouped with occurrence count, affected Agents/Playbooks and evidence runs.
+Similar failures grouped under one key with occurrence count and evidence runs, globally or per Project.
 _Avoid_: Bug, incident
 
 **Improvement**:
-A proposed/applied skill, prompt, memory, preference or Playbook change with evidence and revert.
+A proposed/applied skill, prompt, Memory, Guidance or preference change with evidence and revert.
 
 **Epoch**:
 A conversation's snapshot of instructions, skill/agent indexes and Project context. It is created when the conversation starts and refreshed after successful compaction or context reset; the running turn keeps its snapshot. Memory retrieval reads current data independently.

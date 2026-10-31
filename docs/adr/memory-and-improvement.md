@@ -4,11 +4,11 @@ RushDino learns from what the user already says in conversation, not from rating
 
 ## Improvements are risk-tiered and judged by user signal (ADR 0004, ADR 0035, Dreaming)
 
-- The system proposes improvements to skills, agent prompts (including the default PM), Memory, user preferences and Playbooks, driven by Issues and metrics.
-- Low-risk changes, such as employee-agent skill or prompt tweaks, apply automatically with a changelog entry and one-click undo. High-risk changes wait for user approval: Main or PM prompts, Playbook structure, agent permissions or tools, and deleting important memory. For learned Guidance and Memory, ADR 0035, Dreaming narrows the low-risk tier to changes within one Project (see below).
+- The system proposes improvements to skills, agent prompts, Memory, user preferences and Workflows, driven by Issues and metrics.
+- Low-risk changes, such as employee-agent skill or prompt tweaks, apply automatically with a changelog entry and one-click undo. High-risk changes wait for user approval: Main's prompt or the coordination role's prompt, Workflow structure, agent permissions or tools, and deleting important memory. For learned Guidance and Memory, ADR 0035, Dreaming narrows the low-risk tier to changes within one Project (see below).
 - A change is judged by comparing user feedback and the rate of wrong or unwanted results before and after, over several runs. Where explicit feedback is absent, Verifier results stand in, and silence counts as acceptance only for output the user actually saw. A worse result rolls back automatically. Guidance items use their own measurement in addition to before/after comparison, because one user's volume is too low for before/after comparison alone.
 - Personalisation comes from implicit signals in conversation (the user correcting, contradicting or restating a request, or giving an instruction), distilled by Dreaming. The user is never asked to rate replies.
-- 24/7 safety: auto-pause of a Playbook or agent after repeated failures, a global kill switch, and notifications only when the user is needed. There are no spend budgets (ADR 0033).
+- 24/7 safety: auto-pause of a Workflow or agent after repeated failures, a global kill switch, and notifications only when the user is needed. There are no spend budgets (ADR 0033).
 
 Why: replaying past runs is costly and has side effects, since agents act on the real machine; a canary split fails because per-agent volume is too low and the user's judgement is the ground truth; approving everything conflicts with running 24/7 with minimal user involvement.
 
@@ -79,7 +79,7 @@ Why: unmeasured guidance accumulates; the comprehension test catches items the r
 - Project Memory keeps references and evidence to documents, not copies of them, plus short trace-backed work claims no Document states yet.
 - The global dream reads Main's global conversation and is the only writer of global Memory and global Guidance; it never edits Project documents. Each Project's dream reads that Project's Main session and work and writes its Memory and Guidance.
 - A Project dream may raise Observations about the user, stripped of Project entities, to the global dream. They become global Memory only when the user states the claim in Main, or when the same subject and attribute, with equal polarity and conditions, appear under two Project scopes. A raised Observation never supports global Guidance. An Isolated Project raises nothing.
-- In the managed Library a Project dream itself only marks contradicted notes outdated (metadata, not file content) and repairs links. Merges, splits and moves are proposals that the user or PM applies through the outline and document versions of ADR 0011; until those exist, the Project dream only marks and repairs. Documents with any human edit, changed recently, or in the repository (its AGENTS.md, approved Specs, READMEs) only receive proposed edits.
+- In the managed Library a Project dream itself only marks contradicted notes outdated (metadata, not file content) and repairs links. Merges, splits and moves are proposals that the user or Main applies through the outline and document versions of ADR 0011; until those exist, the Project dream only marks and repairs. Documents with any human edit, changed recently, or in the repository (its AGENTS.md, approved Specs, READMEs) only receive proposed edits.
 
 Why: keeping Project notes in global Memory was rejected because work facts belong with the Project, where people and other tools can read and version them, and copies drift from their documents.
 
@@ -95,7 +95,7 @@ Why: Main keeps access scope and interpretation consistent, and the routed quest
 ## Dreaming applies with undo and asks for approval for what reaches everyone (ADR 0035, Dreaming, ADR 0004)
 
 - The Dreamer applies changes itself, with a changelog entry and one-click undo, within one Project: Project Memory; Guidance for that Project or for a shared Agent, skill or tool there; tier changes; outdated marks; link repairs. It also applies global Memory the user stated in Main.
-- Everything else that reaches everyone waits for approval: Guidance for Main, the PM, the team, or a shared Agent, skill or tool across Projects; user preferences and global Memory the user did not state; AGENTS.md edits; and any Guidance containing a command, URL, or permission or credential verb. ADR 0004's high-risk list still applies.
+- Everything else that reaches everyone waits for approval: Guidance for Main, the team, or a shared Agent, skill or tool across Projects; user preferences and global Memory the user did not state; AGENTS.md edits; and any Guidance containing a command, URL, or permission or credential verb. ADR 0004's high-risk list still applies.
 - An undo or rejection records a reason (wrong, unclear, not now) on the claim key and its Issue. They are not proposed again until two distinct root runs afterwards support them or the user states them.
 - A pending proposal blocks its Issue and expires as "not now".
 - Approvals are the only non-silent part of dreaming, batched into one notification per dream; the Learning page is the journal of changes, measured effects and pending approvals.

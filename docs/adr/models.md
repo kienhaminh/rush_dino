@@ -16,9 +16,9 @@ Why: explicit run metadata keeps concurrent provider choices independent and rec
 
 ## Runs that name no model use Main chat's pick (ADR 0032, ADR 0021, ADR 0025)
 
-- A run that names no model (Telegram, cron, the agent inbox and Project PM turns, Workflows, background sessions, a plain chat API call) uses Main chat's pick: its profile when the run names no profile either, and its model when the run's profile is that profile. Per-run overrides still win.
+- A run that names no model (Telegram, cron, the agent inbox, Project-scoped Main and teammate turns, Workflows, background sessions, a plain chat API call) uses Main chat's pick: its profile when the run names no profile either, and its model when the run's profile is that profile. Per-run overrides still win.
 - When the pick does not resolve (deleted, signed out, no key), the run uses the profile of the last Main chat request that named one, then the first profile that resolves. Only Main chat requests that name a profile count; Telegram and background runs never set it.
-- The choice is resolved when each run starts, so a new pick takes effect on the next run without rebuilding the engine or restarting. Knowledge-graph extraction and learning reviews resolve their provider the same way, once, when the engine is built.
+- The choice is resolved when each run starts, so a new pick takes effect on the next run without rebuilding the engine or restarting. Knowledge-graph extraction resolves its provider the same way, once, when the engine is built.
 - There is no separate background model setting; an old background-model config key is ignored. Background work is ready when chat is, and it follows the provider the operator chats with, including when the operator switches providers, without a separate confirmation.
 - A Workflow pins its profile and model when it is created. Its pinned provider always holds: if the profile no longer resolves, the node fails rather than switching provider. Its pinned model holds in `manual`; in `auto`, Jev picks per node at or below that model.
 - An Agent's pinned model or Model tier wins, but never ranks above the profile's default model.

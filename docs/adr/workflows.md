@@ -50,13 +50,14 @@ remain the intended direction. They are not built yet.
 - A Workflow process declares a `fixed` or `adaptive` mode. A fixed process has
   an approved graph of scripts and dependencies; an adaptive one discovers
   bounded batches from results.
-- The PM may author catalog drafts. An operator approves a specific immutable
+- Main may author catalog drafts. An operator approves a specific immutable
   version; enabling a version does not approve it. A running Task keeps the
   process snapshot it was admitted with.
 - Process selection is automatic, pinned to a preferred process, or adaptive
   exploration. Automatic selection with no fixed process plans an
   adaptive batch.
-- Ad-hoc exploration uses a PM-authored, Task-local validator policy captured
+- Ad-hoc exploration uses a Task-local validator policy, authored by the Task
+  planner (which acts in the PM role) and captured
   with the initial plan. It is not a user-approved catalog version, and later
   batches cannot replace it. Where independent review of the checks is required,
   use a reviewed catalog process.
@@ -73,13 +74,13 @@ remain the intended direction. They are not built yet.
   A final whole-workflow validator must satisfy the union of process and Task
   criteria with exact source quotes.
 - A fixed graph keeps its approved scripts. A settled failure needs review and
-  explicit execution recovery; the PM cannot swap in an improvised repair within
+  explicit execution recovery; the planner cannot swap in an improvised repair within
   the same run.
 - An adaptive script may return one continuation graph, which is validated,
   persisted immutably and run in the same phase. The admitted final validator
   stays authoritative; outputs of earlier batches stay available under
   batch-qualified names. Partial batches may fail final validation until the
-  deliverable is complete. Without a continuation, the PM may plan another
+  deliverable is complete. Without a continuation, the planner may plan another
   bounded batch from the evidence.
 - Each attempt or stage has its own internal command Task and stable request
   identity. Source and input cannot change after admission, and required
